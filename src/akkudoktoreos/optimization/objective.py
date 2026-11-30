@@ -31,7 +31,10 @@ from typing import Any, Literal, Optional
 
 import numpy as np
 
-from akkudoktoreos.devices.models.inverter import InverterParams, reference_dc_to_ac_efficiency
+from akkudoktoreos.devices.models.inverter import (
+    InverterParams,
+    reference_dc_to_ac_efficiency,
+)
 from akkudoktoreos.devices.models.jit import njit
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.models.thermal import ThermalParams, base_electric_w

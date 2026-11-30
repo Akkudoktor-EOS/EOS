@@ -66,8 +66,8 @@ from akkudoktoreos.optimization.optimization import (
     FORMER_PLANNING_FIELDS,
     FORMER_SEARCH_SETTINGS,
     GENETIC0_MEASUREMENT_MAX_AGE_SECONDS,
-    client_optimization_settings,
     OptimizationCommonSettings,
+    client_optimization_settings,
     former_planning_values,
     ignore_former_search_setting,
 )

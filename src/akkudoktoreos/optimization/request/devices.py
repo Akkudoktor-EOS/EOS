@@ -32,7 +32,9 @@ from akkudoktoreos.devices.models.appliance import ApplianceParams
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
 from akkudoktoreos.optimization.fullcharge import (
     enforced_full_charge_deadline,
     full_charge_deadline,

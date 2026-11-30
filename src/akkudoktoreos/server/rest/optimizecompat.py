@@ -11,7 +11,9 @@ from akkudoktoreos.devices.appliancescheduling import ApplianceTimes
 from akkudoktoreos.devices.models.appliance import ApplianceParams
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import DEFAULT_CHARGE_RATES, StorageParams
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
 from akkudoktoreos.optimization.kernel.problem import PlanningProblem
 from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
@@ -24,7 +26,11 @@ from akkudoktoreos.optimization.request.devices import (
     APPLIANCE_CYCLES_REDUCED,
     APPLIANCE_NOT_PLANNED,
 )
-from akkudoktoreos.optimization.request.grid import TimeGrid, build_time_grid, slice_forecasts
+from akkudoktoreos.optimization.request.grid import (
+    TimeGrid,
+    build_time_grid,
+    slice_forecasts,
+)
 from akkudoktoreos.optimization.request.request import PlanningRequest, RuntimeForecasts
 from akkudoktoreos.optimization.request.task import PlanningTask
 from akkudoktoreos.optimization.search.settings import (
@@ -32,7 +38,11 @@ from akkudoktoreos.optimization.search.settings import (
     SearchSettings,
     SearchSpace,
 )
-from akkudoktoreos.optimization.solution import PlanningOutcome, appliance_energy, appliance_running
+from akkudoktoreos.optimization.solution import (
+    PlanningOutcome,
+    appliance_energy,
+    appliance_running,
+)
 from akkudoktoreos.server.rest.optimizecompatmodels import (
     ConfigApplianceParameters,
     ConfigBatteryParameters,

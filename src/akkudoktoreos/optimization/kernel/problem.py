@@ -12,7 +12,11 @@ import numpy as np
 
 from akkudoktoreos.devices.models.appliance import ApplianceParams, pack_appliances
 from akkudoktoreos.devices.models.inverter import InverterParams, pack_inverters
-from akkudoktoreos.devices.models.storage import StorageParams, levels_with_steps, pack_storages
+from akkudoktoreos.devices.models.storage import (
+    StorageParams,
+    levels_with_steps,
+    pack_storages,
+)
 from akkudoktoreos.devices.models.thermal import ThermalParams
 from akkudoktoreos.optimization.kernel.selfconsumption import load_table
 

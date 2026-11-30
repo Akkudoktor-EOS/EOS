@@ -18,11 +18,15 @@ from akkudoktoreos.devices.appliancescheduling import (
     estimate_daily_load,
     plan_appliance,
 )
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
 from akkudoktoreos.optimization.planner import devices_of
 from akkudoktoreos.optimization.request.devices import DeviceResolver
 from akkudoktoreos.optimization.request.request import RuntimeForecasts
-from akkudoktoreos.server.rest.optimizecompat import ConfiguredCompatibilityPlanningRequest
+from akkudoktoreos.server.rest.optimizecompat import (
+    ConfiguredCompatibilityPlanningRequest,
+)
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 NOON = "2026-06-10T14:00:00"

@@ -13,26 +13,27 @@ from typing import Any, Optional
 
 import numpy as np
 import pytest
+from test_planningrequestdevices import MANY_DEVICES, SOC
+from test_planningrequestthermal import DEVICES as THERMAL_DEVICES
+from test_planningrequestthermal import thermal_world_fixture  # noqa: F401
+from test_planningrequestthermal import (
+    THERMAL,
+)
 from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture registers the fixture)
     fake_measurement_fixture,
     resolve_task,
 )
-from test_planningrequestdevices import MANY_DEVICES, SOC
-from test_planningrequestthermal import DEVICES as THERMAL_DEVICES
-from test_planningrequestthermal import (
-    THERMAL,
-    thermal_world_fixture,  # noqa: F401
-)
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core.emplan import DDBCInstruction, FRBCInstruction
-from akkudoktoreos.devices.devicesabc import ApplianceOperationMode, BatteryOperationMode
+from akkudoktoreos.devices.devicesabc import (
+    ApplianceOperationMode,
+    BatteryOperationMode,
+)
 from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.objective import Objective
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.search import DeviceSearch, Violation, repair_plan
-from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
-from akkudoktoreos.utils.datetimeutil import to_datetime
 from akkudoktoreos.optimization.solution import (
     battery_controls,
     battery_operation,
@@ -42,6 +43,8 @@ from akkudoktoreos.optimization.solution import (
     vehicle_level,
     vehicle_operation,
 )
+from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 Mode = BatteryOperationMode
 
@@ -271,7 +274,7 @@ async def test_the_thermal_plan_holds_targets_and_limits(
     slots = task.problem.slots
     for slot, interval in enumerate(plan.intervals):
         band, following = info.bands[slot], info.bands[min(slot + 1, slots - 1)]
-        protection = float(info.params.protection_min_c[min(slot + 1, slots - 1)])  # type: ignore[index]
+        protection = float(info.params.protection_min_c[min(slot + 1, slots - 1)])
         # expected cost: the plan may fall short of the minimum on purpose, never below protection
         assert protection <= interval.min_temperature_c <= band.min_temperature_c
         assert interval.max_temperature_c == band.max_temperature_c

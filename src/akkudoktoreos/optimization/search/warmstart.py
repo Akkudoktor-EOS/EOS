@@ -12,7 +12,10 @@ from akkudoktoreos.optimization.objective import (
     VS_UPPER_WH,
     Objective,
 )
-from akkudoktoreos.optimization.search.actions import ac_charge_possible, positive_levels
+from akkudoktoreos.optimization.search.actions import (
+    ac_charge_possible,
+    positive_levels,
+)
 from akkudoktoreos.optimization.search.checks import repair_plan
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
 

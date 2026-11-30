@@ -47,7 +47,10 @@ from akkudoktoreos.thermal.thermaldistribution import (
     distribution_capacities_j_per_k,
     distribution_electric_power_w,
 )
-from akkudoktoreos.thermal.thermalmodels import ThermalBuildingRC2Parameters, ThermalComfortBand
+from akkudoktoreos.thermal.thermalmodels import (
+    ThermalBuildingRC2Parameters,
+    ThermalComfortBand,
+)
 
 # Number of operating points per slot that the table has room for.
 MAX_OPERATING_POINTS = 16

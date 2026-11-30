@@ -582,7 +582,7 @@ def defrost_in_the_last_minutes(minutes: int, heat_w: float) -> list[tuple[datet
     """Delivered heat: 3.2 kW, but ``heat_w`` (heat taken from the room) in the last minutes."""
     rows = heat_history(100)
     return [
-        (stamp, heat_w if NOW - stamp < timedelta(minutes=minutes) and stamp < NOW else value)
+        (stamp, heat_w if NOW - timedelta(minutes=minutes) < stamp < NOW else value)
         for stamp, value in rows
     ]
 
@@ -673,7 +673,10 @@ async def test_a_negative_heat_beyond_the_size_of_the_heat_pump_is_a_sensor_erro
     config_eos: ConfigEOS, thermal_world: dict[str, Any]
 ) -> None:
     """A defrost takes at most the heat pump's own size from the room; more is rejected."""
-    from akkudoktoreos.optimization.request.thermal import THERMAL_NOT_PLANNED, max_heat_w
+    from akkudoktoreos.optimization.request.thermal import (
+        THERMAL_NOT_PLANNED,
+        max_heat_w,
+    )
 
     size_w = max_heat_w(sc.HEAT_PROFILE)
     assert size_w == 7000.0  # the largest heat of the performance map
@@ -857,7 +860,7 @@ async def test_a_block_that_lets_the_room_fall_below_the_protection_minimum_is_r
     outcome = run_planning(task)
     heat = np.asarray(outcome.result.thermal.heat_w[0])  # type: ignore[union-attr]
     assert np.all(heat == 0.0)  # the block holds
-    protection = float(task.problem.thermal[0].protection_min_c[0])  # type: ignore[index]
+    protection = float(task.problem.thermal[0].protection_min_c[0])
     rooms = np.asarray(outcome.result.thermal.temperature_c[0])[:, 0]  # type: ignore[union-attr]
     first = next(i for i in range(1, len(rooms)) if rooms[i] < protection)
     warned = [w for w in outcome.solution.warnings if w.code == "thermal_protection_violated"]

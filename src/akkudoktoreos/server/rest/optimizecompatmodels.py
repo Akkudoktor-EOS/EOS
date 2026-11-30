@@ -14,7 +14,10 @@ from typing_extensions import Self
 
 from akkudoktoreos.config.configabc import CycleTimeWindowSequence, TimeWindowSequence
 from akkudoktoreos.core.pydantic import PydanticBaseModel
-from akkudoktoreos.devices.devicesabc import ConsumerDeadlinePolicy, ConsumerScheduleMode
+from akkudoktoreos.devices.devicesabc import (
+    ConsumerDeadlinePolicy,
+    ConsumerScheduleMode,
+)
 from akkudoktoreos.optimization.solutionmodel import TerminalValueReport
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 

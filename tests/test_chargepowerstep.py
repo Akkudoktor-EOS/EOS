@@ -10,7 +10,9 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 from test_kernelinvariants import battery, make_problem, vehicle
-from test_requestfixtures import fake_measurement_fixture  # noqa: F401  (registers the fixture)
+from test_requestfixtures import (  # noqa: F401  (registers the fixture)
+    fake_measurement_fixture,
+)
 from test_solutioncolumns import task_of
 
 from akkudoktoreos.config.config import ConfigEOS

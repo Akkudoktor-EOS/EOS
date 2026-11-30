@@ -15,7 +15,12 @@ from akkudoktoreos.devices.heatpump import (
 )
 from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.inverter import InverterParams
-from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate, simulate_batch
+from akkudoktoreos.optimization.kernel import (
+    Plan,
+    PlanningProblem,
+    simulate,
+    simulate_batch,
+)
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
 from akkudoktoreos.optimization.search.checks import check_plan, repair_plan
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
@@ -207,6 +212,7 @@ def test_electricity_equals_the_heat_pump_accounting(kind: str, profile: str) ->
             if (
                 breakdown.started
             ):  # the warm-up runs at the first point, not at the load of the slot
+                assert ELECTRICAL.startup_warmup_seconds is not None
                 warmup_h = ELECTRICAL.startup_warmup_seconds / 3600.0
                 first_w = float(unit.operating_electric_w[slot, 0])
                 expected += warmup_h * (first_w - breakdown.base_energy_wh / 0.25)

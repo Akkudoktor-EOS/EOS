@@ -169,7 +169,8 @@ the battery whenever the configuration is set up or changed. A power limit in th
 the profile limit has no effect and is logged as a warning.
 
 The parameter preparation of OHMRAKEL42 succeeds for such a configuration error, except for an
-empty SoC range of a battery and some ranges of a vehicle (see below). It resolves whatever the configuration allows and fills
+empty SoC range of a battery and some ranges of a vehicle (see below). It resolves whatever the
+configuration allows and fills
 only the rest with the defaults of earlier versions, and it logs an error that names the battery,
 the problem and the default values used:
 

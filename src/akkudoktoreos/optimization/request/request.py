@@ -36,7 +36,10 @@ from akkudoktoreos.optimization.request.grid import (
     slice_forecasts,
 )
 from akkudoktoreos.optimization.request.task import PlanningTask
-from akkudoktoreos.optimization.request.thermal import ThermalDeviceInfo, ThermalResolver
+from akkudoktoreos.optimization.request.thermal import (
+    ThermalDeviceInfo,
+    ThermalResolver,
+)
 from akkudoktoreos.optimization.search.settings import (
     ApplianceSchedule,
     SearchSettings,

@@ -23,8 +23,9 @@ from urllib.parse import urljoin, urlsplit
 
 import psutil
 import uvicorn
-from fastapi import Body, Depends, FastAPI, Query, Request
+from fastapi import Body, Depends, FastAPI
 from fastapi import Path as FastapiPath
+from fastapi import Query, Request
 from fastapi.exceptions import HTTPException
 from fastapi.responses import (
     HTMLResponse,

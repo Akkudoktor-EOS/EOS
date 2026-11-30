@@ -7,7 +7,11 @@
 - ``core``: the compiled slot loop; ``selfconsumption``: the direct consumption table
 """
 
-from akkudoktoreos.optimization.kernel.problem import GridConnection, Plan, PlanningProblem
+from akkudoktoreos.optimization.kernel.problem import (
+    GridConnection,
+    Plan,
+    PlanningProblem,
+)
 from akkudoktoreos.optimization.kernel.simulate import (
     BatchResult,
     SimulationResult,

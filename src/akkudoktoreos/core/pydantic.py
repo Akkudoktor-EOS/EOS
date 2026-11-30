@@ -1449,9 +1449,7 @@ class PydanticDateTimeSeries(PydanticBaseModel):
             ValueError: If any key cannot be parsed as a datetime.
         """
         try:
-            return {
-                _input_datetime_index_key(dt_str, None): value for dt_str, value in v.items()
-            }
+            return {_input_datetime_index_key(dt_str, None): value for dt_str, value in v.items()}
         except (ValueError, TypeError) as e:
             raise ValueError(f"Invalid datetime string in index: {e}")
 

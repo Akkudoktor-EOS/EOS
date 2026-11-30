@@ -13,7 +13,9 @@ from akkudoktoreos.devices.appliancescheduling import (
     resample_power_to_slot_energy,
 )
 from akkudoktoreos.devices.devicesabc import ConsumerDeadlinePolicy
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 SLOT0 = to_datetime("2026-09-16T10:00:00+02:00", in_timezone="Europe/Berlin")

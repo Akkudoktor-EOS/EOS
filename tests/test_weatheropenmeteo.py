@@ -258,7 +258,7 @@ async def test_update_data_keeps_every_record_on_the_hourly_instants(
     expected = list(pd.DatetimeIndex(hourly["time"], tz="Europe/Berlin").to_pydatetime())
     for key in ("weather_temp_air", "weather_preciptable_water"):
         raw = await provider.key_to_raw_series(key, dropna=False)
-        assert list(raw.index.to_pydatetime()) == expected
+        assert list(pd.DatetimeIndex(raw.index).to_pydatetime()) == expected
         assert not raw.isna().any()
     assert len(provider) == len(expected)
 

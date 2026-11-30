@@ -57,7 +57,10 @@ from akkudoktoreos.thermal.thermallearning import (
     measured_samples,
     sample_values,
 )
-from akkudoktoreos.thermal.thermalmodels import ThermalBuildingRC2Parameters, ThermalComfortBand
+from akkudoktoreos.thermal.thermalmodels import (
+    ThermalBuildingRC2Parameters,
+    ThermalComfortBand,
+)
 from akkudoktoreos.thermal.thermalsettings import ThermalZoneSettings
 
 # Rated power above which a heat source counts as running: its standby power plus the larger of

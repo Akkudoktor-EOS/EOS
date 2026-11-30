@@ -30,9 +30,19 @@ from akkudoktoreos.devices.appliancehistory import (
     touched_orders,
 )
 from akkudoktoreos.devices.appliancemasks import OrderMasks
-from akkudoktoreos.devices.devicesabc import ConsumerDeadlinePolicy, ConsumerScheduleMode
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
-from akkudoktoreos.utils.datetimeutil import DateTime, Duration, start_of_day, to_duration
+from akkudoktoreos.devices.devicesabc import (
+    ConsumerDeadlinePolicy,
+    ConsumerScheduleMode,
+)
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    Duration,
+    start_of_day,
+    to_duration,
+)
 
 # A run in progress whose start is more than this many run durations ago is taken as a stale
 # report (the executor stopped updating it).

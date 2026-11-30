@@ -7,13 +7,13 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
+from test_ohmrakel42ems import ems_world  # noqa: F401 (fixture)
+from test_ohmrakel42ems import fake_measurement_fixture  # noqa: F401 (fixture)
 from test_ohmrakel42ems import (
     SIMPLE_DEVICES,
     SIMPLE_SOC,
     START,
     configure,
-    ems_world,  # noqa: F401 (fixture)
-    fake_measurement_fixture,  # noqa: F401 (fixture)
     forecast_series,
 )
 

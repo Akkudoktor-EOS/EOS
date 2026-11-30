@@ -12,12 +12,12 @@ from typing import Any
 
 import numpy as np
 import pytest
-from test_requestfixtures import (
+from test_requestfixtures import (  # noqa: F401  (registers the fixture)
     BATTERY,
     DISHWASHER,
     VEHICLE,
     ems_eos,
-    fake_measurement_fixture,  # noqa: F401  (registers the fixture)
+    fake_measurement_fixture,
     forecast_series,
     resolve_task,
 )

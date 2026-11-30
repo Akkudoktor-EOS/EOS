@@ -41,9 +41,16 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
-from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementPlan, FRBCInstruction
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    EnergyManagementPlan,
+    FRBCInstruction,
+)
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
-from akkudoktoreos.devices.devicesabc import ApplianceOperationMode, BatteryOperationMode
+from akkudoktoreos.devices.devicesabc import (
+    ApplianceOperationMode,
+    BatteryOperationMode,
+)
 from akkudoktoreos.optimization.kernel.problem import Plan
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult
 from akkudoktoreos.optimization.objective import ObjectiveBreakdown

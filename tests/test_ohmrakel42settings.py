@@ -14,7 +14,9 @@ from akkudoktoreos.devices.settings.batterysettings import (
 )
 from akkudoktoreos.devices.settings.gridsettings import GridConnectionSettings
 from akkudoktoreos.devices.settings.heatsourcesettings import HeatSourceSettings
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
 from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
 from akkudoktoreos.optimization.optimization import (
     OptimizationCommonSettings,

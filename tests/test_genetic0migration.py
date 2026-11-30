@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient
 from loguru import logger
 from test_formersettings import RC3_FILE, load
 from test_ohmrakel42ems import ems_world  # noqa: F401  (registers the fixture)
-from test_requestfixtures import (
-    fake_measurement_fixture,  # noqa: F401  (registers the fixture)
+from test_requestfixtures import (  # noqa: F401  (registers the fixture)
+    fake_measurement_fixture,
     resolve_task,
 )
 

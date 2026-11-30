@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from akkudoktoreos.config import configmigrate

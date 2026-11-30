@@ -307,7 +307,7 @@ class TestHourlyEnergyToMeterReadings:
         berlin = [d.in_timezone("Europe/Berlin") for d in dates]
         two_o_clock = [d for d in berlin if d.hour == 2 and d.minute == 0]
         assert len(two_o_clock) == 2
-        assert {d.utcoffset().total_seconds() for d in two_o_clock} == {7200, 3600}
+        assert {d.offset for d in two_o_clock} == {7200, 3600}
 
     def test_text_hours_with_both_offsets_of_the_change_stay_two_hours(self):
         """02:00+02:00 and 02:00+01:00 are different instants and keep their own energy."""

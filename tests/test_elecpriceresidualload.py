@@ -15,7 +15,10 @@ import pytest
 from akkudoktoreos.core.coreabc import get_ems
 from akkudoktoreos.prediction import elecpriceresidualloadcore as core
 from akkudoktoreos.prediction import elecpriceresidualloaddata as data
-from akkudoktoreos.prediction.elecprice import ElecPriceCommonSettings, elecprice_provider_ids
+from akkudoktoreos.prediction.elecprice import (
+    ElecPriceCommonSettings,
+    elecprice_provider_ids,
+)
 from akkudoktoreos.prediction.elecpriceenergycharts import EnergyChartsElecPrice
 from akkudoktoreos.prediction.elecpriceresidualload import ElecPriceResidualLoad
 from akkudoktoreos.prediction.elecpriceresidualloadengine import ForecastOutcome

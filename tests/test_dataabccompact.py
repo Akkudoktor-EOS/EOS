@@ -1325,4 +1325,3 @@ class TestMeasurementCompaction:
             )
         finally:
             Measurement.reset_instance()
-

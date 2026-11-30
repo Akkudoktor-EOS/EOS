@@ -16,7 +16,6 @@ from akkudoktoreos.devices.heatpump import (
 )
 from akkudoktoreos.devices.settings.devicebasesettings import DevicesBaseSettings
 
-
 # Settings of the former staged heat model that a configuration may still hold.
 RETIRED_FIELDS = ("stages", "min_run_seconds", "min_pause_seconds")
 

@@ -9,7 +9,9 @@ from akkudoktoreos.config.configabc import TimeWindow
 from akkudoktoreos.devices.appliancemasks import OrderMasks
 from akkudoktoreos.devices.appliancescheduling import ApplianceTimes, plan_appliance
 from akkudoktoreos.devices.devicesabc import ConsumerScheduleMode
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
 from akkudoktoreos.optimization.request.devices import DeviceResolver
 from akkudoktoreos.optimization.request.grid import build_time_grid
 from akkudoktoreos.utils.datetimeutil import start_of_day, to_datetime

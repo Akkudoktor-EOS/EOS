@@ -10,9 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 from test_ohmrakel42ems import ems_world  # noqa: F401  (registers the fixture)
 from test_ohmrakel42ems import START, configure
-from test_requestfixtures import fake_measurement_fixture  # noqa: F401  (registers the fixture)
-from test_requestfixtures import (
+from test_requestfixtures import (  # noqa: F401  (registers the fixture)
     BATTERY,
+    fake_measurement_fixture,
     forecast_series,
     resolve_task,
 )

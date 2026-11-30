@@ -11,8 +11,14 @@ from test_ohmrakel42ems import (
     SIMPLE_DEVICES,
     configure,
 )
-from test_optimizeresponse import body, client, published  # noqa: F401  (client is a fixture)
-from test_requestfixtures import fake_measurement_fixture  # noqa: F401  (registers the fixture)
+from test_optimizeresponse import (  # noqa: F401  (client is a fixture)
+    body,
+    client,
+    published,
+)
+from test_requestfixtures import (  # noqa: F401  (registers the fixture)
+    fake_measurement_fixture,
+)
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module

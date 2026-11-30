@@ -226,7 +226,8 @@ exclude = [
 name = "pytest module: test_ prefix, lowercase letters and digits without underscores or hyphens"
 paths = ["tests/**/*.py"]
 pattern = "^test_[a-z0-9]+\\.py$"
-allowed_names = ["conftest.py"]
+# heatplan_stress.py is a script that test_thermalsearch.py runs in its own process.
+allowed_names = ["conftest.py", "heatplan_stress.py"]
 exclude = ["tests/single_test_*.py"]
 suggestion = "test_prefix_alnum"
 

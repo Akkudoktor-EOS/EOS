@@ -15,7 +15,14 @@ from typing import TYPE_CHECKING, Callable, Literal, Optional, Self
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from pydantic import AwareDatetime, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.pydantic import PydanticBaseModel

@@ -12,10 +12,8 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 from test_requestfixtures import (  # noqa: F401  (registers the fixture)
-    fake_measurement_fixture,
-)
-from test_requestfixtures import (
     INVERTER,
+    fake_measurement_fixture,
     resolve_task,
 )
 

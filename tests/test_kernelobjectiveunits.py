@@ -20,8 +20,16 @@ from test_kernelinvariants import (
     vehicle,
 )
 
-from akkudoktoreos.devices.models.inverter import InverterParams, reference_dc_to_ac_efficiency
-from akkudoktoreos.optimization.kernel import GridConnection, Plan, PlanningProblem, simulate
+from akkudoktoreos.devices.models.inverter import (
+    InverterParams,
+    reference_dc_to_ac_efficiency,
+)
+from akkudoktoreos.optimization.kernel import (
+    GridConnection,
+    Plan,
+    PlanningProblem,
+    simulate,
+)
 from akkudoktoreos.optimization.objective import (
     DEFAULT_IMPORT_LIMIT_PENALTY_EUR_PER_KWH,
     FullChargeTarget,

@@ -10,8 +10,17 @@ import test_searchscenarios as sc
 from akkudoktoreos.devices.models.appliance import ApplianceParams
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
-from akkudoktoreos.optimization.kernel import GridConnection, Plan, PlanningProblem, simulate
-from akkudoktoreos.optimization.objective import FullChargeTarget, Objective, VehicleTarget
+from akkudoktoreos.optimization.kernel import (
+    GridConnection,
+    Plan,
+    PlanningProblem,
+    simulate,
+)
+from akkudoktoreos.optimization.objective import (
+    FullChargeTarget,
+    Objective,
+    VehicleTarget,
+)
 from akkudoktoreos.optimization.search import (
     ApplianceSchedule,
     DeviceRef,
@@ -24,7 +33,10 @@ from akkudoktoreos.optimization.search import (
     repair_plan,
     shift_plan,
 )
-from akkudoktoreos.optimization.search.actions import battery_actions, normalize_discharge
+from akkudoktoreos.optimization.search.actions import (
+    battery_actions,
+    normalize_discharge,
+)
 from akkudoktoreos.optimization.search.warmstart import vehicle_rule_plan
 
 PLANTS = [

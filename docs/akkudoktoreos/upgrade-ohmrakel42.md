@@ -12,6 +12,7 @@ configuration when it migrates the file. Existing GENETIC and GENETIC0
 configurations start using OHMRAKEL42 automatically. The algorithm selector and the
 two algorithm-specific sections are removed from newly written configuration.
 
+<!-- pyml disable line-length -->
 | Previous configuration | Current configuration |
 | --- | --- |
 | optimization.genetic.interval_sec | optimization.interval_sec |
@@ -22,6 +23,7 @@ two algorithm-specific sections are removed from newly written configuration.
 | optimization.genetic.measurement_max_age_seconds | optimization.measurement_max_age_seconds |
 | optimization.genetic.penalties or optimization.genetic0.penalties | optimization.penalties |
 | individuals, generations, seed, workers, pin_workers, fitness_cache_max_entries | No effect, see below. Use optimization.search for effort and the time budget. |
+<!-- pyml enable line-length -->
 
 When both old sections are present, EOS uses the section selected by the old
 algorithm. Any explicitly configured new key takes priority.
@@ -131,6 +133,7 @@ power from the energy of the first slot must use its remaining duration.
 Check your automations and flows. Do not only replace the name of a mode: some modes mean
 something else. The table compares the batteries of GENETIC in 0.4.0rc3 with OHMRAKEL42.
 
+<!-- pyml disable line-length -->
 | 0.4.0rc3 | Allowed in 0.4.0rc3 | OHMRAKEL42 | Same meaning? |
 | --- | --- | --- | --- |
 | IDLE | nothing | IDLE, only with pv_charge_switchable | yes |
@@ -140,6 +143,7 @@ something else. The table compares the batteries of GENETIC in 0.4.0rc3 with OHM
 | FORCED_CHARGE | grid and PV charging | FORCED_CHARGE | yes, the factor is the one of the grid charging |
 | GRID_SUPPORT_IMPORT | only grid charging, **no** PV charging | none | **no**. FORCED_CHARGE also allows PV charging |
 | GRID_SUPPORT_EXPORT | discharging to the grid | GRID_SUPPORT_EXPORT | yes, the factor is the export level |
+<!-- pyml enable line-length -->
 
 PEAK_SHAVING and GRID_SUPPORT_IMPORT are no longer used for batteries. Keep
 GRID_SUPPORT_IMPORT for vehicles: it still means charging with its factor, and IDLE means no
@@ -160,7 +164,7 @@ there and may need its own build of the packages.
 
 By default every stationary battery plans either no discharge or full discharge
 permission. An adapter that accepts a power ceiling can set
-devices.batteries.<id>.adapter_supports_discharge_limit to true for the battery.
+`devices.batteries.<id>.adapter_supports_discharge_limit` to true for the battery.
 The selected ceiling then reaches Node-RED as the battery's op_factor and
 Home Assistant as the instruction's operation_mode_factor in SELF_CONSUMPTION.
 A factor of 0.4 caps discharge at 40% of rated power. Actual discharge also depends

@@ -7,7 +7,9 @@ from test_requestfixtures import fake_measurement_fixture, resolve_task  # noqa:
 
 from akkudoktoreos.devices.appliancemasks import OrderMasks
 from akkudoktoreos.devices.appliancescheduling import ApplianceTimes
-from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
+)
 from akkudoktoreos.utils.datetimeutil import start_of_day, to_datetime
 
 

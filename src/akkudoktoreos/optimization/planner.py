@@ -36,7 +36,11 @@ from akkudoktoreos.optimization.search import (
     check_plan,
     shift_plan,
 )
-from akkudoktoreos.optimization.solution import PlanningOutcome, build_outcome, terminal_value_of
+from akkudoktoreos.optimization.solution import (
+    PlanningOutcome,
+    build_outcome,
+    terminal_value_of,
+)
 from akkudoktoreos.optimization.solutionmodel import PlanningWarning
 from akkudoktoreos.utils.datetimeutil import DateTime
 

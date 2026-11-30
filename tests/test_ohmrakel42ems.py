@@ -9,6 +9,14 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from test_planningrequestdevices import MANY_DEVICES
+from test_planningrequestthermal import DEVICES as THERMAL_DEVICES
+from test_planningrequestthermal import NOW as THERMAL_NOW
+from test_planningrequestthermal import thermal_world_fixture  # noqa: F401
+from test_planningrequestthermal import (
+    THERMAL,
+    stale_power,
+)
 from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture registers the fixture)
     BATTERY,
     DISHWASHER,
@@ -16,14 +24,6 @@ from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture regi
     VEHICLE,
     fake_measurement_fixture,
     forecast_series,
-)
-from test_planningrequestdevices import MANY_DEVICES
-from test_planningrequestthermal import DEVICES as THERMAL_DEVICES
-from test_planningrequestthermal import NOW as THERMAL_NOW
-from test_planningrequestthermal import (
-    THERMAL,
-    stale_power,
-    thermal_world_fixture,  # noqa: F401
 )
 
 from akkudoktoreos.config.config import ConfigEOS

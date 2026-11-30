@@ -15,19 +15,18 @@ band is 20.5-23 °C by day and 18.5-24 °C from 22:00 to 06:00 (night setback), 
 the second day from 08:00 to 17:00 (16.5 °C minimum, warm-up two hours before the return).
 """
 
-from dataclasses import dataclass, field, replace
-from functools import lru_cache
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
-
 import os
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from typing import Any, Optional
 
 import numpy as np
 
 from akkudoktoreos.devices.heatpump import HeatPumpElectricalSettings, HeatPumpProfile
+from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
-from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.thermal import ThermalParams
 from akkudoktoreos.optimization.kernel import GridConnection, PlanningProblem
 from akkudoktoreos.optimization.objective import (
@@ -39,7 +38,10 @@ from akkudoktoreos.optimization.objective import (
 )
 from akkudoktoreos.prediction.presence import PresenceEstimate
 from akkudoktoreos.thermal.planninginput import build_thermal_device
-from akkudoktoreos.thermal.thermalcomfort import apply_comfort_windows, comfort_bands_from_presence
+from akkudoktoreos.thermal.thermalcomfort import (
+    apply_comfort_windows,
+    comfort_bands_from_presence,
+)
 from akkudoktoreos.thermal.thermaldistribution import (
     AirDistributionSettings,
     AirFanLevel,

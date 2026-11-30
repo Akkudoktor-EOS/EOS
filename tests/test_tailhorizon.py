@@ -14,10 +14,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from test_requestfixtures import (  # noqa: F401  (registers the fixture)
-    fake_measurement_fixture,
-)
-from test_requestfixtures import (
     INVERTER,
+    fake_measurement_fixture,
     resolve_task,
 )
 

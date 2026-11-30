@@ -1233,7 +1233,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         """
         import numpy as np
 
-        from akkudoktoreos.devices.models.storage import DEFAULT_CHARGE_RATES, StorageParams
+        from akkudoktoreos.devices.models.storage import (
+            DEFAULT_CHARGE_RATES,
+            StorageParams,
+        )
 
         p, profile = self._storage_snapshot(operating_parameters, use_profile_tables)
         power = self._storage_power_parameters(p, profile)

@@ -32,7 +32,10 @@ from akkudoktoreos.optimization.search import SearchSettings, heatplan
 from akkudoktoreos.optimization.search.moves import MoveContext
 from akkudoktoreos.thermal.planninginput import build_thermal_device
 from akkudoktoreos.thermal.thermaldistribution import DirectDistributionSettings
-from akkudoktoreos.thermal.thermalmodels import ThermalBuildingRC2Parameters, ThermalComfortBand
+from akkudoktoreos.thermal.thermalmodels import (
+    ThermalBuildingRC2Parameters,
+    ThermalComfortBand,
+)
 
 SLOTS = 48
 
@@ -113,12 +116,12 @@ def reference_call() -> tuple[tuple[Any, ...], dict[str, Any]]:
         captured["call"] = (args, kwargs)
         return original(*args, **kwargs)
 
-    heatplan.plan_heat = record  # type: ignore[assignment]
+    heatplan.plan_heat = record
     try:
         context = MoveContext(problem, objective, SearchSettings())
         context.plan_thermal(Plan.idle(problem), simulate(problem, Plan.idle(problem)), 0)
     finally:
-        heatplan.plan_heat = original  # type: ignore[assignment]
+        heatplan.plan_heat = original
     args, kwargs = captured["call"]
     return args, kwargs
 

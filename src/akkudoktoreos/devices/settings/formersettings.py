@@ -239,9 +239,7 @@ def convert_client_devices(
             ):
                 raise ValueError(f"devices/{group}/{key} has settings that need the new fields.")
             if former:
-                result[group][key] = convert_former_device(
-                    group, item, complete, direct_marketing
-                )
+                result[group][key] = convert_former_device(group, item, complete, direct_marketing)
                 changed = True
     moved = move_former_import_limit(result)
     if moved is not result:
