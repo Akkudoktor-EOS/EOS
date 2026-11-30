@@ -13,18 +13,26 @@ which the value of stored energy needs.
 The rules follow the former optimizer's appliance device and are tested against it.
 """
 
+import itertools
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import numpy as np
 from loguru import logger
 
 from akkudoktoreos.config.configabc import TimeWindow
+from akkudoktoreos.devices.appliancehistory import (
+    OpenOrders,
+    exact_rule_applies,
+    safe_choices,
+    touched_orders,
+)
+from akkudoktoreos.devices.appliancemasks import OrderMasks
 from akkudoktoreos.devices.devicesabc import ConsumerDeadlinePolicy, ConsumerScheduleMode
 from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
-from akkudoktoreos.utils.datetimeutil import DateTime, Duration, to_duration
+from akkudoktoreos.utils.datetimeutil import DateTime, Duration, start_of_day, to_duration
 
 # A run in progress whose start is more than this many run durations ago is taken as a stale
 # report (the executor stopped updating it).
@@ -76,6 +84,10 @@ def resample_power_to_slot_energy(
     return out
 
 
+class ApplianceDoesNotFitError(ValueError):
+    """The runs of an appliance do not fit its windows, deadline and the horizon."""
+
+
 class ApplianceTimes:
     """Run profile, run in progress and allowed start slots of one household appliance."""
 
@@ -88,6 +100,7 @@ class ApplianceTimes:
         completed_cycles: int = 0,
         run_started: Optional[DateTime] = None,
         ignore_deadline: bool = False,
+        ignore_gap: bool = False,
     ) -> None:
         """Prepare one appliance.
 
@@ -98,6 +111,7 @@ class ApplianceTimes:
             completed_cycles: Cycles already completed on the first planning day.
             run_started: Start of the run in progress, None when the appliance is not running.
             ignore_deadline: Plan without the configured deadline.
+            ignore_gap: Plan without the configured minimum gap between cycles.
         """
         if not math.isfinite(slot_duration_h) or slot_duration_h <= 0:
             raise ValueError("Slot duration must be finite and positive.")
@@ -112,7 +126,7 @@ class ApplianceTimes:
         self.deadline_policy = settings.deadline_policy
         self.deadline_relaxed = False
         self.num_cycles = settings.effective_num_cycles
-        self.min_cycle_gap_h = settings.min_cycle_gap_h
+        self.min_cycle_gap_h = 0 if ignore_gap else settings.min_cycle_gap_h
         self.completed_cycles = completed_cycles
         if completed_cycles > self.num_cycles:
             raise ValueError("completed_cycles must not exceed num_cycles.")
@@ -123,6 +137,158 @@ class ApplianceTimes:
         self.pinned_start_datetime: Optional[DateTime] = None
         self.pinned_end_datetime: Optional[DateTime] = None
         self.pinned_run_date: Any = None
+        # All run starts reported for the planning day, the run in progress included.
+        self.reported_starts: list[DateTime] = []
+        # The end of these runs, if it is known: the time stamp by the one of their start.
+        self.reported_ends: dict[float, float] = {}
+        # Until when the count of completed cycles was reported as 0 on this day, a time stamp.
+        self.none_completed_until: Optional[float] = None
+        self.planning_time: Optional[DateTime] = None
+
+    def order_mask(self, start: DateTime, *, whole_run: bool) -> int:
+        """Return the cycles whose windows contain the run, or only its start, as a bit set."""
+        seconds = self.run_slots * self.slot_seconds if whole_run else 1
+        duration = to_duration(f"{seconds} seconds")
+        shared = self.settings.time_windows
+        if shared is not None and not self._windows_allow_run(shared.windows, start, duration):
+            return 0
+        mask = 0
+        for cycle in range(self.num_cycles):
+            windows = [
+                window
+                for window in (
+                    self.settings.cycle_time_windows.windows
+                    if self.settings.cycle_time_windows
+                    else []
+                )
+                if window.value is not None and int(window.value) == cycle
+            ]
+            if not windows or self._windows_allow_run(windows, start, duration, merge=True):
+                mask |= 1 << cycle
+        return mask
+
+    def order_masks(self, start: DateTime) -> set[int]:
+        """Return the orders a run may have served: by its whole run, its start, or any part.
+
+        Reports can be some seconds off, so a run for a window may start just before it opens
+        or end just after it closes. A larger mask is not more careful: it makes it easier to
+        match the run to another order. Each reading is therefore checked on its own.
+        """
+        touched = 0
+        offset = 0.0
+        duration = self.run_slots * self.slot_seconds
+        while offset < duration:
+            touched |= self.order_mask(start.add(seconds=offset), whole_run=False)
+            offset += 60
+        return {
+            self.order_mask(start, whole_run=True),
+            self.order_mask(start, whole_run=False),
+            touched,
+        }
+
+    def open_orders(self, now: DateTime) -> tuple[list[set[int]], int, set[int], int]:
+        """Return what is known of the runs of the planning day.
+
+        A run of a ONCE appliance counts for the day if it ended at midnight or later. A run of a
+        DAILY appliance counts for the day of its start. Runs of an appliance do not overlap, so
+        at most one run without a reported start may have begun on the day before.
+
+        Returns:
+            The masks of each run with a reported start, and of the run that may have begun on
+            the day before; the number of further runs, the masks these may have, and how many
+            runs are left.
+        """
+        day = now.date()
+        midnight = start_of_day(now)
+        once = self.schedule_mode == ConsumerScheduleMode.ONCE
+        starts = {
+            start.timestamp(): start
+            for start in self.reported_starts
+            if start.date() == day or (once and self._reached(start, midnight))
+        }
+        running = self.run_in_progress and (once or self.pinned_run_date == day)
+        if running and self.pinned_start_datetime is not None:
+            starts[self.pinned_start_datetime.timestamp()] = self.pinned_start_datetime
+        unknown = max(0, self.completed_cycles + int(running) - len(starts))
+        run_seconds = self.run_slots * self.slot_seconds
+        step = min(self.slot_seconds, 900)
+        possible = {0}
+        # The samples of a run are minutes apart, and other steps do not meet them.
+        if 0 < run_seconds < 86400 or (run_seconds > 0 and step % 60 == 0):
+            windows = self.settings.cycle_time_windows
+            masks = OrderMasks(
+                None if self.settings.time_windows is None else self.settings.time_windows.windows,
+                [
+                    [
+                        w
+                        for w in (windows.windows if windows else [])
+                        if w.value is not None and int(w.value) == cycle
+                    ]
+                    for cycle in range(self.num_cycles)
+                ],
+                run_seconds,
+            )
+            fast: Optional[OrderMasks] = masks
+            known = [masks.of_run(start) for start in starts.values()]
+        else:
+            fast = None
+            known = [self.order_masks(start) for start in starts.values()]
+        left = self.num_cycles - len(starts) - unknown
+        # Without a run left, no order is planned today, whatever these runs have served. The
+        # search is only worth it then if it is short.
+        if unknown and (left > 0 or (fast is not None and run_seconds < 86400)):
+            possible |= self._masks_of_starts(fast, midnight, now, step)
+            if once and not self._none_before(midnight):
+                # In steps back from midnight, so the first start is the earliest to reach it.
+                # The slots of a run can be longer than the run itself.
+                back = self.run_duration_seconds
+                if run_seconds >= 86400:
+                    back = back // step * step
+                before = self._masks_of_starts(
+                    fast, midnight.subtract(seconds=back), midnight, step
+                )
+                if not before <= possible:
+                    known.append(possible | before)
+                    unknown -= 1
+        return known, unknown, possible, left
+
+    def _masks_of_starts(
+        self, fast: Optional[OrderMasks], first: DateTime, last: DateTime, step: float
+    ) -> set[int]:
+        """Return the masks of the runs that may have started from the first to the last moment.
+
+        Args:
+            fast: The search, None to evaluate each start on its own.
+            first: First start, local and timezone aware.
+            last: No run started later.
+            step: Distance of two starts [s] if not every start is evaluated.
+        """
+        if fast is not None and self.run_slots * self.slot_seconds < 86400:
+            return fast.of_past(first, last)
+        if fast is not None:
+            return fast.of_samples(first, last, round(step / 60))
+        masks: set[int] = set()
+        moment = first
+        while moment.timestamp() <= last.timestamp():
+            masks |= self.order_masks(moment)
+            moment = moment.add(seconds=step)
+        return masks
+
+    def _none_before(self, midnight: DateTime) -> bool:
+        """Return whether no run of the day can have begun before midnight.
+
+        A run ends at the latest after ``STALE_RUN_FACTOR`` run durations. If no cycle was
+        completed by then, all completed cycles of the day are later runs.
+        """
+        latest_end = midnight.timestamp() + STALE_RUN_FACTOR * self.run_duration_seconds
+        return self.none_completed_until is not None and self.none_completed_until >= latest_end
+
+    def _reached(self, start: DateTime, moment: DateTime) -> bool:
+        """Return whether a reported run ended at the moment or later, see ``reported_ends``."""
+        end = self.reported_ends.get(start.timestamp())
+        if end is None:
+            end = start.timestamp() + self.run_duration_seconds
+        return end >= moment.timestamp()
 
     def _build_run_profile(self) -> None:
         """Build the per-slot energy [Wh] of a single complete run."""
@@ -305,6 +471,38 @@ class ApplianceTimes:
         )
         return earliest
 
+    def open_start_slots(
+        self,
+        *,
+        slot0: DateTime,
+        earliest_slot: int,
+        horizon_end_slot: int,
+        cycle_index: int,
+    ) -> list[int]:
+        """Return the start slots at which a run of one slot would be allowed.
+
+        Ignores the deadline; only starts that leave room for the full run before the horizon
+        end count. Tells a horizon in which no window is open (nothing to plan) from one in
+        which the open windows or the deadline leave no room for the full run.
+
+        Args:
+            slot0: Local, timezone aware start of slot 0.
+            earliest_slot: First slot the plan may use ("now").
+            horizon_end_slot: Exclusive upper bound; a run must end at or before.
+            cycle_index: Configured cycle index, independent of completed cycles.
+
+        Returns:
+            The start slots (may be empty).
+        """
+        return self._allowed_start_slots(
+            slot0=slot0,
+            earliest_slot=earliest_slot,
+            horizon_end_slot=min(horizon_end_slot, self.total_slots) - self.run_slots + 1,
+            cycle_index=cycle_index,
+            apply_deadline=False,
+            run_slots=1,
+        )
+
     def _allowed_start_slots(
         self,
         *,
@@ -313,9 +511,14 @@ class ApplianceTimes:
         horizon_end_slot: int,
         cycle_index: Optional[int] = None,
         apply_deadline: bool,
+        run_slots: Optional[int] = None,
     ) -> list[int]:
-        """Compute the allowed start slots for one set of constraints."""
-        run_slots = self.run_slots
+        """Compute the allowed start slots for one set of constraints.
+
+        ``run_slots`` replaces the length of the run, see ``open_start_slots``.
+        """
+        if run_slots is None:
+            run_slots = self.run_slots
         if run_slots <= 0:
             return []
         first_start = max(earliest_slot, 0)
@@ -369,10 +572,12 @@ class ApplianceTimes:
         intervals: list[tuple[float, float]] = []
         run_end = start + duration
         run_seconds = (run_end - start).total_seconds()
+        # Noon is never skipped, so each day back has the right date.
+        noon = start.replace(hour=12, minute=0, second=0, microsecond=0)
         for window in windows:
             days_back = math.ceil(window.duration.total_seconds() / 86400) + 1
             for offset in range(days_back + 1):
-                anchor = start.subtract(days=offset)
+                anchor = noon.subtract(days=offset)
                 if window.date is not None and anchor.date() != window.date:
                     continue
                 if window.day_of_week is not None and anchor.day_of_week != window.day_of_week:
@@ -445,16 +650,27 @@ class AppliancePlanInput:
         model: The appliance (run profile, run in progress).
         runs: The runs to plan, in chronological order of their allowed slots.
         min_gap_slots: Minimum distance between the starts of consecutive runs.
+        missing_runs: Number of due runs that do not fit and are not in ``runs``.
+        strict_rule: The strict rule was used, so runs may be left out that would be safe.
+        open_orders: The cycles that may still run on the first day, planned or not; None if the
+            completed cycles are counted from the first one.
     """
 
     model: ApplianceTimes
     runs: tuple[ApplianceRun, ...]
     min_gap_slots: int
-    run_dates: frozenset[Any] = field(default_factory=frozenset)
+    missing_runs: int = 0
+    strict_rule: bool = False
+    open_orders: Optional[OpenOrders] = None
 
 
 def plan_appliance(
-    model: ApplianceTimes, slot0: DateTime, start_slot: int = 0
+    model: ApplianceTimes,
+    slot0: DateTime,
+    start_slot: int = 0,
+    *,
+    allow_missing: bool = False,
+    strict: bool = False,
 ) -> AppliancePlanInput:
     """Compute the runs an appliance still has to make and the start slots of each.
 
@@ -466,9 +682,15 @@ def plan_appliance(
         model: The appliance, with its run in progress already pinned.
         slot0: Local, timezone aware start of slot 0.
         start_slot: First slot the plan may use.
+        allow_missing: Leave out runs that do not fit and count them in ``missing_runs``
+            instead of raising an error. Only the number of completed cycles is known, not
+            which ones. A cycle is therefore never planned without the earlier ones that are
+            still due that day: the next planning would take them as completed and plan this
+            cycle again.
 
     Raises:
-        ValueError: If a run has no valid start within its windows, deadline and horizon.
+        ApplianceDoesNotFitError: If a run has no valid start within its windows, deadline and
+            horizon, unless ``allow_missing`` is set.
     """
     first_date = slot0.date()
     cycles = range(model.num_cycles)
@@ -484,6 +706,10 @@ def plan_appliance(
             cycle_index=cycle,
         )
         relaxed_by_cycle[cycle] = model.deadline_relaxed
+    if allow_missing:
+        return _plan_open_orders(
+            model, slot0, earliest_slot, allowed_by_cycle, relaxed_by_cycle, strict
+        )
     groups: list[tuple[Any, int, list[int]]]
     if model.schedule_mode == ConsumerScheduleMode.ONCE:
         groups = [(None, c, allowed_by_cycle[c]) for c in cycles if c >= completed]
@@ -505,27 +731,173 @@ def plan_appliance(
         for date, cycle_slots in by_date.items():
             expected = {c for c in cycles if date != first_date or c >= completed}
             if set(cycle_slots) != expected:
-                raise ValueError(
+                raise ApplianceDoesNotFitError(
                     f"Home appliance '{model.device_id}' has no complete cycle schedule on {date}."
                 )
     runs: list[ApplianceRun] = []
     for date, cycle, allowed in groups:
         if not allowed:
-            raise ValueError(
+            raise ApplianceDoesNotFitError(
                 f"Home appliance '{model.device_id}' cycle {cycle} has no valid start within its "
                 "windows, deadline and control horizon."
             )
         runs.append(ApplianceRun(cycle, date, tuple(allowed), relaxed_by_cycle[cycle]))
     # The plan places the runs in this order; cycle numbers identify windows, they do not
     # impose a temporal order.
-    runs.sort(key=lambda run: (run.allowed_starts[0], run.allowed_starts[-1], run.cycle))
-    runs = _pin_relaxed_runs(runs, model.separation_slots)
+    runs.sort(key=_start_order)
+    separation = model.separation_slots
+    planned = _pin_relaxed_runs(runs, separation)
+    return AppliancePlanInput(model=model, runs=tuple(planned), min_gap_slots=separation)
+
+
+def _plan_open_orders(
+    model: ApplianceTimes,
+    slot0: DateTime,
+    earliest_slot: int,
+    allowed_by_cycle: dict[int, list[int]],
+    relaxed_by_cycle: dict[int, bool],
+    strict: bool,
+) -> AppliancePlanInput:
+    """Plan the orders that are open in every possible history, as many as fit.
+
+    Cycle numbers only name the orders, they do not impose an order.
+    """
+    separation = model.separation_slots
+    first_date = slot0.date()
+    once = model.schedule_mode == ConsumerScheduleMode.ONCE
+    by_date: dict[Any, list[ApplianceRun]] = {first_date: []}
+    for cycle, allowed in allowed_by_cycle.items():
+        slots: dict[Any, list[int]] = {}
+        for slot in allowed:
+            date = first_date if once else slot0.add(seconds=slot * model.slot_seconds).date()
+            slots.setdefault(date, []).append(slot)
+        for date, starts in slots.items():
+            by_date.setdefault(date, []).append(
+                ApplianceRun(cycle, None if once else date, tuple(starts), relaxed_by_cycle[cycle])
+            )
+    now = model.planning_time or slot0
+    known, unknown, possible, left = model.open_orders(now)
+    today = by_date.pop(first_date)
+    strict = strict or not exact_rule_applies(model.num_cycles)
+    if strict:
+        orders = OpenOrders(
+            model.num_cycles, left, touched=touched_orders(known, unknown, possible)
+        )
+    else:
+        orders = OpenOrders(
+            model.num_cycles,
+            left,
+            safe=safe_choices(model.num_cycles, known, unknown, possible),
+        )
+    chosen = _choose_orders(today, orders, separation)
+    # An order that is only left out to be careful is not missing: it may have been served.
+    missing = orders.most() - len(chosen) if once or today else 0
+    runs = chosen
+    for _, later in sorted(by_date.items()):
+        missing += model.num_cycles - len(later)
+        for run in sorted(later, key=_start_order):
+            option = sorted([*runs, run], key=_start_order)
+            if _fit_in_order(option, separation):
+                runs = option
+            else:
+                missing += 1
+    planned = _pin_relaxed_runs(runs, separation)
     return AppliancePlanInput(
         model=model,
-        runs=tuple(runs),
-        min_gap_slots=model.separation_slots,
-        run_dates=frozenset(run.date for run in runs if run.date is not None),
+        runs=tuple(planned),
+        min_gap_slots=separation,
+        missing_runs=missing,
+        strict_rule=strict,
+        open_orders=orders,
     )
+
+
+def _choose_orders(
+    runs: Sequence[ApplianceRun],
+    orders: OpenOrders,
+    separation: int,
+    *,
+    planned: int = 0,
+    earliest: int = 0,
+) -> list[ApplianceRun]:
+    """Return the runs of the first day to place: as many as are allowed and fit together.
+
+    The plan and the load estimate use this choice.
+
+    Args:
+        runs: The run of each order that has a start.
+        orders: The orders that may still be run.
+        separation: Slots between the starts of two runs.
+        planned: Orders (bit set) that are already planned and are no longer chosen.
+        earliest: First slot a run may start at.
+    """
+    if orders.safe is None:
+        chosen: list[ApplianceRun] = []
+        for run in sorted(runs, key=_start_order):
+            option = sorted([*chosen, run], key=_start_order)
+            choice = planned | sum(1 << run.cycle for run in option)
+            if orders.allows(choice) and _fit_in_order(option, separation, earliest):
+                chosen = option
+        return chosen
+    for size in range(min(len(runs), max(orders.left, 0)), 0, -1):
+        options = [
+            sorted(option, key=_start_order)
+            for option in itertools.combinations(runs, size)
+            if orders.allows(planned | sum(1 << run.cycle for run in option))
+        ]
+        options = [option for option in options if _fit_in_order(option, separation, earliest)]
+        if options:
+            return min(options, key=lambda option: sorted(r.allowed_starts[-1] for r in option))
+    return []
+
+
+def _may_run_today(planned: AppliancePlanInput, cycle: int, first_date: Any) -> bool:
+    """Return whether a cycle may run on the first day, if no other one does."""
+    if planned.open_orders is not None:
+        return planned.open_orders.allows(1 << cycle)
+    return cycle >= planned.model.completed_cycles_on(first_date)
+
+
+def _start_order(run: ApplianceRun) -> tuple[int, int, int]:
+    """Return the sort key of a run: by its earliest and latest start, then by cycle."""
+    return run.allowed_starts[0], run.allowed_starts[-1], run.cycle
+
+
+def _fit_in_order(runs: Sequence[ApplianceRun], separation: int, earliest: int = 0) -> bool:
+    """Return whether all runs fit one after the other, each at its earliest start."""
+    for run in runs:
+        start = next((slot for slot in run.allowed_starts if slot >= earliest), None)
+        if start is None:
+            return False
+        earliest = start + separation
+    return True
+
+
+def daily_run_has_no_room(planned: AppliancePlanInput, slot0: DateTime) -> bool:
+    """Return whether a daily appliance has no run although its windows are open.
+
+    They or the deadline are too short for the full run of a cycle that is still due. A horizon
+    in which no window is open has nothing to plan.
+
+    Args:
+        planned: The planning input of the appliance.
+        slot0: Local, timezone aware start of slot 0.
+    """
+    model = planned.model
+    if planned.runs or model.schedule_mode != ConsumerScheduleMode.DAILY:
+        return False
+    first_date = slot0.date()
+    for cycle in range(model.num_cycles):
+        for slot in model.open_start_slots(
+            slot0=slot0,
+            earliest_slot=model.next_cycle_earliest_slot(),
+            horizon_end_slot=model.total_slots,
+            cycle_index=cycle,
+        ):
+            date = slot0.add(seconds=slot * model.slot_seconds).date()
+            if date != first_date or _may_run_today(planned, cycle, first_date):
+                return True
+    return False
 
 
 def _pin_relaxed_runs(runs: list[ApplianceRun], separation: int) -> list[ApplianceRun]:
@@ -567,8 +939,8 @@ def estimate_daily_load(
         slot0: Local, timezone aware start of slot 0.
         start_slot: First slot of the range.
         end_slot: Exclusive end slot of the range.
-        skip_planned_days: Leave out local days whose run is already planned within the
-            horizon, so a day that straddles the horizon end is not counted twice.
+        skip_planned_days: Leave out the cycles that are already planned on a local day
+            within the horizon, so a day that straddles the horizon end is not counted twice.
 
     Returns:
         Load per slot over ``[start_slot, end_slot)``.
@@ -581,7 +953,6 @@ def estimate_daily_load(
         appliance = item.model
         if appliance.schedule_mode != ConsumerScheduleMode.DAILY:
             continue
-        completed = appliance.completed_cycles_on(first_date)
         # The configured appliance only spans the horizon, so its window logic cannot see the
         # tail: a probe sized to the estimated range shares the parameters (windows, earliest
         # start) but has no deadline.
@@ -599,18 +970,46 @@ def estimate_daily_load(
             )
             for slot in allowed:
                 date = slot0.add(seconds=slot * appliance.slot_seconds).date()
-                if date == first_date and cycle < completed:
+                if date == first_date and not _may_run_today(item, cycle, first_date):
                     continue
                 by_date.setdefault(date, {}).setdefault(cycle, []).append(slot)
+        after_planned: dict[Any, int] = {}
         if skip_planned_days:
-            by_date = {d: c for d, c in by_date.items() if d not in item.run_dates}
+            done = {(run.date, run.cycle) for run in item.runs}
+            by_date = {
+                date: {cycle: s for cycle, s in cycles.items() if (date, cycle) not in done}
+                for date, cycles in by_date.items()
+            }
+            # The planned runs end and keep their gap before any other run of their day, each
+            # at its earliest start after the run before, as in the plan.
+            earliest = 0
+            for run in item.runs:
+                start = next((slot for slot in run.allowed_starts if slot >= earliest), None)
+                earliest = (run.allowed_starts[0] if start is None else start) + item.min_gap_slots
+                after_planned[run.date] = max(after_planned.get(run.date, 0), earliest)
         gap_slots = appliance.run_slots + math.ceil(
             appliance.min_cycle_gap_h / appliance.slot_duration_h
         )
         first_start = max(start_slot, appliance.next_cycle_earliest_slot())
-        for cycle_slots in by_date.values():
-            earliest = first_start
-            for cycle in sorted(cycle_slots, key=lambda c: cycle_slots[c][0]):
+        for date, cycle_slots in by_date.items():
+            earliest = max(first_start, after_planned.get(date, 0))
+            order = sorted(cycle_slots, key=lambda c: cycle_slots[c][0])
+            if date == first_date and item.open_orders is not None:
+                possible = [
+                    ApplianceRun(cycle, date, free)
+                    for cycle, slots in cycle_slots.items()
+                    if (free := tuple(slot for slot in slots if slot >= earliest))
+                ]
+                planned = sum(1 << run.cycle for run in item.runs if run.date == date)
+                chosen = _choose_orders(
+                    possible,
+                    item.open_orders,
+                    gap_slots,
+                    planned=planned if skip_planned_days else 0,
+                    earliest=earliest,
+                )
+                order = [run.cycle for run in chosen]
+            for cycle in order:
                 starts = [slot for slot in cycle_slots[cycle] if slot >= earliest]
                 if not starts:
                     continue

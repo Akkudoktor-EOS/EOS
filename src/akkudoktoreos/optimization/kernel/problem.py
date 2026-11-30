@@ -5,14 +5,14 @@ devices with their initial state and the grid connection. ``Plan`` holds what an
 decides: one value per device and slot for each control. Neither knows how a plan is found.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 import numpy as np
 
 from akkudoktoreos.devices.models.appliance import ApplianceParams, pack_appliances
 from akkudoktoreos.devices.models.inverter import InverterParams, pack_inverters
-from akkudoktoreos.devices.models.storage import StorageParams, pack_storages
+from akkudoktoreos.devices.models.storage import StorageParams, levels_with_steps, pack_storages
 from akkudoktoreos.devices.models.thermal import ThermalParams
 from akkudoktoreos.optimization.kernel.selfconsumption import load_table
 
@@ -163,7 +163,11 @@ class PlanningProblem:
         cache: Optional[dict[str, Any]] = getattr(self, "_kernel_cache")
         if cache is not None:
             return cache
-        storages = self.batteries + self.vehicles
+        batteries = self.batteries
+        if self.grid.import_limit_w is not None:
+            # A battery that cannot take a level falls back to the next lower one it can set.
+            batteries = tuple(replace(b, charge_rates=levels_with_steps(b)) for b in batteries)
+        storages = batteries + self.vehicles
         fields, tables, rates, available = pack_storages(storages, self.slot_duration_h, self.slots)
         inverter_fields, curve_x, curve_y = pack_inverters(self.inverters)
         run_energy, run_slots, pinned = pack_appliances(self.appliances, self.slots)

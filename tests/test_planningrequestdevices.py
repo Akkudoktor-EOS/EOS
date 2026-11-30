@@ -6,6 +6,8 @@ times reach the task. The task runs through the search without a violation. Inco
 inconsistent configurations and forecasts are errors that name the cause.
 """
 
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -20,12 +22,20 @@ from test_requestfixtures import (
     resolve_task,
 )
 
+import akkudoktoreos
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.devices.profile.batteryprofile import BatteryProfileSettings
+from akkudoktoreos.devices.profile.profilestore import get_profile_store
+from akkudoktoreos.devices.settings.batteryresolution import BatterySocRangeError
+from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.objective import Objective
-from akkudoktoreos.optimization.planner import run_planning
+from akkudoktoreos.optimization.planner import run_planning, warm_start_of
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan
+from akkudoktoreos.server.rest.optimizecompat import (
+    ConfiguredCompatibilityPlanningRequest,
+)
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 MANY_DEVICES: dict[str, Any] = {
@@ -69,6 +79,7 @@ MANY_DEVICES: dict[str, Any] = {
     },
 }
 SOC = {"bat1": 40, "bat2": 70, "ev1": 20, "ev2": 30}
+SOC_BATTERIES = {"bat1": 40, "bat2": 70}
 
 
 @pytest.mark.asyncio
@@ -253,6 +264,199 @@ async def test_an_unknown_soc_starts_at_zero_percent(
     assert (await resolve_task(config_eos, devices, {"bat1": 33})).warnings == ()
 
 
+class TestApplianceThatDoesNotFit:
+    """Only the appliance is affected, the warnings name it and the other devices are planned."""
+
+    # The planning starts at 10:00 and has 24 hourly slots.
+    PAST_DEADLINE = {"deadline_datetime": "2020-01-01T00:00:00Z", "deadline_policy": "STRICT"}
+    WINDOWS = [
+        {"start_time": "06:00", "duration": "6 hours", "value": 0},
+        {"start_time": "16:00", "duration": "1 hour", "value": 1},
+    ]
+
+    @staticmethod
+    def devices(**washer: Any) -> dict[str, Any]:
+        """Return the battery devices with a dishwasher that fits and the given washer."""
+        return {
+            **{key: MANY_DEVICES[key] for key in ("batteries", "inverters")},
+            "home_appliances": {
+                "dishwasher": DISHWASHER,
+                "washer": {"consumption_wh": 900, "duration_h": 2, **washer},
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_is_left_out(
+        self, config_eos: ConfigEOS, fake_measurement: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        task = await resolve_task(config_eos, self.devices(**self.PAST_DEADLINE), SOC_BATTERIES)
+        assert task.appliance_ids == ("dishwasher",)
+        assert len(task.problem.appliances) == len(task.space.appliances) == 1
+        assert [(w.code, w.devices) for w in task.warnings] == [
+            ("appliance_not_planned", ["washer"])
+        ]
+        message = task.warnings[0].message
+        assert "no valid start" in message
+        assert message.endswith("See devices/home_appliances/washer/deadline_datetime.")
+        assert "2020" not in message  # no configuration values
+        assert "washer is left out" in caplog.text
+
+        outcome = run_planning(task)
+        assert task.warnings[0] in outcome.solution.warnings
+        assert outcome.solution.appliance_ids == ["dishwasher"]
+        resources = {
+            getattr(instruction, "resource_id", "")
+            for instruction in outcome.energy_management_plan.instructions
+        }
+        assert any("dishwasher" in name for name in resources)
+        assert not any("washer" in name.replace("dishwasher", "") for name in resources)
+        # An event on the appliance does not cancel the run either.
+        run_planning(task, changed_devices=["washer"])
+        with pytest.raises(ValueError, match="Unknown devices"):
+            run_planning(task, changed_devices=["dryer"])
+
+    @pytest.mark.asyncio
+    async def test_runs_the_cycles_that_fit(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        devices = self.devices(cycle_time_windows={"windows": self.WINDOWS})
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert task.appliance_ids == ("dishwasher", "washer")
+        assert task.problem.appliance_cycles[1] == 1
+        assert [(w.code, w.devices) for w in task.warnings] == [
+            ("appliance_cycles_reduced", ["washer"])
+        ]
+        assert "1 of 2 cycles" in task.warnings[0].message
+        # The windows and the duration share the cause.
+        assert task.warnings[0].message.endswith("See devices/home_appliances/washer.")
+        start = int(run_planning(task).plan.appliance_starts[1, 0])
+        assert start in task.space.appliances[1].allowed_starts[0]
+
+    @pytest.mark.asyncio
+    async def test_gap_that_prevents_a_cycle_is_reported(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """The search leaves such a cycle out, which was not reported."""
+        devices = self.devices(num_cycles=2, min_cycle_gap_h=23)
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert [(w.code, w.devices) for w in task.warnings] == [
+            ("appliance_cycles_reduced", ["washer"])
+        ]
+        assert task.warnings[0].message.endswith(
+            "minimum gap. See devices/home_appliances/washer/min_cycle_gap_h."
+        )
+        assert sum(run_planning(task).plan.appliance_starts[1] >= 0) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"num_cycles": 2, **PAST_DEADLINE},
+            # The window is too short for a run on any day.
+            {
+                "schedule_mode": "DAILY",
+                "time_windows": {"windows": [{"start_time": "00:00", "duration": "1 hour"}]},
+            },
+        ],
+        ids=["once", "daily"],
+    )
+    async def test_run_in_progress_is_kept(
+        self, config_eos: ConfigEOS, fake_measurement: Any, extra: dict[str, Any]
+    ) -> None:
+        await resolve_task(config_eos, self.devices(), SOC_BATTERIES)  # sets the run start
+        now = ems_eos.observation_datetime
+        fake_measurement.histories["washer.run_started_at"] = [
+            (now.subtract(seconds=60), now.subtract(minutes=30).timestamp())
+        ]
+        task = await resolve_task(config_eos, self.devices(**extra), SOC_BATTERIES)
+        assert task.appliance_ids == ("dishwasher", "washer")
+        assert task.appliance_pinned_end_slots[1] > 0
+        assert sum(task.problem.appliances[1].pinned_load_wh or ()) > 0.0
+        assert [w.devices for w in task.warnings] == [["washer"]]
+        assert run_planning(task).solution.appliance_ids == ["dishwasher", "washer"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("extra", "path"),
+        [
+            (
+                {"time_windows": {"windows": [{"start_time": "12:00", "duration": "1 hour"}]}},
+                "devices/home_appliances/washer.",
+            ),
+            (PAST_DEADLINE, "devices/home_appliances/washer/deadline_datetime."),
+            ({"earliest_start_datetime": "2100-01-01T00:00:00Z"}, None),
+            ({}, None),
+        ],
+        ids=["short-window", "past-strict-deadline", "not-open-yet", "fits"],
+    )
+    async def test_daily_without_room_is_reported_but_not_a_closed_window(
+        self,
+        config_eos: ConfigEOS,
+        fake_measurement: Any,
+        extra: dict[str, Any],
+        path: str | None,
+    ) -> None:
+        devices = self.devices(schedule_mode="DAILY", **extra)
+        task = await resolve_task(config_eos, devices, SOC_BATTERIES)
+        assert task.appliance_ids == ("dishwasher", "washer")
+        assert [w.code for w in task.warnings] == (
+            [] if path is None else ["appliance_not_planned"]
+        )
+        assert all(w.message.endswith(f"See {path}") for w in task.warnings)
+
+    @pytest.mark.asyncio
+    async def test_v1_optimize_plans_a_run_in_progress(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """Further cycles that do not fit do not keep the other devices without a plan."""
+        devices = self.devices(num_cycles=2, **self.PAST_DEADLINE)
+        devices["batteries"] = {"bat1": MANY_DEVICES["batteries"]["bat1"]}
+        devices["inverters"] = {"inv1": MANY_DEVICES["inverters"]["inv1"]}
+        await resolve_task(config_eos, devices, {"bat1": 40})  # sets the run start
+        now = ems_eos.observation_datetime
+        fake_measurement.histories["washer.run_started_at"] = [
+            (now.subtract(seconds=60), now.subtract(minutes=30).timestamp())
+        ]
+        task = await ConfiguredCompatibilityPlanningRequest(
+            soc={"bat1": 40},
+            forecasts=RuntimeForecasts(**forecast_series("optimize_input_1.json", 3600)),
+        ).resolve()
+        assert task.appliance_pinned_end_slots[1] > 0
+        assert [w.code for w in task.warnings] == ["appliance_cycles_reduced"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("washer", "error"),
+        [
+            (PAST_DEADLINE, "washer is left out"),
+            ({"cycle_time_windows": {"windows": WINDOWS}}, "1 of 2 cycles"),
+            ({"num_cycles": 2, "min_cycle_gap_h": 23}, "minimum gap"),
+            ({"schedule_mode": "DAILY", **PAST_DEADLINE}, None),
+            ({}, None),
+        ],
+    )
+    async def test_v1_optimize_fails_as_its_response_has_no_warnings(
+        self,
+        config_eos: ConfigEOS,
+        fake_measurement: Any,
+        washer: dict[str, Any],
+        error: str | None,
+    ) -> None:
+        devices = self.devices(**washer)
+        devices["batteries"] = {"bat1": MANY_DEVICES["batteries"]["bat1"]}
+        devices["inverters"] = {"inv1": MANY_DEVICES["inverters"]["inv1"]}
+        await resolve_task(config_eos, devices, {"bat1": 40})  # configures the devices
+        request = ConfiguredCompatibilityPlanningRequest(
+            soc={"bat1": 40},
+            forecasts=RuntimeForecasts(**forecast_series("optimize_input_1.json", 3600)),
+        )
+        if error is None:
+            assert (await request.resolve()).appliance_ids == ("dishwasher", "washer")
+        else:
+            with pytest.raises(ValueError, match=error):
+                await request.resolve()
+
+
 @pytest.mark.asyncio
 async def test_an_unknown_vehicle_soc_is_reported_like_a_battery_soc(
     config_eos: ConfigEOS, fake_measurement: Any
@@ -426,3 +630,430 @@ async def test_a_reachable_target_gives_no_warning(
         {"bat1": 50, "ev1": 30},
     )
     assert run_planning(task).solution.warnings == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("interval", "start", "charge_start", "first"),
+    [
+        # A slot that begins before the charge start is not used, one that begins at it is.
+        (3600, "2026-09-16T10:00:00+02:00", "2026-09-16T14:00:00+02:00", 4),
+        (3600, "2026-09-16T10:00:00+02:00", "2026-09-16T14:00:01+02:00", 5),
+        (900, "2026-09-16T10:00:00+02:00", "2026-09-16T14:00:00+02:00", 16),
+        (900, "2026-09-16T10:00:00+02:00", "2026-09-16T14:08:00+02:00", 17),
+        # The same moment in another timezone, and a naive time, which is local.
+        (900, "2026-09-16T10:00:00+02:00", "2026-09-16T12:08:00+00:00", 17),
+        (900, "2026-09-16T10:00:00+02:00", "2026-09-16T14:08:00", 17),
+        # A moment already reached is no limit, also within the slot that runs.
+        (900, "2026-09-16T10:08:00+02:00", "2026-09-16T09:00:00+02:00", 0),
+        (900, "2026-09-16T10:08:00+02:00", "2026-09-16T10:05:00+02:00", 0),
+        (900, "2026-09-16T10:08:00+02:00", "2026-09-16T10:08:00+02:00", 0),
+        # A moment ahead within the slot that runs: the slot is not used.
+        (900, "2026-09-16T10:08:00+02:00", "2026-09-16T10:10:00+02:00", 1),
+        (3600, "2026-09-16T10:08:00+02:00", "2026-09-16T10:59:00+02:00", 1),
+        # After the horizon: the vehicle cannot charge at all.
+        (3600, "2026-09-16T10:00:00+02:00", "2026-09-17T10:00:00+02:00", 24),
+        (3600, "2026-09-16T10:00:00+02:00", "2026-09-19T10:00:00+02:00", 24),
+    ],
+)
+async def test_a_vehicle_does_not_charge_before_its_charge_start(
+    interval: int,
+    start: str,
+    charge_start: str,
+    first: int,
+    config_eos: ConfigEOS,
+    fake_measurement: Any,
+    set_other_timezone: Any,
+) -> None:
+    """The charge start limits the slots of the vehicle, never those of a stationary battery."""
+    set_other_timezone("Europe/Berlin")
+    devices = vehicle_devices({**VEHICLE, "charge_start_datetime": charge_start})
+    devices["batteries"]["bat1"] = {**BATTERY, "charge_start_datetime": charge_start}
+    task = await resolve_task(
+        config_eos, devices, {"bat1": 50, "ev1": 70}, interval=interval, start=start
+    )
+    available = task.problem.vehicles[0].available
+    if first == 0:
+        assert available is None
+    else:
+        assert available == tuple(slot >= first for slot in range(task.problem.slots))
+    assert task.problem.batteries[0].available is None
+    # The target still applies at the end of the horizon.
+    assert task.objective.vehicle_targets[0].deadline_slot is None
+    assert task.warnings == ()
+
+
+@pytest.mark.asyncio
+async def test_the_search_keeps_the_charge_start_also_with_an_older_plan(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """Neither a search from scratch nor the plan of a run without the limit charges before it."""
+    soc = {"bat1": 50, "ev1": 60}
+    free = await resolve_task(config_eos, vehicle_devices({**VEHICLE}), soc)
+    before = run_planning(free)
+    assert before.plan.vehicle_charge[0, :8].any()  # it would charge in the early hours
+    limited = {**VEHICLE, "charge_start_datetime": "2026-09-16T18:00:00+02:00"}
+    task = await resolve_task(config_eos, vehicle_devices(limited), soc)
+    cold = run_planning(task)
+    warm = run_planning(task, warm_start_of(free, before.plan), ("ev1",))
+    for outcome in (cold, warm):
+        assert not outcome.plan.vehicle_charge[0, :8].any()
+        assert outcome.plan.vehicle_charge[0, 8:].any()
+        assert outcome.result.vehicle_soc_pct[0, 8] == pytest.approx(60.0)
+        assert outcome.breakdown.vehicle_target_penalty_eur == 0.0
+        assert outcome.solution.warnings == []
+
+
+@pytest.mark.asyncio
+async def test_the_charge_start_and_the_plug_in_times_both_limit_a_vehicle(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    devices = vehicle_devices({**VEHICLE, "charge_start_datetime": "2026-09-16T13:00:00+02:00"})
+    for window, expected in (
+        ([slot < 10 for slot in range(24)], [3 <= slot < 10 for slot in range(24)]),
+        ([slot >= 6 for slot in range(24)], [slot >= 6 for slot in range(24)]),
+        ([slot < 2 for slot in range(24)], [False] * 24),  # gone before the charge start
+        ([False] * 24, [False] * 24),
+    ):
+        task = await resolve_task(
+            config_eos,
+            devices,
+            {"bat1": 50, "ev1": 70},
+            request_extra={"vehicle_available": {"ev1": window}},
+        )
+        assert task.problem.vehicles[0].available == tuple(expected)
+        if not any(expected):
+            assert not run_planning(task).plan.vehicle_charge.any()
+    with pytest.raises(ValueError, match="need 24 values"):
+        await resolve_task(
+            config_eos,
+            devices,
+            {"bat1": 50, "ev1": 70},
+            request_extra={"vehicle_available": {"ev1": [True] * 5}},
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("limits", "deadline", "warned"),
+    [
+        # Not after the charge start: no plan can meet it, the target applies at the end.
+        ({"min_soc_deadline_datetime": "2026-09-16T12:00:00+02:00"}, None, True),
+        ({"min_soc_deadline_datetime": "2026-09-16T14:00:00+02:00"}, None, True),
+        ({"min_soc_deadline_datetime": "2026-09-16T08:00:00+02:00"}, None, True),
+        ({"min_soc_max_duration_h": 3.0}, None, True),
+        # The earlier one counts.
+        (
+            {
+                "min_soc_deadline_datetime": "2026-09-16T18:00:00+02:00",
+                "min_soc_max_duration_h": 2.0,
+            },
+            None,
+            True,
+        ),
+        # After it: kept, even where no whole slot is left.
+        ({"min_soc_deadline_datetime": "2026-09-16T14:30:00+02:00"}, 4, False),
+        ({"min_soc_deadline_datetime": "2026-09-16T18:00:00+02:00"}, 8, False),
+        ({"min_soc_max_duration_h": 9.0}, 9, False),
+        # Beyond the last possible date: no limit, and no error.
+        ({"min_soc_max_duration_h": 1e8}, None, False),
+        (
+            {
+                "min_soc_deadline_datetime": "2026-09-16T14:00:00+02:00",
+                "min_soc_max_duration_h": 1e8,
+            },
+            None,
+            True,
+        ),
+    ],
+)
+async def test_a_deadline_before_the_charge_start_moves_to_the_end_of_the_horizon(
+    limits: dict[str, Any],
+    deadline: Any,
+    warned: bool,
+    config_eos: ConfigEOS,
+    fake_measurement: Any,
+) -> None:
+    vehicle = {**VEHICLE, **limits, "charge_start_datetime": "2026-09-16T14:00:00+02:00"}
+    task = await resolve_task(config_eos, vehicle_devices(vehicle), {"bat1": 50, "ev1": 70})
+    assert task.objective.vehicle_targets[0].deadline_slot == deadline
+    adjusted = [w for w in task.warnings if w.code == "vehicle_deadline_adjusted"]
+    assert [w.devices for w in adjusted] == ([["ev1"]] if warned else [])
+    assert all("applies at the end of the horizon" in w.message for w in adjusted)
+    assert all("not after its charge start" in w.message for w in adjusted)
+    outcome = run_planning(task)
+    assert not outcome.plan.vehicle_charge[0, :4].any()
+    if deadline == 4:  # no slot between the charge start and the departure
+        codes = [w.code for w in outcome.solution.warnings]
+        assert codes == ["vehicle_target_unreachable"]
+    else:
+        assert outcome.breakdown.vehicle_target_penalty_eur == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("duration_h", "warned"),
+    [(1.1, True), (1.1 + 1.0 / 3600.0, False), (1.1 - 1.0 / 3600.0, True)],
+)
+async def test_a_duration_that_ends_at_the_charge_start_is_not_after_it(
+    duration_h: float, warned: bool, config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """1.1 h are slightly more than 3960 s as a float, but the same moment as 11:06."""
+    assert 1.1 * 3600 > 3960.0
+    vehicle = {
+        **VEHICLE,
+        "min_soc_max_duration_h": duration_h,
+        "charge_start_datetime": "2026-09-16T11:06:00+02:00",
+    }
+    task = await resolve_task(config_eos, vehicle_devices(vehicle), {"bat1": 50, "ev1": 70})
+    codes = [warning.code for warning in task.warnings]
+    assert codes == (["vehicle_deadline_adjusted"] if warned else [])
+    assert task.objective.vehicle_targets[0].deadline_slot == (None if warned else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interval", [900, 3600])
+@pytest.mark.parametrize("plugged_in", [True, False])
+async def test_a_vehicle_above_its_target_charges_only_for_the_value_steps(
+    interval: int, plugged_in: bool, config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """80 % now, target 50 %, maximum 90 %: cheap energy is worth it up to the maximum."""
+    per_hour = 3600 // interval
+    vehicle = {
+        **CHARGER_11KW,
+        "charge_rates": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "min_soc_percentage": 50,
+        "max_soc_percentage": 90,
+    }
+    series = forecast_series("optimize_input_1.json", interval)
+    count = len(series["total_load"])
+    series["electricity_price_per_wh"] = [1e-4] * count
+    series["feed_in_tariff_per_wh"] = [8e-5] * count
+    series["pv_forecast_wh"] = [0.0] * count
+    window = [plugged_in] * (24 * per_hour)
+
+    async def plan(steps: Any) -> Any:
+        devices = vehicle_devices({**vehicle, "soc_value_steps": steps})
+        del devices["batteries"]
+        del devices["inverters"]["inv1"]["battery_id"]
+        task = await resolve_task(
+            config_eos,
+            devices,
+            {"ev1": 80},
+            interval=interval,
+            forecasts=series,
+            request_extra={"vehicle_available": {"ev1": window}},
+        )
+        return run_planning(task)
+
+    for steps in (None, [], [[90, 0.05]]):  # no value, or less than the energy costs
+        outcome = await plan(steps)
+        assert not outcome.plan.vehicle_charge.any()
+    outcome = await plan([[90, 0.25]])
+    reached = outcome.result.final_soc_wh[0] / outcome.task.problem.vehicles[0].capacity_wh * 100.0
+    if plugged_in:
+        assert reached == pytest.approx(90.0)
+        credit = 0.4 * 60.0 * 0.25  # 24 kWh between the target and 90 %, all worth 0.25 EUR
+        assert outcome.solution.objective["vehicle_value_eur"] == pytest.approx(credit)
+    else:
+        assert not outcome.plan.vehicle_charge.any()
+        assert reached == pytest.approx(80.0)
+    assert outcome.solution.warnings == []
+
+
+@pytest.mark.asyncio
+async def test_the_target_comes_first_and_the_value_never_replaces_it(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """A target out of reach is still charged as far as possible and reported, with any value."""
+    steps = [[90, 0.0], [100, 0.0]], [[90, 0.9], [100, 0.5]]
+    for value_steps in steps:
+        vehicle = {**CHARGER_11KW, "min_soc_max_duration_h": 2.0, "soc_value_steps": value_steps}
+        task = await resolve_task(config_eos, vehicle_devices(vehicle), {"bat1": 50, "ev1": 30})
+        assert task.objective.vehicle_targets[0].value_steps == tuple(map(tuple, value_steps))
+        outcome = run_planning(task)
+        assert outcome.plan.vehicle_charge[0, :2].all()
+        assert not outcome.plan.vehicle_charge[0, 2:].any()
+        assert [w.code for w in outcome.solution.warnings] == ["vehicle_target_unreachable"]
+        assert outcome.solution.objective["vehicle_value_eur"] == 0.0
+
+
+def valued_vehicle(amount: float, capacity_wh: float = 60_000) -> dict[str, Any]:
+    adjustment = {"nominal_capacity_wh": capacity_wh, "max_charge_power_w": 11000}
+    return {
+        **CHARGER_11KW,
+        "min_soc_percentage": 0,
+        "profile_adjustment": adjustment,
+        "soc_value_steps": [[100, amount]],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("amount", "capacity_wh", "vehicles"),
+    [(2e306, 60_000, 2), (1e303, 100_000_000, 2), (1e12, 10**300, 1)],
+)
+async def test_the_value_of_all_vehicles_has_to_be_finite(
+    amount: float,
+    capacity_wh: int,
+    vehicles: int,
+    config_eos: ConfigEOS,
+    fake_measurement: Any,
+) -> None:
+    """Two values that are finite on their own can be infinite together."""
+    devices = vehicle_devices(valued_vehicle(amount, capacity_wh))
+    if vehicles == 2:
+        devices["electric_vehicles"]["ev2"] = valued_vehicle(amount, capacity_wh)
+    path = r"devices\.electric_vehicles\."
+    names = ", ".join(f"{path}ev{n}.soc_value_steps" for n in range(1, vehicles + 1))
+    cause = f"^{names}: the amounts are too large .*profile_adjustment.nominal_capacity_wh"
+    soc = {f"ev{n}": 80 for n in range(1, vehicles + 1)}
+    with pytest.raises(ValueError, match=cause) as error:
+        await resolve_task(config_eos, devices, {"bat1": 50, **soc})
+    assert "inf" not in str(error.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount", [0.3, 100_000.0])
+async def test_vehicles_with_normal_and_high_values_are_planned(
+    amount: float, config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    devices = vehicle_devices(valued_vehicle(amount))
+    devices["electric_vehicles"]["ev2"] = valued_vehicle(amount)
+    task = await resolve_task(config_eos, devices, {"bat1": 50, "ev1": 80, "ev2": 80})
+    outcome = run_planning(task)
+    assert outcome.breakdown.vehicle_value_eur >= 2 * 48 * amount  # at least the first 80 %
+    assert np.isfinite(outcome.breakdown.total_eur)
+
+
+@pytest.mark.asyncio
+async def test_an_objective_that_is_only_infinite_with_the_other_costs_is_an_error(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """The value of the vehicle and the revenue are finite, but not their sum."""
+    soc = {"bat1": 50, "ev1": 99}
+
+    async def task_with(amount: float, tariff: float) -> Any:
+        series = forecast_series("optimize_input_1.json", 3600)
+        series["feed_in_tariff_per_wh"] = [tariff] * len(series["feed_in_tariff_per_wh"])
+        devices = vehicle_devices(valued_vehicle(amount))
+        return await resolve_task(config_eos, devices, soc, forecasts=series)
+
+    value = run_planning(await task_with(2.9e306, 7e-5)).breakdown
+    assert np.isfinite(value.total_eur) and value.vehicle_value_eur > 1.7e308
+    revenue = run_planning(await task_with(0.3, 1e303))
+    assert np.isfinite(revenue.breakdown.total_eur) and revenue.result.total_revenue_eur > 1e307
+    task = await task_with(2.9e306, 1e303)
+    with pytest.raises(ValueError, match="^The objective of the plan is not finite"):
+        run_planning(task)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("capacity_wh", "amount"),
+    [(1_000_000, 10.0), (5_000_000, 0.5), (5_000_000, 2000.0), (100_000_000, 10.0)],
+)
+async def test_very_large_storages_with_realistic_values_are_never_rejected(
+    capacity_wh: int, amount: float, config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """Up to 100 MWh at the highest price of the European intraday markets, about 10 EUR."""
+    adjustment = {"nominal_capacity_wh": capacity_wh, "max_charge_power_w": 500_000}
+    vehicle = {
+        **CHARGER_11KW,
+        "profile_adjustment": adjustment,
+        "soc_value_steps": [[100, amount]],
+    }
+    task = await resolve_task(config_eos, vehicle_devices(vehicle), {"bat1": 50, "ev1": 30})
+    assert task.objective.vehicle_targets[0].value_steps == ((100.0, amount),)
+
+
+# ------------------------------------------------------------------------- the SoC range
+
+# Every packaged profile, so a new one is covered as well.
+PROFILES = sorted(
+    path.stem
+    for path in (Path(akkudoktoreos.__file__).parent / "data/profile/battery").glob("*.json")
+)
+ONE_BATTERY: dict[str, Any] = {
+    "batteries": {"bat1": BATTERY},
+    "inverters": {"inv1": {"battery_id": "bat1", "profile_adjustment": {"nominal_power_w": 8000}}},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", PROFILES)
+@pytest.mark.parametrize("limits", [(0, 0), (5, 5), (0, 5), (10, 90), (0, 100), (100, 100)])
+async def test_every_valid_soc_range_reaches_the_planner_unchanged(
+    limits: tuple[int, int], profile: str, config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    low, high = limits
+    battery = {
+        **BATTERY,
+        "battery_profile": profile,
+        "min_soc_percentage": low,
+        "max_soc_percentage": high,
+    }
+    task = await resolve_task(
+        config_eos, {**ONE_BATTERY, "batteries": {"bat1": battery}}, {"bat1": 50}
+    )
+    unit = task.problem.batteries[0]
+    assert (unit.min_soc_pct, unit.max_soc_pct) == (low, high)
+
+
+def narrow_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let every battery use the generic profile with the technical bounds 10 ... 95 %."""
+    generic = get_profile_store().get(BatteryProfileSettings, "generic-lfp")
+    narrow = replace(generic, technical_min_soc_percent=10.0, technical_max_soc_percent=95.0)
+    monkeypatch.setattr(BatteriesCommonSettings, "_load_battery_profile", lambda self: narrow)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [((0, 100), (10, 95)), ((5, 50), (10, 50)), ((0, 10), (10, 10)), ((95, 100), (95, 95))],
+)
+async def test_a_range_partly_outside_the_profile_is_narrowed(
+    limits: tuple[int, int],
+    expected: tuple[int, int],
+    config_eos: ConfigEOS,
+    fake_measurement: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    narrow_profile(monkeypatch)
+    battery = {**BATTERY, "min_soc_percentage": limits[0], "max_soc_percentage": limits[1]}
+    task = await resolve_task(
+        config_eos, {**ONE_BATTERY, "batteries": {"bat1": battery}}, {"bat1": 50}
+    )
+    unit = task.problem.batteries[0]
+    assert (unit.min_soc_pct, unit.max_soc_pct) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limits", [(0, 5), (96, 100)])
+async def test_a_range_outside_the_profile_gives_no_planning_task(
+    limits: tuple[int, int],
+    config_eos: ConfigEOS,
+    fake_measurement: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A valid setting that the profile excludes: the planner never gets wider limits."""
+    narrow_profile(monkeypatch)
+    battery = {**BATTERY, "min_soc_percentage": limits[0], "max_soc_percentage": limits[1]}
+    with pytest.raises(BatterySocRangeError, match="'bat1'.*technical SoC bounds"):
+        await resolve_task(
+            config_eos, {**ONE_BATTERY, "batteries": {"bat1": battery}}, {"bat1": 50}
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_empty_range_of_a_vehicle_does_not_cancel_the_run(
+    config_eos: ConfigEOS, fake_measurement: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Today's values of a vehicle: the target falls to the lower bound of the profile."""
+    narrow_profile(monkeypatch)
+    vehicle = {**VEHICLE, "min_soc_percentage": 98, "max_soc_percentage": 100}
+    task = await resolve_task(
+        config_eos, {**ONE_BATTERY, "electric_vehicles": {"ev1": vehicle}}, {"bat1": 50, "ev1": 20}
+    )
+    assert task.objective.vehicle_targets[0].target_soc_pct == 10.0
+    assert task.problem.vehicles[0].max_soc_pct == 95.0

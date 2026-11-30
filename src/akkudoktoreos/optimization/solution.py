@@ -345,9 +345,7 @@ def solution_frames(
         frame["genetic_discharge_allowed_factor"] = battery_column(
             (plan.battery_discharge_limit > 0).astype(float)
         )
-        frame["genetic_battery_grid_export_allowed_factor"] = battery_column(
-            (plan.battery_export > 0).astype(float)
-        )
+        frame["genetic_battery_grid_export_allowed_factor"] = battery_column(plan.battery_export)
     if len(task.vehicle_ids) <= 1:
         frame["genetic_ev_charge_factor"] = (
             plan.vehicle_charge[0].tolist() if task.vehicle_ids else [0.0] * slots
@@ -417,7 +415,9 @@ def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagemen
         comment="OHMRAKEL42 energy management plan.",
     )
 
-    def add(resource: str, modes: list[tuple[str, float]], kind: type) -> None:
+    def add(
+        resource: str, modes: list[tuple[str, float]], kind: type, **fields: Optional[float]
+    ) -> None:
         last: Optional[tuple[str, float]] = None
         for slot, (mode, factor) in enumerate(modes):
             if (mode, factor) == last:
@@ -430,16 +430,20 @@ def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagemen
                     actuator_id=resource,
                     operation_mode_id=mode,
                     operation_mode_factor=factor,
+                    **fields,
                 )
             )
 
     for number, device in enumerate(task.battery_ids):
-        add(device, battery_modes(task, plan, number), FRBCInstruction)
+        shaves = task.problem.batteries[number].peak_shaving
+        threshold = task.problem.grid.import_limit_w if shaves else None
+        modes = battery_modes(task, plan, number)
+        add(device, modes, FRBCInstruction, peak_shaving_threshold_w=threshold)
     for number, device in enumerate(task.vehicle_ids):
         add(device, vehicle_modes(plan, number), FRBCInstruction)
     for number, device in enumerate(task.appliance_ids):
         running = appliance_running(task, plan, number)
-        modes: list[tuple[str, float]] = [
+        modes = [
             (ApplianceOperationMode.RUN if run else ApplianceOperationMode.OFF, 1.0)
             for run in running
         ]
@@ -706,7 +710,7 @@ def terminal_value_of(
     mode = task.objective.terminal_value.mode
     slot_h = task.grid.slot_duration_h
     control_hours = task.problem.slots * slot_h
-    requested = task.grid.requested_tail_slots * slot_h
+    requested = task.grid.configured_tail_slots * slot_h
     effective = task.forecasts.tail_slots * slot_h
     value_curve: Optional[TerminalValueCurveReport] = None
     operating: Optional[float] = None
@@ -734,17 +738,18 @@ def terminal_value_of(
         plan = tail_plan(curve, terminal_energy_wh, control_hours)
         diagnostics = tail_diagnostics(curve)
     reasons: list[str] = []
+    cause = ", ".join(task.forecasts.tail_limited_by) or "prediction.hours"
     if requested <= 0:
         reasons.append("No tail requested (tail_horizon_hours is 0).")
     elif effective <= 0:
         reasons.append(
-            f"No tail: the forecasts end with the control horizon (requested {requested:g} h); "
-            "the continuation value starts there."
+            f"No tail: the forecasts end with the control horizon (requested {requested:g} h, "
+            f"limited by {cause}); the continuation value starts there."
         )
     elif effective < requested:
         reasons.append(
             f"Tail shortened: requested {requested:g} h, effective {effective:g} h "
-            "(forecasts end earlier); the continuation value starts at the tail end."
+            f"(limited by {cause}); the continuation value starts at the tail end."
         )
     return TerminalValueReport(
         control_horizon_hours=control_hours,
@@ -786,6 +791,7 @@ def build_outcome(
         "balance_eur": breakdown.balance_eur,
         "terminal_value_eur": breakdown.terminal_value_eur,
         "vehicle_target_penalty_eur": breakdown.vehicle_target_penalty_eur,
+        "vehicle_value_eur": breakdown.vehicle_value_eur,
         "full_charge_penalty_eur": breakdown.full_charge_penalty_eur,
         "ac_break_even_penalty_eur": breakdown.ac_break_even_penalty_eur,
         "import_limit_penalty_eur": breakdown.import_limit_penalty_eur,

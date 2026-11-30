@@ -1,7 +1,10 @@
 """Migrate config file to actual version."""
 
 import json
+import os
 import shutil
+import stat
+import tempfile
 import types
 from pathlib import Path
 from typing import (
@@ -10,6 +13,7 @@ from typing import (
     Callable,
     Dict,
     List,
+    Optional,
     Set,
     Tuple,
     Union,
@@ -22,6 +26,15 @@ from loguru import logger
 
 from akkudoktoreos.core.pydantic import BaseModel
 from akkudoktoreos.core.version import __version__
+from akkudoktoreos.devices.settings.formersettings import (
+    FORMER_FIELDS,
+    PROFILE_KEYS,
+    convert_former_device,
+    has_former_fields,
+    is_former_version,
+    move_former_import_limit,
+    uses_direct_marketing,
+)
 
 if TYPE_CHECKING:
     # There are circular dependencies - only import here for type checking
@@ -30,10 +43,27 @@ if TYPE_CHECKING:
 
 _KEEP_DEFAULT = object()
 
+# Device collections that were lists and are maps keyed by device id now, with the
+# prefix of the key a device without device_id gets: "bat" + list position -> "bat0".
+_DEVICE_KEY_PREFIXES = {
+    "batteries": "bat",
+    "electric_vehicles": "ev",
+    "inverters": "inv",
+    "home_appliances": "appliance",
+}
+
 
 # -----------------------------
 # Migration helpers
 # -----------------------------
+
+
+def _device_key(item: Dict[str, Any], prefix: str, index: int) -> Any:
+    """Return the map key of the device at list position *index* of an old device list.
+
+    The key is the device's own ``device_id``, otherwise *prefix* + *index*.
+    """
+    return item.get("device_id") or f"{prefix}{index}"
 
 
 def _list_to_device_dict(
@@ -60,9 +90,7 @@ def _list_to_device_dict(
             if not isinstance(original, dict):
                 raise ValueError("Device settings must be an object")
             item = dict(original)
-            key = (
-                (item.get("device_id") or f"{prefix}{index}") if isinstance(value, list) else index
-            )
+            key = _device_key(item, prefix, index) if isinstance(value, list) else index
             if not isinstance(key, str):
                 raise ValueError("Device identifiers must be strings")
             if key in result:
@@ -242,24 +270,19 @@ def _migrate_config_entity_ids(value: Any) -> Any:
 
     E.g. ``devices/batteries/bat0/capacity_wh`` becomes
     ``devices/batteries/bat0/profile_adjustment/nominal_capacity_wh``. Paths of
-    fields that are computed now are dropped, because they cannot be set.
+    fields that the battery profile provides now are dropped, because they cannot be set.
     """
     if not isinstance(value, dict):
         return value
     moved = dict(_BATTERY_FIELDS_TO_ADJUSTMENT)
-    inverter_moved = dict(_INVERTER_FIELDS_TO_ADJUSTMENT)
+    moved.update((name, field) for name, (field, _) in FORMER_FIELDS["batteries"].items())
+    inverter_moved = {name: field for name, (field, _) in FORMER_FIELDS["inverters"].items()}
     result: Dict[str, Any] = {}
     for path, entity_id in value.items():
         parts = path.strip("/").split("/") if isinstance(path, str) else []
         if len(parts) == 4 and parts[0] == "devices" and parts[1] == "inverters":
             if parts[3] in inverter_moved:
                 path = "/".join([*parts[:3], "profile_adjustment", inverter_moved[parts[3]]])
-            elif parts[3] in _INVERTER_FIELDS_NOW_IN_PROFILE:
-                logger.warning(
-                    f"Dropping Home Assistant config entity '{entity_id}' for '{path}': "
-                    "the value comes from the inverter profile now."
-                )
-                continue
         if (
             len(parts) == 4
             and parts[0] == "devices"
@@ -267,12 +290,6 @@ def _migrate_config_entity_ids(value: Any) -> Any:
         ):
             if parts[3] in moved:
                 path = "/".join([*parts[:3], "profile_adjustment", moved[parts[3]]])
-            elif parts[3] in _BATTERY_FIELDS_NOW_COMPUTED:
-                logger.warning(
-                    f"Dropping Home Assistant config entity '{entity_id}' for '{path}': "
-                    "the value is computed from the battery profile now."
-                )
-                continue
             elif parts[3] in _BATTERY_FIELDS_NOW_IN_PROFILE:
                 logger.warning(
                     f"Dropping Home Assistant config entity '{entity_id}' for '{path}': "
@@ -293,6 +310,108 @@ def _migrate_config_entity_ids(value: Any) -> Any:
             discharge_path = "/".join([*parts[:3], "profile_adjustment", "max_discharge_power_w"])
             result.setdefault(discharge_path, entity_id)
     return result
+
+
+def _migrate_config_entity_device_positions(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Rewrite Home Assistant config paths that address a device by its list position.
+
+    Device collections were lists, so ``devices/batteries/0/min_soc_percentage`` addressed the
+    first battery. The path gets the key the device migrates to (see `_list_to_device_dict`),
+    e.g. ``devices/batteries/battery1/min_soc_percentage``. Paths of collections that are maps
+    already are kept. A list position without a device is kept and logged as warning. If a
+    rewritten path is configured by device id as well, the rewritten one wins, as only the
+    list position addressed a device in a list.
+
+    Args:
+        config_data (Dict[str, Any]): The configuration data to migrate.
+
+    Returns:
+        Dict[str, Any]: The configuration data, with the rewritten paths in a copy.
+    """
+    adapter = config_data.get("adapter")
+    if not isinstance(adapter, dict):
+        return config_data
+    homeassistant = adapter.get("homeassistant")
+    if not isinstance(homeassistant, dict):
+        return config_data
+    entity_ids = homeassistant.get("config_entity_ids")
+    if not isinstance(entity_ids, dict):
+        return config_data
+    devices = config_data.get("devices")
+    if not isinstance(devices, dict):
+        devices = {}
+
+    result: Dict[str, Any] = {}
+    by_position: Dict[str, Any] = {}
+    for path, entity_id in entity_ids.items():
+        parts = path.strip("/").split("/") if isinstance(path, str) else []
+        if not (
+            len(parts) >= 3
+            and parts[0] == "devices"
+            and parts[1] in _DEVICE_KEY_PREFIXES
+            and parts[2].isdecimal()
+            and not isinstance(devices.get(parts[1]), dict)
+        ):
+            result[path] = entity_id
+            continue
+        index = int(parts[2])
+        items = devices.get(parts[1])
+        item = items[index] if isinstance(items, list) and index < len(items) else None
+        key = (
+            _device_key(item, _DEVICE_KEY_PREFIXES[parts[1]], index)
+            if isinstance(item, dict)
+            else None
+        )
+        if not isinstance(key, str):
+            logger.warning(
+                f"Home Assistant config entity '{entity_id}' for '{path}': there is no device "
+                f"at list position {index}. Address the device by its device_id."
+            )
+            result[path] = entity_id
+            continue
+        by_position["/".join(["devices", parts[1], key, *parts[3:]])] = entity_id
+    for path, entity_id in by_position.items():
+        if result.get(path, entity_id) != entity_id:
+            logger.warning(
+                f"Home Assistant config entity '{result[path]}' for '{path}' is replaced by "
+                f"'{entity_id}', which addressed the device by its list position."
+            )
+        result[path] = entity_id
+
+    homeassistant = {**homeassistant, "config_entity_ids": result}
+    return {**config_data, "adapter": {**adapter, "homeassistant": homeassistant}}
+
+
+def _convert_devices_before_profiles(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert the devices of a file from before device profiles, see `formersettings`.
+
+    Only a former field or the version of the file tells that a device is from before device
+    profiles: files leave out default values.
+
+    Raises:
+        ValueError: If a value can not be converted.
+    """
+    devices = config_data.get("devices")
+    if not isinstance(devices, dict):
+        return config_data
+    former_version = is_former_version(config_data)
+    direct_marketing = uses_direct_marketing(config_data)
+
+    def convert(group: str, item: Any) -> Any:
+        if not isinstance(item, dict) or any(key in item for key in PROFILE_KEYS):
+            return item
+        if not (former_version or has_former_fields(group, item)):
+            return item
+        return convert_former_device(group, item, True, direct_marketing)
+
+    devices = dict(devices)
+    for group in FORMER_FIELDS.keys() & devices.keys():
+        items = devices[group]
+        if isinstance(items, dict):
+            devices[group] = {key: convert(group, item) for key, item in items.items()}
+        elif isinstance(items, list):
+            devices[group] = [convert(group, item) for item in items]
+    return {**config_data, "devices": move_former_import_limit(devices)}
 
 
 # -----------------------------
@@ -335,14 +454,14 @@ MIGRATION_MAP: Dict[
     #   fields that are computed now are dropped
     "devices/batteries": (
         "devices/batteries",
-        _list_to_device_dict("bat", _migrate_battery_item),
+        _list_to_device_dict(_DEVICE_KEY_PREFIXES["batteries"], _migrate_battery_item),
     ),
     "devices/batteries/0/initial_soc_percentage": None,
     # - electric_vehicles
     #   same item migration as for batteries
     "devices/electric_vehicles": (
         "devices/electric_vehicles",
-        _list_to_device_dict("ev", _migrate_battery_item),
+        _list_to_device_dict(_DEVICE_KEY_PREFIXES["electric_vehicles"], _migrate_battery_item),
     ),
     "devices/electric_vehicles/0/initial_soc_percentage": None,
     # - inverters
@@ -350,12 +469,12 @@ MIGRATION_MAP: Dict[
     #   efficiencies come from the inverter profile now
     "devices/inverters": (
         "devices/inverters",
-        _list_to_device_dict("inv", _migrate_inverter_item),
+        _list_to_device_dict(_DEVICE_KEY_PREFIXES["inverters"], _migrate_inverter_item),
     ),
     # - home_appliances
     "devices/home_appliances": (
         "devices/home_appliances",
-        _list_to_device_dict("appliance"),
+        _list_to_device_dict(_DEVICE_KEY_PREFIXES["home_appliances"]),
     ),
     # elecfee
     # =======
@@ -502,9 +621,23 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     pv_settings = normalize_akkudoktor_settings(config_data.get("pvforecast"))
     if isinstance(pv_settings, dict):
         config_data["pvforecast"] = pv_settings
+    # Before the device lists become maps: config paths with list positions follow the device id.
+    config_data = _migrate_config_entity_device_positions(config_data)
+    config_data = _convert_devices_before_profiles(config_data)
 
     new_config = SettingsEOSDefaults()
     if isinstance(optimization := config_data.get("optimization"), dict):
+        genetic0 = optimization.get("genetic0")
+        if (
+            optimization.get("algorithm") == "GENETIC0"
+            and isinstance(genetic0, dict)
+            and "horizon_hours" in genetic0
+        ):
+            logger.warning(
+                "optimization.genetic0.horizon_hours is not used as planning horizon: GENETIC0 "
+                "planned up to the end of the forecasts, and the value only limited the charging "
+                "of the vehicle. Set optimization.horizon_hours to change the planning horizon."
+            )
         # Validate the migrated settings together, including the entire penalties map.
         planning = OptimizationCommonSettings.model_validate(optimization)
         new_config.set_nested_value("optimization", planning)
@@ -569,6 +702,9 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
             mapped_count += 1
             logger.debug(f"✅ Migrated mapped '{old_path}' → '{new_path}' = {old_value!r}")
         except Exception as e:
+            if old_path in (f"devices/{group}" for group in _DEVICE_KEY_PREFIXES):
+                # Never lose the limits of the devices: no migration at all.
+                raise
             logger.opt(exception=True).warning(
                 f"Failed mapped migration '{old_path}' -> '{new_path}': {e}"
             )
@@ -600,8 +736,13 @@ def remove_empty(obj: dict) -> dict:
     """Recursively remove empty dicts and lists from a dictionary or list."""
     if isinstance(obj, dict):
         cleaned = {k: remove_empty(v) for k, v in obj.items()}
-        # Remove keys where value is None, empty dict, or empty list
-        return {k: v for k, v in cleaned.items() if v not in (None, {}, [])}
+        # Remove keys where value is None, empty dict, or empty list. No grid export rate is a
+        # setting: it disables the grid export of a battery.
+        return {
+            k: v
+            for k, v in cleaned.items()
+            if v not in (None, {}, []) or (k == "grid_export_rates" and v == [])
+        }
     elif isinstance(obj, list):
         cleaned = [remove_empty(v) for v in obj]
         # Remove empty elements
@@ -610,8 +751,74 @@ def remove_empty(obj: dict) -> dict:
         return obj
 
 
+def _replace_config_file(config_file: Path, content: str, backup_file: Optional[Path]) -> None:
+    """Replace the content of the configuration file, atomically where possible.
+
+    The content is written to a temporary file next to the configuration file, which then
+    replaces it. If writing fails, the configuration file is left untouched. The new file keeps
+    the permission bits of the old one.
+
+    A file that can not be replaced, e.g. a single-file bind mount of a container, is written in
+    place instead, but only if there is a backup of it. If writing in place fails, the file is
+    restored from the backup.
+
+    Args:
+        config_file (Path): The existing configuration file.
+        content (str): The new content of the configuration file.
+        backup_file (Optional[Path]): A copy of the configuration file, None if there is none.
+
+    Raises:
+        OSError: If the content can not be written.
+    """
+    fd, tmp_name = tempfile.mkstemp(
+        dir=config_file.parent, prefix=f".{config_file.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f_out:
+            f_out.write(content)
+            f_out.flush()
+            os.fsync(f_out.fileno())
+        os.chmod(tmp_name, stat.S_IMODE(config_file.stat().st_mode))
+        try:
+            os.replace(tmp_name, config_file)
+        except OSError as e:
+            if backup_file is None:
+                raise
+            logger.debug(f"Could not replace '{config_file}' ({e}), writing it in place.")
+            try:
+                with config_file.open("w", encoding="utf-8") as f_out:
+                    f_out.write(content)
+            except OSError:
+                shutil.copyfile(backup_file, config_file)
+                raise
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
+
+
+def migrate_file_data(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the content of a configuration file, migrated to the current version.
+
+    Raises:
+        Exception: If the content can not be migrated.
+    """
+    from akkudoktoreos.config.config import SettingsEOSDefaults
+
+    new_config = migrate_config_data(_strip_computed_fields(config_data, SettingsEOSDefaults))
+    # Need model_dump_json (not model_dump) because of special serialisation.
+    json_str = new_config.model_dump_json(
+        exclude_computed_fields=True,
+        exclude_defaults=True,
+        exclude_none=True,
+        by_alias=True,
+    )
+    return remove_empty(json.loads(json_str))
+
+
 def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
     """Migrate configuration file to the current version.
+
+    Only a successful migration replaces the file; the old file is copied to the backup file
+    right before. A failed migration leaves the file untouched and makes no backup.
 
     Returns:
         bool: True if up-to-date or successfully migrated, False on failure.
@@ -642,42 +849,23 @@ def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
             )
 
     try:
-        from akkudoktoreos.config.config import SettingsEOSDefaults
+        json_str = json.dumps(migrate_file_data(config_data), indent=4, ensure_ascii=False)
 
-        # Strip computed fields
-        config_data = _strip_computed_fields(config_data, SettingsEOSDefaults)
-
-        # Migrate config data
-        new_config = migrate_config_data(config_data)
-
-        # Backup existing file - we already know it is existing
+        # Backup existing file - we already know it is existing. Copy it: the file stays in
+        # place until the migrated configuration replaces it.
+        backed_up_file: Optional[Path] = None
         try:
-            config_file.replace(backup_file)
+            shutil.copy2(config_file, backup_file)
+            backed_up_file = backup_file
             logger.info(f"Backed up old configuration to '{backup_file}'.")
-        except Exception as e_replace:
-            try:
-                shutil.copy(config_file, backup_file)
-                logger.info(
-                    f"Could not replace; copied old configuration to '{backup_file}' instead."
-                )
-            except Exception as e_copy:
-                logger.warning(
-                    f"Failed to backup existing config (replace: {e_replace}; copy: {e_copy}). Continuing without backup."
-                )
+        except Exception as e_copy:
+            logger.warning(
+                f"Failed to backup existing config ({e_copy}). Continuing without backup."
+            )
 
         # Write migrated configuration
         try:
-            with config_file.open("w", encoding="utf-8", newline=None) as f_out:
-                # Need model_dump_json (not model_dump) because of special serialisation.
-                json_str = new_config.model_dump_json(
-                    exclude_computed_fields=True,
-                    exclude_defaults=True,
-                    exclude_none=True,
-                    by_alias=True,
-                )
-                cleaned = remove_empty(json.loads(json_str))
-                json_str = json.dumps(cleaned, indent=4, ensure_ascii=False)
-                f_out.write(json_str)
+            _replace_config_file(config_file, json_str, backed_up_file)
         except Exception as e_write:
             logger.error(f"Failed to write migrated configuration to '{config_file}': {e_write}")
             return False

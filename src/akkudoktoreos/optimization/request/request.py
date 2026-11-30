@@ -121,6 +121,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                 measurements; the message names the cause.
         """
         config = self.config
+        if (reason := config.planning_block()) is not None:
+            raise ValueError(reason)
         config.validate_optimization_horizons()
         ems = get_ems()
         settings = config.optimization

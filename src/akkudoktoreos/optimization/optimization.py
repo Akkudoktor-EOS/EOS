@@ -1,7 +1,9 @@
+import json
 from enum import StrEnum
-from typing import Any, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import Field, computed_field, model_validator
+from loguru import logger
+from pydantic import Field, TypeAdapter, computed_field, model_validator
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import documentation_mode, get_ems
@@ -35,36 +37,124 @@ class TerminalValueMode(StrEnum):
     FIXED = "FIXED"
 
 
-def normalize_optimization_settings(value: Any) -> Any:
+# Former fields of 'genetic' and 'genetic0' that are fields of the optimization now.
+FORMER_PLANNING_FIELDS = (
+    "interval_sec",
+    "horizon_hours",
+    "tail_horizon_hours",
+    "measurement_max_age_seconds",
+    "terminal_value_mode",
+    "terminal_value_euro_per_kwh",
+    "terminal_value_window_hours",
+    "penalties",
+)
+
+
+# GENETIC0 used a SoC measurement of up to 24 h ago.
+GENETIC0_MEASUREMENT_MAX_AGE_SECONDS = 86400
+
+
+# Former settings without effect, by their path below 'optimization', with the rules of
+# 0.4.0rc3. There is only one optimizer now; its search has other settings.
+_GENETIC0_SEARCH: dict[str, Any] = {
+    "individuals": Optional[Annotated[int, Field(ge=10)]],
+    "generations": Optional[Annotated[int, Field(ge=10)]],
+    "seed": Optional[Annotated[int, Field(ge=0)]],
+}
+_GENETIC_SEARCH: dict[str, Any] = {
+    **_GENETIC0_SEARCH,
+    "fitness_cache_max_entries": Optional[Annotated[int, Field(ge=0)]],
+    "workers": Optional[Annotated[int, Field(ge=1)]],
+    "pin_workers": bool,
+}
+FORMER_SEARCH_SETTINGS: dict[str, TypeAdapter] = {
+    "algorithm": TypeAdapter(Literal["GENETIC", "GENETIC0", "OHMRAKEL42"]),
+    **{f"genetic/{name}": TypeAdapter(rule) for name, rule in _GENETIC_SEARCH.items()},
+    **{f"genetic0/{name}": TypeAdapter(rule) for name, rule in _GENETIC0_SEARCH.items()},
+}
+_ignored_search_settings: set[str] = set()
+
+
+def ignore_former_search_setting(path: str, value: Any) -> None:
+    """Check a former setting of `FORMER_SEARCH_SETTINGS` and log once that it has no effect.
+
+    Raises:
+        ValueError: If 0.4.0rc3 refused the value.
+    """
+    FORMER_SEARCH_SETTINGS[path].validate_python(value)
+    if value in (None, "OHMRAKEL42") or path in _ignored_search_settings:
+        return
+    _ignored_search_settings.add(path)
+    logger.warning(
+        "Configuration: optimization/{} is ignored. It has no effect, as OHMRAKEL42 is always "
+        "used. See optimization/search for the settings of its search.",
+        path,
+    )
+
+
+def client_optimization_settings(optimization: Any) -> Any:
+    """Return the optimization settings of a client without the defaults of GENETIC0.
+
+    They are for migrated systems only. Like every name, 'algorithm' alone changes nothing.
+    """
+    return normalize_optimization_settings(optimization, migration=False)
+
+
+def former_planning_values(section: str, former: dict[str, Any]) -> dict[str, Any]:
+    """Return the values of a former section, 'genetic' or 'genetic0', that still apply.
+
+    GENETIC0 planned up to the end of the forecasts. Its ``horizon_hours`` only limited the
+    charging of the vehicle, so it is no planning horizon.
+
+    Raises:
+        ValueError: If the penalties are a text that is no JSON. The environment does not decode
+            the fields of a former section.
+    """
+    values = {name: former[name] for name in FORMER_PLANNING_FIELDS if name in former}
+    if section == "genetic0":
+        values.pop("horizon_hours", None)
+    if isinstance(values.get("penalties"), str):
+        values["penalties"] = json.loads(values["penalties"])
+    return values
+
+
+def normalize_optimization_settings(value: Any, migration: bool = True) -> Any:
     """Move active legacy planning settings to their canonical top-level keys."""
     if not isinstance(value, dict):
         return value
     data = dict(value)
+    for path in FORMER_SEARCH_SETTINGS:
+        *parent, name = path.split("/")
+        former = data.get(parent[0]) if parent else data
+        if isinstance(former, dict) and name in former:
+            ignore_former_search_setting(path, former[name])
     algorithm = data.pop("algorithm", None)
     genetic = data.pop("genetic", None) or {}
     genetic0 = data.pop("genetic0", None) or {}
-    classic = algorithm == "GENETIC0" or (
-        algorithm is None and not genetic and (genetic0 or "hours" in data or "penalty" in data)
+    is_genetic0 = algorithm == "GENETIC0"
+    classic = not is_genetic0 and (
+        # Without an algorithm, 0.4.0rc3 ran GENETIC, whatever 'genetic0' holds.
+        algorithm is None
+        and not genetic
+        and not genetic0
+        and ("hours" in data or "penalty" in data)
     )
-    legacy = genetic0 if classic else genetic
-    for key in (
-        "interval_sec",
-        "horizon_hours",
-        "tail_horizon_hours",
-        "measurement_max_age_seconds",
-        "terminal_value_mode",
-        "terminal_value_euro_per_kwh",
-        "terminal_value_window_hours",
-        "penalties",
-    ):
-        if key in legacy:
-            data.setdefault(key, legacy[key])
+    legacy = genetic0 if is_genetic0 else genetic
+    section = "genetic0" if is_genetic0 else "genetic"
+    for key, former_value in former_planning_values(section, legacy).items():
+        data.setdefault(key, former_value)
     if "interval" in data:
         data.setdefault("interval_sec", data.pop("interval"))
     if "hours" in data:
         data.setdefault("horizon_hours", data.pop("hours"))
     if "penalty" in data:
         data.setdefault("penalties", {"ev_soc_miss": float(data.pop("penalty"))})
+    if is_genetic0 and migration:
+        # Without a value of the user, the horizon of 24 h, the tail and the terminal value have
+        # the defaults. A horizon up to the end of the forecasts would depend on the time of day,
+        # and a longer fixed one ends without a plan where the forecasts are shorter.
+        data.setdefault("interval_sec", 3600)
+        data.setdefault("measurement_max_age_seconds", GENETIC0_MEASUREMENT_MAX_AGE_SECONDS)
     if classic:
         data.setdefault("interval_sec", 3600)
         data.setdefault("tail_horizon_hours", 0)

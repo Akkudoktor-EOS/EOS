@@ -33,6 +33,10 @@ from akkudoktoreos.devices.profile.batteryprofile import (
 )
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
 from akkudoktoreos.devices.settings import batterymeasurement
+from akkudoktoreos.devices.settings.batteryresolution import (
+    BatterySocRangeError,
+    resolve_soc_range,
+)
 from akkudoktoreos.devices.settings.batterysettings import (
     BATTERY_DEFAULT_PROFILE,
     BATTERY_DEFAULT_SOC_FACTOR,
@@ -278,10 +282,16 @@ def broken_profile_loader(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_profile_store(), "get", missing)
 
 
+@pytest.fixture(scope="module")
+def _plain_profile() -> BatteryProfile:
+    """Compile the plain profile once; a compiled profile is frozen and may be shared."""
+    return make_profile()
+
+
 @pytest.fixture(autouse=True)
-def _plain_default_profile(install_profile) -> None:
+def _plain_default_profile(install_profile, _plain_profile: BatteryProfile) -> None:
     """Install the plain profile that settings use unless a test installs another."""
-    install_profile(make_profile())
+    install_profile(_plain_profile)
 
 
 @pytest.fixture
@@ -1254,6 +1264,56 @@ class TestSocRangeResolution:
         with pytest.raises(ValueError, match="empty"):
             settings.resolve_operating_parameters()
 
+    @pytest.mark.parametrize(
+        ("technical", "configured", "expected"),
+        [
+            ((0.0, 100.0), (0, 0), (0, 0)),
+            ((0.0, 100.0), (5, 5), (5, 5)),
+            ((0.0, 100.0), (100, 100), (100, 100)),
+            ((0.0, 100.0), (10, 90), (10, 90)),
+            ((10.0, 90.0), (0, 100), (10, 90)),
+            ((10.0, 90.0), (5, 50), (10, 50)),
+            ((10.0, 90.0), (50, 95), (50, 90)),
+            ((10.0, 90.0), (0, 10), (10, 10)),
+            ((10.0, 90.0), (90, 100), (90, 90)),
+            ((9.2, 90.8), (0, 100), (10, 90)),
+        ],
+    )
+    def test_shared_range_is_the_intersection(
+        self, make_profiled_settings, technical, configured, expected
+    ):
+        profile = make_profile(
+            technical_min_soc_percent=technical[0], technical_max_soc_percent=technical[1]
+        )
+        settings = make_profiled_settings(
+            profile, min_soc_percentage=configured[0], max_soc_percentage=configured[1]
+        )
+        assert resolve_soc_range(settings, profile) == expected
+
+    @pytest.mark.parametrize(
+        ("configured", "with_profile", "cause"),
+        [
+            ((95, 90), True, "min_soc_percentage is above max_soc_percentage"),
+            ((95, 90), False, "min_soc_percentage is above max_soc_percentage"),
+            ((0, 5), True, "nothing in common with the technical SoC bounds"),
+            ((96, 100), True, "nothing in common with the technical SoC bounds"),
+        ],
+    )
+    def test_shared_range_is_never_replaced(
+        self, make_profiled_settings, configured, with_profile, cause
+    ):
+        """The error names the battery and the conflict, but no value."""
+        profile = make_profile(technical_min_soc_percent=10.0, technical_max_soc_percent=95.0)
+        # A rejected value can stay in the settings, so this bypasses the check of the model.
+        settings = make_profiled_settings(profile).model_copy(
+            update={"min_soc_percentage": configured[0], "max_soc_percentage": configured[1]}
+        )
+        with pytest.raises(BatterySocRangeError, match=cause) as error:
+            resolve_soc_range(settings, profile if with_profile else None)
+        message = str(error.value)
+        assert message.startswith("Battery 'battery1': ")
+        assert not any(character.isdigit() for character in message.replace("battery1", ""))
+
     def test_effective_soc_fields_use_technical_bounds(self, make_profiled_settings):
         profile = make_profile(technical_min_soc_percent=5.0, technical_max_soc_percent=95.0)
         settings = make_profiled_settings(profile)
@@ -1443,6 +1503,22 @@ class TestMeasurementAccess:
         assert point.temperature_degC == pytest.approx(12.5)
         assert point.charge_power_w == pytest.approx(2500.0)
         assert point.discharge_power_w is None
+
+    @pytest.mark.asyncio
+    async def test_keys_written_seconds_apart_are_all_read(self) -> None:
+        """Every key is read, even when a newer record only holds another key."""
+        from akkudoktoreos.core.coreabc import get_measurement
+        from akkudoktoreos.utils.datetimeutil import to_datetime
+
+        now = to_datetime()
+        measurement = get_measurement()
+        await measurement.update_value(
+            now.subtract(seconds=60), {"battery1-temperature-degc": 3.0}
+        )
+        await measurement.update_value(now.subtract(seconds=59), {"battery1-soc-factor": 0.35})
+        point = await make_settings().measure_operating_point(now)
+        assert point.temperature_degC == pytest.approx(3.0)
+        assert point.soc_factor == pytest.approx(0.35)
 
     @pytest.mark.asyncio
     async def test_empty_store_yields_reference_point(self):
@@ -1664,7 +1740,7 @@ def logged_errors():
 
 
 class TestOptimizationDefaults:
-    """resolve_operating_parameters_or_defaults never fails for a configuration error."""
+    """resolve_operating_parameters_or_defaults only fails for an empty SoC range of a battery."""
 
     def test_resolvable_battery_matches_strict_resolution(self, logged_errors):
         settings = make_settings(capacity_wh=10000)
@@ -1746,18 +1822,111 @@ class TestOptimizationDefaults:
             "Using defaults for the optimization: nominal capacity 8000 Wh."
         )
 
-    def test_soc_range_outside_technical_bounds_uses_technical_range(
+    @pytest.mark.parametrize("configured", [(95, 100), (0, 4), (95, 90)])
+    def test_empty_soc_range_is_an_error_and_never_replaced(
+        self, make_profiled_settings, logged_errors, configured
+    ):
+        profile = make_profile(technical_min_soc_percent=5.0, technical_max_soc_percent=90.0)
+        settings = make_profiled_settings(profile, capacity_wh=10000).model_copy(
+            update={"min_soc_percentage": configured[0], "max_soc_percentage": configured[1]}
+        )
+        with pytest.raises(BatterySocRangeError, match="Battery 'battery1'.*empty"):
+            settings.resolve_operating_parameters_or_defaults()
+        assert logged_errors == []  # no default was used
+
+    @pytest.mark.asyncio
+    async def test_empty_soc_range_is_an_error_at_the_measured_operating_point(
+        self, make_profiled_settings
+    ):
+        profile = make_profile(technical_min_soc_percent=10.0)
+        settings = make_profiled_settings(profile, capacity_wh=10000, max_soc_percentage=5)
+        with pytest.raises(BatterySocRangeError):
+            await settings.resolve_current_operating_parameters_or_defaults()
+
+    def test_a_wider_generic_profile_does_not_replace_the_bounds(self, monkeypatch):
+        """The generic profile allows 0 ... 5 %, the profile of the battery only 10 % and more."""
+        requested: list[str] = []
+
+        def get(document_type, name, **options):
+            requested.append(name)
+            own = name != BATTERY_DEFAULT_PROFILE
+            return make_profile(technical_min_soc_percent=10.0 if own else 0.0)
+
+        monkeypatch.setattr(get_profile_store(), "get", get)
+        settings = make_settings(
+            battery_profile="own", capacity_wh=10000, min_soc_percentage=0, max_soc_percentage=5
+        )
+        with pytest.raises(BatterySocRangeError):
+            settings.resolve_operating_parameters_or_defaults()
+        assert set(requested) == {"own"}
+
+    def test_the_bounds_of_the_generic_profile_are_not_replaced_either(self, monkeypatch):
+        """Also where the generic profile is already the default for an unusable one."""
+
+        def get(document_type, name, **options):
+            if name != BATTERY_DEFAULT_PROFILE:
+                raise FileNotFoundError(name)
+            return make_profile(technical_min_soc_percent=10.0)
+
+        monkeypatch.setattr(get_profile_store(), "get", get)
+        settings = make_settings(
+            battery_profile="missing", capacity_wh=10000, min_soc_percentage=0, max_soc_percentage=5
+        )
+        with pytest.raises(BatterySocRangeError):
+            settings.resolve_operating_parameters_or_defaults()
+
+    def test_min_above_max_is_an_error_without_any_profile(self, broken_profile_loader):
+        settings = make_settings(battery_profile="does-not-exist").model_copy(
+            update={"min_soc_percentage": 95, "max_soc_percentage": 90}
+        )
+        with pytest.raises(BatterySocRangeError, match="is above max_soc_percentage"):
+            settings.resolve_operating_parameters_or_defaults()
+
+    def test_the_empty_range_of_a_vehicle_still_uses_the_technical_bounds(
         self, make_profiled_settings, logged_errors
     ):
+        """Only above the bounds, so its maximum is not raised."""
         profile = make_profile(technical_min_soc_percent=5.0, technical_max_soc_percent=90.0)
         settings = make_profiled_settings(
             profile, capacity_wh=10000, min_soc_percentage=95, max_soc_percentage=100
         )
-        parameters, use_tables = settings.resolve_operating_parameters_or_defaults()
+        parameters, use_tables = settings.resolve_operating_parameters_or_defaults(
+            technical_soc_range=True
+        )
         assert use_tables is True
         assert (parameters.min_soc_percentage, parameters.max_soc_percentage) == (5, 90)
         assert len(logged_errors) == 1
         assert "SoC range 5 ... 90 %" in logged_errors[0]
+
+    @pytest.mark.parametrize("profile_usable", [True, False])
+    @pytest.mark.parametrize("configured", [(90, 60), (95, 90)])
+    def test_a_vehicle_with_min_above_max_is_an_error(
+        self, monkeypatch, make_profiled_settings, logged_errors, configured, profile_usable
+    ):
+        """It was planned up to 100 %."""
+        settings = make_profiled_settings(make_profile(), capacity_wh=10000).model_copy(
+            update={"min_soc_percentage": configured[0], "max_soc_percentage": configured[1]}
+        )
+        if not profile_usable:
+
+            def missing(document_type, name, **options):
+                raise FileNotFoundError(name)
+
+            monkeypatch.setattr(get_profile_store(), "get", missing)
+        with pytest.raises(BatterySocRangeError, match="is above max_soc_percentage"):
+            settings.resolve_operating_parameters_or_defaults(technical_soc_range=True)
+        assert logged_errors == []
+
+    def test_the_maximum_of_a_vehicle_below_the_technical_bounds_is_never_raised(
+        self, make_profiled_settings, logged_errors
+    ):
+        profile = make_profile(technical_min_soc_percent=10.0, technical_max_soc_percent=95.0)
+        settings = make_profiled_settings(
+            profile, capacity_wh=10000, min_soc_percentage=0, max_soc_percentage=5
+        )
+        with pytest.raises(BatterySocRangeError, match="nothing in common"):
+            settings.resolve_operating_parameters_or_defaults(technical_soc_range=True)
+        assert logged_errors == []
 
     def test_unconvertible_discharge_limit_gives_defaults(
         self, make_profiled_settings, logged_errors

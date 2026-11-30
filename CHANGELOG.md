@@ -10,12 +10,92 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - OHMRAKEL42 provides periodic and on-demand optimization. Startup migrates the active
   GENETIC and GENETIC0 planning settings into the optimization block.
+- The migration keeps all device settings of 0.4.0rc3: the efficiencies, the efficiency
+  curve and `ac_charge_limits_total_charge` move to `profile_adjustment`. An AC to DC
+  efficiency of 0 still locks AC charging, whatever `max_ac_charge_power_w` is. Batteries
+  use the profile `legacy-flat`, which has no limits of its own. The lowest
+  `max_grid_import_power_w` of PR #1531 becomes `devices/grid_connection/import_limit_w`.
+- If a device can not be migrated, e.g. because of an import limit of 0, nothing is
+  migrated and the file is kept. EOS then starts, but it does not plan and saves nothing
+  until the file is corrected. If only the migrated file can not be written, EOS uses its
+  settings.
+- The REST API and the environment variables accept the device fields of 0.4.0rc3 and the
+  planning fields of `optimization/genetic`. A value that can not be converted
+  unambiguously is refused, e.g. with status 400, and changes nothing. This includes a
+  device with its own profile or limits, which the former fields can not express, and an
+  import limit above the current one.
+- `grid_export_rates: []`, which disables the grid export of a battery, is saved.
 - POST /v1/optimize keeps its configured-device interface. POST /optimize continues
   to accept hourly requests during its deprecation period.
 - The historical PDF URLs serve OHMRAKEL42 summaries during their deprecation
   period. Their removal version is pending.
 - Battery adapters use binary discharge by default. A capable adapter can opt in to
   staged discharge per battery.
+- The compiled optimizer functions cached on disk are no longer reused after a change in
+  another source file. Before, EOS could plan with outdated code after an update if the
+  cache was kept, e.g. with `NUMBA_CACHE_DIR` on a persistent volume.
+- A home appliance whose cycles do not fit its windows, deadline and the horizon no longer
+  cancels the whole plan. EOS plans as many of its cycles as fit or leaves it out, and keeps a
+  run in progress. The warnings `appliance_not_planned` and `appliance_cycles_reduced` of the
+  solution name it. `POST /v1/optimize` still answers with 503 and the cause, as its response
+  has no warnings.
+- EOS repeats fewer cycles of home appliances: a cycle that the completed runs may already
+  have served is not planned, as far as the reports and windows tell. Repeated runs are
+  still possible, see the known limits in the documentation of the home appliance. Above
+  8 cycles per appliance or 10 home appliances, a stricter rule applies and the warning
+  `appliance_rule_strict` names the appliance.
+- An invalid count of completed cycles no longer counts as 0. EOS uses the last valid count
+  of the day, or takes all cycles as completed if the count is too high. Without a valid
+  count, only a run in progress of this appliance is planned. The warning
+  `appliance_count_invalid` names the appliance. The other devices are still planned, except by
+  `POST /v1/optimize`, which answers with 503. 0.4.0rc3 makes no new plan in this case and answers
+  `POST /v1/optimize` with 503 as well; the development version counted such a value as 0. The
+  deprecated `POST /optimize` does not read the count.
+- If several starts of a home appliance are reported since the last `0`, the newest start is
+  the run in progress, for DAILY appliances as well. Before, it was the start reported last.
+  Ambiguous overlapping runs of a ONCE appliance all count, so a cycle is left out rather than
+  repeated. The same applies to a completed run without a reported start that may have begun on
+  the day before. A run of a ONCE appliance that ends exactly at midnight counts for the new
+  day. Reporting a count of `0` each morning avoids most of these left out cycles.
+- Time windows, the planning of home appliances and their completed cycles use the right day
+  in time zones that skip midnight at a time change, e.g. America/Santiago and America/Havana.
+  A window could open on the wrong day, and a cycle could run twice. Time zones that do not
+  change the clock at midnight are not affected.
+- Optimization works in the Docker image again. It failed on every run because the cache of
+  the compiled functions was not writable after EOS switched to the user `eos`. The server
+  now keeps it in the folder `numba` of its cache folder; `NUMBA_CACHE_DIR` still takes
+  precedence. If no folder is writable or a cache file is damaged, EOS logs a warning and
+  compiles the functions again.
+- Electric vehicles have an optional earliest charge start (`charge_start_datetime`),
+  e.g. for a vehicle that is not plugged in yet.
+- Electric vehicles have optional value steps (`soc_value_steps`): energy above
+  `min_soc_percentage` gets a value, so the vehicle also charges beyond its target where
+  that is cheap, up to `max_soc_percentage`.
+- Batteries have an optional peak shaving (`adapter_supports_peak_shaving`). With a grid
+  import limit, a battery the plan holds still covers the import above the limit, and its
+  grid charging is cut to the limit. Its instructions then carry the limit in the new optional
+  `peak_shaving_threshold_w`, also for Home Assistant and Node-RED. Without it nothing
+  changes.
+- Batteries and electric vehicles have an optional `charge_power_step_w`. With a grid import
+  limit, the plan can then charge with every multiple of it that fits the limit, between the
+  smallest and the largest positive charge rate. Without it nothing changes.
+- An empty SoC range of a battery is an error now. It was replaced by the technical bounds
+  of the battery profile, so the plan could discharge the battery below its configured
+  minimum. Now the run ends without a new plan and names the battery and the conflict.
+  The plan and solution of the last successful run stay available and the adapters send no
+  new command. Clients should check `generated_at`; `valid_until` of the plan can be `null`.
+- Electric vehicles are never charged above their maximum SoC. A minimum above the maximum
+  or a range below the technical bounds of the profile is an error now, and the run ends
+  without a new plan.
+- A value that is refused with 400 for a single configuration path is not used any more.
+- The former search settings and the algorithm are accepted and checked in all sources as
+  in 0.4.0rc3, but have no effect. EOS logs once per setting that it is ignored.
+- An inverter that its profile derates to zero power is planned with 0 W and the warning
+  `inverter_no_power`. It was planned with its power at 45 °C.
+- The solution column `genetic_battery_grid_export_allowed_factor` holds the planned export
+  level, e.g. 0.5, instead of 1. A Home Assistant entity that publishes it shows the level.
+- `POST /v1/optimize` builds and checks its response before the plan is published. If that
+  fails, it answers with 503, and the last plan stays. The plan was published before.
 
 ### Energy planning update: read before upgrading
 
@@ -238,6 +318,11 @@ test procedure. These changes are not yet a tagged release.
 - Database: records persist and reload, compaction runs, `delete_by_datetime(None, None)` wipes
   all data, and NaN values are dropped when reading series.
 - The file cache (`cache_in_file`) keys stay the same across restarts, so the cache keeps hitting.
+- Cached provider requests (weather, PV forecast, electricity price, feed-in tariff) follow the
+  settings they are built from: after a change of e.g. the location, the PV planes, a token or the
+  past days of the local PV forecast, the next update requests new data instead of reusing the
+  response for the previous settings for up to an hour. Other settings changes don't cause
+  requests, and settings changes cause at most one extra request per provider and hour.
 - Parallel GENETIC evaluation workers stop reliably at the end of a run; fitness-cache memory is
   released after each run.
 - Home Assistant adapter: config entities with the state `0` or `off` are applied, unknown
@@ -247,6 +332,11 @@ test procedure. These changes are not yet a tagged release.
   renders predictions without provider-specific load statistics, keeps the scroll position after
   actions and shows no horizontal scrollbar.
 - Dropping root privileges no longer fails on non-Unix systems.
+- The date-time keys of data frames and series in API responses and requests (e.g. the
+  `prediction` and `solution` of an optimization solution, the prediction and measurement series)
+  follow their `tz`, or UTC without one, instead of the timezone of the EOS host. A series takes
+  the timezone of its data. The keys name the same instants as before; only their UTC offsets
+  can differ ([#1592](https://github.com/Akkudoktor-EOS/EOS/issues/1592)).
 
 ### Security
 

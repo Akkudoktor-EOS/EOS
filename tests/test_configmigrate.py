@@ -1,9 +1,13 @@
 # Test data directory and known migration pairs
 import copy
+import errno
 import json
+import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -143,6 +147,119 @@ class TestConfigMigration:
         result = configmigrate.migrate_config_file(tmp_config_file, backup_file)
         assert result is True
         assert not backup_file.exists(), "No backup should be made if config is already current."
+
+    def test_migrate_config_file_backs_up_by_copy(self, tmp_config_file: Path) -> None:
+        """The backup is a copy of the old file, the migrated file keeps its permissions."""
+        tmp_config_file.chmod(0o640)
+        mode = stat.S_IMODE(tmp_config_file.stat().st_mode)
+        original = tmp_config_file.read_bytes()
+        backup_file = tmp_config_file.with_suffix(".bak")
+
+        assert configmigrate.migrate_config_file(tmp_config_file, backup_file) is True
+
+        assert backup_file.read_bytes() == original
+        migrated_data = json.loads(tmp_config_file.read_text(encoding="utf-8"))
+        assert migrated_data["general"]["version"] == __version__
+        assert stat.S_IMODE(tmp_config_file.stat().st_mode) == mode
+        assert not list(tmp_config_file.parent.glob("*.tmp"))
+
+    def test_migrate_config_file_failure_keeps_original(
+        self, tmp_config_file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A migration that raises leaves the old file in place and needs no backup."""
+        original = tmp_config_file.read_bytes()
+        backup_file = tmp_config_file.with_suffix(".bak")
+        monkeypatch.setattr(
+            configmigrate, "migrate_config_data", Mock(side_effect=RuntimeError("migration failed"))
+        )
+
+        assert configmigrate.migrate_config_file(tmp_config_file, backup_file) is False
+
+        assert tmp_config_file.read_bytes() == original
+        assert not backup_file.exists()
+
+    def test_migrate_config_file_write_failure_keeps_original(
+        self, tmp_config_file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A migrated configuration that can not be written leaves the old file in place."""
+        original = tmp_config_file.read_bytes()
+        backup_file = tmp_config_file.with_suffix(".bak")
+        monkeypatch.setattr(os, "fsync", Mock(side_effect=OSError("disk full")))
+
+        assert configmigrate.migrate_config_file(tmp_config_file, backup_file) is False
+
+        assert tmp_config_file.read_bytes() == original
+        assert not list(tmp_config_file.parent.glob("*.tmp"))
+
+    def test_migrate_config_file_writes_in_place_if_not_replaceable(
+        self, tmp_config_file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A file that can not be replaced, e.g. a single-file bind mount, is written in place."""
+        original = tmp_config_file.read_bytes()
+        backup_file = tmp_config_file.with_suffix(".bak")
+        monkeypatch.setattr(os, "replace", Mock(side_effect=OSError(errno.EBUSY, "busy")))
+
+        assert configmigrate.migrate_config_file(tmp_config_file, backup_file) is True
+
+        assert backup_file.read_bytes() == original
+        migrated_data = json.loads(tmp_config_file.read_text(encoding="utf-8"))
+        assert migrated_data["general"]["version"] == __version__
+        assert not list(tmp_config_file.parent.glob("*.tmp"))
+
+    def test_migrate_config_file_writes_in_place_only_with_backup(
+        self, tmp_config_file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A file that can not be replaced and not be backed up is left as it is."""
+        original = tmp_config_file.read_bytes()
+        monkeypatch.setattr(os, "replace", Mock(side_effect=OSError(errno.EBUSY, "busy")))
+        monkeypatch.setattr(shutil, "copy2", Mock(side_effect=OSError(errno.EACCES, "denied")))
+
+        result = configmigrate.migrate_config_file(
+            tmp_config_file, tmp_config_file.with_suffix(".bak")
+        )
+
+        assert result is False
+        assert tmp_config_file.read_bytes() == original
+
+    def test_migrate_config_file_restores_backup_if_writing_in_place_fails(
+        self, tmp_config_file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = tmp_config_file.read_bytes()
+        monkeypatch.setattr(os, "replace", Mock(side_effect=OSError(errno.EBUSY, "busy")))
+        path_open = Path.open
+
+        def open_full_disk(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            if path == tmp_config_file and "w" in mode:
+                path_open(path, "w").close()
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return path_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", open_full_disk)
+
+        result = configmigrate.migrate_config_file(
+            tmp_config_file, tmp_config_file.with_suffix(".bak")
+        )
+
+        assert result is False
+        assert tmp_config_file.read_bytes() == original
+
+    def test_migrate_config_file_leaves_environment_values_out(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The migrated file holds the migrated content, not values of the environment."""
+        monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", "test-token")
+        monkeypatch.setenv("EOS_SERVER__PORT", "9001")
+        config_file = tmp_path / ConfigEOS.CONFIG_FILE_NAME
+        config_file.write_text(
+            json.dumps({"general": {"version": "0.0.0-old", "latitude": 48.1}}), encoding="utf-8"
+        )
+
+        assert configmigrate.migrate_config_file(config_file, tmp_path / "EOS.config.bak")
+
+        migrated_data = json.loads(config_file.read_text(encoding="utf-8"))
+        assert migrated_data["general"]["latitude"] == 48.1
+        assert "port" not in migrated_data.get("server", {})
+        assert "test-token" not in json.dumps(migrated_data)
 
 
     @pytest.mark.parametrize("old_file, expected_file", MIGRATION_PAIRS)
@@ -319,7 +436,12 @@ class TestDeviceMigration:
         messages: list[str] = []
         sink_id = logger.add(lambda message: messages.append(message.record["message"]), level="ERROR")
         try:
-            battery = {"device_id": "house", "charging_efficiency": 0.9, "discharging_efficiency": 0.85}
+            battery = {
+                "device_id": "house",
+                "battery_profile": "generic-lfp",
+                "charging_efficiency": 0.9,
+                "discharging_efficiency": 0.85,
+            }
             migrate_config_data({"devices": {"batteries": {"house": battery}}})
         finally:
             logger.remove(sink_id)
@@ -425,6 +547,7 @@ class TestDeviceMigration:
         try:
             inverter = {
                 "device_id": "inv1",
+                "inverter_profile": "generic-hybrid",
                 "max_power_w": 8000,
                 "dc_to_ac_efficiency_curve": [[0.1, 0.9], [1.0, 0.97]],
             }
@@ -436,7 +559,7 @@ class TestDeviceMigration:
         assert "dc_to_ac_efficiency_curve" in messages[0]
 
     def test_migration_of_legacy_inverter_fields(self):
-        """Inverter power limits move into the adjustment, efficiencies are dropped."""
+        """All inverter settings move into the adjustment."""
         inverter = {
             "device_id": "inv1",
             "max_power_w": 8000,
@@ -453,6 +576,9 @@ class TestDeviceMigration:
         assert settings.profile_adjustment.nominal_power_w == 8000
         assert settings.profile_adjustment.max_ac_charge_power_w == 3000
         assert settings.profile_adjustment.max_power_w is None
+        assert settings.profile_adjustment.ac_to_dc_efficiency == 0.95
+        assert settings.profile_adjustment.dc_to_ac_efficiency_curve == [(0.1, 0.9), (1.0, 0.96)]
+        assert settings.profile_adjustment.ac_charge_limits_total_charge is True
         assert settings.battery_id == "bat1"
         dumped = settings.model_dump(exclude_computed_fields=True)
         for legacy in ("max_power_w", "max_ac_charge_power_w", "ac_to_dc_efficiency",
@@ -465,7 +591,9 @@ class TestDeviceMigration:
         inverter = {"device_id": "inv1", "max_power_w": 8000, "ac_to_dc_efficiency": 0.0}
         migrated = migrate_config_data({"devices": {"inverters": [inverter]}})
         assert migrated.devices.inverters is not None
-        assert migrated.devices.inverters["inv1"].profile_adjustment.max_ac_charge_power_w == 0
+        inverter_settings = migrated.devices.inverters["inv1"]
+        assert inverter_settings.profile_adjustment.ac_to_dc_efficiency == 0
+        assert inverter_settings.effective_max_ac_charge_power_w == 0
 
     def test_migration_keeps_present_inverter_adjustment(self):
         inverter = {
@@ -492,6 +620,7 @@ class TestDeviceMigration:
         migrated = migrate_config_data(raw)
         assert migrated.adapter.homeassistant.config_entity_ids == {
             "devices/inverters/inv1/profile_adjustment/nominal_power_w": "sensor.inverter_power",
+            "devices/inverters/inv1/profile_adjustment/dc_to_ac_efficiency": "sensor.efficiency",
             "devices/inverters/inv1/battery_id": "sensor.battery",
         }
 
@@ -556,9 +685,126 @@ class TestDeviceMigration:
             "devices/electric_vehicles/car/profile_adjustment/max_discharge_power_w": (
                 "sensor.ev_limit"
             ),
-            # charging_efficiency is computed now and cannot be set.
+            "devices/batteries/house/profile_adjustment/charge_efficiency": "sensor.efficiency",
             "devices/batteries/house/min_soc_percentage": "sensor.min_soc",
             "general/latitude": "sensor.latitude",
+        }
+
+    def test_migration_of_home_assistant_config_paths_with_list_positions(self) -> None:
+        """Devices were lists: config paths with a list position follow the device id."""
+        raw = {
+            "devices": {
+                "batteries": [{"device_id": "battery1", "capacity_wh": 10000}],
+                # No device_id: the device migrates to the key "ev0".
+                "electric_vehicles": [{"capacity_wh": 60000}],
+                "inverters": [{"device_id": "inverter1", "max_power_w": 8000}],
+                "home_appliances": [
+                    {"device_id": "dishwasher", "consumption_wh": 2000, "duration_h": 3},
+                ],
+            },
+            "adapter": {
+                "homeassistant": {
+                    "config_entity_ids": {
+                        "devices/batteries/0/capacity_wh": "input_number.capacity",
+                        "devices/batteries/0/min_soc_percentage": "input_number.min_soc",
+                        "devices/batteries/0/max_charge_power_w": "input_number.charge_limit",
+                        "devices/electric_vehicles/0/min_soc_percentage": "input_number.ev_min_soc",
+                        "devices/inverters/0/max_power_w": "input_number.inverter_power",
+                        "devices/home_appliances/0/consumption_wh": "input_number.dishwasher_wh",
+                        # Already addressed by device id.
+                        "devices/batteries/battery1/max_soc_percentage": "input_number.max_soc",
+                    }
+                }
+            },
+        }
+        migrated = migrate_config_data(raw)
+        entity_ids = migrated.adapter.homeassistant.config_entity_ids
+        assert entity_ids == {
+            "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": (
+                "input_number.capacity"
+            ),
+            "devices/batteries/battery1/min_soc_percentage": "input_number.min_soc",
+            "devices/batteries/battery1/profile_adjustment/max_charge_power_w": (
+                "input_number.charge_limit"
+            ),
+            "devices/batteries/battery1/profile_adjustment/max_discharge_power_w": (
+                "input_number.charge_limit"
+            ),
+            "devices/electric_vehicles/ev0/min_soc_percentage": "input_number.ev_min_soc",
+            "devices/inverters/inverter1/profile_adjustment/nominal_power_w": (
+                "input_number.inverter_power"
+            ),
+            "devices/home_appliances/dishwasher/consumption_wh": "input_number.dishwasher_wh",
+            "devices/batteries/battery1/max_soc_percentage": "input_number.max_soc",
+        }
+        # Every path names an existing setting, as the Home Assistant adapter requires.
+        assert entity_ids is not None
+        for path in entity_ids:
+            migrated.get_nested_value(path)
+
+    def test_migration_keeps_home_assistant_config_paths_of_device_maps(self) -> None:
+        """Device maps are keyed by device id already, also when an id looks like a position."""
+        raw = {
+            "devices": {"batteries": {"0": {"device_id": "0", "min_soc_percentage": 10}}},
+            "adapter": {
+                "homeassistant": {
+                    "config_entity_ids": {
+                        "devices/batteries/0/min_soc_percentage": "input_number.min_soc",
+                    }
+                }
+            },
+        }
+        migrated = migrate_config_data(raw)
+        assert migrated.adapter.homeassistant.config_entity_ids == {
+            "devices/batteries/0/min_soc_percentage": "input_number.min_soc",
+        }
+
+    def test_migration_warns_about_a_home_assistant_config_path_without_device(self) -> None:
+        """A list position without a device is kept and named in a warning."""
+        from loguru import logger
+
+        raw = {
+            "devices": {"batteries": [{"device_id": "battery1"}]},
+            "adapter": {
+                "homeassistant": {
+                    "config_entity_ids": {
+                        "devices/batteries/1/min_soc_percentage": "input_number.min_soc",
+                        "devices/electric_vehicles/0/min_soc_percentage": "input_number.ev",
+                    }
+                }
+            },
+        }
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            migrated = migrate_config_data(raw)
+        finally:
+            logger.remove(sink_id)
+        assert migrated.adapter.homeassistant.config_entity_ids == {
+            "devices/batteries/1/min_soc_percentage": "input_number.min_soc",
+            "devices/electric_vehicles/0/min_soc_percentage": "input_number.ev",
+        }
+        assert any("devices/batteries/1/min_soc_percentage" in m for m in messages)
+        assert any("devices/electric_vehicles/0/min_soc_percentage" in m for m in messages)
+
+    def test_migration_prefers_the_home_assistant_config_path_with_list_position(self) -> None:
+        """With device lists only the list position addressed a device; it wins over the id."""
+        raw = {
+            "devices": {"batteries": [{"device_id": "battery1"}]},
+            "adapter": {
+                "homeassistant": {
+                    "config_entity_ids": {
+                        "devices/batteries/battery1/min_soc_percentage": "input_number.by_id",
+                        "devices/batteries/0/min_soc_percentage": "input_number.by_position",
+                    }
+                }
+            },
+        }
+        migrated = migrate_config_data(raw)
+        assert migrated.adapter.homeassistant.config_entity_ids == {
+            "devices/batteries/battery1/min_soc_percentage": "input_number.by_position",
         }
 
     def test_migrate_config_file_keeps_charge_power_limit(self, tmp_path: Path):
@@ -583,6 +829,8 @@ class TestDeviceMigration:
             "nominal_capacity_wh": 12000,
             "max_charge_power_w": 3000,
             "max_discharge_power_w": 3000,
+            "charge_efficiency": 0.88,
+            "discharge_efficiency": 0.88,
         }
         assert "max_charge_power_w" not in house
         assert "capacity_wh" not in house

@@ -149,7 +149,8 @@ of total history length.
 cheap when run frequently on small new windows.
 
 **Set to a shorter interval** (e.g. `86400`, daily) if your device records at very high
-frequency (sub-minute) and disk space is a concern.
+frequency (sub-minute) and disk space is a concern. Measurements are not compacted (see
+[Compaction](#compaction)); `keep_duration_h` limits their history.
 
 **Set to `None`** only if you have a custom retention policy and manage downsampling manually,
 or if you store data that must not be averaged (e.g. raw event logs where mean resampling
@@ -373,7 +374,7 @@ db_insert_record(record, mark_dirty=True)
 ### Retrieval
 
 ```python
-db_get_record(target_timestamp, time_window=None)
+db_get_record(target_timestamp, time_window=None, record_filter=None)
 ```
 
 **Search Strategies:**
@@ -383,6 +384,10 @@ db_get_record(target_timestamp, time_window=None)
 | `None` | Exact match only |
 | `UNBOUND_WINDOW` | Nearest record (unlimited search) |
 | `Duration` | Nearest within symmetric window |
+
+With `record_filter`, only records for which the filter returns `True` count, e.g. records
+holding a value for a key (`key_to_value` uses this). The nearest-record search walks outwards
+from the target to the first matching record on each side, within the window.
 
 **Memory-First:** Checks in-memory index before querying database.
 
@@ -498,6 +503,10 @@ class EventLogProvider(DataProvider):
     def db_compact_tiers(self):
         return []  # Raw events must not be averaged
 ```
+
+The measurement store (`Measurement`) is never compacted this way. Averaging and interpolation would
+invent energy in meter gaps, shift cumulative meter readings, shrink `interval_energy` channels and
+drop the sample quality. Only `keep_duration_h` limits its size.
 
 ### Manual Invocation
 

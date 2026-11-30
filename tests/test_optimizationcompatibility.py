@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -17,6 +18,7 @@ from test_ohmrakel42ems import (
 )
 
 from akkudoktoreos.server import eos
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 PDF = "/v1/energy-management/optimization/solution/GENETIC/pdf"
 LEGACY_PDF = "/visualization_results.pdf"
@@ -68,10 +70,11 @@ def test_hourly_unsupported_device_request_returns_problem(ems_world, config_eos
     monkeypatch.setattr(eos, "to_datetime", Mock(return_value=START))
     body = json.loads((FIXTURES / "optimize_input_1.json").read_text(encoding="utf8"))
     client = TestClient(eos.app)
-    response = client.post("/optimize", json={**body, "inverter": None})
+    inverter = {**body["inverter"], "battery_id": "other"}
+    response = client.post("/optimize", json={**body, "inverter": inverter})
     assert response.status_code == 422
     assert response.headers["content-type"] == "application/problem+json"
-    assert "requires an inverter in the request" in response.json()["detail"]
+    assert "must match the request battery" in response.json()["detail"]
     response = client.post("/optimize?start_hour=24", json=body)
     assert response.status_code == 422
 
@@ -157,6 +160,118 @@ def test_configured_legacy_contract_uses_ohmrakel42(ems_world, config_eos):
     assert paths["/optimize"]["post"]["deprecated"] is True
     assert paths[PDF]["get"]["deprecated"] is True
     assert paths[LEGACY_PDF]["get"]["deprecated"] is True
+
+
+def test_configured_contract_carries_the_vehicle_value_steps(ems_world, config_eos):
+    """The steps are shown also where unset, checked, read back and planned with."""
+    configure(config_eos, SIMPLE_DEVICES, interval=3600, horizon=24)
+    client = TestClient(eos.app)
+    devices = client.get("/v1/config").json()["devices"]
+    for group in ("batteries", "electric_vehicles"):
+        for device in devices[group].values():
+            assert device["soc_value_steps"] is None
+    path = "/v1/config/devices/electric_vehicles/ev1/soc_value_steps"
+
+    def stored() -> Any:
+        ev1 = client.get("/v1/config").json()["devices"]["electric_vehicles"]["ev1"]
+        return ev1["soc_value_steps"]
+
+    steps = [[85, 0.3], [95.5, 0.2]]
+    assert client.put(path, json=steps).status_code == 200
+    assert stored() == steps
+    rejected = {
+        "outside of ]0, 100]": ([[0, 0.2]], [[101, 0.2]]),
+        "negative or not finite": ([[80, -0.1]],),
+        "strictly increasing": ([[90, 0.2], [80, 0.1]], [[80, 0.2], [80, 0.1]]),
+        "must not rise": ([[80, 0.1], [90, 0.2]],),
+    }
+    for cause, values in rejected.items():
+        for value in values:
+            answer = client.put(path, json=value)
+            assert answer.status_code == 400
+            assert "soc_value_steps" in answer.text and cause in answer.text
+            assert stored() == steps  # the stored steps stay as they were
+    for text in ("[[90, Infinity]]", "[[90, NaN]]", "[[90, 1e999]]"):
+        headers = {"Content-Type": "application/json"}
+        assert client.put(path, content=text, headers=headers).status_code in (400, 422)
+        assert stored() == steps
+    assert client.put(path, json=[[80, 1e5], [90, 0.1]]).status_code == 200  # no largest amount
+    assert client.put(path, json=steps).status_code == 200
+    series = forecast_series("optimize_input_1.json", 3600)
+    body = {
+        "soc": SIMPLE_SOC,
+        "forecasts": {
+            "pv_prognose_wh": series["pv_forecast_wh"],
+            "gesamtlast": series["total_load"],
+            "strompreis_euro_pro_wh": series["electricity_price_per_wh"],
+            "einspeiseverguetung_euro_pro_wh": series["feed_in_tariff_per_wh"],
+        },
+    }
+    response = client.post("/v1/optimize", json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["parameters"]["ev"]["soc_value_steps"] == steps
+    assert client.put(path, json=[]).status_code == 200
+    assert stored() is None
+    assert client.put(path, json=steps).status_code == 200
+    null = client.put(path, content="null", headers={"Content-Type": "application/json"})
+    assert null.status_code == 200, null.text
+    assert stored() is None
+
+
+def test_an_infinite_vehicle_value_is_an_error_without_infinite_numbers(ems_world, config_eos):
+    """Each value is finite, their sum is not. Nothing is planned or published."""
+    vehicle = {**SIMPLE_DEVICES["electric_vehicles"]["ev1"], "soc_value_steps": [[100, 2e306]]}
+    vehicles = {"ev1": vehicle, "ev2": dict(vehicle)}
+    devices = {**SIMPLE_DEVICES, "electric_vehicles": vehicles}
+    configure(config_eos, devices, interval=3600, horizon=24)
+    body = {
+        "soc": {**SIMPLE_SOC, "ev2": 10},
+        "forecasts": forecast_series("optimize_input_1.json", 3600),
+    }
+    answer = TestClient(eos.app).post("/v1/energy-management/run", json=body)
+    assert answer.status_code >= 400
+    assert "soc_value_steps: the amounts are too large" in answer.json()["detail"]
+    assert "infinity" not in answer.text.lower() and "-inf" not in answer.text
+    assert ems_world.planning_outcome() is None
+
+
+def test_configured_contract_carries_the_vehicle_charge_start(ems_world, config_eos):
+    """GET /v1/config shows the field of every storage, POST /v1/optimize plans with it."""
+    configure(config_eos, SIMPLE_DEVICES, interval=900, horizon=24)
+    client = TestClient(eos.app)
+    devices = client.get("/v1/config").json()["devices"]
+    for group in ("batteries", "electric_vehicles"):
+        for device in devices[group].values():
+            assert device["charge_start_datetime"] is None
+    series = forecast_series("optimize_input_1.json", 900)
+    body = {
+        "soc": SIMPLE_SOC,
+        "forecasts": {
+            "pv_prognose_wh": series["pv_forecast_wh"],
+            "gesamtlast": series["total_load"],
+            "strompreis_euro_pro_wh": series["electricity_price_per_wh"],
+            "einspeiseverguetung_euro_pro_wh": series["feed_in_tariff_per_wh"],
+        },
+    }
+    free = client.post("/v1/optimize", json=body)
+    assert free.status_code == 200, free.text
+    assert free.json()["parameters"]["ev"]["charge_start_datetime"] is None
+    for hours in (6, 100):  # within and after the horizon
+        start = to_datetime().add(hours=hours).start_of("hour")
+        path = "/v1/config/devices/electric_vehicles/ev1/charge_start_datetime"
+        answer = client.put(path, json=start.isoformat())
+        assert answer.status_code == 200, answer.text
+        stored = client.get("/v1/config").json()["devices"]["electric_vehicles"]["ev1"]
+        assert to_datetime(stored["charge_start_datetime"]) == start
+        response = client.post("/v1/optimize", json=body)
+        assert response.status_code == 200, response.text
+        planned = response.json()
+        grid_start = to_datetime(client.get(NATIVE).json()["start_datetime"])
+        reported = to_datetime(planned["parameters"]["ev"]["charge_start_datetime"])
+        assert reported == min(start, grid_start.add(hours=24))
+        slots = int((reported - grid_start).total_seconds() // 900)
+        assert slots > 0
+        assert not any(planned["ev_charge_hours_float"][:slots])
 
 
 def test_integer_fields_of_the_legacy_response_are_rounded_not_truncated(ems_world, config_eos):

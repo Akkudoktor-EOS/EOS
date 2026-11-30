@@ -6,7 +6,7 @@ from asyncio import Lock, get_running_loop
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from enum import StrEnum
-from typing import TYPE_CHECKING, ClassVar, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, ClassVar, Optional, Sequence
 
 from loguru import logger
 from pydantic import computed_field
@@ -237,6 +237,7 @@ class EnergyManagement(
         include_outcome: bool = False,
         force_enable: Optional[bool] = False,
         force_update: Optional[bool] = False,
+        before_publish: Optional[Callable[["PlanningOutcome"], None]] = None,
     ) -> "Ohmrakel42Solution | PlanningOutcome | None":
         """Run the energy management.
 
@@ -265,6 +266,9 @@ class EnergyManagement(
                 prediction providers.
             force_update (bool, optional): If True, forces data to be refreshed
                 even if a cached version is still valid.
+            before_publish: Called with the outcome before it is published, e.g. to build a
+                response from it. It must only read the outcome. If it raises, nothing is
+                published or dispatched. It blocks the event loop, so it has to be short.
 
         Returns:
             The native optimization solution produced by this run, or None when
@@ -358,6 +362,8 @@ class EnergyManagement(
                 outcome = await loop.run_in_executor(
                     None, lambda: run_planning(task, previous, changed, ttl_seconds)
                 )
+                if before_publish is not None:
+                    before_publish(outcome)
             except Exception:
                 # A failed planning is loud: the cause goes to the caller, no plan is made up.
                 logger.exception(f"{algorithm}: Energy management optimization failed.")

@@ -87,6 +87,7 @@ from pydantic import (
 )
 
 from akkudoktoreos.config.configabc import ConfigScope, SettingsBaseModel
+from akkudoktoreos.devices.devicesabc import validate_soc_value_steps
 from akkudoktoreos.devices.settings import batterymeasurement
 from akkudoktoreos.devices.settings.batterymeasurement import (
     BATTERY_MEASUREMENT_MAX_AGE as BATTERY_MEASUREMENT_MAX_AGE,
@@ -111,6 +112,7 @@ from akkudoktoreos.devices.settings.batteryresolution import (
     resolve_battery_power_curves,
     resolve_full_charge,
     resolve_nominal_capacity_wh,
+    resolve_soc_range,
 )
 from akkudoktoreos.devices.settings.devicebasesettings import DevicesBaseSettings
 from akkudoktoreos.measurement.batterycapacity import (
@@ -132,6 +134,23 @@ BATTERY_DEFAULT_GRID_EXPORT_RATES: list[float] = [0.25, 0.5, 0.75, 1.0]
 
 # Default discharge ceilings of a battery: factors of the maximum discharge power.
 BATTERY_DEFAULT_DISCHARGE_RATES: list[float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+
+EV_SOC_VALUE_STEPS_DESCRIPTION = (
+    "Electric vehicles only; ignored for stationary batteries. Value of the energy stored in "
+    "the vehicle above 'min_soc_percentage', as steps [[soc_percentage, amount_per_kwh], ...] "
+    "with strictly ascending state of charge in ]0, 100] and finite amounts that are not "
+    "negative and do not rise with the state of charge. Every kWh stored (after the charging losses) "
+    "between the previous step (at first 'min_soc_percentage') and the state of charge of a "
+    "step, at most 'max_soc_percentage', is credited with the amount of the step [€/kWh] at "
+    "the moment the target is checked: the deadline, or else the end of the optimization "
+    "horizon. The optimizer then charges beyond the target where that costs less than it is "
+    "worth, e.g. in a cheap night or from PV surplus. Energy below the target earns nothing, "
+    "so the target keeps its penalty. High amounts can outweigh the penalty of the grid import "
+    "limit (10 per kWh by default), so the plan can exceed the limit: with 5 per kWh and a short "
+    "time until the departure, a plan took 8.46 kW with a limit of 8 kW. "
+    "None or an empty list: energy above the target is "
+    "worth nothing."
+)
 
 # Name of the battery profile used when the user selects none.
 BATTERY_DEFAULT_PROFILE: str = "generic-lfp"
@@ -214,6 +233,32 @@ class BatteryProfileAdjustment(SettingsBaseModel):
             "examples": [None, 98],
         },
     )
+    charge_efficiency: Optional[float] = Field(
+        default=None,
+        gt=0,
+        le=1,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "description": (
+                "Constant charging efficiency. Replaces the efficiency curve of the "
+                "profile. None uses the profile."
+            ),
+            "examples": [None, 0.95],
+        },
+    )
+    discharge_efficiency: Optional[float] = Field(
+        default=None,
+        gt=0,
+        le=1,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "description": (
+                "Constant discharging efficiency. Replaces the efficiency curve of the "
+                "profile. None uses the profile."
+            ),
+            "examples": [None, 0.95],
+        },
+    )
 
 
 class BatteriesCommonSettings(DevicesBaseSettings):
@@ -290,6 +335,23 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "examples": [[0.0, 0.25, 0.5, 0.75, 1.0], None],
         },
     )
+    charge_power_step_w: Optional[float] = Field(
+        default=None,
+        ge=10.0,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "Finest step in which the charge power of the device can be set [W]. With a "
+                "grid import limit, the optimizer can then use every multiple of it between "
+                "the smallest and the largest positive charge rate to fill the limit. Without "
+                "a limit it changes nothing. Set it only if the adapter or flow applies the "
+                "operation_mode_factor of grid charging in these steps. null means only the "
+                "charge rates."
+            ),
+            "examples": [None, 100],
+        },
+    )
     adapter_supports_discharge_limit: bool = Field(
         default=False,
         description=(
@@ -297,6 +359,21 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "applies SELF_CONSUMPTION's operation_mode_factor as a discharge power ceiling. "
             "When false, the planner uses only on/off discharge."
         ),
+    )
+    adapter_supports_peak_shaving: bool = Field(
+        default=False,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "Enable only if the adapter or flow controlling this battery applies "
+                "peak_shaving_threshold_w of its instructions. With a grid import limit, the "
+                "plan then expects that the battery, where the operation mode holds it, still "
+                "covers the import above the limit, and that its grid charging is reduced to "
+                "stay within the limit. Without a limit it changes nothing. Stationary "
+                "batteries only."
+            ),
+            "examples": [False, True],
+        },
     )
     discharge_rates: Optional[list[float]] = Field(
         default_factory=lambda: list(BATTERY_DEFAULT_DISCHARGE_RATES),
@@ -490,8 +567,17 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "max_discharge_power_w": curves.max_discharge_power_w,
             "charge_power_limit_w_by_soc": curves.charge_power_limit_w_by_soc,
             "discharge_power_limit_w_by_soc": curves.discharge_power_limit_w_by_soc,
-            "charging_efficiency_curve": curves.charging_efficiency_curve,
-            "discharging_efficiency_curve": curves.discharging_efficiency_curve,
+            # A constant efficiency of the adjustment replaces the curve of the profile.
+            "charging_efficiency_curve": (
+                None
+                if self.profile_adjustment.charge_efficiency
+                else curves.charging_efficiency_curve
+            ),
+            "discharging_efficiency_curve": (
+                None
+                if self.profile_adjustment.discharge_efficiency
+                else curves.discharging_efficiency_curve
+            ),
         }
 
     # ------------------------------------------------------------------
@@ -605,12 +691,16 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         operating_point: BatteryOperatingPoint,
         problems: list[str],
         defaults: list[str],
+        technical_soc_range: bool,
     ) -> BatteryOperatingParameters:
-        """Resolve with a loaded profile, with defaults for capacity and SoC range.
+        """Resolve with a loaded profile, with a default for the capacity.
 
-        Appends the problems and the defaults used to the given lists.
+        Appends the problems and the defaults used to the given lists. Only with
+        ``technical_soc_range`` the technical bounds of the profile replace an empty
+        SoC range, and only if they do not raise the configured maximum.
 
         Raises:
+            BatterySocRangeError: If the SoC range is empty and not replaced.
             BatteryResolutionError: If the profile cannot be resolved, e.g. its
                 limits cannot be converted to power.
         """
@@ -623,6 +713,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         try:
             return resolve_battery_parameters(self, profile, capacity_wh, operating_point)
         except BatterySocRangeError as exc:
+            if (
+                not technical_soc_range
+                or profile.technical_max_soc_percent > self.max_soc_percentage
+            ):
+                raise  # never charge a vehicle above its maximum
             problems.append(str(exc))
             full_range = self.model_copy(
                 update={"min_soc_percentage": 0, "max_soc_percentage": 100}
@@ -637,12 +732,17 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             return parameters
 
     def resolve_operating_parameters_or_defaults(
-        self, operating_point: Optional[BatteryOperatingPoint] = None, report: bool = True
+        self,
+        operating_point: Optional[BatteryOperatingPoint] = None,
+        report: bool = True,
+        technical_soc_range: bool = False,
     ) -> tuple[BatteryOperatingParameters, bool]:
         """Resolve the parameters for the optimization, with defaults for configuration errors.
 
-        The parameter preparation of the optimizations always succeeds for a
-        configuration error. Whatever the configuration allows is resolved from
+        The parameter preparation of the optimizations succeeds for a configuration
+        error, except for an empty SoC range. Its limits protect the battery, so no
+        default and no other profile replaces them, and the optimization ends without
+        a plan. Whatever the configuration allows is resolved from
         the battery profile and the profile adjustment; only the values that
         cannot be resolved are filled with the former defaults:
 
@@ -654,14 +754,17 @@ class BatteriesCommonSettings(DevicesBaseSettings):
           efficiencies 0.88, no SoC dependent power limits.
         - A generic profile without capacity in the profile adjustment: the
           capacity 8000 Wh.
-        - A configured SoC range outside the technical SoC bounds of the profile:
-          the technical SoC range of the profile.
 
         Args:
             operating_point: Operating point to evaluate the profile at, the
                 reference operating point if None.
             report: Whether to log an error that names the battery, the problem
                 and the default values used.
+            technical_soc_range: For a vehicle, whose minimum is a charge target:
+                replace a SoC range above the technical bounds of the profile by them.
+                The maximum is never raised: a minimum above the maximum and a range
+                below the bounds stay an error.
+                Never set this for a battery that can be discharged.
 
         Returns:
             ``(parameters, use_profile_tables)``. ``use_profile_tables`` is
@@ -669,7 +772,13 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             storage conversion. The parameters are always valid; if the
             profile inhibits charging at the operating point (e.g. too cold),
             the maximum charge power is 0.
+
+        Raises:
+            BatterySocRangeError: If the SoC range is empty (see ``resolve_soc_range``)
+                and not replaced, see ``technical_soc_range``.
         """
+        # Also without a usable profile: there, no other check follows.
+        resolve_soc_range(self, None)
         if operating_point is None:
             operating_point = BatteryOperatingPoint()
         problems: list[str] = []
@@ -678,9 +787,15 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         use_profile_tables = True
         try:
             parameters = self._resolve_with_profile_or_defaults(
-                self._load_battery_profile(), operating_point, problems, defaults
+                self._load_battery_profile(),
+                operating_point,
+                problems,
+                defaults,
+                technical_soc_range,
             )
         except BatteryResolutionError as exc:
+            if isinstance(exc, BatterySocRangeError):
+                raise  # the generic profile could allow more than this one
             # Defaults of the failed attempt do not apply.
             defaults.clear()
             problems.append(str(exc))
@@ -692,9 +807,12 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     operating_point,
                     problems,
                     generic_defaults,
+                    technical_soc_range,
                 )
                 defaults.extend(generic_defaults)
             except BatteryResolutionError as exc:
+                if isinstance(exc, BatterySocRangeError):
+                    raise
                 problems.append(str(exc))
         if parameters is None:
             parameters, defaults = resolve_battery_parameters_without_profile(self, operating_point)
@@ -708,19 +826,28 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         return parameters, use_profile_tables
 
     async def resolve_current_operating_parameters_or_defaults(
-        self, target_datetime: Optional[DateTime] = None, report: bool = True
+        self,
+        target_datetime: Optional[DateTime] = None,
+        report: bool = True,
+        technical_soc_range: bool = False,
     ) -> tuple[BatteryOperatingParameters, bool]:
         """Resolve like ``resolve_operating_parameters_or_defaults`` at the measured operating point.
 
         Args:
             target_datetime: Datetime the measurements are looked up for, now if None.
             report: Whether to log the configuration error and the defaults used.
+            technical_soc_range: Only for a vehicle, see there.
 
         Returns:
             ``(parameters, use_profile_tables)``.
+
+        Raises:
+            BatterySocRangeError: See ``resolve_operating_parameters_or_defaults``.
         """
         operating_point = await self.measure_operating_point(target_datetime)
-        return self.resolve_operating_parameters_or_defaults(operating_point, report)
+        return self.resolve_operating_parameters_or_defaults(
+            operating_point, report, technical_soc_range
+        )
 
     def uses_profile(self, kind: str, name: str) -> bool:
         """Return whether this battery uses the profile of the given kind and name."""
@@ -973,7 +1100,43 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         },
     )
 
-    @field_validator("min_soc_deadline_datetime", mode="before")
+    charge_start_datetime: Optional[DateTime] = Field(
+        default=None,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "Earliest absolute moment from which the electric vehicle may charge "
+                "(electric vehicles only; ignored for stationary batteries), e.g. the "
+                "expected plug-in time of a vehicle that is not connected yet. A slot that "
+                "begins before this moment is not used for charging; a moment already "
+                "reached is no limit. 'min_soc_deadline_datetime' only sets when the target "
+                "has to be reached. If the deadline is not after this moment, the target "
+                "applies at the end of the optimization horizon, with a warning. A date time "
+                "without timezone is read as local time. None means the vehicle can charge "
+                "from the start of the optimization."
+            ),
+            "examples": [None, "2026-07-15T20:00:00+02:00"],
+        },
+    )
+
+    soc_value_steps: Optional[list[tuple[float, float]]] = Field(
+        default=None,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": EV_SOC_VALUE_STEPS_DESCRIPTION,
+            "examples": [None, [[80, 0.25]], [[60, 0.3], [80, 0.22]]],
+        },
+    )
+
+    @field_validator("soc_value_steps", mode="after")
+    @classmethod
+    def _validate_soc_value_steps(
+        cls, value: Optional[list[tuple[float, float]]]
+    ) -> Optional[list[tuple[float, float]]]:
+        """Ascending SoC, non-increasing finite amounts; an empty list means no value."""
+        return validate_soc_value_steps(value)
+
+    @field_validator("min_soc_deadline_datetime", "charge_start_datetime", mode="before")
     @classmethod
     def transform_deadline_to_datetime(cls, value: Any) -> Optional[DateTime]:
         """Accept the usual date time representations, naive input is local time."""
@@ -1102,6 +1265,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             max_discharge_power_w=max_charge if max_discharge is None else float(max_discharge),
             lcos_per_kwh=0.0 if is_vehicle else float(self.levelized_cost_of_storage_amt_kwh),
             charge_rates=rates,
+            peak_shaving=self.adapter_supports_peak_shaving and not is_vehicle,
+            charge_power_step_w=self.charge_power_step_w,
             charge_power_limit_w_by_soc=table(power.get("charge_power_limit_w_by_soc")),
             discharge_power_limit_w_by_soc=table(power.get("discharge_power_limit_w_by_soc")),
             charging_efficiency_curve=curve(power.get("charging_efficiency_curve")),

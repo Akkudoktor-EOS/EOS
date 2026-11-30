@@ -672,11 +672,23 @@ class ConfigVehicleParameters(ConfigStorageParameters):
 
     min_soc_deadline_datetime: Optional[DateTime] = None
     min_soc_max_duration_h: Optional[float] = None
+    charge_start_datetime: Optional[DateTime] = None
+    soc_value_steps: Optional[list[tuple[float, float]]] = None
 
 
 class ConfigInverterParameters(HourlyInverter):
     """Resolved inverter operating parameters."""
 
+    max_power_wh: float = Field(
+        ge=0,
+        json_schema_extra={
+            "description": (
+                "Maximum AC power [W]. 0 if its profile allows no power, e.g. because it is "
+                "too hot. A request needs more than 0."
+            ),
+            "examples": [10000],
+        },
+    )
     dc_to_ac_efficiency_curve: Optional[list[tuple[float, float]]] = None
     ac_to_dc_efficiency_curve: Optional[list[tuple[float, float]]] = None
     ac_charge_limits_total_charge: bool

@@ -4,7 +4,7 @@ Kept apart from the code that builds it, so that the server can name the type wi
 importing the compiled optimizer.
 """
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import ConfigDict, Field
 
@@ -39,9 +39,22 @@ class PlanningWarning(PydanticBaseModel):
     ``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not
     reach its target, ``message`` gives the state reached and the shortfall);
     ``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a
-    slot and is judged at the end of the first slot);
+    slot and is judged at the end of the first slot; or it is not after the earliest charge
+    start and the target applies at the end of the horizon);
     ``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh
-    measurement gave the state of charge; the device is planned as 0 %).
+    measurement gave the state of charge; the device is planned as 0 %);
+    ``appliance_not_planned`` (no run of the home appliance is planned, as none fits its
+    windows, deadline and the horizon; an appliance whose cycles fail these checks is left out
+    of the solution, a daily one without any start stays in it without a run);
+    ``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the
+    others do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the
+    completed cycles of the home appliance is invalid; a count above its cycles means that all
+    are done, else the last valid count of the day is used, and without one only a run in
+    progress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or
+    there are too many home appliances, for the exact rule; a cycle that may already have been
+    served is not planned). The other devices are planned;
+    ``inverter_no_power`` (the profile of the inverter allows no power at its ambient
+    temperature; it is planned with 0 W AC power).
     """
 
     code: str = Field(json_schema_extra={"description": "Stable identifier of the kind of note."})
@@ -138,6 +151,10 @@ class Ohmrakel42Solution(PydanticBaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    algorithm: Literal["OHMRAKEL42"] = Field(
+        default="OHMRAKEL42",
+        json_schema_extra={"description": "The optimizer that computed the solution."},
+    )
     id: str = Field(json_schema_extra={"description": "Unique ID of the solution."})
     generated_at: DateTime = Field(json_schema_extra={"description": "Time of the solution."})
     start_datetime: DateTime = Field(

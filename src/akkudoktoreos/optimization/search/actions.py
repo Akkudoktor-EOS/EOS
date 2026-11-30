@@ -8,7 +8,7 @@ Battery
     Off (no PV charging, no discharging); PV charging only; grid charging at every level; a
     discharge ceiling at every level; with direct marketing export at every export level (with
     the full discharge ceiling); and "fill the grid limit", the largest grid charge level that
-    keeps the import below the connection limit. Grid charging never comes with discharging.
+    keeps the import below the connection limit (also a multiple of ``charge_power_step_w``). Grid charging never comes with discharging.
     PV charging is off only in the first action: discharging, grid charging and export always
     come with PV charging on, because the operation modes carry no other combination.
 Vehicle
@@ -24,6 +24,7 @@ from typing import Optional
 
 import numpy as np
 
+from akkudoktoreos.devices.models.storage import StorageParams, levels_with_steps
 from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
 from akkudoktoreos.optimization.objective import Objective
@@ -66,6 +67,17 @@ def positive_levels(rates: tuple[float, ...]) -> tuple[float, ...]:
     return tuple(sorted({float(rate) for rate in rates if rate > 0.0}))
 
 
+def planned_levels(problem: PlanningProblem, unit: StorageParams) -> tuple[float, ...]:
+    """Return the positive charge levels a plan may have, ascending.
+
+    With a grid import limit these are the charge levels and, between the smallest and the
+    largest of them, the multiples of ``charge_power_step_w``.
+    """
+    if problem.grid.import_limit_w is None:
+        return positive_levels(unit.charge_rates)
+    return positive_levels(levels_with_steps(unit))
+
+
 def ac_charge_possible(problem: PlanningProblem, battery: int) -> bool:
     """Return whether the inverter of the battery can charge it from the grid."""
     for inverter in problem.inverters:
@@ -74,6 +86,14 @@ def ac_charge_possible(problem: PlanningProblem, battery: int) -> bool:
                 inverter.max_ac_charge_power_w is None or inverter.max_ac_charge_power_w > 0.0
             )
     return False
+
+
+def export_possible(problem: PlanningProblem, battery: int) -> bool:
+    """Return whether the battery can be exported to the grid through its inverter."""
+    return problem.direct_marketing and any(
+        inverter.battery_index == battery and inverter.max_power_w > 0.0
+        for inverter in problem.inverters
+    )
 
 
 def slot_scale(problem: PlanningProblem) -> np.ndarray:
@@ -85,13 +105,80 @@ def slot_scale(problem: PlanningProblem) -> np.ndarray:
 
 
 def _fill_level(
-    levels: tuple[float, ...], energy_per_level_wh: np.ndarray | float, headroom_wh: np.ndarray
+    levels: tuple[float, ...],
+    energy_per_level_wh: np.ndarray | float,
+    headroom_wh: np.ndarray,
+    max_energy_wh: np.ndarray | float = np.inf,
 ) -> np.ndarray:
-    """Return per slot the largest level whose grid energy fits the headroom, 0 for none."""
+    """Return per slot the largest level whose grid energy fits the headroom, 0 for none.
+
+    The grid energy of a level is its share of the rated charge energy, at most
+    ``max_energy_wh``: the simulation caps the level, not the rated energy.
+    """
     fill = np.zeros(headroom_wh.shape[0])
     for level in levels:
-        fill = np.where(level * energy_per_level_wh <= headroom_wh, level, fill)
+        energy_wh = np.minimum(level * energy_per_level_wh, max_energy_wh)
+        fill = np.where(energy_wh <= headroom_wh, level, fill)
     return fill
+
+
+def _fill_step(
+    levels: tuple[float, ...],
+    energy_per_level_wh: np.ndarray,
+    headroom_wh: np.ndarray,
+    max_energy_wh: np.ndarray | float = np.inf,
+) -> np.ndarray:
+    """Return the same as ``_fill_level``, fast for many ascending levels."""
+    ordered = np.asarray(levels)
+    fitting = np.searchsorted(ordered, headroom_wh / energy_per_level_wh, side="right")
+    # Rounding of the division must not give a level that does not fit.
+    above = ordered[np.maximum(fitting - 1, 0)] * energy_per_level_wh > headroom_wh
+    fitting = np.where((fitting > 0) & above, fitting - 1, fitting)
+    fitting = np.where(max_energy_wh <= headroom_wh, len(ordered), fitting)
+    return np.concatenate(([0.0], ordered))[fitting]
+
+
+def import_headroom(
+    problem: PlanningProblem, baseline: SimulationResult, shaves_peaks: bool = False
+) -> np.ndarray:
+    """Return per slot the energy a device can draw within the grid import limit [Wh].
+
+    Grid charging of the batteries that shave peaks is cut for every other device.
+    """
+    limit_w = problem.grid.import_limit_w
+    assert limit_w is not None  # noqa: S101
+    used_wh = baseline.grid_import_wh
+    cut = [index for index, unit in enumerate(problem.batteries) if unit.peak_shaving]
+    if cut and not shaves_peaks:
+        used_wh = used_wh - baseline.battery_grid_charge_ac_wh[cut].sum(axis=0)
+    return limit_w * problem.slot_duration_h * slot_scale(problem) - used_wh
+
+
+def drop_cut_charge(problem: PlanningProblem, plan: Plan) -> Plan:
+    """Return ``plan`` without grid charging that the import limit cuts to nothing.
+
+    Such a slot is held. It is only changed if its simulation stays the same.
+    """
+    cut = [index for index, unit in enumerate(problem.batteries) if unit.peak_shaving]
+    if problem.grid.import_limit_w is None or not plan.battery_grid_charge[cut].any():
+        return plan
+    candidate = plan
+    reference = simulate(problem, plan)
+    for battery in cut:
+        level = candidate.battery_grid_charge[battery]
+        empty = (level > 0.0) & (reference.battery_grid_charge_ac_wh[battery] == 0.0)
+        if not empty.any():
+            continue
+        trial = candidate.copy()
+        trial.battery_grid_charge[battery, empty] = 0.0
+        result = simulate(problem, trial, slot_soc_wh=reference.soc_wh)
+        same = empty & (result.grid_import_wh == reference.grid_import_wh)
+        for name in ("charge_raw_wh", "discharge_raw_wh"):
+            same &= np.all(getattr(result, name) == getattr(reference, name), axis=0)
+        if same.any():
+            trial.battery_grid_charge[battery] = np.where(same, 0.0, level)
+            candidate = trial
+    return candidate
 
 
 def neutral_plan(
@@ -183,7 +270,9 @@ def battery_actions(
     can_discharge = unit.max_discharge_power_w > 0.0 and unit.capacity_wh > 0.0
     discharge_levels = settings.discharge_levels_of(battery) if can_discharge else ()
     export_levels = (
-        settings.export_levels_of(battery) if problem.direct_marketing and can_discharge else ()
+        settings.export_levels_of(battery)
+        if can_discharge and export_possible(problem, battery)
+        else ()
     )
     all_grid_levels = grid_levels
     if levels_count is not None:
@@ -231,7 +320,8 @@ def battery_actions(
         and unit.discharging_efficiency_curve is None
     ):
         baseline = simulate(problem, neutral_plan(plan, battery=battery))
-        need_wh = baseline.grid_import_wh
+        # The held battery of the baseline may have covered the load above the import limit.
+        need_wh = baseline.grid_import_wh + baseline.battery_discharge_ac_wh[battery]
         efficiency = min(
             (efficiency for _, efficiency in inverter.dc_to_ac_efficiency_curve or ()),
             default=inverter.dc_to_ac_efficiency,
@@ -251,13 +341,28 @@ def battery_actions(
     valid[:, fill] = 0
     if grid_levels and problem.grid.import_limit_w is not None:
         baseline = simulate(problem, neutral_plan(plan, battery=battery))
-        headroom = problem.grid.import_limit_w * slot_h * scale - baseline.grid_import_wh
-        per_level: np.ndarray | float = (
+        headroom = import_headroom(problem, baseline, unit.peak_shaving)
+        per_level = (
             unit.max_charge_power_w * slot_h * scale / max(inverter.ac_to_dc_efficiency, 1e-9)
         )
-        if inverter.max_ac_charge_power_w is not None:
-            per_level = np.minimum(per_level, inverter.max_ac_charge_power_w * slot_h * scale)
-        level_fill = _fill_level(all_grid_levels, per_level, headroom)
+        limit_w = inverter.max_ac_charge_power_w
+        max_energy = np.inf if limit_w is None else limit_w * slot_h * scale
+        if unit.charge_power_step_w is None:
+            level_fill = _fill_level(all_grid_levels, per_level, headroom, max_energy)
+        else:
+            # The fine levels leave no reserve: convert the headroom as the simulation does.
+            ac_to_dc: np.ndarray | float = inverter.ac_to_dc_efficiency
+            if inverter.ac_to_dc_efficiency_curve:
+                points, efficiencies = zip(*inverter.ac_to_dc_efficiency_curve)
+                rated_wh = inverter.max_power_w * slot_h * scale
+                load = np.divide(headroom, rated_wh, out=np.ones(slots), where=rated_wh > 0.0)
+                ac_to_dc = np.interp(load, points, efficiencies)
+            level_fill = _fill_step(
+                planned_levels(problem, unit),
+                unit.max_charge_power_w * slot_h * scale,
+                headroom * ac_to_dc,
+                max_energy * inverter.ac_to_dc_efficiency,
+            )
         listed = np.isin(level_fill, np.asarray(grid_levels))
         values[:, fill, COL_GRID] = level_fill
         values[:, fill, COL_PV] = 1.0
@@ -290,8 +395,12 @@ def vehicle_actions(
     fill = count - 1
     if levels and problem.grid.import_limit_w is not None:
         baseline = simulate(problem, neutral_plan(plan, vehicle=vehicle))
-        headroom = problem.grid.import_limit_w * slot_h * scale - baseline.grid_import_wh
-        level_fill = _fill_level(all_levels, unit.max_charge_power_w * slot_h * scale, headroom)
+        headroom = import_headroom(problem, baseline)
+        per_level = unit.max_charge_power_w * slot_h * scale
+        if unit.charge_power_step_w is None:
+            level_fill = _fill_level(all_levels, per_level, headroom)
+        else:
+            level_fill = _fill_step(planned_levels(problem, unit), per_level, headroom)
         values[:, fill, COL_GRID] = level_fill
         valid[:, fill] = (level_fill > 0.0) & available & ~np.isin(level_fill, np.asarray(levels))
     return ActionTable(values=values, valid=valid, extra=np.zeros((slots, count)))

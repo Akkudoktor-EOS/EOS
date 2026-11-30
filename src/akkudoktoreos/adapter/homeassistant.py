@@ -652,6 +652,13 @@ class HomeAssistantAdapter(AdapterProvider):
                             attributes = {
                                 "operation_mode_factor": instruction.operation_mode_factor,
                             }
+                            if (
+                                isinstance(instruction, FRBCInstruction)
+                                and instruction.peak_shaving_threshold_w is not None
+                            ):
+                                attributes["peak_shaving_threshold_w"] = (
+                                    instruction.peak_shaving_threshold_w
+                                )
                             try:
                                 self.set_entity_state(entity_id, state, attributes)
                             except Exception as e:

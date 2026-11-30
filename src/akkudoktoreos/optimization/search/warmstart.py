@@ -6,7 +6,12 @@ import numpy as np
 
 from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
 from akkudoktoreos.optimization.kernel.simulate import simulate
-from akkudoktoreos.optimization.objective import Objective
+from akkudoktoreos.optimization.objective import (
+    VS_EUR_PER_WH,
+    VS_LOWER_WH,
+    VS_UPPER_WH,
+    Objective,
+)
 from akkudoktoreos.optimization.search.actions import ac_charge_possible, positive_levels
 from akkudoktoreos.optimization.search.checks import repair_plan
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
@@ -97,7 +102,8 @@ def vehicle_rule_plan(
     This is a second kind of start for the search: the single device planning of a vehicle
     against a battery plan that discharges into the vehicle sees charging as nearly free and
     spreads it thinly; a start with the cheap, concentrated charge ends in another local optimum.
-    None if no vehicle has a target that can be reached.
+    A vehicle with active value steps then also takes the cheapest slots left in which the energy
+    costs less than it is worth. None if no vehicle charges in the plan.
     """
     plan = empty_plan(problem, space, settings)
     batteries = len(problem.batteries)
@@ -107,10 +113,12 @@ def vehicle_rule_plan(
     rng = np.random.default_rng(seed)
     for index, unit in enumerate(problem.vehicles):
         wanted = objective.vehicle_target(index)
+        values = objective.vehicle_value(index)
         rates = sorted(rate for rate in unit.charge_rates if rate > 0.0)
-        if wanted is None or not rates:
+        if (wanted is None and not len(values)) or not rates:
             continue
-        target_pct, deadline = wanted
+        target_pct = unit.initial_soc_pct if wanted is None else wanted[0]
+        deadline = objective.vehicle_deadline(index)
         need_wh = max(target_pct - unit.initial_soc_pct, 0.0) / 100.0 * unit.capacity_wh
         slots = np.nonzero(available[batteries + index] > 0.0)[0]
         if deadline is not None:
@@ -122,9 +130,10 @@ def vehicle_rule_plan(
         per_slot_wh = (
             top * unit.max_charge_power_w * problem.slot_duration_h * unit.charging_efficiency
         )
-        if need_wh <= 0.0 or per_slot_wh <= 0.0 or not slots.size:
+        if (need_wh <= 0.0 and not len(values)) or per_slot_wh <= 0.0 or not slots.size:
             continue
-        for slot in slots[np.argsort(order_price[slots], kind="stable")]:
+        cheapest = slots[np.argsort(order_price[slots], kind="stable")]
+        for slot in cheapest:
             if need_wh <= 0.0:
                 break
             level = (
@@ -134,6 +143,28 @@ def vehicle_rule_plan(
             )
             plan.vehicle_charge[index, slot] = level
             need_wh -= level * per_slot_wh / top
+            any_rule = True
+        if not len(values) or need_wh > 0.0:
+            continue
+        stored_wh = unit.initial_soc_pct / 100.0 * unit.capacity_wh
+        stored_wh = max(stored_wh, target_pct / 100.0 * unit.capacity_wh) - need_wh
+        for slot in cheapest:
+            if plan.vehicle_charge[index, slot] > 0.0 or (
+                deadline is not None and slot >= deadline
+            ):
+                continue
+            ahead = values[values[:, VS_UPPER_WH] > stored_wh]
+            if (
+                not len(ahead)
+                or ahead[0, VS_LOWER_WH] > stored_wh + 1e-6
+                or order_price[slot] / unit.charging_efficiency >= ahead[0, VS_EUR_PER_WH]
+            ):
+                break
+            room_wh = ahead[-1, VS_UPPER_WH] - stored_wh
+            fitting = [rate for rate in rates if rate * per_slot_wh / top <= room_wh]
+            level = fitting[-1] if fitting else rates[0]
+            plan.vehicle_charge[index, slot] = level
+            stored_wh += level * per_slot_wh / top
             any_rule = True
     return repair_plan(problem, plan, space, settings) if any_rule else None
 

@@ -4,7 +4,7 @@
 with one. ``repair_plan`` maps any plan onto the allowed values (used for start plans).
 
 Allowed values
-    Battery: grid charge level 0 or one of its ``charge_rates`` (only where the inverter can
+    Battery: grid charge level 0 or one of its ``planned_levels`` (only where the inverter can
     charge from the grid); discharge ceiling 0 or one of ``discharge_levels``; PV charging 0 or
     1 (always 1 if it is not switchable, except with export); export 0 or one of
     ``export_levels`` (direct marketing, positive tariff only), always with PV charging off and
@@ -12,7 +12,7 @@ Allowed values
     feed in side by side); otherwise PV charging off only without discharging and grid charging;
     grid charging only with PV charging on and never together with discharging or export. The
     operation modes carry no other combination.
-    Vehicle: charge level 0 or one of its ``charge_rates``, 0 while it is not plugged in, and
+    Vehicle: charge level 0 or one of its ``planned_levels``, 0 while it is not plugged in, and
     no charging in a slot that starts with the battery full.
     Thermal device: the heat power of a slot is not negative, and 0 where the device must not run
     (a heat above the operating table is an error of the simulation); the electricity of a
@@ -36,8 +36,9 @@ from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
 from akkudoktoreos.optimization.kernel.simulate import simulate
 from akkudoktoreos.optimization.search.actions import (
     ac_charge_possible,
+    export_possible,
     normalize_discharge,
-    positive_levels,
+    planned_levels,
 )
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
 
@@ -66,11 +67,13 @@ def _allowed_levels(
     problem: PlanningProblem, settings: SearchSettings, battery: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     unit = problem.batteries[battery]
-    grid = positive_levels(unit.charge_rates) if ac_charge_possible(problem, battery) else ()
+    grid = planned_levels(problem, unit) if ac_charge_possible(problem, battery) else ()
     can_discharge = unit.max_discharge_power_w > 0.0
     discharge = settings.discharge_levels_of(battery) if can_discharge else ()
     export = (
-        settings.export_levels_of(battery) if problem.direct_marketing and can_discharge else ()
+        settings.export_levels_of(battery)
+        if can_discharge and export_possible(problem, battery)
+        else ()
     )
     return (
         np.array((0.0,) + grid),
@@ -149,7 +152,7 @@ def check_plan(
     available = np.asarray(problem.kernel_arrays()["storage_available"])
     for vehicle, unit in enumerate(problem.vehicles):
         charge = np.asarray(plan.vehicle_charge[vehicle], dtype=float)
-        levels = np.array((0.0,) + positive_levels(unit.charge_rates))
+        levels = np.array((0.0,) + planned_levels(problem, unit))
         bad = ~_on_levels(charge, levels)
         found.extend(
             Violation("vehicle", vehicle, int(s), "charge level not allowed")
@@ -259,7 +262,7 @@ def repair_plan(
     available = np.asarray(problem.kernel_arrays()["storage_available"])
     batteries = len(problem.batteries)
     for vehicle, unit in enumerate(problem.vehicles):
-        levels = np.array((0.0,) + positive_levels(unit.charge_rates))
+        levels = np.array((0.0,) + planned_levels(problem, unit))
         charge = _snap(repaired.vehicle_charge[vehicle], levels)
         repaired.vehicle_charge[vehicle] = np.where(
             available[batteries + vehicle] > 0.0, charge, 0.0

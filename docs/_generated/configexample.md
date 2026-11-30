@@ -47,7 +47,9 @@
                        "max_charge_power_w": null,
                        "max_discharge_power_w": null,
                        "full_charge_interval_days": null,
-                       "full_charge_detect_percentage": null
+                       "full_charge_detect_percentage": null,
+                       "charge_efficiency": null,
+                       "discharge_efficiency": null
                    },
                    "levelized_cost_of_storage_amt_kwh": 0.0,
                    "min_charge_power_w": 50,
@@ -64,7 +66,9 @@
                        0.9,
                        1.0
                    ],
+                   "charge_power_step_w": null,
                    "adapter_supports_discharge_limit": false,
+                   "adapter_supports_peak_shaving": false,
                    "discharge_rates": [
                        0.1,
                        0.2,
@@ -88,6 +92,8 @@
                    ],
                    "min_soc_deadline_datetime": null,
                    "min_soc_max_duration_h": null,
+                   "charge_start_datetime": null,
+                   "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
                    "full_charge_allow_grid": false
                }
@@ -104,7 +110,9 @@
                        "max_charge_power_w": null,
                        "max_discharge_power_w": null,
                        "full_charge_interval_days": null,
-                       "full_charge_detect_percentage": null
+                       "full_charge_detect_percentage": null,
+                       "charge_efficiency": null,
+                       "discharge_efficiency": null
                    },
                    "levelized_cost_of_storage_amt_kwh": 0.0,
                    "min_charge_power_w": 50,
@@ -121,7 +129,9 @@
                        0.9,
                        1.0
                    ],
+                   "charge_power_step_w": null,
                    "adapter_supports_discharge_limit": false,
+                   "adapter_supports_peak_shaving": false,
                    "discharge_rates": [
                        0.1,
                        0.2,
@@ -145,6 +155,8 @@
                    ],
                    "min_soc_deadline_datetime": null,
                    "min_soc_max_duration_h": null,
+                   "charge_start_datetime": null,
+                   "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
                    "full_charge_allow_grid": false
                }

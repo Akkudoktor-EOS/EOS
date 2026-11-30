@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.3.0.dev2611260797651041`
+**Version**: `v0.3.0.dev2611300275140322`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -770,25 +770,37 @@ GET /v1/energy-management/optimization/solution when migrating.
 
 ---
 
-## GET /v1/energy-management/optimization/solution/OHMRAKEL42
+## GET /v1/energy-management/optimization/solution/{algorithm}
 
 <!-- pyml disable line-length -->
-**Links**: [local](http://localhost:8503/docs#/default/fastapi_energy_management_optimization_solution_ohmrakel42_get_v1_energy-management_optimization_solution_ohmrakel42_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_energy_management_optimization_solution_ohmrakel42_get_v1_energy-management_optimization_solution_ohmrakel42_get)
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_energy_management_optimization_solution_algorithm_get_v1_energy-management_optimization_solution__algorithm__get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_energy_management_optimization_solution_algorithm_get_v1_energy-management_optimization_solution__algorithm__get)
 <!-- pyml enable line-length -->
 
-Fastapi Energy Management Optimization Solution Ohmrakel42 Get
+Fastapi Energy Management Optimization Solution Algorithm Get
 
 <!-- pyml disable line-length -->
 ```python
 """
 Get the latest native OHMRAKEL42 solution.
+
+OHMRAKEL42 is the only optimizer. The names of the former optimizers are still accepted
+and deliver the same solution in the same format.
+
+Args:
+    algorithm: OHMRAKEL42 or the name of a former optimizer.
 """
 ```
 <!-- pyml enable line-length -->
 
+**Parameters**:
+
+- `algorithm` (path, required): No description provided.
+
 **Responses**:
 
 - **200**: Successful Response
+
+- **422**: Validation Error
 
 ---
 

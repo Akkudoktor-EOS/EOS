@@ -29,6 +29,8 @@ from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
     TerminalValueSettings,
     VehicleTarget,
+    stored_energy_value,
+    value_segments,
 )
 from akkudoktoreos.optimization.terminalvalue import combine_batteries
 
@@ -39,6 +41,7 @@ PARTS = (
     "full_charge_penalty_eur",
     "ac_break_even_penalty_eur",
     "import_limit_penalty_eur",
+    "vehicle_value_eur",
     "total_eur",
 )
 
@@ -319,6 +322,7 @@ def test_parts_add_up_and_penalties_are_not_negative() -> None:
             + parts.full_charge_penalty_eur
             + parts.ac_break_even_penalty_eur
             + parts.import_limit_penalty_eur
+            - parts.vehicle_value_eur
         )
         assert (
             min(
@@ -329,3 +333,147 @@ def test_parts_add_up_and_penalties_are_not_negative() -> None:
             )
             >= 0.0
         )
+
+
+def genetic_credit(
+    steps: tuple[tuple[float, float], ...],
+    target_pct: float,
+    max_pct: float,
+    capacity_wh: float,
+    soc_pct: float,
+) -> float:
+    """Value of the energy above the target, as the former optimizer GENETIC computed it."""
+    lower, credit = target_pct, 0.0
+    top = min(soc_pct, max_pct)
+    for step_pct, eur_per_kwh in steps:
+        if lower >= top:
+            break
+        upper = min(step_pct, top)
+        if upper > lower:
+            credit += (upper - lower) * capacity_wh / 100.0 / 1000.0 * eur_per_kwh
+        lower = max(lower, step_pct)
+    return credit
+
+
+VALUE_CASES = [
+    (((90.0, 0.25),), 50.0, 100.0),
+    (((60.0, 0.3), (80.0, 0.22), (95.0, 0.1)), 50.0, 90.0),  # the last step is cut at the maximum
+    (((40.0, 0.4), (70.0, 0.2)), 50.0, 100.0),  # the first step lies below the target
+    (((60.0, 0.3), (80.0, 0.0), (90.0, 0.0)), 0.0, 100.0),  # steps without a value
+]
+
+
+@pytest.mark.parametrize(("steps", "target_pct", "max_pct"), VALUE_CASES)
+def test_the_value_of_stored_energy_follows_the_steps(
+    steps: tuple[tuple[float, float], ...], target_pct: float, max_pct: float
+) -> None:
+    unit = replace(vehicle(20.0), max_soc_pct=max_pct)
+    segments = value_segments(VehicleTarget(target_pct, None, steps), unit)
+    assert len(segments) > 0
+    previous = -1.0
+    for soc_pct in np.linspace(0.0, 100.0, 401):
+        value = stored_energy_value(segments, soc_pct / 100.0 * unit.capacity_wh)
+        expected = genetic_credit(steps, target_pct, max_pct, unit.capacity_wh, soc_pct)
+        assert value == pytest.approx(expected, abs=1e-9)
+        assert value >= previous  # never falls with the state of charge
+        previous = value
+
+
+@pytest.mark.parametrize(
+    ("initial_pct", "steps", "target_pct", "max_pct", "active"),
+    [
+        (80.0, ((90.0, 0.2),), 50.0, 100.0, True),  # at the target, room with a value
+        (89.9, ((90.0, 0.2),), 50.0, 100.0, True),
+        (90.0, ((90.0, 0.2),), 50.0, 100.0, False),  # nothing left to earn
+        (80.0, ((90.0, 0.2),), 50.0, 80.0, False),  # at the maximum state of charge
+        (30.0, ((50.0, 0.2),), 50.0, 100.0, False),  # no step above the target
+        (30.0, ((90.0, 0.0),), 50.0, 100.0, False),  # no value
+        (70.0, ((60.0, 0.3), (90.0, 0.0)), 50.0, 100.0, False),  # no value above the state
+        (30.0, (), 50.0, 100.0, False),
+    ],
+)
+def test_value_steps_are_active_only_where_charging_can_earn_them(
+    initial_pct: float,
+    steps: tuple[tuple[float, float], ...],
+    target_pct: float,
+    max_pct: float,
+    active: bool,
+) -> None:
+    unit = replace(vehicle(initial_pct), max_soc_pct=max_pct)
+    problem = make_problem((battery(8000.0, 40.0),), (unit,))
+    target = VehicleTarget(target_pct, 30, steps)
+    objective = Objective(problem, ObjectiveSettings(vehicle_targets=(target,)))
+    assert (len(objective.vehicle_value(0)) > 0) is active
+    # The deadline is the one of the target; it is reported if either is active.
+    assert objective.vehicle_deadline(0) == (30 if active or initial_pct < target_pct else None)
+    assert (objective.vehicle_target(0) is not None) is (initial_pct < target_pct)
+    plan = Plan.idle(problem)
+    plan.vehicle_charge[0] = 1.0
+    parts = objective.evaluate(plan, simulate(problem, plan))
+    assert (parts.vehicle_value_eur > 0.0) is active
+    if not active:
+        # Inactive steps change no part of the objective, not even in the last bit.
+        plain = ObjectiveSettings(vehicle_targets=(VehicleTarget(target_pct, 30),))
+        assert parts == Objective(problem, plain).evaluate(plan, simulate(problem, plan))
+
+
+def valued_problem() -> tuple[PlanningProblem, ObjectiveSettings]:
+    """The rich problem with value steps of one vehicle until its deadline, of one to the end."""
+    problem, settings = rich_problem()
+    targets = (
+        VehicleTarget(25.0, 60, ((40.0, 0.3), (90.0, 0.1))),
+        VehicleTarget(10.0, None, ((100.0, 0.2),)),
+    )
+    return problem, replace(settings, vehicle_targets=targets)
+
+
+def test_the_value_counts_at_the_deadline_or_at_the_end() -> None:
+    problem, settings = valued_problem()
+    objective = Objective(problem, settings)
+    batteries = len(problem.batteries)
+    earned = set()
+    for seed in range(6):
+        plan = random_plan(problem, seed)
+        result = simulate(problem, plan)
+        parts = objective.evaluate(plan, result)
+        first, second = problem.vehicles
+        end_pct = result.final_soc_wh[batteries + 1] / second.capacity_wh * 100.0
+        first_steps, second_steps = (
+            target.value_steps for target in settings.vehicle_targets if target is not None
+        )
+        expected = genetic_credit(
+            first_steps, 25.0, first.max_soc_pct, first.capacity_wh, result.vehicle_soc_pct[0, 60]
+        ) + genetic_credit(second_steps, 10.0, second.max_soc_pct, second.capacity_wh, end_pct)
+        assert parts.vehicle_value_eur == pytest.approx(expected, abs=1e-9)
+        assert parts.total_eur == pytest.approx(
+            parts.balance_eur
+            - parts.terminal_value_eur
+            + parts.vehicle_target_penalty_eur
+            + parts.full_charge_penalty_eur
+            + parts.ac_break_even_penalty_eur
+            + parts.import_limit_penalty_eur
+            - parts.vehicle_value_eur,
+            abs=1e-9,
+        )
+        earned.add(round(expected, 6))
+    assert min(earned) > 0.0 and len(earned) > 1
+
+
+def test_batch_and_partial_runs_give_the_same_value() -> None:
+    problem, settings = valued_problem()
+    objective = Objective(problem, settings)
+    plans = [random_plan(problem, seed) for seed in range(8)]
+    batch = objective.evaluate_batch(plans)
+    for index, plan in enumerate(plans):
+        result = simulate(problem, plan)
+        single = objective.evaluate(plan, result)
+        for name in PARTS:
+            assert getattr(batch, name)[index] == pytest.approx(
+                getattr(single, name), abs=1e-12
+            ), name
+        for start in (1, 30, 60):
+            partial = objective.evaluate(
+                plan, simulate(problem, plan, start, result.soc_wh[:, start])
+            )
+            assert partial.vehicle_value_eur == pytest.approx(single.vehicle_value_eur, abs=1e-12)
+    assert np.ptp(batch.vehicle_value_eur) > 0.0

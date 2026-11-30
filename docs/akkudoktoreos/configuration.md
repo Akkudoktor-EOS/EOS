@@ -31,6 +31,11 @@ changes.
 Use endpoint `PUT /v1/config/file` to save the current configuration to the
 `EOS configuration file`.
 
+The `EOS configuration file` keeps its own content and receives the configuration changed at
+runtime. Values that only come from command line arguments or environment variables, e.g. tokens
+passed to a container, are not saved to it; for those keys the file keeps its own value. A
+configuration migration does not add them either.
+
 ### Load Configuration File
 
 Use endpoint `POST /v1/config/reset` to reset the configuration to the values in the
@@ -97,6 +102,17 @@ The first configuration file available in these directories is loaded. If no con
 found, a default configuration file is created, and the default settings are written to it. The
 location of the created configuration file follows the same order in which EOS searches for
 configuration files, and it depends on whether the relevant environment variables are set.
+
+A configuration file of an older EOS version is migrated to the current version. The old file is
+kept as a backup next to it (`EOS.config.<timestamp>`). If the migration fails, the file is left
+as it is.
+
+If the configuration file cannot be loaded, e.g. because of a JSON syntax error or a failed
+migration, EOS logs an error and runs with the default configuration. It then does not save the
+configuration automatically, so the defaults never replace the file. Fix the file and reload it
+with `POST /v1/config/reset` or a restart of EOS. `PUT /v1/config/file` saves the current
+configuration anyway; it keeps a copy of the file that could not be loaded as
+`EOS.config.unreadable.<timestamp>`.
 
 Use the following endpoints to interact with the configuration file:
 

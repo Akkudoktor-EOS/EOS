@@ -19,6 +19,7 @@ import numpy as np
 from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.jit import njit
 from akkudoktoreos.optimization.kernel import core
+from akkudoktoreos.optimization.objective import stored_energy_value
 from akkudoktoreos.optimization.terminalvalue import interpolate
 
 # Entries of the ``kern`` tuple.
@@ -213,6 +214,7 @@ def solve_single(
     deadline: int,
     penalty_target_wh: float,
     penalty_per_wh: float,
+    vehicle_value: np.ndarray,
     import_penalty_per_wh: float,
     soc_start: float,
     flag_target_wh: float,
@@ -246,6 +248,8 @@ def solve_single(
         deadline: Slot at whose start a vehicle must have reached its target; -1 for none.
         penalty_target_wh: Target energy of the vehicle [Wh].
         penalty_per_wh: Penalty of a missing Wh at the deadline [EUR].
+        vehicle_value: Value of the energy of a vehicle at the deadline, see
+            ``stored_energy_value``; no rows for none.
         import_penalty_per_wh: Penalty of import above the limit [EUR/Wh].
         soc_start: State of charge at the start of the horizon [Wh].
         flag_target_wh: Full charge target of a battery [Wh], 0 for none. The penalty
@@ -278,7 +282,7 @@ def solve_single(
                 value_end[i] + max(flag_target_wh - nodes[i], 0.0) * penalty_per_wh
             )
     for slot in range(slots - 1, -1, -1):
-        # The deadline penalty applies to the state at the start of the deadline slot.
+        # The deadline penalty and value apply to the state at the start of the deadline slot.
         only_idle = True
         for action in range(1, actions):
             if valid[slot, action] != 0:
@@ -290,6 +294,8 @@ def solve_single(
             if slot == deadline:
                 for i in range(count):
                     value[slot, i] += max(penalty_target_wh - nodes[i], 0.0) * penalty_per_wh
+                    if vehicle_value.shape[0] > 0:
+                        value[slot, i] -= stored_energy_value(vehicle_value, nodes[i])
             continue
         _load_slot(
             slot,
@@ -348,6 +354,8 @@ def solve_single(
         if slot == deadline:
             for i in range(count):
                 value[slot, i] += max(penalty_target_wh - nodes[i], 0.0) * penalty_per_wh
+                if vehicle_value.shape[0] > 0:
+                    value[slot, i] -= stored_energy_value(vehicle_value, nodes[i])
 
     # Forward pass from the true state: all actions are evaluated again at the actual state.
     state = soc_start
@@ -430,6 +438,7 @@ def solve_pair(
     geometry: np.ndarray,
     corridor: int,
     deadlines: np.ndarray,
+    vehicle_values: np.ndarray,
     import_penalty_per_wh: float,
     label_cost: np.ndarray,
     label_a: np.ndarray,
@@ -449,6 +458,8 @@ def solve_pair(
             penalty per missing Wh [EUR], is-vehicle flag; plus the cell of each slot start in
             ``deadlines``.
         deadlines: ``(2,)`` deadline slots of the two storages, -1 for none.
+        vehicle_values: ``(2, segments, 3)`` value of the energy of the two storages at their
+            deadline, see ``stored_energy_value``; 0 segments for none.
         label_cost: Result ``(slots + 1, labels)``, inf where a label does not exist.
         label_a: State of the first storage per label [Wh].
         label_b: State of the second storage per label [Wh].
@@ -499,8 +510,12 @@ def solve_pair(
             state_b = label_b[slot, label]
             if slot == deadlines[0]:
                 base_cost += max(geometry[0, 3] - state_a, 0.0) * geometry[0, 4]
+                if vehicle_values.shape[1] > 0:
+                    base_cost -= stored_energy_value(vehicle_values[0], state_a)
             if slot == deadlines[1]:
                 base_cost += max(geometry[1, 3] - state_b, 0.0) * geometry[1, 4]
+                if vehicle_values.shape[1] > 0:
+                    base_cost -= stored_energy_value(vehicle_values[1], state_b)
             for action_a in range(values_a.shape[1]):
                 if valid_a[slot, action_a] == 0 or not _usable(
                     values_a[slot, action_a], state_a, geometry[0, 0], geometry[0, 2], vehicle_a

@@ -32,6 +32,7 @@ class TimeGrid:
         control_slots: Number of slots of the control horizon.
         requested_tail_slots: Tail the configuration asks for, bounded by the forecast budget.
         prediction_hours: Forecast duration of the configuration [h].
+        configured_tail_slots: Tail the configuration asks for, only for reports.
     """
 
     interval_seconds: int
@@ -42,6 +43,7 @@ class TimeGrid:
     control_slots: int
     requested_tail_slots: int
     prediction_hours: int
+    configured_tail_slots: int
 
     @property
     def slot_duration_h(self) -> float:
@@ -120,6 +122,7 @@ def build_time_grid(
         control_slots=control,
         requested_tail_slots=min(tail_horizon_hours * per_hour, budget),
         prediction_hours=int(prediction_hours),
+        configured_tail_slots=tail_horizon_hours * per_hour,
     )
 
 
@@ -136,6 +139,7 @@ class Forecasts:
         tariff_per_wh: Feed-in tariff per slot [EUR/Wh].
         control_slots: Length of the control part.
         midnight_series: Original common-length series from midnight for compatibility responses.
+        tail_limited_by: Series that end before the requested tail, only for reports.
     """
 
     pv_wh: np.ndarray
@@ -144,6 +148,7 @@ class Forecasts:
     tariff_per_wh: np.ndarray
     control_slots: int
     midnight_series: Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
+    tail_limited_by: tuple[str, ...] = ()
 
     @property
     def tail_slots(self) -> int:
@@ -213,6 +218,18 @@ def slice_forecasts(
         ValueError: For an empty forecast, one that does not cover the control horizon,
             missing or invalid values in it, or negative PV or load energy.
     """
+    # Before the series are cut to the common length, which would make all of them too short.
+    stop = grid.first + grid.control_slots + grid.requested_tail_slots
+    limiting = tuple(
+        name
+        for name, values in (
+            ("load", load),
+            ("pv", pv),
+            ("import price", prices),
+            ("feed-in tariff", tariffs),
+        )
+        if finite_prefix(np.asarray(values, dtype=float), grid.first, stop) < stop
+    )
     length = min(len(pv), len(load), len(prices), len(tariffs))
     if not length:
         raise ValueError("Forecast series must be nonempty.")
@@ -242,23 +259,14 @@ def slice_forecasts(
         raise ValueError("PV and load energy must be nonnegative.")
     requested = grid.control_slots + grid.requested_tail_slots
     available = requested
-    limiting = []
-    for name, values in (
-        ("load", load),
-        ("pv", pv),
-        ("import price", prices),
-        ("feed-in tariff", tariffs),
-    ):
-        end = finite_prefix(values, first, first + requested) - first
-        if end < requested:
-            limiting.append(name)
-        available = min(available, end)
+    for values in (load, pv, prices, tariffs):
+        available = min(available, finite_prefix(values, first, first + requested) - first)
     tail = max(0, available - grid.control_slots)
     if available < requested:
         logger.warning(
             "Tail forecast shortened: requested {} h, effective {:g} h; limited by {}. "
             "Continuation starts at slot {}.",
-            grid.requested_tail_slots / grid.slots_per_hour,
+            f"{grid.configured_tail_slots * grid.slot_duration_h:g}",
             tail * grid.slot_duration_h,
             ", ".join(limiting),
             available,
@@ -271,6 +279,7 @@ def slice_forecasts(
         tariff_per_wh=tariffs[first:stop].copy(),
         control_slots=grid.control_slots,
         midnight_series=(pv, load, prices, tariffs),
+        tail_limited_by=limiting,
     )
 
 

@@ -6,11 +6,13 @@ The order within a slot is fixed:
    its losses is load).
 2. Direct consumption from PV (probability table).
 3. Batteries cover the remaining load in their configured order, each up to its discharge
-   ceiling, its inverter and its state of charge.
+   ceiling, its inverter and its state of charge. With a grid import limit, the held ones that
+   shave peaks then cover only the load above it.
 4. PV surplus charges the batteries that may charge from PV, in order.
 5. What is left is fed in up to the inverter capacity; the rest is curtailed (a loss).
 6. Direct marketing: batteries with an export level discharge into the grid.
-7. Grid charging of the batteries; its AC energy is load and grid import.
+7. Grid charging of the batteries; its AC energy is load and grid import. The batteries that
+   shave peaks come last and charge only with what is left of the grid import limit.
 8. Direct marketing and a negative tariff: nothing is fed in, the energy is a loss.
 9. A feed-in limit curtails the feed-in (a loss); a grid import limit only reports its excess.
 
@@ -131,6 +133,70 @@ def discharge_to_ac(
     else:
         delivered_ac = delivered_dc * efficiency
     return delivered_ac, discharge_losses + (delivered_dc - delivered_ac)
+
+
+@njit
+def shave_peak(
+    s_fields: np.ndarray,
+    s_tables: np.ndarray,
+    soc: np.ndarray,
+    discharged_raw: np.ndarray,
+    discharged_dc: np.ndarray,
+    discharged_ac: np.ndarray,
+    i_fields: np.ndarray,
+    curve_x: np.ndarray,
+    curve_y: np.ndarray,
+    plan_discharge_limit: np.ndarray,
+    spare: np.ndarray,
+    slot: int,
+    import_wh: float,
+    import_cap: float,
+    slot_h: float,
+    scale: float,
+) -> tuple[float, float]:
+    """Discharge the held batteries that shave peaks to cover the import above the limit.
+
+    Without a limit ``import_cap`` is NaN, and every comparison with it is false.
+
+    Returns:
+        ``(import_wh, losses_wh)``: the import that is left and the losses.
+    """
+    losses_wh = 0.0
+    for inverter in range(i_fields.shape[0]):
+        battery = int(i_fields[inverter, inv.F_BATTERY])
+        if (
+            battery < 0
+            or s_fields[battery, sto.F_PEAK_SHAVING] == 0.0
+            or plan_discharge_limit[battery, slot] > 0.0
+            or spare[inverter] <= 0.0
+            or not import_wh > import_cap
+        ):
+            continue
+        excess = import_wh - import_cap
+        delivered, losses = discharge_to_ac(
+            s_fields,
+            s_tables,
+            soc,
+            discharged_raw,
+            discharged_dc,
+            i_fields,
+            curve_x,
+            curve_y,
+            inverter,
+            battery,
+            spare[inverter] if spare[inverter] < excess else excess,
+            1.0,
+            slot_h,
+            scale,
+        )
+        discharged_ac[battery] += delivered
+        if delivered >= excess * (1.0 - 1e-12):
+            import_wh = import_cap  # no rounding residue above the limit
+        else:
+            import_wh = import_wh - delivered
+        spare[inverter] = max(spare[inverter] - delivered, 0.0)
+        losses_wh += losses
+    return import_wh, losses_wh
 
 
 @njit
@@ -338,6 +404,8 @@ def run_plan(
         for inverter in range(inverters):
             if inverters == 1:
                 spare[inverter] = capacity_left
+            elif capacity_total == 0.0:  # every inverter is derated to zero power
+                spare[inverter] = 0.0
             else:
                 share = i_fields[inverter, inv.F_MAX_POWER_W] * slot_h * scale / capacity_total
                 spare[inverter] = capacity_left * share
@@ -372,6 +440,29 @@ def run_plan(
             remaining_load = max(remaining_load - delivered, 0.0)
             spare[inverter] = max(spare[inverter] - delivered, 0.0)
             losses_inverter += losses
+        # Held batteries that shave peaks cover only the load above the import limit (NaN: none),
+        # before PV is charged and fed in. They do not cover the grid charging of other batteries:
+        # it stays an excess with its penalty.
+        import_cap = import_limit_w * slot_h * scale
+        remaining_load, losses = shave_peak(
+            s_fields,
+            s_tables,
+            soc,
+            discharged_raw,
+            discharged_dc,
+            discharged_ac,
+            i_fields,
+            curve_x,
+            curve_y,
+            plan_discharge_limit,
+            spare,
+            slot,
+            remaining_load,
+            import_cap,
+            slot_h,
+            scale,
+        )
+        losses_inverter += losses
         grid_import = remaining_load
 
         if pv_surplus != 0.0:
@@ -465,61 +556,87 @@ def run_plan(
             feed_in += delivered
             losses_inverter += losses
 
-        # Grid charging: its AC energy is load and import.
-        for inverter in range(inverters):
-            factor = grid_factor[inverter]
-            if factor <= 0.0:
-                continue
-            battery = int(i_fields[inverter, inv.F_BATTERY])
-            if i_fields[inverter, inv.F_AC_LIMITS_TOTAL_CHARGE] != 0.0:
-                stored, battery_losses = sto.charge(
-                    s_fields,
-                    s_tables,
-                    s_rates,
-                    soc,
-                    charged_raw,
-                    charged_stored,
-                    charge_cap,
-                    battery,
-                    s_fields[battery, sto.F_MAX_CHARGE_W] * slot_h * scale * factor,
-                    0.0,
-                    False,
-                    slot_h,
-                    scale,
-                )
-            else:
-                stored, battery_losses = sto.charge(
-                    s_fields,
-                    s_tables,
-                    s_rates,
-                    soc,
-                    charged_raw,
-                    charged_stored,
-                    charge_cap,
-                    battery,
-                    0.0,
-                    factor,
-                    True,
-                    slot_h,
-                    scale,
-                )
-            dc_energy = stored + battery_losses
-            points = int(i_fields[inverter, inv.F_AC_TO_DC_POINTS])
-            if points > 0:
-                ac_energy = inv.solve_ac_for_charge_dc_energy(
-                    curve_x,
-                    curve_y,
-                    inverter,
-                    points,
-                    dc_energy,
-                    i_fields[inverter, inv.F_MAX_POWER_W] * slot_h * scale,
-                )
-            else:
-                ac_energy = dc_energy / i_fields[inverter, inv.F_AC_TO_DC_EFFICIENCY]
-            consumption += ac_energy
-            grid_import += ac_energy
-            slot_losses += battery_losses + (ac_energy - dc_energy)
-            grid_charged_ac[battery] += ac_energy
+        # Grid charging: its AC energy is load and import. The batteries that shave peaks come
+        # last, as only they are cut to what is left of the limit.
+        for last in range(2):
+            for inverter in range(inverters):
+                factor = grid_factor[inverter]
+                if factor <= 0.0:
+                    continue
+                battery = int(i_fields[inverter, inv.F_BATTERY])
+                cut = s_fields[battery, sto.F_PEAK_SHAVING] != 0.0 and not math.isnan(import_cap)
+                if cut != (last == 1):
+                    continue
+                points = int(i_fields[inverter, inv.F_AC_TO_DC_POINTS])
+                headroom = math.inf
+                if cut:
+                    # Cut the level before charging, so a lower one still counts as requested.
+                    headroom = max(import_cap - grid_import, 0.0)
+                    rated_wh = i_fields[inverter, inv.F_MAX_POWER_W] * slot_h * scale
+                    if points > 0 and rated_wh > 0.0:
+                        dc_headroom = headroom * inv.interpolate_curve_points(
+                            curve_x, curve_y, inverter, inv.AC_TO_DC, points, headroom / rated_wh
+                        )
+                    else:
+                        dc_headroom = headroom * i_fields[inverter, inv.F_AC_TO_DC_EFFICIENCY]
+                    level_wh = s_fields[battery, sto.F_MAX_CHARGE_W] * slot_h * scale
+                    if i_fields[inverter, inv.F_AC_LIMITS_TOTAL_CHARGE] == 0.0:
+                        # The level counts for what PV charging left of the slot.
+                        level_wh = min(level_wh, charge_cap[battery]) - charged_raw[battery]
+                    if level_wh * factor > dc_headroom:
+                        factor = dc_headroom / level_wh
+                    if factor <= 0.0:
+                        continue
+                if i_fields[inverter, inv.F_AC_LIMITS_TOTAL_CHARGE] != 0.0:
+                    stored, battery_losses = sto.charge(
+                        s_fields,
+                        s_tables,
+                        s_rates,
+                        soc,
+                        charged_raw,
+                        charged_stored,
+                        charge_cap,
+                        battery,
+                        s_fields[battery, sto.F_MAX_CHARGE_W] * slot_h * scale * factor,
+                        0.0,
+                        False,
+                        slot_h,
+                        scale,
+                    )
+                else:
+                    stored, battery_losses = sto.charge(
+                        s_fields,
+                        s_tables,
+                        s_rates,
+                        soc,
+                        charged_raw,
+                        charged_stored,
+                        charge_cap,
+                        battery,
+                        0.0,
+                        factor,
+                        True,
+                        slot_h,
+                        scale,
+                    )
+                dc_energy = stored + battery_losses
+                if points > 0:
+                    ac_energy = inv.solve_ac_for_charge_dc_energy(
+                        curve_x,
+                        curve_y,
+                        inverter,
+                        points,
+                        dc_energy,
+                        i_fields[inverter, inv.F_MAX_POWER_W] * slot_h * scale,
+                    )
+                else:
+                    ac_energy = dc_energy / i_fields[inverter, inv.F_AC_TO_DC_EFFICIENCY]
+                if headroom < ac_energy <= headroom * (1.0 + 1e-9):
+                    ac_energy = headroom  # no rounding residue above the limit
+                consumption += ac_energy
+                grid_import += ac_energy
+                slot_losses += battery_losses + (ac_energy - dc_energy)
+                grid_charged_ac[battery] += ac_energy
 
         # Direct marketing: a negative tariff feeds nothing in.
         if direct_marketing and tariff[slot] < 0.0 and feed_in > 0.0:

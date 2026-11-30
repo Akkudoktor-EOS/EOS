@@ -265,19 +265,52 @@ class TestOptimizationDefaults:
     """The parameter preparation of the optimizations never fails (defaults with an error log)."""
 
     @pytest.mark.asyncio
-    async def test_derated_to_zero_uses_the_reference_temperature(
-        self, generic, measured, logged_errors
+    @pytest.mark.parametrize("limits", [{}, {"max_power_w": 6000, "max_ac_charge_power_w": 4000}])
+    async def test_derated_to_zero_is_planned_with_zero_power(
+        self, generic, measured, logged_errors, limits
     ):
-        """generic-hybrid derates to 0 W at 65 degC; the run gets the 45 degC parameters."""
-        settings = make_settings(nominal_power_w=10000)
-        measured["inverter1-temperature-degc"] = 70.0
+        """generic-hybrid derates to 0 W at 65 degC; no limit of another temperature applies."""
+        settings = make_settings(nominal_power_w=10000, **limits)
+        measured["inverter1-temperature-degc"] = 65.0
         parameters = await settings.resolve_current_operating_parameters_or_defaults()
-        assert parameters.max_power_w == pytest.approx(10000)
-        assert parameters.temperature_degC == INVERTER_DEFAULT_TEMPERATURE_DEGC
-        assert len(logged_errors) == 1
-        assert "allows no power at 70.0 degC" in logged_errors[0]
-        # The conversion gets valid parameters.
-        assert settings.to_inverter_params(parameters, 0).max_power_w == pytest.approx(10000)
+        assert parameters.max_power_w == 0.0
+        assert parameters.max_ac_charge_power_w == 0.0
+        assert parameters.temperature_degC == 65.0
+        assert parameters.nominal_power_w == pytest.approx(10000)
+        assert logged_errors == []  # the limit of the profile is no configuration error
+        inverter = settings.to_inverter_params(parameters, 0)
+        assert inverter.max_power_w == inverter.max_ac_charge_power_w == 0.0
+        assert 0.0 < inverter.dc_to_ac_efficiency <= 1.0
+        assert 0.0 < inverter.ac_to_dc_efficiency <= 1.0
+        with pytest.raises(InverterResolutionError, match="allows no power at 65.0 degC"):
+            settings.resolve_operating_parameters(InverterOperatingPoint(65.0))
+
+    def test_derated_to_almost_zero_keeps_its_limit(self, generic, logged_errors):
+        settings = make_settings(nominal_power_w=10000)
+        point = InverterOperatingPoint(64.9)
+        parameters = settings.resolve_operating_parameters_or_defaults(point)
+        assert 0.0 < parameters.max_power_w < 200.0
+        assert parameters == settings.resolve_operating_parameters(point)
+        assert logged_errors == []
+
+    def test_a_profile_without_power_at_the_reference_gets_no_power_either(
+        self, generic, monkeypatch, logged_errors
+    ):
+        """Without any temperature that allows power, no fallback value applies."""
+        never = dataclasses.replace(
+            generic,
+            power_derating=dataclasses.replace(
+                generic.power_derating,
+                y=tuple(0.0 for _ in generic.power_derating.y),
+                slopes=tuple(0.0 for _ in generic.power_derating.slopes),
+                intercepts=tuple(0.0 for _ in generic.power_derating.intercepts),
+            ),
+        )
+        monkeypatch.setattr(InverterCommonSettings, "get_inverter_profile", lambda self: never)
+        settings = make_settings(nominal_power_w=10000)
+        parameters = settings.resolve_operating_parameters_or_defaults()
+        assert parameters.max_power_w == 0.0
+        assert logged_errors == []
 
     def test_missing_nominal_power_gives_the_fallback(self, generic, logged_errors):
         parameters = make_settings().resolve_operating_parameters_or_defaults()

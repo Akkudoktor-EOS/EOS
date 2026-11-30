@@ -490,6 +490,63 @@ class TestCacheFileStore:
         assert cache_file_store.get("file1") is None
         assert cache_file_store.get("file2") is None
 
+    @pytest.mark.parametrize(
+        "operation,delete_on_close",
+        [
+            ("delete", False),
+            ("delete", True),
+            ("clear_all", True),
+            ("clear_expired", False),
+        ],
+    )
+    def test_cache_removal_closes_and_deletes_disk_file(
+        self, cache_file_store: CacheFileStore, operation: str, delete_on_close: bool
+    ) -> None:
+        """Removing a record also releases its handle and deletes its disk file."""
+        expiry = to_datetime().subtract(hours=1)
+        cache_file = cache_file_store.create(
+            "expired", until_datetime=expiry, delete=delete_on_close
+        )
+        file_path = Path(cache_file.name)
+        retained_file = cache_file_store.create("retained", with_ttl="1 day")
+
+        if operation == "delete":
+            cache_file_store.delete("expired")
+        elif operation == "clear_all":
+            cache_file_store.clear(clear_all=True)
+        else:
+            cache_file_store.clear(before_datetime=to_datetime())
+
+        assert cache_file.closed
+        assert not file_path.exists()
+        if operation != "clear_all":
+            assert not retained_file.closed
+            assert cache_file_store.get("retained") is retained_file
+
+    @pytest.mark.parametrize("operation", ["delete", "clear_expired"])
+    def test_cache_removal_deletes_disk_file_when_close_fails(
+        self, cache_file_store: CacheFileStore, monkeypatch: pytest.MonkeyPatch, operation: str
+    ) -> None:
+        """A flush error on close still releases the handle, so the file is removed as well."""
+        expiry = to_datetime().subtract(hours=1)
+        cache_file = cache_file_store.create("expired", until_datetime=expiry)
+        file_path = Path(cache_file.name)
+        close = cache_file.close
+
+        def close_with_flush_error() -> None:
+            close()
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(cache_file, "close", close_with_flush_error)
+
+        if operation == "delete":
+            cache_file_store.delete("expired")
+        else:
+            cache_file_store.clear(before_datetime=to_datetime())
+
+        assert cache_file.closed
+        assert not file_path.exists()
+
     def test_cache_file_with_date(self, cache_file_store):
         """Test creating and retrieving cache files with a specific date."""
         # Use a specific date for cache file creation
@@ -904,6 +961,27 @@ class TestCacheFileDecorators:
         assert f() == "result"
         assert len(calls) == 2
 
+    def test_failed_call_leaves_no_cache_file(self, cache_file_store, caplog) -> None:
+        """A call that raises caches nothing, so the next call reads no empty file (#1571)."""
+        cache_file_store.clear(clear_all=True)
+        responses: list[Exception | str] = [RuntimeError("500 Server Error"), "result"]
+
+        @cache_in_file(with_ttl="1 hour")
+        def fetch() -> str:
+            response = responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        with pytest.raises(RuntimeError, match="500 Server Error"):
+            fetch()
+        assert len(cache_file_store._store) == 0
+
+        assert fetch() == "result"
+        assert "Read failed" not in caplog.text
+        assert fetch() == "result"
+        assert responses == []
+
     def test_var_positional_arguments_are_part_of_the_key(self, cache_file_store):
         cache_file_store.clear(clear_all=True)
 
@@ -959,6 +1037,144 @@ class TestCacheFileDecorators:
         f(a=1, token="secret-2")  # same key: token is ignored
 
         assert received == [{"a": 1, "token": "secret-1"}]
+
+    def test_key_context_is_part_of_the_key(self, cache_file_store):
+        """State outside the arguments that decides the result gets its own entry (#1559)."""
+        cache_file_store.clear(clear_all=True)
+
+        class Provider:
+            def __init__(self) -> None:
+                self.location = "Berlin"
+                self.calls: list[str] = []
+
+            def context(self, *args, **kwargs):
+                return {"location": self.location}
+
+            @cache_in_file(key_context=lambda self, *args, **kwargs: self.context())
+            def request(self) -> str:
+                self.calls.append(self.location)
+                return f"forecast for {self.location}"
+
+            def __repr__(self) -> str:
+                # Same repr for every configuration, like the prediction providers.
+                return "Provider()"
+
+        provider = Provider()
+        assert provider.request() == "forecast for Berlin"
+        assert provider.request() == "forecast for Berlin"
+        provider.location = "Munich"
+        assert provider.request() == "forecast for Munich"
+        provider.location = "Berlin"
+        assert provider.request() == "forecast for Berlin"
+
+        assert provider.calls == ["Berlin", "Munich"]
+
+    def test_key_context_gets_the_call_arguments(self, cache_file_store):
+        cache_file_store.clear(clear_all=True)
+        seen: list[tuple] = []
+
+        def context(*args, **kwargs):
+            seen.append((args, kwargs))
+            return None
+
+        @cache_in_file(key_context=context)
+        def f(x, y=0):
+            return x + y
+
+        assert f(1, y=2) == 3
+        # Cache control parameters are consumed by the wrapper, not passed on.
+        assert f(1, y=2, force_update=True) == 3  # type: ignore[call-arg]
+
+        assert seen == [((1,), {"y": 2}), ((1,), {"y": 2})]
+
+    @staticmethod
+    def _held_provider():
+        class Provider:
+            def __init__(self) -> None:
+                self.location = "Berlin"
+                self.calls: list[str] = []
+
+            @cache_in_file(
+                with_ttl="2 hours",
+                key_context=lambda self, *args, **kwargs: self.location,
+                key_context_hold="1 hour",
+            )
+            def request(self) -> str:
+                self.calls.append(self.location)
+                return f"forecast for {self.location}"
+
+            def __repr__(self) -> str:
+                return "Provider()"
+
+        return Provider()
+
+    @staticmethod
+    def _clock(monkeypatch):
+        now = [to_datetime("2026-11-15T12:00:00+00:00")]
+        monkeypatch.setattr("akkudoktoreos.core.cache._hold_now", lambda: now[0])
+        return now
+
+    def test_key_context_hold_allows_one_change_per_hold(self, cache_file_store, monkeypatch):
+        """Settings changes lead to at most one extra call per hold duration."""
+        cache_file_store.clear(clear_all=True)
+        now = self._clock(monkeypatch)
+        provider = self._held_provider()
+
+        assert provider.request() == "forecast for Berlin"
+        now[0] = now[0].add(minutes=5)
+        provider.location = "Munich"  # first change: applies at once
+        assert provider.request() == "forecast for Munich"
+        now[0] = now[0].add(minutes=5)
+        provider.location = "Hamburg"  # within the hold: keeps the Munich result
+        assert provider.request() == "forecast for Munich"
+        now[0] = now[0].add(minutes=30)
+        assert provider.request() == "forecast for Munich"
+        provider.location = "Munich"  # back to the settings in use
+        assert provider.request() == "forecast for Munich"
+        provider.location = "Hamburg"
+        now[0] = now[0].add(minutes=26)  # 61 minutes after the switch to Munich
+        assert provider.request() == "forecast for Hamburg"
+
+        assert provider.calls == ["Berlin", "Munich", "Hamburg"]
+
+    def test_key_context_hold_yields_to_force_update(self, cache_file_store, monkeypatch):
+        cache_file_store.clear(clear_all=True)
+        now = self._clock(monkeypatch)
+        provider = self._held_provider()
+
+        provider.request()
+        provider.location = "Munich"
+        provider.request()
+        now[0] = now[0].add(minutes=1)
+        provider.location = "Hamburg"
+        assert provider.request(force_update=True) == "forecast for Hamburg"
+        # The forced call stored the Hamburg result under the Hamburg settings.
+        assert provider.request() == "forecast for Hamburg"
+
+        assert provider.calls == ["Berlin", "Munich", "Hamburg"]
+
+    def test_key_context_hold_never_stores_under_other_settings(
+        self, cache_file_store, monkeypatch
+    ):
+        """Without a valid entry to keep, the call is made and keyed on its own settings."""
+        cache_file_store.clear(clear_all=True)
+        now = self._clock(monkeypatch)
+        provider = self._held_provider()
+
+        provider.request()
+        provider.location = "Munich"
+        provider.request()
+        # The entries are gone (e.g. expired); the switch time to Munich is kept.
+        cache_file_store._store.clear()
+        now[0] = now[0].add(minutes=1)
+        provider.location = "Hamburg"
+        assert provider.request() == "forecast for Hamburg"
+        provider.location = "Munich"
+        now[0] = now[0].add(minutes=1)
+        # Hamburg is now in use and has a valid entry: the change back is held.
+        assert provider.request() == "forecast for Hamburg"
+
+        assert provider.calls == ["Berlin", "Munich", "Hamburg"]
 
 
 class TestFuncCodeHash:

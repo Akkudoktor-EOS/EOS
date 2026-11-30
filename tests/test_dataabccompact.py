@@ -1317,8 +1317,12 @@ class TestMeasurementCompaction:
             assert await measurement.db_compact() == 0
 
             assert await measurement.db_count_records() == before
-            # state_history_hours is at most 168 h
-            assert measurement.db_compact_tiers()[0][0].total_seconds() >= 7 * 24 * 3600
+            # state_history_hours is at most 168 h. Measurements have no tiers; one that is
+            # added must not reach into that history.
+            assert all(
+                age.total_seconds() >= 7 * 24 * 3600
+                for age, _ in measurement.db_compact_tiers()
+            )
         finally:
             Measurement.reset_instance()
 

@@ -14,6 +14,7 @@ All state lives in flat numpy arrays so the step functions compile with numba:
 - ``rates``: ``(n_storages, n_rates)`` charge levels, descending, padded with -1
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -47,7 +48,8 @@ F_CHARGE_INDEX_PER_WH = 15
 F_DISCHARGE_INDEX_PER_WH = 16
 F_RATED_CHARGE_WH = 17
 F_RATED_DISCHARGE_WH = 18
-N_FIELDS = 19
+F_PEAK_SHAVING = 19
+N_FIELDS = 20
 
 # Slices of the ``tables`` array.
 T_CHARGE_LIMIT_WH = 0  # raw charge energy of one slot per SoC percent, capped at rated power
@@ -80,6 +82,10 @@ class StorageParams:
         lcos_per_kwh: Levelized cost of storage per kWh the battery delivers [EUR/kWh].
         charge_rates: Charge levels as factor of rated power. A level the storage cannot
             take falls back to the next lower one.
+        peak_shaving: Battery only: while it is held, it covers the import above the grid import
+            limit, and its grid charging is cut to what is left of the limit.
+        charge_power_step_w: Finest step of the charge power [W], None for only the charge
+            levels. It is used to fill the grid import limit.
         charge_power_limit_w_by_soc: 101 charge power limits [W], index = SoC percent.
         discharge_power_limit_w_by_soc: 101 discharge power limits [W], index = SoC percent.
         charging_efficiency_curve: ``(power_fraction, efficiency)`` points of the charge
@@ -99,12 +105,31 @@ class StorageParams:
     max_discharge_power_w: float = 5000.0
     lcos_per_kwh: float = 0.0
     charge_rates: tuple[float, ...] = DEFAULT_CHARGE_RATES
+    peak_shaving: bool = False
+    charge_power_step_w: Optional[float] = None
     charge_power_limit_w_by_soc: Optional[tuple[float, ...]] = None
     discharge_power_limit_w_by_soc: Optional[tuple[float, ...]] = None
     charging_efficiency_curve: Optional[tuple[tuple[float, float], ...]] = None
     discharging_efficiency_curve: Optional[tuple[tuple[float, float], ...]] = None
     is_vehicle: bool = False
     available: Optional[tuple[bool, ...]] = field(default=None, compare=False)
+
+
+def levels_with_steps(storage: StorageParams) -> tuple[float, ...]:
+    """Return the charge levels and the multiples of ``charge_power_step_w``, ascending.
+
+    The multiples lie between the smallest and the largest positive charge level.
+    """
+    levels = sorted({float(rate) for rate in storage.charge_rates})
+    positive = [level for level in levels if level > 0.0]
+    step_w = storage.charge_power_step_w
+    if step_w is None or not positive or storage.max_charge_power_w <= 0.0:
+        return tuple(levels)
+    first = math.ceil(positive[0] * storage.max_charge_power_w / step_w)
+    last = math.floor(positive[-1] * storage.max_charge_power_w / step_w)
+    steps = np.arange(first, last + 1) * step_w / storage.max_charge_power_w
+    listed = np.min(np.abs(steps[:, None] - np.asarray(positive)), axis=1, initial=1.0) <= 1e-9
+    return tuple(sorted((*levels, *steps[~listed].tolist())))
 
 
 def pack_storages(
@@ -139,6 +164,7 @@ def pack_storages(
         row[F_MAX_SOC_PCT] = storage.max_soc_pct
         row[F_LCOS_PER_KWH] = storage.lcos_per_kwh
         row[F_IS_VEHICLE] = 1.0 if storage.is_vehicle else 0.0
+        row[F_PEAK_SHAVING] = 1.0 if storage.peak_shaving and not storage.is_vehicle else 0.0
         rated_charge_wh = storage.max_charge_power_w * slot_duration_h
         rated_discharge_wh = storage.max_discharge_power_w * slot_duration_h
         row[F_RATED_CHARGE_WH] = rated_charge_wh

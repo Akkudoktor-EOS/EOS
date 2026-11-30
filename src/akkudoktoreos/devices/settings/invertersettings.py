@@ -23,9 +23,10 @@ raise; they are None if the inverter cannot be resolved.
 from typing import TYPE_CHECKING, Any, Optional
 
 from loguru import logger
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, field_validator
 
 from akkudoktoreos.config.configabc import ConfigScope, SettingsBaseModel
+from akkudoktoreos.devices.devicesabc import validate_efficiency_curve
 from akkudoktoreos.devices.settings import invertermeasurement
 from akkudoktoreos.devices.settings.devicebasesettings import (
     DevicesBaseSettings,
@@ -97,6 +98,58 @@ class InverterProfileAdjustment(SettingsBaseModel):
             "examples": [None, 0, 5000],
         },
     )
+    ac_to_dc_efficiency: Optional[float] = Field(
+        default=None,
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "description": (
+                "Constant AC to DC efficiency. Replaces the efficiency curve of the "
+                "profile. 0 disables AC charging. None uses the profile."
+            ),
+            "examples": [None, 0.95],
+        },
+    )
+    dc_to_ac_efficiency: Optional[float] = Field(
+        default=None,
+        gt=0,
+        le=1,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "description": (
+                "Constant DC to AC efficiency. Replaces the efficiency curve of the "
+                "profile. None uses the profile."
+            ),
+            "examples": [None, 0.95],
+        },
+    )
+    dc_to_ac_efficiency_curve: Optional[list[tuple[float, float]]] = Field(
+        default=None,
+        json_schema_extra={
+            "description": (
+                "DC to AC efficiency over the load fraction of the nominal power. Replaces "
+                "'dc_to_ac_efficiency' and the curve of the profile. None uses these."
+            ),
+            "examples": [None, [[0.05, 0.9], [1.0, 0.96]]],
+        },
+    )
+    ac_charge_limits_total_charge: Optional[bool] = Field(
+        default=None,
+        json_schema_extra={
+            "description": (
+                "Whether the AC charge power limit also limits PV charging. None uses the profile."
+            ),
+            "examples": [None, True],
+        },
+    )
+
+    @field_validator("dc_to_ac_efficiency_curve")
+    @classmethod
+    def _validate_dc_to_ac_efficiency_curve(
+        cls, value: Optional[list[tuple[float, float]]]
+    ) -> Optional[list[tuple[float, float]]]:
+        return validate_efficiency_curve(value)
 
 
 class InverterCommonSettings(DevicesBaseSettings):
@@ -255,8 +308,10 @@ class InverterCommonSettings(DevicesBaseSettings):
           ``generic-hybrid`` profile with this unit's profile adjustment,
         - a missing nominal power, or no usable profile at all, gives the
           fallback values (``INVERTER_FALLBACK_*``),
-        - an inverter derated to zero power at the operating point is resolved
-          at the reference temperature instead.
+
+        An inverter derated to zero power at the operating point gets a maximum
+        power of 0 W and a warning log. Its limit is never replaced by the one at
+        another temperature.
 
         Args:
             operating_point: Operating point to evaluate the profile at, the
@@ -307,17 +362,15 @@ class InverterCommonSettings(DevicesBaseSettings):
                         )
                     }
                 )
-            try:
-                parameters = resolve_inverter_parameters(settings, profile, operating_point)
-            except InverterResolutionError as exc:
-                # Derated to zero power at the operating point.
-                problems.append(str(exc))
-                reference = InverterOperatingPoint()
-                defaults.append(f"the parameters at {reference.temperature_degC:g} degC")
-                try:
-                    parameters = resolve_inverter_parameters(settings, profile, reference)
-                except InverterResolutionError as reference_exc:
-                    problems.append(str(reference_exc))
+            parameters = resolve_inverter_parameters(
+                settings, profile, operating_point, allow_zero_power=True
+            )
+            if parameters.max_power_w == 0.0 and report:
+                logger.warning(
+                    "Inverter '{}': its profile allows no power at the ambient temperature. "
+                    "It is planned with 0 W.",
+                    self.device_id,
+                )
         if parameters is None:
             parameters, fallback_defaults = resolve_inverter_parameters_without_profile(
                 self, operating_point

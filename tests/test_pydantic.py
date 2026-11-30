@@ -15,6 +15,13 @@ from akkudoktoreos.core.pydantic import (
 )
 from akkudoktoreos.utils.datetimeutil import DateTime, compare_datetimes, to_datetime
 
+# Host timezones the index rendering must not depend on (#1592).
+HOST_TIMEZONES = ["UTC", "Europe/Berlin", "America/New_York"]
+# 08:00 UTC: 10:00 in Berlin (summer time), 17:00 in Tokyo.
+UTC_START = "2026-09-16T08:00:00+00:00"
+# The same instant with a fixed offset, as pandas reads it from a string.
+OFFSET_START = "2026-09-16T05:00:00-03:00"
+
 
 class PydanticTestModel(PydanticBaseModel):
     """Minimal test model for exercising PydanticBaseModel helpers."""
@@ -584,6 +591,92 @@ class TestPydanticDateTimeDataFrame:
         assert "extra" not in model.data[key]
         assert "extra" not in model.dtypes
 
+    @pytest.mark.parametrize("host_timezone", HOST_TIMEZONES)
+    def test_index_follows_requested_tz(self, set_other_timezone, host_timezone):
+        """The index is rendered in the requested ``tz``, whatever the host timezone (#1592)."""
+        set_other_timezone(host_timezone)
+        df = pd.DataFrame({"value": [1.0, 2.0]}, index=pd.date_range(UTC_START, periods=2, freq="h"))
+
+        model = PydanticDateTimeDataFrame.from_dataframe(df, tz="Asia/Tokyo")
+
+        assert model.tz == "Asia/Tokyo"
+        assert list(model.data) == ["2026-09-16T17:00:00+09:00", "2026-09-16T18:00:00+09:00"]
+
+    @pytest.mark.parametrize("host_timezone", HOST_TIMEZONES)
+    def test_index_follows_data_tz(self, set_other_timezone, host_timezone):
+        """Without ``tz`` the index keeps the timezone of the data, not the host's (#1592)."""
+        set_other_timezone(host_timezone)
+        index = pd.date_range(UTC_START, periods=2, freq="h").tz_convert("Europe/Berlin")
+        df = pd.DataFrame({"value": [1.0, 2.0]}, index=index)
+
+        model = PydanticDateTimeDataFrame.from_dataframe(df)
+
+        assert model.tz == "Europe/Berlin"
+        assert list(model.data) == ["2026-09-16T10:00:00+02:00", "2026-09-16T11:00:00+02:00"]
+
+    @pytest.mark.parametrize(
+        "tz, expected_key",
+        [
+            ("Europe/Berlin", "2026-09-16T10:00:00+02:00"),
+            (None, "2026-09-16T08:00:00Z"),
+        ],
+    )
+    def test_validation_renders_index_in_tz(self, set_other_timezone, tz, expected_key):
+        """Validated input (e.g. a request body) is rendered in ``tz``, in UTC without one."""
+        set_other_timezone("America/New_York")
+
+        model = PydanticDateTimeDataFrame.model_validate(
+            {"data": {"2026-09-16T08:00:00+00:00": {"value": 1.0}}, "tz": tz}
+        )
+
+        assert list(model.data) == [expected_key]
+        assert PydanticDateTimeDataFrame.model_validate_json(model.model_dump_json()).model_dump() == model.model_dump()
+
+    def test_row_access_with_tz_other_than_host(self, set_other_timezone):
+        """Row methods find the rows of a frame whose ``tz`` differs from the host timezone."""
+        set_other_timezone("America/New_York")
+        df = pd.DataFrame({"value": [1.0, 2.0]}, index=pd.date_range(UTC_START, periods=2, freq="h"))
+        model = PydanticDateTimeDataFrame.from_dataframe(df, tz="Europe/Berlin")
+
+        model.update_row(to_datetime(UTC_START), {"value": 9.0})
+
+        assert model.get_value("2026-09-16T10:00:00+02:00", "value") == 9.0
+
+    def test_tz_change_and_round_trip(self, set_other_timezone):
+        """Assigning ``tz`` re-renders the index; ``to_dataframe`` keeps the instants."""
+        set_other_timezone("America/New_York")
+        df = pd.DataFrame({"value": [1.0, 2.0]}, index=pd.date_range(UTC_START, periods=2, freq="h"))
+        model = PydanticDateTimeDataFrame.from_dataframe(df, tz="Europe/Berlin")
+
+        model.tz = "Asia/Tokyo"
+
+        assert list(model.data) == ["2026-09-16T17:00:00+09:00", "2026-09-16T18:00:00+09:00"]
+        result = model.to_dataframe()
+        for result_dt, expected_dt in zip(result.index, df.index):
+            assert compare_datetimes(to_datetime(result_dt), to_datetime(expected_dt)).equal
+
+    def test_offset_index_gets_a_valid_tz(self, set_other_timezone):
+        """A fixed-offset index (pandas names it ``UTC-03:00``) gets its ``Etc/GMT`` zone."""
+        set_other_timezone("Europe/Berlin")
+        df = pd.DataFrame({"value": [1.0]}, index=pd.to_datetime([OFFSET_START]))
+
+        model = PydanticDateTimeDataFrame.from_dataframe(df)
+
+        assert model.tz == "Etc/GMT+3"
+        assert list(model.data) == [OFFSET_START]
+
+    def test_offset_column_gets_a_valid_tz(self, set_other_timezone):
+        """Without a timezone-aware index, a fixed-offset datetime column names the zone."""
+        set_other_timezone("Europe/Berlin")
+        df = pd.DataFrame(
+            {"value": [1.0], "date_time": pd.to_datetime([OFFSET_START])},
+            index=pd.to_datetime(["2026-09-16T08:00:00"]),
+        )
+
+        model = PydanticDateTimeDataFrame.from_dataframe(df)
+
+        assert model.tz == "Etc/GMT+3"
+
 
 class TestPydanticDateTimeSeries:
     def test_valid_series(self):
@@ -597,3 +690,161 @@ class TestPydanticDateTimeSeries:
             expected_dt = to_datetime(dt)
             result_dt = to_datetime(result.index[i])
             assert compare_datetimes(result_dt, expected_dt).equal
+
+    @pytest.mark.parametrize("host_timezone", HOST_TIMEZONES)
+    def test_index_follows_series_tz(self, set_other_timezone, host_timezone):
+        """A timezone-aware series keeps its timezone, not the host's (#1592)."""
+        set_other_timezone(host_timezone)
+        index = pd.date_range(UTC_START, periods=2, freq="h").tz_convert("Europe/Berlin")
+
+        model = PydanticDateTimeSeries.from_series(pd.Series([1.0, 2.0], index=index))
+
+        assert model.tz == "Europe/Berlin"
+        assert list(model.data) == ["2026-09-16T10:00:00+02:00", "2026-09-16T11:00:00+02:00"]
+
+    @pytest.mark.parametrize("host_timezone", HOST_TIMEZONES)
+    def test_index_follows_requested_tz(self, set_other_timezone, host_timezone):
+        """The index is rendered in the requested ``tz``, whatever the host timezone (#1592)."""
+        set_other_timezone(host_timezone)
+        series = pd.Series([1.0, 2.0], index=pd.date_range(UTC_START, periods=2, freq="h"))
+
+        model = PydanticDateTimeSeries.from_series(series, tz="Asia/Tokyo")
+
+        assert model.tz == "Asia/Tokyo"
+        assert list(model.data) == ["2026-09-16T17:00:00+09:00", "2026-09-16T18:00:00+09:00"]
+
+    @pytest.mark.parametrize(
+        "start, expected_tz, expected_key",
+        [
+            (OFFSET_START, "Etc/GMT+3", OFFSET_START),
+            # No Etc/GMT zone for half hours: UTC, same instant.
+            ("2026-09-16T13:30:00+05:30", "UTC", "2026-09-16T08:00:00Z"),
+        ],
+    )
+    def test_offset_index_gets_a_valid_tz(
+        self, set_other_timezone, start, expected_tz, expected_key
+    ):
+        """A fixed-offset index (pandas names it e.g. ``UTC-03:00``) gets a zone ``tz`` accepts."""
+        set_other_timezone("Europe/Berlin")
+
+        model = PydanticDateTimeSeries.from_series(pd.Series([1.0], index=pd.to_datetime([start])))
+
+        assert model.tz == expected_tz
+        assert list(model.data) == [expected_key]
+
+    def test_tz_change_and_round_trip(self, set_other_timezone):
+        """Assigning ``tz`` re-renders the index; ``to_series`` keeps the instants."""
+        set_other_timezone("America/New_York")
+        series = pd.Series([1.0, 2.0], index=pd.date_range(UTC_START, periods=2, freq="h"))
+        model = PydanticDateTimeSeries.from_series(series.copy(), tz="Europe/Berlin")
+
+        model.tz = "Asia/Tokyo"
+
+        assert list(model.data) == ["2026-09-16T17:00:00+09:00", "2026-09-16T18:00:00+09:00"]
+        result = model.to_series()
+        for result_dt, expected_dt in zip(result.index, series.index):
+            assert compare_datetimes(to_datetime(result_dt), to_datetime(expected_dt)).equal
+
+    def test_naive_series_uses_host_timezone(self, set_other_timezone):
+        """A naive index has no timezone of its own: ``tz`` and the keys use the host's."""
+        host_timezone = set_other_timezone("Asia/Singapore")
+        timestamp = pd.Timestamp("2026-09-16T16:00:00")
+
+        model = PydanticDateTimeSeries.from_series(pd.Series([1.0], index=[timestamp]))
+
+        assert model.tz == host_timezone
+        (key,) = model.data
+        assert key.endswith("+08:00")
+        assert compare_datetimes(to_datetime(key), to_datetime(timestamp)).equal
+
+    @pytest.mark.parametrize(
+        "tz, expected_key",
+        [
+            ("Europe/Berlin", "2026-09-16T10:00:00+02:00"),
+            (None, "2026-09-16T08:00:00Z"),
+        ],
+    )
+    def test_validation_renders_index_in_tz(self, set_other_timezone, tz, expected_key):
+        """Validated input (e.g. a request body) is rendered in ``tz``, in UTC without one."""
+        set_other_timezone("America/New_York")
+
+        model = PydanticDateTimeSeries.model_validate(
+            {"data": {"2026-09-16T08:00:00+00:00": 1.0}, "tz": tz}
+        )
+
+        assert list(model.data) == [expected_key]
+        assert PydanticDateTimeSeries.model_validate_json(model.model_dump_json()).model_dump() == model.model_dump()
+
+
+class TestValidatedIndexInstants:
+    """The instants of validated keys are the ones measured in d3745ea0.
+
+    A key without a timezone is a local time of the host, also if ``tz`` is another zone. A key
+    with a timezone is always the same instant.
+    """
+
+    BERLIN = [
+        ("2026-09-16T10:00:00", "2026-09-16T08:00:00Z"),
+        ("2026-09-16 10:00", "2026-09-16T08:00:00Z"),
+        ("2026-12-16T10:00:00", "2026-12-16T09:00:00Z"),
+        ("2026-09-16", "2026-09-15T22:00:00Z"),
+        # 2:00 to 3:00 does not exist
+        ("2027-03-28T01:30:00", "2027-03-28T00:30:00Z"),
+        ("2027-03-28T02:30:00", "2027-03-28T01:30:00Z"),
+        ("2027-03-28T03:30:00", "2027-03-28T01:30:00Z"),
+        # 2:00 to 3:00 exists twice
+        ("2026-10-25T01:30:00", "2026-10-24T23:30:00Z"),
+        ("2026-10-25T02:30:00", "2026-10-25T01:30:00Z"),
+        ("2026-10-25T03:30:00", "2026-10-25T02:30:00Z"),
+    ]
+    AWARE = [
+        ("2026-09-16T10:00:00Z", "2026-09-16T10:00:00Z"),
+        ("2026-09-16T10:00:00+02:00", "2026-09-16T08:00:00Z"),
+        ("2026-09-16T10:00:00-05:00", "2026-09-16T15:00:00Z"),
+        ("2026-10-25T02:30:00+02:00", "2026-10-25T00:30:00Z"),
+        ("2026-10-25T02:30:00+01:00", "2026-10-25T01:30:00Z"),
+    ]
+
+    def check(self, key: str, tz: Optional[str], instant: str) -> None:
+        expected = to_datetime(instant, as_string=True, in_timezone=tz or "UTC")
+        series = PydanticDateTimeSeries.model_validate({"data": {key: 1.0}, "tz": tz})
+        frame = PydanticDateTimeDataFrame.model_validate({"data": {key: {"v": 1.0}}, "tz": tz})
+        for _ in range(2):
+            assert list(series.data) == list(frame.data) == [expected]
+            for index in (series.to_series().index, frame.to_dataframe().index):
+                assert pd.Timestamp(index[0]) == pd.Timestamp(instant)
+            series = type(series).model_validate_json(series.model_dump_json())
+            frame = type(frame).model_validate_json(frame.model_dump_json())
+
+    @pytest.mark.parametrize("tz", ["Europe/Berlin", "America/New_York", "UTC", None])
+    @pytest.mark.parametrize("key, instant", BERLIN + AWARE)
+    def test_host_in_berlin(
+        self, key: str, instant: str, tz: Optional[str], set_other_timezone: Any
+    ) -> None:
+        set_other_timezone("Europe/Berlin")
+        self.check(key, tz, instant)
+
+    @pytest.mark.parametrize("tz", ["Europe/Berlin", "UTC", None])
+    @pytest.mark.parametrize(
+        "key, instant", [("2026-09-16T10:00:00", "2026-09-16T10:00:00Z"), *AWARE]
+    )
+    def test_host_in_utc(
+        self, key: str, instant: str, tz: Optional[str], set_other_timezone: Any
+    ) -> None:
+        set_other_timezone("UTC")
+        self.check(key, tz, instant)
+
+    @pytest.mark.parametrize("host", ["UTC", "Europe/Berlin"])
+    @pytest.mark.parametrize("tz", ["Europe/Berlin", "America/New_York", "UTC", None])
+    @pytest.mark.parametrize("key, instant", BERLIN + AWARE)
+    def test_row_access_finds_the_validated_key(
+        self, key: str, instant: str, tz: Optional[str], host: str, set_other_timezone: Any
+    ) -> None:
+        set_other_timezone(host)
+        frame = PydanticDateTimeDataFrame.model_validate({"data": {key: {"v": 1.0}}, "tz": tz})
+        assert frame.get_value(key, "v") == 1.0
+        frame.update_row(key, {"v": 2.0})
+        frame.add_row(key, {"v": 3.0})
+        assert list(frame.data.values()) == [{"v": 3.0}]
+        frame.delete_row(key)
+        assert frame.data == {}

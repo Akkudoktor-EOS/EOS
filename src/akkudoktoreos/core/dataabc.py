@@ -1077,12 +1077,17 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
     ) -> Optional[float]:
         """Returns the value corresponding to the specified key that is nearest to the given datetime.
 
+        Only records with a value for the key count. Records where the key is None
+        or NaN are skipped, e.g. a record that was written for another key a few
+        seconds later.
+
         Args:
             key (str): The key of the attribute in DataRecord to extract.
             target_datetime (datetime): The datetime to search for.
             time_window: Optional total width of the symmetric search window centered on
-                ``target_datetime``. If provided and no exact match exists, the nearest
-                record within this window is returned.
+                ``target_datetime``. If provided, the nearest valid value within this
+                window is returned; of two equally near values the later one. If not
+                provided, only a record at exactly ``target_datetime`` counts.
 
         Returns:
             Optional[float]: The value nearest to the given datetime, or None if no valid records are found.
@@ -1095,7 +1100,11 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         # Ensure datetime objects are normalized
         db_target = DatabaseTimestamp.from_datetime(to_datetime(target_datetime))
 
-        record = await self.db_get_record(db_target, time_window=time_window)
+        record = await self.db_get_record(
+            db_target,
+            time_window=time_window,
+            record_filter=lambda record: not pd.isna(getattr(record, key, None)),
+        )
 
         return getattr(record, key, None)
 
@@ -2483,13 +2492,18 @@ class DataContainer(SingletonMixin, DataABC, Generic[DataProviderT]):
         concurrent writes or other bulk operations can interleave with the
         provider updates.
 
+        A failing provider does not stop the update: the remaining providers are
+        updated first, then the failures of the enabled providers are raised together.
+
         Args:
             force_enable: If True, forces the update even if a provider is disabled.
             force_update: If True, forces providers to update even if data is cached.
 
         Raises:
-            RuntimeError: If an enabled provider fails during update.
+            RuntimeError: If one or more enabled providers fail during update, after
+                all providers have been updated.
         """
+        errors: list[str] = []
         async with self._container_lock:
             for provider in self.providers:
                 try:
@@ -2504,13 +2518,16 @@ class DataContainer(SingletonMixin, DataABC, Generic[DataProviderT]):
                         f":\n{e}\n{trace}"
                     )
                     if provider.enabled():
-                        # The active provider failed — this is a real error worth propagating.
+                        # The active provider failed — this is a real error worth propagating,
+                        # but only after the remaining providers were updated.
                         logger.error(error)
-                        raise RuntimeError(error)
+                        errors.append(error)
                     else:
                         # A non-active provider failed (e.g. missing config while force_enable=True).
                         # Log as warning and continue so the remaining providers still run.
                         logger.warning(error)
+        if errors:
+            raise RuntimeError("\n".join(errors))
 
     async def key_to_raw_series(
         self,

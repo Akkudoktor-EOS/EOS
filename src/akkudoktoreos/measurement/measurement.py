@@ -920,21 +920,29 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         return "Measurement"
 
     def db_compact_tiers(self) -> list[tuple[Duration, Duration]]:
-        """Compaction tiers: keep the readings as measured for the longest thermal history.
+        """Measurements are never compacted; the raw readings are kept as stored.
 
-        The thermal state estimation walks the room history of up to a week in one-minute
-        steps and holds a reading for a few minutes only. Readings compacted to 15 minutes
-        after two hours (the default) leave it with 20 % coverage and no thermal zone can be
-        planned. The readings therefore keep their resolution for eight days, longer than
-        the longest configurable state history (``state_history_hours``, 168 h).
+        The generic compaction resamples every key to the mean of each bucket and fills
+        empty buckets by time interpolation. For measurements that invents and shifts
+        values:
+
+        - a meter outage longer than its gap limit, which has no energy value, becomes
+          interpolated energy marked as complete;
+        - a cumulative meter's bucket mean is stored at the bucket start, half a bucket
+          too early, which moves energy across the compaction cutoff;
+        - ``interval_energy`` channels are averaged while their ``interval_seconds``
+          stays, so energy and coverage shrink;
+        - ``sample_quality`` is dropped, so invalid or unavailable readings are averaged
+          in as valid ones.
+
+        The thermal state estimation also needs the raw readings: it walks up to a week of
+        room history (``state_history_hours``, at most 168 h) in one-minute steps and holds
+        a reading for a few minutes only.
 
         Returns:
-            Tiers as (age threshold, target interval).
+            An empty list: no compaction tiers.
         """
-        return [
-            (to_duration("8 days"), to_duration("15 minutes")),
-            (to_duration("14 days"), to_duration("1 hour")),
-        ]
+        return []
 
     def db_keep_datetime(self) -> Optional[DateTime]:
         """Earliest datetime from which database records should be retained.

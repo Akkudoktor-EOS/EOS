@@ -13,7 +13,13 @@ from loguru import logger
 
 from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult
-from akkudoktoreos.optimization.objective import Objective
+from akkudoktoreos.optimization.objective import (
+    N_VALUE_COLUMNS,
+    VS_LOWER_WH,
+    VS_UPPER_WH,
+    Objective,
+    stored_energy_value,
+)
 from akkudoktoreos.optimization.search import dpkernel, heatplan
 from akkudoktoreos.optimization.search.actions import (
     ActionTable,
@@ -109,7 +115,8 @@ class MoveContext:
 
         A vehicle's charge target; for a battery the periodic full charge, whose "highest state of
         charge before the deadline" is approximated by the state at the deadline. The deadline is
-        -1 for the end of the horizon, and the penalty per Wh is 0 where there is no target.
+        -1 for the end of the horizon, and the penalty per Wh is 0 where there is no target. The
+        value of the energy of a vehicle (``vehicle_value``) counts at the same deadline.
         """
         miss = self.objective.settings
         if storage < self.batteries:
@@ -125,16 +132,19 @@ class MoveContext:
             )
         index = storage - self.batteries
         target = self.objective.vehicle_target(index)
+        vehicle_deadline = self.objective.vehicle_deadline(index)
+        deadline = -1 if vehicle_deadline is None else vehicle_deadline
         capacity = self.problem.vehicles[index].capacity_wh
         if target is None or capacity <= 0.0:
-            return -1, 0.0, 0.0
-        target_pct, vehicle_deadline = target
+            return deadline, 0.0, 0.0
         per_wh = miss.vehicle_miss_eur_per_pct * 100.0 / capacity
-        return (
-            -1 if vehicle_deadline is None else int(vehicle_deadline),
-            target_pct / 100.0 * capacity,
-            per_wh,
-        )
+        return deadline, target[0] / 100.0 * capacity, per_wh
+
+    def vehicle_value(self, storage: int) -> np.ndarray:
+        """Return the value of the energy of a storage, no rows for a battery or without value."""
+        if storage < self.batteries:
+            return np.zeros((0, N_VALUE_COLUMNS))
+        return self.objective.vehicle_value(storage - self.batteries)
 
     def actions(self, plan: Plan, storage: int, thinned: bool) -> ActionTable:
         """Return the action table of a storage."""
@@ -181,12 +191,20 @@ class MoveContext:
             nodes = np.unique(np.append(nodes, target_wh))
         if flag_target_wh > 0.0 and low < flag_target_wh < high:
             nodes = np.unique(np.append(nodes, flag_target_wh))
+        # The value changes its slope at the bounds of its segments: they are nodes as well.
+        vehicle_value = self.vehicle_value(storage)
+        if len(vehicle_value):
+            kinks = vehicle_value[:, [VS_LOWER_WH, VS_UPPER_WH]].ravel()
+            nodes = np.unique(np.append(nodes, kinks[(kinks > low) & (kinks < high)]))
+        at_end = deadline == -1 or deadline >= slots
         value_end = np.zeros(nodes.shape[0])
         for index, node in enumerate(nodes):
             if storage < self.batteries:
                 value_end[index] = self.terminal_energy(sim.final_soc_wh, {storage: float(node)})
-            if target_wh > 0.0 and (deadline == -1 or deadline >= slots):
+            if target_wh > 0.0 and at_end:
                 value_end[index] += max(target_wh - node, 0.0) * per_wh
+            if len(vehicle_value) and at_end:
+                value_end[index] -= stored_energy_value(vehicle_value, float(node))
         # A deadline at or after the end of the horizon is a penalty of the final state.
         dp_deadline = deadline if 0 < deadline < slots else -1
         grid, discharge, pv_charge, export, vehicle = self._plan_arrays(plan)
@@ -216,6 +234,7 @@ class MoveContext:
             dp_deadline,
             target_wh,
             per_wh,
+            vehicle_value,
             self.import_penalty_per_wh,
             float(sim.soc_wh[storage, 0]),
             flag_target_wh,
@@ -320,7 +339,11 @@ class MoveContext:
         geometry = np.zeros((2, 6))
         deadlines = np.full(2, -1, dtype=np.int64)
         final_penalty = [False, False]  # the vehicle's target is checked after the last slot
+        final_value = [False, False]  # the vehicle's value counts after the last slot
+        values = [self.vehicle_value(storage) for storage in members]
+        vehicle_values = np.zeros((2, max(len(rows) for rows in values), N_VALUE_COLUMNS))
         for row, storage in enumerate(members):
+            vehicle_values[row, : len(values[row])] = values[row]
             low, high = ranges[row]  # type: ignore[misc]
             geometry[row, G_LOW] = low
             geometry[row, G_HIGH] = high
@@ -331,7 +354,9 @@ class MoveContext:
                 geometry[row, G_TARGET] = target_wh
                 geometry[row, G_PENALTY] = per_wh
                 deadlines[row] = deadline if 0 < deadline < slots else -1
-                final_penalty[row] = target_wh > 0.0 and (deadline == -1 or deadline >= slots)
+                at_end = deadline == -1 or deadline >= slots
+                final_penalty[row] = target_wh > 0.0 and at_end
+                final_value[row] = len(values[row]) > 0 and at_end
         tables = [self.actions(plan, storage, thinned=True) for storage in members]
         grid, discharge, pv_charge, export, vehicle = self._plan_arrays(plan)
         width = 2 * settings.pair_corridor + 1
@@ -368,6 +393,7 @@ class MoveContext:
             geometry,
             settings.pair_corridor,
             deadlines,
+            vehicle_values,
             self.import_penalty_per_wh,
             cost,
             state_a,
@@ -386,6 +412,8 @@ class MoveContext:
                 if final_penalty[row]:
                     missing = max(geometry[row, G_TARGET] - finals[storage], 0.0)
                     total += missing * geometry[row, G_PENALTY]
+                if final_value[row]:
+                    total -= stored_energy_value(values[row], finals[storage])
             if total < best_total:
                 best_total, best_label = total, label
         if best_label < 0:

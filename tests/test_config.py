@@ -1,6 +1,7 @@
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -8,7 +9,8 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from akkudoktoreos.config.config import ConfigEOS, GeneralSettings
+from akkudoktoreos.config.config import ConfigEOS, GeneralSettings, SettingsEOS
+from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DevicesCommonSettings
 
 
@@ -690,6 +692,29 @@ class TestConfigEOS:
         config_eos_file.reset_settings()
         assert config_eos_file.optimization.measurement_max_age_seconds == 200
 
+    def test_settings_generation_changes_with_every_settings_change(self, config_eos):
+        """Merge, nested set, failed set, reset and update each start a new generation."""
+        seen = [config_eos.settings_generation()]
+
+        def changed() -> None:
+            generation = config_eos.settings_generation()
+            assert generation not in seen
+            seen.append(generation)
+
+        assert config_eos.settings_generation() == seen[-1]
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 72}})
+        changed()
+        config_eos.set_nested_value("prediction/historic_hours", 72)
+        changed()
+        with pytest.raises(ValueError):
+            config_eos.set_nested_value("prediction/hours", "not a number")
+        changed()
+        config_eos.reset_settings()
+        changed()
+        config_eos.update()
+        changed()
+        assert config_eos.settings_generation() == seen[-1]
+
     def test_set_nested_value_survives_merge(self, config_eos_file):
         """Granular updates are not lost by a later bulk update."""
         write_config_file(
@@ -840,6 +865,231 @@ class TestConfigEOSToConfigFile:
 
         assert reloaded.general.latitude == 48.0
         assert reloaded.server.port == 9000
+
+
+class TestUnreadableConfigFile:
+    """A configuration file that can not be loaded is never replaced by the defaults.
+
+    EOS falls back to the default configuration if its configuration file can not be read or
+    migrated. The automatic save must not write these defaults over the file of the user.
+    """
+
+    # A trailing comma - a typical manual editing error.
+    UNREADABLE = (
+        '{"general": {"version": "' + __version__ + '", "latitude": 48.1},\n'
+        ' "server": {"port": 9999},}\n'
+    ).encode("utf-8")
+
+    @pytest.fixture
+    def unreadable_config_file(
+        self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Path:
+        """Write an unreadable config file; get_config(init=True) starts from it."""
+        uncreated_config.write_bytes(self.UNREADABLE)
+        # Forget the last automatic save of another test.
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+        return uncreated_config
+
+    def test_autosave_keeps_unreadable_file(self, unreadable_config_file: Path) -> None:
+        from akkudoktoreos.core.coreabc import get_config
+
+        config = get_config(init=True)
+        assert config.general.latitude == GeneralSettings.model_fields["latitude"].default
+
+        config.autosave()
+        config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        config.autosave()
+
+        assert unreadable_config_file.read_bytes() == self.UNREADABLE
+
+    def test_autosave_keeps_file_of_failed_migration(
+        self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from akkudoktoreos.config import configmigrate
+        from akkudoktoreos.core.coreabc import get_config
+
+        content = json.dumps({"general": {"version": "0.0.0-old", "latitude": 48.1}}).encode()
+        uncreated_config.write_bytes(content)
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+        monkeypatch.setattr(
+            configmigrate, "migrate_config_data", Mock(side_effect=RuntimeError("migration failed"))
+        )
+
+        config = get_config(init=True)
+        config.autosave()
+
+        assert uncreated_config.read_bytes() == content
+
+    def test_save_keeps_copy_of_unreadable_file(self, unreadable_config_file: Path) -> None:
+        """An explicit save replaces the file, but keeps a copy of it."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        config = get_config(init=True)
+        config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+
+        config.to_config_file()
+
+        saved = json.loads(unreadable_config_file.read_text(encoding="utf-8"))
+        assert saved["general"]["longitude"] == 11.5
+        copies = list(unreadable_config_file.parent.glob("EOS.config.unreadable.*"))
+        assert [copy.read_bytes() for copy in copies] == [self.UNREADABLE]
+
+    def test_autosave_resumes_when_file_is_loaded(self, unreadable_config_file: Path) -> None:
+        from akkudoktoreos.core.coreabc import get_config
+
+        config = get_config(init=True)
+        unreadable_config_file.write_text(
+            json.dumps({"general": {"version": __version__, "latitude": 48.1}}), encoding="utf-8"
+        )
+
+        config.reset_settings()
+        config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        config.autosave()
+
+        saved = json.loads(unreadable_config_file.read_text(encoding="utf-8"))
+        assert saved["general"]["latitude"] == 48.1
+        assert saved["general"]["longitude"] == 11.5
+
+
+class TestConfigFileSources:
+    """The configuration file holds its own content and the changes made at runtime.
+
+    Values that only come from the environment or the command line, e.g. a token passed to a
+    container as environment variable, are not written to the file.
+    """
+
+    TOKEN = "test-token"
+
+    @pytest.fixture(autouse=True)
+    def config_mixin(self) -> None:
+        """Let config_eos_file create the configuration, without the ConfigMixin patch."""
+
+    @staticmethod
+    def saved_config(config: ConfigEOS) -> dict[str, Any]:
+        """Save the configuration and return the content of the configuration file."""
+        config.to_config_file()
+        config_file_path = config.general.config_file_path
+        assert config_file_path is not None
+        return json.loads(config_file_path.read_text(encoding="utf-8"))
+
+    def test_autosave_leaves_environment_value_out(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", self.TOKEN)
+        config_eos_file.reset_settings()
+        assert config_eos_file.elecprice.tibber.access_token == self.TOKEN
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+
+        config_eos_file.autosave()
+
+        config_file_path = config_eos_file.general.config_file_path
+        assert config_file_path is not None
+        assert self.TOKEN not in config_file_path.read_text(encoding="utf-8")
+
+    def test_save_keeps_file_value_shadowed_by_environment(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_config_file(config_eos_file, {"server": {"port": 9000}})
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+        config_eos_file.reset_settings()
+        assert config_eos_file.server.port == 9500
+
+        assert self.saved_config(config_eos_file)["server"]["port"] == 9000
+
+        monkeypatch.delenv("EOS_SERVER__PORT")
+        config_eos_file.reset_settings()
+        assert config_eos_file.server.port == 9000
+
+    def test_save_leaves_command_line_value_out(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sys.argv", ["eos.py", "--port", "9002"])
+        config_eos_file.reset_settings()
+        assert config_eos_file.server.port == 9002
+
+        assert "port" not in self.saved_config(config_eos_file).get("server", {})
+
+    def test_save_keeps_runtime_change_of_environment_value(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+        config_eos_file.reset_settings()
+
+        config_eos_file.set_nested_value("server/port", 9600)
+
+        assert self.saved_config(config_eos_file)["server"]["port"] == 9600
+
+    def test_settings_update_takes_no_environment_values(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Settings given e.g. by PUT /v1/config hold only the given values."""
+        monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", self.TOKEN)
+        config_eos_file.reset_settings()
+
+        config_eos_file.merge_settings(SettingsEOS.model_validate({"general": {"latitude": 50.0}}))
+
+        saved = self.saved_config(config_eos_file)
+        assert saved["general"]["latitude"] == 50.0
+        assert self.TOKEN not in json.dumps(saved)
+
+    def test_save_keeps_changes_next_to_environment_values(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+        config_eos_file.reset_settings()
+
+        config_eos_file.server.eosdash_port = 9700
+
+        saved = self.saved_config(config_eos_file)
+        assert saved["server"] == {"eosdash_port": 9700}
+
+    def test_save_keeps_init_values_next_to_environment_values(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+
+        config_eos_file._setup(server={"eosdash_port": 9700})
+
+        assert self.saved_config(config_eos_file)["server"] == {"eosdash_port": 9700}
+
+    def test_save_leaves_section_from_environment_out(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A section only the environment sets is left out with the values derived from it."""
+        monkeypatch.setenv("EOS_DEVICES__BATTERIES__HOUSE__MIN_SOC_PERCENTAGE", "20")
+        config_eos_file.reset_settings()
+        assert config_eos_file.devices.batteries is not None
+        assert config_eos_file.devices.batteries["house"].device_id == "house"
+
+        assert "devices" not in self.saved_config(config_eos_file)
+
+    def test_save_keeps_value_changed_after_setup(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A value changed in place, e.g. a list extended by an adapter, is saved."""
+        monkeypatch.setenv("EOS_MEASUREMENT__LOAD_EMR_KEYS", '["env_meter"]')
+        config_eos_file.reset_settings()
+
+        config_eos_file.measurement.load_emr_keys = ["env_meter", "adapter_meter"]
+
+        saved = self.saved_config(config_eos_file)
+        assert saved["measurement"]["load_emr_keys"] == ["env_meter", "adapter_meter"]
+
+    def test_save_keeps_collection_cleared_at_runtime(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_config_file(
+            config_eos_file,
+            {"devices": {"batteries": {"house": {"device_id": "house", "min_soc_percentage": 10}}}},
+        )
+        monkeypatch.setenv("EOS_DEVICES__BATTERIES__HOUSE__MIN_SOC_PERCENTAGE", "20")
+        config_eos_file.reset_settings()
+        assert config_eos_file.devices.batteries is not None
+        assert config_eos_file.devices.batteries["house"].min_soc_percentage == 20
+
+        config_eos_file.set_nested_value("devices/batteries", {})
+
+        assert "batteries" not in self.saved_config(config_eos_file).get("devices", {})
 
 
 class TestDeviceSettings:
@@ -1133,3 +1383,15 @@ class TestConfigSetup:
 
         with pytest.raises(RuntimeError, match="before its settings are loaded"):
             coreabc.get_config(init=True)
+
+    def test_access_after_settings_are_loaded_returns_config_in_setup(
+        self, uncreated_config, monkeypatch
+    ):
+        """During creation the configuration is returned once its settings are loaded."""
+        from akkudoktoreos.core import coreabc
+
+        config_in_setup = SimpleNamespace(_initialized=True)
+        monkeypatch.setattr(coreabc, "_config_eos_setup_running", True)
+        monkeypatch.setitem(ConfigEOS._instances, ConfigEOS, config_in_setup)
+
+        assert coreabc.get_config(init=True) is config_in_setup

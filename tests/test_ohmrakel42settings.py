@@ -210,9 +210,10 @@ def test_the_scope_labels_name_the_new_algorithm() -> None:
             },
             {
                 "interval_sec": 3600,
-                "horizon_hours": 19,
-                "terminal_value_mode": "FIXED",
-                "tail_horizon_hours": 0,
+                "horizon_hours": 24,
+                "terminal_value_mode": "AUTO",
+                "tail_horizon_hours": 48,
+                "measurement_max_age_seconds": 86400,
                 "penalties": {"ev_soc_miss": 17},
             },
         ),

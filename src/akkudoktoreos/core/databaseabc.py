@@ -13,6 +13,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     AsyncIterator,
+    Callable,
     Final,
     Generic,
     Iterable,
@@ -299,7 +300,7 @@ class DatabaseTimestamp(str):
     Must always be in UTC and lexicographically sortable.
 
     Example:
-        "20241027T123456[Z]" # 2024-10-27 12:34:56
+        "20241027T123456Z" # 2024-10-27 12:34:56 UTC
     """
 
     __slots__ = ()
@@ -309,9 +310,16 @@ class DatabaseTimestamp(str):
         if dt is None or dt.tz is None:
             raise ValueError("Timezone-aware datetime required")
 
-        return cls(dt.in_timezone("UTC").format("YYYYMMDDTHHmmss[Z]"))
+        # Same result as format("YYYYMMDDTHHmmss[Z]") for 4-digit years, without
+        # pendulum's format-token parser (called for every record access).
+        utc = dt.in_timezone("UTC")
+        return cls(
+            f"{utc.year:04d}{utc.month:02d}{utc.day:02d}"
+            f"T{utc.hour:02d}{utc.minute:02d}{utc.second:02d}Z"
+        )
 
     def to_datetime(self) -> DateTime:
+        # to_datetime() parses the canonical form directly (ISO 8601 instant fast path).
         return to_datetime(self, in_timezone="UTC")
 
 
@@ -1370,6 +1378,7 @@ class DatabaseRecordProtocolMixin(
         target_timestamp: DatabaseTimestamp,
         *,
         time_window: DatabaseTimeWindowType = None,
+        record_filter: Optional[Callable[[T_Record], bool]] = None,
     ) -> Optional[T_Record]:
         """Get the record at or nearest to the specified timestamp.
 
@@ -1383,11 +1392,16 @@ class DatabaseRecordProtocolMixin(
         Args:
             target_timestamp: The timestamp to search for.
             time_window: Controls the search strategy (None, UNBOUND_WINDOW, Duration).
+            record_filter: Optional condition a record must meet, e.g. holding a value for
+                a key. Records that do not meet it are skipped.
 
         Returns:
             Exact match, nearest record within the window, or None.
         """
         await self._db_ensure_initialized()
+
+        def accepted(record: Optional[T_Record]) -> bool:
+            return record is not None and (record_filter is None or record_filter(record))
 
         if time_window is None:
             # Exact match only — load the minimal range containing this point
@@ -1396,25 +1410,44 @@ class DatabaseRecordProtocolMixin(
                 self._db_timestamp_after(target_timestamp),
                 center_timestamp=target_timestamp,
             )
-            return self._db_record_index.get(target_timestamp, None)
+            record = self._db_record_index.get(target_timestamp, None)
+            return record if accepted(record) else None
 
         # load the relevant range
         # in case of unbounded escalates to FULL
         search_start, search_end = self._search_window(target_timestamp, time_window)
-        await self._db_ensure_loaded(search_start, search_end, center_timestamp=target_timestamp)
+        # The window is closed: also load the records of its last second.
+        load_end = (
+            self._db_timestamp_after(search_end)
+            if isinstance(search_end, DatabaseTimestamp)
+            else search_end
+        )
+        await self._db_ensure_loaded(search_start, load_end, center_timestamp=target_timestamp)
 
         # Exact match first (works for all three cases once loaded)
         record = self._db_record_index.get(target_timestamp, None)
-        if record is not None:
+        if accepted(record):
             return record
 
-        # Nearest-neighbour search
-        idx = bisect.bisect_left(self._db_sorted_timestamps, target_timestamp)
-        candidates = []
-        if idx < len(self._db_sorted_timestamps):
-            candidates.append(self.records[idx])
-        if idx > 0:
-            candidates.append(self.records[idx - 1])
+        # Nearest-neighbour search: walk outwards from the target on each side to the
+        # first accepted record, within the search window.
+        timestamps = self._db_sorted_timestamps
+
+        def in_window(index: int) -> bool:
+            # Window bounds on the left, so that unbounded sentinels compare correctly.
+            return (
+                0 <= index < len(timestamps)
+                and search_start <= timestamps[index]
+                and search_end >= timestamps[index]
+            )
+
+        after = bisect.bisect_left(timestamps, target_timestamp)
+        before = after - 1
+        while in_window(after) and not accepted(self.records[after]):
+            after += 1
+        while in_window(before) and not accepted(self.records[before]):
+            before -= 1
+        candidates = [self.records[index] for index in (after, before) if in_window(index)]
         if not candidates:
             return None
 

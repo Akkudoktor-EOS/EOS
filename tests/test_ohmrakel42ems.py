@@ -1,10 +1,12 @@
 """Run OHMRAKEL42 through EMS, its REST entry points and its adapters."""
 
+import itertools
 import time
 from collections.abc import Mapping
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture registers the fixture)
@@ -30,7 +32,9 @@ from akkudoktoreos.core.emplan import EnergyManagementPlan
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
+from akkudoktoreos.optimization.request import grid as grid_module
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
+from akkudoktoreos.server.retentionmanager import RetentionManager
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 START = to_datetime("2026-09-16T10:00:00+02:00", in_timezone="Europe/Berlin")
@@ -251,7 +255,11 @@ async def test_the_endpoints_deliver_the_types(
     notify = Mock()
     monkeypatch.setattr(ems_module, "notify_optimization_completed", notify)
     # Before any run there is nothing to deliver.
-    assert client.get("/v1/energy-management/optimization/solution/OHMRAKEL42").status_code == 404
+    for name in ("GENETIC", "GENETIC0", "OHMRAKEL42"):
+        path = f"/v1/energy-management/optimization/solution/{name}"
+        response = client.get(path)
+        assert response.status_code == 404
+        assert response.headers["content-type"] == "application/problem+json"
     assert client.get("/v1/energy-management/thermal-plan").status_code == 404
 
     series = forecast_series("optimize_input_1.json", 3600)
@@ -275,9 +283,16 @@ async def test_the_endpoints_deliver_the_types(
     assert results.json()["id"].startswith("optimization-ohmrakel42@")
     assert native.optimization_solution_id == results.json()["id"]
 
-    former_path = "/v1/energy-management/optimization/solution/DEVICEWISE"
-    assert client.get(former_path).status_code == 404
-    assert former_path not in eos.app.openapi()["paths"]
+    # The names of the former optimizers deliver the same solution, not a converted one.
+    solution_path = "/v1/energy-management/optimization/solution"
+    assert solution.json()["algorithm"] == "OHMRAKEL42"
+    for name in ("GENETIC", "GENETIC0"):
+        assert client.get(f"{solution_path}/{name}").json() == solution.json()
+    assert client.get(f"{solution_path}/GENETIC/pdf").status_code == 200
+
+    # Like before, any other name is invalid, and the names are case sensitive.
+    for name in ("DEVICEWISE", "genetic", "Genetic0", "ohmrakel42"):
+        assert client.get(f"{solution_path}/{name}").status_code == 422
     assert client.get("/v1/energy-management/plan").status_code == 200
     assert client.get("/v1/energy-management/thermal-plan").json() == []
 
@@ -404,3 +419,124 @@ async def test_the_adapters_read_the_new_solution_without_a_change(
     assert 0.0 <= float(states["sensor.eos_bat1_soc_factor"][0]) <= 1.0
     assert states["sensor.eos_bat1"] == ("self_consumption", {"operation_mode_factor": expected})
     assert states["sensor.eos_ev1"][0] in {"idle", "grid_support_import"}
+
+
+def running_clock(clock: Any) -> Any:
+    """Return ``to_datetime`` with a current time that moves on, from ``START``."""
+    seconds = itertools.count()
+
+    def now(value: Any = None, **kwargs: Any) -> Any:
+        return START.add(seconds=next(seconds)) if value is None else clock(value, **kwargs)
+
+    return now
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "status", "title"),
+    [
+        ("/v1/energy-management/run", 422, "Planning failed"),
+        ("/v1/optimize", 503, "Optimization failed"),
+        (None, None, None),  # the automatic run of the server
+    ],
+)
+async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
+    path: Any,
+    status: Any,
+    title: Any,
+    ems_world: Any,
+    config_eos: ConfigEOS,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With an earlier plan: it is neither returned as new nor sent to the adapters again."""
+    from akkudoktoreos.server import eos
+
+    configure(config_eos, SIMPLE_DEVICES)
+    config_eos.set_nested_value("ems/mode", "OPTIMIZATION")
+    series = forecast_series("optimize_input_1.json", 3600)
+    body = {"soc": SIMPLE_SOC, "forecasts": series}
+    by_key = {
+        "pvforecast_ac_power": series["pv_forecast_wh"],
+        "loadforecast_power_w": series["total_load"],
+        "elecprice_marketprice_wh": series["electricity_price_per_wh"],
+        "feed_in_tariff_wh": series["feed_in_tariff_per_wh"],
+    }
+
+    async def read(_prediction: Any, *, key: str, **kwargs: Any) -> Any:
+        return np.asarray(by_key[key])
+
+    monkeypatch.setattr(PlanningRequest, "prediction", Mock(update_data=AsyncMock()))
+    monkeypatch.setattr(grid_module, "bounded_forecast_array", read)
+    monkeypatch.setattr(ems_module, "to_datetime", running_clock(ems_module.to_datetime))
+    notify = Mock()
+    monkeypatch.setattr(ems_module, "notify_optimization_completed", notify)
+    client = TestClient(eos.app)
+    manager = RetentionManager(lambda key: 60.0)
+    manager.register("manage_energy", ems_module.ems_manage_energy, interval_attr="ems/interval")
+    job = manager._jobs["manage_energy"]
+
+    async def run() -> Any:
+        if path is not None:
+            return client.post(path, json=body)
+        await manager._run_job(job)
+        return None
+
+    def published() -> tuple[Any, ...]:
+        return (
+            ems_world.plan(),
+            ems_world.optimization_solution(),
+            ems_world.ohmrakel42_solution(),
+            ems_world.planning_outcome(),
+            EnergyManagement._last_run_datetime,
+        )
+
+    def answers() -> dict[str, Any]:
+        """The stored results as a client reads them."""
+        found = {}
+        for name in ("plan", "optimization/solution", "optimization/solution/OHMRAKEL42"):
+            answer = client.get(f"/v1/energy-management/{name}")
+            assert answer.status_code == 200, answer.text
+            found[name] = answer.json()
+            assert found[name]["generated_at"] is not None
+        return found
+
+    await run()
+    before, answered = published(), answers()
+    assert all(value is not None for value in before)
+    assert job.last_error is None
+    assert config_eos.devices.batteries is not None
+    battery = config_eos.devices.batteries["bat1"]
+    limits = battery.min_soc_percentage, battery.max_soc_percentage
+    # A value the model rejects can stay in the settings.
+    battery.__dict__.update(min_soc_percentage=95, max_soc_percentage=90)
+    calls = ems_world.adapter.update_data.await_count
+    notified = notify.call_count
+
+    response = await run()
+    if path is None:
+        message = job.last_error
+    else:
+        assert response.status_code == status
+        problem = response.json()
+        assert problem["title"] == title
+        message = problem["detail"]
+    assert message == (
+        "Battery 'bat1': the SoC range is empty: "
+        "min_soc_percentage is above max_soc_percentage."
+    )
+    assert all(now is then for now, then in zip(published(), before))
+    # Clients tell an old result from a new one by its time stamp: it stays.
+    for name, answer in answers().items():
+        assert answer["generated_at"] == answered[name]["generated_at"], name
+        assert answer == answered[name], name
+    assert ems_world.adapter.update_data.await_count == calls + 1  # only the acquisition
+    assert notify.call_count == notified
+    assert EnergyManagement._stage == EnergyManagementStage.IDLE
+
+    # The next run after the correction plans again.
+    battery.__dict__.update(min_soc_percentage=limits[0], max_soc_percentage=limits[1])
+    await run()
+    assert job.last_error is None
+    assert all(now is not then for now, then in zip(published(), before))
+    for name, answer in answers().items():
+        assert answer["generated_at"] != answered[name]["generated_at"], name

@@ -9,12 +9,21 @@ import sys
 import traceback
 from contextlib import asynccontextmanager
 from enum import Enum
-from typing import Annotated, Any, AsyncGenerator, Dict, List, Optional, Union
+from typing import (
+    Annotated,
+    Any,
+    AsyncGenerator,
+    Dict,
+    List,
+    Literal,
+    Optional,
+    Union,
+)
 from urllib.parse import urljoin, urlsplit
 
 import psutil
 import uvicorn
-from fastapi import Body, FastAPI, Query, Request
+from fastapi import Body, Depends, FastAPI, Query, Request
 from fastapi import Path as FastapiPath
 from fastapi.exceptions import HTTPException
 from fastapi.responses import (
@@ -24,6 +33,7 @@ from fastapi.responses import (
     Response,
 )
 from loguru import logger
+from pydantic import TypeAdapter
 
 from akkudoktoreos.config.config import ConfigEOS, SettingsEOS
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
@@ -54,9 +64,19 @@ from akkudoktoreos.core.types import (
     ResampleMethod,
 )
 from akkudoktoreos.core.version import __version__
-from akkudoktoreos.devices.devices import ResourceKey
+from akkudoktoreos.devices.devices import DevicesCommonSettings, ResourceKey
+from akkudoktoreos.devices.models.jit import set_cache_folder
+from akkudoktoreos.devices.settings.formersettings import (
+    convert_client_devices,
+    is_former_version,
+    uses_direct_marketing,
+)
 from akkudoktoreos.measurement.energy import hourly_energy_to_meter_readings
-from akkudoktoreos.optimization.optimization import OptimizationSolution
+from akkudoktoreos.optimization.optimization import (
+    OptimizationCommonSettings,
+    OptimizationSolution,
+    client_optimization_settings,
+)
 from akkudoktoreos.optimization.request import EnergyManagementRunRequest
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.prediction.elecprice import ElecPriceCommonSettings
@@ -194,6 +214,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # The worker process of uvicorn's auto-reload (server.reload) imports the
         # app afresh; run_eos() did not run in this process.
         setup_eos_config(get_config(init=True))
+    # Keep the compiled optimizer functions in the cache folder. run_eos() handed it over to
+    # the user, who may not be allowed to write next to the source and may have no home.
+    cache_path = get_config().cache.path()
+    set_cache_folder(None if cache_path is None else cache_path / "numba")
+
     # Create the singletons that do not exist yet; a no-op after run_eos().
     singletons_init()
 
@@ -565,6 +590,8 @@ def fastapi_config_file_put() -> ConfigEOS:
     Returns:
         configuration (ConfigEOS): The current configuration that was saved.
     """
+    if (reason := get_config().planning_block()) is not None:
+        raise EOSProblem(status=409, title="Configuration not saved", detail=reason)
     get_config().to_config_file()
     return get_config()
 
@@ -579,8 +606,21 @@ def fastapi_config_get() -> ConfigEOS:
     return get_config()
 
 
+async def _request_json(request: Request) -> Any:
+    """Return the body of a request, with the fields its model does not know.
+
+    None if it is not JSON, e.g. empty: the validation of the model then refuses the request.
+    """
+    try:
+        return await request.json()
+    except ValueError:
+        return None
+
+
 @app.put("/v1/config", tags=["config"])
-def fastapi_config_put(settings: SettingsEOS) -> ConfigEOS:
+def fastapi_config_put(
+    settings: SettingsEOS, body: Annotated[Any, Depends(_request_json)]
+) -> ConfigEOS:
     """Update the current config with the provided settings.
 
     Note that for any setting value that is None or unset, the configuration will fall back to
@@ -594,8 +634,22 @@ def fastapi_config_put(settings: SettingsEOS) -> ConfigEOS:
         configuration (ConfigEOS): The current configuration after the write.
     """
     try:
-        get_config().merge_settings(settings)
-        return get_config()
+        config = get_config()
+        if isinstance(devices := body.get("devices"), dict):
+            converted = convert_client_devices(
+                devices,
+                config.devices,
+                former_version=is_former_version(body),
+                direct_marketing=uses_direct_marketing(body, config.feedintariff),
+            )
+            if converted is not devices:
+                settings.devices = DevicesCommonSettings.model_validate(converted)
+        if settings.optimization and isinstance(body.get("optimization"), dict):
+            settings.optimization = OptimizationCommonSettings.model_validate(
+                client_optimization_settings(body["optimization"])
+            )
+        config.merge_settings(settings)
+        return config
     except Exception as e:
         raise EOSProblem(
             status=400,
@@ -1848,9 +1902,18 @@ def fastapi_energy_management_optimization_solution_get() -> OptimizationSolutio
     return solution
 
 
-@app.get("/v1/energy-management/optimization/solution/OHMRAKEL42", tags=["energy-management"])
-def fastapi_energy_management_optimization_solution_ohmrakel42_get() -> Ohmrakel42Solution:
-    """Get the latest native OHMRAKEL42 solution."""
+@app.get("/v1/energy-management/optimization/solution/{algorithm}", tags=["energy-management"])
+def fastapi_energy_management_optimization_solution_algorithm_get(
+    algorithm: Literal["OHMRAKEL42", "GENETIC", "GENETIC0"],
+) -> Ohmrakel42Solution:
+    """Get the latest native OHMRAKEL42 solution.
+
+    OHMRAKEL42 is the only optimizer. The names of the former optimizers are still accepted
+    and deliver the same solution in the same format.
+
+    Args:
+        algorithm: OHMRAKEL42 or the name of a former optimizer.
+    """
     solution = get_ems().ohmrakel42_solution()
     if solution is None:
         raise EOSProblem(
@@ -2264,24 +2327,41 @@ async def fastapi_optimize_config(
         configured_response,
     )
 
+    responses: list[ConfigOptimizationResponse] = []
+
+    def build_response(outcome: PlanningOutcome) -> None:
+        """Build the response and check it as JSON, before the plan is published."""
+        try:
+            response = configured_response(outcome, parameters)
+            # As FastAPI sends it: a gap in an unused part of the forecast (NaN) becomes null.
+            TypeAdapter(ConfigOptimizationResponse).dump_json(
+                response, by_alias=True, warnings=False
+            )
+        except Exception as exc:
+            # The message of the cause can contain values.
+            raise ValueError(
+                f"The response for the plan is not valid ({type(exc).__name__})."
+            ) from None
+        responses.append(response)
+
     try:
-        outcome = await get_ems().run(
+        await get_ems().run(
             mode=EnergyManagementMode.OPTIMIZATION,
             ohmrakel42_request=ConfiguredCompatibilityPlanningRequest.from_compatibility_request(
                 parameters
             ),
             binary_discharge=True,
-            include_outcome=True,
+            before_publish=build_response,
         )
     except ValueError as exc:
         raise EOSProblem(status=503, title="Optimization failed", detail=str(exc)) from exc
-    if not isinstance(outcome, PlanningOutcome):
+    if not responses:
         raise EOSProblem(
             status=503,
             title="Optimization failed",
             detail="No new solution was produced. Check configured devices and forecast coverage.",
         )
-    return configured_response(outcome, parameters)
+    return responses[0]
 
 
 @app.post("/optimize", tags=["optimize"], deprecated=True)
@@ -2306,12 +2386,9 @@ async def fastapi_optimize(
     start = now.start_of("hour")
     if start_hour is not None:
         start = start.set(hour=start_hour)
-        if start.hour != start_hour:
-            raise EOSProblem(
-                status=422,
-                title="Hourly planning failed",
-                detail=f"Local start_hour {start_hour} does not exist on this day.",
-            )
+        if start.date() < now.date() or start.hour < start_hour:
+            # The clock skips this hour and start is before it. GENETIC0 took the next one.
+            start = start.add(hours=1)
     try:
         response, outcome = await optimize_hourly(parameters, start)
     except ValueError as exc:

@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.3.0.dev2611260797651041"
+    "version": "v0.3.0.dev2611300275140322"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -3473,14 +3473,30 @@
         }
       }
     },
-    "/v1/energy-management/optimization/solution/OHMRAKEL42": {
+    "/v1/energy-management/optimization/solution/{algorithm}": {
       "get": {
         "tags": [
           "energy-management"
         ],
-        "summary": "Fastapi Energy Management Optimization Solution Ohmrakel42 Get",
-        "description": "Get the latest native OHMRAKEL42 solution.",
-        "operationId": "fastapi_energy_management_optimization_solution_ohmrakel42_get_v1_energy_management_optimization_solution_OHMRAKEL42_get",
+        "summary": "Fastapi Energy Management Optimization Solution Algorithm Get",
+        "description": "Get the latest native OHMRAKEL42 solution.\n\nOHMRAKEL42 is the only optimizer. The names of the former optimizers are still accepted\nand deliver the same solution in the same format.\n\nArgs:\n    algorithm: OHMRAKEL42 or the name of a former optimizer.",
+        "operationId": "fastapi_energy_management_optimization_solution_algorithm_get_v1_energy_management_optimization_solution__algorithm__get",
+        "parameters": [
+          {
+            "name": "algorithm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "OHMRAKEL42",
+                "GENETIC",
+                "GENETIC0"
+              ],
+              "type": "string",
+              "title": "Algorithm"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3488,6 +3504,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ohmrakel42Solution"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -4254,11 +4280,44 @@
               null
             ]
           },
+          "charge_power_step_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Power Step W",
+            "description": "Finest step in which the charge power of the device can be set [W]. With a grid import limit, the optimizer can then use every multiple of it between the smallest and the largest positive charge rate to fill the limit. Without a limit it changes nothing. Set it only if the adapter or flow applies the operation_mode_factor of grid charging in these steps. null means only the charge rates.",
+            "examples": [
+              null,
+              100
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
           "adapter_supports_discharge_limit": {
             "type": "boolean",
             "title": "Adapter Supports Discharge Limit",
             "description": "Enable staged discharge only if the adapter or flow controlling this battery applies SELF_CONSUMPTION's operation_mode_factor as a discharge power ceiling. When false, the planner uses only on/off discharge.",
             "default": false
+          },
+          "adapter_supports_peak_shaving": {
+            "type": "boolean",
+            "title": "Adapter Supports Peak Shaving",
+            "description": "Enable only if the adapter or flow controlling this battery applies peak_shaving_threshold_w of its instructions. With a grid import limit, the plan then expects that the battery, where the operation mode holds it, still covers the import above the limit, and that its grid charging is reduced to stay within the limit. Without a limit it changes nothing. Stationary batteries only.",
+            "default": false,
+            "examples": [
+              false,
+              true
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
           },
           "discharge_rates": {
             "anyOf": [
@@ -4400,6 +4459,73 @@
             "examples": [
               null,
               6.0
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "charge_start_datetime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Start Datetime",
+            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time. None means the vehicle can charge from the start of the optimization.",
+            "examples": [
+              null,
+              "2026-07-15T20:00:00+02:00"
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "soc_value_steps": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Soc Value Steps",
+            "description": "Electric vehicles only; ignored for stationary batteries. Value of the energy stored in the vehicle above 'min_soc_percentage', as steps [[soc_percentage, amount_per_kwh], ...] with strictly ascending state of charge in ]0, 100] and finite amounts that are not negative and do not rise with the state of charge. Every kWh stored (after the charging losses) between the previous step (at first 'min_soc_percentage') and the state of charge of a step, at most 'max_soc_percentage', is credited with the amount of the step [\u20ac/kWh] at the moment the target is checked: the deadline, or else the end of the optimization horizon. The optimizer then charges beyond the target where that costs less than it is worth, e.g. in a cheap night or from PV surplus. Energy below the target earns nothing, so the target keeps its penalty. High amounts can outweigh the penalty of the grid import limit (10 per kWh by default), so the plan can exceed the limit: with 5 per kWh and a short time until the departure, a plan took 8.46 kW with a limit of 8 kW. None or an empty list: energy above the target is worth nothing.",
+            "examples": [
+              null,
+              [
+                [
+                  80,
+                  0.25
+                ]
+              ],
+              [
+                [
+                  60,
+                  0.3
+                ],
+                [
+                  80,
+                  0.22
+                ]
+              ]
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -4555,11 +4681,44 @@
               null
             ]
           },
+          "charge_power_step_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Power Step W",
+            "description": "Finest step in which the charge power of the device can be set [W]. With a grid import limit, the optimizer can then use every multiple of it between the smallest and the largest positive charge rate to fill the limit. Without a limit it changes nothing. Set it only if the adapter or flow applies the operation_mode_factor of grid charging in these steps. null means only the charge rates.",
+            "examples": [
+              null,
+              100
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
           "adapter_supports_discharge_limit": {
             "type": "boolean",
             "title": "Adapter Supports Discharge Limit",
             "description": "Enable staged discharge only if the adapter or flow controlling this battery applies SELF_CONSUMPTION's operation_mode_factor as a discharge power ceiling. When false, the planner uses only on/off discharge.",
             "default": false
+          },
+          "adapter_supports_peak_shaving": {
+            "type": "boolean",
+            "title": "Adapter Supports Peak Shaving",
+            "description": "Enable only if the adapter or flow controlling this battery applies peak_shaving_threshold_w of its instructions. With a grid import limit, the plan then expects that the battery, where the operation mode holds it, still covers the import above the limit, and that its grid charging is reduced to stay within the limit. Without a limit it changes nothing. Stationary batteries only.",
+            "default": false,
+            "examples": [
+              false,
+              true
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
           },
           "discharge_rates": {
             "anyOf": [
@@ -4701,6 +4860,73 @@
             "examples": [
               null,
               6.0
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "charge_start_datetime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Start Datetime",
+            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time. None means the vehicle can charge from the start of the optimization.",
+            "examples": [
+              null,
+              "2026-07-15T20:00:00+02:00"
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "soc_value_steps": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Soc Value Steps",
+            "description": "Electric vehicles only; ignored for stationary batteries. Value of the energy stored in the vehicle above 'min_soc_percentage', as steps [[soc_percentage, amount_per_kwh], ...] with strictly ascending state of charge in ]0, 100] and finite amounts that are not negative and do not rise with the state of charge. Every kWh stored (after the charging losses) between the previous step (at first 'min_soc_percentage') and the state of charge of a step, at most 'max_soc_percentage', is credited with the amount of the step [\u20ac/kWh] at the moment the target is checked: the deadline, or else the end of the optimization horizon. The optimizer then charges beyond the target where that costs less than it is worth, e.g. in a cheap night or from PV surplus. Energy below the target earns nothing, so the target keeps its penalty. High amounts can outweigh the penalty of the grid import limit (10 per kWh by default), so the plan can exceed the limit: with 5 per kWh and a short time until the departure, a plan took 8.46 kW with a limit of 8 kW. None or an empty list: energy above the target is worth nothing.",
+            "examples": [
+              null,
+              [
+                [
+                  80,
+                  0.25
+                ]
+              ],
+              [
+                [
+                  60,
+                  0.3
+                ],
+                [
+                  80,
+                  0.22
+                ]
+              ]
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -5236,6 +5462,42 @@
             ],
             "x-scope": [
               "OHMRAKEL42"
+            ]
+          },
+          "charge_efficiency": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Efficiency",
+            "description": "Constant charging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "examples": [
+              null,
+              0.95
+            ]
+          },
+          "discharge_efficiency": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discharge Efficiency",
+            "description": "Constant discharging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "examples": [
+              null,
+              0.95
             ]
           }
         },
@@ -5907,8 +6169,9 @@
           },
           "max_power_wh": {
             "type": "number",
-            "exclusiveMinimum": 0.0,
+            "minimum": 0.0,
             "title": "Max Power Wh",
+            "description": "Maximum AC power [W]. 0 if its profile allows no power, e.g. because it is too hot. A request needs more than 0.",
             "examples": [
               10000
             ]
@@ -7033,6 +7296,42 @@
               }
             ],
             "title": "Min Soc Max Duration H"
+          },
+          "charge_start_datetime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Start Datetime"
+          },
+          "soc_value_steps": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Soc Value Steps"
           }
         },
         "additionalProperties": false,
@@ -7141,7 +7440,7 @@
           "STRICT"
         ],
         "title": "ConsumerDeadlinePolicy",
-        "description": "Behaviour when a flexible consumer's deadline cannot be met.\n\nA deadline (``deadline_datetime``) demands that a complete run has *finished*\nbefore that moment. Depending on \"now\", the run duration, the optimization\nhorizon and the allowed time windows, no such start may exist.\n\nPolicies\n--------\n- BEST_EFFORT:\n    Run as early as the remaining constraints allow, i.e. minimize the\n    delay instead of the cost (\"it should have been done by 03:00, so\n    start now\"). A warning is logged. This keeps an optimization request\n    answerable instead of failing it - the usual choice for home\n    automation.\n\n- STRICT:\n    Keep the deadline. A ONCE consumer without a feasible start makes the\n    optimization fail; a DAILY consumer is simply not scheduled on days\n    without a feasible start."
+        "description": "Behaviour when a flexible consumer's deadline cannot be met.\n\nA deadline (``deadline_datetime``) demands that a complete run has *finished*\nbefore that moment. Depending on \"now\", the run duration, the optimization\nhorizon and the allowed time windows, no such start may exist.\n\nPolicies\n--------\n- BEST_EFFORT:\n    Run as early as the remaining constraints allow, i.e. minimize the\n    delay instead of the cost (\"it should have been done by 03:00, so\n    start now\"). A warning is logged. This keeps an optimization request\n    answerable instead of failing it - the usual choice for home\n    automation.\n\n- STRICT:\n    Keep the deadline. A ONCE consumer without a feasible start is left out\n    of the plan with a warning; a DAILY consumer is not scheduled on days\n    without a feasible start, with a warning if there is none at all."
       },
       "ConsumerScheduleMode": {
         "type": "string",
@@ -9290,6 +9589,23 @@
             "title": "Operation Mode Factor",
             "description": "Factor for the operation mode configuration (0 to 1)."
           },
+          "peak_shaving_threshold_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Shaving Threshold W",
+            "description": "Grid import power [W] the site should not exceed while this instruction is active. Charging from the grid is reduced to stay within it, and where the operation mode holds the battery, the battery still discharges to cover the import above it (threshold peak shaving). Where the mode already discharges for the local load, it changes nothing. None means no threshold.",
+            "examples": [
+              null,
+              8000
+            ]
+          },
           "resource_id": {
             "type": "string",
             "title": "Resource Id",
@@ -10950,7 +11266,7 @@
           },
           "deadline_policy": {
             "$ref": "#/components/schemas/ConsumerDeadlinePolicy",
-            "description": "What to do when 'deadline_datetime' cannot be met: BEST_EFFORT runs as early as possible instead (warning logged), STRICT keeps the deadline (a ONCE consumer then fails the optimization).",
+            "description": "What to do when 'deadline_datetime' cannot be met: BEST_EFFORT runs as early as possible instead (warning logged), STRICT keeps the deadline (an appliance that cannot meet it is left out of the plan or planned without a run, with a warning).",
             "default": "BEST_EFFORT",
             "examples": [
               "BEST_EFFORT",
@@ -11239,7 +11555,7 @@
           },
           "deadline_policy": {
             "$ref": "#/components/schemas/ConsumerDeadlinePolicy",
-            "description": "What to do when 'deadline_datetime' cannot be met: BEST_EFFORT runs as early as possible instead (warning logged), STRICT keeps the deadline (a ONCE consumer then fails the optimization).",
+            "description": "What to do when 'deadline_datetime' cannot be met: BEST_EFFORT runs as early as possible instead (warning logged), STRICT keeps the deadline (an appliance that cannot meet it is left out of the plan or planned without a run, with a warning).",
             "default": "BEST_EFFORT",
             "examples": [
               "BEST_EFFORT",
@@ -13163,6 +13479,96 @@
               0,
               5000
             ]
+          },
+          "ac_to_dc_efficiency": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ac To Dc Efficiency",
+            "description": "Constant AC to DC efficiency. Replaces the efficiency curve of the profile. 0 disables AC charging. None uses the profile.",
+            "examples": [
+              null,
+              0.95
+            ]
+          },
+          "dc_to_ac_efficiency": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dc To Ac Efficiency",
+            "description": "Constant DC to AC efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "examples": [
+              null,
+              0.95
+            ]
+          },
+          "dc_to_ac_efficiency_curve": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dc To Ac Efficiency Curve",
+            "description": "DC to AC efficiency over the load fraction of the nominal power. Replaces 'dc_to_ac_efficiency' and the curve of the profile. None uses these.",
+            "examples": [
+              null,
+              [
+                [
+                  0.05,
+                  0.9
+                ],
+                [
+                  1.0,
+                  0.96
+                ]
+              ]
+            ]
+          },
+          "ac_charge_limits_total_charge": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ac Charge Limits Total Charge",
+            "description": "Whether the AC charge power limit also limits PV charging. None uses the profile.",
+            "examples": [
+              null,
+              true
+            ]
           }
         },
         "type": "object",
@@ -14084,6 +14490,13 @@
       },
       "Ohmrakel42Solution": {
         "properties": {
+          "algorithm": {
+            "type": "string",
+            "const": "OHMRAKEL42",
+            "title": "Algorithm",
+            "description": "The optimizer that computed the solution.",
+            "default": "OHMRAKEL42"
+          },
           "id": {
             "type": "string",
             "title": "Id",
@@ -16912,7 +17325,7 @@
           "message"
         ],
         "title": "PlanningWarning",
-        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %)."
+        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon; an appliance whose cycles fail these checks is left out\nof the solution, a daily one without any start stays in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the\ncompleted cycles of the home appliance is invalid; a count above its cycles means that all\nare done, else the last valid count of the day is used, and without one only a run in\nprogress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or\nthere are too many home appliances, for the exact rule; a cycle that may already have been\nserved is not planned). The other devices are planned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power)."
       },
       "PowerMeasurement": {
         "properties": {

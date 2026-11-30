@@ -10,8 +10,8 @@ import test_searchscenarios as sc
 from akkudoktoreos.devices.models.appliance import ApplianceParams
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
-from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
-from akkudoktoreos.optimization.objective import FullChargeTarget, Objective
+from akkudoktoreos.optimization.kernel import GridConnection, Plan, PlanningProblem, simulate
+from akkudoktoreos.optimization.objective import FullChargeTarget, Objective, VehicleTarget
 from akkudoktoreos.optimization.search import (
     ApplianceSchedule,
     DeviceRef,
@@ -169,6 +169,69 @@ def test_fill_the_grid_limit_is_an_action_when_the_raster_lacks_the_level() -> N
     assert not full.valid[:, full.values.shape[1] - 1].any()  # all levels listed: nothing to add
 
 
+@pytest.mark.parametrize("ac_limit_w", [24000.0, 12000.0, None])
+@pytest.mark.parametrize("ac_efficiency", [1.0, 0.95])
+def test_fill_the_grid_limit_uses_the_grid_energy_of_the_simulation(
+    ac_limit_w: Any, ac_efficiency: float
+) -> None:
+    """The level fits below the import limit, and the next larger one would not.
+
+    The simulation caps the power of a level at the AC charge limit of the inverter, not the
+    rated power before the level: level 0.9 of 27 kW with a limit of 24 kW draws 24 kW.
+    """
+    slots = 40
+    load_w = np.linspace(500.0, 30000.0, slots)
+    rates = tuple(round(0.1 * step, 1) for step in range(11))
+    problem = PlanningProblem(
+        slot_duration_h=0.25,
+        pv_wh=np.zeros(slots),
+        load_wh=load_w * 0.25,
+        import_price_per_wh=np.full(slots, 1e-4),
+        feed_in_tariff_per_wh=np.full(slots, 5e-5),
+        batteries=(
+            StorageParams(
+                capacity_wh=1e6,
+                initial_soc_pct=50.0,
+                max_charge_power_w=27000.0,
+                max_discharge_power_w=27000.0,
+                charge_rates=rates,
+            ),
+        ),
+        inverters=(
+            InverterParams(
+                max_power_w=24000.0,
+                ac_to_dc_efficiency=ac_efficiency,
+                max_ac_charge_power_w=ac_limit_w,
+            ),
+        ),
+        grid=GridConnection(import_limit_w=28000.0),
+        first_slot_fraction=0.4,
+    )
+    plan = empty_plan(problem)
+    table = battery_actions(
+        problem, Objective(problem), SearchSettings(), plan, 0, levels_count=2
+    )
+    fill = table.values.shape[1] - 1
+    filled = np.nonzero(table.valid[:, fill] == 1)[0]
+    assert filled.size > 0
+
+    def excess_wh(slot: int, level: float) -> float:
+        trial = empty_plan(problem)
+        trial.battery_discharge_limit[0] = 0.0
+        trial.battery_grid_charge[0, slot] = level
+        return float(simulate(problem, trial).import_excess_wh[slot])
+
+    for slot in filled.tolist():
+        level = float(table.values[slot, fill, 0])
+        assert excess_wh(slot, level) <= 1e-6
+        assert excess_wh(slot, rates[rates.index(level) + 1]) > 1.0
+    # Where no level is added, none of the list fits that the thinned raster lacks.
+    listed = {float(level) for level in table.values[0, :fill, 0]}
+    for slot in set(range(slots)) - set(filled.tolist()):
+        largest = max(level for level in rates if excess_wh(slot, level) <= 1e-6 or level == 0.0)
+        assert largest in listed
+
+
 def test_warm_start_and_event() -> None:
     """A shifted plan is valid; an event is answered by re-planning the affected vehicle first."""
     series = sc.make_series("winter_clear")
@@ -293,6 +356,67 @@ def test_vehicle_rule_plan_charges_in_the_cheapest_slots() -> None:
     others = np.nonzero((charge == 0.0) & (available > 0.0))[0]
     assert price[chosen].max() <= price[others].min() + 1e-12 or others.size == 0
     assert check_plan(problem, rule) == []
+
+
+@pytest.mark.parametrize("deadline", [None, 60])
+def test_vehicle_rule_plan_takes_the_slots_cheaper_than_the_value(deadline: Any) -> None:
+    """After the target the rule start charges where the energy costs less than it is worth."""
+    problem, objective = sc.build(sc.make_series("price_spike"), "A", slots=96)
+    price = np.array(problem.import_price_per_wh)
+    if deadline is not None:
+        price[deadline] = 0.5 * price.min()  # the cheapest slot comes too late for the value
+    unit = replace(
+        problem.vehicles[0], initial_soc_pct=60.0, available=None, max_charge_power_w=2000.0
+    )
+    problem = replace(problem, vehicles=(unit,), import_price_per_wh=price)
+    worth = float(np.quantile(price[: deadline or 96], 0.3)) / unit.charging_efficiency * 1000.0
+    for target_pct in (50.0, 62.0):
+        target = VehicleTarget(target_pct, deadline, ((100.0, worth),))
+        settings = replace(objective.settings, vehicle_targets=(target,))
+        rule = vehicle_rule_plan(problem, Objective(problem, settings))
+        assert rule is not None
+        charge = rule.vehicle_charge[0]
+        cheap = price / unit.charging_efficiency < worth / 1000.0 - 1e-12
+        if deadline is not None:
+            assert not charge[deadline + 1 :].any()
+            cheap[deadline:] = False
+        chosen = charge > 0.0
+        assert chosen[cheap].all() and 0 < cheap.sum() < 96
+        if target_pct < unit.initial_soc_pct:
+            assert not chosen[~cheap].any()
+        assert check_plan(problem, rule) == []
+    # Worth less than every slot costs: there is nothing to start from.
+    target = VehicleTarget(50.0, deadline, ((100.0, 1e-6),))
+    settings = replace(objective.settings, vehicle_targets=(target,))
+    assert vehicle_rule_plan(problem, Objective(problem, settings)) is None
+
+
+@pytest.mark.parametrize("plant", ["A", "B"])
+def test_value_steps_keep_the_guard_and_the_plan_valid(plant: str) -> None:
+    """A whole plant with value steps: never rising, valid, repeatable and with a warm start."""
+    problem, objective = sc.build(sc.make_series("winter_clear"), plant, slots=96)
+    targets = tuple(
+        None if t is None else replace(t, value_steps=((90.0, 0.35), (100.0, 0.15)))
+        for t in objective.settings.vehicle_targets
+    )
+    valued = Objective(problem, replace(objective.settings, vehicle_targets=targets))
+    first = DeviceSearch(problem, valued).solve()
+    again = DeviceSearch(problem, valued).solve()
+    assert first.violations == []
+    assert all(b < a for a, b in zip(first.trace, first.trace[1:]))
+    assert np.array_equal(first.plan.vehicle_charge, again.plan.vehicle_charge)
+    assert np.array_equal(first.plan.battery_grid_charge, again.plan.battery_grid_charge)
+    # It is worth more than the plan that does not know the value.
+    plain = DeviceSearch(problem, objective).solve()
+    ignorant = valued.evaluate(plain.plan, simulate(problem, plain.plan))
+    assert first.objective.total_eur < ignorant.total_eur - 0.01
+    assert first.objective.vehicle_value_eur > ignorant.vehicle_value_eur
+    warm = DeviceSearch(problem, valued).solve(first.plan)
+    assert warm.objective.total_eur <= first.objective.total_eur + 1e-9
+    # No vehicle charges after its departure for a value it can no longer earn.
+    for index, target in enumerate(targets):
+        if target is not None and target.deadline_slot is not None:
+            assert not first.plan.vehicle_charge[index, target.deadline_slot :].any()
 
 
 def test_the_start_variants_never_beat_the_guard() -> None:

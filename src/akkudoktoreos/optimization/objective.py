@@ -8,6 +8,8 @@ into one number in EUR, lower is better, split into named parts:
 - ``terminal_value_eur``: credit for the energy left in the house batteries, subtracted.
 - ``vehicle_target_penalty_eur``: per vehicle, the shortfall of the target state of charge at
   its deadline (or at the end) in percent points times a price per point.
+- ``vehicle_value_eur``: credit for the energy stored in the vehicles above their target at the
+  same moment (value steps of ``VehicleTarget``), subtracted.
 - ``full_charge_penalty_eur``: per battery, the shortfall of the highest state of charge
   reached before the full charge deadline, in percent points times a price per point.
 - ``ac_break_even_penalty_eur``: grid charging in slots whose energy cannot earn back its
@@ -67,7 +69,8 @@ P_FULL_CHARGE = 3
 P_BREAK_EVEN = 4
 P_IMPORT_LIMIT = 5
 P_TOTAL = 6
-N_PARTS = 7
+P_VEHICLE_VALUE = 7
+N_PARTS = 8
 
 # Price of one Kelvin hour outside of the comfort band [EUR/Kh]. It has to exceed what the heat
 # that avoids it can cost so that the band behaves as a hard one. Sustained, one Kelvin hour needs
@@ -147,10 +150,17 @@ class VehicleTarget:
         target_soc_pct: State of charge to reach [%].
         deadline_slot: Slot at whose start the target is checked, None for the end of the
             horizon. Only a target above the initial state of charge is active.
+        value_steps: Value of the energy stored above the target, judged at the same moment:
+            ``(state of charge [%], value [EUR per stored kWh])`` with rising states of charge
+            and values that do not rise. The energy between a step and the one before (at first
+            the target) has the value of the step, up to the maximum state of charge. Empty for
+            no value. The steps are active only if a step with a value lies above the target
+            and the initial state of charge, as only then charging can earn it.
     """
 
     target_soc_pct: float
     deadline_slot: Optional[int] = None
+    value_steps: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -200,6 +210,7 @@ class ObjectiveBreakdown:
     comfort_penalty_eur: float = 0.0
     protection_penalty_eur: float = 0.0
     heat_terminal_eur: float = 0.0
+    vehicle_value_eur: float = 0.0
 
 
 @dataclass(frozen=True, eq=False)
@@ -216,6 +227,7 @@ class ObjectiveBatch:
     comfort_penalty_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
     protection_penalty_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
     heat_terminal_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    vehicle_value_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
 
 # Columns of the per-battery array.
@@ -238,6 +250,55 @@ V_TARGET = 1
 V_DEADLINE = 2  # -1 for the end of the horizon
 V_CAPACITY_WH = 3
 N_VEHICLE_COLUMNS = 4
+
+# Columns of a segment of the value of the energy stored in a vehicle.
+VS_LOWER_WH = 0
+VS_UPPER_WH = 1
+VS_EUR_PER_WH = 2
+N_VALUE_COLUMNS = 3
+
+
+@njit
+def stored_energy_value(segments: np.ndarray, energy_wh: float) -> float:
+    """Return the value of the energy stored in a vehicle [EUR].
+
+    Args:
+        segments: ``(segments, N_VALUE_COLUMNS)`` ranges of stored energy with their value,
+            ascending; no rows (or rows of zeros) for no value.
+        energy_wh: Stored energy [Wh].
+    """
+    value = 0.0
+    for segment in range(segments.shape[0]):
+        upper = min(energy_wh, segments[segment, VS_UPPER_WH])
+        if upper > segments[segment, VS_LOWER_WH]:
+            value += (upper - segments[segment, VS_LOWER_WH]) * segments[segment, VS_EUR_PER_WH]
+    return value
+
+
+def value_segments(target: Optional[VehicleTarget], vehicle: StorageParams) -> np.ndarray:
+    """Return the value steps of a vehicle as segments of stored energy, see ``VehicleTarget``.
+
+    No rows if the steps are not active: charging cannot earn any value then, and a vehicle at
+    its target is not planned.
+    """
+    segments: list[tuple[float, float, float]] = []
+    if target is not None:
+        floor = max(vehicle.initial_soc_pct, target.target_soc_pct)
+        lower = target.target_soc_pct
+        for soc_pct, eur_per_kwh in target.value_steps:
+            upper = min(soc_pct, vehicle.max_soc_pct)
+            if upper > lower and eur_per_kwh > 0.0:
+                segments.append(
+                    (
+                        lower / 100.0 * vehicle.capacity_wh,
+                        upper / 100.0 * vehicle.capacity_wh,
+                        eur_per_kwh / 1000.0,
+                    )
+                )
+            lower = max(lower, upper)
+        if not segments or segments[-1][VS_UPPER_WH] <= floor / 100.0 * vehicle.capacity_wh:
+            segments = []
+    return np.array(segments, dtype=float).reshape(len(segments), N_VALUE_COLUMNS)
 
 
 @njit
@@ -431,6 +492,7 @@ def objective_parts(
     vehicle_miss: float,
     full_charge_miss: float,
     import_limit_eur_per_kwh: float,
+    vehicle_values: np.ndarray,
     parts: np.ndarray,
 ) -> None:
     """Compute the parts of the objective of one simulated plan into ``parts``.
@@ -460,6 +522,8 @@ def objective_parts(
         vehicle_miss: Price of one percent point of missed vehicle target.
         full_charge_miss: Price of one percent point of missed full charge.
         import_limit_eur_per_kwh: Price of import above the limit.
+        vehicle_values: Value of the stored energy per vehicle, see ``stored_energy_value``;
+            shape ``(vehicles, segments, N_VALUE_COLUMNS)``, 0 segments if no vehicle has one.
         parts: Result array of ``N_PARTS`` entries.
     """
     length = slots - start_slot
@@ -479,10 +543,12 @@ def objective_parts(
         else:
             credit = energy * fixed_price_per_wh
 
-    # Vehicle targets.
+    # Vehicle targets and the value of the energy above them, at the same moment.
     vehicle_penalty = 0.0
+    vehicle_value = 0.0
+    valued = vehicle_values.shape[1] > 0
     for vehicle in range(vehicle_columns.shape[0]):
-        if vehicle_columns[vehicle, V_ACTIVE] == 0.0:
+        if vehicle_columns[vehicle, V_ACTIVE] == 0.0 and not valued:
             continue
         storage = batteries + vehicle
         capacity = vehicle_columns[vehicle, V_CAPACITY_WH]
@@ -493,8 +559,12 @@ def objective_parts(
             index = deadline - start_slot
             if index < length:
                 reached = soc_pct[storage, max(index, 0)]
+        if valued:
+            vehicle_value += stored_energy_value(
+                vehicle_values[vehicle], reached / 100.0 * capacity
+            )
         target = vehicle_columns[vehicle, V_TARGET]
-        if reached < target:
+        if vehicle_columns[vehicle, V_ACTIVE] != 0.0 and reached < target:
             vehicle_penalty += abs(target - reached) * vehicle_miss
 
     # Periodic full charge: the highest state of charge before the deadline counts.
@@ -545,6 +615,9 @@ def objective_parts(
     parts[P_BREAK_EVEN] = break_even
     parts[P_IMPORT_LIMIT] = limit_penalty
     parts[P_TOTAL] = balance - credit + vehicle_penalty + full_penalty + break_even + limit_penalty
+    parts[P_VEHICLE_VALUE] = vehicle_value
+    if valued:
+        parts[P_TOTAL] -= vehicle_value
 
 
 @njit
@@ -586,6 +659,7 @@ def evaluate_plans(
     vehicle_miss: float,
     full_charge_miss: float,
     import_limit_eur_per_kwh: float,
+    vehicle_values: np.ndarray,
     parts: np.ndarray,
 ) -> None:
     """Simulate many plans from slot 0 and write the parts of their objective ``(plans, N_PARTS)``."""
@@ -656,6 +730,7 @@ def evaluate_plans(
             vehicle_miss,
             full_charge_miss,
             import_limit_eur_per_kwh,
+            vehicle_values,
             parts[plan],
         )
 
@@ -713,17 +788,26 @@ class Objective:
         self._has_full_charge = bool(np.any(~np.isnan(columns[:, B_FULL_TARGET])))
 
         vehicle_columns = np.zeros((vehicles, N_VEHICLE_COLUMNS))
+        segments: list[np.ndarray] = []
         for index, vehicle in enumerate(problem.vehicles):
             wanted = settings.vehicle_targets[index] if settings.vehicle_targets else None
             row = vehicle_columns[index]
             row[V_CAPACITY_WH] = vehicle.capacity_wh
             row[V_DEADLINE] = -1
-            if wanted is not None and wanted.target_soc_pct > vehicle.initial_soc_pct:
+            segments.append(value_segments(wanted, vehicle))
+            if wanted is None:
+                continue
+            if wanted.target_soc_pct > vehicle.initial_soc_pct:
                 row[V_ACTIVE] = 1.0
                 row[V_TARGET] = wanted.target_soc_pct
-                if wanted.deadline_slot is not None:
-                    row[V_DEADLINE] = wanted.deadline_slot
+            if wanted.deadline_slot is not None and (row[V_ACTIVE] or len(segments[-1])):
+                row[V_DEADLINE] = wanted.deadline_slot
         self._vehicle_columns = vehicle_columns
+        self._vehicle_segments = tuple(segments)
+        width = max((len(rows) for rows in segments), default=0)
+        self._vehicle_values = np.zeros((vehicles, width, N_VALUE_COLUMNS))
+        for index, rows in enumerate(segments):
+            self._vehicle_values[index, : len(rows)] = rows
 
         # Terminal value: one combined battery; mode and curve are decided once.
         self._curve = ValueCurve()
@@ -932,6 +1016,21 @@ class Objective:
         deadline = int(row[V_DEADLINE])
         return float(row[V_TARGET]), (None if deadline < 0 else deadline)
 
+    def vehicle_value(self, vehicle: int) -> np.ndarray:
+        """Return the value of the energy stored in a vehicle, see ``stored_energy_value``.
+
+        No rows without (active) value steps. The energy counts at ``vehicle_deadline``.
+        """
+        return self._vehicle_segments[vehicle]
+
+    def vehicle_deadline(self, vehicle: int) -> Optional[int]:
+        """Return the slot at whose start a vehicle is judged, None for the end of the horizon.
+
+        Set only for a vehicle with an active target or active value steps.
+        """
+        deadline = int(self._vehicle_columns[vehicle, V_DEADLINE])
+        return None if deadline < 0 else deadline
+
     def _parts_arguments(self) -> tuple[Any, ...]:
         settings = self.settings
         return (
@@ -946,6 +1045,7 @@ class Objective:
             settings.vehicle_miss_eur_per_pct,
             settings.full_charge_miss_eur_per_pct,
             settings.import_limit_eur_per_kwh,
+            self._vehicle_values,
         )
 
     def evaluate(
@@ -1003,6 +1103,7 @@ class Objective:
             comfort_penalty_eur=comfort,
             protection_penalty_eur=protection,
             heat_terminal_eur=terminal,
+            vehicle_value_eur=float(parts[P_VEHICLE_VALUE]),
         )
 
     def evaluate_batch(self, plans: list[Plan]) -> ObjectiveBatch:
@@ -1069,6 +1170,7 @@ class Objective:
             comfort_penalty_eur=comfort,
             protection_penalty_eur=protection,
             heat_terminal_eur=terminal,
+            vehicle_value_eur=parts[:, P_VEHICLE_VALUE].copy(),
         )
 
     def _evaluate_each(self, plans: list[Plan]) -> ObjectiveBatch:
@@ -1091,4 +1193,5 @@ class Objective:
             comfort_penalty_eur=column("comfort_penalty_eur"),
             protection_penalty_eur=column("protection_penalty_eur"),
             heat_terminal_eur=column("heat_terminal_eur"),
+            vehicle_value_eur=column("vehicle_value_eur"),
         )

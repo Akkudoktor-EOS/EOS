@@ -20,7 +20,10 @@ from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
 from akkudoktoreos.optimization.objective import Objective, ObjectiveBreakdown
 from akkudoktoreos.optimization.search import appliances
-from akkudoktoreos.optimization.search.actions import normalize_discharge
+from akkudoktoreos.optimization.search.actions import (
+    drop_cut_charge,
+    normalize_discharge,
+)
 from akkudoktoreos.optimization.search.checks import Violation, check_plan, repair_plan
 from akkudoktoreos.optimization.search.moves import MoveContext
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
@@ -324,6 +327,7 @@ class DeviceSearch:
                 stats.excess_max_eur[key] = max(stats.excess_max_eur.get(key, 0.0), value)
         # Emit the largest equivalent discharge ceilings for the winning plan.
         final = normalize_discharge(self.problem, best.plan, settings, best.sim)
+        final = drop_cut_charge(self.problem, final)
         if final is not best.plan:
             sim = simulate(self.problem, final)
             best = _Outcome(

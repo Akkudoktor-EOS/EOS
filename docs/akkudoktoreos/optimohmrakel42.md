@@ -37,7 +37,7 @@ heat pump zone. The search is deterministic: the same input gives the same plan.
 | Device | Control value per time slot |
 | --- | --- |
 | Battery | Discharge ceiling on levels (`discharge_rates`), grid charge level (`charge_rates`), PV charging on or off, export level (direct marketing only) |
-| Electric vehicle | Charge level (`charge_rates`); a vehicle can be plugged in only part of the time (`vehicle_available`) |
+| Electric vehicle | Charge level (`charge_rates`); a vehicle can be plugged in only part of the time (`vehicle_available`) and charge only from `charge_start_datetime` on |
 | Household appliance | Start slot of every cycle, out of the slots its windows, deadline, cycles per day and gap allow |
 | Heat pump | Heat power per slot, continuous from 0 to the maximum of the slot (the run share; below the first operating point the heat pump time-shares) |
 
@@ -108,7 +108,7 @@ adjusted; the log carries the same text.
 | `thermal_heat_plan_failed` | The solver could not compute the heat plan of the listed heat sources during the search (see the log); the heat plan of the other results was kept. The message gives how often. |
 | `thermal_protection_violated` | The planned room temperature of the zone of the listed heat source falls below its protection minimum, for example during a long heating block at frost. The block stays in force; the message names the zone, the first slot and the lowest temperature. |
 | `vehicle_target_unreachable` | The plan charges the vehicle as much as it can but does not reach its target by the deadline (or the end of the horizon). The message gives the state of charge reached and the shortfall. |
-| `vehicle_deadline_adjusted` | The deadline of the vehicle has passed or is shorter than one slot; the target is charged as early as possible. |
+| `vehicle_deadline_adjusted` | The deadline of the vehicle has passed or is shorter than one slot; the target is charged as early as possible. Or it is not after `charge_start_datetime`; the target then applies at the end of the horizon. |
 | `battery_soc_missing`, `vehicle_soc_missing` | Neither the request nor a fresh measurement gave the state of charge; the device is planned as 0 % (not a measurement). The message names the cause. |
 
 

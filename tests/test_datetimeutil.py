@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import babel
+import pandas as pd
 import pendulum
 import pytest
 from pendulum.tz.timezone import Timezone
@@ -963,6 +964,49 @@ def test_to_datetime_explicit_offset_preserves_instant(
     assert actual.timezone_name == "Europe/Berlin"
 
 
+@pytest.mark.parametrize("in_timezone", ["UTC", "Europe/Berlin", "Pacific/Kiritimati", "Etc/GMT+12"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2024-10-27T00:30:00Z",  # 02:30 CEST in Berlin, first occurrence
+        "2024-10-27T01:30:00Z",  # 02:30 CET in Berlin, second occurrence
+        "2024-10-27T02:30:00.25+01:00",
+        "2025-12-31T23:59:59.999999-12:00",
+        "2026-01-01T00:00:00+14:00",
+        "2024-06-15T12:00:00+05:45",
+        "20241027T013000Z",  # basic form of database timestamps
+    ],
+)
+def test_to_datetime_iso_instant_matches_generic_parser(value: str, in_timezone: str) -> None:
+    """ISO 8601 instants skip the format search and still match pendulum.parse, fold included."""
+    expected = cast(pendulum.DateTime, pendulum.parse(value)).in_timezone(in_timezone)
+
+    actual = to_datetime(value, in_timezone=in_timezone)
+    naive = to_datetime(value, in_timezone=in_timezone, to_naiv=True)
+
+    assert actual.isoformat() == expected.isoformat()
+    assert actual.fold == expected.fold
+    assert actual.timezone_name == in_timezone
+    assert naive.isoformat() == expected.naive().isoformat()
+    assert naive.fold == expected.naive().fold
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2024-13-01T00:00:00Z",
+        "2024-02-30T12:00:00+01:00",
+        "20241327T000000Z",
+        "2024-01-01T00:00:00+24:00",
+    ],
+    ids=["month-13", "february-30", "basic-month-13", "offset-24h"],
+)
+def test_to_datetime_iso_instant_out_of_range_raises(value: str) -> None:
+    """An ISO 8601 instant with an out-of-range field is still rejected."""
+    with pytest.raises(ValueError):
+        to_datetime(value, in_timezone="UTC")
+
+
 @pytest.mark.parametrize(
     "value",
     [1768517100, 1768517100.123456, "1768517100.123456"],
@@ -1513,26 +1557,73 @@ class TestToDuration:
 # -----------------------------
 
 
-def test_to_timezone_string():
-    """Test to_timezone function returns correct timezone as a string."""
-    location = (40.7128, -74.0060)  # New York City coordinates
-    result = to_timezone(location=location, as_string=True)
-    assert result == "America/New_York", "Expected timezone string 'America/New_York'"
+class TestToTimezone:
+    def test_to_timezone_string(self):
+        """Test to_timezone function returns correct timezone as a string."""
+        location = (40.7128, -74.0060)  # New York City coordinates
+        result = to_timezone(location=location, as_string=True)
+        assert result == "America/New_York", "Expected timezone string 'America/New_York'"
 
 
-def test_to_timezone_timezone():
-    """Test to_timezone function returns correct timezone as a Timezone object."""
-    location = (40.7128, -74.0060)  # New York City coordinates
-    result = to_timezone(location=location)
-    assert isinstance(result, Timezone), "Expected a Timezone object"
-    assert result.name == "America/New_York", "Expected Timezone name 'America/New_York'"
+    def test_to_timezone_timezone(self):
+        """Test to_timezone function returns correct timezone as a Timezone object."""
+        location = (40.7128, -74.0060)  # New York City coordinates
+        result = to_timezone(location=location)
+        assert isinstance(result, Timezone), "Expected a Timezone object"
+        assert result.name == "America/New_York", "Expected Timezone name 'America/New_York'"
 
 
-def test_to_timezone_invalid_coordinates():
-    """Test to_timezone function handles invalid coordinates gracefully."""
-    location = (100.0, 200.0)  # Invalid coordinates outside Earth range
-    with pytest.raises(ValueError, match="Invalid latitude/longitude"):
-        to_timezone(location=location, as_string=True)
+    def test_to_timezone_invalid_coordinates(self):
+        """Test to_timezone function handles invalid coordinates gracefully."""
+        location = (100.0, 200.0)  # Invalid coordinates outside Earth range
+        with pytest.raises(ValueError, match="Invalid latitude/longitude"):
+            to_timezone(location=location, as_string=True)
+
+
+    @pytest.mark.parametrize(
+        "utc_offset, expected",
+        [(0, "UTC"), (2, "Etc/GMT-2"), (-3, "Etc/GMT+3"), (14, "Etc/GMT-14"), (-12, "Etc/GMT+12")],
+    )
+    def test_to_timezone_utc_offset(self, utc_offset, expected):
+        """A whole-hour UTC offset gives its Etc/GMT zone (inverted sign), usable as a timezone."""
+        assert to_timezone(utc_offset=utc_offset, as_string=True) == expected
+        assert to_timezone(utc_offset=utc_offset, as_string=False).name == expected
+
+
+    @pytest.mark.parametrize("utc_offset", [5.5, -3.5, -13, 15])
+    def test_to_timezone_utc_offset_without_zone(self, utc_offset):
+        """An offset without an Etc/GMT zone raises instead of returning an invalid name."""
+        with pytest.raises(ValueError, match="No timezone for UTC offset"):
+            to_timezone(utc_offset=utc_offset, as_string=True)
+
+
+    @pytest.mark.parametrize(
+        "date_time, expected",
+        [
+            (pd.Timestamp("2026-09-16T10:00:00", tz="Europe/Berlin"), "Europe/Berlin"),
+            (to_datetime("2026-09-16T10:00:00", in_timezone="Asia/Tokyo"), "Asia/Tokyo"),
+            (pd.Timestamp("2026-09-16T08:00:00", tz="Etc/UTC"), "UTC"),
+            # pandas names a fixed offset "UTC-03:00": the Etc/GMT zone of the offset.
+            (pd.Timestamp("2026-09-16T05:00:00-03:00"), "Etc/GMT+3"),
+        ],
+    )
+    def test_to_timezone_date_time(self, date_time, expected):
+        """The timezone of a date-time is its named zone, else the Etc/GMT zone of its offset."""
+        assert to_timezone(date_time=date_time, as_string=True) == expected
+        assert to_timezone(date_time=date_time, as_string=False).name == expected
+
+
+    @pytest.mark.parametrize(
+        "date_time, match",
+        [
+            (pd.Timestamp("2026-09-16T08:00:00"), "without timezone"),
+            (pd.Timestamp("2026-09-16T13:30:00+05:30"), "No timezone for UTC offset"),
+        ],
+    )
+    def test_to_timezone_date_time_without_zone(self, date_time, match):
+        """A naive date-time or an offset without an Etc/GMT zone raises."""
+        with pytest.raises(ValueError, match=match):
+            to_timezone(date_time=date_time, as_string=True)
 
 
 # -----------------------------

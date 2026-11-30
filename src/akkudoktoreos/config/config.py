@@ -9,8 +9,10 @@ Key features:
 - Managing directory setups for the application
 """
 
+import functools
 import json
 import os
+import shutil
 import sys
 import tempfile
 from copy import deepcopy
@@ -30,7 +32,11 @@ from akkudoktoreos.config.configabc import (
     SettingsBaseModel,
     is_home_assistant_addon,
 )
-from akkudoktoreos.config.configmigrate import migrate_config_data, migrate_config_file
+from akkudoktoreos.config.configmigrate import (
+    migrate_config_data,
+    migrate_config_file,
+    migrate_file_data,
+)
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
 from akkudoktoreos.core.coreabc import SingletonMixin
 from akkudoktoreos.core.database import DatabaseCommonSettings
@@ -40,11 +46,31 @@ from akkudoktoreos.core.emsettings import (
 )
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
 from akkudoktoreos.core.logsettings import LoggingCommonSettings
-from akkudoktoreos.core.pydantic import PydanticModelNestedValueMixin, deep_merge
+from akkudoktoreos.core.pydantic import (
+    PydanticModelNestedValueMixin,
+    deep_merge,
+    merge_models,
+)
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DevicesCommonSettings
+from akkudoktoreos.devices.settings.formersettings import (
+    convert_client_devices,
+    convert_client_value,
+    convert_former_source,
+    is_former_version,
+    move_former_import_limit,
+    uses_direct_marketing,
+)
 from akkudoktoreos.measurement.measurement import MeasurementCommonSettings
-from akkudoktoreos.optimization.optimization import OptimizationCommonSettings
+from akkudoktoreos.optimization.optimization import (
+    FORMER_PLANNING_FIELDS,
+    FORMER_SEARCH_SETTINGS,
+    GENETIC0_MEASUREMENT_MAX_AGE_SECONDS,
+    client_optimization_settings,
+    OptimizationCommonSettings,
+    former_planning_values,
+    ignore_former_search_setting,
+)
 from akkudoktoreos.prediction.elecfee import ElecFeeCommonSettings
 from akkudoktoreos.prediction.elecprice import ElecPriceCommonSettings
 from akkudoktoreos.prediction.feedintariff import FeedInTariffCommonSettings
@@ -126,6 +152,100 @@ def default_data_folder_path() -> Path:
 
     # 4. Current working directory
     return Path.cwd()
+
+
+def _merge_settings(settings: Any, update: Any) -> Any:
+    """Merge an update into the runtime settings, like deep_merge(), but also into models.
+
+    After a whole group was set, e.g. ``devices/batteries``, its members are models. They replace
+    the members of lower settings sources as a whole. An update changes only the fields it names.
+    The result stays a model, so replaced values of lower sources do not come back.
+
+    Args:
+        settings (Any): The runtime settings, not changed.
+        update (Any): The update at the same level.
+
+    Returns:
+        Any: The merged settings.
+
+    Raises:
+        ValidationError: If the update is not valid for a model.
+    """
+    if isinstance(update, dict) and isinstance(settings, SettingsBaseModel):
+        # A value set below a nested model that was not sent itself is not part of the set fields.
+        changed = settings.model_dump(exclude_defaults=True, exclude_computed_fields=True)
+        return type(settings).model_validate(deep_merge(changed, merge_models(settings, update)))
+    if isinstance(update, dict) and isinstance(settings, dict):
+        merged = dict(settings)
+        for key, value in update.items():
+            merged[key] = _merge_settings(merged[key], value) if key in merged else value
+        return merged
+    return update
+
+
+_MISSING = object()
+
+
+def _keep_out_of_config_file(
+    config: dict[str, Any],
+    unsaved: dict[str, Any],
+    built: Any,
+    file: Any,
+    init: Any,
+    runtime: Any,
+) -> None:
+    """Replace the values of a settings source that is not saved by the config file values.
+
+    ``unsaved`` holds the settings of a source whose values are not saved to the configuration
+    file, e.g. the environment variables. Where the configuration to save still has the value
+    it was built with, it gets the value of the configuration file, or none if the file has
+    none. A section that no other settings source holds is left out as a whole, with the values
+    derived from the source, e.g. the ID of a device. Values set at runtime or changed since the
+    configuration was built are kept.
+
+    Args:
+        config (dict[str, Any]): The configuration to save, changed in place.
+        unsaved (dict[str, Any]): The settings of the source at the same level.
+        built (Any): The configuration to save as it was built, at the same level.
+        file (Any): The settings of the configuration file at the same level.
+        init (Any): The init settings at the same level.
+        runtime (Any): The runtime settings at the same level.
+    """
+
+    def child(node: Any, key: str) -> Any:
+        """Return the value of the key in node, _MISSING if there is none."""
+        return node.get(key, _MISSING) if isinstance(node, dict) else _MISSING
+
+    for key, value in unsaved.items():
+        runtime_value = child(runtime, key)
+        if runtime_value is not _MISSING and not (
+            isinstance(value, dict) and isinstance(runtime_value, dict)
+        ):
+            continue  # Set at runtime
+        config_value = config.get(key, _MISSING)
+        built_value = child(built, key)
+        file_value = child(file, key)
+        init_value = child(init, key)
+        unchanged = config_value == built_value
+        held = not all(v is _MISSING for v in (file_value, init_value, runtime_value))
+        if isinstance(value, dict) and value and (held or not unchanged):
+            # Other values may be next to the ones of the source: only take out the latter.
+            if config_value is _MISSING and built_value is not _MISSING:
+                continue  # Removed since the configuration was built
+            if config_value is _MISSING or isinstance(config_value, dict):
+                node: dict[str, Any] = config_value if isinstance(config_value, dict) else {}
+                _keep_out_of_config_file(
+                    node, value, built_value, file_value, init_value, runtime_value
+                )
+                if node:
+                    config[key] = node
+                continue
+        if not unchanged:
+            continue  # Changed since the configuration was built
+        if file_value is _MISSING:
+            config.pop(key, None)
+        else:
+            config[key] = deepcopy(file_value)
 
 
 class GeneralSettings(SettingsBaseModel):
@@ -355,6 +475,23 @@ class SettingsEOS(pydantic_settings.BaseSettings, PydanticModelNestedValueMixin)
         ignored_types=(classproperty,),
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: Type[pydantic_settings.BaseSettings],
+        init_settings: pydantic_settings.PydanticBaseSettingsSource,
+        env_settings: pydantic_settings.PydanticBaseSettingsSource,
+        dotenv_settings: pydantic_settings.PydanticBaseSettingsSource,
+        file_secret_settings: pydantic_settings.PydanticBaseSettingsSource,
+    ) -> tuple[pydantic_settings.PydanticBaseSettingsSource, ...]:
+        """Take the settings only from the given values.
+
+        Settings given to EOS, e.g. by ``PUT /v1/config`` or by a configuration migration, hold
+        exactly the given values. The environment is a settings source of ``ConfigEOS`` only, so
+        its values do not become runtime settings or part of a migrated configuration file.
+        """
+        return (init_settings,)
+
 
 class SettingsEOSDefaults(SettingsEOS):
     """Settings for all of EOS with defaults.
@@ -527,9 +664,22 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         "with_file_secret_settings": True,
     }
     _config_file_path: ClassVar[Optional[Path]] = None
+    # Why the configuration file could not be loaded, None if it was loaded. The automatic save
+    # never replaces such a file by the default configuration EOS falls back to.
+    _config_file_load_error: ClassVar[Optional[str]] = None
+    # Why EOS must not plan, see planning_block().
+    _planning_block: ClassVar[Optional[str]] = None
     _config_autosave: ClassVar[str] = ""
     # Settings provided at runtime, e.g. by the REST interface. Highest priority after CLI.
     _runtime_settings: ClassVar[dict[str, Any]] = {}
+    # Counts the setups and nested value changes, see `settings_generation()`.
+    _settings_generation: ClassVar[int] = 0
+    # Settings of the settings sources by the last setup, by source name (see
+    # settings_customise_sources()), and the settings data built from them (see _setup()).
+    _source_settings: ClassVar[dict[str, dict[str, Any]]] = {}
+    _built_settings_data: ClassVar[Any] = None
+    # Sources whose values are not saved to the configuration file, see to_config_json().
+    _unsaved_sources: ClassVar[tuple[str, ...]] = ("cli", "env", "dotenv", "secrets")
     # A ClassVar: without the annotation pydantic makes it a private attribute,
     # and the class attribute would be a (truthy) descriptor object.
     _force_documentation_mode: ClassVar[bool] = False
@@ -771,7 +921,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             Ensures the config file exists and creates a backup if necessary.
             """
+            cls._config_file_load_error = None
             if not cls._init_config_eos.get("with_file_settings", True):
+                cls._planning_block = None
                 logger.debug("Config initialisation with file settings is disabled.")
                 return {}
 
@@ -788,9 +940,27 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     settings = pydantic_settings.JsonConfigSettingsSource(
                         settings_cls, json_file=config_file
                     )()
+                    cls._planning_block = None  # Not before: the file may be unreadable now
+                else:
+                    cls._config_file_load_error = "the file could not be read or migrated"
+                    config_data = json.loads(config_file.read_text(encoding="utf-8"))
+                    # The file can be read, so the migration failed.
+                    cls._planning_block = (
+                        "The configuration file could not be migrated, see the log. EOS does "
+                        "not plan and keeps the file. Correct the file and restart EOS."
+                    )
+                    settings = migrate_file_data(config_data)
+                    cls._planning_block = None  # Only the migrated file could not be written
             except Exception as ex:
+                cls._config_file_load_error = str(ex)
+            if cls._config_file_load_error is not None:
+                fallback = "its migrated settings" if settings else "default config"
                 logger.error(
-                    f"Error reading config file '{config_file}' (falling back to default config): {ex}"
+                    f"Error reading config file '{config_file}' (falling back to {fallback}): "
+                    f"{cls._config_file_load_error}. The configuration is not saved automatically "
+                    "until the file is loaded, so the file is kept. Fix the file and reload it "
+                    "(POST /v1/config/reset or restart EOS), or save the current configuration "
+                    "explicitly (PUT /v1/config/file), which keeps a copy of the file."
                 )
 
             return settings
@@ -809,10 +979,66 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             return settings
 
+        @functools.cache
+        def loaded_settings() -> list[dict]:
+            """Settings of all sources. Each source is loaded once, in priority sequence."""
+            return [source() for source in sources]
+
+        @functools.cache
+        def former_section() -> str:
+            """Former section of the optimizer that the source with the highest priority names."""
+            for settings in loaded_settings():
+                optimization = settings.get("optimization")
+                if isinstance(optimization, dict) and "algorithm" in optimization:
+                    return "genetic0" if optimization["algorithm"] == "GENETIC0" else "genetic"
+            return "genetic"
+
+        def loaded(position: int) -> Callable[[], dict]:
+            """Return the settings of the source at a position of `sources`.
+
+            Each source on its own, also the runtime settings: its former planning fields take
+            precedence over lower sources like the new ones.
+            """
+
+            @functools.wraps(sources[position])
+            def loaded_source() -> dict:
+                settings = loaded_settings()[position]
+                optimization = settings.get("optimization")
+                if isinstance(optimization, dict):
+                    section = former_section()
+                    former = optimization.get(section)
+                    if isinstance(former, dict):
+                        moved = former_planning_values(section, former)
+                        settings = {**settings, "optimization": {**moved, **optimization}}
+                return settings
+
+            return loaded_source
+
+        def remembered(name: str, source: Callable[[], dict]) -> Callable[[], dict]:
+            """Remember the settings of a source as cls._source_settings[name]."""
+
+            @functools.wraps(source)
+            def remembered_source() -> dict:
+                """Settings of the source, remembered for to_config_json()."""
+                # Each source on its own: its former fields take precedence like the new ones.
+                settings = convert_former_source(source())
+                cls._source_settings[name] = deepcopy(settings)
+                if isinstance(devices := settings.get("devices"), dict):
+                    # Where the import limit applies, so it is not saved by to_config_json()
+                    try:
+                        devices = move_former_import_limit(devices)
+                    except ValueError as ex:
+                        # Another source may override it. The combined settings are checked.
+                        logger.debug(f"Former import limit of the source '{name}': {ex}")
+                    cls._source_settings[name]["devices"] = deepcopy(devices)
+                return settings
+
+            return remembered_source
+
         # All the settings sources in priority sequence
         # The settings are all lazyly evaluated at instance creation time to allow for
         # runtime configuration.
-        setting_sources = [
+        sources: list[Callable[[], dict]] = [
             lazy_config_cli_settings,  # Prio high
             lazy_runtime_settings,  # settings provided during runtime
             lazy_env_settings,
@@ -823,8 +1049,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             lazy_data_folder_path_settings,
             lazy_file_secret_settings,  # Prio low
         ]
+        names = ("cli", None, "env", "dotenv", None, "file", "init", None, "secrets")
 
-        return tuple(setting_sources)
+        return tuple(
+            loaded(position) if name is None else remembered(name, loaded(position))
+            for position, name in enumerate(names)
+        )
 
     @classproperty
     def package_root_path(cls) -> Path:
@@ -864,12 +1094,26 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     def _setup(self, *args: Any, **kwargs: Any) -> None:
         """Re-initialize global settings."""
         logger.debug("Config setup with parameters {} {}", args, kwargs)
+        ConfigEOS._settings_generation += 1
 
         # Assure settings base knows the singleton EOS configuration
         SettingsBaseModel.config = self
 
         # (Re-)load settings - call base class init
-        SettingsEOSDefaults.__init__(self, *args, **kwargs)
+        planning_block = ConfigEOS._planning_block
+        load_error = ConfigEOS._config_file_load_error
+        source_settings = ConfigEOS._source_settings
+        ConfigEOS._source_settings = dict(source_settings)
+        try:
+            SettingsEOSDefaults.__init__(self, *args, **kwargs)
+        except Exception:
+            # The previous settings stay in use, and so does what saving them depends on.
+            ConfigEOS._planning_block = planning_block or ConfigEOS._planning_block
+            ConfigEOS._config_file_load_error = load_error or ConfigEOS._config_file_load_error
+            ConfigEOS._source_settings = source_settings
+            raise
+        # Lets to_config_json() tell which values changed after the setup
+        ConfigEOS._built_settings_data = self._settings_data()
 
         self._initialized = True
         # Lazy: rendering the configuration evaluates all computed fields, e.g.
@@ -899,6 +1143,20 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             logger.error(message)
         for message in warnings:
             logger.warning(message)
+
+    @classmethod
+    def settings_generation(cls) -> int:
+        """Number that changes whenever the settings may have changed.
+
+        It counts every setup of the settings (merge, reset, revert, update) and every
+        `set_nested_value()`. Use it to keep values derived from the settings until the
+        next change. A direct attribute assignment, e.g. ``config.general.latitude = 1.0``,
+        does not count.
+
+        Returns:
+            The current generation.
+        """
+        return cls._settings_generation
 
     def merge_settings(self, settings: SettingsEOS) -> None:
         """Merges the provided settings into the global settings for EOS, with optional overwrite.
@@ -941,8 +1199,16 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 config.merge_settings_from_dict(new_data)
 
         """
+        if isinstance(devices := data.get("devices"), dict):
+            devices = convert_client_devices(
+                devices,
+                self.devices,
+                former_version=is_former_version(data),
+                direct_marketing=uses_direct_marketing(data, self.feedintariff),
+            )
+            data = {**data, "devices": devices}
         previous_settings = ConfigEOS._runtime_settings
-        ConfigEOS._runtime_settings = deep_merge(previous_settings, deepcopy(data))
+        ConfigEOS._runtime_settings = _merge_settings(previous_settings, deepcopy(data))
         try:
             self._setup()
         except Exception:
@@ -955,9 +1221,40 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         Args:
             path (str): A '/'-separated path to the nested attribute (e.g. "server/port").
+                It may be one of 0.4.0rc3 for a device or the GENETIC planning. The settings of
+                the former search are checked, but change nothing.
             value (Any): The new value to set.
         """
-        super().set_nested_value(path, value)
+        keys = path.strip("/").split("/")
+        if keys[0] == "optimization" and "/".join(keys[1:]) in FORMER_SEARCH_SETTINGS:
+            ignore_former_search_setting("/".join(keys[1:]), value)
+            return
+        if keys == ["optimization"]:
+            value = client_optimization_settings(value)
+        if (
+            keys[:2] == ["optimization", "genetic"]
+            and keys[2:3]
+            and keys[2] in FORMER_PLANNING_FIELDS
+        ):
+            path = "/".join(["optimization", *keys[2:]])
+        path, value, import_limit_w = convert_client_value(
+            path, value, self.devices, uses_direct_marketing({}, self.feedintariff)
+        )
+        section = path.strip("/").split("/")[0]
+        previous = deepcopy(self.__dict__.get(section))
+        try:
+            super().set_nested_value(path, value)
+        except Exception:
+            # A check of several fields refuses a value that is already set. Restore only its
+            # section: some settings are in none of the sources, e.g. those of adapters.
+            if section in self.__dict__:
+                self.__dict__[section] = previous
+            raise
+        finally:
+            # Also after a partly applied change.
+            ConfigEOS._settings_generation += 1
+        if import_limit_w is not None:
+            self.set_nested_value("devices/grid_connection/import_limit_w", import_limit_w)
 
         # Remember as runtime setting to survive re-evaluation of the configuration sources.
         # List indices can not be expressed by the settings dictionary - remember the whole list.
@@ -966,8 +1263,16 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             if key.isdigit():
                 break
             keys.append(key)
+        # A member of a group that was set as a whole is a model, see _merge_settings(). Below it,
+        # remember the whole member: deep_merge() would replace it by the new value alone.
+        known: Any = ConfigEOS._runtime_settings
+        for position, key in enumerate(keys[:-1], start=1):
+            known = known.get(key) if isinstance(known, dict) else None
+            if isinstance(known, SettingsBaseModel):
+                keys = keys[:position]
+                break
         setting = self.get_nested_value("/".join(keys))
-        if isinstance(setting, SettingsBaseModel):
+        if isinstance(setting, SettingsBaseModel) and not isinstance(known, SettingsBaseModel):
             setting = setting.model_dump(
                 exclude_none=True, exclude_unset=True, exclude_computed_fields=True
             )
@@ -983,7 +1288,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         for key in keys[:-1]:
             node = node.setdefault(key, {})
         node[keys[-1]] = setting
-        ConfigEOS._runtime_settings = deep_merge(ConfigEOS._runtime_settings, runtime_setting)
+        # A copy: the settings in use can be changed by a value that is refused afterwards.
+        ConfigEOS._runtime_settings = deep_merge(
+            ConfigEOS._runtime_settings, deepcopy(runtime_setting)
+        )
 
         if keys and keys[0] in ("devices", "general"):
             # Device settings and the data folder (user profiles) affect the batteries.
@@ -994,8 +1302,17 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         This functions basically deletes the settings provided before.
         """
-        ConfigEOS._runtime_settings = {}
-        self._setup()
+        self._replace_runtime_settings({})
+
+    def _replace_runtime_settings(self, settings: dict[str, Any]) -> None:
+        """Replace the settings provided before. If the setup fails, they stay in use."""
+        previous_settings = ConfigEOS._runtime_settings
+        ConfigEOS._runtime_settings = settings
+        try:
+            self._setup()
+        except Exception:
+            ConfigEOS._runtime_settings = previous_settings
+            raise
 
     def revert_settings(self, backup_id: str) -> None:
         """Revert application settings to a stored backup.
@@ -1034,10 +1351,11 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         backup_settings = migrate_config_data(backup_data)
 
         # Backup settings are runtime settings - they supersede environment and config file.
-        ConfigEOS._runtime_settings = backup_settings.model_dump(
-            exclude_none=True, exclude_defaults=True, exclude_computed_fields=True
+        self._replace_runtime_settings(
+            backup_settings.model_dump(
+                exclude_none=True, exclude_defaults=True, exclude_computed_fields=True
+            )
         )
-        self._setup()
 
     def list_backups(self) -> dict[str, dict[str, Any]]:
         """List available configuration backup files and extract metadata.
@@ -1221,6 +1539,41 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         return config_file_path
 
+    def _settings_data(self) -> Any:
+        """Return the settings as JSON data, without computed fields, defaults and None values.
+
+        With an unsaved GENETIC0, also the SoC age: there, the default of it is another one.
+        """
+        # Use model_dump_json to respect custom Pydantic serialization
+        data = json.loads(
+            self.model_dump_json(
+                exclude_computed_fields=True,
+                exclude_defaults=True,
+                exclude_none=True,
+                by_alias=True,
+            )
+        )
+        if self._unsaved_genetic0_source() is not None:
+            data.setdefault("optimization", {}).setdefault(
+                "measurement_max_age_seconds", self.optimization.measurement_max_age_seconds
+            )
+        return data
+
+    @classmethod
+    def _unsaved_genetic0_source(cls) -> Optional[str]:
+        """Return the source, e.g. the environment, if only such an unsaved one selects GENETIC0."""
+        settings = {**cls._source_settings, "runtime": cls._runtime_settings}
+        algorithms = {}
+        for name in ("cli", "runtime", "env", "dotenv", "file", "init", "secrets"):
+            optimization = settings.get(name, {}).get("optimization")
+            if isinstance(optimization, dict) and "algorithm" in optimization:
+                algorithms[name] = optimization["algorithm"]
+        selecting = next(iter(algorithms), None)
+        saved = [algorithms[name] for name in algorithms if name not in cls._unsaved_sources]
+        if selecting not in cls._unsaved_sources or "GENETIC0" in saved:
+            return None
+        return selecting if algorithms[selecting] == "GENETIC0" else None
+
     def to_config_json(self) -> str:
         """Serialize the configuration to a normalized JSON string.
 
@@ -1229,6 +1582,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         - Excludes computed fields.
         - Excludes fields set to their default values.
         - Excludes fields with value ``None``.
+        - Excludes values that only come from the command line, the environment, a dotenv
+            file or secret files, e.g. tokens; the configuration file keeps its own value for
+            them. Values set at runtime or changed since the last setup are included.
         - Uses field aliases.
         - Recursively removes empty dictionaries and lists.
         - Ensures that ``general.version`` is always present and set
@@ -1248,23 +1604,43 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             """Recursively remove empty dictionaries, lists, and None values."""
             if isinstance(obj, dict):
                 cleaned: dict[str, Any] = {k: remove_empty(v) for k, v in obj.items()}
-                return {k: v for k, v in cleaned.items() if v not in (None, {}, [])}
+                return {
+                    k: v
+                    for k, v in cleaned.items()
+                    if v not in (None, {}, []) or (k == "grid_export_rates" and v == [])
+                }
             elif isinstance(obj, list):
                 cleaned_list: list[Any] = [remove_empty(v) for v in obj]
                 return [v for v in cleaned_list if v not in (None, {}, [])]
             else:
                 return obj
 
-        # Use model_dump_json to respect custom Pydantic serialization
-        json_str = self.model_dump_json(
-            exclude_computed_fields=True,
-            exclude_defaults=True,
-            exclude_none=True,
-            by_alias=True,
-        )
+        root: Any = self._settings_data()
 
-        # Load as JSON
-        root: Any = json.loads(json_str)
+        if isinstance(root, dict):
+            sources = ConfigEOS._source_settings
+            genetic0_source = self._unsaved_genetic0_source()
+            saved = (sources.get("file"), sources.get("init"), ConfigEOS._runtime_settings)
+            if any(
+                isinstance(optimization := (settings or {}).get("optimization"), dict)
+                and "measurement_max_age_seconds" in optimization
+                for settings in saved
+            ):
+                genetic0_source = None  # The SoC age is not derived
+            for name in ConfigEOS._unsaved_sources:
+                unsaved = sources.get(name, {})
+                if name == genetic0_source:
+                    # It belongs to the source, like the algorithm it is derived from.
+                    derived = {"measurement_max_age_seconds": GENETIC0_MEASUREMENT_MAX_AGE_SECONDS}
+                    unsaved = {**unsaved, "optimization": {**derived, **unsaved["optimization"]}}
+                _keep_out_of_config_file(
+                    root,
+                    unsaved,
+                    ConfigEOS._built_settings_data,
+                    sources.get("file"),
+                    sources.get("init"),
+                    ConfigEOS._runtime_settings,
+                )
 
         # Remove empty values recursively
         cleaned_root = remove_empty(root)
@@ -1288,26 +1664,56 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             ensure_ascii=False,
         )
 
+    @classmethod
+    def planning_block(cls) -> Optional[str]:
+        """Return why EOS must not plan, None if it may.
+
+        If the configuration file could not be migrated, the current settings lack its limits.
+        """
+        return cls._planning_block
+
     def to_config_file(self) -> None:
         """Saves the current configuration to the configuration file.
 
-        Also updates the configuration file settings.
+        Also updates the configuration file settings. If the configuration file could not be
+        loaded, a copy of it is kept as ``<stem>.unreadable.<timestamp>`` next to it.
 
         Raises:
-            ValueError: If the configuration file path is not specified or can not be written to.
+            ValueError: If the configuration file path is not specified or can not be written to,
+                or if the file could not be migrated.
+            OSError: If the copy of a configuration file that could not be loaded fails.
         """
-        if not self.general.config_file_path:
+        config_file_path = self.general.config_file_path
+        if not config_file_path:
             raise ValueError("Configuration file path unknown.")
-        with self.general.config_file_path.open("w", encoding="utf-8", newline="\n") as f_out:
-            f_out.write(self.to_config_json())
-        logger.info(f"Saved configuration to '{self.general.config_file_path}'.")
+        if ConfigEOS._planning_block is not None:
+            raise ValueError(ConfigEOS._planning_block)
+        config_json = self.to_config_json()
+        if ConfigEOS._config_file_load_error is not None and config_file_path.exists():
+            # The current configuration does not hold the content of the file - keep it.
+            unreadable_file_path = config_file_path.with_name(
+                f"{config_file_path.stem}.unreadable.{to_datetime(as_string='YYYYMMDDHHmmss')}"
+            )
+            shutil.copy2(config_file_path, unreadable_file_path)
+            logger.warning(
+                f"Kept a copy of the configuration file that could not be loaded "
+                f"as '{unreadable_file_path}'."
+            )
+        with config_file_path.open("w", encoding="utf-8", newline="\n") as f_out:
+            f_out.write(config_json)
+        ConfigEOS._config_file_load_error = None
+        logger.info(f"Saved configuration to '{config_file_path}'.")
 
     def autosave(self) -> None:
         """Saves the current configuration if AUTOMATIC save mode is configured.
 
         Tries to avoid save operation if there are no changes between last and actual save.
+        A configuration file that could not be loaded is never saved automatically: the current
+        configuration fell back to the defaults and would replace the content of the file.
         """
         if self.general.config_save_mode != ConfigSaveMode.AUTOMATIC:
+            return
+        if ConfigEOS._config_file_load_error is not None:
             return
 
         config_str = self.to_config_json()

@@ -17,6 +17,7 @@ from akkudoktoreos.devices.settings.batterysettings import (
 from akkudoktoreos.devices.settings.batterysettings import (
     BatteriesCommonSettings,
 )
+from akkudoktoreos.devices.settings.formersettings import move_former_import_limit
 from akkudoktoreos.devices.settings.gridsettings import GridConnectionSettings
 from akkudoktoreos.devices.settings.heatsourcesettings import HeatSourceSettings
 from akkudoktoreos.devices.settings.homeappliancesettings import (
@@ -174,6 +175,11 @@ class DevicesCommonSettings(SettingsBaseModel):
             "examples": [{"import_limit_w": 11000, "export_limit_w": 7000}],
         },
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _move_former_import_limit(cls, value: Any) -> Any:
+        return move_former_import_limit(value) if isinstance(value, dict) else value
 
     @field_validator(
         "batteries",
