@@ -6,6 +6,7 @@ functions are two small modules: ``outer`` calls ``inner``, which uses a constan
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -89,7 +90,9 @@ class JitProgram:
             check=False,
         )
         assert result.returncode == 0, result.stderr
-        return json.loads(result.stdout.splitlines()[-1]), result.stderr
+        # loguru colors its output on GitHub Actions, also without a terminal.
+        log = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
+        return json.loads(result.stdout.splitlines()[-1]), log
 
     def set_factor(self, factor: float) -> None:
         """Change the constant, which is in neither of the files with compiled functions."""
