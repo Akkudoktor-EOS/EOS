@@ -21,7 +21,12 @@ from akkudoktoreos.prediction.presence import (
     _local_clock,
     forecast_presence,
 )
-from akkudoktoreos.utils.datetimeutil import DateTime, Timezone, to_datetime, to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    Timezone,
+    to_datetime,
+    to_duration,
+)
 
 NOW = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)  # a Monday
 

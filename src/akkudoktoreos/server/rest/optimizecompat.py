@@ -43,6 +43,7 @@ from akkudoktoreos.optimization.solution import (
     appliance_running,
 )
 from akkudoktoreos.server.rest.optimizecompatmodels import (
+    CompatibilityVehicleResult,
     ConfigApplianceParameters,
     ConfigBatteryParameters,
     ConfigInverterParameters,
@@ -50,7 +51,6 @@ from akkudoktoreos.server.rest.optimizecompatmodels import (
     ConfigOptimizationRequest,
     ConfigOptimizationResponse,
     ConfigSimulationResult,
-    CompatibilityVehicleResult,
     ConfigVehicleParameters,
     HourlyAppliance,
     HourlyForecast,

@@ -38,7 +38,10 @@ from akkudoktoreos.optimization.search.actions import (
     battery_actions,
     normalize_discharge,
 )
-from akkudoktoreos.optimization.search.warmstart import secure_full_charge, vehicle_rule_plan
+from akkudoktoreos.optimization.search.warmstart import (
+    secure_full_charge,
+    vehicle_rule_plan,
+)
 
 PLANTS = [
     ("A", "winter_clear"),

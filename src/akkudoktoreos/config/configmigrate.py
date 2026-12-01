@@ -35,7 +35,6 @@ from akkudoktoreos.devices.settings.formersettings import (
     move_former_import_limit,
     uses_direct_marketing,
 )
-
 from akkudoktoreos.optimization.optimization import planning_setting_path
 
 if TYPE_CHECKING:

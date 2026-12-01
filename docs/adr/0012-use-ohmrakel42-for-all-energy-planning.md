@@ -7,7 +7,8 @@ single planner applies the same device physics, constraints and objective to
 each run. Keeping additional planning backends would require maintaining and
 verifying different implementations of those rules.
 
-The EMS calls the planner directly. Compatibility belongs at the boundaries. Configuration migration translates former settings, and REST handlers translate
+The EMS calls the planner directly. Compatibility belongs at the boundaries.
+Configuration migration translates former settings, and REST handlers translate
 historical requests and responses. An old algorithm name identifies a wire
 format. It cannot select another solver. The native result remains available for
 plans that exceed the capabilities of an older format.

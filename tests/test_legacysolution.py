@@ -6,15 +6,22 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
-from test_ohmrakel42ems import START, configure
-from test_ohmrakel42ems import ems_world, fake_measurement_fixture  # noqa: F401
+from test_ohmrakel42ems import (  # noqa: F401
+    START,
+    configure,
+    ems_world,
+    fake_measurement_fixture,
+)
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module
 from akkudoktoreos.core.ems import EnergyManagement
 from akkudoktoreos.optimization.request.grid import build_time_grid
 from akkudoktoreos.server import eos
-from akkudoktoreos.server.rest.legacysolution import _aggregate_forecasts, _hourly_appliance_start
+from akkudoktoreos.server.rest.legacysolution import (
+    _aggregate_forecasts,
+    _hourly_appliance_start,
+)
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 BASE = "/v1/energy-management/optimization/solution"

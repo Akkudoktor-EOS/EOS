@@ -28,7 +28,13 @@ from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.measurement.quality import MeasurementSample
 from akkudoktoreos.prediction.predictionabc import PredictionProvider, PredictionRecord
-from akkudoktoreos.utils.datetimeutil import UTC, Time, Timezone, to_datetime, to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    UTC,
+    Time,
+    Timezone,
+    to_datetime,
+    to_duration,
+)
 
 if TYPE_CHECKING:
     from akkudoktoreos.thermal.thermalabsences import AbsenceStore

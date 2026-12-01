@@ -12,7 +12,11 @@ from fastapi import APIRouter, Body
 from akkudoktoreos.core.coreabc import get_prediction
 from akkudoktoreos.prediction.presence import PresenceHistory
 from akkudoktoreos.server.rest.error import EOSProblem
-from akkudoktoreos.thermal.thermalabsences import AbsenceInput, AbsenceRecord, AbsenceStore
+from akkudoktoreos.thermal.thermalabsences import (
+    AbsenceInput,
+    AbsenceRecord,
+    AbsenceStore,
+)
 
 router = APIRouter(prefix="/v1/thermal/absences", tags=["presence"])
 

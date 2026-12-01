@@ -19,10 +19,14 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
     resolve_task,
 )
 
-from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
 from akkudoktoreos.adapter.nodered import NodeREDAdapter
-from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementPlan, FRBCInstruction
+from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    EnergyManagementPlan,
+    FRBCInstruction,
+)
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.devices.models.inverter import InverterParams
@@ -34,7 +38,10 @@ from akkudoktoreos.devices.settings.homeappliancesettings import (
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.request.task import PlanningTask
-from akkudoktoreos.optimization.solution import energy_management_plan_of, plan_from_instructions
+from akkudoktoreos.optimization.solution import (
+    energy_management_plan_of,
+    plan_from_instructions,
+)
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.utils.datetimeutil import to_datetime
 

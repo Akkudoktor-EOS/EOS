@@ -6,7 +6,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from akkudoktoreos.prediction.elecpriceresidualloadcore import local_day_hours, week_start
+from akkudoktoreos.prediction.elecpriceresidualloadcore import (
+    local_day_hours,
+    week_start,
+)
 from akkudoktoreos.utils.datetimeutil import to_duration
 
 ZONE = "Europe/Berlin"
