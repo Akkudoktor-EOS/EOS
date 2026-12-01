@@ -218,7 +218,8 @@ class ThermalTrackingPolicy:
         """
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("Tracking evaluation requires a timezone-aware clock")
-        clock = to_datetime(UTC.convert(now), in_timezone="UTC")
+        # Preserve the input representation used in the proposal ID.
+        clock = UTC.convert(now)
         operator = request.operator
         manual = operator.target_temperature_c
         comfort_required = True
@@ -446,7 +447,7 @@ class ThermalTrackingPolicy:
             index = active.intervals.index(band)
             heating_allowed = self._active_power[index] > 1.0 or request.room_temperature_c < lower
         until = min(
-            clock.add(seconds=settings.lease_seconds),
+            to_datetime(clock, in_timezone="UTC").add(seconds=settings.lease_seconds),
             request.pilot_expires_at
             if not continuous and request.pilot_expires_at is not None
             else active.valid_until,
