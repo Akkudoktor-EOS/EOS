@@ -218,6 +218,7 @@ class ThermalTrackingPolicy:
         """
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("Tracking evaluation requires a timezone-aware clock")
+        clock = to_datetime(UTC.convert(now), in_timezone="UTC")
         operator = request.operator
         manual = operator.target_temperature_c
         comfort_required = True
@@ -291,10 +292,12 @@ class ThermalTrackingPolicy:
             return deny("manual_off")
         if operator.control_mode == "direct":
             return deny("manual_direct_mode")
-        if not continuous and (request.pilot_expires_at is None or request.pilot_expires_at <= now):
+        if not continuous and (
+            request.pilot_expires_at is None or request.pilot_expires_at <= clock
+        ):
             return deny("pilot_expired")
-        operator_age = (now - operator.observed_at).total_seconds()
-        room_age = (now - request.room_observed_at).total_seconds()
+        operator_age = (clock - operator.observed_at).total_seconds()
+        room_age = (clock - request.room_observed_at).total_seconds()
         if not -30 <= operator_age <= settings.operator_max_age_seconds:
             return deny("operator_stale_or_future")
         if not -30 <= room_age <= settings.room_max_age_seconds:
@@ -314,7 +317,7 @@ class ThermalTrackingPolicy:
             return deny("source_out_of_order_or_conflicting")
         self._source_stamp = source.issued_at
         self._source_fingerprint = fingerprint
-        if not -30 <= (now - source.issued_at).total_seconds() <= settings.source_max_age_seconds:
+        if not -30 <= (clock - source.issued_at).total_seconds() <= settings.source_max_age_seconds:
             return deny("source_stale_or_future")
         if source.status not in ("optimal", "feasible") or source.plan is None:
             return deny("source_has_no_current_success")
@@ -338,7 +341,7 @@ class ThermalTrackingPolicy:
         if self._max_plan_revision is not None and latest.revision < self._max_plan_revision:
             return deny("plan_revision_out_of_order")
         self._max_plan_revision = latest.revision
-        if latest.valid_until <= now:
+        if latest.valid_until <= clock:
             return deny("source_plan_expired")
 
         presence = request.presence
@@ -346,7 +349,7 @@ class ThermalTrackingPolicy:
             presence.valid
             and presence.verified_at is not None
             and -30
-            <= (now - presence.verified_at).total_seconds()
+            <= (clock - presence.verified_at).total_seconds()
             <= settings.presence_max_age_seconds
         )
         verified_absence = (
@@ -358,13 +361,13 @@ class ThermalTrackingPolicy:
             if (
                 self._absence_since is None
                 or self._absence_last_checked is None
-                or (now - self._absence_last_checked).total_seconds()
+                or (clock - self._absence_last_checked).total_seconds()
                 > settings.presence_max_age_seconds
             ):
-                self._absence_since = now
-            self._absence_last_checked = now
+                self._absence_since = clock
+            self._absence_last_checked = clock
             absence_ready = (
-                now - self._absence_since
+                clock - self._absence_since
             ).total_seconds() >= settings.absence_delay_seconds
         else:
             self._absence_since = None
@@ -377,34 +380,35 @@ class ThermalTrackingPolicy:
             and presence.verified_at is not None
         ):
             absence_ready = (
-                presence.absent_since <= presence.verified_at <= now
-                and (now - presence.absent_since).total_seconds() >= settings.absence_delay_seconds
+                presence.absent_since <= presence.verified_at <= clock
+                and (clock - presence.absent_since).total_seconds()
+                >= settings.absence_delay_seconds
             )
         correction = request.presence_correction
         if correction is not None and correction.zone_id == request.zone_id:
-            if correction.issued_at <= now < correction.valid_until:
+            if correction.issued_at <= clock < correction.valid_until:
                 if correction.kind == "comfort":
                     absence_ready = False
                 elif continuous and not (presence_fresh and presence.present is True):
                     absence_ready = True
         comfort_required = not absence_ready
 
-        if self._pending is not None and _current_interval(self._pending, now) is not None:
+        if self._pending is not None and _current_interval(self._pending, clock) is not None:
             self._active = self._pending
             self._active_power = self._pending_power
             self._pending = None
             self._pending_power = ()
-        if _current_interval(latest, now) is not None:
+        if _current_interval(latest, clock) is not None:
             self._active = latest
             self._active_power = source.electric_power_w
         else:
             pending = self._pending
             if (
                 pending is None
-                or pending.valid_until <= now
+                or pending.valid_until <= clock
                 or pending.zone_id != request.zone_id
                 or pending.basis_control_revision != operator.control_revision
-                or (now - pending.issued_at).total_seconds() > settings.source_max_age_seconds
+                or (clock - pending.issued_at).total_seconds() > settings.source_max_age_seconds
                 or latest.intervals[0].start_datetime <= pending.intervals[0].start_datetime
             ):
                 # A newer solve may begin later than a still valid pending plan.
@@ -415,15 +419,15 @@ class ThermalTrackingPolicy:
         if active is None:
             return response(False, "waiting_for_current_interval")
         if (
-            active.valid_until <= now
+            active.valid_until <= clock
             or active.zone_id != request.zone_id
             or active.basis_control_revision != operator.control_revision
-            or (now - active.issued_at).total_seconds() > settings.source_max_age_seconds
+            or (clock - active.issued_at).total_seconds() > settings.source_max_age_seconds
         ):
             self._active = None
             self._active_power = ()
             return response(False, "active_plan_expired_or_superseded")
-        band = _current_interval(active, now)
+        band = _current_interval(active, clock)
         if band is None:
             return response(False, "no_current_interval")
         lower = (
@@ -441,9 +445,8 @@ class ThermalTrackingPolicy:
         if heating_allowed and continuous and self._active_power:
             index = active.intervals.index(band)
             heating_allowed = self._active_power[index] > 1.0 or request.room_temperature_c < lower
-        lease_clock = to_datetime(UTC.convert(now), in_timezone="UTC")
         until = min(
-            lease_clock.add(seconds=settings.lease_seconds),
+            clock.add(seconds=settings.lease_seconds),
             request.pilot_expires_at
             if not continuous and request.pilot_expires_at is not None
             else active.valid_until,
@@ -452,10 +455,10 @@ class ThermalTrackingPolicy:
             correction.valid_until
             if correction is not None
             and correction.zone_id == request.zone_id
-            and correction.issued_at <= now < correction.valid_until
+            and correction.issued_at <= clock < correction.valid_until
             else active.valid_until,
         )
-        if until <= lease_clock:
+        if until <= clock:
             return deny("no_current_execution_lease")
         return response(
             True,
