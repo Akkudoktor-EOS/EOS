@@ -36,6 +36,8 @@ from akkudoktoreos.devices.settings.formersettings import (
     uses_direct_marketing,
 )
 
+from akkudoktoreos.optimization.optimization import planning_setting_path
+
 if TYPE_CHECKING:
     # There are circular dependencies - only import here for type checking
     from akkudoktoreos.config.config import SettingsEOSDefaults
@@ -145,14 +147,6 @@ _BATTERY_PROFILE_KEYS = (
     "max_discharge_power_limit_w",
 )
 
-# Defaults of the battery settings before battery profiles. Configuration files
-# leave out default values, so a battery that relied on them gets them written
-# into its profile adjustment and keeps its capacity and charge power limit.
-_BATTERY_PRE_PROFILE_DEFAULTS = (
-    ("nominal_capacity_wh", 8000),
-    ("max_charge_power_w", 5000.0),
-)
-
 
 def _migrate_battery_item(item: Dict[str, Any]) -> None:
     """Migrate one battery or electric vehicle settings dict in place.
@@ -165,10 +159,6 @@ def _migrate_battery_item(item: Dict[str, Any]) -> None:
     - The periodic full charge interval and detection threshold move into
       ``profile_adjustment`` under their names.
     - A value already present in ``profile_adjustment`` wins over a legacy one.
-    - A battery without any battery profile key is from before battery
-      profiles; it gets the former defaults (8000 Wh, 5000 W) for the values it
-      left out. Its charge power limit also limited discharging, so it becomes
-      the discharge power limit too.
     - Fields that are computed from the battery profile now, or that the
       profile provides (``cell_chemistry``), are dropped. A dropped efficiency
       is logged as error, as the profile efficiency applies instead.
@@ -177,7 +167,6 @@ def _migrate_battery_item(item: Dict[str, Any]) -> None:
     ``max_charge_power_w`` at the top level of a battery in a file is always the
     legacy configuration value.
     """
-    before_profiles = not any(key in item for key in _BATTERY_PROFILE_KEYS)
     raw_adjustment = item.get("profile_adjustment")
     adjustment = dict(raw_adjustment) if isinstance(raw_adjustment, dict) else {}
     for legacy_name, new_name in _BATTERY_FIELDS_TO_ADJUSTMENT:
@@ -185,11 +174,6 @@ def _migrate_battery_item(item: Dict[str, Any]) -> None:
             value = item.pop(legacy_name)
             if value is not None:
                 adjustment.setdefault(new_name, value)
-    if before_profiles:
-        for name, default in _BATTERY_PRE_PROFILE_DEFAULTS:
-            adjustment.setdefault(name, default)
-        # Before battery profiles the charge power limit also capped discharging.
-        adjustment.setdefault("max_discharge_power_w", adjustment["max_charge_power_w"])
     for name in _BATTERY_FIELDS_NOW_COMPUTED:
         value = item.pop(name, None)
         if value is not None:
@@ -296,6 +280,11 @@ def _migrate_config_entity_ids(value: Any) -> Any:
                     "the value comes from the battery profile now."
                 )
                 continue
+        if isinstance(path, str):
+            canonical = planning_setting_path(path)
+            if canonical != path and canonical in value:
+                continue
+            path = canonical
         result[path] = entity_id
     # Before battery profiles the charge power limit also capped discharging,
     # like the migrated profile adjustment does (see _migrate_battery_item).
@@ -400,9 +389,24 @@ def _convert_devices_before_profiles(config_data: Dict[str, Any]) -> Dict[str, A
     def convert(group: str, item: Any) -> Any:
         if not isinstance(item, dict) or any(key in item for key in PROFILE_KEYS):
             return item
-        if not (former_version or has_former_fields(group, item)):
-            return item
-        return convert_former_device(group, item, True, direct_marketing)
+        if former_version or has_former_fields(group, item):
+            return convert_former_device(group, item, True, direct_marketing)
+        # Historical unversioned exports left the installation defaults out. A
+        # versioned profile-based file may omit the same fields deliberately.
+        if (
+            not (config_data.get("general") or {}).get("version")
+            and group in ("batteries", "electric_vehicles")
+            and not any(key in item for key in _BATTERY_PROFILE_KEYS)
+        ):
+            return {
+                **item,
+                "profile_adjustment": {
+                    "nominal_capacity_wh": 8000,
+                    "max_charge_power_w": 5000.0,
+                    "max_discharge_power_w": 5000.0,
+                },
+            }
+        return item
 
     devices = dict(devices)
     for group in FORMER_FIELDS.keys() & devices.keys():
@@ -732,21 +736,20 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     return new_config
 
 
-def remove_empty(obj: dict) -> dict:
-    """Recursively remove empty dicts and lists from a dictionary or list."""
+def remove_empty(obj: Any) -> Any:
+    """Prune empty settings except battery rates, where an empty list controls the plan."""
     if isinstance(obj, dict):
         cleaned = {k: remove_empty(v) for k, v in obj.items()}
-        # Remove keys where value is None, empty dict, or empty list. No grid export rate is a
-        # setting: it disables the grid export of a battery.
         return {
             k: v
             for k, v in cleaned.items()
-            if v not in (None, {}, []) or (k == "grid_export_rates" and v == [])
+            if v not in (None, {}, [])
+            or (k in {"discharge_rates", "grid_export_rates"} and v == [])
         }
     elif isinstance(obj, list):
-        cleaned = [remove_empty(v) for v in obj]
+        cleaned_list = [remove_empty(v) for v in obj]
         # Remove empty elements
-        return [v for v in cleaned if v not in (None, {}, [])]
+        return [v for v in cleaned_list if v not in (None, {}, [])]
     else:
         return obj
 
@@ -823,7 +826,7 @@ def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
     Returns:
         bool: True if up-to-date or successfully migrated, False on failure.
     """
-    global migrated_source_paths, mapped_count, auto_count, skipped_paths, remove_empty
+    global migrated_source_paths, mapped_count, auto_count, skipped_paths
 
     # Reset globals at the start of each migration
     migrated_source_paths = set()

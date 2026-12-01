@@ -55,8 +55,8 @@ def discharging_efficiency_field(default_value: float) -> float:
     )
 
 
-class HourlyStorage(CompatibilityDevice):
-    """Battery Device Simulation Configuration."""
+class LegacyStorage(CompatibilityDevice):
+    """Storage parameters accepted by the 0.4.0rc3 device models."""
 
     device_id: str = Field(
         json_schema_extra={"description": "ID of battery", "examples": ["battery1"]}
@@ -77,18 +77,7 @@ class HourlyStorage(CompatibilityDevice):
         },
     )
     discharging_efficiency: float = discharging_efficiency_field(0.88)
-    max_charge_power_w: Optional[float] = max_charging_power_field()
-    max_discharge_power_w: Optional[float] = Field(
-        default=None,
-        ge=0,
-        json_schema_extra={
-            "description": (
-                "Maximum discharging power in watts. 0: the battery may not discharge. "
-                "None uses max_charge_power_w."
-            ),
-            "examples": [None, 4000],
-        },
-    )
+    max_charge_power_w: Optional[float] = Field(default=5000, gt=0)
     initial_soc_percentage: int = initial_soc_percentage_field(
         "An integer representing the state of charge of the battery at the **start** of the current hour (not the current state)."
     )
@@ -114,6 +103,23 @@ class HourlyStorage(CompatibilityDevice):
         json_schema_extra={
             "description": "Charge rates as factor of maximum charging power [0.00 ... 1.00]. None denotes all charge rates are available.",
             "examples": [[0.0, 0.25, 0.5, 0.75, 1.0], None],
+        },
+    )
+
+
+class HourlyStorage(LegacyStorage):
+    """Storage request including the separate discharge limit added after 0.4.0rc3."""
+
+    max_charge_power_w: Optional[float] = max_charging_power_field()
+    max_discharge_power_w: Optional[float] = Field(
+        default=None,
+        ge=0,
+        json_schema_extra={
+            "description": (
+                "Maximum discharging power in watts. 0: the battery may not discharge. "
+                "None uses max_charge_power_w."
+            ),
+            "examples": [None, 4000],
         },
     )
 
@@ -574,15 +580,6 @@ class CompatibilityVehicleResult(PydanticBaseModel):
     )
 
 
-class ConfiguredVehicleResult(CompatibilityVehicleResult):
-    """The configured API's vehicle result also reports maximum discharge power."""
-
-    max_discharge_power_w: Optional[float] = Field(
-        default=None,
-        json_schema_extra={"description": "Maximum discharging power in watts."},
-    )
-
-
 class HourlyOptimizationResponse(PydanticBaseModel):
     """Control arrays indexed from local midnight and results from the start hour."""
 
@@ -652,22 +649,16 @@ class ConfigSimulationResult(HourlySimulationResult):
         return self.feed_in_tariff
 
 
-class ConfigStorageParameters(HourlyStorage):
+class ConfigStorageParameters(LegacyStorage):
     """Resolved parameters of a configured battery or vehicle."""
 
     grid_export_rates: Optional[list[float]] = None
-    charge_power_limit_w_by_soc: Optional[list[float]] = None
-    discharge_power_limit_w_by_soc: Optional[list[float]] = None
-    charging_efficiency_curve: Optional[list[tuple[float, float]]] = None
-    discharging_efficiency_curve: Optional[list[tuple[float, float]]] = None
 
 
 class ConfigBatteryParameters(ConfigStorageParameters):
     """Resolved stationary battery parameters."""
 
     levelized_cost_of_storage_kwh: float
-    full_charge_soc_percentage: Optional[int] = None
-    full_charge_deadline_datetime: Optional[DateTime] = None
 
 
 class ConfigVehicleParameters(ConfigStorageParameters):
@@ -675,37 +666,23 @@ class ConfigVehicleParameters(ConfigStorageParameters):
 
     min_soc_deadline_datetime: Optional[DateTime] = None
     min_soc_max_duration_h: Optional[float] = None
-    charge_start_datetime: Optional[DateTime] = None
-    soc_value_steps: Optional[list[tuple[float, float]]] = None
 
 
 class ConfigInverterParameters(HourlyInverter):
     """Resolved inverter operating parameters."""
 
-    max_power_wh: float = Field(
-        ge=0,
-        json_schema_extra={
-            "description": (
-                "Maximum AC power [W]. 0 if its profile allows no power, e.g. because it is "
-                "too hot. A request needs more than 0."
-            ),
-            "examples": [10000],
-        },
-    )
     dc_to_ac_efficiency_curve: Optional[list[tuple[float, float]]] = None
-    ac_to_dc_efficiency_curve: Optional[list[tuple[float, float]]] = None
     ac_charge_limits_total_charge: bool
     dc_to_ac_efficiency_reference_load_fraction: float
 
 
 class ConfigApplianceParameters(CompatibilityDevice):
-    """Resolved appliance scheduling inputs."""
+    """Appliance parameters present in 0.4.0rc3."""
 
     consumption_wh: Optional[int]
     duration_h: Optional[int]
     num_cycles: int
     completed_cycles: int
-    run_started_datetime: Optional[DateTime]
     min_cycle_gap_h: int
     time_windows: Optional[CycleTimeWindowSequence]
     shared_time_windows: Optional[TimeWindowSequence]
@@ -742,13 +719,28 @@ class ConfigOptimizationParameters(PydanticBaseModel):
         return self.ev
 
 
+PeakShavingThreshold = Annotated[
+    Optional[float],
+    Field(
+        ge=0,
+        allow_inf_nan=False,
+        exclude_if=lambda value: value is None,
+        description="Site import threshold in watts for a peak-shaving battery. Applies in addition to its normal controls.",
+    ),
+]
+
+
 class ConfigOptimizationResponse(HourlyOptimizationResponse):
-    """The documented response shape of POST /v1/optimize."""
+    """GENETIC wire format shared by clients of 0.4.0rc3 and main."""
 
     parameters: ConfigOptimizationParameters
-    ev_obj: Optional[ConfiguredVehicleResult] = Field(
-        validation_alias=AliasChoices("ev_obj", "eauto_obj"),
+    peak_shaving_threshold_w: PeakShavingThreshold = None
+    missing_forecast_slots: dict[str, list[int]] = Field(
+        default_factory=dict,
+        exclude_if=lambda missing: not missing,
+        description="Missing inputs before the run, indexed from midnight. These unused entries are zero-padded in the historical numeric arrays.",
     )
+
     result: ConfigSimulationResult
     start_hour: int
     extra_data: Optional[dict[str, Any]] = None
@@ -763,8 +755,3 @@ class ConfigOptimizationResponse(HourlyOptimizationResponse):
     appliance_deadline_missed: dict[str, bool] = Field(default_factory=dict)
     interval_seconds: int
     first_slot_fraction: float
-
-    @computed_field(json_schema_extra={"deprecated": True})
-    def eauto_obj(self) -> Optional[ConfiguredVehicleResult]:
-        """Historical name of the configured vehicle result."""
-        return self.ev_obj

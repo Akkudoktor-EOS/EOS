@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.3.0.dev2611300275140322"
+    "version": "v0.3.0.dev2611301152273340"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -3473,30 +3473,14 @@
         }
       }
     },
-    "/v1/energy-management/optimization/solution/{algorithm}": {
+    "/v1/energy-management/optimization/solution/OHMRAKEL42": {
       "get": {
         "tags": [
           "energy-management"
         ],
         "summary": "Fastapi Energy Management Optimization Solution Algorithm Get",
-        "description": "Get the latest native OHMRAKEL42 solution.\n\nOHMRAKEL42 is the only optimizer. The names of the former optimizers are still accepted\nand deliver the same solution in the same format.\n\nArgs:\n    algorithm: OHMRAKEL42 or the name of a former optimizer.",
-        "operationId": "fastapi_energy_management_optimization_solution_algorithm_get_v1_energy_management_optimization_solution__algorithm__get",
-        "parameters": [
-          {
-            "name": "algorithm",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "enum": [
-                "OHMRAKEL42",
-                "GENETIC",
-                "GENETIC0"
-              ],
-              "type": "string",
-              "title": "Algorithm"
-            }
-          }
-        ],
+        "description": "Get the latest native OHMRAKEL42 solution.",
+        "operationId": "fastapi_energy_management_optimization_solution_algorithm_get_v1_energy_management_optimization_solution_OHMRAKEL42_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3507,13 +3491,47 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
+          }
+        }
+      }
+    },
+    "/v1/energy-management/optimization/solution/GENETIC": {
+      "get": {
+        "tags": [
+          "energy-management"
+        ],
+        "summary": "Fastapi Energy Management Optimization Solution Genetic Get",
+        "description": "Read the published plan using GENETIC's slot-based wire format.",
+        "operationId": "fastapi_energy_management_optimization_solution_genetic_get_v1_energy_management_optimization_solution_GENETIC_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ConfigOptimizationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/energy-management/optimization/solution/GENETIC0": {
+      "get": {
+        "tags": [
+          "energy-management"
+        ],
+        "summary": "Fastapi Energy Management Optimization Solution Genetic0 Get",
+        "description": "Read the latest successful run using GENETIC0's hourly wire format.",
+        "operationId": "fastapi_energy_management_optimization_solution_genetic0_get_v1_energy_management_optimization_solution_GENETIC0_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Genetic0Solution"
                 }
               }
             }
@@ -5699,18 +5717,6 @@
             "type": "integer",
             "title": "Completed Cycles"
           },
-          "run_started_datetime": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Started Datetime"
-          },
           "min_cycle_gap_h": {
             "type": "integer",
             "title": "Min Cycle Gap H"
@@ -5799,7 +5805,6 @@
           "duration_h",
           "num_cycles",
           "completed_cycles",
-          "run_started_datetime",
           "min_cycle_gap_h",
           "time_windows",
           "shared_time_windows",
@@ -5811,7 +5816,7 @@
           "deadline_policy"
         ],
         "title": "ConfigApplianceParameters",
-        "description": "Resolved appliance scheduling inputs."
+        "description": "Appliance parameters present in 0.4.0rc3."
       },
       "ConfigBatteryParameters": {
         "properties": {
@@ -5864,32 +5869,14 @@
             "anyOf": [
               {
                 "type": "number",
-                "minimum": 0.0
+                "exclusiveMinimum": 0.0
               },
               {
                 "type": "null"
               }
             ],
             "title": "Max Charge Power W",
-            "description": "Maximum charging power in watts.",
             "default": 5000
-          },
-          "max_discharge_power_w": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Discharge Power W",
-            "description": "Maximum discharging power in watts. 0: the battery may not discharge. None uses max_charge_power_w.",
-            "examples": [
-              null,
-              4000
-            ]
           },
           "initial_soc_percentage": {
             "type": "integer",
@@ -5960,108 +5947,9 @@
             ],
             "title": "Grid Export Rates"
           },
-          "charge_power_limit_w_by_soc": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Charge Power Limit W By Soc"
-          },
-          "discharge_power_limit_w_by_soc": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Discharge Power Limit W By Soc"
-          },
-          "charging_efficiency_curve": {
-            "anyOf": [
-              {
-                "items": {
-                  "prefixItems": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "number"
-                    }
-                  ],
-                  "type": "array",
-                  "maxItems": 2,
-                  "minItems": 2
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Charging Efficiency Curve"
-          },
-          "discharging_efficiency_curve": {
-            "anyOf": [
-              {
-                "items": {
-                  "prefixItems": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "number"
-                    }
-                  ],
-                  "type": "array",
-                  "maxItems": 2,
-                  "minItems": 2
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Discharging Efficiency Curve"
-          },
           "levelized_cost_of_storage_kwh": {
             "type": "number",
             "title": "Levelized Cost Of Storage Kwh"
-          },
-          "full_charge_soc_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Full Charge Soc Percentage"
-          },
-          "full_charge_deadline_datetime": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Full Charge Deadline Datetime"
           }
         },
         "additionalProperties": false,
@@ -6169,9 +6057,8 @@
           },
           "max_power_wh": {
             "type": "number",
-            "minimum": 0.0,
+            "exclusiveMinimum": 0.0,
             "title": "Max Power Wh",
-            "description": "Maximum AC power [W]. 0 if its profile allows no power, e.g. because it is too hot. A request needs more than 0.",
             "examples": [
               10000
             ]
@@ -6258,30 +6145,6 @@
               }
             ],
             "title": "Dc To Ac Efficiency Curve"
-          },
-          "ac_to_dc_efficiency_curve": {
-            "anyOf": [
-              {
-                "items": {
-                  "prefixItems": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "number"
-                    }
-                  ],
-                  "type": "array",
-                  "maxItems": 2,
-                  "minItems": 2
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ac To Dc Efficiency Curve"
           },
           "ac_charge_limits_total_charge": {
             "type": "boolean",
@@ -6533,12 +6396,13 @@
           "ev_obj": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ConfiguredVehicleResult"
+                "$ref": "#/components/schemas/CompatibilityVehicleResult"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Electric vehicle state after optimization."
           },
           "start_solution": {
             "anyOf": [
@@ -6569,6 +6433,30 @@
           },
           "parameters": {
             "$ref": "#/components/schemas/ConfigOptimizationParameters"
+          },
+          "peak_shaving_threshold_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Shaving Threshold W",
+            "description": "Site import threshold in watts for a peak-shaving battery. Applies in addition to its normal controls."
+          },
+          "missing_forecast_slots": {
+            "additionalProperties": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Missing Forecast Slots",
+            "description": "Missing inputs before the run, indexed from midnight. These unused entries are zero-padded in the historical numeric arrays."
           },
           "start_hour": {
             "type": "integer",
@@ -6696,13 +6584,13 @@
           "eauto_obj": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ConfiguredVehicleResult"
+                "$ref": "#/components/schemas/CompatibilityVehicleResult"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Historical name of the configured vehicle result.",
+            "description": "Deprecated: Use ev_obj instead.",
             "deprecated": true,
             "readOnly": true
           }
@@ -6723,7 +6611,7 @@
           "eauto_obj"
         ],
         "title": "ConfigOptimizationResponse",
-        "description": "The documented response shape of POST /v1/optimize."
+        "description": "GENETIC wire format shared by clients of 0.4.0rc3 and main."
       },
       "ConfigSaveMode": {
         "type": "string",
@@ -7102,32 +6990,14 @@
             "anyOf": [
               {
                 "type": "number",
-                "minimum": 0.0
+                "exclusiveMinimum": 0.0
               },
               {
                 "type": "null"
               }
             ],
             "title": "Max Charge Power W",
-            "description": "Maximum charging power in watts.",
             "default": 5000
-          },
-          "max_discharge_power_w": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Discharge Power W",
-            "description": "Maximum discharging power in watts. 0: the battery may not discharge. None uses max_charge_power_w.",
-            "examples": [
-              null,
-              4000
-            ]
           },
           "initial_soc_percentage": {
             "type": "integer",
@@ -7198,82 +7068,6 @@
             ],
             "title": "Grid Export Rates"
           },
-          "charge_power_limit_w_by_soc": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Charge Power Limit W By Soc"
-          },
-          "discharge_power_limit_w_by_soc": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Discharge Power Limit W By Soc"
-          },
-          "charging_efficiency_curve": {
-            "anyOf": [
-              {
-                "items": {
-                  "prefixItems": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "number"
-                    }
-                  ],
-                  "type": "array",
-                  "maxItems": 2,
-                  "minItems": 2
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Charging Efficiency Curve"
-          },
-          "discharging_efficiency_curve": {
-            "anyOf": [
-              {
-                "items": {
-                  "prefixItems": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "number"
-                    }
-                  ],
-                  "type": "array",
-                  "maxItems": 2,
-                  "minItems": 2
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Discharging Efficiency Curve"
-          },
           "min_soc_deadline_datetime": {
             "anyOf": [
               {
@@ -7296,42 +7090,6 @@
               }
             ],
             "title": "Min Soc Max Duration H"
-          },
-          "charge_start_datetime": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Charge Start Datetime"
-          },
-          "soc_value_steps": {
-            "anyOf": [
-              {
-                "items": {
-                  "prefixItems": [
-                    {
-                      "type": "number"
-                    },
-                    {
-                      "type": "number"
-                    }
-                  ],
-                  "type": "array",
-                  "maxItems": 2,
-                  "minItems": 2
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Soc Value Steps"
           }
         },
         "additionalProperties": false,
@@ -7342,96 +7100,6 @@
         ],
         "title": "ConfigVehicleParameters",
         "description": "Resolved vehicle parameters and target."
-      },
-      "ConfiguredVehicleResult": {
-        "properties": {
-          "hours": {
-            "type": "integer",
-            "exclusiveMinimum": 0.0,
-            "title": "Hours"
-          },
-          "device_id": {
-            "type": "string",
-            "title": "Device Id",
-            "description": "ID of electric vehicle",
-            "examples": [
-              "ev1"
-            ]
-          },
-          "charge_array": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Charge Array",
-            "description": "Hourly charging status (0 for no charging, 1 for charging)."
-          },
-          "discharge_array": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "title": "Discharge Array",
-            "description": "Hourly discharging status (0 for no discharging, 1 for discharging)."
-          },
-          "discharging_efficiency": {
-            "type": "number",
-            "title": "Discharging Efficiency",
-            "description": "The discharge efficiency as a float.."
-          },
-          "capacity_wh": {
-            "type": "integer",
-            "title": "Capacity Wh",
-            "description": "Capacity of the EV\u2019s battery in watt-hours."
-          },
-          "charging_efficiency": {
-            "type": "number",
-            "title": "Charging Efficiency",
-            "description": "Charging efficiency as a float.."
-          },
-          "max_charge_power_w": {
-            "type": "integer",
-            "title": "Max Charge Power W",
-            "description": "Maximum charging power in watts."
-          },
-          "soc_wh": {
-            "type": "number",
-            "title": "Soc Wh",
-            "description": "State of charge of the battery in watt-hours at the start of the simulation."
-          },
-          "initial_soc_percentage": {
-            "type": "integer",
-            "title": "Initial Soc Percentage",
-            "description": "State of charge at the start of the simulation in percentage."
-          },
-          "max_discharge_power_w": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Discharge Power W",
-            "description": "Maximum discharging power in watts."
-          }
-        },
-        "type": "object",
-        "required": [
-          "hours",
-          "device_id",
-          "charge_array",
-          "discharge_array",
-          "discharging_efficiency",
-          "capacity_wh",
-          "charging_efficiency",
-          "max_charge_power_w",
-          "soc_wh",
-          "initial_soc_percentage"
-        ],
-        "title": "ConfiguredVehicleResult",
-        "description": "The configured API's vehicle result also reports maximum discharge power."
       },
       "ConsumerDeadlinePolicy": {
         "type": "string",
@@ -9283,7 +8951,7 @@
               }
             ],
             "title": "Valid Until",
-            "description": "Latest end time across all instructions with finite duration; None if all instructions have infinite duration."
+            "description": "Exclusive end of the plan. Open-ended instructions also expire at this time. None means the plan has no end time."
           },
           "instructions": {
             "items": {
@@ -9347,7 +9015,7 @@
           "instructions"
         ],
         "title": "EnergyManagementPlan",
-        "description": "A coordinated energy management plan composed of device control instructions.\n\nAttributes:\n    plan_id (ID): Unique identifier for this energy management plan.\n    generated_at (DateTime): Timestamp when the plan was generated.\n    valid_from (Optional[DateTime]): Earliest start time of any instruction.\n    valid_until (Optional[DateTime]): Latest end time across all instructions\n        with finite duration; None if all instructions have infinite duration.\n    instructions (list[BaseInstruction]): List of control instructions for the plan.\n    comment (Optional[str]): Optional comment or annotation for the plan."
+        "description": "A coordinated energy management plan composed of device control instructions.\n\nAttributes:\n    plan_id (ID): Unique identifier for this energy management plan.\n    generated_at (DateTime): Timestamp when the plan was generated.\n    valid_from (Optional[DateTime]): Earliest start time of any instruction.\n    valid_until (Optional[DateTime]): Exclusive end of the plan, if bounded.\n    instructions (list[BaseInstruction]): List of control instructions for the plan.\n    comment (Optional[str]): Optional comment or annotation for the plan."
       },
       "EnergyManagementRunRequest": {
         "properties": {
@@ -10241,6 +9909,294 @@
         ],
         "title": "GeneralSettings",
         "description": "General settings."
+      },
+      "Genetic0Parameters": {
+        "properties": {
+          "ems": {
+            "$ref": "#/components/schemas/HourlyForecast-Output"
+          },
+          "pv_battery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegacyStorage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ev": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegacyStorage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inverter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HourlyInverter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dishwasher": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HourlyAppliance-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "temperature_forecast": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature Forecast"
+          },
+          "start_solution": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Solution"
+          },
+          "pv_akku": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegacyStorage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "readOnly": true
+          },
+          "eauto": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegacyStorage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "ems",
+          "pv_battery",
+          "ev",
+          "inverter",
+          "pv_akku",
+          "eauto"
+        ],
+        "title": "Genetic0Parameters",
+        "description": "Equipment and forecasts accepted by hourly clients of 0.4.0rc3 and main."
+      },
+      "Genetic0Solution": {
+        "properties": {
+          "ac_charge": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Ac Charge",
+            "description": "Array with AC charging values as relative power (0.0-1.0), other values set to 0."
+          },
+          "dc_charge": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Dc Charge",
+            "description": "Array with DC charging values as relative power (0-1), other values set to 0."
+          },
+          "discharge_allowed": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Discharge Allowed",
+            "description": "Array with discharge values (1 for discharge, 0 otherwise)."
+          },
+          "ev_charge_hours_float": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ev Charge Hours Float",
+            "description": "Array with EV charging values as relative power (0.0-1.0), or `null` if no EV is optimized."
+          },
+          "result": {
+            "$ref": "#/components/schemas/HourlySimulationResult"
+          },
+          "ev_obj": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompatibilityVehicleResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Electric vehicle state after optimization."
+          },
+          "start_solution": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Solution",
+            "description": "An array of binary values (0 or 1) representing a possible starting solution for the simulation."
+          },
+          "washingstart": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Washingstart",
+            "description": "Can be `null` or contain an object representing the start of washing (if applicable)."
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/Genetic0Parameters"
+          },
+          "peak_shaving_threshold_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Shaving Threshold W",
+            "description": "Site import threshold in watts for a peak-shaving battery. Applies in addition to its normal controls."
+          },
+          "start_hour": {
+            "type": "integer",
+            "title": "Start Hour"
+          },
+          "missing_forecast_slots": {
+            "additionalProperties": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Missing Forecast Slots"
+          },
+          "extra_data": {
+            "type": "null",
+            "title": "Extra Data"
+          },
+          "fitness_history": {
+            "type": "null",
+            "title": "Fitness History"
+          },
+          "fixed_seed": {
+            "type": "null",
+            "title": "Fixed Seed"
+          },
+          "eautocharge_hours_float": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eautocharge Hours Float",
+            "description": "Deprecated: Use ev_charge_hours_float instead.",
+            "deprecated": true,
+            "readOnly": true
+          },
+          "eauto_obj": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompatibilityVehicleResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Deprecated: Use ev_obj instead.",
+            "deprecated": true,
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "ac_charge",
+          "dc_charge",
+          "discharge_allowed",
+          "ev_charge_hours_float",
+          "result",
+          "ev_obj",
+          "parameters",
+          "start_hour",
+          "eautocharge_hours_float",
+          "eauto_obj"
+        ],
+        "title": "Genetic0Solution",
+        "description": "Hourly controls indexed from midnight and simulated values indexed from the start hour."
       },
       "GesamtlastRequest": {
         "properties": {
@@ -11980,7 +11936,7 @@
         "title": "HomeAssistantAdapterCommonSettings",
         "description": "Common settings for the home assistant adapter."
       },
-      "HourlyAppliance": {
+      "HourlyAppliance-Input": {
         "properties": {
           "device_id": {
             "type": "string",
@@ -12024,6 +11980,76 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TimeWindowSequence-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "List of allowed time windows. Defaults to optimization general time window.",
+            "examples": [
+              [
+                {
+                  "duration": "3 hours",
+                  "start_time": "10:00"
+                }
+              ]
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "device_id",
+          "consumption_wh",
+          "duration_h"
+        ],
+        "title": "HourlyAppliance",
+        "description": "Home Appliance Device Simulation Configuration."
+      },
+      "HourlyAppliance-Output": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id",
+            "description": "ID of home appliance",
+            "examples": [
+              "dishwasher"
+            ]
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          },
+          "consumption_wh": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Consumption Wh",
+            "description": "An integer representing the energy consumption of a household device in watt-hours.",
+            "examples": [
+              2000
+            ]
+          },
+          "duration_h": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Duration H",
+            "description": "An integer representing the usage duration of a household device in hours.",
+            "examples": [
+              3
+            ]
+          },
+          "time_windows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimeWindowSequence-Output"
               },
               {
                 "type": "null"
@@ -12111,23 +12137,6 @@
             "description": "Maximum charging power in watts.",
             "default": 5000
           },
-          "max_discharge_power_w": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Discharge Power W",
-            "description": "Maximum discharging power in watts. 0: the battery may not discharge. None uses max_charge_power_w.",
-            "examples": [
-              null,
-              4000
-            ]
-          },
           "initial_soc_percentage": {
             "type": "integer",
             "maximum": 100.0,
@@ -12181,6 +12190,23 @@
                 1.0
               ],
               null
+            ]
+          },
+          "max_discharge_power_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Discharge Power W",
+            "description": "Maximum discharging power in watts. 0: the battery may not discharge. None uses max_charge_power_w.",
+            "examples": [
+              null,
+              4000
             ]
           }
         },
@@ -12507,7 +12533,7 @@
           "dishwasher": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/HourlyAppliance"
+                "$ref": "#/components/schemas/HourlyAppliance-Input"
               },
               {
                 "type": "null"
@@ -13030,23 +13056,6 @@
             "description": "Maximum charging power in watts.",
             "default": 5000
           },
-          "max_discharge_power_w": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Discharge Power W",
-            "description": "Maximum discharging power in watts. 0: the battery may not discharge. None uses max_charge_power_w.",
-            "examples": [
-              null,
-              4000
-            ]
-          },
           "initial_soc_percentage": {
             "type": "integer",
             "maximum": 100.0,
@@ -13100,6 +13109,23 @@
                 1.0
               ],
               null
+            ]
+          },
+          "max_discharge_power_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Discharge Power W",
+            "description": "Maximum discharging power in watts. 0: the battery may not discharge. None uses max_charge_power_w.",
+            "examples": [
+              null,
+              4000
             ]
           }
         },
@@ -13574,6 +13600,131 @@
         "type": "object",
         "title": "InverterProfileAdjustment",
         "description": "How an inverter unit differs from its inverter profile.\n\nNone keeps the profile value."
+      },
+      "LegacyStorage": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id",
+            "description": "ID of battery",
+            "examples": [
+              "battery1"
+            ]
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          },
+          "capacity_wh": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Capacity Wh",
+            "description": "An integer representing the capacity of the battery in watt-hours.",
+            "examples": [
+              8000
+            ]
+          },
+          "charging_efficiency": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Charging Efficiency",
+            "description": "A float representing the charging efficiency of the battery.",
+            "default": 0.88
+          },
+          "discharging_efficiency": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Discharging Efficiency",
+            "description": "A float representing the discharge efficiency of the battery.",
+            "default": 0.88
+          },
+          "max_charge_power_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Charge Power W",
+            "default": 5000
+          },
+          "initial_soc_percentage": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Initial Soc Percentage",
+            "description": "An integer representing the state of charge of the battery at the **start** of the current hour (not the current state).",
+            "default": 0,
+            "examples": [
+              42
+            ]
+          },
+          "min_soc_percentage": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Min Soc Percentage",
+            "description": "An integer representing the minimum state of charge (SOC) of the battery in percentage.",
+            "default": 0,
+            "examples": [
+              10
+            ]
+          },
+          "max_soc_percentage": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Max Soc Percentage",
+            "description": "An integer representing the maximum state of charge (SOC) of the battery in percentage.",
+            "default": 100
+          },
+          "charge_rates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Rates",
+            "description": "Charge rates as factor of maximum charging power [0.00 ... 1.00]. None denotes all charge rates are available.",
+            "examples": [
+              [
+                0.0,
+                0.25,
+                0.5,
+                0.75,
+                1.0
+              ],
+              null
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "device_id",
+          "capacity_wh"
+        ],
+        "title": "LegacyStorage",
+        "description": "Storage parameters accepted by the 0.4.0rc3 device models."
       },
       "LoadAkkudoktorCommonSettings": {
         "properties": {

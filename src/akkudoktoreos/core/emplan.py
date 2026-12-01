@@ -2215,8 +2215,7 @@ class EnergyManagementPlan(PydanticBaseModel):
         plan_id (ID): Unique identifier for this energy management plan.
         generated_at (DateTime): Timestamp when the plan was generated.
         valid_from (Optional[DateTime]): Earliest start time of any instruction.
-        valid_until (Optional[DateTime]): Latest end time across all instructions
-            with finite duration; None if all instructions have infinite duration.
+        valid_until (Optional[DateTime]): Exclusive end of the plan, if bounded.
         instructions (list[BaseInstruction]): List of control instructions for the plan.
         comment (Optional[str]): Optional comment or annotation for the plan.
     """
@@ -2234,8 +2233,8 @@ class EnergyManagementPlan(PydanticBaseModel):
         default=None,
         json_schema_extra={
             "description": (
-                "Latest end time across all instructions with finite duration; "
-                "None if all instructions have infinite duration."
+                "Exclusive end of the plan. Open-ended instructions also expire at this "
+                "time. None means the plan has no end time."
             )
         },
     )
@@ -2313,6 +2312,8 @@ class EnergyManagementPlan(PydanticBaseModel):
         Returns a list with at most one instruction per resource (the active one).
         """
         now = now or to_datetime()
+        if self.valid_until is not None and now.timestamp() >= self.valid_until.timestamp():
+            return []
         # Group instructions by resource_id
         by_resource: dict[str, list["EnergyManagementInstruction"]] = defaultdict(list)
         for instr in self.instructions:

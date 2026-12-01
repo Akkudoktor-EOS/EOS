@@ -488,7 +488,7 @@ class TestMeasurement:
 
         The energy of the row that starts at 06:00 is the load of [06:00, 07:00).
         """
-        measurement_eos.config.measurement.load_emr_keys = ["gesamtlast_emr"]
+        measurement_eos.config.measurement.load_emr_keys = ["test_household_emr"]
         await measurement_eos.delete_by_datetime(None, None)
         rows = [
             ("2026-11-26T04:00:00+01:00", 1.0),
@@ -500,7 +500,7 @@ class TestMeasurement:
         dates, values = hourly_energy_to_meter_readings(
             [(to_datetime(time), kwh) for time, kwh in rows]
         )
-        await measurement_eos.key_from_lists("gesamtlast_emr", dates, values)
+        await measurement_eos.key_from_lists("test_household_emr", dates, values)
 
         result = await measurement_eos.load_total_kwh(
             start_datetime=to_datetime("2026-11-26T06:00:00+01:00"),
@@ -518,14 +518,14 @@ class TestMeasurement:
 
     async def test_load_total_kwh_of_hourly_energy_on_daylight_saving_change(self, measurement_eos):
         """On 25.10.2026 (25 hours in Europe/Berlin) every elapsed hour keeps its own energy."""
-        measurement_eos.config.measurement.load_emr_keys = ["gesamtlast_emr"]
+        measurement_eos.config.measurement.load_emr_keys = ["test_household_emr"]
         await measurement_eos.delete_by_datetime(None, None)
         first = to_datetime("2026-10-24T22:00:00+00:00")  # 00:00 CEST
         energy = [1.0 + k / 10 for k in range(25)]
         dates, values = hourly_energy_to_meter_readings(
             [(first + to_duration(f"{k} hours"), kwh) for k, kwh in enumerate(energy)]
         )
-        await measurement_eos.key_from_lists("gesamtlast_emr", dates, values)
+        await measurement_eos.key_from_lists("test_household_emr", dates, values)
 
         result = await measurement_eos.load_total_kwh(
             start_datetime=first,

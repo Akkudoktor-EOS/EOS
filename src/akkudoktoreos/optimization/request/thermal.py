@@ -10,8 +10,8 @@ Each enabled heat pump source whose zone is enabled becomes one thermal device
   measured room, outdoor and heat source power history, projected to the run time;
 - outdoor temperature per slot: the weather forecast (``weather_temp_air``);
 - delivery temperature per slot: the heating curve or the fixed rating temperature;
-- comfort band per slot: ``thermal.zones.<zone>.comfort``, lowered by the presence forecast and
-  reported absences where a presence area is bound, with the protection minimum below it;
+- occupied comfort shortfall: ``thermal.zones.<zone>.comfort`` weighted by the presence forecast
+  per slot where a presence area is bound; the protection minimum applies independently;
 - operating state before slot 0: the measured heat source power.
 
 Whatever is missing is an error that names it; nothing is assumed.
@@ -19,7 +19,7 @@ Whatever is missing is an error that names it; nothing is assumed.
 
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Optional
 
 import numpy as np
@@ -44,7 +44,6 @@ from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.thermal.planninginput import build_thermal_device
 from akkudoktoreos.thermal.thermalcomfort import (
     DEFAULT_ABSENCE_MINIMUM_C,
-    comfort_bands_from_presence,
     reported_absence_band,
 )
 from akkudoktoreos.thermal.thermaldistribution import (
@@ -62,6 +61,7 @@ from akkudoktoreos.thermal.thermalmodels import (
     ThermalComfortBand,
 )
 from akkudoktoreos.thermal.thermalsettings import ThermalZoneSettings
+from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 # Rated power above which a heat source counts as running: its standby power plus the larger of
 # half its configured minimum electric power and this floor [W].
@@ -94,6 +94,8 @@ class ThermalDeviceInfo:
         bands: Comfort band per slot (minimum, target, maximum room temperature).
         comfort_eur_per_kh: Price of a Kelvin hour outside the comfort band.
         protection_eur_per_kh: Additional price of a Kelvin hour below the protection minimum.
+        presence_probability: Forecast probability per slot, possibly missing.
+        presence_comfort_weight: Presence probability used to price comfort, including safety overrides.
     """
 
     source_id: str
@@ -102,6 +104,8 @@ class ThermalDeviceInfo:
     bands: tuple[ThermalComfortBand, ...]
     comfort_eur_per_kh: float
     protection_eur_per_kh: float
+    presence_probability: Optional[tuple[Optional[float], ...]] = None
+    presence_comfort_weight: Optional[np.ndarray] = None
 
 
 def max_heat_w(profile: HeatPumpProfile) -> float:
@@ -127,7 +131,7 @@ def _latest(
 
 def _quarter_start(moment: datetime) -> datetime:
     """Return the start of the quarter hour containing a moment."""
-    return datetime.fromtimestamp(math.floor(moment.timestamp() / 900) * 900, moment.tzinfo)
+    return to_datetime(math.floor(moment.timestamp() / 900) * 900, in_timezone="UTC")
 
 
 class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
@@ -265,7 +269,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             raise ValueError(f"A measurement key for {what} is required.")
         try:
             return await self.measurement.get_samples(
-                key, until - timedelta(hours=hours), until + timedelta(seconds=1)
+                key, until - to_duration(hours * 3600), until + to_duration(1)
             )
         except ValueError as exc:
             raise ValueError(f"Measurement {what} ({key!r}): {exc}") from exc
@@ -284,8 +288,8 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         try:
             samples = await self.measurement.get_samples(
                 key,
-                self.grid.observation - timedelta(seconds=zone.target_max_age_seconds),
-                self.grid.observation + timedelta(seconds=1),
+                self.grid.observation - to_duration(zone.target_max_age_seconds),
+                self.grid.observation + to_duration(1),
             )
             target = latest_measurement(
                 samples, self.grid.observation, zone.target_max_age_seconds
@@ -375,26 +379,67 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             source, zone, model, distribution, room, outside, power, delivery, source_temperature
         )
         running = self._operating_state(source, power)
-        bands = await self._bands(zone, occupied)
-        weight = await self._under_weight(zone, source)
-        lp_bands = bands
-        if weight is not None:
-            # Expected cost: the occupied minimum always applies, weighed with the probability.
-            lp_bands = [
-                band.model_copy(update={"min_temperature_c": occupied.min_temperature_c})
-                for band in bands
-            ]
-        protection = (
+        forecast = await self._presence(zone)
+        protection_floor = (
             zone.absence_minimum_temperature_c
             if zone.absence_minimum_temperature_c is not None
             else DEFAULT_ABSENCE_MINIMUM_C
         )
+        bands = [occupied] * slots
+        protection: float | np.ndarray = protection_floor
+        comfort_shortfall_c: float | None = None
+        raw_probability: tuple[float | None, ...] | None = None
+        probability: np.ndarray | None = None
+        weight: np.ndarray | None = None
+        reference_room: float | None = None
+        if forecast is not None:
+            raw_probability, probability, away_quarters = self._slot_presence(*forecast)
+            weight = self._under_weight(probability, source)
+            absence = reported_absence_band(
+                occupied, zone.unoccupied_comfort, zone.absence_minimum_temperature_c
+            )
+            # Blend the two thermal references smoothly with the final slot's presence.
+            away_target = min(occupied.target_temperature_c, absence.target_temperature_c)
+            reference_room = away_target + probability[-1] * (
+                occupied.target_temperature_c - away_target
+            )
+            floor = min(protection_floor, occupied.min_temperature_c)
+            occupied_max = occupied.max_temperature_c
+            away_max = (
+                zone.unoccupied_comfort.max_temperature_c
+                if zone.unoccupied_comfort is not None
+                else occupied_max
+            )
+            if zone.allow_warm_coasting:
+                away_max = max(away_max, occupied_max)
+            # Interpolate the ceiling smoothly. Reported absences retain their explicit band.
+            ceilings = away_max + probability * (occupied_max - away_max)
+            reported_away = away_quarters == grid.interval_seconds // 900
+            # A mixed hour must satisfy the protective minimum of each quarter.
+            protection = np.full(slots, floor)
+            protection[away_quarters > 0] = max(floor, absence.min_temperature_c)
+            protection[reported_away] = absence.min_temperature_c
+            bands = [
+                absence
+                if away
+                else ThermalComfortBand(
+                    min_temperature_c=lower,
+                    target_temperature_c=min(max(occupied.target_temperature_c, lower), upper),
+                    max_temperature_c=upper,
+                )
+                for away, lower, upper in zip(
+                    reported_away, protection, np.maximum(ceilings, protection), strict=True
+                )
+            ]
+            # The occupied minimum is priced independently of the executor's operating band.
+            comfort_shortfall_c = occupied.min_temperature_c
         params = build_thermal_device(
             model,
             distribution,
             profile,
             outdoor_c=outdoor,
-            comfort_bands=lp_bands,
+            comfort_bands=bands,
+            comfort_shortfall_c=comfort_shortfall_c,
             initial_temperature_c=initial,
             delivery_temperature_c=delivery,
             slot_seconds=float(grid.interval_seconds),
@@ -405,7 +450,8 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             relative_humidity=humidity,
             blocked=self._blocked(source.device_id),
             defrost=hp.defrost,
-            protection_min_c=float(protection),
+            protection_min_c=protection,
+            reference_room_c=reference_room,
             max_electric_power_w=source.max_electric_power_w,
             under_weight=weight,
             name=source.device_id,
@@ -417,6 +463,8 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             bands=tuple(bands),
             comfort_eur_per_kh=source.comfort_penalty_eur_per_kh,
             protection_eur_per_kh=source.protection_penalty_eur_per_kh,
+            presence_probability=raw_probability,
+            presence_comfort_weight=probability,
         )
 
     def _delivery(self, hp: Any, outdoor: np.ndarray, target_c: float) -> np.ndarray:
@@ -618,10 +666,12 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
                 "The presence forecast covers at most 288 quarter hours (72 h); "
                 "shorten the control horizon."
             )
-        starts = [
-            datetime.fromtimestamp(grid.start.timestamp() + i * 900, grid.start.tzinfo)
+        starts: list[datetime] = [
+            to_datetime(grid.start.timestamp() + i * 900, in_timezone="UTC")
             for i in range(start_index, total)
         ]
+        if not starts:
+            raise ValueError("The presence observation is outside the thermal control horizon.")
         presence = self.config.presence
         settings = PresenceCommonSettings.model_validate(
             {
@@ -634,23 +684,18 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
                 ),
             }
         )
-        # The provider takes no quarter hour that has begun, and a run is rarely on a boundary:
-        # the quarter of the run takes the estimate of the first one ahead.
-        begun = starts[0] < grid.observation
-        asked = starts[1:] if begun else starts
-        if not asked:
-            asked = [starts[0] + timedelta(seconds=900)]
+        # Evaluate the current, partly elapsed slot at the actual observation time.
+        # Reusing the next quarter can lose immediate sensor presence or absence.
+        starts[0] = grid.observation
         estimates: list[PresenceEstimate] = await provider.forecast_zone(
             zone.presence_area_id,
             now=grid.observation,
-            starts=asked,
+            starts=starts,
+            first_interval_end=first_quarter + to_duration(900),
             settings=settings,
             publish=False,
             absences=self.absences,
         )
-        if begun:
-            first = estimates[0].model_copy(update={"date_time": starts[0]})
-            estimates = [first, *estimates][: len(starts)]
         self._forecast[zone.zone_id] = (estimates, start_index)
         return estimates, start_index
 
@@ -662,57 +707,38 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             for q in range(slot * per_slot, (slot + 1) * per_slot)
         ]
 
-    async def _bands(
-        self, zone: ThermalZoneSettings, occupied: ThermalComfortBand
-    ) -> list[ThermalComfortBand]:
-        """Return the comfort band per slot from the zone and the presence forecast."""
-        forecast = await self._presence(zone)
-        if forecast is None:
-            return [occupied] * self.grid.control_slots
-        estimates, start_index = forecast
-        reported = (
-            reported_absence_band(
-                occupied, zone.unoccupied_comfort, zone.absence_minimum_temperature_c
-            )
-            if any(row.source == "reported_absence" for row in estimates)
-            else None
-        )
-        quarter_bands = comfort_bands_from_presence(
-            estimates,
-            occupied,
-            zone.unoccupied_comfort,
-            preheat_seconds=0,
-            allow_warm_coasting=zone.allow_warm_coasting,
-            reported_absence=reported,
-        )
-        # A slot takes the strictest band of its quarter hours.
-        return [
-            max(
-                (quarter_bands[q] for q in self._quarters(slot, start_index, len(quarter_bands))),
-                key=lambda band: band.min_temperature_c,
-            )
-            for slot in range(self.grid.control_slots)
-        ]
+    def _slot_presence(
+        self, estimates: list[PresenceEstimate], start_index: int
+    ) -> tuple[tuple[Optional[float], ...], np.ndarray, np.ndarray]:
+        """Return forecast probabilities, effective weights and reported-away quarter counts."""
+        allow_provisional = self.config.presence.allow_provisional_setback
 
-    async def _under_weight(
-        self, zone: ThermalZoneSettings, source: HeatSourceSettings
-    ) -> Optional[np.ndarray]:
-        """Return the weight of the shortfall below the comfort minimum per slot and tier.
+        def comfort_probability(estimate: PresenceEstimate) -> float:
+            if estimate.source in ("reported_absence", "manual_away"):
+                return 0.0
+            if (
+                estimate.source in ("reported_return", "manual_comfort", "unknown")
+                or estimate.probability is None
+                or (estimate.history_is_provisional and not allow_provisional)
+            ):
+                return 1.0
+            return estimate.probability
 
-        The presence probability of the slot (the highest of its quarter hours, an unknown one
-        counts as 1) times the tier price over the comfort price. None without a presence forecast.
-        """
-        forecast = await self._presence(zone)
-        if forecast is None:
-            return None
-        estimates, start_index = forecast
-        chance = [1.0 if row.probability is None else row.probability for row in estimates]
-        probability = np.array(
-            [
-                max(chance[q] for q in self._quarters(slot, start_index, len(chance)))
-                for slot in range(self.grid.control_slots)
-            ]
-        )
+        raw = []
+        effective = []
+        away_quarters = []
+        for slot in range(self.grid.control_slots):
+            rows = [estimates[q] for q in self._quarters(slot, start_index, len(estimates))]
+            values = [row.probability for row in rows if row.probability is not None]
+            raw.append(max(values) if len(values) == len(rows) else None)
+            # Preserve the strictest quarter in a coarser slot, including definite returns.
+            effective.append(max(comfort_probability(row) for row in rows))
+            away_quarters.append(sum(row.source == "reported_absence" for row in rows))
+        return tuple(raw), np.array(effective), np.array(away_quarters)
+
+    @staticmethod
+    def _under_weight(probability: np.ndarray, source: HeatSourceSettings) -> np.ndarray:
+        """Apply the configured shortfall tier prices to the effective presence probability."""
         price = max(source.comfort_penalty_eur_per_kh, 1e-12)
         prices = (
             source.shortfall_price_first_eur_per_kh,

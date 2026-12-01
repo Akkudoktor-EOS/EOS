@@ -83,7 +83,12 @@ class TestRest:
             assert client.put(f"/v1/config/optimization/{path}", json=value).status_code == 200
         assert state(config_eos) == before
         assert sum(f"optimization/{path} is ignored" in text for text in warnings) == 1
-        assert client.get(f"/v1/config/optimization/{path}").status_code == 400
+        response = client.get(f"/v1/config/optimization/{path}")
+        if path == "algorithm":
+            assert response.status_code == 200
+            assert response.json() == "OHMRAKEL42"
+        else:
+            assert response.status_code == 400
 
     @pytest.mark.parametrize("path, value", VALID)
     def test_the_whole_configuration_changes_only_the_other_values(

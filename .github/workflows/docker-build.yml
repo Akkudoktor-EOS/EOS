@@ -79,6 +79,14 @@ jobs:
           images: |
             ${{ env.DOCKERHUB_REPO }}
             ${{ env.GHCR_REPO }}
+          # Use the same version for the installed package and the published manifest.
+          tags: &image-tags |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=pep440,pattern={{version}},enable=${{ github.ref_type == 'tag' && contains(github.ref_name, 'rc') }}
+            type=raw,value=latest,enable={{is_default_branch}}
           labels: |
             org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
           annotations: |
@@ -200,18 +208,22 @@ jobs:
           images: |
             ${{ env.DOCKERHUB_REPO }}
             ${{ env.GHCR_REPO }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
+          tags: *image-tags
           labels: |
             org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
           annotations: |
             org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
         env:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+
+      - name: Verify release candidate tags before publishing
+        if: github.ref_type == 'tag' && contains(github.ref_name, 'rc')
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          diff -u <(printf '%s\n' "$DOCKERHUB_REPO:$version" "$GHCR_REPO:$version" | sort) \
+                  <(printf '%s\n' "$IMAGE_TAGS" | sort)
 
       - name: Create manifest list and push
         working-directory: /tmp/digests

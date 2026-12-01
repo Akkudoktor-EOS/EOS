@@ -1,6 +1,7 @@
 """Reported absences enter the presence forecast through one REST entry point, never as a command."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,6 +26,62 @@ def presence_provider(config_eos, tmp_path):
     provider = next(row for row in get_prediction().providers if isinstance(row, PresenceHistory))
     provider._absence_store = None
     return provider
+
+
+class TestAbsenceErrors:
+    """Endpoint failures identify their cause without logging tracebacks for client errors."""
+
+    @pytest.mark.parametrize(
+        "method,suffix,body,status,title",
+        [
+            (
+                "POST",
+                "",
+                {"start": "2026-03-01T10:00:00Z", "end": "2026-03-01T09:00:00Z"},
+                422,
+                "Invalid absence",
+            ),
+            (
+                "PUT",
+                "/example",
+                {"start": "2026-03-01T10:00:00Z", "end": "2026-03-01T09:00:00Z"},
+                422,
+                "Invalid absence",
+            ),
+            ("DELETE", "/unknown", None, 404, "Absence not found"),
+        ],
+    )
+    def test_client_errors_return_problem_details(
+        self,
+        presence_provider: PresenceHistory,
+        monkeypatch: pytest.MonkeyPatch,
+        method: str,
+        suffix: str,
+        body: dict[str, str] | None,
+        status: int,
+        title: str,
+    ) -> None:
+        log_exception = Mock()
+        monkeypatch.setattr("akkudoktoreos.server.rest.error.logger.exception", log_exception)
+        url = "/v1/thermal/absences" + suffix
+        response = TestClient(app).request(method, url, json=body)
+        assert response.status_code == status
+        assert response.headers["content-type"] == "application/problem+json"
+        problem = response.json()
+        assert (problem["title"], problem["status"], problem["instance"]) == (title, status, url)
+        assert problem["detail"] and problem["type"] == "about:blank"
+        log_exception.assert_not_called()
+
+    def test_missing_provider_returns_service_unavailable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        prediction = Mock()
+        prediction.provider_by_id.side_effect = ValueError("provider missing")
+        monkeypatch.setattr("akkudoktoreos.server.rest.presence.get_prediction", lambda: prediction)
+        url = "/v1/thermal/absences"
+        response = TestClient(app).get(url)
+        assert response.status_code == 503
+        assert response.json()["title"] == "Presence provider unavailable"
 
 
 def test_reported_absence_is_stored_and_listed(presence_provider):

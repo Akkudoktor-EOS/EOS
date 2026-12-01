@@ -15,6 +15,7 @@ The rules follow the former optimizer's appliance device and are tested against 
 
 import itertools
 import math
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -157,7 +158,7 @@ class ApplianceTimes:
 
     def order_mask(self, start: DateTime, *, whole_run: bool) -> int:
         """Return the cycles whose windows contain the run, or only its start, as a bit set."""
-        seconds = self.run_slots * self.slot_seconds if whole_run else 1
+        seconds = self.run_duration_seconds if whole_run else 1
         duration = to_duration(f"{seconds} seconds")
         shared = self.settings.time_windows
         if shared is not None and not self._windows_allow_run(shared.windows, start, duration):
@@ -186,7 +187,7 @@ class ApplianceTimes:
         """
         touched = 0
         offset = 0.0
-        duration = self.run_slots * self.slot_seconds
+        duration = self.run_duration_seconds
         while offset < duration:
             touched |= self.order_mask(start.add(seconds=offset), whole_run=False)
             offset += 60
@@ -220,7 +221,7 @@ class ApplianceTimes:
         if running and self.pinned_start_datetime is not None:
             starts[self.pinned_start_datetime.timestamp()] = self.pinned_start_datetime
         unknown = max(0, self.completed_cycles + int(running) - len(starts))
-        run_seconds = self.run_slots * self.slot_seconds
+        run_seconds = self.run_duration_seconds
         step = min(self.slot_seconds, 900)
         possible = {0}
         # The samples of a run are minutes apart, and other steps do not meet them.
@@ -250,8 +251,7 @@ class ApplianceTimes:
             possible |= self._masks_of_starts(fast, midnight, now, step)
             if once and not self._none_before(midnight):
                 # In steps back from midnight, so the first start is the earliest to reach it.
-                # The slots of a run can be longer than the run itself.
-                back = self.run_duration_seconds
+                back = run_seconds
                 if run_seconds >= 86400:
                     back = back // step * step
                 before = self._masks_of_starts(
@@ -273,7 +273,7 @@ class ApplianceTimes:
             last: No run started later.
             step: Distance of two starts [s] if not every start is evaluated.
         """
-        if fast is not None and self.run_slots * self.slot_seconds < 86400:
+        if fast is not None and self.run_duration_seconds < 86400:
             return fast.of_past(first, last)
         if fast is not None:
             return fast.of_samples(first, last, round(step / 60))
@@ -343,6 +343,7 @@ class ApplianceTimes:
             slot0: Local, timezone aware start of slot 0.
             observation: Moment of the planning (within slot 0).
         """
+        self.planning_time = observation
         self.pinned_load = np.zeros(self.total_slots)
         self.pinned_end_slot = 0
         self.pinned_start_datetime = None
@@ -527,23 +528,47 @@ class ApplianceTimes:
 
         ``run_slots`` replaces the length of the run, see ``open_start_slots``.
         """
+        duration_seconds = self.run_duration_seconds
         if run_slots is None:
             run_slots = self.run_slots
+        else:
+            # The open-window probe asks about at most one slot of the actual run.
+            duration_seconds = min(duration_seconds, run_slots * self.slot_seconds)
         if run_slots <= 0:
             return []
         first_start = max(earliest_slot, 0)
+        now = self.planning_time
+        if now is not None:
+            first_start = max(first_start, self._slot_offset(now, slot0, round_up=True))
         if self.earliest_start_datetime is not None:
             first_start = max(
                 first_start,
                 self._slot_offset(self.earliest_start_datetime, slot0, round_up=True),
             )
-        end_bound = min(horizon_end_slot, self.total_slots)
+        last_start = min(horizon_end_slot, self.total_slots) - run_slots
         if apply_deadline and self.deadline_datetime is not None:
-            end_bound = min(
-                end_bound, self._slot_offset(self.deadline_datetime, slot0, round_up=False)
+            latest = self.deadline_datetime.timestamp() - duration_seconds - slot0.timestamp()
+            last_start = min(last_start, math.floor(latest / self.slot_seconds + 1e-9))
+        # A short cycle that fits entirely in the remaining first slot draws its full
+        # energy in that slot. A longer shifted profile cannot be expressed on this grid.
+        immediate = (
+            now is not None
+            and now.timestamp() > slot0.timestamp()
+            and earliest_slot <= 0
+            and min(horizon_end_slot, self.total_slots) > 0
+            and self.run_slots == 1
+            and now.timestamp() + self.run_duration_seconds <= slot0.timestamp() + self.slot_seconds
+            and (
+                self.earliest_start_datetime is None
+                or self.earliest_start_datetime.timestamp() <= now.timestamp()
             )
-        last_start = end_bound - run_slots
-        if last_start < first_start:
+            and (
+                not apply_deadline
+                or self.deadline_datetime is None
+                or now.timestamp() + self.run_duration_seconds <= self.deadline_datetime.timestamp()
+            )
+        )
+        if last_start < first_start and not immediate:
             return []
         if cycle_index is not None and not 0 <= cycle_index < self.num_cycles:
             raise ValueError("Cycle index is outside the configured cycle range.")
@@ -555,16 +580,25 @@ class ApplianceTimes:
             if window.value is not None and int(window.value) == cycle_index
         ]
         shared = self.settings.time_windows
-        run_duration = to_duration(f"{run_slots * self.slot_seconds} seconds")
-        allowed: list[int] = []
-        for slot in range(first_start, last_start + 1):
-            start_dt = slot0.add(seconds=slot * self.slot_seconds)
-            if (
-                shared is None or self._windows_allow_run(shared.windows, start_dt, run_duration)
+
+        def windows_allow(start: DateTime, duration: Duration) -> bool:
+            return (
+                shared is None or self._windows_allow_run(shared.windows, start, duration)
             ) and (
                 not cycle_windows
-                or self._windows_allow_run(cycle_windows, start_dt, run_duration, merge=True)
-            ):
+                or self._windows_allow_run(cycle_windows, start, duration, merge=True)
+            )
+
+        allowed: list[int] = []
+        if (
+            immediate
+            and now is not None
+            and windows_allow(now, to_duration(self.run_duration_seconds))
+        ):
+            allowed.append(0)
+        run_duration = to_duration(f"{duration_seconds} seconds")
+        for slot in range(first_start, last_start + 1):
+            if windows_allow(slot0.add(seconds=slot * self.slot_seconds), run_duration):
                 allowed.append(slot)
         return allowed
 
@@ -612,7 +646,14 @@ class ApplianceTimes:
 
     def run_end_datetime(self, start_slot: int, slot0: DateTime) -> DateTime:
         """Return the moment at which a run started at ``start_slot`` finishes."""
-        return slot0.add(seconds=(start_slot + self.run_slots) * self.slot_seconds)
+        if (
+            start_slot == 0
+            and self.run_slots == 1
+            and self.planning_time is not None
+            and self.planning_time.timestamp() > slot0.timestamp()
+        ):
+            return self.planning_time.add(seconds=self.run_duration_seconds)
+        return slot0.add(seconds=start_slot * self.slot_seconds + self.run_duration_seconds)
 
     def deadline_missed(self, starts: Sequence[int], slot0: DateTime) -> bool:
         """Whether the scheduled runs violate the configured deadline.
@@ -754,8 +795,8 @@ def plan_appliance(
         runs.append(ApplianceRun(cycle, date, tuple(allowed), relaxed_by_cycle[cycle]))
     # The plan places the runs in this order; cycle numbers identify windows, they do not
     # impose a temporal order.
-    runs.sort(key=_start_order)
     separation = model.separation_slots
+    runs = _fitting_order(runs, separation) or sorted(runs, key=_start_order)
     planned = _pin_relaxed_runs(runs, separation)
     return AppliancePlanInput(model=model, runs=tuple(planned), min_gap_slots=separation)
 
@@ -806,8 +847,8 @@ def _plan_open_orders(
     for _, later in sorted(by_date.items()):
         missing += model.num_cycles - len(later)
         for run in sorted(later, key=_start_order):
-            option = sorted([*runs, run], key=_start_order)
-            if _fit_in_order(option, separation):
+            option = _fitting_order([*runs, run], separation)
+            if option:
                 runs = option
             else:
                 missing += 1
@@ -844,18 +885,18 @@ def _choose_orders(
     if orders.safe is None:
         chosen: list[ApplianceRun] = []
         for run in sorted(runs, key=_start_order):
-            option = sorted([*chosen, run], key=_start_order)
-            choice = planned | sum(1 << run.cycle for run in option)
-            if orders.allows(choice) and _fit_in_order(option, separation, earliest):
-                chosen = option
+            option = [*chosen, run]
+            choice = planned | sum(1 << r.cycle for r in option)
+            if orders.allows(choice):
+                chosen = _fitting_order(option, separation, earliest) or chosen
         return chosen
     for size in range(min(len(runs), max(orders.left, 0)), 0, -1):
         options = [
-            sorted(option, key=_start_order)
+            ordered
             for option in itertools.combinations(runs, size)
             if orders.allows(planned | sum(1 << run.cycle for run in option))
+            if (ordered := _fitting_order(option, separation, earliest))
         ]
-        options = [option for option in options if _fit_in_order(option, separation, earliest)]
         if options:
             return min(options, key=lambda option: sorted(r.allowed_starts[-1] for r in option))
     return []
@@ -873,13 +914,28 @@ def _start_order(run: ApplianceRun) -> tuple[int, int, int]:
     return run.allowed_starts[0], run.allowed_starts[-1], run.cycle
 
 
+def _fitting_order(
+    runs: Sequence[ApplianceRun], separation: int, earliest: int = 0
+) -> list[ApplianceRun]:
+    """Try the earliest windows first, then the reverse pair or the earliest closing windows."""
+    ordered = sorted(runs, key=_start_order)
+    if _fit_in_order(ordered, separation, earliest):
+        return ordered
+    alternative = (
+        ordered[::-1] if len(ordered) == 2 else sorted(ordered, key=lambda r: r.allowed_starts[-1])
+    )
+    if alternative != ordered and _fit_in_order(alternative, separation, earliest):
+        return alternative
+    return []
+
+
 def _fit_in_order(runs: Sequence[ApplianceRun], separation: int, earliest: int = 0) -> bool:
     """Return whether all runs fit one after the other, each at its earliest start."""
     for run in runs:
-        start = next((slot for slot in run.allowed_starts if slot >= earliest), None)
-        if start is None:
+        index = bisect_left(run.allowed_starts, earliest)
+        if index == len(run.allowed_starts):
             return False
-        earliest = start + separation
+        earliest = run.allowed_starts[index] + separation
     return True
 
 
@@ -1019,6 +1075,11 @@ def estimate_daily_load(
                     earliest=earliest,
                 )
                 order = [run.cycle for run in chosen]
+            elif len(cycle_slots) > 1:
+                candidates = [ApplianceRun(c, date, tuple(cycle_slots[c])) for c in order]
+                fitting = _fitting_order(candidates, gap_slots, earliest)
+                if fitting:
+                    order = [run.cycle for run in fitting]
             for cycle in order:
                 starts = [slot for slot in cycle_slots[cycle] if slot >= earliest]
                 if not starts:

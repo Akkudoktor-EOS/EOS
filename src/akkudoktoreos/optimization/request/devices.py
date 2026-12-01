@@ -726,7 +726,6 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             times.reported_starts = starts
             times.reported_ends = run_ends(reports, finished, times.run_duration_seconds)
             times.none_completed_until = none_until
-            times.planning_time = grid.observation
             times.pin_run_in_progress(grid.start, grid.observation)
             return plan_appliance(
                 times, grid.start, allow_missing=True, strict=self.many_appliances

@@ -1,5 +1,8 @@
 # GENETIC configuration and manual acceptance
 
+This September 2026 rollout record describes the former GENETIC backend. For current
+configuration and acceptance, use the [OHMRAKEL42 upgrade guide](../akkudoktoreos/upgrade-ohmrakel42.md).
+
 Apply the dependencies in [review handoff](review-handoff.md) before the complete
 GENETIC PR. These changes implement the feature branch on current EOS interfaces;
 they do not migrate a running Home Assistant installation automatically.

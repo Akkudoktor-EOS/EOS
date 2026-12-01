@@ -252,6 +252,7 @@ async def test_the_endpoints_deliver_the_types(
 
     configure(config_eos, SIMPLE_DEVICES)
     client = TestClient(eos.app)
+    monkeypatch.setattr(eos.app.state, "hourly_optimization_outcome", None, raising=False)
     notify = Mock()
     monkeypatch.setattr(ems_module, "notify_optimization_completed", notify)
     # Before any run there is nothing to deliver.
@@ -283,11 +284,12 @@ async def test_the_endpoints_deliver_the_types(
     assert results.json()["id"].startswith("optimization-ohmrakel42@")
     assert native.optimization_solution_id == results.json()["id"]
 
-    # The names of the former optimizers deliver the same solution, not a converted one.
     solution_path = "/v1/energy-management/optimization/solution"
     assert solution.json()["algorithm"] == "OHMRAKEL42"
-    for name in ("GENETIC", "GENETIC0"):
-        assert client.get(f"{solution_path}/{name}").json() == solution.json()
+    old = client.get(f"{solution_path}/GENETIC")
+    assert old.status_code == 200, old.text
+    assert old.json()["ac_charge"] == native.controls["bat1_grid_charge"]
+    assert old.json()["result"]["total_costs"] == pytest.approx(results.json()["total_costs_amt"])
     assert client.get(f"{solution_path}/GENETIC/pdf").status_code == 200
 
     # Like before, any other name is invalid, and the names are case sensitive.

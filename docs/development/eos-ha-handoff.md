@@ -1,6 +1,8 @@
 # EOS interface handoff to Home Assistant
 
-2026-09-16 — complete EOS feature port prepared for review in eight PRs.
+This 2026-09-16 handoff records the GENETIC feature port prepared for review in eight PRs.
+For current Home Assistant integration behavior, see the
+[OHMRAKEL42 upgrade guide](../akkudoktoreos/upgrade-ohmrakel42.md).
 
 The combined branch is `feat/genetic-complete`, based on main `4a37244` and the
 prerequisite PRs. Use [review handoff](review-handoff.md) for merge order and current

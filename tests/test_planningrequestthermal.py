@@ -2,7 +2,7 @@
 
 A configuration with a zone (calibrated building model, comfort band, presence area), a heat
 pump source and measured room, outdoor and power histories gives a thermal device with plausible
-comfort bands (lowered while the presence forecast says nobody is home), an initial state from
+comfort settings weighted by the presence forecast, an initial state from
 the state estimate, the operating state before slot 0 and the settings of the source. Missing
 inputs leave the heat pump out of the planning with a warning that names them; without a thermal
 configuration there is no thermal device.
@@ -27,8 +27,9 @@ from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.request import PlanningRequest
 from akkudoktoreos.optimization.request.devices import DeviceResolver
 from akkudoktoreos.optimization.request.thermal import ThermalResolver
+from akkudoktoreos.optimization.solution import solution_frames, thermal_plans_of
 from akkudoktoreos.prediction.presence import PresenceEstimate
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 NOW = to_datetime("2026-09-16T10:00:00+02:00", in_timezone="Europe/Berlin")
 HISTORY_MINUTES = 14 * 60
@@ -227,16 +228,12 @@ async def test_a_heat_pump_with_a_zone_becomes_a_thermal_device(
     # The weather forecast; the heat pump ran before now (the run share before slot 0 is 1).
     np.testing.assert_allclose(unit.outdoor_c, 4.0)
     assert unit.initial_running is True
-    # Comfort bands: occupied 20/21/23, away 17/17.5/23 from 12:00 to 17:00, hourly slots.
+    # The operating floor protects the room; the occupied minimum prices discomfort.
     bands = info.bands
     assert len(bands) == 24
     for slot, band in enumerate(bands):
-        hour = (NOW.hour + slot) % 24
-        away = 12 <= hour < 17
-        assert band.min_temperature_c == (17.0 if away else 20.0), (slot, hour)
-        np.testing.assert_allclose(
-            unit.comfort_min_c[slot], 20.0
-        )  # the occupied minimum, weighted by presence
+        assert band.min_temperature_c == 14.0
+        np.testing.assert_allclose(unit.comfort_min_c[slot], 20.0)
         np.testing.assert_allclose(unit.comfort_max_c[slot], band.max_temperature_c)
     # The protection minimum never exceeds the lowest band and defaults to 14 degC.
     assert unit.protection_min_c is not None
@@ -251,38 +248,67 @@ async def test_a_heat_pump_with_a_zone_becomes_a_thermal_device(
 async def test_the_presence_probability_weighs_the_shortfall_below_the_occupied_minimum(
     config_eos: ConfigEOS, thermal_world: dict[str, Any]
 ) -> None:
-    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=THERMAL)
+    extra = with_zone(
+        unoccupied_comfort={
+            "min_temperature_c": 17.0,
+            "target_temperature_c": 17.5,
+            "max_temperature_c": 22.0,
+        }
+    )
+    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
     info = task.thermal[0]
     unit = info.params
     assert unit.tiered
-    # the occupied minimum always applies; the executor still gets the band of the threshold
+    # The continuous weight prices the occupied minimum, independently of frost protection.
     np.testing.assert_allclose(unit.comfort_min_c, 20.0)
-    assert {band.min_temperature_c for band in info.bands} == {17.0, 20.0}
+    np.testing.assert_allclose(unit.protection_min_c, 14.0)
+    assert {band.min_temperature_c for band in info.bands} == {14.0}
     comfort_price = task.objective.thermal.comfort_eur_per_kh
     for slot in range(unit.slots):
         away = 12 <= (NOW.hour + slot) % 24 < 17
         probability = 0.02 if away else 0.95
+        assert info.bands[slot].max_temperature_c == pytest.approx(22.0 + probability)
         np.testing.assert_allclose(
             unit.under_weight[slot],
             probability * np.array([0.5, 2.0, comfort_price]) / comfort_price,
         )
+    assert unit.reference_temperature_c[0] == pytest.approx(17.5 + 0.95 * (21.0 - 17.5))
 
 
 @pytest.mark.asyncio
 async def test_a_run_inside_a_quarter_hour_plans_the_heat_pump_with_the_presence_forecast(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    config_eos: ConfigEOS, thermal_world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The real run moment is not rounded: the presence forecast takes no quarter hour that has
-    # begun, so the quarter of the run takes the estimate of the first one ahead.
+    """Keep a detection in the partial first quarter when aggregating to hourly slots."""
+    observation = to_datetime("2026-09-16T10:03:30+02:00", in_timezone="Europe/Berlin")
+    edge = to_datetime("2026-09-16T10:15:00+02:00", in_timezone="Europe/Berlin")
+
+    async def forecast(
+        _self: FakePresence,
+        _zone: str,
+        *,
+        starts: list[DateTime],
+        first_interval_end: DateTime,
+        **_kwargs: Any,
+    ) -> list[PresenceEstimate]:
+        assert starts[:2] == [observation, edge]
+        assert first_interval_end == edge
+        return [
+            PresenceEstimate(
+                date_time=start,
+                probability=1.0 if start == observation else 0.1,
+                source="sensor_present" if start == observation else "history",
+            )
+            for start in starts
+        ]
+
+    monkeypatch.setattr(FakePresence, "forecast_zone", forecast)
     task = await resolve_task(
         config_eos, DEVICES, {"bat1": 50}, extra=THERMAL, start="2026-09-16T10:03:30+02:00"
     )
     assert len(task.thermal) == 1 and not task.warnings
-    bands = task.thermal[0].bands
-    assert len(bands) == 24
-    for slot, band in enumerate(bands):
-        away = 12 <= (NOW.hour + slot) % 24 < 17
-        assert band.min_temperature_c == (17.0 if away else 20.0), slot
+    assert task.thermal[0].presence_probability == (1.0,) + (0.1,) * 23
+    np.testing.assert_allclose(task.thermal[0].presence_comfort_weight, [1.0] + [0.1] * 23)
 
 
 @pytest.mark.asyncio
@@ -314,6 +340,62 @@ async def test_without_presence_the_zone_keeps_its_comfort_band(
     assert {(b.min_temperature_c, b.max_temperature_c) for b in task.thermal[0].bands} == {
         (20.0, 23.0)
     }
+    plan = Plan.idle(task.problem)
+    _, prediction = solution_frames(task, plan, simulate(task.problem, plan))
+    assert "hp1_presence_probability" not in prediction
+    assert "hp1_presence_comfort_weight" not in prediction
+
+
+class TestPresenceComfortWeights:
+    """Keep the original forecast distinguishable from the effective comfort policy."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("allow_provisional", [False, True])
+    async def test_hourly_controls_and_published_forecasts(
+        self,
+        config_eos: ConfigEOS,
+        thermal_world: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+        allow_provisional: bool,
+    ) -> None:
+        """A missing quarter or manual return protects its entire coarse slot."""
+
+        async def forecast(
+            _self: FakePresence, _zone: str, *, starts: list[DateTime], **_kwargs: Any
+        ) -> list[PresenceEstimate]:
+            history = PresenceEstimate(date_time=NOW, probability=0.25, source="history")
+            provisional = history.model_copy(update={"history_is_provisional": True})
+            unknown = PresenceEstimate(date_time=NOW, probability=None, source="unknown")
+            away = PresenceEstimate(date_time=NOW, probability=0.0, source="manual_away")
+            comfort = PresenceEstimate(date_time=NOW, probability=1.0, source="manual_comfort")
+            quarters = (
+                [provisional] * 4
+                + [history, history, unknown, history]
+                + [away] * 4
+                + [away, away, comfort, away]
+                + [history.model_copy(update={"source": "unknown"})] * 4
+            )
+            return [
+                row.model_copy(update={"date_time": start})
+                for start, row in zip(starts, quarters, strict=True)
+            ]
+
+        monkeypatch.setattr(FakePresence, "forecast_zone", forecast)
+        settings = {
+            **THERMAL,
+            "presence": {**THERMAL["presence"], "allow_provisional_setback": allow_provisional},
+        }
+        task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, horizon=5, extra=settings)
+        assert not task.warnings
+        info = task.thermal[0]
+        weights = [0.25 if allow_provisional else 1.0, 1.0, 0.0, 1.0, 1.0]
+        probabilities = [0.25, None, 0.0, 1.0, 0.25]
+        np.testing.assert_allclose(info.params.under_weight[:, -1], weights)
+        np.testing.assert_allclose(info.params.protection_min_c, 14.0)
+        plan = Plan.idle(task.problem)
+        _, prediction = solution_frames(task, plan, simulate(task.problem, plan))
+        assert prediction["hp1_presence_probability"].tolist() == probabilities
+        assert prediction["hp1_presence_comfort_weight"].tolist() == weights
 
 
 @pytest.mark.asyncio
@@ -953,27 +1035,84 @@ def _real_presence(config_eos: ConfigEOS, thermal_world: dict[str, Any], monkeyp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("extra_quarters", [0, 3])
 async def test_a_reported_absence_in_the_horizon_lowers_exactly_its_slots_to_the_absence_band(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    config_eos: ConfigEOS,
+    thermal_world: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    extra_quarters: int,
 ) -> None:
     from akkudoktoreos.thermal.thermalabsences import AbsenceInput
 
     provider = _real_presence(config_eos, thermal_world, monkeypatch)
-    # Hourly slots from 10:00: away from 13:00 to 18:00 are the slots 3 to 7.
+    # Full hours use the whole absence band. A partial hour keeps its protective floor.
     provider.absence_store().add(
-        AbsenceInput(start=NOW + timedelta(hours=3), end=NOW + timedelta(hours=8)), now=NOW
+        AbsenceInput(
+            start=NOW + to_duration(3 * 3600),
+            end=NOW + to_duration(8 * 3600 + extra_quarters * 900),
+        ),
+        now=NOW,
     )
-    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=THERMAL)
-    bands = task.thermal[0].bands
+    extra = with_zone(
+        allow_warm_coasting=True,
+        unoccupied_comfort={
+            "min_temperature_c": 17.0,
+            "target_temperature_c": 17.5,
+            "max_temperature_c": 19.0,
+        },
+    )
+    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
+    info = task.thermal[0]
+    bands = info.bands
     lowered = [slot for slot, band in enumerate(bands) if band.min_temperature_c == 17.0]
-    assert lowered == [3, 4, 5, 6, 7]
-    assert {band.min_temperature_c for band in bands} == {17.0, 20.0}
+    assert lowered == ([3, 4, 5, 6, 7, 8] if extra_quarters else [3, 4, 5, 6, 7])
+    for slot in range(3, 8):
+        assert bands[slot].target_temperature_c == 17.5
+        assert bands[slot].max_temperature_c == 19.0
+    assert bands[8].max_temperature_c == 23.0
+    assert {band.min_temperature_c for band in bands} == {14.0, 17.0}
+    expected_weight = [0.0 if 3 <= slot < 8 else 1.0 for slot in range(24)]
+    np.testing.assert_allclose(info.presence_comfort_weight, expected_weight)
+    np.testing.assert_allclose(info.params.protection_min_c, [b.min_temperature_c for b in bands])
+    np.testing.assert_allclose(info.params.comfort_min_c, 20.0)
 
 
 @pytest.mark.asyncio
-async def test_without_a_reported_absence_no_slot_is_lowered_by_the_store(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("reported_quarters", [0, 3])
+async def test_equal_shortfall_prices_preserve_the_current_protection_minimum(
+    config_eos: ConfigEOS,
+    thermal_world: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    reported_quarters: int,
 ) -> None:
-    _real_presence(config_eos, thermal_world, monkeypatch)
-    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=THERMAL)
-    assert {band.min_temperature_c for band in task.thermal[0].bands} == {20.0}
+    """A mixed hour keeps its reported absence floor even when all price weights equal one."""
+    from akkudoktoreos.thermal.thermalabsences import AbsenceInput
+
+    provider = _real_presence(config_eos, thermal_world, monkeypatch)
+    if reported_quarters:
+        provider.absence_store().add(
+            AbsenceInput(start=NOW, end=NOW + to_duration(reported_quarters * 900)), now=NOW
+        )
+    source = {
+        **SOURCE,
+        "shortfall_price_first_eur_per_kh": 2.0,
+        "shortfall_price_second_eur_per_kh": 2.0,
+        "comfort_penalty_eur_per_kh": 2.0,
+    }
+    devices = {**DEVICES, "heat_sources": {"hp1": source}}
+    task = await resolve_task(config_eos, devices, {"bat1": 50}, extra=THERMAL)
+    info = task.thermal[0]
+    expected_floor = 17.0 if reported_quarters else 14.0
+    assert [band.min_temperature_c for band in info.bands] == [expected_floor] + [14.0] * 23
+    np.testing.assert_allclose(info.presence_comfort_weight, 1.0)
+    np.testing.assert_allclose(info.params.comfort_min_c, 20.0)
+    assert not info.params.tiered
+    plan = Plan.idle(task.problem)
+    result = simulate(task.problem, plan)
+    assert result.thermal is not None
+    result.thermal.temperature_c[0][:2, 0] = [20.0, 16.0]
+    (control,) = thermal_plans_of(task, plan, result, ttl_seconds=600)
+    first = control.intervals[0]
+    assert first.heating_allowed
+    assert first.min_temperature_c == expected_floor
+    assert first.target_temperature_c == max(expected_floor, 16.0)

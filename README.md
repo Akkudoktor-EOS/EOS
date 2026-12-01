@@ -3,13 +3,11 @@
 
 **Build optimized energy management plans for your home automation**
 
-> **Branch `ohmrakel42`: experimental parallel path, not `main`.**
-> This branch runs the device-by-device optimizer OHMRAKEL42 with heat pump planning,
-> a presence forecast and reported absences. It replaces GENETIC, GENETIC0 and FLEET and
-> does not follow the optimizer architecture of `main`. It is not offered as a pull
-> request. Read [the optimizer](docs/akkudoktoreos/optimohmrakel42.md) and
-> [the upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md) before you try it, and back
-> up your configuration first.
+EOS uses OHMRAKEL42 for scheduled and on-demand planning of batteries, electric vehicles,
+household appliances and heat pumps. Existing integrations can continue using the documented
+GENETIC and GENETIC0 interfaces. Back up your configuration and stored data before upgrading.
+See [how OHMRAKEL42 plans](docs/akkudoktoreos/optimohmrakel42.md) and the
+[upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md).
 
 AkkudoktorEOS is a comprehensive solution for simulating and optimizing energy systems based on
 renewable sources. Optimize your photovoltaic systems, battery storage, load management, and

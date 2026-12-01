@@ -164,7 +164,7 @@ def _hold_valid_heat(
     search: DeviceSearch,
     found: SearchResult,
     start: Optional[Plan],
-) -> tuple[SearchResult, list[str]]:
+) -> tuple[SearchResult, dict[str, int]]:
     """Replace the heat plan of every thermal device that violates the allowed values.
 
     The preparation of a heat plan never cancels a run. For a device with a violation the heat
@@ -173,14 +173,17 @@ def _hold_valid_heat(
     heat. The result carries the objective of the replaced plan.
 
     Returns:
-        ``(result, descriptions)``: the result with the replaced plan (violations of other devices
-        stay, the caller reports them) and one description per replaced device.
+        The result with the replaced plan (violations of other devices stay) and the number
+        of violations for each replaced heat source, keyed by source ID.
     """
     problem = task.problem
     plan = found.plan.copy()
-    held: list[str] = []
-    devices = sorted({v.index for v in found.violations if v.device == "thermal"})
-    for device in devices:
+    held: dict[str, int] = {}
+    violations: dict[int, list[str]] = {}
+    for violation in found.violations:
+        if violation.device == "thermal":
+            violations.setdefault(violation.index, []).append(violation.reason)
+    for device, reasons in sorted(violations.items()):
         unit = problem.thermal[device]
         candidates = [] if start is None else [start.thermal_heat_w[device]]
         candidates.append(clip_heat_plan(unit, found.plan.thermal_heat_w[device]))
@@ -192,11 +195,11 @@ def _hold_valid_heat(
                 for v in check_plan(problem, plan, search.space, search.settings)
             ):
                 break
-        held.append(f"{unit.name}: {sum(v.index == device for v in found.violations)} violations")
+        held[task.thermal[device].source_id] = len(reasons)
         logger.warning(
             "The heat plan of {} violates the allowed values ({}); it is replaced by a valid one.",
             unit.name,
-            found.violations[0].reason,
+            reasons[0],
         )
     result = simulate(problem, plan)
     return (
@@ -252,7 +255,7 @@ def _plan(
     search = DeviceSearch(problem, objective, task.space, task.search)
     start = shifted_start(task, previous)
     found = search.solve(start, affected=affected)
-    held: list[str] = []
+    held: dict[str, int] = {}
     if any(violation.device == "thermal" for violation in found.violations):
         found, held = _hold_valid_heat(task, objective, search, found, start)
     if found.violations:
@@ -295,9 +298,13 @@ def _plan(
                     code=THERMAL_HEAT_PLAN_FAILED,
                     message=(
                         "The heat plan violated the allowed values and was replaced by the last "
-                        "valid heat plan (or no heat): " + ", ".join(held) + "."
+                        "valid heat plan (or no heat): "
+                        + ", ".join(
+                            f"{source}: {count} violations" for source, count in held.items()
+                        )
+                        + "."
                     ),
-                    devices=[info.source_id for info in task.thermal],
+                    devices=list(held),
                 ),
             ),
         )
@@ -312,7 +319,9 @@ def _plan(
                         f"The heat plan could not be computed {failed} times during the search "
                         "(solver failure, see the log); the heat plan of the other results was kept."
                     ),
-                    devices=[info.source_id for info in task.thermal],
+                    devices=[
+                        task.thermal[index].source_id for index in sorted(stats.failed_heat_sources)
+                    ],
                 ),
             ),
         )

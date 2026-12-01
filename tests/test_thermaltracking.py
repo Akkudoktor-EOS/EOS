@@ -72,16 +72,6 @@ def test_pilot_requires_deadline_but_continuous_still_requires_current_plan():
     )
 
 
-def test_continuous_never_turns_manual_off_back_on():
-    value = request(pilot_expires_at=None)
-    value = value.model_copy(
-        update={"operator": value.operator.model_copy(update={"master_power": "Off"})}
-    )
-    decision = ThermalTrackingPolicy().propose(settings(operation="continuous"), value, now=NOW)
-    assert not decision.pilot_tracking_allowed
-    assert decision.reason == "manual_off"
-
-
 @pytest.mark.parametrize(
     "goal, room, power, heating", [(19.0, 21.5, 0.0, False), (22.0, 19.0, 2000.0, True)]
 )
@@ -162,6 +152,45 @@ def request(*, now=NOW, source_plan=None, **updates) -> ThermalTrackingRequest:
 
 def settings(**updates) -> ThermalTrackingSettings:
     return ThermalTrackingSettings.model_validate({"enabled": True, "zone_id": "zone-a", **updates})
+
+
+class TestThermalTrackingPolicy:
+    """Verify how the tracking policy handles operator and planning restrictions."""
+
+    def test_continuous_never_turns_manual_off_back_on(self) -> None:
+        """Turning master power off returns control to the operator."""
+        value = request(pilot_expires_at=None)
+        value = value.model_copy(
+            update={"operator": value.operator.model_copy(update={"master_power": "Off"})}
+        )
+        decision = ThermalTrackingPolicy().propose(settings(operation="continuous"), value, now=NOW)
+        assert not decision.pilot_tracking_allowed
+        assert decision.reason == "manual_off"
+
+    @pytest.mark.parametrize(
+        ("operation", "power_w", "room_c"),
+        [
+            ("pilot", None, 21.0),
+            ("continuous", None, 21.0),
+            ("continuous", 1200.0, 21.5),
+            ("continuous", 0.0, 19.0),
+        ],
+    )
+    def test_barred_current_interval_keeps_heating_disabled(
+        self, operation: str, power_w: float | None, room_c: float
+    ) -> None:
+        """A valid lease preserves a heating block regardless of load or measured cold."""
+        native = plan()
+        native["intervals"][0]["heating_allowed"] = False
+        raw = request(source_plan=native, room_temperature_c=room_c).model_dump()
+        if power_w is not None:
+            raw["source"]["electric_power_w"] = (power_w, power_w)
+        proposal = ThermalTrackingPolicy().propose(
+            settings(operation=operation), ThermalTrackingRequest.model_validate(raw), now=NOW
+        )
+        assert proposal.pilot_tracking_allowed
+        assert proposal.proposal_kind == "tracking"
+        assert proposal.heating_allowed is False
 
 
 def test_continuous_preheat_uses_shared_absolute_ceiling():

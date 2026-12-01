@@ -140,6 +140,7 @@ class Forecasts:
         control_slots: Length of the control part.
         midnight_series: Original common-length series from midnight for compatibility responses.
         tail_limited_by: Series that end before the requested tail, only for reports.
+        display_temperatures: Optional display series supplied to the compatibility endpoint.
     """
 
     pv_wh: np.ndarray
@@ -149,6 +150,7 @@ class Forecasts:
     control_slots: int
     midnight_series: Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
     tail_limited_by: tuple[str, ...] = ()
+    display_temperatures: Optional[tuple[Optional[float], ...]] = None
 
     @property
     def tail_slots(self) -> int:

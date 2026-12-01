@@ -7,8 +7,10 @@ slot 0 shrink to it, all other slots are complete.
 
 from dataclasses import replace
 from typing import Any, Callable
+from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pandas as pd
 import pytest
 from pydantic import ValidationError
 from test_requestfixtures import (  # noqa: F401  (registers the fixture)
@@ -18,7 +20,10 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 )
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.core.emplan import FRBCInstruction
+from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.nodered import NodeREDAdapter
+from akkudoktoreos.core.emplan import DDBCInstruction, EnergyManagementPlan, FRBCInstruction
+from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
@@ -29,7 +34,7 @@ from akkudoktoreos.devices.settings.homeappliancesettings import (
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.request.task import PlanningTask
-from akkudoktoreos.optimization.solution import energy_management_plan_of
+from akkudoktoreos.optimization.solution import energy_management_plan_of, plan_from_instructions
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
@@ -109,7 +114,7 @@ class TestDaylightSaving:
         assert "bat1_soc_factor" in solution.solution.to_dataframe().columns
 
         plan = outcome.energy_management_plan
-        assert plan.valid_from == start and plan.valid_until is None
+        assert plan.valid_from == start and plan.valid_until == solution.valid_until
         assert plan.instructions
         assert all(
             start.timestamp() <= instruction.execution_time.timestamp() < start.timestamp() + 3600
@@ -153,6 +158,45 @@ class TestDaylightSaving:
 
 class TestFirstSlot:
     """A run within slot 0 plans the rest of it only."""
+
+    @pytest.mark.asyncio
+    async def test_short_appliance_start_uses_the_time_of_observation(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        devices = {
+            **house(),
+            "home_appliances": {
+                "washer": {"load_profile_power_w": [600.0], "load_profile_interval_seconds": 300}
+            },
+        }
+        task = await resolve_task(
+            config_eos,
+            devices,
+            {"bat1": 50},
+            interval=900,
+            horizon=1,
+            forecasts=flat_forecasts(4, 0.0, 0.0003),
+            start="2026-09-16T00:05:00+02:00",
+        )
+        assert 0 in task.space.appliances[0].allowed_starts[0]
+        plan = Plan.idle(task.problem)
+        plan.appliance_starts[0, 0] = 0
+        instructions = energy_management_plan_of(task, plan)
+        start = task.grid.observation
+        assert "washer" not in {
+            i.resource_id for i in instructions.get_active_instructions(start.subtract(seconds=1))
+        }
+        active = {i.resource_id: i for i in instructions.get_active_instructions(start)}
+        assert isinstance(active["washer"], DDBCInstruction)
+        assert active["washer"].execution_time == start
+        assert active["washer"].operation_mode_id == "RUN"
+        finished = {
+            i.resource_id: i for i in instructions.get_active_instructions(start.add(minutes=5))
+        }
+        assert isinstance(finished["washer"], DDBCInstruction)
+        assert finished["washer"].operation_mode_id == "OFF"
+        restored = plan_from_instructions(task, instructions)
+        np.testing.assert_array_equal(restored.appliance_starts, plan.appliance_starts)
 
     @staticmethod
     async def charged_in_slot_0(
@@ -225,6 +269,138 @@ class TestFirstSlot:
         assert first.resource_id == "bat1"
         assert first.operation_mode_id == BatteryOperationMode.FORCED_CHARGE
         assert first.operation_mode_factor == pytest.approx(1.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("minutes", [5, 20])
+async def test_appliance_runs_end_inside_slots_with_the_full_profile_energy(
+    config_eos: ConfigEOS, fake_measurement: Any, minutes: int
+) -> None:
+    start = to_datetime("2026-09-16T00:00:00+02:00", in_timezone=BERLIN)
+    devices = {
+        **house(),
+        "home_appliances": {
+            "washer": {
+                "num_cycles": 2,
+                "load_profile_power_w": [600.0],
+                "load_profile_interval_seconds": minutes * 60,
+                "cycle_time_windows": {
+                    "windows": [
+                        {"start_time": "00:15", "duration": f"{minutes} minutes", "value": 0},
+                        {"start_time": "00:45", "duration": f"{minutes} minutes", "value": 1},
+                    ]
+                },
+                "deadline_policy": "STRICT",
+                "deadline_datetime": start.add(minutes=45 + minutes),
+            }
+        },
+    }
+    task = await resolve_task(
+        config_eos,
+        devices,
+        {"bat1": 50},
+        interval=900,
+        horizon=2,
+        forecasts=flat_forecasts(8, 0.0, 0.0003),
+        start=start.to_iso8601_string(),
+    )
+    slots = task.space.appliances[0].allowed_starts
+    assert [option.tolist() for option in slots] == [[1], [3]]
+    plan = Plan.idle(task.problem)
+    plan.appliance_starts[0] = [1, 3]
+    result = simulate(task.problem, plan)
+    expected = np.zeros(8)
+    for slot in (1, 3):
+        expected[slot] += min(minutes, 15) * 10.0
+        expected[slot + 1] += max(minutes - 15, 0) * 10.0
+    np.testing.assert_allclose(result.appliance_wh, expected)
+    instructions = energy_management_plan_of(task, plan)
+    events = [
+        ((i.execution_time - start).total_seconds() / 60, i.operation_mode_id)
+        for i in instructions.get_instructions_for_resource("washer")
+        if isinstance(i, DDBCInstruction)
+    ]
+    assert events == [
+        (0, "OFF"),
+        (15, "RUN"),
+        (15 + minutes, "OFF"),
+        (45, "RUN"),
+        (45 + minutes, "OFF"),
+    ]
+    np.testing.assert_array_equal(
+        plan_from_instructions(task, instructions).appliance_starts, [[1, 3]]
+    )
+
+
+@pytest.mark.asyncio
+async def test_expired_plan_stops_offering_commands_to_adapters(
+    config_eos: ConfigEOS, fake_measurement: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices = {
+        **house(),
+        "home_appliances": {
+            "washer": {"load_profile_power_w": [600.0], "load_profile_interval_seconds": 900}
+        },
+    }
+    task = await resolve_task(
+        config_eos,
+        devices,
+        {"bat1": 50},
+        interval=900,
+        horizon=1,
+        forecasts=flat_forecasts(4, 0.0, 0.0003),
+        start="2026-09-16T00:00:00+02:00",
+    )
+    plan = Plan.idle(task.problem)
+    plan.appliance_starts[0, 0] = task.problem.slots - 1
+    plan.battery_discharge_limit[0, -1] = 0
+    plan.battery_grid_charge[0, -1] = 1
+    encoded = energy_management_plan_of(task, plan).model_dump_json()
+    restored = EnergyManagementPlan.model_validate_json(encoded)
+    end = task.grid.slot_start(task.problem.slots)
+    assert restored.valid_until == end
+    assert {
+        i.operation_mode_id
+        for i in restored.get_active_instructions(end.subtract(seconds=1))
+        if isinstance(i, (FRBCInstruction, DDBCInstruction))
+    } == {"RUN", "FORCED_CHARGE"}
+    assert (
+        restored.get_active_instructions(end)
+        == restored.get_active_instructions(end.add(days=1))
+        == []
+    )
+
+    ems = MagicMock()
+    ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
+    ems.plan.return_value = restored
+    solution = ems.optimization_solution.return_value
+    solution.valid_until = end
+    solution.solution.to_dataframe.return_value = pd.DataFrame(
+        {"bat1_soc_factor": [0.5]}, index=pd.DatetimeIndex([task.grid.start])
+    )
+    monkeypatch.setattr("akkudoktoreos.core.emplan.to_datetime", lambda: end)
+    monkeypatch.setattr(pd.Timestamp, "now", lambda **kwargs: pd.Timestamp(end))
+
+    config_eos.set_nested_value("adapter/provider", ["NodeRED"])
+    node = NodeREDAdapter()
+    monkeypatch.setitem(node.__dict__, "ems", ems)
+    with patch("requests.post") as post:
+        await node._update_data()
+        assert post.call_args.kwargs["json"] == {}
+
+    config_eos.set_nested_value("adapter/provider", ["HomeAssistant"])
+    config_eos.set_nested_value(
+        "adapter/homeassistant/solution_entity_ids", ["sensor.eos_bat1_soc_factor"]
+    )
+    config_eos.set_nested_value(
+        "adapter/homeassistant/device_instruction_entity_ids",
+        ["sensor.eos_bat1", "sensor.eos_washer"],
+    )
+    assistant = HomeAssistantAdapter()
+    monkeypatch.setitem(assistant.__dict__, "ems", ems)
+    with patch.object(HomeAssistantAdapter, "set_entity_state") as set_state:
+        await assistant._update_data()
+        set_state.assert_not_called()
 
 
 class TestDeadlineSettings:

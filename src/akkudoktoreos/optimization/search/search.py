@@ -62,6 +62,7 @@ class SearchStats:
         rejected: Moves the guard refused, by kind.
         unchanged: Moves that returned the current plan, by kind (``thermal_failed``: the heat
             plan could not be computed, see ``heatplan.plan_heat``; the held plan stays).
+        failed_heat_sources: Indices of heat sources with a failed move across all starts.
         pruned: Rejected moves whose first changed slot already looked worse than the current
             plan in the partial simulation, by kind (the exact total was not computed).
         clipped_slots: Slots in which the cut back of a heat plan to the electric power limit
@@ -93,6 +94,7 @@ class SearchStats:
     stop: str = STOP_CONVERGED
     starts: int = 1
     winner: str = "cold"
+    failed_heat_sources: set[int] = field(default_factory=set)
 
 
 @dataclass(frozen=True, eq=False)
@@ -316,6 +318,7 @@ class DeviceSearch:
         stats = SearchStats(stop=best.stats.stop, starts=len(outcomes), winner=winner)
         for outcome in outcomes:
             stats.passes += outcome.stats.passes
+            stats.failed_heat_sources.update(outcome.stats.failed_heat_sources)
             stats.clipped_slots += outcome.stats.clipped_slots
             stats.full_simulations += outcome.stats.full_simulations
             stats.partial_simulations += outcome.stats.partial_simulations
@@ -503,6 +506,7 @@ class DeviceSearch:
                 self._consider(candidate, "thermal")
             elif self.problem.thermal[ref.index].heat_limit_w.any():
                 self._count(self._stats.unchanged, "thermal_failed")
+                self._stats.failed_heat_sources.add(ref.index)
         else:
             candidate = self._moves.plan_single(self._plan, self._sim, self._storage_of(ref))
             self._add_time(ref.kind, time.perf_counter() - clock)

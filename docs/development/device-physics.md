@@ -1,5 +1,8 @@
 # Slot-aware GENETIC device physics
 
+This implementation record describes the former GENETIC device models. Current device planning
+is documented in the [OHMRAKEL42 guide](../akkudoktoreos/optimohmrakel42.md).
+
 This package depends on the device-map and algorithm-converter configuration work
 from PR #1256 and the runtime settings foundation from PR #1305. Parameter classes
 remain in `devices/genetic`; settings remain in `devices/settings`.

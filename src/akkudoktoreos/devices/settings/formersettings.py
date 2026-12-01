@@ -1,4 +1,4 @@
-"""Device settings of EOS 0.4.0rc3.
+"""Compatibility with EOS device settings from before device profiles.
 
 Before device profiles, the size, power limits and efficiencies of a battery or an inverter
 were fields of the device. They are fields of its ``profile_adjustment`` now. The functions
@@ -42,14 +42,15 @@ FORMER_IMPORT_LIMIT = "max_grid_import_power_w"
 PROFILE_KEYS = ("battery_profile", "inverter_profile", "profile_adjustment")
 
 
-# Start of the versions before device profiles. Their files leave out default values.
-FORMER_VERSION = "0.4.0rc"
+# Released configuration versions with the flat device model. Missing fields on these
+# versions use historical defaults, even when no flat device field remains in the file.
+FORMER_VERSIONS = {"0.2.0", "0.3.0", "0.4.0rc1", "0.4.0rc2", "0.4.0rc3"}
 
 
 def is_former_version(settings: Any) -> bool:
     """Return whether settings name a version before device profiles in ``general.version``."""
     general = settings.get("general") if isinstance(settings, dict) else None
-    return isinstance(general, dict) and str(general.get("version")).startswith(FORMER_VERSION)
+    return isinstance(general, dict) and str(general.get("version")) in FORMER_VERSIONS
 
 
 def uses_direct_marketing(settings: Any, current: Any = None) -> bool:

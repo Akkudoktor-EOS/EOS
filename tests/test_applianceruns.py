@@ -251,6 +251,50 @@ class TestWindowsAndDeadlines:
         assert not times.deadline_missed([34], MIDNIGHT)
         assert times.deadline_missed([35], MIDNIGHT)
 
+    def test_new_cycle_must_fit_after_the_observation(self) -> None:
+        times = washer(
+            slots=8,
+            time_windows={"windows": [{"start_time": "00:00", "duration": "30 minutes"}]},
+            deadline_datetime=MIDNIGHT.add(minutes=30),
+            deadline_policy="STRICT",
+        )
+        assert allowed(times, 8) == [0]
+        times.pin_run_in_progress(MIDNIGHT, MIDNIGHT.add(minutes=14))
+        assert allowed(times, 8) == []
+
+    def test_reported_cycle_uses_its_physical_duration(self) -> None:
+        times = appliance(
+            8,
+            0.25,
+            num_cycles=2,
+            load_profile_power_w=[600.0],
+            load_profile_interval_seconds=300,
+            cycle_time_windows=cycle_windows(("00:30", "5 minutes", 0), ("00:37", "5 minutes", 1)),
+        )
+        started = MIDNIGHT.add(minutes=30)
+        assert times.order_masks(started) == {1}
+        times.reported_starts = [started]
+        known, _, _, _ = times.open_orders(MIDNIGHT.add(minutes=45))
+        assert known == [{1}]
+
+    @pytest.mark.parametrize(("minute", "starts"), [(5, [0]), (6, [0]), (7, [])])
+    def test_short_cycle_fits_the_window_and_deadline_from_now(
+        self, minute: int, starts: list[int]
+    ) -> None:
+        times = appliance(
+            8,
+            0.25,
+            load_profile_power_w=[600.0],
+            load_profile_interval_seconds=300,
+            earliest_start_datetime=MIDNIGHT.add(minutes=5),
+            time_windows={"windows": [{"start_time": "00:04", "duration": "7 minutes"}]},
+            deadline_datetime=MIDNIGHT.add(minutes=11),
+            deadline_policy="STRICT",
+        )
+        times.pin_run_in_progress(MIDNIGHT, MIDNIGHT.add(minutes=minute))
+        assert allowed(times, 8) == starts
+        assert times.deadline_missed(starts, MIDNIGHT) == (not starts)
+
     def test_best_effort_gives_up_the_deadline_but_not_the_window(self) -> None:
         settings: dict[str, Any] = {
             "deadline_datetime": "2026-09-16T08:00:00+02:00",
@@ -470,6 +514,22 @@ class TestCycles:
         assert starts == [0, 4]
         assert load_of(times, starts).sum() == pytest.approx(1000.0)
 
+    @pytest.mark.parametrize("allow_missing", [True, False])
+    def test_tight_window_can_precede_a_cycle_with_an_earlier_option(
+        self, allow_missing: bool
+    ) -> None:
+        times = washer(
+            slots=8,
+            num_cycles=2,
+            cycle_time_windows=cycle_windows(
+                ("00:00", "30 minutes", 0), ("01:00", "30 minutes", 0), ("00:15", "30 minutes", 1)
+            ),
+        )
+        planned = plan_appliance(times, MIDNIGHT, allow_missing=allow_missing)
+        assert planned.missing_runs == 0
+        assert [run.cycle for run in planned.runs] == [1, 0]
+        assert searched_starts(times, planned) == [1, 4]
+
     @pytest.mark.parametrize("start", [191, 192])
     def test_a_run_past_the_horizon_is_neither_offered_nor_accepted(self, start: int) -> None:
         """The run takes two of the 192 slots, so slot 190 is the last start."""
@@ -557,8 +617,9 @@ class TestRunInProgress:
         assert times.pinned_end_slot == 0
         assert times.next_cycle_earliest_slot() == 0
         assert times.completed_cycles_on(self.SLOT0.date()) == 0
+        # The two-hour cycle can start at the next full slot after the observation.
         assert [run.allowed_starts for run in plan_appliance(times, self.SLOT0).runs] == [
-            (0, 1, 2, 3, 4)
+            (1, 2, 3, 4)
         ]
 
     def test_it_counts_for_its_day_and_delays_the_next_cycle(self) -> None:

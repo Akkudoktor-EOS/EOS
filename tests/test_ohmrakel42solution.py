@@ -17,7 +17,9 @@ from test_planningrequestdevices import MANY_DEVICES, SOC
 from test_planningrequestthermal import DEVICES as THERMAL_DEVICES
 from test_planningrequestthermal import thermal_world_fixture  # noqa: F401
 from test_planningrequestthermal import (
+    SOURCE,
     THERMAL,
+    FakePresence,
 )
 from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture registers the fixture)
     fake_measurement_fixture,
@@ -43,8 +45,9 @@ from akkudoktoreos.optimization.solution import (
     vehicle_level,
     vehicle_operation,
 )
+from akkudoktoreos.prediction.presence import PresenceEstimate
 from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
 Mode = BatteryOperationMode
 
@@ -259,6 +262,48 @@ async def test_a_battery_with_switchable_pv_charging_reports_the_gap(
 
 
 @pytest.mark.asyncio
+async def test_failed_heat_moves_and_invalid_plans_name_only_their_own_source(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A solver failure on one source and an invalid result on another stay distinguishable."""
+    from akkudoktoreos.optimization.search import check_plan
+    from akkudoktoreos.optimization.search.moves import MoveContext
+
+    task = await resolve_task(config_eos, THERMAL_DEVICES, {"bat1": 50}, extra=THERMAL)
+    first = task.thermal[0]
+    second = replace(
+        first, source_id="hp2", zone_id="zone2", params=replace(first.params, name="hp2")
+    )
+    task = replace(
+        task,
+        thermal=(first, second),
+        problem=replace(task.problem, thermal=(first.params, second.params)),
+        search=replace(task.search, max_passes=1),
+    )
+    solve = DeviceSearch.solve
+
+    def fail_second(
+        self: MoveContext, plan: Plan, sim: Any, device: int, **kwargs: Any
+    ) -> Optional[Plan]:
+        return None if device == 1 else plan
+
+    def spoil_first(self: DeviceSearch, *args: Any, **kwargs: Any) -> Any:
+        found = solve(self, *args, **kwargs)
+        plan = found.plan.copy()
+        plan.thermal_heat_w[0, 0] = -500.0
+        return replace(
+            found, plan=plan, violations=check_plan(self.problem, plan, self.space, self.settings)
+        )
+
+    monkeypatch.setattr(MoveContext, "plan_thermal", fail_second)
+    monkeypatch.setattr(DeviceSearch, "solve", spoil_first)
+    outcome = run_planning(task)
+    warnings = [w for w in outcome.solution.warnings if w.code == "thermal_heat_plan_failed"]
+    assert [w.devices for w in warnings if "was replaced" in w.message] == [["hp1"]]
+    assert [w.devices for w in warnings if "could not be computed" in w.message] == [["hp2"]]
+
+
+@pytest.mark.asyncio
 async def test_the_thermal_plan_holds_targets_and_limits(
     config_eos: ConfigEOS, thermal_world: dict[str, Any]
 ) -> None:
@@ -273,9 +318,10 @@ async def test_the_thermal_plan_holds_targets_and_limits(
     room = outcome.result.thermal.temperature_c[0][1 : task.problem.slots + 1, 0]  # type: ignore[union-attr]
     slots = task.problem.slots
     for slot, interval in enumerate(plan.intervals):
-        band, following = info.bands[slot], info.bands[min(slot + 1, slots - 1)]
-        protection = float(info.params.protection_min_c[min(slot + 1, slots - 1)])
-        # expected cost: the plan may fall short of the minimum on purpose, never below protection
+        next_slot = min(slot + 1, slots - 1)
+        band, following = info.bands[slot], info.bands[next_slot]
+        protection = float(info.params.protection_min_c[slot])
+        target_protection = max(protection, float(info.params.protection_min_c[next_slot]))
         assert protection <= interval.min_temperature_c <= band.min_temperature_c
         assert interval.max_temperature_c == band.max_temperature_c
         assert (
@@ -284,7 +330,7 @@ async def test_the_thermal_plan_holds_targets_and_limits(
             <= interval.max_temperature_c
         )
         assert interval.target_temperature_c == pytest.approx(
-            min(max(room[slot], protection), following.max_temperature_c)
+            max(min(room[slot], following.max_temperature_c), target_protection)
         )
     # Planned heat and electric power are forecast columns, the plan reads back from them.
     prediction = outcome.optimization_solution.prediction.to_dataframe()
@@ -306,6 +352,10 @@ def thermal_plan_of_rooms(
     bands: list[tuple[float, float, float]],
     blocked: Optional[list[bool]] = None,
     tiered: bool = False,
+    *,
+    occupied_minimum: Optional[float] = None,
+    protection_minima: Optional[list[float]] = None,
+    presence_weights: Optional[list[float]] = None,
 ) -> Any:
     """The thermal plan of a heat source whose room temperatures at the slot ends are given."""
     slots = len(rooms)
@@ -315,6 +365,7 @@ def thermal_plan_of_rooms(
     info = SimpleNamespace(
         zone_id="living",
         source_id="hp1",
+        presence_comfort_weight=presence_weights,
         bands=tuple(
             ThermalComfortBand(
                 min_temperature_c=low, target_temperature_c=mid, max_temperature_c=high
@@ -324,7 +375,12 @@ def thermal_plan_of_rooms(
         params=SimpleNamespace(
             heat_range_w=lambda slot: None if barred[slot] else (400.0, 3000.0),
             tiered=tiered,
-            protection_min_c=np.full(slots, 16.0),
+            comfort_min_c=(
+                np.full(slots, occupied_minimum)
+                if occupied_minimum is not None
+                else np.array([band[0] for band in bands])
+            ),
+            protection_min_c=protection_minima or [16.0] * slots,
         ),
     )
     task = SimpleNamespace(grid=grid, problem=SimpleNamespace(slots=slots), thermal=(info,))
@@ -374,6 +430,88 @@ def test_a_planned_room_above_the_minimum_keeps_the_band_for_the_executor() -> N
     plan = thermal_plan_of_rooms([21.5, 21.8, 22.0], [band] * 3, tiered=True)
     # the room starts at 20 °C in this plan, so the first slot may not ask for more than that
     assert [row.min_temperature_c for row in plan.intervals] == pytest.approx([19.8, 20.7, 20.7])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first_tier_price", "later_presence", "expected_tiered"),
+    [(2.0, 1.0, False), (2.0, 0.99, True), (0.5, 1.0, True), (0.5, 0.99, True)],
+)
+async def test_presence_and_prices_leave_the_operating_minimum_in_the_control_plan(
+    config_eos: ConfigEOS,
+    thermal_world: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    first_tier_price: float,
+    later_presence: float,
+    expected_tiered: bool,
+) -> None:
+    """Keep the protective operating minimum when the solver prices a warmer room."""
+
+    async def forecast(
+        _self: FakePresence, _zone: str, *, starts: list[DateTime], **_kwargs: Any
+    ) -> list[PresenceEstimate]:
+        return [
+            PresenceEstimate(
+                date_time=start, source="history", probability=1.0 if i < 4 else later_presence
+            )
+            for i, start in enumerate(starts)
+        ]
+
+    monkeypatch.setattr(FakePresence, "forecast_zone", forecast)
+    source = {
+        **SOURCE,
+        "shortfall_price_first_eur_per_kh": first_tier_price,
+        "shortfall_price_second_eur_per_kh": 2.0,
+        "comfort_penalty_eur_per_kh": 2.0,
+    }
+    devices = {**THERMAL_DEVICES, "heat_sources": {"hp1": source}}
+    task = await resolve_task(config_eos, devices, {"bat1": 50}, horizon=2, extra=THERMAL)
+    info = task.thermal[0]
+    np.testing.assert_allclose(info.presence_comfort_weight, [1.0, later_presence])
+    np.testing.assert_allclose(info.params.comfort_min_c, 20.0)
+    assert [band.min_temperature_c for band in info.bands] == [14.0, 14.0]
+    assert info.params.tiered is expected_tiered
+    plan = Plan.idle(task.problem)
+    result = simulate(task.problem, plan)
+    assert result.thermal is not None
+    result.thermal.temperature_c[0][:, 0] = [20.0, 19.0, 20.0]
+    (control,) = thermal_plans_of(task, plan, result, ttl_seconds=600)
+    assert [row.target_temperature_c for row in control.intervals] == [19.0, 20.0]
+    assert [row.min_temperature_c for row in control.intervals] == [14.0, 14.0]
+
+
+@pytest.mark.parametrize("barred", [False, True])
+def test_weighted_thermal_targets_at_both_ends_of_a_reported_absence(barred: bool) -> None:
+    """Use each slot's operating floor and preserve the heating block across a transition."""
+    home = (14.0, 21.0, 23.0)
+    away = (17.0, 17.5, 19.0)
+    plan = thermal_plan_of_rooms(
+        [19.6, 15.5, 18.3, 18.6, 15.5, 20.8, 21.0],
+        [home, home, away, away, away, home, home],
+        blocked=[False, barred, False, False, barred, False, False],
+        tiered=True,
+        occupied_minimum=20.0,
+        protection_minima=[14.0, 14.0, 17.0, 17.0, 17.0, 14.0, 14.0],
+        presence_weights=[0.8, 0.8, 0.0, 0.0, 0.0, 0.8, 0.8],
+    )
+    transition_target = 15.5 if barred else 17.0
+    expected_targets = [19.6, transition_target, 18.3, 18.6, transition_target, 20.8, 21.0]
+    expected_minima = [14.0, 14.0, 17.0, 17.0, transition_target, 14.0, 14.0]
+    assert [row.target_temperature_c for row in plan.intervals] == pytest.approx(expected_targets)
+    assert [row.min_temperature_c for row in plan.intervals] == pytest.approx(expected_minima)
+    assert [row.heating_allowed for row in plan.intervals] == [
+        True,
+        not barred,
+        True,
+        True,
+        not barred,
+        True,
+        True,
+    ]
+    assert all(
+        row.min_temperature_c <= row.target_temperature_c <= row.max_temperature_c
+        for row in plan.intervals
+    )
 
 
 def test_a_barred_slot_does_not_ask_for_heat_and_says_so() -> None:

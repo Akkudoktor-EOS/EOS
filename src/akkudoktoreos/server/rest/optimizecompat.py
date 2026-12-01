@@ -27,7 +27,6 @@ from akkudoktoreos.optimization.request.devices import (
     APPLIANCE_NOT_PLANNED,
 )
 from akkudoktoreos.optimization.request.grid import (
-    TimeGrid,
     build_time_grid,
     slice_forecasts,
 )
@@ -51,7 +50,7 @@ from akkudoktoreos.server.rest.optimizecompatmodels import (
     ConfigOptimizationRequest,
     ConfigOptimizationResponse,
     ConfigSimulationResult,
-    ConfiguredVehicleResult,
+    CompatibilityVehicleResult,
     ConfigVehicleParameters,
     HourlyAppliance,
     HourlyForecast,
@@ -71,6 +70,8 @@ def _rounded(value: float) -> int:
 class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
     """Resolve the stored configuration for the legacy single-battery/vehicle API."""
 
+    display_temperatures: Optional[tuple[Optional[float], ...]] = None
+
     @classmethod
     def from_compatibility_request(
         cls, request: ConfigOptimizationRequest
@@ -78,6 +79,9 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
         """Translate runtime overrides, leaving the historical genome fields unused."""
         return cls(
             soc=request.soc,
+            display_temperatures=tuple(request.forecasts.temperature_forecast)
+            if request.forecasts.temperature_forecast is not None
+            else None,
             forecasts=RuntimeForecasts.model_validate(
                 request.forecasts.model_dump(exclude={"temperature_forecast"})
             ),
@@ -117,6 +121,16 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
                 and task.appliance_pinned_end_slots[index] == 0
             ):
                 raise ValueError(warning.message)
+        midnight = task.forecasts.midnight_series
+        if (
+            self.display_temperatures is not None
+            and midnight is not None
+            and len(self.display_temperatures) == len(midnight[0])
+        ):
+            task = replace(
+                task,
+                forecasts=replace(task.forecasts, display_temperatures=self.display_temperatures),
+            )
         return task
 
 
@@ -320,7 +334,7 @@ def _controls(outcome: PlanningOutcome, prefix: int = 0) -> dict:
     if task.vehicle_ids:
         ev = task.problem.vehicles[0]
         ev_charge = [0.0] * prefix + plan.vehicle_charge[0].tolist()
-        ev_result = ConfiguredVehicleResult(
+        ev_result = CompatibilityVehicleResult(
             device_id=task.vehicle_ids[0],
             hours=len(ev_charge),
             charge_array=ev_charge,
@@ -329,7 +343,6 @@ def _controls(outcome: PlanningOutcome, prefix: int = 0) -> dict:
             charging_efficiency=ev.charging_efficiency,
             capacity_wh=_rounded(ev.capacity_wh),
             max_charge_power_w=_rounded(ev.max_charge_power_w),
-            max_discharge_power_w=ev.max_discharge_power_w,
             soc_wh=float(result.final_soc_wh[len(task.battery_ids)]),
             initial_soc_percentage=_rounded(ev.initial_soc_pct),
         )
@@ -372,9 +385,7 @@ def _series(outcome: PlanningOutcome) -> dict:
     )
 
 
-def configured_response(
-    outcome: PlanningOutcome, request: ConfigOptimizationRequest
-) -> ConfigOptimizationResponse:
+def configured_response(outcome: PlanningOutcome) -> ConfigOptimizationResponse:
     """Represent the exact published plan in the configured API response."""
     task, plan, result = outcome.task, outcome.plan, outcome.result
     grid = task.grid
@@ -390,7 +401,7 @@ def configured_response(
         if times.deadline_datetime is not None:
             deadlines[name] = times.deadline_missed(slots, grid.start)
 
-    parameters = _configured_parameters(outcome, request)
+    parameters = _configured_parameters(outcome)
     export = (
         plan.battery_export[0]
         if task.problem.direct_marketing and task.battery_ids
@@ -399,6 +410,9 @@ def configured_response(
     return ConfigOptimizationResponse(
         **_controls(outcome),
         parameters=parameters,
+        peak_shaving_threshold_w=task.problem.grid.import_limit_w
+        if task.battery_ids and task.problem.batteries[0].peak_shaving
+        else None,
         result=ConfigSimulationResult(
             **_series(outcome),
             home_appliance_energy_wh={
@@ -422,17 +436,7 @@ def configured_response(
     )
 
 
-def _charge_start(grid: TimeGrid, vehicle: StorageParams) -> Optional[DateTime]:
-    """Return the start of the first slot a vehicle can charge in, None if that is slot 0."""
-    available = vehicle.available
-    if available is None or not len(available) or available[0]:
-        return None
-    return grid.slot_start(available.index(True) if True in available else len(available))
-
-
-def _configured_parameters(
-    outcome: PlanningOutcome, request: ConfigOptimizationRequest
-) -> ConfigOptimizationParameters:
+def _configured_parameters(outcome: PlanningOutcome) -> ConfigOptimizationParameters:
     task = outcome.task
     problem, grid, forecasts = task.problem, task.grid, task.forecasts
     pv, load, prices, tariffs = forecasts.midnight_series or (
@@ -451,17 +455,10 @@ def _configured_parameters(
     battery = None
     if task.battery_ids:
         storage = problem.batteries[0]
-        battery_target = task.objective.full_charge_targets[0]
         battery = ConfigBatteryParameters(
             **_storage_parameters(task.battery_ids[0], storage),
             grid_export_rates=list(task.search.export_levels_of(0)),
             levelized_cost_of_storage_kwh=storage.lcos_per_kwh,
-            full_charge_soc_percentage=_rounded(battery_target.target_soc_pct)
-            if battery_target
-            else None,
-            full_charge_deadline_datetime=grid.slot_start(battery_target.deadline_slot)
-            if battery_target
-            else None,
         )
     vehicle = None
     if task.vehicle_ids:
@@ -474,12 +471,6 @@ def _configured_parameters(
             min_soc_deadline_datetime=(
                 grid.slot_start(vehicle_target.deadline_slot)
                 if vehicle_target is not None and vehicle_target.deadline_slot is not None
-                else None
-            ),
-            charge_start_datetime=_charge_start(grid, problem.vehicles[0]),
-            soc_value_steps=(
-                list(vehicle_target.value_steps)
-                if vehicle_target is not None and vehicle_target.value_steps
                 else None
             ),
         )
@@ -496,7 +487,6 @@ def _configured_parameters(
                 duration_h=config.duration_h,
                 num_cycles=times.num_cycles,
                 completed_cycles=times.completed_cycles,
-                run_started_datetime=times.pinned_start_datetime,
                 min_cycle_gap_h=config.min_cycle_gap_h,
                 time_windows=config.cycle_time_windows,
                 shared_time_windows=config.time_windows,
@@ -518,11 +508,6 @@ def _configured_parameters(
             ac_to_dc_efficiency=inverter.ac_to_dc_efficiency,
             dc_to_ac_efficiency=inverter.dc_to_ac_efficiency,
             max_ac_charge_power_w=inverter.max_ac_charge_power_w,
-            ac_to_dc_efficiency_curve=(
-                list(inverter.ac_to_dc_efficiency_curve)
-                if inverter.ac_to_dc_efficiency_curve is not None
-                else None
-            ),
             dc_to_ac_efficiency_curve=(
                 list(inverter.dc_to_ac_efficiency_curve)
                 if inverter.dc_to_ac_efficiency_curve is not None
@@ -535,7 +520,9 @@ def _configured_parameters(
         ),
         ev=vehicle,
         home_appliances=appliances,
-        temperature_forecast=request.forecasts.temperature_forecast,
+        temperature_forecast=list(forecasts.display_temperatures)
+        if forecasts.display_temperatures is not None
+        else None,
         forecast_interval_seconds=grid.interval_seconds,
     )
 
@@ -547,13 +534,8 @@ def _storage_parameters(device_id: str, storage: StorageParams) -> dict[str, Any
         charging_efficiency=storage.charging_efficiency,
         discharging_efficiency=storage.discharging_efficiency,
         max_charge_power_w=storage.max_charge_power_w,
-        max_discharge_power_w=storage.max_discharge_power_w,
         initial_soc_percentage=_rounded(storage.initial_soc_pct),
         min_soc_percentage=_rounded(storage.min_soc_pct),
         max_soc_percentage=_rounded(storage.max_soc_pct),
         charge_rates=list(storage.charge_rates),
-        charge_power_limit_w_by_soc=storage.charge_power_limit_w_by_soc,
-        discharge_power_limit_w_by_soc=storage.discharge_power_limit_w_by_soc,
-        charging_efficiency_curve=storage.charging_efficiency_curve,
-        discharging_efficiency_curve=storage.discharging_efficiency_curve,
     )

@@ -130,7 +130,7 @@ def test_configured_legacy_contract_uses_ohmrakel42(ems_world, config_eos):
     }
     assert expected_fields <= old.keys()
     assert old["controls_start_at_now"] is True
-    assert old["ev_obj"]["max_discharge_power_w"] >= 0
+    assert "max_discharge_power_w" not in old["ev_obj"]
     assert old["ev_obj"] == old["eauto_obj"]
     assert old["terminal_value"]["tail_operating_euro"] == 0.0
     assert old["interval_seconds"] == native["interval_seconds"] == 900
@@ -209,7 +209,8 @@ def test_configured_contract_carries_the_vehicle_value_steps(ems_world, config_e
     }
     response = client.post("/v1/optimize", json=body)
     assert response.status_code == 200, response.text
-    assert response.json()["parameters"]["ev"]["soc_value_steps"] == steps
+    assert "soc_value_steps" not in response.json()["parameters"]["ev"]
+    assert stored() == steps
     assert client.put(path, json=[]).status_code == 200
     assert stored() is None
     assert client.put(path, json=steps).status_code == 200
@@ -235,7 +236,7 @@ def test_an_infinite_vehicle_value_is_an_error_without_infinite_numbers(ems_worl
     assert ems_world.planning_outcome() is None
 
 
-def test_configured_contract_carries_the_vehicle_charge_start(ems_world, config_eos):
+def test_configured_contract_observes_the_vehicle_charge_start(ems_world, config_eos):
     """GET /v1/config shows the field of every storage, POST /v1/optimize plans with it."""
     configure(config_eos, SIMPLE_DEVICES, interval=900, horizon=24)
     client = TestClient(eos.app)
@@ -255,7 +256,7 @@ def test_configured_contract_carries_the_vehicle_charge_start(ems_world, config_
     }
     free = client.post("/v1/optimize", json=body)
     assert free.status_code == 200, free.text
-    assert free.json()["parameters"]["ev"]["charge_start_datetime"] is None
+    assert "charge_start_datetime" not in free.json()["parameters"]["ev"]
     for hours in (6, 100):  # within and after the horizon
         start = to_datetime().add(hours=hours).start_of("hour")
         path = "/v1/config/devices/electric_vehicles/ev1/charge_start_datetime"
@@ -267,9 +268,8 @@ def test_configured_contract_carries_the_vehicle_charge_start(ems_world, config_
         assert response.status_code == 200, response.text
         planned = response.json()
         grid_start = to_datetime(client.get(NATIVE).json()["start_datetime"])
-        reported = to_datetime(planned["parameters"]["ev"]["charge_start_datetime"])
-        assert reported == min(start, grid_start.add(hours=24))
-        slots = int((reported - grid_start).total_seconds() // 900)
+        until = min(start, grid_start.add(hours=24))
+        slots = int((until - grid_start).total_seconds() // 900)
         assert slots > 0
         assert not any(planned["ev_charge_hours_float"][:slots])
 

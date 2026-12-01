@@ -49,9 +49,14 @@ discharge power, never more than the load that is left. `discharge_rates: []` or
 plain on/off discharging. Charging from PV surplus is always on unless `pv_charge_switchable` is
 set for the battery.
 
-For the heat pump EOS sets temperature targets and limits, not a power set point. The planned
-electric power is a forecast of consumption. The target of a slot is the planned room
-temperature at the end of the slot, held within the comfort band of the slot.
+For the heat pump EOS sets temperature targets and limits. The planned electric power is a
+forecast of consumption. The end-of-slot target uses the following slot's temperature band.
+With a presence forecast, the current slot's protection minimum sets the lower control limit.
+The optimizer uses the occupied comfort minimum to price a colder room. For example, with
+14 °C protection and a 20 °C occupied minimum, a planned room temperature of 19 °C can be
+sent as the target with a lower limit of 14 °C. When heating is available the target respects
+the protection minima of the current and following slots. A blocked slot disables heating
+and can report a target and lower limit below protection.
 
 ## Settings
 
@@ -85,13 +90,21 @@ and outdoor temperature; the heat source needs `electric_power_measurement_key`.
 estimated from the measured histories. A negative delivered heat (the heat pump takes heat from the
 room while it defrosts) counts as heat taken from the room, down to the size of the heat pump (the
 largest heat of its performance map); a lower value is a sensor error and is rejected like a
-non-finite one (the heat pump is then left out as below). The comfort band is lowered while the
-presence forecast
-(`presence_area_id`) or a reported absence says nobody is home; the protection minimum
-(`absence_minimum_temperature_c`, default 14 °C) always holds. The presence forecast is a two-state Markov chain
+non-finite one (the heat pump is then left out as below). With a presence area, the planner
+weights the cost of falling below the occupied comfort minimum by the chance of someone being
+home. The same probability interpolates the upper temperature limit and the final temperature
+used to value stored heat. A reported absence uses its configured temperature band. Its minimum
+comes from `absence_minimum_temperature_c`, then from `unoccupied_comfort`, and otherwise
+defaults to 14 °C. Protection is priced independently of occupancy. The presence forecast is a two-state Markov chain
 (rates of time of day and day type fitted on the measured history, started from the sensor state); a radar
 detection counts as presence for `presence.occupancy_hold_seconds` (default 600) and a zone can ignore
-detections in daily `ignore_windows` (for example a robot vacuum at night). The shortfall below the occupied
+detections in daily `ignore_windows` given as local clock times (for example a robot vacuum at night).
+For a partially elapsed quarter-hour the forecast starts at the observation time. An hourly
+slot uses the highest effective comfort weight of its quarters. The prediction frame includes
+`<source_id>_presence_probability` (nullable) and `<source_id>_presence_comfort_weight` for
+sources with a presence forecast. Unknown presence, a reported return and manual comfort
+use full weight. Manual away or a reported absence uses zero weight. Provisional history uses
+full weight unless `allow_provisional_setback` is enabled. The shortfall below the occupied
 comfort minimum is priced by expected cost: three tiers (0 to 0.5 K, 0.5 to 1.5 K, beyond) with rising prices, the
 first two `shortfall_price_first_eur_per_kh` (0.5) and `shortfall_price_second_eur_per_kh` (2.0) of
 the heat source and the third its comfort price, each weighted with the
@@ -151,7 +164,8 @@ The existing operation modes carry the control values, with the factor as given:
 | `IDLE` | no PV charging, no discharging | 1.0 |
 | `NON_EXPORT` | PV charging only | 1.0 |
 | `SELF_CONSUMPTION` | discharge ceiling, PV charging on | ceiling |
-| `FORCED_CHARGE` | grid charge level (battery and vehicle) | level |
+| `FORCED_CHARGE` | battery grid charging with PV charging enabled | level |
+| `GRID_SUPPORT_IMPORT` | vehicle charging | level |
 | `GRID_SUPPORT_EXPORT` | export level, PV charging off, full discharge (PV surplus and battery feed in side by side) | level |
 <!-- pyml enable line-length -->
 
@@ -163,6 +177,11 @@ a plan with one ever reaches the solution, building it is an error. The columns 
 `<id>_<mode>_op_factor` of the solution and the instructions carry the active mode's factor, so the
 Home Assistant and Node-RED adapters need no change.
 
+The electrical instruction plan expires at `valid_until`, the end of its control horizon.
+An adapter that schedules instructions locally must also expire them at this time. The
+built-in adapters stop publishing commands from an expired plan. A controller that holds
+its last setpoint needs a local fallback if communication fails.
+
 ## Limits of the first version
 
 - Heat pumps with a performance map and direct or air distribution only; the building model is
@@ -171,6 +190,17 @@ Home Assistant and Node-RED adapters need no change.
   at the start of a step.
 - Households with several heat sources plan each source with its own zone.
 - Paired moves of two devices are off by default; they brought no gain in the measurements.
-- The first slot may be shortened to the part still ahead; plans for appliances that overlap
-  windows of different cycles are placed in chronological order of their slots.
+- When planning begins inside the first slot, a new appliance cycle can start immediately
+  if its full profile fits in the remaining slot and its windows, subject to the configured
+  deadline policy. Its `RUN` begins at the observation time. If the remaining part of the slot
+  is too short, the new cycle can start only on a future slot boundary. An already running
+  cycle keeps its measured start and remaining load.
+- Windows and deadlines use the duration of the load profile. For a cycle lasting 20 minutes
+  on a 15-minute grid, the last five minutes of energy belong to the second slot. Both slot
+  rows show that the appliance runs during part of the interval. Use the timed instructions to
+  control the appliance. Its `OFF` is due exactly 20 minutes after the start.
+  If one cycle ends at exactly the start of the next, the operating mode stays `RUN`.
+  Controllers that need each individual start can read `<device-id>_starts` in the native controls.
+- For two cycles with overlapping windows the planner can try both orders. For more cycles
+  it tries earliest openings and earliest closings. Some feasible orders may be missed.
 - Timing and quality were measured on generated days only, not yet on real ones.

@@ -33,8 +33,8 @@ maintainable code, testability, and type safety.
   NumPy, the standard library), converted right at the boundary. Applies to new
   and changed code; migrate existing direct calls only where the change touches
   them anyway. See the `timezones` skill for which zone to use.
-- **Optimization parameters are always valid**: their preparation never fails
-  and never cancels an optimization run. See the `energy-domain` skill.
+- Validate optimization parameters before planning. Follow the `energy-domain`
+  skill for supported fallbacks and for inputs that must fail the run.
 - Commits written or co-written by an agent end with the trailer
   `Assisted-by: <tool> (<model id>)`, see the `commit-messages` skill.
 - Never use the workspace `.venv`: run `uv`, `make` and all Python tools in a

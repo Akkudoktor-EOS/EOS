@@ -1,6 +1,10 @@
 cache/
 output/
 EOS.config.json
+EOS.config.json.*
+*.private.*
+/AGENT_*.md
+/.claude/worktrees/
 
 # Default ignore folders and files for VS Code, Python
 

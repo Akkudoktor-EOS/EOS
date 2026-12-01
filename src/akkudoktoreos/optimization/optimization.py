@@ -50,6 +50,17 @@ FORMER_PLANNING_FIELDS = (
 )
 
 
+def planning_setting_path(path: str) -> str:
+    """Translate old configuration paths for settings that still control the plan."""
+    keys = path.strip("/").split("/")
+    if len(keys) >= 3 and keys[0] == "optimization":
+        if keys[1] == "genetic" and keys[2] in FORMER_PLANNING_FIELDS:
+            return "/".join(["optimization", *keys[2:]])
+        if keys[1:3] == ["genetic0", "penalties"]:
+            return "/".join(["optimization", *keys[2:]])
+    return path
+
+
 # GENETIC0 used a SoC measurement of up to 24 h ago.
 GENETIC0_MEASUREMENT_MAX_AGE_SECONDS = 86400
 

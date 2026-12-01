@@ -1,6 +1,7 @@
 """Causal native presence forecasting; no household or controller is contacted."""
 
 import functools
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -10,16 +11,70 @@ from pydantic import ValidationError
 
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
 from akkudoktoreos.prediction.presence import (
+    PresenceAbsence,
     PresenceCommonSettings,
     PresenceCorrection,
     PresenceDataRecord,
     PresenceHistory,
     PresenceZoneSettings,
+    _local_clock,
     forecast_presence,
 )
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, Timezone, to_datetime, to_duration
 
 NOW = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)  # a Monday
+
+
+class TestPresenceCalendar:
+    """Local occupancy features preserve both daylight-saving transitions."""
+
+    @pytest.mark.parametrize(
+        "utc_start, expected_hours",
+        [
+            ("2026-03-29T00:45:00Z", [1.875, 3.125, 3.375, 3.625, 3.875]),
+            ("2026-10-25T00:00:00Z", [2.125, 2.375, 2.625, 2.875, 2.125]),
+        ],
+    )
+    def test_middle_of_slot_clock(self, utc_start: str, expected_hours: list[float]) -> None:
+        start = to_datetime(utc_start, in_timezone="UTC").timestamp()
+        stamps = start + np.arange(len(expected_hours)) * 900
+        clock, weekend = _local_clock(stamps, Timezone("Europe/Berlin"))
+        np.testing.assert_array_equal(clock, expected_hours)
+        assert weekend.all()
+
+    @pytest.mark.parametrize(
+        "bound, expected_utc",
+        [
+            ("2026-03-29T02:30:00", "2026-03-29T01:30:00Z"),
+            ("2026-10-25T02:30:00", "2026-10-25T00:30:00Z"),
+            ("2026-10-25T02:30:00+01:00", "2026-10-25T01:30:00Z"),
+        ],
+    )
+    def test_reported_local_absence(self, bound: str, expected_utc: str) -> None:
+        absence = PresenceAbsence.model_validate({"start": bound})
+        assert absence.resolve("Europe/Berlin") == (
+            to_datetime(expected_utc, in_timezone="UTC").timestamp(),
+            None,
+        )
+
+    @pytest.mark.parametrize("end", ["2026-03-29T03:05:00", "2026-03-29T03:55:00"])
+    def test_spring_gap_rejects_nonpositive_elapsed_time(self, end: str) -> None:
+        absence = PresenceAbsence.model_validate({"start": "2026-03-29T02:55:00", "end": end})
+        with pytest.raises(ValueError, match="Absence end must be after its start"):
+            absence.resolve("Europe/Berlin")
+
+    @pytest.mark.parametrize(
+        "start, end",
+        [
+            ("2026-03-29T01:55:00", "2026-03-29T03:05:00"),
+            ("2026-10-25T02:55:00+02:00", "2026-10-25T02:05:00+01:00"),
+        ],
+    )
+    def test_absence_crossing_clock_change_keeps_elapsed_time(self, start: str, end: str) -> None:
+        absence = PresenceAbsence.model_validate({"start": start, "end": end})
+        start_epoch, end_epoch = absence.resolve("Europe/Berlin")
+        assert end_epoch is not None
+        assert end_epoch - start_epoch == 600
 
 
 def sample(at, value, status="measured", key="motion"):
@@ -203,10 +258,19 @@ def test_a_robot_vacuum_in_the_ignore_window_is_no_presence():
     assert predict(live, now=at_two, starts=[at_two])[0].source == "sensor_present"
 
 
-def test_ignore_windows_are_validated_clock_times():
-    assert PresenceZoneSettings(measurement_key="m", ignore_windows=[("22:00", "02:00")])
-    with pytest.raises(ValidationError):
-        PresenceZoneSettings(measurement_key="m", ignore_windows=[("late", "02:00")])
+class TestPresenceZoneSettings:
+    """Daily ignore windows use the wall clock in the configured location."""
+
+    def test_local_window_can_cross_midnight(self) -> None:
+        settings = PresenceZoneSettings(measurement_key="m", ignore_windows=[("22:00", "02:00")])
+        assert settings.ignore_windows == [("22:00", "02:00")]
+
+    @pytest.mark.parametrize(
+        "window", [("late", "02:00"), ("22:00+01:00", "02:00"), ("22:00", "02:00Z")]
+    )
+    def test_offsets_and_invalid_clocks_are_rejected(self, window: tuple[str, str]) -> None:
+        with pytest.raises(ValidationError):
+            PresenceZoneSettings(measurement_key="m", ignore_windows=[window])
 
 
 @pytest.mark.parametrize(
@@ -301,12 +365,10 @@ async def test_native_provider_roundtrip_uses_measurement_quality_and_prediction
         }
     )
 
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+    def fixed_issue_time(value: Any = None, **kwargs: Any) -> DateTime:
+        return to_datetime(NOW if value is None else value, **kwargs)
 
-    monkeypatch.setattr(module, "datetime", Clock)
+    monkeypatch.setattr(module, "to_datetime", fixed_issue_time)
     provider = next(row for row in get_prediction().providers if isinstance(row, PresenceHistory))
     monkeypatch.setattr(type(provider), "ems_start_datetime", NOW)
     monkeypatch.setattr(provider, "_corrections", {})
@@ -334,3 +396,52 @@ def test_native_eos_datetimes_preserve_timezone_at_correction_return_boundary(ki
         if kind == "away"
         else ["manual_comfort", "manual_comfort", "unknown"]
     )
+
+
+class TestPartialPresenceInterval:
+    """Reported and manual schedules apply through the end of the remaining first quarter."""
+
+    @pytest.mark.parametrize("manual", [False, True])
+    def test_the_first_interval_ends_at_the_clock_change(
+        self, manual: bool, set_other_timezone: Callable[[str], str]
+    ) -> None:
+        set_other_timezone("Asia/Singapore")
+        zone = "Europe/Berlin"
+        observation = to_datetime("2026-10-25T02:58:00+02:00", in_timezone=zone)
+        edge = to_datetime("2026-10-25T02:00:00+01:00", in_timezone=zone)
+        # The local clock repeats an hour two minutes after this observation.
+        options: dict[str, Any]
+        if manual:
+            options = {
+                "correction": PresenceCorrection(
+                    zone_id="area1", kind="away", issued_at=observation, valid_until=edge
+                )
+            }
+        else:
+            options = {"absences": [PresenceAbsence(start=observation, end=edge)]}
+        estimates = predict(
+            [],
+            now=observation,
+            starts=[observation, edge],
+            first_interval_end=edge,
+            timezone_name=zone,
+            **options,
+        )
+        assert [estimate.source for estimate in estimates] == (
+            ["manual_away", "unknown"] if manual else ["reported_absence", "reported_return"]
+        )
+        assert [estimate.require_comfort for estimate in estimates] == [False, True]
+
+    @pytest.mark.parametrize(("minutes", "next_slot"), [(0, False), (12, True), (16, False)])
+    def test_the_partial_interval_must_end_within_the_first_quarter(
+        self, minutes: int, next_slot: bool
+    ) -> None:
+        observation = to_datetime("2026-01-15T10:05:00Z", in_timezone="UTC")
+        edge = observation + to_duration("10 minutes")
+        with pytest.raises(ValueError, match="interval"):
+            predict(
+                [],
+                now=observation,
+                starts=[observation, edge] if next_slot else [observation],
+                first_interval_end=observation + to_duration(f"{minutes} minutes"),
+            )

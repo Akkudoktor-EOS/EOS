@@ -21,7 +21,6 @@ from test_ohmrakel42ems import (
 )
 from test_requestfixtures import (  # noqa: F401  (registers the fixture)
     fake_measurement_fixture,
-    forecast_series,
 )
 
 from akkudoktoreos.config.config import ConfigEOS
@@ -200,7 +199,7 @@ def test_a_hot_inverter_is_planned_and_reported(
     config_eos: ConfigEOS,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both responses are valid; the second run starts from the plan of the first one."""
+    """Native runs publish actual zero power. Older clients require a positive inverter limit."""
     from akkudoktoreos.core import ems as ems_module
     from akkudoktoreos.server import eos
 
@@ -216,13 +215,30 @@ def test_a_hot_inverter_is_planned_and_reported(
         lambda value=None, **kwargs: START if value is None else clock(value, **kwargs),
     )
     configure(config_eos, SIMPLE_DEVICES)
-    body = {"soc": SIMPLE_SOC, "forecasts": forecast_series("optimize_input_1.json", 3600)}
+    body = {
+        "soc": SIMPLE_SOC,
+        "forecasts": {
+            "total_load": [900.0] * 48,
+            "pv_forecast_wh": [500.0] * 48,
+            "electricity_price_per_wh": [0.0003] * 48,
+            "feed_in_tariff_per_wh": [0.00008] * 48,
+        },
+    }
     client = TestClient(eos.app)
     for _ in range(2):
         response = client.post(path, json=body)
-        assert response.status_code == 200, response.text
         if path == "/v1/optimize":
-            assert response.json()["parameters"]["inverter"]["max_power_wh"] == 0.0
+            assert response.status_code == 409, response.text
+            assert "positive inverter power" in response.json()["detail"]
+            assert "/v1/energy-management/run" in response.json()["detail"]
+            assert ems_world.planning_outcome() is None
+            return
+        assert response.status_code == 200, response.text
+        for algorithm in ("GENETIC", "GENETIC0"):
+            assert (
+                client.get(f"/v1/energy-management/optimization/solution/{algorithm}").status_code
+                == 409
+            )
         solution = ems_world.ohmrakel42_solution()
         warnings = [w for w in solution.warnings if w.code == "inverter_no_power"]
         assert [w.devices for w in warnings] == [["inv1"]]

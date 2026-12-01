@@ -36,6 +36,7 @@ from akkudoktoreos.config.configmigrate import (
     migrate_config_data,
     migrate_config_file,
     migrate_file_data,
+    remove_empty,
 )
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
 from akkudoktoreos.core.coreabc import SingletonMixin
@@ -54,6 +55,8 @@ from akkudoktoreos.core.pydantic import (
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DevicesCommonSettings
 from akkudoktoreos.devices.settings.formersettings import (
+    FORMER_FIELDS,
+    FORMER_IMPORT_LIMIT,
     convert_client_devices,
     convert_client_value,
     convert_former_source,
@@ -70,6 +73,7 @@ from akkudoktoreos.optimization.optimization import (
     client_optimization_settings,
     former_planning_values,
     ignore_former_search_setting,
+    planning_setting_path,
 )
 from akkudoktoreos.prediction.elecfee import ElecFeeCommonSettings
 from akkudoktoreos.prediction.elecprice import ElecPriceCommonSettings
@@ -1216,6 +1220,36 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             ConfigEOS._runtime_settings = previous_settings
             raise
 
+    def get_nested_value(self, path: str) -> Any:
+        """Read a current setting or the effective value at a supported former path."""
+        path = planning_setting_path(path.strip("/"))
+        if path == "optimization/algorithm":
+            return "OHMRAKEL42"
+        if path == "optimization/algorithms":
+            return ["OHMRAKEL42"]
+        if path == "optimization/genetic":
+            return {field: getattr(self.optimization, field) for field in FORMER_PLANNING_FIELDS}
+        if path == "optimization/genetic0":
+            return {"penalties": self.optimization.penalties}
+        keys = path.split("/")
+        if len(keys) == 4 and keys[0] == "devices":
+            _, group, device_id, field = keys
+            if field in FORMER_FIELDS.get(group, {}) or (
+                group == "inverters" and field == FORMER_IMPORT_LIMIT
+            ):
+                device = super().get_nested_value(f"devices/{group}/{device_id}")
+                if field == FORMER_IMPORT_LIMIT:
+                    return self.devices.grid_connection.import_limit_w
+                adjustment_field, _ = FORMER_FIELDS[group][field]
+                configured = getattr(device.profile_adjustment, adjustment_field)
+                if configured is not None:
+                    return configured
+                if group == "inverters":
+                    return getattr(device.resolve_operating_parameters(), field)
+                key = "nominal_capacity_wh" if field == "capacity_wh" else field
+                return getattr(device, f"effective_{key}")
+        return super().get_nested_value(path)
+
     def set_nested_value(self, path: str, value: Any) -> None:
         """Set a nested configuration value and remember it as runtime setting.
 
@@ -1229,14 +1263,17 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if keys[0] == "optimization" and "/".join(keys[1:]) in FORMER_SEARCH_SETTINGS:
             ignore_former_search_setting("/".join(keys[1:]), value)
             return
+        if len(keys) == 2 and keys[0] == "optimization" and keys[1] in ("genetic", "genetic0"):
+            if not isinstance(value, dict):
+                raise ValueError("Expected an object for the former planning settings.")
+            section = keys[1]
+            planning = client_optimization_settings({"algorithm": section.upper(), section: value})
+            if planning:
+                self.merge_settings_from_dict({"optimization": planning})
+            return
         if keys == ["optimization"]:
             value = client_optimization_settings(value)
-        if (
-            keys[:2] == ["optimization", "genetic"]
-            and keys[2:3]
-            and keys[2] in FORMER_PLANNING_FIELDS
-        ):
-            path = "/".join(["optimization", *keys[2:]])
+        path = planning_setting_path(path)
         path, value, import_limit_w = convert_client_value(
             path, value, self.devices, uses_direct_marketing({}, self.feedintariff)
         )
@@ -1597,24 +1634,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         Raises:
             TypeError: If the serialized configuration root is not a dictionary.
         """
-
-        def remove_empty(
-            obj: Union[dict[str, Any], list[Any], Any],
-        ) -> Union[dict[str, Any], list[Any], Any]:
-            """Recursively remove empty dictionaries, lists, and None values."""
-            if isinstance(obj, dict):
-                cleaned: dict[str, Any] = {k: remove_empty(v) for k, v in obj.items()}
-                return {
-                    k: v
-                    for k, v in cleaned.items()
-                    if v not in (None, {}, []) or (k == "grid_export_rates" and v == [])
-                }
-            elif isinstance(obj, list):
-                cleaned_list: list[Any] = [remove_empty(v) for v in obj]
-                return [v for v in cleaned_list if v not in (None, {}, [])]
-            else:
-                return obj
-
         root: Any = self._settings_data()
 
         if isinstance(root, dict):

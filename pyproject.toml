@@ -102,15 +102,21 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]
-# version.txt must be generated
-version = { file = "version.txt" }
+version = { attr = "akkudoktoreos.core.version.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src/"]
-include = ["akkudoktoreos"]
+include = ["akkudoktoreos", "akkudoktoreos.*"]
 
 [tool.setuptools.package-data]
-akkudoktoreos = ["*.json", "data/*.npz", "data/profile/*/*.json"]
+akkudoktoreos = [
+    "*.json",
+    "data/*.csv",
+    "data/*.npz",
+    "data/regular_grid_interpolator.pkl",
+    "data/profile/*/*.json",
+]
+"akkudoktoreos.server.dash" = ["assets/*.png", "assets/favicon/*"]
 
 [tool.pyright]
 # used in Pylance extension for language server

@@ -436,8 +436,8 @@ class ThermalTrackingPolicy:
         if lower > upper:
             return deny("plan_and_manual_bounds_disjoint")
         target = min(upper, max(lower, band.target_temperature_c))
-        heating_allowed = True
-        if continuous and self._active_power:
+        heating_allowed = band.heating_allowed
+        if heating_allowed and continuous and self._active_power:
             index = active.intervals.index(band)
             heating_allowed = self._active_power[index] > 1.0 or request.room_temperature_c < lower
         until = min(

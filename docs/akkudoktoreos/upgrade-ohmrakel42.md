@@ -2,8 +2,8 @@
 
 # Upgrade to OHMRAKEL42
 
-OHMRAKEL42 is used for scheduled and on-demand EOS planning. It plans configured
-batteries, electric vehicles, home appliances and heat sources on the same grid.
+OHMRAKEL42 is the sole EOS planner. Scheduled runs and the optimization API use it to
+plan configured batteries, electric vehicles, home appliances and heat sources on the same grid.
 
 ## Configuration migration
 
@@ -27,20 +27,31 @@ two algorithm-specific sections are removed from newly written configuration.
 
 When both old sections are present, EOS uses the section selected by the old
 algorithm. Any explicitly configured new key takes priority.
-Adjust environment variables and scripts that refer to an algorithm-specific path
-to use the new configuration keys.
+For new integrations, use the current keys. The former GENETIC planning fields and
+GENETIC0 penalties with a direct equivalent support both GET and PUT at their old paths.
+For example,
+`GET /v1/config/optimization/genetic/interval_sec` reads `optimization.interval_sec`.
+Former per-device hardware fields accepted by PUT can also be read at their individual paths.
+The full configuration and newly saved files use the current keys.
 
 The old algorithm and the search settings (individuals, generations and seed of both sections, and
 workers, pin_workers and fitness_cache_max_entries of genetic) have no effect. Configuration
 files, environment variables and the REST API accept and check them as in 0.4.0rc3, and EOS logs
 once per setting that it is ignored. An invalid value is refused, also from a file or the
-environment. A client that sends only an algorithm changes nothing; the defaults for GENETIC0
-below are for migrated systems only. GET /v1/config and its paths do not return these settings,
-so reading their paths answers 400.
+environment. Reading `/v1/config/optimization/algorithm` returns `OHMRAKEL42`, and
+`/v1/config/optimization/algorithms` lists that single choice. A client that sends only an
+algorithm keeps the active planner. The defaults for GENETIC0 below apply when migrating an
+installation. Reading a former search setting such as `optimization/genetic/seed` returns
+HTTP 400.
+
+Reading either former planning section returns its applicable settings. Writing a partial
+section changes the supplied planning fields. A legacy hardware field returns its configured
+profile adjustment when present, otherwise its value at the reference operating point.
 
 ### Systems that used GENETIC0
 
-GENETIC0 keeps hourly slots. **The plans are not the same as those of GENETIC0:**
+Configurations migrated from GENETIC0 keep hourly slots. The following differences can change
+device schedules.
 
 - GENETIC0 planned up to the end of the forecasts, e.g. 38 hours at 10:00 and 25 hours at
   23:00 with 48 hours from midnight. Without a value of yours, OHMRAKEL42 plans 24 hours, with
@@ -86,6 +97,15 @@ saved configuration after migration. Battery wear cost is named
   and its compatibility fields. Its discharge plan remains binary. Existing genome
   fields are accepted and the returned genome fields are null. The response still
   reports each slot, its duration, and the remaining fraction of the first slot.
+  - As in 0.4.0rc3, the POST returns HTTP 503 before publishing or dispatching when there
+    is more than one stationary battery, EV or inverter. The intervening version on `main`
+    used the first eligible device of each kind and logged the others. Use `POST /v1/energy-management/run`
+    to plan all configured devices. The configured compatibility POST supports multiple
+    home appliances.
+  - Missing or non-finite PV, load, import price or feed-in tariff within the control
+    horizon also returns HTTP 503, as in 0.4.0rc3. The intervening version substituted
+    energy values and filled price gaps from nearby slots. For either endpoint, provide complete
+    forecasts for the control horizon or configure providers with sufficient coverage.
 - POST /optimize still accepts hourly forecasts and request-local equipment, including
   the established German field aliases. The response contains midnight-indexed
   controls and results from the requested hour onward. The old genome, ngen, and
@@ -118,15 +138,49 @@ result and forecast series, and GET
 /v1/energy-management/optimization/solution/OHMRAKEL42 for the native controls
 and objective. The corresponding visual plan is available in EOSdash.
 
-The former names GENETIC and GENETIC0 are still accepted in place of OHMRAKEL42
-at this endpoint. They deliver the same OHMRAKEL42 solution in the OHMRAKEL42
-format, no longer in the format of the former optimizers.
+The historical solution URLs return stored OHMRAKEL42 results in the format their clients
+expect. Reading these endpoints does not start another planning run. Search history and
+genome fields that have no OHMRAKEL42 equivalent are null where the response allows them.
+
+- `GET /v1/energy-management/optimization/solution/GENETIC` returns the published
+  configuration-based run in 15- or 60-minute slots relative to its start.
+  This endpoint and `POST /v1/optimize` share the configured response format.
+  Its forecast arrays start at local midnight. If a forecast is missing for a slot
+  before planning began, the numeric array contains zero and `missing_forecast_slots`
+  lists the affected midnight-based index for that series. Those past slots have no
+  effect on the plan. A zero outside the listed indices is the reported forecast value.
+- With a configured import limit and an adapter that supports battery peak shaving,
+  the GENETIC and GENETIC0 responses also include `peak_shaving_threshold_w` in watts.
+  The binary discharge array describes normal discharge. To implement peak shaving,
+  read the threshold from the response JSON or from the battery instructions in
+  `GET /v1/energy-management/plan`. The typed clients from 0.4.0rc3 and the intervening
+  `main` ignore this additional field. The current Home Assistant and Node-RED adapters
+  pass it to the battery.
+- `.../GENETIC0` returns the newer of a successful hourly `POST /optimize` result and a
+  published configuration-based run. Its controls start at local midnight and its results at
+  the run's start hour. Quarter-hour slots can be combined when their controls agree within
+  each hour. Energy and costs are summed, SoC uses the start of the hour, and import prices
+  are weighted by imported energy.
+- An endpoint returns HTTP 404 until a result of the relevant kind exists. An hourly
+  `POST /optimize` alone makes its result available at `.../GENETIC0`; it does not publish
+  a configuration-based result or an energy management plan.
+- A plan that cannot fit the requested format returns HTTP 409. Examples include multiple
+  stationary batteries, vehicles or inverters, staged discharge ceilings, and a zero power
+  limit that the historical model cannot express. GENETIC0 also cannot express conflicting
+  commands within an hour or battery export to the grid. Use `.../OHMRAKEL42` for the
+  native configuration-based result.
 
 ## First slot
 
 A run that starts within a slot plans only the rest of it. At 10:51 with hourly slots and a load
 of 800 Wh per hour, the first slot has 120 Wh; 0.4.0rc3 counted 800 Wh. Clients that calculate a
 power from the energy of the first slot must use its remaining duration.
+
+A new appliance cycle can start immediately if its complete load profile fits in the time
+remaining in this slot and the configured constraints allow it. Otherwise the planner considers
+later slot boundaries. A cycle already in progress keeps its reported start. For every planned
+cycle the instruction plan uses its physical duration, including an `OFF` between slot
+boundaries when the profile ends there. Each solution row reports the total energy in that slot.
 
 ## Operation modes
 
@@ -155,8 +209,8 @@ the instruction has peak_shaving_threshold_w in addition.
 
 OHMRAKEL42 needs numba, llvmlite and scikit-learn. The locked versions have ready packages for
 Linux with glibc on x86-64 and arm64, for Macs with Apple silicon and macOS 12 or later and for
-Windows on x86-64. **This version was only tested on Linux on arm64.** The other platforms with
-packages are not verified. Some of these packages are missing for 32-bit ARM (e.g. armv7), Linux
+Windows on x86-64. GitHub CI runs the server tests and Docker build on Linux x86-64. The optimizer
+has also been tested on Linux arm64. Some packages are missing for 32-bit ARM (e.g. armv7), Linux
 with musl (e.g. Alpine), Macs with an Intel processor and Windows on Arm. EOS is not verified
 there and may need its own build of the packages.
 

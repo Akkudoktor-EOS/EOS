@@ -21,7 +21,6 @@ from test_ohmrakel42ems import (
 )
 from test_requestfixtures import (  # noqa: F401  (registers the fixture)
     fake_measurement_fixture,
-    forecast_series,
 )
 
 from akkudoktoreos.config.config import ConfigEOS
@@ -57,7 +56,15 @@ def client(
 
 
 def body() -> dict[str, Any]:
-    return {"soc": SIMPLE_SOC, "forecasts": forecast_series("optimize_input_1.json", 3600)}
+    return {
+        "soc": SIMPLE_SOC,
+        "forecasts": {
+            "total_load": [900.0] * 48,
+            "pv_forecast_wh": [250.0] * 48,
+            "electricity_price_per_wh": [0.0003] * 48,
+            "feed_in_tariff_per_wh": [0.00008] * 48,
+        },
+    }
 
 
 def published(ems: Any) -> tuple[Any, ...]:
@@ -134,7 +141,7 @@ def test_a_gap_before_the_planning_start_still_gives_a_plan(
     client: TestClient,
     ems_world: Any,  # noqa: F811
 ) -> None:
-    """The response repeats the forecast from midnight. A gap in it is sent as null."""
+    """Unused gaps keep their midnight index and are identified separately for old clients."""
     assert START.hour > 3
     request = body()
     for values in request["forecasts"].values():
@@ -145,7 +152,12 @@ def test_a_gap_before_the_planning_start_still_gives_a_plan(
         headers={"Content-Type": "application/json"},
     )
     assert answer.status_code == 200, answer.text
-    assert answer.json()["parameters"]["ems"]["total_load"][:3] == [None] * 3
+    result = answer.json()
+    forecasts = result["parameters"]["ems"]
+    assert result["missing_forecast_slots"] == {key: [0, 1, 2] for key in request["forecasts"]}
+    for key, values in request["forecasts"].items():
+        assert forecasts[key] == [0.0] * 3 + values[3:]
+    assert client.get("/v1/energy-management/optimization/solution/GENETIC").json() == result
     assert ems_world.planning_outcome() is not None
 
 
@@ -162,11 +174,11 @@ async def test_the_response_belongs_to_the_plan_of_its_own_run(
 
     build = optimizecompat.configured_response
 
-    def checked(outcome: Any, request: Any) -> Any:
+    def checked(outcome: Any) -> Any:
         assert outcome is not EnergyManagement._planning_outcome  # not published yet
         if outcome.task.problem.batteries[0].initial_soc_pct == 30.0:
             raise ValueError(MADE_UP)
-        return build(outcome, request)
+        return build(outcome)
 
     monkeypatch.setattr(optimizecompat, "configured_response", checked)
     # A lock that was waited for belongs to the event loop of this test.

@@ -128,6 +128,7 @@ def build_thermal_device(
     *,
     outdoor_c: npt.ArrayLike,
     comfort_bands: Sequence[ThermalComfortBand],
+    comfort_shortfall_c: Optional[float] = None,
     initial_temperature_c: npt.ArrayLike,
     delivery_temperature_c: npt.ArrayLike,
     slot_seconds: float = 900.0,
@@ -140,7 +141,7 @@ def build_thermal_device(
     relative_humidity: Optional[npt.ArrayLike] = None,
     defrost: Optional[HeatPumpDefrostSettings] = None,
     assumed_thermal_load_fraction: float = 1.0,
-    protection_min_c: Optional[float] = DEFAULT_ABSENCE_MINIMUM_C,
+    protection_min_c: npt.ArrayLike | None = DEFAULT_ABSENCE_MINIMUM_C,
     reference_room_c: Optional[float] = None,
     allow_clamped_rating: bool = False,
     max_electric_power_w: Optional[float] = None,
@@ -157,6 +158,8 @@ def build_thermal_device(
         outdoor_c: Outdoor temperature forecast per slot [°C]; this also defines the horizon.
         comfort_bands: Room temperature band per slot; the band of a slot holds for the room
             temperature at the start of the slot.
+        comfort_shortfall_c: Optional occupied temperature below which the weighted shortfall
+            applies. Defaults to the operating band minimum per slot.
         initial_temperature_c: Temperatures at slot 0 (room, mass, and the air node with air
             distribution).
         delivery_temperature_c: Delivery rating condition of the map (water flow or indoor air
@@ -172,8 +175,8 @@ def build_thermal_device(
         defrost: Defrost heuristic of the fixed coefficient of performance path.
         assumed_thermal_load_fraction: Share of the maximum heat at which the coefficient of
             performance of the fixed path is evaluated (as the planning of the source did).
-        protection_min_c: Protection minimum of the room temperature, never above the comfort
-            minimum of a slot; None for none.
+        protection_min_c: Protection temperature in °C, supplied as a scalar or one value per
+            slot and capped at the operating band's lower bound. None disables this penalty.
         reference_room_c: Room temperature of the reference state of the end value of the heat;
             default the target temperature of the last band.
         allow_clamped_rating: Use the clamped value of a rating outside the support of the map
@@ -295,7 +298,12 @@ def build_thermal_device(
 
     lower = np.array([band.min_temperature_c for band in comfort_bands])
     upper = np.array([band.max_temperature_c for band in comfort_bands])
-    protection = None if protection_min_c is None else np.minimum(float(protection_min_c), lower)
+    shortfall = lower if comfort_shortfall_c is None else np.full(slots, comfort_shortfall_c)
+    protection = (
+        None
+        if protection_min_c is None
+        else np.minimum(_per_slot(protection_min_c, slots, "protection_min_c"), lower)
+    )
     # Reference state of the end value: holds the target temperature at the mean outdoor
     # temperature of the last 24 hours.
     last = max(slots - int(round(86400.0 / slot_seconds)), 0)
@@ -315,7 +323,7 @@ def build_thermal_device(
         dynamics_e=dyn_e,
         outdoor_c=outdoor,
         slot_hours=hours,
-        comfort_min_c=lower,
+        comfort_min_c=shortfall,
         comfort_max_c=upper,
         protection_min_c=protection,
         operating_heat_w=points,

@@ -21,7 +21,6 @@ from test_ohmrakel42ems import (
 )
 from test_requestfixtures import (  # noqa: F401  (registers the fixture)
     fake_measurement_fixture,
-    forecast_series,
 )
 
 from akkudoktoreos.config.config import ConfigEOS
@@ -428,14 +427,30 @@ def test_the_instructions_carry_the_threshold(
     setting = {"adapter_supports_peak_shaving": supports}
     batteries = {"bat1": {**SIMPLE_DEVICES["batteries"]["bat1"], **setting}}
     grid = {"import_limit_w": 5000.0}
-    configure(
-        config_eos, {**SIMPLE_DEVICES, "batteries": batteries, "grid_connection": grid}
-    )
+    configure(config_eos, {**SIMPLE_DEVICES, "batteries": batteries, "grid_connection": grid})
     client = TestClient(eos.app)
-    body = {"soc": SIMPLE_SOC, "forecasts": forecast_series("optimize_input_1.json", 3600)}
+    body = {
+        "soc": SIMPLE_SOC,
+        "forecasts": {
+            "pv_forecast_wh": [0.0] * 48,
+            "total_load": [5500.0] * 48,
+            "electricity_price_per_wh": [0.0003] * 48,
+            "feed_in_tariff_per_wh": [0.00008] * 48,
+        },
+    }
     answer = client.post(path, json=body)
     assert answer.status_code == 200, answer.text
     expected = 5000.0 if supports else None
+    if path == "/v1/optimize":
+        for family in ("GENETIC", "GENETIC0"):
+            previous = client.get(f"/v1/energy-management/optimization/solution/{family}")
+            assert previous.status_code == 200, previous.text
+            result = previous.json()
+            assert result.get("peak_shaving_threshold_w") == expected
+            assert ("peak_shaving_threshold_w" in result) == supports
+            assert set(result["discharge_allowed"]) <= {0, 1}
+            if family == "GENETIC":
+                assert answer.json() == result
     plan = client.get("/v1/energy-management/plan").json()
     found = [entry for entry in plan["instructions"] if entry.get("resource_id") == "bat1"]
     assert found
@@ -443,9 +458,7 @@ def test_the_instructions_carry_the_threshold(
         assert "peak_shaving_threshold_w" in entry
         assert entry["peak_shaving_threshold_w"] == expected
 
-    active = next(
-        item for item in ems_world.plan().instructions if item.resource_id == "bat1"
-    )
+    active = next(item for item in ems_world.plan().instructions if item.resource_id == "bat1")
     name = "peak_shaving_threshold_w"
     assert isinstance(active, FRBCInstruction)
     fake = MagicMock()
@@ -463,9 +476,7 @@ def test_the_instructions_carry_the_threshold(
         assert sent.get(f"bat1_{name}") == expected and (f"bat1_{name}" in sent) == supports
         adapter = HomeAssistantAdapter()
         entity = adapter._entity_id_from_resource_id("bat1")
-        config_eos.set_nested_value(
-            "adapter/homeassistant/device_instruction_entity_ids", [entity]
-        )
+        config_eos.set_nested_value("adapter/homeassistant/device_instruction_entity_ids", [entity])
         with patch.object(HomeAssistantAdapter, "set_entity_state") as state:
             asyncio.run(adapter._update_data())
         attributes = state.call_args.args[2]

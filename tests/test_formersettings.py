@@ -83,6 +83,43 @@ class TestMigration:
         assert inverter.ac_charge_limits_total_charge
         assert inverter.dc_to_ac_efficiency_curve == ((0.1, 0.9), (1.0, 0.97))
 
+    def test_upgrade_from_rc4_keeps_the_default_profile_and_binary_discharge(
+        self, config_eos: ConfigEOS
+    ) -> None:
+        config_eos.set_nested_value(
+            "devices/batteries",
+            {
+                "storage": {
+                    "device_id": "storage",
+                    "adapter_supports_discharge_limit": True,
+                    "discharge_rates": [],
+                }
+            },
+        )
+        saved = json.loads(config_eos.to_config_json())
+        saved["general"]["version"] = "0.4.0rc4"
+        assert saved["devices"]["batteries"]["storage"]["discharge_rates"] == []
+        migrated = configmigrate.migrate_file_data(saved)
+        battery = migrated["devices"]["batteries"]["storage"]
+        assert "battery_profile" not in battery
+        assert "profile_adjustment" not in battery
+        assert battery["discharge_rates"] == []
+
+    def test_home_assistant_planning_paths(self) -> None:
+        aliases = {
+            "optimization/genetic/horizon_hours": "input_number.plan_hours",
+            "optimization/genetic0/penalties/ev_soc_miss": "input_number.old_penalty",
+            "optimization/penalties/ev_soc_miss": "input_number.current_penalty",
+        }
+        saved = {"adapter": {"homeassistant": {"config_entity_ids": aliases}}}
+        mapped = configmigrate.migrate_file_data(saved)["adapter"]["homeassistant"][
+            "config_entity_ids"
+        ]
+        assert mapped == {
+            "optimization/horizon_hours": "input_number.plan_hours",
+            "optimization/penalties/ev_soc_miss": "input_number.current_penalty",
+        }
+
     def test_former_defaults_need_proof(self, config_eos: Any) -> None:
         """A file of this version also leaves out defaults. They are not the former ones."""
         profiles = {}
@@ -92,6 +129,61 @@ class TestMigration:
             assert batteries
             profiles[version] = batteries["bat1"].battery_profile
         assert profiles == {"0.4.0rc3": "legacy-flat", "0.5.0": "generic-lfp"}
+
+    @pytest.mark.parametrize("version", ["0.2.0", "0.3.0"])
+    def test_stable_device_lists_keep_omitted_defaults(
+        self, version: str, tmp_path: Path, config_eos: ConfigEOS
+    ) -> None:
+        saved = {
+            "general": {"version": version},
+            "devices": {
+                "batteries": [{"device_id": "storage"}],
+                "electric_vehicles": [{"device_id": "vehicle", "min_soc_percentage": 20}],
+            },
+        }
+        source = tmp_path / "EOS.config.json"
+        source.write_text(json.dumps(saved), encoding="utf-8")
+        assert migrate_config_file(source, tmp_path / "original.json")
+        devices = SettingsEOSDefaults(**load(source)).devices
+        assert devices.batteries and devices.electric_vehicles
+        for storage, minimum in (
+            (devices.batteries["storage"], 0),
+            (devices.electric_vehicles["vehicle"], 20),
+        ):
+            assert storage.battery_profile == "legacy-flat"
+            assert storage.effective_nominal_capacity_wh == 8000
+            assert storage.effective_max_charge_power_w == 5000
+            assert storage.effective_max_discharge_power_w == 5000
+            assert (
+                storage.effective_charging_efficiency
+                == storage.effective_discharging_efficiency
+                == 0.88
+            )
+            assert (storage.effective_min_soc_percentage, storage.effective_max_soc_percentage) == (
+                minimum,
+                100,
+            )
+            assert storage.min_charge_power_w == 50
+            assert storage.charge_rates == [i / 10 for i in range(11)]
+            assert storage.levelized_cost_of_storage_amt_kwh == 0
+
+    def test_unversioned_battery_with_required_capacity(self, config_eos: ConfigEOS) -> None:
+        # EOS 0.1.0 required the device ID and capacity, so its battery can be identified
+        # by the flat fields even without general.version.
+        saved = {
+            "devices": {
+                "batteries": [
+                    {"device_id": "storage", "capacity_wh": 7200, "initial_soc_percentage": 45}
+                ]
+            }
+        }
+        batteries = migrate_config_data(saved).devices.batteries
+        assert batteries
+        storage = batteries["storage"]
+        assert storage.battery_profile == "legacy-flat"
+        assert storage.effective_nominal_capacity_wh == 7200
+        assert storage.effective_charging_efficiency == 0.88
+        assert storage.effective_discharging_efficiency == 0.88
 
     @pytest.mark.parametrize(
         "limits, present, expected",
@@ -521,12 +613,37 @@ class TestClients:
         assert TestClient(app).put("/v1/config", json=sent).status_code == 200
         assert config_eos.devices.model_dump(exclude_computed_fields=True) == before
 
+    def test_read_former_device_fields(self, client: TestClient, config: ConfigEOS) -> None:
+        path = "/v1/config/devices/batteries/storage"
+        assert (
+            client.put(
+                "/v1/config/devices/batteries",
+                json={"storage": {"device_id": "storage", "capacity_wh": 12000}},
+            ).status_code
+            == 200
+        )
+        assert client.get(f"{path}/capacity_wh").json() == 12000
+        assert client.put(f"{path}/max_charge_power_w", json=3600).status_code == 200
+        assert client.get(f"{path}/max_charge_power_w").json() == 3600
+        assert client.get("/v1/config/devices/batteries/missing/capacity_wh").status_code == 404
+
     def test_genetic_planning(self, client: TestClient, config: ConfigEOS) -> None:
         path = "/v1/config/optimization/genetic"
         assert client.put(f"{path}/horizon_hours", json=30).status_code == 200
         assert client.put(f"{path}/penalties/ev_soc_miss", json=7.5).status_code == 200
+        assert client.get(f"{path}/horizon_hours").json() == 30
+        assert client.get(f"{path}/penalties/ev_soc_miss").json() == 7.5
+        older = "/v1/config/optimization/genetic0/penalties/ev_soc_miss"
+        assert client.put(older, json=8.0).status_code == 200
+        assert client.get(older).json() == 8.0
+        assert client.get("/v1/config/optimization/algorithms").json() == ["OHMRAKEL42"]
         assert config.optimization.horizon_hours == 30
-        assert config.optimization.penalties["ev_soc_miss"] == 7.5
+        assert config.optimization.penalties["ev_soc_miss"] == 8.0
+        assert client.get(path).json()["horizon_hours"] == 30
+        assert client.get("/v1/config/optimization/genetic0").json()["penalties"]["ev_soc_miss"] == 8
+        assert client.put(path, json={"horizon_hours": 18}).status_code == 200
+        assert config.optimization.horizon_hours == 18
+        assert config.optimization.penalties["ev_soc_miss"] == 8
         assert client.put(f"{path}/unknown", json=400).status_code == 400
 
 
@@ -717,7 +834,7 @@ class TestRefusedUpdate:
                 }[update]()
 
     @pytest.mark.parametrize("update", ["merge", "reset", "revert", "update"])
-    @pytest.mark.parametrize("now", [None, "10.0.0.8"])
+    @pytest.mark.parametrize("now", [None, "192.0.2.11"])
     @pytest.mark.parametrize("autosave", [True, False])
     def test_a_value_of_the_environment_is_not_saved(
         self,
@@ -728,15 +845,15 @@ class TestRefusedUpdate:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Also if the variable was removed or changed in between."""
-        monkeypatch.setenv(self.HOST, "10.0.0.9")
+        monkeypatch.setenv(self.HOST, "192.0.2.12")
         config = get_config(init=True)
-        assert config.adapter.nodered.host == "10.0.0.9"
+        assert config.adapter.nodered.host == "192.0.2.12"
         if now is None:
             monkeypatch.delenv(self.HOST)
         else:
             monkeypatch.setenv(self.HOST, now)
         self.refuse(config, update, monkeypatch)
-        assert config.adapter.nodered.host == "10.0.0.9"
+        assert config.adapter.nodered.host == "192.0.2.12"
         if autosave:
             config.set_nested_value("prediction/hours", 36)
             config.autosave()
@@ -746,12 +863,12 @@ class TestRefusedUpdate:
         assert "10.0.0" not in file.read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("update", ["merge", "reset", "revert", "update"])
-    @pytest.mark.parametrize("value", ["10.0.0.7", "10.0.0.9"])
+    @pytest.mark.parametrize("value", ["192.0.2.13", "192.0.2.12"])
     def test_a_value_set_on_purpose_is_saved(
         self, value: str, update: str, file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Also if the environment has the same value."""
-        monkeypatch.setenv(self.HOST, "10.0.0.9")
+        monkeypatch.setenv(self.HOST, "192.0.2.12")
         config = get_config(init=True)
         config.merge_settings_from_dict({"adapter": {"nodered": {"host": value}}})
         self.refuse(config, update, monkeypatch)
@@ -761,16 +878,16 @@ class TestRefusedUpdate:
     def test_the_file_keeps_its_own_value(
         self, file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        data = {**load(file), "adapter": {"nodered": {"host": "10.0.0.6"}}}
+        data = {**load(file), "adapter": {"nodered": {"host": "192.0.2.14"}}}
         file.write_text(json.dumps(data), encoding="utf-8")
-        monkeypatch.setenv(self.HOST, "10.0.0.9")
+        monkeypatch.setenv(self.HOST, "192.0.2.12")
         config = get_config(init=True)
         monkeypatch.delenv(self.HOST)
         self.refuse(config, "merge", monkeypatch)
         config.to_config_file()
-        assert load(file)["adapter"]["nodered"]["host"] == "10.0.0.6"
+        assert load(file)["adapter"]["nodered"]["host"] == "192.0.2.14"
         config.reset_settings()
-        assert config.adapter.nodered.host == "10.0.0.6"
+        assert config.adapter.nodered.host == "192.0.2.14"
 
     def test_a_corrected_file_is_not_replaced_by_the_defaults(
         self, file: Path, monkeypatch: pytest.MonkeyPatch
@@ -779,7 +896,7 @@ class TestRefusedUpdate:
         content = file.read_bytes()
         file.write_text("{", encoding="utf-8")
         config = get_config(init=True)
-        data = {**load_text(content), "adapter": {"nodered": {"host": "10.0.0.6"}}}
+        data = {**load_text(content), "adapter": {"nodered": {"host": "192.0.2.14"}}}
         file.write_text(json.dumps(data), encoding="utf-8")
         self.refuse(config, "reset", monkeypatch)
         config.autosave()

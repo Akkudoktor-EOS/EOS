@@ -15,7 +15,6 @@ from typing import (
     AsyncGenerator,
     Dict,
     List,
-    Literal,
     Optional,
     Union,
 )
@@ -34,7 +33,7 @@ from fastapi.responses import (
     Response,
 )
 from loguru import logger
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from akkudoktoreos.config.config import ConfigEOS, SettingsEOS
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
@@ -90,6 +89,13 @@ from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
     register_problem_handlers,
+)
+from akkudoktoreos.server.rest.legacysolution import (
+    Genetic0Solution,
+    HourlySnapshot,
+    LegacyRepresentationError,
+    genetic0_solution,
+    genetic_solution,
 )
 from akkudoktoreos.server.rest.measurement import router as measurement_router
 from akkudoktoreos.server.rest.optimizecompatmodels import (
@@ -1903,18 +1909,9 @@ def fastapi_energy_management_optimization_solution_get() -> OptimizationSolutio
     return solution
 
 
-@app.get("/v1/energy-management/optimization/solution/{algorithm}", tags=["energy-management"])
-def fastapi_energy_management_optimization_solution_algorithm_get(
-    algorithm: Literal["OHMRAKEL42", "GENETIC", "GENETIC0"],
-) -> Ohmrakel42Solution:
-    """Get the latest native OHMRAKEL42 solution.
-
-    OHMRAKEL42 is the only optimizer. The names of the former optimizers are still accepted
-    and deliver the same solution in the same format.
-
-    Args:
-        algorithm: OHMRAKEL42 or the name of a former optimizer.
-    """
+@app.get("/v1/energy-management/optimization/solution/OHMRAKEL42", tags=["energy-management"])
+def fastapi_energy_management_optimization_solution_algorithm_get() -> Ohmrakel42Solution:
+    """Get the latest native OHMRAKEL42 solution."""
     solution = get_ems().ohmrakel42_solution()
     if solution is None:
         raise EOSProblem(
@@ -1923,6 +1920,61 @@ def fastapi_energy_management_optimization_solution_algorithm_get(
             detail="Run the energy management optimization first.",
         )
     return solution
+
+
+def _legacy_solution_error(exc: ValueError) -> EOSProblem:
+    message = str(exc)
+    if isinstance(exc, ValidationError):
+        first = exc.errors(include_input=False)[0]
+        message = f"{'.'.join(map(str, first['loc']))}: {first['msg']}."
+    return EOSProblem(
+        status=409,
+        title="Plan cannot be represented in the historical solution format",
+        detail=f"{message} Use /v1/energy-management/optimization/solution/OHMRAKEL42.",
+    )
+
+
+@app.get("/v1/energy-management/optimization/solution/GENETIC", tags=["energy-management"])
+def fastapi_energy_management_optimization_solution_genetic_get() -> ConfigOptimizationResponse:
+    """Read the published plan using GENETIC's slot-based wire format."""
+    outcome = get_ems().planning_outcome()
+    if outcome is None:
+        raise EOSProblem(
+            status=404, title="No optimization result", detail="Run configured optimization first."
+        )
+    try:
+        return genetic_solution(outcome)
+    except ValueError as exc:
+        raise _legacy_solution_error(exc) from exc
+
+
+@app.get("/v1/energy-management/optimization/solution/GENETIC0", tags=["energy-management"])
+def fastapi_energy_management_optimization_solution_genetic0_get(
+    request: Request,
+) -> Genetic0Solution:
+    """Read the latest successful run using GENETIC0's hourly wire format."""
+    configured = get_ems().planning_outcome()
+    hourly: Optional[HourlySnapshot] = getattr(
+        request.app.state, "hourly_optimization_outcome", None
+    )
+    try:
+        if hourly is not None and hourly.is_latest(configured):
+            return hourly.solution()
+        if configured is not None:
+            return genetic0_solution(configured)
+    except ValueError as exc:
+        raise _legacy_solution_error(exc) from exc
+    raise EOSProblem(
+        status=404,
+        title="No optimization result",
+        detail="Submit an hourly or configured run first.",
+    )
+
+
+@app.get("/v1/energy-management/optimization/solution/{algorithm}", include_in_schema=False)
+def fastapi_energy_management_optimization_solution_unknown_get(algorithm: str) -> None:
+    """Return a problem for unknown, case-sensitive algorithm names."""
+    raise EOSProblem(status=422, title="Unknown optimization algorithm", detail=algorithm)
 
 
 @app.get(
@@ -2325,7 +2377,6 @@ async def fastapi_optimize_config(
     from akkudoktoreos.optimization.solution import PlanningOutcome
     from akkudoktoreos.server.rest.optimizecompat import (
         ConfiguredCompatibilityPlanningRequest,
-        configured_response,
     )
 
     responses: list[ConfigOptimizationResponse] = []
@@ -2333,11 +2384,12 @@ async def fastapi_optimize_config(
     def build_response(outcome: PlanningOutcome) -> None:
         """Build the response and check it as JSON, before the plan is published."""
         try:
-            response = configured_response(outcome, parameters)
-            # As FastAPI sends it: a gap in an unused part of the forecast (NaN) becomes null.
+            response = genetic_solution(outcome)
             TypeAdapter(ConfigOptimizationResponse).dump_json(
                 response, by_alias=True, warnings=False
             )
+        except LegacyRepresentationError:
+            raise
         except Exception as exc:
             # The message of the cause can contain values.
             raise ValueError(
@@ -2354,6 +2406,12 @@ async def fastapi_optimize_config(
             binary_discharge=True,
             before_publish=build_response,
         )
+    except LegacyRepresentationError as exc:
+        raise EOSProblem(
+            status=409,
+            title="Plan cannot be represented in the historical solution format",
+            detail=f"{exc} Use /v1/energy-management/run.",
+        ) from exc
     except ValueError as exc:
         raise EOSProblem(status=503, title="Optimization failed", detail=str(exc)) from exc
     if not responses:
@@ -2394,7 +2452,9 @@ async def fastapi_optimize(
         response, outcome = await optimize_hourly(parameters, start)
     except ValueError as exc:
         raise EOSProblem(status=422, title="Hourly planning failed", detail=str(exc)) from exc
-    request.app.state.hourly_optimization_outcome = outcome
+    request.app.state.hourly_optimization_outcome = HourlySnapshot.published(
+        parameters, response, outcome, get_ems().planning_outcome()
+    )
     return response
 
 
@@ -2411,15 +2471,17 @@ def get_pdf(request: Request) -> Response:
     The POST /optimize response includes the controls and series. For ongoing operation,
     use the energy-management run, plan and optimization solution APIs.
     """
-    outcome = getattr(request.app.state, "hourly_optimization_outcome", None)
-    if outcome is None:
+    snapshot: Optional[HourlySnapshot] = getattr(
+        request.app.state, "hourly_optimization_outcome", None
+    )
+    if snapshot is None:
         raise EOSProblem(
             status=404,
             title="Optimization solution report retrieval failed",
             detail="Submit an hourly optimization request to POST /optimize first.",
         )
     return Response(
-        content=optimization_report(outcome, hourly=True),
+        content=optimization_report(snapshot.outcome, hourly=True),
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="optimization-report.pdf"'},
     )

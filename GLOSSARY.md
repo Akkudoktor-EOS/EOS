@@ -7,12 +7,12 @@ user-facing docs use another name, it is listed under _Avoid_.
 ## Optimization
 
 **Optimization parameters**:
-The complete, valid input set handed to one optimizer for one optimization run.
+The validated device, forecast and operating data that OHMRAKEL42 uses for one planning run.
 _Avoid_: optimization input, request parameters
 
 **Fallback value**:
-A default or heuristic value that replaces an invalid or missing input while the optimization
-parameters are prepared, always reported as an error.
+A substitute defined for a specific missing or invalid input, such as the initial state
+of charge when both the request and recent measurements lack it.
 _Avoid_: dummy value, demo value
 
 ## AI-assisted development

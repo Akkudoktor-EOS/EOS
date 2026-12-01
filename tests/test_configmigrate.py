@@ -24,8 +24,8 @@ MIGRATION_PAIRS = [
         DIR_TESTDATA / "eos_config_minimal_now.json",
     ),
     (
-        DIR_TESTDATA / "eos_config_andreas_0_1_0.json",
-        DIR_TESTDATA / "eos_config_andreas_now.json",
+        DIR_TESTDATA / "eos_config_synthetic_0_1_0.json",
+        DIR_TESTDATA / "eos_config_synthetic_now.json",
     ),
     (
         DIR_TESTDATA / "eos_config_unstripped.json",
