@@ -1,9 +1,10 @@
 """Runtime comfort requirements from presence forecasts, never a fixed calendar."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from akkudoktoreos.prediction.presence import PresenceEstimate
 from akkudoktoreos.thermal.thermalmodels import TemperatureInterval, ThermalComfortBand
+from akkudoktoreos.utils.datetimeutil import UTC, to_datetime
 
 
 def apply_comfort_windows(
@@ -76,10 +77,17 @@ def comfort_bands_from_presence(
         raise ValueError("Heating lead must be a nonnegative integer number of seconds")
     if type(allow_warm_coasting) is not bool:
         raise ValueError("Warm coasting requires an explicit boolean declaration")
-    if len(estimates) > 288 or any(
-        (b.date_time - a.date_time).total_seconds() != 900 for a, b in zip(estimates, estimates[1:])
+    horizon_error = "Comfort conversion requires at most 288 contiguous quarter-hours"
+    if len(estimates) > 288:
+        raise ValueError(horizon_error)
+    slots = [
+        (estimate, to_datetime(UTC.convert(estimate.date_time), in_timezone="UTC"))
+        for estimate in estimates
+    ]
+    if any(
+        (later - start).total_seconds() != 900 for (_, start), (_, later) in zip(slots, slots[1:])
     ):
-        raise ValueError("Comfort conversion requires at most 288 contiguous quarter-hours")
+        raise ValueError(horizon_error)
     if unoccupied is None and reported_absence is None:
         return tuple(occupied for _ in estimates)
     absence_band = (
@@ -94,8 +102,8 @@ def comfort_bands_from_presence(
         else unoccupied
     )
     output = []
-    for i, estimate in enumerate(estimates):
-        end = estimate.date_time + timedelta(seconds=preheat_seconds)
+    for i, (estimate, start) in enumerate(slots):
+        end = start.add(seconds=preheat_seconds)
         if estimate.require_comfort or estimate.source == "unknown":
             output.append(occupied)
             continue
@@ -107,8 +115,8 @@ def comfort_bands_from_presence(
             continue
         required_later = any(
             later.require_comfort or later.source == "unknown"
-            for later in estimates[i:]
-            if later.date_time <= end
+            for later, later_start in slots[i:]
+            if later_start <= end
         )
         output.append(
             ThermalComfortBand(

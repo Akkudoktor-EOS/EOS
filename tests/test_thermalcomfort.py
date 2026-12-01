@@ -2,11 +2,13 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pandas as pd
 import pytest
 
 from akkudoktoreos.prediction.presence import PresenceEstimate
 from akkudoktoreos.thermal.thermalcomfort import comfort_bands_from_presence
 from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
 def test_runtime_morning_windows_preserve_deadlines_and_uncovered_presence():
@@ -41,11 +43,20 @@ def test_runtime_morning_windows_preserve_deadlines_and_uncovered_presence():
         apply_comfort_windows(starts, (occupied,) * 4, (windows[1], windows[0]))
 
 
-def test_presence_sets_runtime_bands_and_preheat_keeps_physical_warmup_possible():
-    start = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)
+@pytest.mark.parametrize(
+    ("time", "zone"),
+    [
+        ("2026-11-09T12:00:00Z", "UTC"),
+        ("2026-10-25T02:30:00+02:00", "Europe/Berlin"),
+    ],
+)
+def test_presence_sets_runtime_bands_and_preheat_keeps_physical_warmup_possible(
+    time: str, zone: str
+) -> None:
+    start = to_datetime(time, in_timezone=zone)
     estimates = [
         PresenceEstimate(
-            date_time=start + timedelta(minutes=i * 15),
+            date_time=pd.Timestamp(start.add(minutes=i * 15)).to_pydatetime(),
             probability=1.0 if i == 3 else 0.0,
             require_comfort=i == 3,
             source="history",
