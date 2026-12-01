@@ -6,13 +6,14 @@ is not a temperature measurement or a bound on sensor/model-parameter error.
 
 import math
 from bisect import bisect_right
-from datetime import datetime, timezone
+from datetime import datetime
 
 from pydantic import Field
 
 from akkudoktoreos.measurement.quality import MeasurementSample
 from akkudoktoreos.thermal.thermallearning import latest_measurement, measured_samples
 from akkudoktoreos.thermal.thermalmodels import FiniteNumber, ThermalModel, UTCDatetime
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
 class ThermalEmitterEstimate(ThermalModel):
@@ -145,9 +146,11 @@ def estimate_emitter_temperature(
         lower_temperature_c=lower,
         upper_temperature_c=upper,
         remaining_initial_uncertainty_c=width,
-        history_start=datetime.fromtimestamp(known_since, timezone.utc),
+        history_start=to_datetime(known_since, in_timezone="UTC"),
         estimated_at=now,
-        based_on_observed_at=min(last_room.date_time, last_water.date_time),
+        based_on_observed_at=min(
+            last_room.date_time, last_water.date_time, key=lambda dt: dt.timestamp()
+        ),
         continuous_history_seconds=end - known_since,
         used_segments=used,
         discarded_gap_segments=gaps,

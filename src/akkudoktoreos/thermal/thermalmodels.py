@@ -5,7 +5,7 @@ Electrical input uses watts. Effective RC parameters do not identify absolute
 thermal capacities, delivered heat, or COP.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Annotated, Self
 
 from pydantic import (
@@ -18,9 +18,11 @@ from pydantic import (
     model_validator,
 )
 
+from akkudoktoreos.utils.datetimeutil import UTC
+
 
 def _as_utc(value: datetime) -> datetime:
-    return value.astimezone(timezone.utc)
+    return UTC.convert(value)
 
 
 def _require_nonblank(value: str) -> str:

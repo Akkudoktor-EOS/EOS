@@ -12,7 +12,7 @@ from fastapi import APIRouter, Body
 from akkudoktoreos.core.coreabc import get_prediction
 from akkudoktoreos.prediction.presence import PresenceHistory
 from akkudoktoreos.server.rest.error import EOSProblem
-from akkudoktoreos.thermal.thermalabsences import AbsenceInput, AbsenceStore
+from akkudoktoreos.thermal.thermalabsences import AbsenceInput, AbsenceRecord, AbsenceStore
 
 router = APIRouter(prefix="/v1/thermal/absences", tags=["presence"])
 
@@ -36,11 +36,11 @@ def _store() -> AbsenceStore:
     return provider.absence_store()
 
 
-def _local(record: Any, store: AbsenceStore) -> dict[str, Any]:
+def _local(record: AbsenceRecord, store: AbsenceStore) -> dict[str, Any]:
     return {
         **record.model_dump(mode="json"),
-        "start": record.start.astimezone(store.tz).isoformat(),
-        "end": record.end.astimezone(store.tz).isoformat() if record.end else None,
+        "start": store.tz.convert(record.start).isoformat(),
+        "end": store.tz.convert(record.end).isoformat() if record.end is not None else None,
     }
 
 

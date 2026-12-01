@@ -6,7 +6,7 @@ It does not validate future appliance tracking or prove monetary savings.
 
 import math
 from bisect import bisect_right
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Literal
 
 import numpy as np
@@ -61,11 +61,11 @@ def latest_measurement(
 
 
 def _sample_at_indexed(
-    samples: list[MeasurementSample], stamps: list[float], at: datetime, max_age_seconds: int
+    samples: list[MeasurementSample], stamps: list[float], at: float, max_age_seconds: int
 ) -> float | None:
     if max_age_seconds <= 0:
         raise ValueError("Sample hold lease must be positive")
-    i = bisect_right(stamps, at.timestamp()) - 1
+    i = bisect_right(stamps, at) - 1
     if i < 0:
         return None
     row = samples[i]
@@ -73,7 +73,7 @@ def _sample_at_indexed(
         row.quality.status != "measured"
         or row.value is None
         or not math.isfinite(row.value)
-        or at.timestamp() - stamps[i] > max_age_seconds
+        or at - stamps[i] > max_age_seconds
     ):
         return None
     return row.value
@@ -87,7 +87,7 @@ def sample_values(
         return []
     rows = measured_samples(samples, max(times, key=lambda value: value.timestamp()))
     stamps = [row.date_time.timestamp() for row in rows]
-    return [_sample_at_indexed(rows, stamps, at, max_age_seconds) for at in times]
+    return [_sample_at_indexed(rows, stamps, at.timestamp(), max_age_seconds) for at in times]
 
 
 def rc2_transition(model: RoomModel, seconds: float) -> np.ndarray:
@@ -222,12 +222,7 @@ def estimate_thermal_state(
             # Time-weighted mean of the held measured value over the window; the
             # value before the first in-window sample is the last real sample.
             grid = [t_end - window + 60.0 * (i + 1) for i in range(int(window // 60))]
-            held = [
-                _sample_at_indexed(
-                    room, room_stamps, datetime.fromtimestamp(at, timezone.utc), max_age_seconds
-                )
-                for at in grid
-            ]
+            held = [_sample_at_indexed(room, room_stamps, at, max_age_seconds) for at in grid]
             held_values = [value for value in held if value is not None]
             if len(held_values) >= max(3, int(0.8 * len(grid))):
                 smoothed_room = float(sum(held_values) / len(held_values))
@@ -239,9 +234,7 @@ def estimate_thermal_state(
     while cursor < source.date_time.timestamp():
         if smoothed_room is not None and mass_at_center is None and cursor >= center:
             mass_at_center = mass
-        value = _sample_at_indexed(
-            room, room_stamps, datetime.fromtimestamp(cursor, timezone.utc), max_age_seconds
-        )
+        value = _sample_at_indexed(room, room_stamps, cursor, max_age_seconds)
         if value is not None:
             if long_gap_open:
                 # Never propagate a latent mass estimate across a long outage.
@@ -275,7 +268,7 @@ def estimate_thermal_state(
         probe_outdoor_t = [row.date_time.timestamp() for row in probe_outdoor]
         probe = center
         while probe < source.date_time.timestamp():
-            at = datetime.fromtimestamp(min(probe, now.timestamp()), timezone.utc)
+            at = min(probe, now.timestamp())
             if (
                 _sample_at_indexed(probe_power, probe_power_t, at, max_age_seconds) is None
                 or _sample_at_indexed(probe_outdoor, probe_outdoor_t, at, max_age_seconds) is None
@@ -309,8 +302,7 @@ def estimate_thermal_state(
     measured_projection_seconds = 0.0
     while cursor < start.timestamp():
         next_cursor = min(cursor + 60.0, start.timestamp())
-        observed = min(cursor, now.timestamp())
-        at = datetime.fromtimestamp(observed, timezone.utc)
+        at = min(cursor, now.timestamp())
         watts = _sample_at_indexed(power_rows, power_stamps, at, max_age_seconds)
         outside_c = _sample_at_indexed(outdoor_rows, outdoor_stamps, at, max_age_seconds)
         if watts is None or outside_c is None:
@@ -355,7 +347,7 @@ def estimate_thermal_state(
         "mass_history_restarted_after_gap": restarted_after_gap,
         "mass_history_hours": (source.date_time.timestamp() - segment_start) / 3600,
         "projection_seconds": start.timestamp() - source.date_time.timestamp(),
-        "projection_input_hold_assumed": start > now,
+        "projection_input_hold_assumed": start.timestamp() > now.timestamp(),
         "projection_measured_input_seconds": measured_projection_seconds,
         "projection_thermal_input_estimate_held": model_input_power_w is not None
         and heat_rows is None,

@@ -10,22 +10,28 @@ import json
 import os
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from akkudoktoreos.prediction.presence import PresenceAbsence
+from akkudoktoreos.utils.datetimeutil import UTC, DateTime, Timezone, to_datetime
 
 MAX_ENTRIES = 64
+
+
+def _instant(value: datetime) -> DateTime:
+    # Keep the offset of an aware input, including its fold or a wall time in a DST gap.
+    return to_datetime(UTC.convert(value), in_timezone="UTC")
 
 
 class AbsenceInput(BaseModel):
     """Body of a new or replaced absence. ``start`` defaults to now, ``end`` None = until revoked."""
 
+    # Pydantic parses REST date-time fields into standard datetimes, which may be naive.
     model_config = ConfigDict(extra="forbid")
     start: datetime | None = None
     end: datetime | None = None
@@ -48,7 +54,7 @@ class AbsenceRecord(BaseModel):
         """Aware bounds and a positive period."""
         if self.start.tzinfo is None or (self.end is not None and self.end.tzinfo is None):
             raise ValueError("Stored absence bounds must be timezone aware")
-        if self.end is not None and self.end <= self.start:
+        if self.end is not None and _instant(self.end) <= _instant(self.start):
             raise ValueError("Absence end must be after its start")
         return self
 
@@ -60,7 +66,10 @@ class AbsenceRecord(BaseModel):
 
     def active_at(self, now: datetime) -> bool:
         """True while the absence is running."""
-        return self.start <= now and (self.end is None or now < self.end)
+        instant = _instant(now)
+        return _instant(self.start) <= instant and (
+            self.end is None or instant < _instant(self.end)
+        )
 
 
 class AbsenceStore:
@@ -68,12 +77,13 @@ class AbsenceStore:
 
     def __init__(self, path: Path, timezone_name: str, history_days: int = 89) -> None:
         self.path = Path(path)
-        self.tz = ZoneInfo(timezone_name)
-        self.keep = timedelta(days=history_days + 2)
+        self.tz = Timezone(timezone_name)
+        self._retention_days = history_days + 2
         self._lock = threading.Lock()
 
     # -- helpers -------------------------------------------------------------------------
     def _aware(self, value: datetime) -> datetime:
+        # Attach the configured zone to naive REST clock times without changing their fold.
         return value if value.tzinfo is not None else value.replace(tzinfo=self.tz)
 
     def _read(self) -> list[AbsenceRecord]:
@@ -85,9 +95,8 @@ class AbsenceStore:
         except (
             Exception
         ) as exc:  # a damaged file must never stop planning, nor be overwritten silently
-            backup = self.path.with_name(
-                self.path.name + f".damaged-{int(datetime.now().timestamp())}"
-            )
+            stamp = to_datetime(in_timezone="UTC").int_timestamp
+            backup = self.path.with_name(self.path.name + f".damaged-{stamp}")
             os.replace(self.path, backup)
             logger.error(
                 f"Absence store unreadable ({exc}); moved to {backup.name}, starting empty"
@@ -95,7 +104,9 @@ class AbsenceStore:
             return []
 
     def _write(self, rows: list[AbsenceRecord], now: datetime) -> None:
-        rows = [r for r in rows if r.end is None or r.end > now - self.keep]
+        local_now = _instant(now).in_timezone(self.tz)
+        cutoff = to_datetime(local_now.subtract(days=self._retention_days), in_timezone="UTC")
+        rows = [r for r in rows if r.end is None or _instant(r.end) > cutoff]
         if len(rows) > MAX_ENTRIES:
             raise ValueError(f"At most {MAX_ENTRIES} stored absences")
         payload = {"version": 1, "absences": [json.loads(r.model_dump_json()) for r in rows]}
@@ -114,7 +125,7 @@ class AbsenceStore:
     def entries(self) -> list[AbsenceRecord]:
         """All stored entries, oldest first."""
         with self._lock:
-            return sorted(self._read(), key=lambda r: r.start)
+            return sorted(self._read(), key=lambda r: _instant(r.start))
 
     def planning_absences(self) -> tuple[PresenceAbsence, ...]:
         """Entries as presence absences for the planner."""
@@ -122,7 +133,7 @@ class AbsenceStore:
 
     def add(self, body: AbsenceInput, now: datetime | None = None) -> AbsenceRecord:
         """Store a new absence and return it with its id."""
-        now = now or datetime.now(timezone.utc)
+        now = now or to_datetime(in_timezone="UTC")
         with self._lock:
             rows = self._read()
             record = self._record(body, now, uuid.uuid4().hex[:12])
@@ -132,7 +143,7 @@ class AbsenceStore:
 
     def replace(self, ident: str, body: AbsenceInput, now: datetime | None = None) -> AbsenceRecord:
         """Create or replace the entry with this id (idempotent for clients that keep their own id)."""
-        now = now or datetime.now(timezone.utc)
+        now = now or to_datetime(in_timezone="UTC")
         with self._lock:
             rows = [r for r in self._read() if r.id != ident]
             record = self._record(body, now, ident)
@@ -142,27 +153,26 @@ class AbsenceStore:
 
     def revoke(self, ident: str, now: datetime | None = None) -> AbsenceRecord | None:
         """Back home: end a running entry now (kept for learning); delete a future or just-reported one."""
-        now = now or datetime.now(timezone.utc)
+        now = now or to_datetime(in_timezone="UTC")
+        instant = _instant(now)
         with self._lock:
             rows = self._read()
             target = next((r for r in rows if r.id == ident), None)
             if target is None:
                 return None
-            if target.start > now - timedelta(
+            if _instant(target.start) > instant.subtract(
                 seconds=60
             ):  # not yet running (or only just reported): nothing to keep
                 rows.remove(target)
-            elif target.end is None or target.end > now:
-                target = target.model_copy(
-                    update={"end": max(now, target.start + timedelta(seconds=1))}
-                )
+            elif target.end is None or _instant(target.end) > instant:
+                target = target.model_copy(update={"end": now})
                 rows = [target if r.id == ident else r for r in rows]
             self._write(rows, now)
             return target
 
     def back_home(self, now: datetime | None = None) -> list[AbsenceRecord]:
         """End every running absence now."""
-        now = now or datetime.now(timezone.utc)
+        now = now or to_datetime(in_timezone="UTC")
         ended = []
         for record in self.entries():
             if record.active_at(now):
@@ -171,23 +181,26 @@ class AbsenceStore:
                     ended.append(result)
         return ended
 
-    def summary(self, now: datetime | None = None) -> dict:
+    def summary(self, now: datetime | None = None) -> dict[str, Any]:
         """Entries plus the running and the next one, in the installation's time zone."""
-        now = now or datetime.now(timezone.utc)
+        now = now or to_datetime(in_timezone="UTC")
+        instant = _instant(now)
         rows = self.entries()
         active = next((r for r in rows if r.active_at(now)), None)
-        upcoming = next((r for r in rows if r.start > now), None)
+        upcoming = next((r for r in rows if _instant(r.start) > instant), None)
 
         def local(record: AbsenceRecord | None) -> dict[str, Any] | None:
             if record is None:
                 return None
             data = json.loads(record.model_dump_json())
-            data["start"] = record.start.astimezone(self.tz).isoformat()
-            data["end"] = record.end.astimezone(self.tz).isoformat() if record.end else None
+            data["start"] = _instant(record.start).in_timezone(self.tz).isoformat()
+            data["end"] = (
+                _instant(record.end).in_timezone(self.tz).isoformat() if record.end else None
+            )
             return data
 
         return {
-            "now": now.astimezone(self.tz).isoformat(),
+            "now": instant.in_timezone(self.tz).isoformat(),
             "timezone": str(self.tz),
             "active": local(active),
             "next": local(upcoming),

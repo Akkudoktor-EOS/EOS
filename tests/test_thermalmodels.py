@@ -119,6 +119,7 @@ def test_aware_iso_timestamps_are_normalized_to_utc():
     assert value.start_datetime == START
     assert value.start_datetime.utcoffset() == timedelta(0)
     assert value.end_datetime == START + timedelta(minutes=15)
+    assert value.model_dump(mode="json")["start_datetime"] == "2026-01-10T08:00:00Z"
 
 
 @pytest.mark.parametrize(
