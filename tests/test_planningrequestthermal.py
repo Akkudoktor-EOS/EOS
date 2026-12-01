@@ -9,7 +9,7 @@ configuration there is no thermal device.
 """
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, Optional
 
 import numpy as np
@@ -68,7 +68,7 @@ class FakePresence:
             raise ValueError("Presence forecast requires prospective intervals")
         estimates = []
         for start in starts:
-            local = start.astimezone(NOW.timezone)
+            local = to_datetime(start, in_timezone=NOW.timezone_name)
             away = 12 <= local.hour < 17
             estimates.append(
                 PresenceEstimate(
@@ -96,7 +96,7 @@ class FakePrediction:
         if key != "weather_temp_air" or not self.present:
             raise KeyError(key)
         origin = NOW.start_of("day")
-        index = [origin + timedelta(hours=h) for h in range(72)]
+        index = [origin.add(hours=h) for h in range(72)]
         return pd.Series([self.outdoor_c] * 72, index=pd.DatetimeIndex(index))
 
     def provider_by_id(self, provider_id: str) -> FakePresence:
@@ -106,29 +106,29 @@ class FakePrediction:
 
 def history(
     value: float, *, minutes: int = HISTORY_MINUTES, newest: Optional[float] = None
-) -> list[tuple[datetime, float]]:
+) -> list[tuple[DateTime, float]]:
     """A measured value every minute up to now; the last ``minutes`` of it, with a new value."""
-    rows: list[tuple[datetime, float]] = []
+    rows: list[tuple[DateTime, float]] = []
     for index in range(minutes + 1):
-        stamp = NOW - timedelta(minutes=minutes - index)
+        stamp = NOW.subtract(minutes=minutes - index)
         rows.append((stamp, value if newest is None or index < minutes else newest))
     return rows
 
 
-def power_history(running_minutes: int) -> list[tuple[datetime, float]]:
+def power_history(running_minutes: int) -> list[tuple[DateTime, float]]:
     """Heat source power: off before, running at 1200 W during the last minutes."""
-    rows: list[tuple[datetime, float]] = []
+    rows: list[tuple[DateTime, float]] = []
     for index in range(HISTORY_MINUTES + 1):
-        stamp = NOW - timedelta(minutes=HISTORY_MINUTES - index)
+        stamp = NOW.subtract(minutes=HISTORY_MINUTES - index)
         rows.append((stamp, 1200.0 if index > HISTORY_MINUTES - running_minutes else 5.0))
     return rows
 
 
-def heat_history(running_minutes: int) -> list[tuple[datetime, float]]:
+def heat_history(running_minutes: int) -> list[tuple[DateTime, float]]:
     """Delivered heat: none before, 3.2 kW during the last minutes."""
-    rows: list[tuple[datetime, float]] = []
+    rows: list[tuple[DateTime, float]] = []
     for index in range(HISTORY_MINUTES + 1):
-        stamp = NOW - timedelta(minutes=HISTORY_MINUTES - index)
+        stamp = NOW.subtract(minutes=HISTORY_MINUTES - index)
         rows.append((stamp, 3200.0 if index > HISTORY_MINUTES - running_minutes else 0.0))
     return rows
 
@@ -416,7 +416,7 @@ async def test_the_room_target_of_the_user_moves_the_occupied_band(
     age_minutes: int,
     occupied: tuple[float, float, float],
 ) -> None:
-    thermal_world["series"]["target"] = [(NOW - timedelta(minutes=age_minutes), value)]
+    thermal_world["series"]["target"] = [(NOW.subtract(minutes=age_minutes), value)]
     extra = with_zone(presence_area_id=None, target_measurement_key="target")
     extra["presence"] = {}
     task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
@@ -465,7 +465,7 @@ def no_room_history(world: dict[str, Any]) -> dict[str, Any]:
 
 
 def stale_power(world: dict[str, Any]) -> dict[str, Any]:
-    world["series"]["hp-power"] = [(NOW - timedelta(hours=1), 5.0)] + power_history(0)[:1]
+    world["series"]["hp-power"] = [(NOW.subtract(hours=1), 5.0)] + power_history(0)[:1]
     return THERMAL
 
 
@@ -583,9 +583,6 @@ async def test_unsupported_sources_are_left_out_with_a_message(
     )
 
 
-_ = (datetime, timezone)
-
-
 @pytest.mark.asyncio
 async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_device(
     config_eos: ConfigEOS, thermal_world: dict[str, Any]
@@ -593,8 +590,8 @@ async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_dev
     from akkudoktoreos.optimization.request import BlockedInterval
     from akkudoktoreos.prediction.presence import PresenceAbsence
 
-    block = BlockedInterval(start=NOW + timedelta(hours=3), end=NOW + timedelta(hours=5))
-    absence = PresenceAbsence(start=NOW + timedelta(hours=1), end=NOW + timedelta(hours=9))
+    block = BlockedInterval(start=NOW.add(hours=3), end=NOW.add(hours=5))
+    absence = PresenceAbsence(start=NOW.add(hours=1), end=NOW.add(hours=9))
     FakePresence.received = []
     config_eos.merge_settings_from_dict(THERMAL)
     task = await resolve_task(
@@ -660,7 +657,7 @@ async def test_the_planned_heat_never_draws_more_than_the_source_limit(
         assert 0.0 <= electric <= limit_w + 1e-6, (slot, electric)
 
 
-def defrost_in_the_last_minutes(minutes: int, heat_w: float) -> list[tuple[datetime, float]]:
+def defrost_in_the_last_minutes(minutes: int, heat_w: float) -> list[tuple[DateTime, float]]:
     """Delivered heat: 3.2 kW, but ``heat_w`` (heat taken from the room) in the last minutes."""
     defrost_start = NOW.subtract(minutes=minutes)
     return [
@@ -931,7 +928,7 @@ async def test_a_block_that_lets_the_room_fall_below_the_protection_minimum_is_r
     from akkudoktoreos.optimization.request import BlockedInterval
 
     thermal_world["prediction"].outdoor_c = -15.0
-    block = BlockedInterval(start=NOW - timedelta(hours=1), end=NOW + timedelta(hours=40))
+    block = BlockedInterval(start=NOW.subtract(hours=1), end=NOW.add(hours=40))
     task = await resolve_task(
         config_eos,
         DEVICES,
@@ -992,7 +989,7 @@ async def test_the_installation_band_follows_a_fresh_room_target_only(
     age_minutes: int,
     occupied: tuple[float, float, float],
 ) -> None:
-    thermal_world["series"]["room_target"] = [(NOW - timedelta(minutes=age_minutes), value)]
+    thermal_world["series"]["room_target"] = [(NOW.subtract(minutes=age_minutes), value)]
     extra = with_zone(
         presence_area_id=None, target_measurement_key="room_target", **INSTALLATION_ZONE
     )

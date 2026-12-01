@@ -1,6 +1,7 @@
 """Presence-driven comfort timing and warm-up opportunity, without device control."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+from typing import cast
 
 import pandas as pd
 import pytest
@@ -11,12 +12,13 @@ from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
-def test_runtime_morning_windows_preserve_deadlines_and_uncovered_presence():
+def test_runtime_morning_windows_preserve_deadlines_and_uncovered_presence() -> None:
+    """Explicit morning windows override only the covered slots."""
     from akkudoktoreos.thermal.thermalcomfort import apply_comfort_windows
     from akkudoktoreos.thermal.thermalmodels import TemperatureInterval
 
-    start = datetime(2026, 11, 9, 5, 45, tzinfo=timezone.utc)
-    starts = [start + timedelta(minutes=15 * i) for i in range(4)]
+    start = to_datetime("2026-11-09T05:45:00Z", in_timezone="UTC")
+    starts: list[datetime] = [start.add(minutes=15 * i) for i in range(4)]
     occupied = ThermalComfortBand(
         min_temperature_c=20.7, target_temperature_c=21, max_temperature_c=21.5
     )
@@ -142,7 +144,7 @@ class TestComfortBandsFromPresence:
         occupied, away = preferences()
         with pytest.raises(ValueError, match="explicit boolean"):
             comfort_bands_from_presence(
-                requirements([False]), occupied, away, allow_warm_coasting=value
+                requirements([False]), occupied, away, allow_warm_coasting=cast(bool, value)
             )
 
 
