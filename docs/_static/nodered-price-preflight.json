@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "EOS: validate prices before optimization",
     "disabled": false,
-    "info": "15-minute raw price preflight. Connect the two link outputs as described in the integration guide.",
+    "info": "15-minute raw price preflight. Connect the forecast reload and completion links as described in the integration guide.",
     "env": [
       {
         "name": "EOS_BASE_URL",
@@ -95,7 +95,7 @@
     "type": "function",
     "z": "eos_price_preflight",
     "name": "Validate prices before emitting optimization trigger",
-    "func": "const now = Date.now();\nconst window = msg.rcPriceWindow;\nconst validWindow = window && Number.isFinite(window.start) && Number.isFinite(window.end)\n    && window.end > window.start && now >= window.start && now < window.end;\nconst interval = 900000;\nconst expected = validWindow ? (window.end - window.start) / interval : 0;\nconst idx = validWindow ? Math.floor((now - window.start) / interval) : 0;\nconst values = msg.payload && msg.payload.data;\nconst finite = value => typeof value === \"number\" && Number.isFinite(value);\nconst entries = values && typeof values === \"object\" && !Array.isArray(values) ? Object.entries(values) : null;\nconst validValues = entries && entries.every(([time, value]) => Number.isFinite(Date.parse(time))\n    && (value === null || finite(value)));\nconst prices = new Map(validValues ? entries.map(([time, value]) => [Date.parse(time), value]) : []);\nlet remaining = 0;\nif (validWindow && Number.isInteger(expected)) {\n    for (let i = idx; i < expected; i++) {\n        if (finite(prices.get(window.start + i * interval))) remaining++;\n    }\n}\nconst complete = msg.statusCode === 200 && validWindow && validValues\n    && Number.isInteger(expected) && expected > idx && remaining === expected - idx;\nflow.set(\"rcPriceCoverage\", {\n    time: now,\n    date: validWindow ? new Date(window.start).toDateString() : null,\n    complete: !!complete,\n    current_slot: idx,\n    expected_slots: expected,\n    remaining_source_slots: remaining\n});\nconst recovery = flow.get(\"rcPredictionRecovery\");\nif (complete) {\n    // A cold-start update is still loading the other forecasts. The next regular\n    // request after the forecast reload builds the plan (at most five minutes).\n    if (recovery && recovery.status === \"loading\" && now - recovery.started < 300000) return null;\n    return msg.topic === \"rc_optimize\" ? [null, {topic: \"rc_optimize\"}] : null;\n}\nflow.set(\"rcError\", {time: now, message: \"EOS raw prices are missing for today's remaining slots\"});\nconst empty = msg.statusCode === 200 && validWindow && validValues\n    && !Array.from(prices).some(([time, value]) => time >= window.start && time < window.end && finite(value));\nif (empty && !flow.get(\"rcBusy\") && (!recovery || now - recovery.started >= 300000)) {\n    const base = String(env.get(\"EOS_BASE_URL\") || \"\").replace(/\\/$/, \"\");\n    if (!/^https?:\\/\\/[^/]+(?:\\/.*)?$/.test(base)) {\n        node.error(\"Configure EOS_BASE_URL before updating predictions\", msg);\n        return null;\n    }\n    flow.set(\"rcPredictionRecovery\", {started: now, status: \"loading\"});\n    node.status({fill: \"yellow\", shape: \"ring\", text: \"Loading EOS predictions\"});\n    return [{method: \"POST\", url: base + \"/v1/prediction/update\", payload: \"{}\",\n        headers: {\"Content-Type\": \"application/json\"}, requestTimeout: 240000}, null];\n}\nnode.error(\"EOS raw price coverage check failed\", msg);\nreturn null;\n",
+    "func": "const now = Date.now();\nconst window = msg.rcPriceWindow;\nconst validWindow = window && Number.isFinite(window.start) && Number.isFinite(window.end)\n    && window.end > window.start && now >= window.start && now < window.end;\nconst interval = 900000;\nconst expected = validWindow ? (window.end - window.start) / interval : 0;\nconst idx = validWindow ? Math.floor((now - window.start) / interval) : 0;\nconst values = msg.payload && msg.payload.data;\nconst finite = value => typeof value === \"number\" && Number.isFinite(value);\nconst entries = values && typeof values === \"object\" && !Array.isArray(values) ? Object.entries(values) : null;\nconst validValues = entries && entries.every(([time, value]) => Number.isFinite(Date.parse(time))\n    && (value === null || finite(value)));\nconst prices = new Map(validValues ? entries.map(([time, value]) => [Date.parse(time), value]) : []);\nlet remaining = 0;\nif (validWindow && Number.isInteger(expected)) {\n    for (let i = idx; i < expected; i++) {\n        if (finite(prices.get(window.start + i * interval))) remaining++;\n    }\n}\nconst complete = msg.statusCode === 200 && validWindow && validValues\n    && Number.isInteger(expected) && expected > idx && remaining === expected - idx;\nflow.set(\"rcPriceCoverage\", {\n    time: now,\n    date: validWindow ? new Date(window.start).toDateString() : null,\n    complete: !!complete,\n    current_slot: idx,\n    expected_slots: expected,\n    remaining_source_slots: remaining\n});\nconst recovery = flow.get(\"rcPredictionRecovery\");\nconst pending = recovery && recovery.status !== \"ready\";\nif (complete && !pending) {\n    return msg.topic === \"rc_optimize\" ? [null, {topic: \"rc_optimize\"}] : null;\n}\nconst empty = msg.statusCode === 200 && validWindow && validValues\n    && !Array.from(prices).some(([time, value]) => time >= window.start && time < window.end && finite(value));\nif (!complete) {\n    flow.set(\"rcError\", {time: now, message: \"EOS raw prices are missing for today's remaining slots\"});\n}\nif ((empty || (complete && pending)) && !flow.get(\"rcBusy\")\n    && (!recovery || now - recovery.started >= 300000)) {\n    const base = String(env.get(\"EOS_BASE_URL\") || \"\").replace(/\\/$/, \"\");\n    if (!/^https?:\\/\\/[^/]+(?:\\/.*)?$/.test(base)) {\n        node.error(\"Configure EOS_BASE_URL before updating predictions\", msg);\n        return null;\n    }\n    flow.set(\"rcPredictionRecovery\", {started: now, status: \"loading\"});\n    node.status({fill: \"yellow\", shape: \"ring\", text: \"Loading EOS predictions\"});\n    return [{method: \"POST\", url: base + \"/v1/prediction/update\", payload: \"{}\",\n        headers: {\"Content-Type\": \"application/json\"}, requestTimeout: 240000,\n        rcRecoveryStarted: now}, null];\n}\nif (!complete) node.error(\"EOS raw price coverage check failed\", msg);\nreturn null;\n",
     "outputs": 2,
     "timeout": 0,
     "noerr": 0,
@@ -148,7 +148,7 @@
     "type": "function",
     "z": "eos_price_preflight",
     "name": "Refresh input forecasts after successful update",
-    "func": "const state = flow.get(\"rcPredictionRecovery\") || {};\nflow.set(\"rcPredictionRecovery\", {...state, finished: Date.now(),\n    status: msg.statusCode === 200 ? \"loaded\" : \"failed\", http_status: msg.statusCode});\nif (msg.statusCode !== 200) {\n    node.error(\"EOS prediction update failed: \" + msg.statusCode, msg);\n    return null;\n}\nreturn {topic: \"refresh\"};\n",
+    "func": "const state = flow.get(\"rcPredictionRecovery\");\nif (!state || state.status !== \"loading\" || msg.rcRecoveryStarted !== state.started) return null;\nif (msg.statusCode !== 200) {\n    flow.set(\"rcPredictionRecovery\", {...state, status: \"failed\", http_status: msg.statusCode});\n    node.error(\"EOS prediction update failed: \" + msg.statusCode, msg);\n    return null;\n}\nflow.set(\"rcPredictionRecovery\", {...state, status: \"reloading\", http_status: msg.statusCode});\nnode.status({fill: \"yellow\", shape: \"ring\", text: \"Waiting for forecast reload completion\"});\nreturn {topic: \"refresh\", rcRecoveryStarted: state.started};\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -175,6 +175,36 @@
     "wires": []
   },
   {
+    "id": "rc_forecast_reload_complete",
+    "type": "link in",
+    "z": "eos_price_preflight",
+    "name": "Forecast inputs reloaded",
+    "links": [],
+    "x": 65,
+    "y": 380,
+    "wires": [
+      [
+        "rc_forecast_reload_ack"
+      ]
+    ]
+  },
+  {
+    "id": "rc_forecast_reload_ack",
+    "type": "function",
+    "z": "eos_price_preflight",
+    "name": "Allow next timer after forecast reload",
+    "func": "const state = flow.get(\"rcPredictionRecovery\");\nif (!state || state.status !== \"reloading\" || msg.rcRecoveryStarted !== state.started) return null;\nflow.set(\"rcPredictionRecovery\", {...state, status: \"ready\", finished: Date.now()});\nnode.status({fill: \"green\", shape: \"dot\", text: \"Forecast inputs reloaded\"});\nreturn null;\n",
+    "outputs": 0,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 320,
+    "y": 380,
+    "wires": []
+  },
+  {
     "id": "rc_price_errors",
     "type": "catch",
     "z": "eos_price_preflight",
@@ -184,7 +214,8 @@
       "rc_price_raw_http",
       "rc_price_raw_check",
       "rc_prediction_recovery_http",
-      "rc_prediction_recovery_done"
+      "rc_prediction_recovery_done",
+      "rc_forecast_reload_ack"
     ],
     "uncaught": false,
     "x": 220,

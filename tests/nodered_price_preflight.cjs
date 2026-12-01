@@ -37,7 +37,10 @@ function harness(timestamp = '2026-10-10T22:49:00+02:00') {
         }
         return {...request, statusCode: 200, payload: {data: values, tz: 'Europe/Berlin', dtype: 'float64'}};
     }
-    return {call, response, flow, errors, sandbox, advance: ms => {now += ms;}};
+    function startRecovery() {
+        return call('rc_price_raw_check', {...response(), payload: {data: {}}})[0];
+    }
+    return {call, response, startRecovery, flow, errors, sandbox, advance: ms => {now += ms;}};
 }
 
 test('optimization trigger is only downstream of the completed price check', () => {
@@ -48,6 +51,9 @@ test('optimization trigger is only downstream of the completed price check', () 
     assert.deepEqual(byId.get('rc_price_raw_http').wires, [['rc_price_raw_check']]);
     assert.deepEqual(byId.get('rc_price_raw_check').wires, [['rc_prediction_recovery_http'], ['rc_optimize_ready']]);
     assert.equal(byId.get('rc_price_raw_check').outputs, 2);
+    assert.deepEqual(byId.get('rc_prediction_recovery_done').wires, [['rc_refresh_forecasts']]);
+    assert.deepEqual(byId.get('rc_forecast_reload_complete').wires, [['rc_forecast_reload_ack']]);
+    assert.deepEqual(byId.get('rc_forecast_reload_ack').wires, []);
     assert(!nodes.some(node => /mqtt|home-connect|mysql/.test(node.type)));
     for (const node of nodes.filter(node => node.type === 'function')) new vm.Script(`(function() {${node.func}\n})`);
 });
@@ -158,13 +164,12 @@ test('busy optimization suppresses cold-start recovery', () => {
     assert.equal(h.flow.get('rcPredictionRecovery'), undefined);
 });
 
-test('successful recovery refreshes forecasts and waits for the next optimization request', () => {
+test('a failed prediction update does not reload forecasts or allow optimization', () => {
     const h = harness();
-    assert.deepEqual(h.call('rc_prediction_recovery_done', {statusCode: 200}), {topic: 'refresh'});
-    assert.equal(h.flow.get('rcPredictionRecovery').status, 'loaded');
-    assert.deepEqual(byId.get('rc_prediction_recovery_done').wires, [['rc_refresh_forecasts']]);
-    assert.equal(h.call('rc_prediction_recovery_done', {statusCode: 500}), null);
+    const update = h.startRecovery();
+    assert.equal(h.call('rc_prediction_recovery_done', {...update, statusCode: 500}), null);
     assert.equal(h.flow.get('rcPredictionRecovery').status, 'failed');
+    assert.equal(h.call('rc_price_raw_check', h.response()), null);
 });
 
 test('missing EOS URL blocks HTTP requests and recovery', () => {
@@ -188,7 +193,7 @@ if (process.env.EOS_PRICE_TEST_SERIES) {
 
 test('the catch node handles only the preflight nodes, not the rest of the tab', () => {
     const scoped = ['rc_price_raw_url', 'rc_price_raw_http', 'rc_price_raw_check',
-        'rc_prediction_recovery_http', 'rc_prediction_recovery_done'];
+        'rc_prediction_recovery_http', 'rc_prediction_recovery_done', 'rc_forecast_reload_ack'];
     const catchNode = byId.get('rc_price_errors');
     assert.deepEqual(catchNode.scope, scoped);
     assert.equal(catchNode.uncaught, false);
@@ -207,22 +212,44 @@ test('HTTP timeouts travel with the message, as the HTTP request node reads them
 
 test('complete prices wait for a running cold-start recovery and its forecast reload', () => {
     const h = harness();
-    assert(h.call('rc_price_raw_check', {...h.response(), payload: {data: {}}})[0]);
+    const update = h.startRecovery();
     assert.equal(h.flow.get('rcPredictionRecovery').status, 'loading');
     assert.equal(h.call('rc_price_raw_check', h.response()), null);
     assert.equal(h.flow.get('rcPriceCoverage').complete, true);
-    assert.deepEqual(h.call('rc_prediction_recovery_done', {statusCode: 200}), {topic: 'refresh'});
+    const reload = h.call('rc_prediction_recovery_done', {...update, statusCode: 200});
+    assert.deepEqual(reload, {topic: 'refresh', rcRecoveryStarted: update.rcRecoveryStarted});
+    assert.equal(h.flow.get('rcPredictionRecovery').status, 'reloading');
+    assert.equal(h.call('rc_price_raw_check', h.response()), null);
+    assert.equal(h.call('rc_forecast_reload_ack', {topic: 'refresh'}), null);
+    assert.equal(h.flow.get('rcPredictionRecovery').status, 'reloading');
+    assert.equal(h.call('rc_forecast_reload_ack', reload), null);
+    assert.equal(h.flow.get('rcPredictionRecovery').status, 'ready');
+    assert.equal(h.call('rc_price_raw_check', h.response('refresh')), null);
     assert.deepEqual(h.call('rc_price_raw_check', h.response()), [null, {topic: 'rc_optimize'}]);
 });
 
-test('a recovery without an answer holds optimization for at most five minutes', () => {
-    const h = harness();
-    assert(h.call('rc_price_raw_check', {...h.response(), payload: {data: {}}})[0]);
-    h.advance(299999);
-    assert.equal(h.call('rc_price_raw_check', h.response()), null);
-    h.advance(1);
-    assert.deepEqual(h.call('rc_price_raw_check', h.response()), [null, {topic: 'rc_optimize'}]);
-});
+for (const stage of ['prediction update', 'forecast reload']) {
+    test(`a missing ${stage} completion retries recovery without allowing optimization`, () => {
+        const h = harness();
+        const originalUpdate = {...h.startRecovery(), statusCode: 200};
+        const originalReload = stage === 'forecast reload'
+            ? h.call('rc_prediction_recovery_done', originalUpdate)
+            : null;
+        h.advance(299999);
+        assert.equal(h.call('rc_price_raw_check', h.response()), null);
+        h.advance(1);
+        const [retry, optimization] = h.call('rc_price_raw_check', h.response());
+        assert.equal(retry.method, 'POST');
+        assert.equal(optimization, null);
+        assert.notEqual(retry.rcRecoveryStarted, originalUpdate.rcRecoveryStarted);
+        assert.equal(h.call('rc_prediction_recovery_done', originalUpdate), null);
+        const reload = h.call('rc_prediction_recovery_done', {...retry, statusCode: 200});
+        if (originalReload) assert.equal(h.call('rc_forecast_reload_ack', originalReload), null);
+        assert.equal(h.call('rc_price_raw_check', h.response()), null);
+        assert.equal(h.call('rc_forecast_reload_ack', reload), null);
+        assert.deepEqual(h.call('rc_price_raw_check', h.response()), [null, {topic: 'rc_optimize'}]);
+    });
+}
 
 test('a day that starts at 01:00 after a DST change at midnight ends at the next midnight', () => {
     const timezone = process.env.TZ;

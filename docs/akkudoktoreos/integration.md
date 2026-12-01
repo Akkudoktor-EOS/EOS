@@ -44,9 +44,11 @@ Node-RED nodes and EOS's raw price series API. Import the JSON through the edito
 3. Connect **Validated: build fresh optimize request** to the function that reads current
    SoCs, forecasts and configuration and builds your `POST /v1/optimize` request. The output
    contains only the trigger topic; it does not forward the price HTTP response as a request body.
-4. Connect **Reload all forecast inputs** to your existing forecast readers. After a successful
-   cold-start prediction update, reload every input and let the next regular timer request a plan.
-   Do not connect this refresh output directly to the optimizer.
+4. Connect **Reload all forecast inputs** to your existing forecast readers. Once all inputs
+   have been refreshed successfully, send the message to **Forecast inputs reloaded**,
+   preserving its `msg.rcRecoveryStarted` value. If your request builder already fetches and
+   validates every forecast on demand, connect these two links directly. The next regular
+   timer requests the plan after completion.
 
 The example reads `/v1/prediction/series` with `processing=raw`. The default resampled
 `/v1/prediction/list` response can interpolate missing numeric values, which would hide gaps.
@@ -56,12 +58,13 @@ slots do not block the remaining day. Truncated responses, missing future slots,
 and responses crossing midnight do block a new optimization trigger. Background checks with
 other topics update coverage without starting optimization.
 
-An empty raw series after a server restart can request `POST /v1/prediction/update` once
-per five minutes, provided `flow.rcBusy` is false. Set that flag during your optimization
-request if your integration uses it. Partial price gaps do not start this recovery path.
-While the update runs, at most five minutes, complete prices do not start an optimization;
-the next regular timer after the forecast reload does. The price read times out after 30
-seconds, the update after 240 seconds (`msg.requestTimeout`).
+An empty raw series after a server restart can request `POST /v1/prediction/update`, provided
+`flow.rcBusy` is false. Set that flag during your optimization request if your integration
+uses it. Partial price gaps do not start this recovery path. If the update or reload
+completion is missing, a subsequent check with empty or complete prices retries the update
+after five minutes. Plan requests wait for completion. If you imported an earlier version of
+this example, add the **Forecast inputs reloaded** connection when replacing it.
+The price read times out after 30 seconds, the update after 240 seconds (`msg.requestTimeout`).
 `flow.rcPriceCoverage` records the check; `flow.rcPredictionRecovery` records recovery progress.
 Handle HTTP/validation failures in your existing plan-age fallback rather than executing an
 old plan as a fresh result.
@@ -72,7 +75,7 @@ publication coverage against your provider when that distinction matters. The ch
 validate tomorrow's prices, other forecasts, SoC freshness or device commands; keep those checks
 in your existing integration. See [the upgrade guide](upgrade-ohmrakel42.md) for API contracts.
 
-The example does not run on deployment and its link outputs are initially unconnected.
+The example does not run on deployment and its forecast links are initially unconnected.
 Run its Function-node regression tests with `node --test tests/nodered_price_preflight.cjs`.
 
 ## Home Assistant
