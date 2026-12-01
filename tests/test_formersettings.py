@@ -130,6 +130,18 @@ class TestMigration:
             profiles[version] = batteries["bat1"].battery_profile
         assert profiles == {"0.4.0rc3": "legacy-flat", "0.5.0": "generic-lfp"}
 
+    @pytest.mark.parametrize("general", ["invalid", ["invalid"]])
+    def test_device_migration_without_a_usable_general_section(
+        self, general: str | list[str], config_eos: ConfigEOS
+    ) -> None:
+        """Recover device defaults when the old general settings have the wrong shape."""
+        data = {"general": general, "devices": {"batteries": {"storage": {}}}}
+        devices = SettingsEOSDefaults(**configmigrate.migrate_file_data(data)).devices
+        assert devices.batteries
+        storage = devices.batteries["storage"]
+        assert storage.effective_nominal_capacity_wh == 8000
+        assert storage.effective_max_charge_power_w == 5000.0
+
     @pytest.mark.parametrize("version", ["0.2.0", "0.3.0"])
     def test_stable_device_lists_keep_omitted_defaults(
         self, version: str, tmp_path: Path, config_eos: ConfigEOS

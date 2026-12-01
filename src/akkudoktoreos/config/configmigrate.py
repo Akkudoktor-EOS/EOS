@@ -385,6 +385,8 @@ def _convert_devices_before_profiles(config_data: Dict[str, Any]) -> Dict[str, A
         return config_data
     former_version = is_former_version(config_data)
     direct_marketing = uses_direct_marketing(config_data)
+    general = config_data.get("general")
+    has_version = isinstance(general, dict) and bool(general.get("version"))
 
     def convert(group: str, item: Any) -> Any:
         if not isinstance(item, dict) or any(key in item for key in PROFILE_KEYS):
@@ -394,7 +396,7 @@ def _convert_devices_before_profiles(config_data: Dict[str, Any]) -> Dict[str, A
         # Historical unversioned exports left the installation defaults out. A
         # versioned profile-based file may omit the same fields deliberately.
         if (
-            not (config_data.get("general") or {}).get("version")
+            not has_version
             and group in ("batteries", "electric_vehicles")
             and not any(key in item for key in _BATTERY_PROFILE_KEYS)
         ):
