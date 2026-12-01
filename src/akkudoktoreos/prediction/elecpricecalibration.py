@@ -73,6 +73,7 @@ def _quantile(values: Any, probability: Any, upper: Any) -> Any:
 
 
 def new_archive(basis_version: Any) -> Any:
+    """Create an empty archive for the named residual-load model basis."""
     if not isinstance(basis_version, str) or not basis_version:
         raise ValueError("basis version is required")
     return {"schema_version": SCHEMA_VERSION, "basis_version": basis_version, "entries": {}}
@@ -223,6 +224,7 @@ def fit_parameters(
 def apply_parameters(
     raw_q: Any, forecast_hours: Any, model_day: Any, parameters: Any, *, mode: Any
 ) -> Any:
+    """Return a copy of the quantiles with corrections for lead days four and five."""
     day = _day(model_day)
     hours = _validate_hours(forecast_hours, day)
     result = _validate_raw(raw_q, len(hours))

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from akkudoktoreos.prediction.elecpriceresidualloadcore import local_day_hours, week_start
-from akkudoktoreos.utils.datetimeutil import to_duration
+from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 ZONE = "Europe/Berlin"
 DAMP = {2: 0.8, 3: 0.6, 4: 0.5, 5: 0.4}
@@ -40,9 +40,21 @@ CHANGES = [
 FEATURES = {"half": RAMPS + PROFILE, "revision": RAMPS + PROFILE + CHANGES}
 
 
+def _market_day(value: dt.date | str) -> dt.date:
+    """Read the calendar date as supplied, including in ISO timestamps with an offset."""
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    parsed = to_datetime(value, in_timezone=ZONE)
+    if len(value) > 10 and value[4:5] == value[7:8] == "-" and value[10] in "T ":
+        return to_datetime(value[:10], in_timezone=ZONE).date()
+    return parsed.date()
+
+
 def hours(day: dt.date | str) -> pd.DatetimeIndex:
     """Return the UTC hours of a local market day."""
-    return local_day_hours(pd.Timestamp(day).date())
+    return local_day_hours(_market_day(day))
 
 
 def feature_frame(
@@ -52,7 +64,7 @@ def feature_frame(
     issue_date: dt.date | str,
 ) -> pd.DataFrame | None:
     """Build revision features after validating the issue and target grids."""
-    day = pd.Timestamp(issue_date).date()
+    day = _market_day(issue_date)
     tomorrow = day + to_duration((1, 0, 0, 0))
     expected = hours(tomorrow)
     targets = pd.DatetimeIndex(
@@ -118,7 +130,7 @@ def apply_revision(
     issue_date: dt.date | str,
 ) -> pd.Series:
     """Apply the fitted corrections when the weights match the issue week."""
-    day = pd.Timestamp(issue_date).date()
+    day = _market_day(issue_date)
     monday = week_start(day)
     output = frame.point.copy()
     if weights.get("week") != monday.isoformat():
