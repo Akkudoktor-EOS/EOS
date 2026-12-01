@@ -90,7 +90,7 @@
 | Name | Type | Read-Only | Default | Description |
 | ---- | ---- | --------- | ------- | ----------- |
 | effort | `<enum 'SearchEffort'>` | `rw` | `NORMAL` | Search effort [LOW | NORMAL | HIGH]. Sets the resolution of the state grid and the number of passes over the devices. |
-| time_budget_seconds | `Optional[float]` | `rw` | `None` | Time after which the search starts no further moves [s]. The result is never worse than the start plan; a move in progress is finished. None means no limit, the search then ends when no move improves the plan. |
+| time_budget_seconds | `Optional[float]` | `rw` | `None` | Time after which the optimizer stops starting new search moves [s]. A move in progress finishes, and the planner may still try a bounded heat fallback for sources with no heat scheduled. The result is never worse than the start plan. None means no time limit. |
 :::
 <!-- pyml enable line-length -->
 

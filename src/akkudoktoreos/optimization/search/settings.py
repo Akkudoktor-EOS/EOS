@@ -66,7 +66,8 @@ class SearchSettings:
         vehicle_frozen_view: A vehicle is also planned against batteries that do not discharge;
             the guard takes that plan if it is better.
         max_passes: Maximum number of passes over the devices.
-        time_budget_s: Stop starting new moves after this time; None for no limit.
+        time_budget_s: Stop starting new optimization moves after this time; None for no limit.
+            A timed-out plan can still get a fast heat seed before it is returned.
         min_improvement_eur: A move is accepted only if the objective falls by more than this.
         appliance_joint_limit: Cycles of one appliance are searched jointly while the
             number of combinations is at most this.

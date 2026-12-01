@@ -22,6 +22,7 @@ from akkudoktoreos.optimization.objective import Objective, ObjectiveBreakdown
 from akkudoktoreos.optimization.search import appliances
 from akkudoktoreos.optimization.search.actions import (
     drop_cut_charge,
+    import_headroom,
     normalize_discharge,
 )
 from akkudoktoreos.optimization.search.checks import Violation, check_plan, repair_plan
@@ -30,6 +31,7 @@ from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpa
 from akkudoktoreos.optimization.search.warmstart import (
     empty_plan,
     secure_full_charge,
+    thermal_rule_heat,
     vehicle_rule_plan,
 )
 
@@ -380,9 +382,36 @@ class DeviceSearch:
         self._adopt(plan)
         start = self._breakdown
         self._run(affected)
+        if self.problem.thermal and self._out_of_time():
+            self._finish_timed_out_heat()
         return _Outcome(
             self._plan, self._sim, self._breakdown, start, list(self._trace), self._stats
         )
+
+    def _finish_timed_out_heat(self) -> None:
+        """Offer a bounded heat seed for any source still off when the search ran out of time."""
+        problem = self.problem
+        limited_import = problem.grid.import_limit_w is not None
+        for device, unit in enumerate(problem.thermal):
+            thermal = self._sim.thermal
+            if thermal is None or self._plan.thermal_heat_w[device].any():
+                continue
+            available_wh = np.full(problem.slots, np.inf)
+            if limited_import:
+                available_wh = (
+                    np.maximum(import_headroom(problem, self._sim), 0.0)
+                    + self._sim.grid_export_wh
+                    + self._sim.export_curtailed_wh
+                )
+            heat = thermal_rule_heat(
+                unit,
+                thermal.temperature_c[device][1:, 0],
+                thermal.electric_wh[device] + available_wh,
+            )
+            if heat.any():
+                candidate = self._plan.copy()
+                candidate.thermal_heat_w[device] = heat
+                self._consider(candidate, "thermal", preserve_grid_limit=limited_import)
 
     def _run(self, affected: Sequence[DeviceRef]) -> None:
         """Improve the current plan: the event phase, then passes until nothing improves."""
@@ -431,7 +460,7 @@ class DeviceSearch:
         earlier = self._sim.soc_pct[:, :slot]
         return self.objective.evaluate(plan, result, earlier).total_eur
 
-    def _consider(self, candidate: Plan, kind: str) -> bool:
+    def _consider(self, candidate: Plan, kind: str, *, preserve_grid_limit: bool = False) -> bool:
         """The guard: take the candidate if the exact objective falls; return whether it was taken.
 
         Every move of every device, the heat plan of the linear program included, goes through
@@ -441,6 +470,7 @@ class DeviceSearch:
         are bounded), so the sequence of plans converges and cannot return to an earlier plan:
         a two-cycle between the heat plan and the electric plans is impossible. No holding price
         or round limit is needed for that; the time budget only stops the search early.
+        A timed-out heat seed also has to keep the current import excess from growing in any slot.
         """
         clock = time.perf_counter()
         eps = self.settings.min_improvement_eur
@@ -458,18 +488,23 @@ class DeviceSearch:
             if promising:
                 result = simulate(self.problem, candidate)
                 self._stats.full_simulations += 1
-                breakdown = self.objective.evaluate(candidate, result)
-                if breakdown.total_eur < self._breakdown.total_eur - eps:
-                    self._plan, self._sim, self._breakdown = candidate, result, breakdown
-                    self._version += 1
-                    self._trace.append(breakdown.total_eur)
-                    accepted = True
-                else:
-                    excess = breakdown.total_eur - self._breakdown.total_eur
-                    self._stats.excess_eur[kind] = self._stats.excess_eur.get(kind, 0.0) + excess
-                    self._stats.excess_max_eur[kind] = max(
-                        self._stats.excess_max_eur.get(kind, excess), excess
-                    )
+                if not preserve_grid_limit or not np.any(
+                    result.import_excess_wh > self._sim.import_excess_wh + 1e-6
+                ):
+                    breakdown = self.objective.evaluate(candidate, result)
+                    if breakdown.total_eur < self._breakdown.total_eur - eps:
+                        self._plan, self._sim, self._breakdown = candidate, result, breakdown
+                        self._version += 1
+                        self._trace.append(breakdown.total_eur)
+                        accepted = True
+                    else:
+                        excess = breakdown.total_eur - self._breakdown.total_eur
+                        self._stats.excess_eur[kind] = (
+                            self._stats.excess_eur.get(kind, 0.0) + excess
+                        )
+                        self._stats.excess_max_eur[kind] = max(
+                            self._stats.excess_max_eur.get(kind, excess), excess
+                        )
             else:
                 self._count(self._stats.pruned, kind)
             self._count(self._stats.accepted if accepted else self._stats.rejected, kind)

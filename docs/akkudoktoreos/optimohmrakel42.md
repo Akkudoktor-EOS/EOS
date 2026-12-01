@@ -67,8 +67,11 @@ and can report a target and lower limit below protection.
 | `devices.grid_connection.import_limit_w`, `export_limit_w` | Limits at the grid connection point |
 | `devices.grid_connection.import_limit_penalty_eur_per_kwh` | Price of exceeding the import limit, default 10 |
 | `devices.heat_sources.<id>.comfort_penalty_eur_per_kh`, `protection_penalty_eur_per_kh` | Default 100 and 1000 |
-| `optimization.search.time_budget_seconds` | Stop starting new moves after this time |
+| `optimization.search.time_budget_seconds` | Stop starting new search moves after this time |
 | `optimization.search.effort` | `LOW`, `NORMAL` (default) or `HIGH` |
+
+After the time budget expires, the planner finishes a move in progress and may try a bounded
+heat fallback for sources with no heat scheduled.
 
 All settings are listed in the [configuration reference](../_generated/config.md) with their
 scope label `OHMRAKEL42`.

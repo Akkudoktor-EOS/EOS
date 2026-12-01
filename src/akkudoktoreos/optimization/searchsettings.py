@@ -35,9 +35,10 @@ class SearchCommonSettings(SettingsBaseModel):
         json_schema_extra={
             "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
-                "Time after which the search starts no further moves [s]. The result is never "
-                "worse than the start plan; a move in progress is finished. None means no limit, "
-                "the search then ends when no move improves the plan."
+                "Time after which the optimizer stops starting new search moves [s]. A move in "
+                "progress finishes, and the planner may still try a bounded heat fallback for "
+                "sources with no heat scheduled. The result is never worse than the start plan. "
+                "None means no time limit."
             ),
             "examples": [None, 30.0],
         },

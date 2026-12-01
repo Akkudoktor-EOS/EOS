@@ -2,6 +2,7 @@
 
 import itertools
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import numpy as np
@@ -10,7 +11,9 @@ import test_searchscenarios as sc
 
 from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.inverter import InverterParams
+from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
+from akkudoktoreos.optimization.kernel.problem import GridConnection
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
 from akkudoktoreos.optimization.search import (
     DeviceRef,
@@ -44,6 +47,7 @@ def small_house(
     pv: Any = None,
     max_electric_power_w: Optional[float] = None,
     under_weight: Any = None,
+    first_slot_fraction: float = 1.0,
 ) -> tuple[PlanningProblem, Objective]:
     """Return a house with only the heat pump (a base load, no storage)."""
     direct = kind == "direct"
@@ -62,15 +66,19 @@ def small_house(
         reference_room_c=bands[-1].target_temperature_c,
         max_electric_power_w=max_electric_power_w,
         under_weight=under_weight,
+        first_slot_fraction=first_slot_fraction,
     )
+    load_wh = np.full(slots, 60.0)
+    load_wh[0] *= first_slot_fraction
     problem = PlanningProblem(
         slot_duration_h=0.25,
         pv_wh=np.zeros(slots) if pv is None else np.asarray(pv, dtype=float),
-        load_wh=np.full(slots, 60.0),
+        load_wh=load_wh,
         import_price_per_wh=np.broadcast_to(np.asarray(price, dtype=float), (slots,)).copy(),
         feed_in_tariff_per_wh=np.zeros(slots),
         inverters=(InverterParams(max_power_w=8000.0, battery_index=None),),
         thermal=(unit,),
+        first_slot_fraction=first_slot_fraction,
     )
     return problem, Objective(problem, ObjectiveSettings())
 
@@ -454,6 +462,170 @@ def _slot_power_w(problem: PlanningProblem, plan: Plan) -> np.ndarray:
     result = simulate(problem, plan)
     assert result.thermal is not None
     return result.thermal.electric_wh[0] / problem.thermal[0].slot_hours
+
+
+class TestThermalStart:
+    @pytest.mark.parametrize("all_blocked", [False, True])
+    def test_initial_simulation_can_use_the_search_budget(
+        self, all_blocked: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The first plan heats when it can, even if initial compilation uses the whole budget."""
+        from akkudoktoreos.optimization.search import search as search_module
+
+        slots = 12
+        blocked = np.full(slots, all_blocked)
+        blocked[4:7] = True
+        problem, objective = small_house(
+            slots,
+            -5.0,
+            [band(20.0, 23.0)] * slots,
+            4e-4,
+            blocked=blocked,
+            max_electric_power_w=1300.0,
+        )
+        unit = problem.thermal[0]
+        if all_blocked:
+            unit = replace(unit, protection_min_c=np.full(slots, 20.0))
+        load_wh = problem.load_wh.copy()
+        load_wh[2] = 298.75  # leaves just enough for the 5 W standby load
+        problem = replace(
+            problem, thermal=(unit,), load_wh=load_wh, grid=GridConnection(import_limit_w=1200.0)
+        )
+        objective = Objective(problem, objective.settings)
+        initial = Plan.idle(problem)
+        simulated = simulate(problem, initial)
+        assert simulated.thermal is not None
+        assert simulated.thermal.under_kh[0] > 0.0
+        assert (simulated.thermal.protection_kh[0] > 0.0) == all_blocked
+
+        clock = 0.0
+        adopt = DeviceSearch._adopt
+
+        def delayed_adopt(search: DeviceSearch, plan: Plan) -> None:
+            nonlocal clock
+            adopt(search, plan)
+            clock += 26.0
+
+        monkeypatch.setattr(search_module, "time", SimpleNamespace(perf_counter=lambda: clock))
+        monkeypatch.setattr(DeviceSearch, "_adopt", delayed_adopt)
+        settings = SearchSettings(time_budget_s=25.0, start_orders=("batteries_first",))
+        found = DeviceSearch(problem, objective, settings=settings).solve()
+
+        assert found.stats.stop == "time"
+        assert found.stats.passes == 0
+        assert found.violations == []
+        heat = found.plan.thermal_heat_w[0]
+        assert not heat[blocked].any()
+        assert heat[2] == 0.0
+        result = simulate(problem, found.plan)
+        assert result.thermal is not None
+        assert not result.import_excess_wh.any()
+        if all_blocked:
+            assert result.thermal.under_kh[0] == pytest.approx(simulated.thermal.under_kh[0])
+            assert result.thermal.protection_kh[0] > 0.0
+        else:
+            assert heat[:4].any()
+            assert result.thermal.under_kh[0] < simulated.thermal.under_kh[0]
+            assert found.objective.total_eur < found.start_objective.total_eur
+
+    def test_seed_carries_heat_across_rolling_windows(self) -> None:
+        """The seed anticipates a block spanning the committed part of a heat window."""
+        slots = 210
+        blocked = np.zeros(slots, dtype=bool)
+        blocked[92:104] = True
+        problem, objective = small_house(
+            slots, 8.0, [band(20.0, 24.0)] * slots, 4e-4, blocked=blocked
+        )
+        settings = SearchSettings(time_budget_s=0.0, start_orders=("batteries_first",))
+        found = DeviceSearch(problem, objective, settings=settings).solve()
+
+        assert found.violations == []
+        heat = found.plan.thermal_heat_w[0]
+        assert not heat[blocked].any()
+        assert heat[104:].any()
+        result = simulate(problem, found.plan)
+        assert result.thermal is not None
+        assert result.thermal.under_kh[0] == pytest.approx(0.0, abs=1e-6)
+
+    @pytest.mark.parametrize(
+        ("power_source", "first_slot_electric_wh"),
+        [("curtailed_pv", 112.5), ("preemptible_charge", 112.5), ("grid_import", 48.75)],
+    )
+    def test_seed_uses_power_available_to_heat(
+        self, power_source: str, first_slot_electric_wh: float
+    ) -> None:
+        """Heat within the grid and heat-source limits, including a partial first slot."""
+        slots = 3
+        first_fraction = 0.5
+        source_limit_w = 900.0
+        problem, objective = small_house(
+            slots,
+            -5.0,
+            [band(20.0, 23.0)] * slots,
+            4e-4,
+            temperature=[17.0, 17.0],
+            max_electric_power_w=source_limit_w,
+            first_slot_fraction=first_fraction,
+        )
+        if power_source == "curtailed_pv":
+            problem = replace(
+                problem,
+                pv_wh=np.array([250.0, 500.0, 500.0]),
+                grid=GridConnection(import_limit_w=180.0, export_limit_w=10.0),
+            )
+        elif power_source == "preemptible_charge":
+            battery = StorageParams(
+                capacity_wh=10_000.0,
+                initial_soc_pct=50.0,
+                max_charge_power_w=2_000.0,
+                peak_shaving=True,
+            )
+            problem = replace(
+                problem,
+                batteries=(battery,),
+                inverters=(replace(problem.inverters[0], battery_index=0),),
+                grid=GridConnection(import_limit_w=1200.0),
+            )
+        else:
+            problem = replace(problem, grid=GridConnection(import_limit_w=630.0))
+        start = Plan.idle(problem)
+        if power_source == "preemptible_charge":
+            start.battery_grid_charge[:] = 1.0
+            start.battery_discharge_limit[:] = 0.0
+        baseline = simulate(problem, start)
+        assert baseline.thermal is not None
+        if power_source == "curtailed_pv":
+            assert baseline.export_curtailed_wh[0] > source_limit_w * 0.125
+        elif power_source == "preemptible_charge":
+            assert baseline.grid_import_wh[0] == pytest.approx(150.0)
+            assert baseline.battery_grid_charge_ac_wh[0, 0] > source_limit_w * 0.125
+
+        settings = SearchSettings(time_budget_s=0.0, warm_start_compare=False)
+        found = DeviceSearch(problem, Objective(problem, objective.settings), settings=settings)
+        result = found.solve(start)
+        simulation = simulate(problem, result.plan)
+
+        assert result.stats.stop == "time"
+        assert result.violations == []
+        assert simulation.thermal is not None
+        assert result.plan.thermal_heat_w[0, 0] > 0.0
+        assert simulation.thermal.electric_wh[0, 0] == pytest.approx(
+            first_slot_electric_wh, abs=0.1
+        )
+        assert simulation.thermal.under_kh[0] < baseline.thermal.under_kh[0]
+        np.testing.assert_array_less(simulation.import_excess_wh, baseline.import_excess_wh + 1e-6)
+
+    def test_timeout_keeps_scheduled_warm_heat(self) -> None:
+        """A warm search that ran out of time holds a valid active heat plan."""
+        problem, objective = _cold_house(None)
+        start = Plan.idle(problem)
+        start.thermal_heat_w[0, :4] = problem.thermal[0].heat_limit_w[:4] * 0.25
+        settings = SearchSettings(time_budget_s=0.0, warm_start_compare=False)
+        found = DeviceSearch(problem, objective, settings=settings).solve(start)
+
+        assert found.stats.winner == "warm"
+        assert found.violations == []
+        np.testing.assert_array_equal(found.plan.thermal_heat_w, start.thermal_heat_w)
 
 
 @pytest.mark.parametrize("running", [False, True])

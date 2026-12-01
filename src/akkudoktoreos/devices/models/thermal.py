@@ -513,18 +513,26 @@ def comfort_hours(
 
 
 def fit_electric_limit(
-    unit: ThermalParams, slot: int, heat_w: float, previous_share: float
+    unit: ThermalParams,
+    slot: int,
+    heat_w: float,
+    previous_share: float,
+    *,
+    electric_budget_wh: float = math.inf,
 ) -> float:
     """Return the largest heat up to ``heat_w`` whose slot stays within the electric power limit.
 
     The electricity of the slot (the energy of the start included) does not fall with the heat,
     so the largest heat that fits is found by bisection between 0 (always fits) and ``heat_w``.
+    An optional energy budget accounts for power available to the source from the grid.
     """
     data = unit.arrays()
 
     def fits(heat: float) -> bool:
         energy, _ = thermal_electric_wh(data, slot, heat, previous_share)
-        return bool(electric_within_limit(data, slot, heat, energy))
+        return heat <= RUN_TOLERANCE_W or (
+            energy <= electric_budget_wh and bool(electric_within_limit(data, slot, heat, energy))
+        )
 
     if fits(heat_w):
         return heat_w

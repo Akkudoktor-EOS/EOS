@@ -4,6 +4,11 @@ from typing import Optional
 
 import numpy as np
 
+from akkudoktoreos.devices.models.thermal import (
+    RUN_TOLERANCE_W,
+    ThermalParams,
+    fit_electric_limit,
+)
 from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
 from akkudoktoreos.optimization.kernel.simulate import simulate
 from akkudoktoreos.optimization.objective import (
@@ -18,6 +23,10 @@ from akkudoktoreos.optimization.search.actions import (
 )
 from akkudoktoreos.optimization.search.checks import repair_plan
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
+
+# Two days at the shortest supported interval. The rolling windows bound the seed's work
+# and scratch space as the control horizon grows.
+HEAT_SEED_WINDOW_SLOTS = 192
 
 
 def empty_plan(
@@ -170,6 +179,102 @@ def vehicle_rule_plan(
             stored_wh += level * per_slot_wh / top
             any_rule = True
     return repair_plan(problem, plan, space, settings) if any_rule else None
+
+
+def thermal_rule_heat(
+    unit: ThermalParams, unheated_room_c: np.ndarray, electric_budget_wh: np.ndarray
+) -> np.ndarray:
+    """Return heat for an unheated room when time ran out before scheduling the source [W].
+
+    Find the warmest reachable trajectory with the allowed heat of each slot, conservatively
+    budgeting a fresh compressor start wherever it may run. Reduce its heat early to late while
+    retaining enough to meet the future comfort and protection minima as far as reachable.
+    This moves heat near the time it is needed and can preheat before a block. For long horizons,
+    overlapping windows carry the actual temperature changes forward and bound the work per
+    slot. The seed uses no iterative solver or full-house marginal cost curve.
+    """
+    slots = unit.slots
+    band = np.minimum(np.arange(1, slots + 1), slots - 1)
+    target = unit.comfort_min_c[band]
+    if unit.protection_min_c is not None:
+        # Leave room for rounding in the full simulation, which compares the floor directly.
+        target = np.maximum(target, unit.protection_min_c[band] + 1e-6)
+    heat = np.zeros(slots)
+    top = unit.heat_limit_w
+    if not top.any() or not np.any(unheated_room_c < target):
+        return heat
+
+    for slot in range(slots):
+        if top[slot] > RUN_TOLERANCE_W and (
+            np.isfinite(unit.max_electric_power_w) or np.isfinite(electric_budget_wh[slot])
+        ):
+            top[slot] = fit_electric_limit(
+                unit,
+                slot,
+                float(top[slot]),
+                float(slot == 0 and unit.initial_running),
+                electric_budget_wh=float(electric_budget_wh[slot]),
+            )
+
+    added_temperature = np.zeros(unit.states)
+    first = 0
+    while first < slots:
+        last = min(first + HEAT_SEED_WINDOW_SLOTS, slots)
+        window = slice(first, last)
+        next_first = last if last == slots else (first + last) // 2
+        window_heat = _trim_heat_window(
+            unit,
+            window,
+            unheated_room_c[window],
+            target[window],
+            top[window].copy(),
+            added_temperature,
+        )
+        heat[first:next_first] = window_heat[: next_first - first]
+        if next_first < slots:
+            for slot in range(first, next_first):
+                added_temperature = (
+                    unit.dynamics_a[slot] @ added_temperature + unit.dynamics_b[slot] * heat[slot]
+                )
+        first = next_first
+    return heat
+
+
+def _trim_heat_window(
+    unit: ThermalParams,
+    window: slice,
+    unheated_room_c: np.ndarray,
+    target: np.ndarray,
+    heat: np.ndarray,
+    added_temperature: np.ndarray,
+) -> np.ndarray:
+    """Trim the maximum heat within a seed window, including the effect of earlier heat."""
+    slots = heat.size
+    # Each column gives the change in later room temperatures from one watt in that slot.
+    room_gain = np.zeros((slots, slots))
+    gain = np.zeros((unit.states, slots))
+    room_c = unheated_room_c.copy()
+    for slot, (dynamics_a, dynamics_b) in enumerate(
+        zip(unit.dynamics_a[window], unit.dynamics_b[window], strict=True)
+    ):
+        added_temperature = dynamics_a @ added_temperature
+        room_c[slot] += added_temperature[0]
+        gain[:, :slot] = dynamics_a @ gain[:, :slot]
+        gain[:, slot] = dynamics_b
+        room_gain[slot, : slot + 1] = gain[0, : slot + 1]
+    room_c += np.einsum("ij,j->i", room_gain, heat)
+    minimum = np.minimum(target, room_c)
+    for slot in range(slots):
+        if heat[slot] <= RUN_TOLERANCE_W:
+            continue
+        response = room_gain[slot:, slot]
+        affected = response > 0.0
+        slack = np.maximum(room_c[slot:] - minimum[slot:], 0.0)
+        removable = np.min(slack[affected] / response[affected], initial=heat[slot])
+        heat[slot] -= removable
+        room_c[slot:] -= removable * response
+    heat[heat <= RUN_TOLERANCE_W] = 0.0
+    return heat
 
 
 def secure_full_charge(
