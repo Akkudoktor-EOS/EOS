@@ -631,7 +631,7 @@ def test_the_solver_survives_short_lived_and_concurrent_threads(leave_running: b
     import sys
     from pathlib import Path
 
-    script = Path(__file__).resolve().parent / "heatplan_stress.py"
+    script = Path(__file__).resolve().parents[1] / "scripts" / "heatplan_stress.py"
     command = [sys.executable, str(script), "--solves", "600"]
     if leave_running:
         command.append("--leave-running")

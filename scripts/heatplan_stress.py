@@ -7,7 +7,7 @@ least ``--solves`` times from threads that start, solve and end, one after the o
 once, and checks that every solution equals the reference. Run it as its own process; a crash of
 the solver shows as an exit code other than 0 (no server, no port, nothing on disk):
 
-    python tests/heatplan_stress.py [--solves 600]
+    python scripts/heatplan_stress.py [--solves 600]
 
 With ``--leave-running`` the process ends while solves are still queued on the worker (the end of
 the process with a running worker).
