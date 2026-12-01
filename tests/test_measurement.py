@@ -1,17 +1,22 @@
+import asyncio
 import json
+from threading import Event, get_ident
 from unittest.mock import AsyncMock
 
 import numpy as np
+import pandas as pd
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from pendulum import datetime, duration
 from pydantic import ValidationError
 
 from akkudoktoreos.core.coreabc import get_database, get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
+from akkudoktoreos.core.pydantic import PydanticDateTimeSeries
 from akkudoktoreos.measurement.energy import hourly_energy_to_meter_readings
 from akkudoktoreos.measurement.measurement import (
     MeasurementChannelSettings,
@@ -238,6 +243,58 @@ class TestMeasurement:
         for record in records:
             await measurement.insert_by_datetime(record)
         return measurement
+
+    async def test_series_import_keeps_health_responsive_during_response_render(
+        self, measurement_eos: DataSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The response uses a detached snapshot while other requests can run."""
+        from akkudoktoreos.server.eos import app
+
+        loop = asyncio.get_running_loop()
+        loop_thread = get_ident()
+        rendering = asyncio.Event()
+        release_rendering = Event()
+        from_series = PydanticDateTimeSeries.from_series
+
+        def held_render(
+            _cls: type[PydanticDateTimeSeries], series: pd.Series
+        ) -> PydanticDateTimeSeries:
+            if get_ident() != loop_thread:
+                loop.call_soon_threadsafe(rendering.set)
+                if not release_rendering.wait(timeout=6):
+                    pytest.fail("Timed out waiting to release the series response renderer")
+            return from_series(series)
+
+        monkeypatch.setattr(PydanticDateTimeSeries, "from_series", classmethod(held_render))
+        start = to_datetime("2023-01-02T00:00:00Z", in_timezone="UTC")
+        values = {start.to_iso8601_string(): 90.0, start.add(hours=1).to_iso8601_string(): 95.0}
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            upload = asyncio.create_task(
+                client.put(
+                    "/v1/measurement/series",
+                    params={"key": "load0_mr"},
+                    json={"data": values, "dtype": "float64", "tz": "UTC"},
+                )
+            )
+            render_started = asyncio.create_task(rendering.wait())
+            try:
+                async with asyncio.timeout(5):
+                    await asyncio.wait(
+                        (upload, render_started), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    assert rendering.is_set()
+                    assert (await client.get("/v1/health")).status_code == 200
+                    await measurement_eos.update_value(start, "load0_mr", 999.0)
+                    assert not upload.done()
+            finally:
+                release_rendering.set()
+                render_started.cancel()
+                response = await asyncio.wait_for(upload, timeout=5)
+
+        assert response.status_code == 200
+        returned = response.json()["data"]
+        assert {key: returned[key] for key in values} == values
+        assert await measurement_eos.key_to_value("load0_mr", start) == 999.0
 
     async def test_interval_count(self, measurement_eos):
         """Test interval count calculation."""

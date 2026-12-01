@@ -1,6 +1,8 @@
+import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
+from threading import Event, get_ident
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -10,6 +12,7 @@ import requests
 
 from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems
+from akkudoktoreos.core.dataabc import DataContainer
 from akkudoktoreos.prediction.elecfeefixed import ElecFeeFixed
 from akkudoktoreos.prediction.elecpriceenergycharts import (
     ElecPriceEnergyCharts,
@@ -121,12 +124,18 @@ class TestElecPriceEnergyCharts:
     @pytest.mark.asyncio
     @patch("requests.get")
     async def test_update_data(self, mock_get, provider, sample_energycharts_json, cache_store):
-        """Test fetching forecast from Energy-Charts."""
+        """Fetch the forecast without running the blocking HTTP request on the event loop."""
+        event_loop_thread = get_ident()
         # Mock response object
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.content = json.dumps(sample_energycharts_json)
-        mock_get.return_value = mock_response
+
+        def request(*_args: object, **_kwargs: object) -> Mock:
+            assert get_ident() != event_loop_thread
+            return mock_response
+
+        mock_get.side_effect = request
 
         cache_store.clear(clear_all=True)
 
@@ -149,6 +158,66 @@ class TestElecPriceEnergyCharts:
             fill_method="ffill",
         )
         assert len(np_price_array) == provider.total_hours
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("fetch_fails", [False, True])
+    @patch("requests.get")
+    async def test_cancelled_fetch_finishes_before_the_next_refresh(
+        self, mock_get, provider, sample_energycharts_json, fetch_fails: bool
+    ) -> None:
+        """Keep the container locked until the cached fetch has stopped touching shared state."""
+        class PriceContainer(DataContainer[ElecPriceEnergyCharts]):
+            """Isolate the container lock to the current test's event loop."""
+
+        get_ems().set_start_datetime(to_datetime("2024-12-11 00:00:00", in_timezone="Europe/Berlin"))
+        container = PriceContainer(providers=[provider])
+        loop = asyncio.get_running_loop()
+        fetch_started = asyncio.Event()
+        finish_fetch = Event()
+        response = Mock(content=json.dumps(sample_energycharts_json))
+
+        def request(*_args: object, **_kwargs: object) -> Mock:
+            if not finish_fetch.is_set():
+                loop.call_soon_threadsafe(fetch_started.set)
+                assert finish_fetch.wait(timeout=5)
+                if fetch_fails:
+                    raise ValueError("first fetch failed")
+            return response
+
+        mock_get.side_effect = request
+
+        async def refresh() -> None:
+            await container.update_data(force_update=True)
+
+        first = asyncio.create_task(refresh())
+        second = None
+        try:
+            await asyncio.wait_for(fetch_started.wait(), timeout=5)
+            first.cancel()
+            second = asyncio.create_task(refresh())
+            turn = asyncio.Event()
+            loop.call_soon(turn.set)
+            await turn.wait()
+            assert not first.done()
+            assert mock_get.call_count == 1
+
+            first.cancel()
+            turn.clear()
+            loop.call_soon(turn.set)
+            await turn.wait()
+            assert not first.done()
+            assert mock_get.call_count == 1
+        finally:
+            finish_fetch.set()
+            pending = [first] if second is None else [first, second]
+            first_result, *following_results = await asyncio.gather(
+                *pending, return_exceptions=True
+            )
+
+        assert isinstance(first_result, asyncio.CancelledError)
+        assert following_results == [None]
+        assert mock_get.call_count == 2
+        assert provider.highest_orig_datetime is not None
 
     @pytest.mark.parametrize(
         ("old_interval_minutes", "recent_intervals_minutes", "expected_seconds"),
@@ -707,7 +776,10 @@ class TestElecPriceEnergyCharts:
             deprecated=False,
         )
 
-        def fake_ets(history, seasonal_periods, hours):
+        event_loop_thread = get_ident()
+
+        def fake_ets(history: np.ndarray, seasonal_periods: int, hours: int) -> np.ndarray:
+            assert get_ident() != event_loop_thread
             return np.full(hours, 0.00005)
 
         with (

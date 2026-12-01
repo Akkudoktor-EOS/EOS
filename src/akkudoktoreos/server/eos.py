@@ -1059,10 +1059,11 @@ async def fastapi_measurement_series_put(
         )
 
     try:
-        pdseries = series.to_series()  # make pandas series from PydanticDateTimeSeries
+        pdseries = await asyncio.to_thread(series.to_series)
         await get_measurement().key_from_series(key=key, series=pdseries)
         pdseries = await get_measurement().key_to_raw_series(key=key)
-        return PydanticDateTimeSeries.from_series(pdseries)
+        # Render the detached snapshot without blocking the server's event loop.
+        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
