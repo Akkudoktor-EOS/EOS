@@ -231,26 +231,43 @@ def test_version_date_hash() -> None:
 
 
 # --- Test version helpers ---
-@pytest.mark.parametrize(
-    ("version_string", "expected"),
-    [
-        ("0.4.0", {"base": "0.4.0", "date": None, "hash": None}),
-        ("0.4.0.dev26111612", {"base": "0.4.0", "date": "26111612", "hash": None}),
-        ("0.4.0.dev26111612a96a65", {"base": "0.4.0", "date": "26111612", "hash": "a96a65"}),
-    ],
-)
-def test_version_parses_version_string(monkeypatch, version_string, expected):
-    """version() splits __version__ into base, date and hash."""
-    monkeypatch.setattr("akkudoktoreos.core.version.__version__", version_string)
+class TestVersion:
+    """Tests for parsing the published version string."""
 
-    assert version() == {**expected, "version": version_string}
+    @pytest.mark.parametrize(
+        ("version_string", "date", "commit_hash", "candidate"),
+        [
+            ("0.4.0", None, None, None),
+            ("0.4.0.dev26111612", "26111612", None, None),
+            ("0.4.0.dev26111612a96a65", "26111612", "a96a65", None),
+            ("0.4.0rc4", None, None, "rc4"),
+            ("0.4.0rc12.dev26111612", "26111612", None, "rc12"),
+        ],
+    )
+    def test_parses_version_string(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        version_string: str,
+        date: str | None,
+        commit_hash: str | None,
+        candidate: str | None,
+    ) -> None:
+        """Return the version parts, including the candidate suffix when present."""
+        monkeypatch.setattr("akkudoktoreos.core.version.__version__", version_string)
+        expected = {"base": "0.4.0", "date": date, "hash": commit_hash, "version": version_string}
+        if candidate is not None:
+            expected["rc"] = candidate
+        assert version() == expected
 
+    @pytest.mark.parametrize("invalid", ["0.4", "0.4.0rc", "0.4.0rc0", "0.4.0rc4extra"])
+    def test_rejects_invalid_version_string(
+        self, monkeypatch: pytest.MonkeyPatch, invalid: str
+    ) -> None:
+        """Reject incomplete and malformed versions."""
+        monkeypatch.setattr("akkudoktoreos.core.version.__version__", invalid)
 
-def test_version_rejects_invalid_version_string(monkeypatch):
-    monkeypatch.setattr("akkudoktoreos.core.version.__version__", "0.4")
-
-    with pytest.raises(ValueError, match="Invalid version format"):
-        version()
+        with pytest.raises(ValueError, match="Invalid version format"):
+            version()
 
 
 def test_version_non_dev(monkeypatch):
@@ -313,44 +330,42 @@ def test_version_dev_precision_8_different_hash(monkeypatch):
 
 
 
-# --- 1️⃣ Test get_version.py ---
-def test_get_version_prints_non_empty():
-    result = subprocess.run(
-        [sys.executable, str(GET_VERSION_SCRIPT)],
-        capture_output=True,
-        text=True,
-        check=True
-    )
-    version = result.stdout.strip()
-    assert version, "get_version.py should print a non-empty version"
-    assert len(version.split(".")) >= 3, "Version should have at least MAJOR.MINOR.PATCH"
+class TestGetVersionScript:
+    """Tests for the get_version.py command."""
 
+    def test_prints_non_empty(self) -> None:
+        """Print at least the major, minor and patch parts."""
+        result = subprocess.run(
+            [sys.executable, str(GET_VERSION_SCRIPT)], capture_output=True, text=True, check=True
+        )
+        version = result.stdout.strip()
+        assert version, "get_version.py should print a non-empty version"
+        assert len(version.split(".")) >= 3, "Version should have at least MAJOR.MINOR.PATCH"
 
-def test_get_version_uses_home_assistant_build_version():
-    """The installed package and EOSdash use the add-on's advertised version."""
-    expected = "0.3.0.dev2608221553448643"
-    env = {**os.environ, "EOS_BUILD_VERSION": expected}
-    result = subprocess.run(
-        [sys.executable, str(GET_VERSION_SCRIPT)],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=env,
-    )
-    assert result.stdout.strip() == expected
+    @pytest.mark.parametrize("expected", ["0.3.0.dev2608221553448643", "0.4.0rc4"])
+    def test_uses_home_assistant_build_version(self, expected: str) -> None:
+        """The installed package and EOSdash use the add-on's advertised version."""
+        env = {**os.environ, "EOS_BUILD_VERSION": expected}
+        result = subprocess.run(
+            [sys.executable, str(GET_VERSION_SCRIPT)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        )
+        assert result.stdout.strip() == expected
 
-
-def test_get_version_ignores_unversioned_docker_build():
-    """The default Docker build argument must not become the package version."""
-    env = {**os.environ, "EOS_BUILD_VERSION": "dev"}
-    result = subprocess.run(
-        [sys.executable, str(GET_VERSION_SCRIPT)],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=env,
-    )
-    assert result.stdout.strip() == _version_calculate()
+    def test_ignores_unversioned_docker_build(self) -> None:
+        """The default Docker build argument must not become the package version."""
+        env = {**os.environ, "EOS_BUILD_VERSION": "dev"}
+        result = subprocess.run(
+            [sys.executable, str(GET_VERSION_SCRIPT)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        )
+        assert result.stdout.strip() == _version_calculate()
 
 
 # --- 2️⃣ Test update_version.py on multiple file types ---
@@ -464,6 +479,25 @@ class TestWriteVersionDate:
 
 class TestUpdateVersionMain:
     """Tests for when update_version.py main() regenerates the version date file."""
+
+    def test_candidate_then_stable_replaces_complete_versions(
+        self, update_version: ModuleType, tmp_path: Path
+    ) -> None:
+        """Replace a release candidate with another candidate and then a stable version."""
+        forms = [
+            '__version__ = "{version}"',
+            'version = "{version}"',
+            '"version": "{version}"',
+            "VERSION ?= {version}",
+            "VERSION={version}",
+            'version: "{version}"',
+        ]
+        template = "\n".join(forms) + "\n"
+        target = tmp_path / "versions.txt"
+        target.write_text(template.format(version="0.4.0rc3"), encoding="utf-8")
+        for release in ("0.4.0rc4", "0.4.0"):
+            update_version.main(release, [str(target)])
+            assert target.read_text(encoding="utf-8") == template.format(version=release)
 
     @pytest.mark.parametrize(
         "is_version_file, via_symlink, old_version, expected_calls",
