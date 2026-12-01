@@ -93,6 +93,31 @@ def test_local_day_hours_follow_daylight_saving(
     assert persisted_slots.equals(slots)
 
 
+class TestRevisionHours:
+    """Verify the market day selected from pandas-compatible inputs."""
+
+    @pytest.mark.parametrize(
+        "day",
+        [
+            "10/25/2026",
+            "2026-10-25T00:00:00+09:00",
+            "2026-10-25T23:30:00-05:00",
+            "20261025T233000-0500",
+            "2026-10-25t23:30:00-05:00",
+            "2026/10/25 23:30:00-05:00",
+            " 2026-10-25T23:30:00-05:00 ",
+        ],
+    )
+    def test_preserves_written_date_for_the_repeated_hour(self, day: str) -> None:
+        """Select Berlin's 25-hour day even when an offset crosses midnight."""
+        slots = revision.hours(day)
+
+        assert len(slots) == 25
+        assert slots[0] == pd.Timestamp("2026-10-24T22:00Z")
+        assert slots[-1] == pd.Timestamp("2026-10-25T22:00Z")
+        assert slots.is_unique
+
+
 def test_german_holidays_include_moveable_feasts() -> None:
     """Easter-dependent holidays are derived."""
     holidays = core.german_holidays(2026)

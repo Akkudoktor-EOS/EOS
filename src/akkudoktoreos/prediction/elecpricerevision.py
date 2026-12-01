@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from akkudoktoreos.prediction.elecpriceresidualloadcore import local_day_hours, week_start
-from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
+from akkudoktoreos.utils.datetimeutil import to_duration
 
 ZONE = "Europe/Berlin"
 DAMP = {2: 0.8, 3: 0.6, 4: 0.5, 5: 0.4}
@@ -41,15 +41,14 @@ FEATURES = {"half": RAMPS + PROFILE, "revision": RAMPS + PROFILE + CHANGES}
 
 
 def _market_day(value: dt.date | str) -> dt.date:
-    """Read the calendar date as supplied, including in ISO timestamps with an offset."""
-    if isinstance(value, dt.datetime):
-        return value.date()
-    if isinstance(value, dt.date):
+    """Preserve the written calendar day when parsing pandas-compatible inputs.
+
+    The written day selects the Berlin market grid. Converting an offset
+    timestamp to Berlin time before taking its date could select a different grid.
+    """
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
         return value
-    parsed = to_datetime(value, in_timezone=ZONE)
-    if len(value) > 10 and value[4:5] == value[7:8] == "-" and value[10] in "T ":
-        return to_datetime(value[:10], in_timezone=ZONE).date()
-    return parsed.date()
+    return pd.Timestamp(value).date()
 
 
 def hours(day: dt.date | str) -> pd.DatetimeIndex:
