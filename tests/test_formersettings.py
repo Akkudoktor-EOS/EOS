@@ -135,7 +135,7 @@ class TestMigration:
         self, general: str | list[str], config_eos: ConfigEOS
     ) -> None:
         """Recover device defaults when the old general settings have the wrong shape."""
-        data = {"general": general, "devices": {"batteries": {"storage": {}}}}
+        data: dict[str, Any] = {"general": general, "devices": {"batteries": {"storage": {}}}}
         devices = SettingsEOSDefaults(**configmigrate.migrate_file_data(data)).devices
         assert devices.batteries
         storage = devices.batteries["storage"]
