@@ -5,6 +5,7 @@ If the response cannot be built, nothing is published or dispatched, and the nex
 
 import asyncio
 import json
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import Mock
 
@@ -52,7 +53,7 @@ def client(
     )
     monkeypatch.setattr(ems_module, "notify_optimization_completed", Mock())
     configure(config_eos, SIMPLE_DEVICES)
-    return TestClient(eos.app)
+    return TestClient(eos.app, raise_server_exceptions=False)
 
 
 def body() -> dict[str, Any]:
@@ -106,9 +107,27 @@ def invalid_json(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(optimizecompat, "configured_response", broken)
 
 
-@pytest.mark.parametrize("fault", [invalid_model, invalid_json])
+def unexpected_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An internal error unrelated to response validation or serialization."""
+
+    def broken(*args: Any) -> Any:
+        raise RuntimeError(MADE_UP)
+
+    monkeypatch.setattr(optimizecompat, "configured_response", broken)
+
+
+@pytest.mark.parametrize(
+    ("fault", "status", "title"),
+    [
+        (invalid_model, 503, "Optimization failed"),
+        (invalid_json, 503, "Optimization failed"),
+        (unexpected_failure, 500, "Internal Server Error"),
+    ],
+)
 def test_a_response_that_fails_publishes_nothing(
-    fault: Any,
+    fault: Callable[[pytest.MonkeyPatch], None],
+    status: int,
+    title: str,
     client: TestClient,
     ems_world: Any,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -123,8 +142,11 @@ def test_a_response_that_fails_publishes_nothing(
         fault(patched)
         answer = client.post("/v1/optimize", json=body())
     logger.remove(sink)
-    assert answer.status_code == 503 and answer.json()["title"] == "Optimization failed"
-    assert MADE_UP not in answer.text and MADE_UP not in "".join(messages)
+    assert answer.status_code == status and answer.json()["title"] == title
+    assert answer.headers["content-type"] == "application/problem+json"
+    assert MADE_UP not in answer.text
+    if status == 503:
+        assert MADE_UP not in "".join(messages)
     assert all(now is then for now, then in zip(published(ems_world), before))
     assert client.get("/v1/energy-management/optimization/solution").json() == stored
     assert ems_world.adapter.update_data.await_count == calls + 1  # only the acquisition

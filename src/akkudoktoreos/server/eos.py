@@ -34,6 +34,7 @@ from fastapi.responses import (
 )
 from loguru import logger
 from pydantic import TypeAdapter, ValidationError
+from pydantic_core import PydanticSerializationError
 
 from akkudoktoreos.config.config import ConfigEOS, SettingsEOS
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
@@ -2390,7 +2391,7 @@ async def fastapi_optimize_config(
             )
         except LegacyRepresentationError:
             raise
-        except Exception as exc:
+        except (ValueError, PydanticSerializationError) as exc:
             # The message of the cause can contain values.
             raise ValueError(
                 f"The response for the plan is not valid ({type(exc).__name__})."
