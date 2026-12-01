@@ -18,6 +18,7 @@ from akkudoktoreos.server.rest.optimizecompatmodels import (
     LegacyStorage,
     PeakShavingThreshold,
 )
+from akkudoktoreos.utils.datetimeutil import DateTime
 
 if TYPE_CHECKING:
     from akkudoktoreos.optimization.request.grid import TimeGrid
@@ -44,10 +45,12 @@ class Genetic0Parameters(PydanticBaseModel):
 
     @computed_field(json_schema_extra={"deprecated": True})
     def pv_akku(self) -> Optional[LegacyStorage]:
+        """Historical name of the stationary battery."""
         return self.pv_battery
 
     @computed_field(json_schema_extra={"deprecated": True})
     def eauto(self) -> Optional[LegacyStorage]:
+        """Historical name of the electric vehicle."""
         return self.ev
 
 
@@ -86,16 +89,19 @@ class HourlySnapshot:
         outcome: "PlanningOutcome",
         configured: Optional["PlanningOutcome"],
     ) -> "HourlySnapshot":
+        """Capture the hourly run and the configured run current at its publication."""
         return cls(
             parameters, response, outcome, ref(configured) if configured is not None else None
         )
 
     def is_latest(self, configured: Optional["PlanningOutcome"]) -> bool:
+        """Check whether a newer configured run has superseded this hourly run."""
         if self.configured is None:
             return configured is None
         return configured is not None and self.configured() is configured
 
     def solution(self) -> Genetic0Solution:
+        """Build the historical GET response for this hourly run."""
         payload = self.response.model_dump(exclude_computed_fields=True)
         parameters = self.parameters.model_dump(exclude_computed_fields=True)
         # Neither of these display-only inputs participated in the run. Older clients reject a
@@ -201,7 +207,17 @@ def _hourly_control(values: list[Any], groups: list[slice], prefix: int) -> list
     return [0] * prefix + hours
 
 
+def _hourly_appliance_start(start: DateTime, grid: "TimeGrid") -> int:
+    """Map a future appliance start to the historical elapsed hour index."""
+    slot = grid.slot_of(start)
+    if start.minute or start.second or slot < 0:
+        raise ValueError("GENETIC0 requires an appliance start on a future hourly boundary.")
+    per_hour = grid.slots_per_hour
+    return grid.start.hour + (grid.first % per_hour + slot) // per_hour
+
+
 def genetic0_solution(outcome: "PlanningOutcome") -> Genetic0Solution:
+    """Convert a configured planning result to the historical hourly GET format."""
     source = genetic_solution(outcome)
     task, grid = outcome.task, outcome.task.grid
     if len(task.appliance_ids) > 1 or any(outcome.plan.battery_export.flat):
@@ -241,9 +257,7 @@ def genetic0_solution(outcome: "PlanningOutcome") -> Genetic0Solution:
         ev["hours"] = len(ev["charge_array"])
     if task.appliance_ids and source.appliance_starts[task.appliance_ids[0]]:
         start = source.appliance_starts[task.appliance_ids[0]][0]
-        if start.minute or start.second or start < grid.start:
-            raise ValueError("GENETIC0 requires an appliance start on a future hourly boundary.")
-        payload["washingstart"] = prefix + (grid.first % per_hour + grid.slot_of(start)) // per_hour
+        payload["washingstart"] = _hourly_appliance_start(start, grid)
 
     _aggregate_result(payload["result"], groups, grid)
     _aggregate_forecasts(parameters, grid, payload.get("missing_forecast_slots", {}))
