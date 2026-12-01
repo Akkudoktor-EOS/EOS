@@ -81,9 +81,7 @@ class PresenceAbsence(SettingsBaseModel):
         if self.end is not None:
             if (self.start.tzinfo is None) != (self.end.tzinfo is None):
                 raise ValueError("Absence start and end must both carry an offset or both not")
-            if to_datetime(self.end, in_timezone="UTC") <= to_datetime(
-                self.start, in_timezone="UTC"
-            ):
+            if UTC.convert(self.end) <= UTC.convert(self.start):
                 raise ValueError("Absence end must be after its start")
         return self
 
@@ -175,7 +173,7 @@ class PresenceCorrection(PydanticBaseModel):
     @model_validator(mode="after")
     def validate_lease(self) -> Self:
         """Reject empty and unbounded manual corrections."""
-        duration = (self.valid_until - self.issued_at).total_seconds()
+        duration = (UTC.convert(self.valid_until) - UTC.convert(self.issued_at)).total_seconds()
         if not 0 < duration <= 7 * 86400:
             raise ValueError("Presence correction lease must be positive and at most seven days")
         return self
