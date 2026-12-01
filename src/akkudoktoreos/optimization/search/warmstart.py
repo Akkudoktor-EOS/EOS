@@ -178,10 +178,10 @@ def secure_full_charge(
     plan: Plan,
     space: Optional[SearchSpace] = None,
     settings: Optional[SearchSettings] = None,
-    candidate_slots: int = 16,
-    rounds: int = 12,
+    candidate_slots: Optional[int] = None,
+    rounds: Optional[int] = None,
 ) -> Plan:
-    """Return ``plan`` with every reachable full charge target of a battery reached.
+    """Prepare a grid-charge start plan for batteries with a full-charge deadline.
 
     A hard target (the battery must have been full once before its deadline) is worth far more
     than any saving, but reaching the exact target is narrow: a charge level that does not fit
@@ -191,12 +191,17 @@ def secure_full_charge(
     grid charge at a time (in the cheapest slots before the deadline, at every level), the one
     that brings the highest state of charge up to the deadline (then the state at its end) the
     highest is added (the battery then holds its charge from that slot to the deadline),
-    until the target is reached or no charge helps. The search then optimizes the cost from a
-    plan that satisfies the target. The plan is returned unchanged if nothing is to be done.
+    until the target is reached or no charge helps. By default, twelve rounds compare the
+    sixteen cheapest free slots. If that still leaves a shortfall, visit each remaining slot
+    once in price order. Automatic charging must not increase the input plan's import excess
+    in any slot. Supplying either effort limit retains the historical bounded search.
     """
+    automatic = rounds is None and candidate_slots is None
+    width = 16 if candidate_slots is None else candidate_slots
     slots = problem.slots
     secured = plan
     price = np.asarray(problem.import_price_per_wh, dtype=float)
+    seed_excess: Optional[np.ndarray] = None
     for battery in range(len(problem.batteries)):
         target = objective.full_charge_target(battery)
         if target is None or not ac_charge_possible(problem, battery):
@@ -204,10 +209,14 @@ def secure_full_charge(
         target_pct, deadline = target
         last = min(deadline, slots)
         levels = positive_levels(problem.batteries[battery].charge_rates)
+        if automatic and seed_excess is None and problem.grid.import_limit_w is not None:
+            seed_excess = simulate(problem, plan).import_excess_wh
 
         def reach(candidate: Plan, battery: int = battery, last: int = last) -> tuple[float, float]:
             """Highest state of charge up to the deadline, and the state at its end."""
             result = simulate(problem, candidate)
+            if seed_excess is not None and np.any(result.import_excess_wh > seed_excess + 1e-6):
+                return -np.inf, -np.inf
             states = result.soc_pct[battery][: last + 1]
             highest, end = float(states.max()), float(states[-1])
             if deadline >= slots:  # the state after the last slot counts as well
@@ -217,14 +226,22 @@ def secure_full_charge(
             return highest, end
 
         current = reach(secured)
-        for _ in range(rounds):
-            if current[0] >= target_pct - 1e-6:
-                break
-            free = [
-                slot
-                for slot in np.argsort(price[:last], kind="stable")
-                if secured.battery_grid_charge[battery, slot] == 0.0
-            ][:candidate_slots]
+        cheapest = np.argsort(price[:last], kind="stable")
+        comparisons_left = 12 if rounds is None else rounds
+        remaining = iter(cheapest if automatic else ())
+        while current[0] < target_pct - 1e-6:
+            if comparisons_left > 0:
+                free = [s for s in cheapest if secured.battery_grid_charge[battery, s] == 0.0][
+                    :width
+                ]
+                comparisons_left -= 1
+            else:
+                slot = next(remaining, None)
+                if slot is None:
+                    break
+                if secured.battery_grid_charge[battery, slot] != 0.0:
+                    continue
+                free = [slot]
             best: Optional[tuple[tuple[float, float], Plan]] = None
             for slot in free:
                 for level in levels:
@@ -237,7 +254,15 @@ def secure_full_charge(
                     value = reach(trial)
                     if best is None or value > best[0]:
                         best = (value, trial)
-            if best is None or best[0] <= current:
-                break
-            current, secured = best
-    return repair_plan(problem, secured, space, settings) if secured is not plan else plan
+            if best is not None and best[0] > current:
+                current, secured = best
+            else:
+                comparisons_left = 0
+    if secured is plan:
+        return plan
+    secured = repair_plan(problem, secured, space, settings)
+    if seed_excess is not None and np.any(
+        simulate(problem, secured).import_excess_wh > seed_excess + 1e-6
+    ):
+        return plan
+    return secured

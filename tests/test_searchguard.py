@@ -19,6 +19,7 @@ from akkudoktoreos.optimization.kernel import (
 from akkudoktoreos.optimization.objective import (
     FullChargeTarget,
     Objective,
+    ObjectiveSettings,
     VehicleTarget,
 )
 from akkudoktoreos.optimization.search import (
@@ -37,7 +38,7 @@ from akkudoktoreos.optimization.search.actions import (
     battery_actions,
     normalize_discharge,
 )
-from akkudoktoreos.optimization.search.warmstart import vehicle_rule_plan
+from akkudoktoreos.optimization.search.warmstart import secure_full_charge, vehicle_rule_plan
 
 PLANTS = [
     ("A", "winter_clear"),
@@ -443,24 +444,96 @@ def test_the_start_variants_never_beat_the_guard() -> None:
     assert full.objective.total_eur <= plain.objective.total_eur + 1e-9
 
 
-def test_the_start_plan_reaches_a_reachable_full_charge_target() -> None:
-    """A hard full charge target is met by the start plan itself, not left to the search."""
-    from akkudoktoreos.optimization.search.warmstart import secure_full_charge
+class TestSecureFullCharge:
+    """Full-charge start plans before any cost improvement passes run."""
 
-    problem, objective = sc.build(sc.make_series("winter_dark"), "A", slots=96)
-    settings = replace(
-        objective.settings,
-        full_charge_targets=(FullChargeTarget(target_soc_pct=100.0, deadline_slot=10_000),),
+    def test_the_start_plan_reaches_a_reachable_full_charge_target(self) -> None:
+        """A hard full charge target is met by the start plan itself, not left to the search."""
+        problem, objective = sc.build(sc.make_series("winter_dark"), "A", slots=96)
+        settings = replace(
+            objective.settings,
+            full_charge_targets=(FullChargeTarget(target_soc_pct=100.0, deadline_slot=10_000),),
+        )
+        objective = Objective(problem, settings)
+        empty = empty_plan(problem)
+        assert simulate(problem, empty).soc_pct[0].max() < 100.0 - 1e-6
+        secured = secure_full_charge(problem, objective, empty)
+        assert simulate(problem, secured).soc_pct[0].max() >= 100.0 - 1e-6
+        assert check_plan(problem, secured) == []
+        # Without a target, nothing changes.
+        plain = Objective(problem, replace(settings, full_charge_targets=(None,)))
+        assert secure_full_charge(problem, plain, empty) is empty
+
+    @pytest.mark.parametrize(
+        ("deadline", "ac_power_w", "grid_limit_w", "saturated_slots", "expected_pct"),
+        [
+            (24, 1000, 1000, None, 100),
+            (16, 1000, 1000, None, 90),
+            (24, 0, 1000, None, 50),
+            (24, 1000, 500, None, 80),
+            (24, 1000, 1000, (12, 24), 80),
+            (37, 1000, 1000, (0, 17), 100),
+            (24, 1000, 1000, (0, 24), 50),
+        ],
     )
-    objective = Objective(problem, settings)
-    empty = empty_plan(problem)
-    assert simulate(problem, empty).soc_pct[0].max() < 100.0 - 1e-6
-    secured = secure_full_charge(problem, objective, empty)
-    assert simulate(problem, secured).soc_pct[0].max() >= 100.0 - 1e-6
-    assert check_plan(problem, secured) == []
-    # Without a target, nothing changes.
-    plain = Objective(problem, replace(settings, full_charge_targets=(None,)))
-    assert secure_full_charge(problem, plain, empty) is empty
+    def test_cold_start_at_zero_time_budget(
+        self,
+        deadline: int,
+        ac_power_w: int,
+        grid_limit_w: int,
+        saturated_slots: tuple[int, int] | None,
+        expected_pct: int,
+    ) -> None:
+        """A 20-slot top-up respects the deadline, inverter and shared grid limit."""
+        battery = StorageParams(
+            capacity_wh=10_000,
+            initial_soc_pct=50,
+            max_charge_power_w=1000,
+            max_discharge_power_w=0,
+            charging_efficiency=1.0,
+            charge_rates=(0.0, 0.5, 1.0),
+            peak_shaving=saturated_slots is None,
+        )
+        load_wh = np.zeros(96)
+        prices = np.r_[np.full(deadline, 0.0002), np.zeros(96 - deadline)]
+        if saturated_slots is not None:
+            blocked = slice(*saturated_slots)
+            load_wh[blocked] = grid_limit_w * 0.25
+            load_wh[saturated_slots[0]] += 25.0  # an existing overload in one slot
+            prices[blocked] = 0.0001  # cheaper than the slots with room for charging
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(96),
+            load_wh=load_wh,
+            import_price_per_wh=prices,
+            feed_in_tariff_per_wh=np.zeros(96),
+            batteries=(battery,),
+            inverters=(InverterParams(max_power_w=1000, max_ac_charge_power_w=ac_power_w),),
+            grid=GridConnection(import_limit_w=grid_limit_w),
+        )
+        objective = Objective(
+            problem, ObjectiveSettings(full_charge_targets=(FullChargeTarget(100, deadline),))
+        )
+        result = DeviceSearch(
+            problem, objective, settings=SearchSettings(time_budget_s=0.0)
+        ).solve()
+        sim = simulate(problem, result.plan)
+        assert result.stats.stop == "time"
+        assert result.violations == []
+        assert sim.soc_pct[0, : deadline + 1].max() == pytest.approx(expected_pct)
+        assert not result.plan.battery_grid_charge[0, deadline:].any()
+        seed_excess = simulate(problem, empty_plan(problem)).import_excess_wh
+        assert np.all(sim.import_excess_wh <= seed_excess + 1e-6)
+        if saturated_slots is not None:
+            assert not result.plan.battery_grid_charge[0, slice(*saturated_slots)].any()
+        if expected_pct == 100:
+            assert np.count_nonzero(result.plan.battery_grid_charge) == 20
+            limited = secure_full_charge(problem, objective, empty_plan(problem), rounds=12)
+            assert np.count_nonzero(limited.battery_grid_charge) == 12
+            limited = secure_full_charge(problem, objective, empty_plan(problem), candidate_slots=1)
+            assert np.count_nonzero(limited.battery_grid_charge) == 12
+            seed = empty_plan(problem)
+            assert secure_full_charge(problem, objective, seed, rounds=0) is seed
 
 
 def test_the_guard_prefilter_remembers_a_full_charge_reached_before_the_changed_slot() -> None:
