@@ -17,6 +17,8 @@ from test_ohmrakel42ems import (
     forecast_series,
 )
 
+from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.core.ems import EnergyManagement
 from akkudoktoreos.server import eos
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
@@ -236,7 +238,9 @@ def test_an_infinite_vehicle_value_is_an_error_without_infinite_numbers(ems_worl
     assert ems_world.planning_outcome() is None
 
 
-def test_configured_contract_observes_the_vehicle_charge_start(ems_world, config_eos):
+def test_configured_contract_observes_the_vehicle_charge_start(
+    ems_world: EnergyManagement, config_eos: ConfigEOS
+) -> None:
     """GET /v1/config shows the field of every storage, POST /v1/optimize plans with it."""
     configure(config_eos, SIMPLE_DEVICES, interval=900, horizon=24)
     client = TestClient(eos.app)

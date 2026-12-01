@@ -46,6 +46,7 @@ from akkudoktoreos.optimization.search import (
 from akkudoktoreos.optimization.search.actions import (
     battery_actions,
     drop_cut_charge,
+    import_headroom,
     vehicle_actions,
 )
 
@@ -100,6 +101,14 @@ def held(problem: PlanningProblem, charge: float = 0.0) -> Plan:
 
 def power(problem: PlanningProblem, energy_wh: np.ndarray) -> list[float]:
     return list(energy_wh / problem.slot_duration_h)
+
+
+def test_import_headroom_requires_a_grid_import_limit() -> None:
+    """Reject requests for import headroom when the connection has no limit."""
+    problem = site([1000.0], (unit(),), limit_w=None)
+    baseline = simulate(problem, held(problem))
+    with pytest.raises(ValueError, match="requires a grid import limit"):
+        import_headroom(problem, baseline)
 
 
 def test_a_held_battery_covers_only_the_load_above_the_limit() -> None:

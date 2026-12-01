@@ -98,7 +98,11 @@ def check_plan(
     space: Optional[SearchSpace] = None,
     settings: Optional[SearchSettings] = None,
 ) -> list[Violation]:
-    """Return all violations of the allowed control values (empty for a valid plan)."""
+    """Return all violations of the allowed control values (empty for a valid plan).
+
+    Raises:
+        RuntimeError: If the simulation omits results for a configured thermal device.
+    """
     space = space or SearchSpace.default(problem)
     settings = settings or SearchSettings()
     plan.validate(problem)
@@ -181,7 +185,8 @@ def check_plan(
             Violation("thermal", device, int(slot), "heat below zero")
             for slot in np.nonzero(heat < -THERMAL_TOLERANCE_W)[0]
         )
-        assert result.thermal is not None  # noqa: S101
+        if result.thermal is None:
+            raise RuntimeError("The simulation did not return results for the thermal devices.")
         # The electricity of a running slot, the energy of a start included, stays within the
         # power limit of the source (what the operating table alone does not guarantee).
         power = result.thermal.electric_wh[device] / heat_pump.slot_hours

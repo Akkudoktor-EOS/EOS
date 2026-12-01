@@ -144,9 +144,13 @@ def import_headroom(
     """Return per slot the energy a device can draw within the grid import limit [Wh].
 
     Grid charging of the batteries that shave peaks is cut for every other device.
+
+    Raises:
+        ValueError: If the problem has no grid import limit.
     """
     limit_w = problem.grid.import_limit_w
-    assert limit_w is not None  # noqa: S101
+    if limit_w is None:
+        raise ValueError("Import headroom requires a grid import limit.")
     used_wh = baseline.grid_import_wh
     cut = [index for index, unit in enumerate(problem.batteries) if unit.peak_shaving]
     if cut and not shaves_peaks:

@@ -66,7 +66,7 @@ def _points(grid, n=20000, seed=0):
     return np.vstack([random, nodes, pattern, edges])
 
 
-def test_loaded_table_matches_scipy():
+def test_loaded_table_matches_scipy() -> None:
     with TABLE.open("rb") as file:
         scipy_interpolator = pickle.load(file)  # noqa: S301 - shipped data file
     interpolator = load_grid_interpolator(TABLE)
@@ -132,7 +132,7 @@ def test_loader_rejects_foreign_pickles():
         load_grid_interpolator(io.BytesIO(pickle.dumps(method_nearest)))
 
 
-def test_loading_the_table_does_not_import_scipy():
+def test_loading_the_table_does_not_import_scipy() -> None:
     code = (
         "import sys\n"
         "from akkudoktoreos.utils.gridinterpolator import load_grid_interpolator\n"
@@ -145,7 +145,7 @@ def test_loading_the_table_does_not_import_scipy():
     assert result.stdout.strip().splitlines()[-1] == "False"
 
 
-def test_switchable_interpolator_defaults_to_scipy():
+def test_switchable_interpolator_defaults_to_scipy() -> None:
     with TABLE.open("rb") as file:
         scipy_interpolator = pickle.load(file)  # noqa: S301 - shipped data file
     backend: dict[str, str] = {"value": GridInterpolatorBackend.SCIPY}
