@@ -662,10 +662,10 @@ async def test_the_planned_heat_never_draws_more_than_the_source_limit(
 
 def defrost_in_the_last_minutes(minutes: int, heat_w: float) -> list[tuple[datetime, float]]:
     """Delivered heat: 3.2 kW, but ``heat_w`` (heat taken from the room) in the last minutes."""
-    rows = heat_history(100)
+    defrost_start = NOW.subtract(minutes=minutes)
     return [
-        (stamp, heat_w if NOW - timedelta(minutes=minutes) < stamp < NOW else value)
-        for stamp, value in rows
+        (stamp, heat_w if defrost_start < stamp < NOW else value)
+        for stamp, value in heat_history(100)
     ]
 
 
@@ -680,7 +680,7 @@ async def test_a_defrost_that_takes_heat_from_the_room_does_not_stop_the_heat_pl
     """
     series = thermal_world["series"]
     # The newest room value is four minutes old; the heat pump defrosted in these minutes.
-    series["living-temp"] = [row for row in history(20.8) if row[0] <= NOW - timedelta(minutes=4)]
+    series["living-temp"] = [row for row in history(20.8) if row[0] <= NOW.subtract(minutes=4)]
     rooms = {}
     for heat_w in (3200.0, -220.0):
         series["hp-heat"] = defrost_in_the_last_minutes(4, heat_w)
@@ -763,7 +763,7 @@ async def test_a_negative_heat_beyond_the_size_of_the_heat_pump_is_a_sensor_erro
     size_w = max_heat_w(sc.HEAT_PROFILE)
     assert size_w == 7000.0  # the largest heat of the performance map
     series = thermal_world["series"]
-    series["living-temp"] = [row for row in history(20.8) if row[0] <= NOW - timedelta(minutes=4)]
+    series["living-temp"] = [row for row in history(20.8) if row[0] <= NOW.subtract(minutes=4)]
     # Inside the size: the defrost counts and the heat pump is planned.
     series["hp-heat"] = defrost_in_the_last_minutes(4, -size_w)
     task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=THERMAL)
