@@ -1,17 +1,14 @@
-"""Rechenkern des Strompreis-Providers ``ElecPriceResidualLoad``.
+"""Numerical core of the residual-load electricity price provider.
 
-Dieser Kern ist reine Numerik (numpy, pandas, scikit-learn) und kennt weder EOS-Konfiguration noch Netzwerk.
-Er ist eine verlustfreie Übernahme der im Replay (``scripts/elecprice_replay``) festgelegten und im
-Blindzeitraum geprüften Bauform ``a_12punkte`` + ``kurve_anker`` + Unsicherheit U2 (``residual``).
+The model uses gradient boosting, retrained monthly, to estimate load, onshore
+wind, offshore wind and solar generation from ECMWF forecasts at 12 locations.
+A monotonic price curve, trained weekly on the preceding eight weeks, converts
+residual load to a price anchored to the known day-ahead price for the following day.
 
-Idee: Der Day-Ahead-Preis hängt stark an der Residuallast (Last - Wind - PV). Aus dem Wetter der
-ECMWF-Prognose (12 Wetterpunkte, Vorlauf K = N+1 Tage) werden Last, Wind an Land, Wind auf See und PV
-mit Gradient-Boosting vorhergesagt (monatlich neu trainiert). Eine monotone Preiskurve (wöchentlich neu auf den
-letzten 8 Wochen) macht daraus einen Preis, der am bekannten Day-Ahead-Preis des Folgetags verankert wird.
-
-Zeitmodell (Leckregel, identisch zum Replay): Alle Zeitstempel sind UTC. Ausgabetag D (lokal), Ausgabezeit
-13:00 Europe/Berlin. Bekannt sind Preise bis Ende D+1, Messwerte bis Ende D-1 (+12 h Verzögerung), Wetter
-``previous_dayK`` für Zielstunde t ab t - 24*K h + 12 h. Zieltage sind D+2..D+5.
+All timestamps are UTC. Forecast day D is issued at 13:00 Europe/Berlin for
+days D+2 through D+5. At issue time, prices are known through D+1 and measurements
+through D-1 with a 12-hour delay. A weather forecast with lead K becomes available
+12 hours after the start of the run, which is 24*K hours before its target hour.
 """
 
 from __future__ import annotations
@@ -20,12 +17,13 @@ import datetime as dt
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Optional
-from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
-TZ_LOCAL = ZoneInfo("Europe/Berlin")
+from akkudoktoreos.utils.datetimeutil import Timezone, to_datetime, to_duration
+
+TZ_LOCAL = Timezone("Europe/Berlin")
 ISSUE_HOUR_LOCAL = 13
 TARGET_DAYS = (2, 3, 4, 5)
 WEATHER_LEADS = (3, 4, 5, 6)  # K = N + 1
@@ -40,8 +38,7 @@ WEATHER_PUBLISH_DELAY_H = 12
 MEASUREMENT_DELAY_H = 12
 STAGE_A_TARGETS = ("load_mw", "wind_on_mw", "wind_off_mw", "pv_mw")
 
-# Wetterpunkte: (id, Breite, Länge). Die Reihenfolge ist die Spaltenreihenfolge der Modelleingänge
-# (identisch zur Reihenfolge im Replay-Archiv) und darf nicht geändert werden.
+# Weather locations (ID, latitude, longitude) in the model's trained feature order.
 WEATHER_POINTS: tuple[tuple[str, float, float], ...] = (
     ("won_husum", 54.50, 9.05),
     ("won_hannover", 52.40, 9.70),
@@ -59,11 +56,11 @@ WEATHER_POINTS: tuple[tuple[str, float, float], ...] = (
 
 
 def weather_columns() -> list[str]:
-    """Spalten ``<punkt>__<variable>`` in der festen Reihenfolge der Modelleingänge."""
+    """Return ``<location>__<variable>`` columns in the model's feature order."""
     return [f"{p[0]}__{v}" for p in WEATHER_POINTS for v in WEATHER_VARS]
 
 
-# ------------------------------ feste Einstellungen -------------------------------------
+# Model settings
 GBM_PARAMS = dict(
     max_iter=250,
     learning_rate=0.06,
@@ -90,29 +87,33 @@ MIN_TRAIN_ROWS = 1500
 CURVE_WEEKS = 8
 MIN_CURVE_ROWS = 500
 DAMPING = {2: 0.8, 3: 0.6, 4: 0.5, 5: 0.4}
-WINDOW_DAYS = 120  # Unsicherheit: Fehlerhistorie
+WINDOW_DAYS = 120  # Error-history lookback.
 MIN_DAYS = 40
 QUANTILES = (0.10, 0.25, 0.50, 0.75, 0.90)
-LEVEL_DAYS = 28  # U3: Preisniveau = Mittel der Tagesmittel der letzten 28 Tage
+LEVEL_DAYS = 28  # U3 price level averages the daily means over the past 28 days.
 LEVEL_MIN_DAYS = 20
 LEVEL_FLOOR = 2.0  # ct/kWh
 SCALE_CLIP = (0.5, 2.5)
 
 
-# ------------------------------ Zeitregeln --------------------------------------------
+# Market calendar
 def local_midnight_utc(day: dt.date) -> pd.Timestamp:
-    return pd.Timestamp(dt.datetime.combine(day, dt.time(0), tzinfo=TZ_LOCAL)).tz_convert("UTC")
+    """Return the start of a market day as a UTC pandas timestamp."""
+    midnight = to_datetime(day.isoformat(), in_timezone=TZ_LOCAL)
+    return pd.Timestamp(midnight).tz_convert("UTC")
 
 
 def local_day_hours(day: dt.date) -> pd.DatetimeIndex:
-    start, end = local_midnight_utc(day), local_midnight_utc(day + dt.timedelta(days=1))
+    """Return the UTC hours in a market day, including both repeated hours at DST."""
+    start = local_midnight_utc(day)
+    end = local_midnight_utc(day + to_duration((1, 0, 0, 0)))
     return pd.date_range(start, end, freq="1h", inclusive="left")
 
 
 def issue_time(day: dt.date) -> pd.Timestamp:
-    return pd.Timestamp(
-        dt.datetime.combine(day, dt.time(ISSUE_HOUR_LOCAL), tzinfo=TZ_LOCAL)
-    ).tz_convert("UTC")
+    """Return the local 13:00 issue time as a UTC pandas timestamp."""
+    local = to_datetime(day.isoformat(), in_timezone=TZ_LOCAL).set(hour=ISSUE_HOUR_LOCAL)
+    return pd.Timestamp(local).tz_convert("UTC")
 
 
 def _naive_local_midnight(idx: pd.Index) -> pd.DatetimeIndex:
@@ -120,7 +121,7 @@ def _naive_local_midnight(idx: pd.Index) -> pd.DatetimeIndex:
 
 
 def price_available_at(hours_utc: pd.Index) -> pd.DatetimeIndex:
-    """Day-Ahead-Preis einer Stunde: ab 13:00 lokal am Vortag des lokalen Liefertags."""
+    """Return the previous day's local 13:00 publication instant for each price."""
     nm = (
         _naive_local_midnight(hours_utc)
         - pd.Timedelta(days=1)
@@ -130,7 +131,7 @@ def price_available_at(hours_utc: pd.Index) -> pd.DatetimeIndex:
 
 
 def measurement_available_at(hours_utc: pd.Index) -> pd.DatetimeIndex:
-    """Messwert einer Stunde: Ende des lokalen Tages + 12 h."""
+    """Return measurement availability 12 elapsed hours after the market day ends."""
     nxt = (
         (_naive_local_midnight(hours_utc) + pd.Timedelta(days=1))
         .tz_localize(TZ_LOCAL)
@@ -140,6 +141,7 @@ def measurement_available_at(hours_utc: pd.Index) -> pd.DatetimeIndex:
 
 
 def weather_available_at(target_hours_utc: pd.Index, lead_k: int) -> pd.DatetimeIndex:
+    """Return the publication instants of weather forecasts with the given lead."""
     return (
         pd.DatetimeIndex(target_hours_utc)
         - pd.Timedelta(hours=24 * lead_k)
@@ -147,13 +149,15 @@ def weather_available_at(target_hours_utc: pd.Index, lead_k: int) -> pd.Datetime
     )
 
 
-# ------------------------------ Eingaben und Wissensstand --------------------------------
+# Model inputs and the data available at issue time
 @dataclass
 class Inputs:
-    """Alle Rohdaten (UTC-Stundenindex).
+    """Raw inputs indexed by UTC hour.
 
-    price: ct/kWh (Stundenmittel Day-Ahead); meas: MW (Spalten STAGE_A_TARGETS); weather: K -> Zielstunde x
-    ``weather_columns()``.
+    Attributes:
+        price: Hourly day-ahead prices in ct/kWh.
+        meas: Measurements in MW, with the columns in ``STAGE_A_TARGETS``.
+        weather: A frame of weather features for each lead day K.
     """
 
     price: pd.Series
@@ -163,6 +167,8 @@ class Inputs:
 
 @dataclass
 class Knowledge:
+    """Data that was available by the forecast issue instant."""
+
     day: dt.date
     issue_utc: pd.Timestamp
     price: pd.Series
@@ -172,19 +178,21 @@ class Knowledge:
     meas_avail: pd.DatetimeIndex
 
     def target_hours(self, n: int) -> pd.DatetimeIndex:
-        return local_day_hours(self.day + dt.timedelta(days=n))
+        """Return the UTC hours of target day D+n."""
+        return local_day_hours(self.day + to_duration((n, 0, 0, 0)))
 
     def all_target_hours(self) -> pd.DatetimeIndex:
+        """Return the UTC hours of every forecast target day."""
         parts = [self.target_hours(n) for n in TARGET_DAYS]
         return pd.DatetimeIndex(parts[0].append(parts[1:]))
 
 
 class LeakError(AssertionError):
-    """Ein Eingang mit Verfügbarkeitszeitpunkt nach der Ausgabezeit wurde entdeckt."""
+    """A model input was used before it became available."""
 
 
 def build_knowledge(inputs: Inputs, day: dt.date) -> Knowledge:
-    """Wissensstand von Tag D um 13:00 Europe/Berlin; prüft sich selbst auf Leckfreiheit."""
+    """Select and verify inputs available at 13:00 Europe/Berlin on day D."""
     issue = issue_time(day)
     pa = price_available_at(inputs.price.index)
     ma = measurement_available_at(inputs.meas.index)
@@ -211,7 +219,7 @@ def build_knowledge(inputs: Inputs, day: dt.date) -> Knowledge:
     return kn
 
 
-# ------------------------------ Merkmale --------------------------------------------------
+# Calendar and capacity features
 def _easter(year: int) -> dt.date:
     a, b, c = year % 19, year // 100, year % 100
     d, e = b // 4, b % 4
@@ -222,29 +230,30 @@ def _easter(year: int) -> dt.date:
     el = (32 + 2 * e + 2 * i - h - k) % 7
     m = (a + 11 * h + el * 22) // 451
     month, day = divmod(h + el - 7 * m + 114, 31)
-    return dt.date(year, month, day + 1)
+    return to_datetime(f"{year:04d}-{month:02d}-{day + 1:02d}", in_timezone="UTC").date()
 
 
 @lru_cache(maxsize=None)
 def german_holidays(year: int) -> frozenset[dt.date]:
-    """Bundesweite Feiertage (wie ``holidays.Germany()`` ohne Bundesland)."""
+    """Return German national holidays for the given year."""
     e = _easter(year)
     return frozenset(
         {
-            dt.date(year, 1, 1),
-            e - dt.timedelta(days=2),
-            e + dt.timedelta(days=1),
-            dt.date(year, 5, 1),
-            e + dt.timedelta(days=39),
-            e + dt.timedelta(days=50),
-            dt.date(year, 10, 3),
-            dt.date(year, 12, 25),
-            dt.date(year, 12, 26),
+            to_datetime(f"{year:04d}-01-01", in_timezone="UTC").date(),
+            e - to_duration((2, 0, 0, 0)),
+            e + to_duration((1, 0, 0, 0)),
+            to_datetime(f"{year:04d}-05-01", in_timezone="UTC").date(),
+            e + to_duration((39, 0, 0, 0)),
+            e + to_duration((50, 0, 0, 0)),
+            to_datetime(f"{year:04d}-10-03", in_timezone="UTC").date(),
+            to_datetime(f"{year:04d}-12-25", in_timezone="UTC").date(),
+            to_datetime(f"{year:04d}-12-26", in_timezone="UTC").date(),
         }
     )
 
 
 def calendar_features(idx: pd.Index) -> pd.DataFrame:
+    """Return local clock, weekday, holiday and seasonal features."""
     loc = pd.DatetimeIndex(idx).tz_convert(TZ_LOCAL)
     doy = loc.day_of_year.to_numpy()
     dates = loc.date
@@ -262,27 +271,30 @@ def calendar_features(idx: pd.Index) -> pd.DataFrame:
 
 
 def rolling_level(s: pd.Series) -> pd.Series:
-    """Gleitendes 95-%-Quantil der letzten 365 Tage, um 48 h verzögert (Zubau-Maß ohne Zukunft)."""
+    """Estimate capacity from the trailing 95th percentile, delayed by 48 hours."""
     full = s.reindex(pd.date_range(s.index.min(), s.index.max(), freq="1h"))
     lv = full.rolling(LEVEL_WINDOW_H, min_periods=LEVEL_MIN_H).quantile(LEVEL_QUANTILE)
     return lv.shift(LEVEL_LAG_H)
 
 
 def current_level(meas_col: pd.Series) -> float:
+    """Estimate current installed capacity from recently available measurements."""
     tail = meas_col.dropna().iloc[-LEVEL_WINDOW_H:]
     return float(tail.quantile(LEVEL_QUANTILE)) if len(tail) >= LEVEL_MIN_H else float("nan")
 
 
 def month_start(day: dt.date) -> dt.date:
+    """Return the first day of the given market month."""
     return day.replace(day=1)
 
 
 def week_start(day: dt.date) -> dt.date:
-    return day - dt.timedelta(days=day.weekday())
+    """Return the Monday of the given market week."""
+    return day - to_duration((day.weekday(), 0, 0, 0))
 
 
 def preload() -> None:
-    """scikit-learn im aufrufenden (Ereignisschleifen-)Thread importieren, bevor Hintergrund-Threads es lazy laden."""
+    """Import scikit-learn before launching the background training thread."""
     from sklearn.ensemble import HistGradientBoostingRegressor  # noqa: F401
 
 
@@ -292,12 +304,12 @@ def _gbm() -> Any:
     return HistGradientBoostingRegressor(**GBM_PARAMS)
 
 
-# ------------------------------ Stufe A: Wetter -> Last/Wind/PV ---------------------------
+# Stage A predicts load, wind and solar generation from weather.
 class StageA:
-    """Je Vorlauf K und Ziel ein Gradient-Boosting-Modell, monatlich neu (wachsendes Fenster).
+    """Monthly gradient-boosting models for each target and weather lead.
 
-    ``models[(m0, K, ziel)]``; ``m0`` = Monatserster. Training mit Zeilen, die um 13:00 lokal am Monatsersten
-    nach Leckregel bekannt waren (Messwert und Wetterlauf).
+    Training uses only measurements and weather runs available at 13:00 local
+    time on the first day of the month.
     """
 
     def __init__(self) -> None:
@@ -306,9 +318,11 @@ class StageA:
 
     # -- Training --
     def has_month(self, m0: dt.date) -> bool:
+        """Check whether the month already has trained models."""
         return (m0, WEATHER_LEADS[0], STAGE_A_TARGETS[0]) in self.models
 
     def train_month(self, inputs: Inputs, m0: dt.date) -> None:
+        """Train every target and lead using data available at the monthly cutoff."""
         cutoff = issue_time(m0)
         ma = measurement_available_at(inputs.meas.index)
         meas = inputs.meas[np.asarray(ma <= cutoff)]
@@ -341,16 +355,19 @@ class StageA:
                     )
                 )
 
-    def export_month(self, m0: dt.date) -> dict:
+    def export_month(self, m0: dt.date) -> dict[tuple[dt.date, int, str], object]:
+        """Return the entries for one month for persistence."""
         return {k: v for k, v in self.models.items() if k[0] == m0}
 
-    def import_month(self, state: dict) -> None:
+    def import_month(self, state: dict[tuple[dt.date, int, str], object]) -> None:
+        """Load previously saved model entries."""
         self.models.update(state)
 
     def drop_months_before(self, m0: dt.date) -> None:
+        """Release models older than the given month."""
         self.models = {k: v for k, v in self.models.items() if k[0] >= m0}
 
-    # -- Prognose --
+    # Prediction
     def _predict(self, k: Knowledge, m0: dt.date, hours: pd.DatetimeIndex, K: int) -> pd.DataFrame:
         w = k.weather[K].reindex(hours)
         cal = calendar_features(hours)
@@ -368,7 +385,7 @@ class StageA:
         # the D+1 anchor and every forecast/error-history reconstruction.
         # NaN remains NaN; the saved monthly GBMs and their training are unchanged.
         df["pv_mw"] = df["pv_mw"].clip(lower=0.0)
-        df.loc[w.isna().all(axis=1).to_numpy(), :] = np.nan  # kein Wetter -> keine Prognose
+        df.loc[w.isna().all(axis=1).to_numpy(), :] = np.nan  # No forecast without weather.
         return df
 
     def predict(
@@ -378,17 +395,18 @@ class StageA:
         auto_train: bool = False,
         month: Optional[dt.date] = None,
     ) -> pd.DataFrame:
-        """Index = Stunden D+1 (K=3, n=1) und D+2..D+5 (K=N+1); Spalten Ziele, ``resid_mw``, ``n``, ``K``.
+        """Predict load and generation for each hour of D+1 through D+5.
 
-        ``month``: Monatsmodell (Standard: Monat von D; im Betrieb zur Überbrückung auch der Vormonat).
+        The frame includes residual load in MW, target day offset and weather
+        lead. Use the issue month by default or pass an earlier trained month.
         """
         m0 = month or month_start(k.day)
         if not self.has_month(m0):
             if not auto_train or inputs is None:
-                raise MissingModel(f"kein Stufe-A-Modell für {m0}")
+                raise MissingModel(f"No stage A model for {m0}")
             self.train_month(inputs, m0)
         parts = []
-        h1 = local_day_hours(k.day + dt.timedelta(days=1))
+        h1 = local_day_hours(k.day + to_duration((1, 0, 0, 0)))
         for n, hours in [(1, h1)] + [(n, k.target_hours(n)) for n in TARGET_DAYS]:
             K = 3 if n == 1 else n + 1
             df = self._predict(k, m0, hours, K)
@@ -400,10 +418,10 @@ class StageA:
 
 
 class MissingModel(RuntimeError):
-    """Das benötigte Monatsmodell ist (noch) nicht trainiert."""
+    """The requested monthly model has not been trained."""
 
 
-# ------------------------------ Stufe B: Preiskurve und Anker ------------------------------
+# Stage B converts residual load to an anchored price.
 def _curve_X(resid_mw: np.ndarray, idx: pd.Index) -> pd.DataFrame:
     cal = calendar_features(idx)
     return pd.DataFrame(
@@ -417,12 +435,13 @@ def _curve_X(resid_mw: np.ndarray, idx: pd.Index) -> pd.DataFrame:
 
 
 class PriceCurve:
-    """Preis = f(Residuallast, Stunde, Wochenende/Feiertag); montags neu auf den letzten 8 Wochen (monoton in der Residuallast)."""
+    """Monotonic residual-load price curve trained on the preceding eight weeks."""
 
     def __init__(self) -> None:
         self.curves: dict[dt.date, object] = {}
 
     def curve(self, inputs: Inputs, day: dt.date) -> Any:
+        """Return or train the curve for the week of the given market day."""
         from sklearn.ensemble import HistGradientBoostingRegressor
 
         w0 = week_start(day)
@@ -431,7 +450,7 @@ class PriceCurve:
         cutoff = issue_time(w0)
         ma = measurement_available_at(inputs.meas.index)
         meas = inputs.meas[np.asarray(ma <= cutoff)]
-        meas = meas[meas.index >= local_midnight_utc(w0 - dt.timedelta(days=7 * CURVE_WEEKS))]
+        meas = meas[meas.index >= local_midnight_utc(w0 - to_duration((7 * CURVE_WEEKS, 0, 0, 0)))]
         resid = meas["load_mw"] - meas["wind_on_mw"] - meas["wind_off_mw"] - meas["pv_mw"]
         pa = price_available_at(inputs.price.index)
         price = inputs.price[np.asarray(pa <= cutoff)].reindex(meas.index)
@@ -446,6 +465,7 @@ class PriceCurve:
         return mdl
 
     def price_from_resid(self, inputs: Inputs, day: dt.date, resid: pd.Series) -> pd.Series:
+        """Convert residual load in MW to prices in ct/kWh."""
         mdl = self.curve(inputs, day)
         if mdl is None:
             return pd.Series(np.nan, index=resid.index)
@@ -456,24 +476,25 @@ class PriceCurve:
         return pd.Series(out, index=resid.index)
 
     def drop_weeks_before(self, w0: dt.date) -> None:
+        """Release curves trained before the given week."""
         self.curves = {k: v for k, v in self.curves.items() if k >= w0}
 
 
 @dataclass
 class DayForecast:
-    """Ergebnis für einen Ausgabetag: Preise (ct/kWh) und Residuallast-Prognose je Zielstunde D+2..D+5."""
+    """Forecast prices and residual load for each target hour of an issue day."""
 
     day: dt.date
-    point: pd.Series  # ct/kWh, Index = alle Zielstunden
-    resid_hat: pd.Series  # MW, Index = alle Zielstunden
-    offset: float  # Anker (ungedämpft), ct/kWh
-    anchor_hours: int  # Zahl der Stunden von D+1, aus denen der Anker gebildet wurde
+    point: pd.Series  # ct/kWh, indexed by target hour.
+    resid_hat: pd.Series  # MW, indexed by target hour.
+    offset: float  # Undamped anchor, ct/kWh.
+    anchor_hours: int  # Number of D+1 hours used by the anchor.
 
 
 def anchor_forecast(
     k: Knowledge, sa: pd.DataFrame, base_all: pd.Series, d1: pd.Series
 ) -> DayForecast:
-    """Anker: Niveauversatz zwischen bekanntem Preis von D+1 und der Kurvenprognose für D+1, gedämpft je Vorlauftag."""
+    """Anchor modeled prices to the D+1 price level with damping by lead day."""
     base = base_all
     actual = k.price.reindex(d1.index)
     diff = (actual - d1).dropna()
@@ -500,15 +521,15 @@ def forecast_day(
     auto_train: bool = False,
     month: Optional[dt.date] = None,
 ) -> DayForecast:
-    """``kurve_anker`` für Ausgabetag D: Kurve(Residuallast) + gedämpfter Niveauversatz aus dem bekannten Preis von D+1."""
+    """Forecast D+2 through D+5 prices with the D+1 anchor."""
     sa = stage_a.predict(k, inputs, auto_train=auto_train, month=month)
     p = curve.price_from_resid(inputs, k.day, sa["resid_mw"])
     return anchor_forecast(k, sa, p[sa["n"] >= 2], p[sa["n"] == 1])
 
 
-# ------------------------------ Unsicherheit U2 ---------------------------------------------
+# Forecast uncertainty
 def hour_keys(t: pd.DatetimeIndex) -> pd.DataFrame:
-    """(Ortsstunde, k-tes Vorkommen dieser Ortsstunde am lokalen Tag) je UTC-Stunde (25-h-Tage)."""
+    """Label each UTC hour with its local hour and occurrence on that date."""
     loc = t.tz_convert(TZ_LOCAL)
     df = pd.DataFrame({"date": loc.date, "hour": loc.hour}, index=range(len(t)))
     df["occ"] = df.groupby(["date", "hour"]).cumcount()
@@ -516,6 +537,7 @@ def hour_keys(t: pd.DatetimeIndex) -> pd.DataFrame:
 
 
 def target_keys(k: Knowledge) -> list[tuple[int, int, int]]:
+    """Return each target hour as a day offset, local hour and occurrence."""
     keys: list[tuple[int, int, int]] = []
     for n in TARGET_DAYS:
         hk = hour_keys(k.target_hours(n))
@@ -524,9 +546,10 @@ def target_keys(k: Knowledge) -> list[tuple[int, int, int]]:
 
 
 def error_record(inputs: Inputs, curve: PriceCurve, fc: DayForecast) -> Optional[dict]:
-    """Fehlerverlauf eines früheren Ausgabetags D' (nur wenn alle Zieltage vollständig bekannt).
+    """Return historical load and price residuals once every target hour is known.
 
-    e_r = Residuallast ist - Prognose; e_p = Preis ist - Kurve(Residuallast ist) - Anker-Rest (Preisrest).
+    The load residual is actual minus forecast residual load. The price residual
+    is the actual price minus the curve price at actual load and the anchor.
     """
     idx = fc.point.index
     meas = inputs.meas.reindex(idx)
@@ -539,7 +562,7 @@ def error_record(inputs: Inputs, curve: PriceCurve, fc: DayForecast) -> Optional
     e_p = act_price - f_act - delta
     rec: dict = {"day": fc.day.isoformat(), "n": {}}
     for n in TARGET_DAYS:
-        hrs = local_day_hours(fc.day + dt.timedelta(days=n))
+        hrs = local_day_hours(fc.day + to_duration((n, 0, 0, 0)))
         er, ep = e_r.reindex(hrs), e_p.reindex(hrs)
         ok = er.notna() & ep.notna()
         if len(hrs) < 23 or not bool(ok.all()):
@@ -563,25 +586,25 @@ def _align(rec: dict, keys: list[tuple[int, int, int]], field: str) -> np.ndarra
     for i, (n, h, o) in enumerate(keys):
         v = table.get((n, h, o))
         if v is None:
-            v = table.get((n, h, 0), 0.0)  # 25-h-Tag: zweites Vorkommen -> erstes; sonst 0
+            v = table.get((n, h, 0), 0.0)  # Fall back to the first occurrence of a repeated hour.
         out[i] = v
     return out
 
 
 def usable_records(records: dict[str, dict], day: dt.date) -> list[dict]:
-    """Frühere Ausgabetage D', die an D als Ganzes nutzbar sind: alle Zieltage gemessen (D'+5 <= D-1) und D' >= D-120."""
+    """Return recent historical issues whose target days were known by day D."""
     out = []
     for d_s, rec in records.items():
-        d = dt.date.fromisoformat(d_s)
-        if d >= day - dt.timedelta(days=WINDOW_DAYS) and d + dt.timedelta(
-            days=max(TARGET_DAYS)
-        ) <= day - dt.timedelta(days=1):
+        d = to_datetime(d_s, in_timezone="UTC").date()
+        if d >= day - to_duration((WINDOW_DAYS, 0, 0, 0)) and d + to_duration(
+            (max(TARGET_DAYS), 0, 0, 0)
+        ) <= day - to_duration((1, 0, 0, 0)):
             out.append(rec)
     return sorted(out, key=lambda r: r["day"])
 
 
 def daily_means(price: pd.Series) -> pd.Series:
-    """Tagesmittel je lokalem Kalendertag (nur Tage mit >= 23 Stunden), Index = Datum."""
+    """Return local daily means for days with at least 23 hourly prices."""
     loc = price.copy()
     local_index = pd.DatetimeIndex(loc.index).tz_convert(TZ_LOCAL)
     loc.index = local_index
@@ -592,8 +615,8 @@ def daily_means(price: pd.Series) -> pd.Series:
 
 
 def level_asof(dm: pd.Series, last_day: dt.date) -> float:
-    """Mittel der Tagesmittel der 28 lokalen Tage bis einschließlich ``last_day`` (nur bekannte Tage); NaN bei < 20 Tagen."""
-    days = [last_day - dt.timedelta(days=i) for i in range(LEVEL_DAYS)]
+    """Average known daily means over 28 days, requiring at least 20 known days."""
+    days = [last_day - to_duration((i, 0, 0, 0)) for i in range(LEVEL_DAYS)]
     v = dm.reindex(days).dropna()
     return float(max(v.mean(), LEVEL_FLOOR)) if len(v) >= LEVEL_MIN_DAYS else float("nan")
 
@@ -606,15 +629,15 @@ def residual_scenarios(
     records: dict[str, dict],
     level_scale: bool = True,
 ) -> np.ndarray:
-    """U3 (``level_scale=True``) bzw. U2: Szenarien S x H (ct/kWh).
+    """Build price scenarios in ct/kWh from historical load and price errors.
 
-    Residuallastfehler früherer Tage durch die aktuelle Kurve,
-    dazu Preisrest; bei U3 wird der Preisrest eines früheren Tags D' mit clip(L_D / L_D', 0,5, 2,5) skaliert
-    (L = Mittel der Tagesmittel der 28 Tage bis einschließlich D+1 bzw. D'+1, beide bei D bekannt).
+    The current curve maps the historical residual-load errors into prices.
+    The U3 method scales price residuals by the ratio of the two price levels,
+    clipped to 0.5 through 2.5. U2 skips that scaling.
     """
     recs = usable_records(records, k.day)
     if len(recs) < MIN_DAYS:
-        raise ValueError(f"nur {len(recs)} nutzbare Fehlertage (nötig {MIN_DAYS})")
+        raise ValueError(f"Only {len(recs)} usable error days (need {MIN_DAYS})")
     keys = target_keys(k)
     idx = fc.point.index
     r_hat = fc.resid_hat
@@ -624,9 +647,14 @@ def residual_scenarios(
     e_p = np.vstack([_align(r, keys, "e_p") for r in recs])
     if level_scale:
         dm = daily_means(k.price)
-        l_now = level_asof(dm, k.day + dt.timedelta(days=1))
+        l_now = level_asof(dm, k.day + to_duration((1, 0, 0, 0)))
         g = np.array(
-            [level_asof(dm, dt.date.fromisoformat(r["day"]) + dt.timedelta(days=1)) for r in recs]
+            [
+                level_asof(
+                    dm, to_datetime(r["day"], in_timezone="UTC").date() + to_duration((1, 0, 0, 0))
+                )
+                for r in recs
+            ]
         )
         g = np.where(np.isfinite(g) & np.isfinite(l_now), l_now / g, 1.0)
         e_p = e_p * np.clip(g, *SCALE_CLIP)[:, None]
@@ -638,5 +666,5 @@ def residual_scenarios(
 
 
 def scenario_quantiles(scen: np.ndarray) -> np.ndarray:
-    """Q x H Quantile (10/25/50/75/90 %) der Szenarien."""
+    """Return the 10th, 25th, 50th, 75th and 90th percentiles by hour."""
     return np.quantile(scen, QUANTILES, axis=0)

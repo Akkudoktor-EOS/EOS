@@ -6,6 +6,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from akkudoktoreos.prediction.elecpriceresidualloadcore import local_day_hours, week_start
+from akkudoktoreos.utils.datetimeutil import to_duration
+
 ZONE = "Europe/Berlin"
 DAMP = {2: 0.8, 3: 0.6, 4: 0.5, 5: 0.4}
 COMPONENTS = ["point", "rl_gw", "load_gw", "wind_on_gw", "wind_off_gw", "pv_gw"]
@@ -37,19 +40,25 @@ CHANGES = [
 FEATURES = {"half": RAMPS + PROFILE, "revision": RAMPS + PROFILE + CHANGES}
 
 
-def hours(day: Any) -> Any:
-    left = pd.Timestamp(day, tz=ZONE)
-    return pd.date_range(left, left + pd.DateOffset(days=1), inclusive="left", freq="h").tz_convert(
-        "UTC"
-    )
+def hours(day: dt.date | str) -> pd.DatetimeIndex:
+    """Return the UTC hours of a local market day."""
+    return local_day_hours(pd.Timestamp(day).date())
 
 
-def feature_frame(frame: Any, d1: Any, previous: Any, issue_date: Any) -> Any:
+def feature_frame(
+    frame: pd.DataFrame,
+    d1: pd.DataFrame,
+    previous: pd.DataFrame | None,
+    issue_date: dt.date | str,
+) -> pd.DataFrame | None:
+    """Build revision features after validating the issue and target grids."""
     day = pd.Timestamp(issue_date).date()
-    tomorrow = day + dt.timedelta(days=1)
+    tomorrow = day + to_duration((1, 0, 0, 0))
     expected = hours(tomorrow)
-    targets = hours(day + dt.timedelta(days=2)).append(
-        [hours(day + dt.timedelta(days=h)) for h in (3, 4, 5)]
+    targets = pd.DatetimeIndex(
+        hours(day + to_duration((2, 0, 0, 0))).append(
+            [hours(day + to_duration((h, 0, 0, 0))) for h in (3, 4, 5)]
+        )
     )
     if not frame.index.equals(targets) or not d1.index.equals(expected):
         return None
@@ -69,7 +78,7 @@ def feature_frame(frame: Any, d1: Any, previous: Any, issue_date: Any) -> Any:
         .mean()
     )
 
-    def profile(col: Any, hour: Any) -> Any:
+    def profile(col: str, hour: pd.Index) -> np.ndarray:
         return prof[col].reindex(hour).to_numpy()
 
     f["d1_error_shape"] = profile("err", h)
@@ -101,9 +110,16 @@ def feature_frame(frame: Any, d1: Any, previous: Any, issue_date: Any) -> Any:
     return f
 
 
-def apply_revision(frame: Any, d1: Any, previous: Any, weights: Any, issue_date: Any) -> Any:
+def apply_revision(
+    frame: pd.DataFrame,
+    d1: pd.DataFrame,
+    previous: pd.DataFrame | None,
+    weights: dict[str, Any],
+    issue_date: dt.date | str,
+) -> pd.Series:
+    """Apply the fitted corrections when the weights match the issue week."""
     day = pd.Timestamp(issue_date).date()
-    monday = day - dt.timedelta(days=day.weekday())
+    monday = week_start(day)
     output = frame.point.copy()
     if weights.get("week") != monday.isoformat():
         return output
@@ -116,7 +132,7 @@ def apply_revision(frame: Any, d1: Any, previous: Any, weights: Any, issue_date:
             if fit is None:
                 continue
             x = f.loc[f.horizon.eq(h), cols].astype(float)
-            x = x.loc[np.isfinite(x).all(axis=1)]
+            x = x.loc[np.isfinite(x.to_numpy()).all(axis=1)]
             output.loc[x.index] = frame.point.loc[x.index] + 0.5 * (
                 float(fit["intercept"]) + x.to_numpy() @ np.array(fit["coef"])
             )

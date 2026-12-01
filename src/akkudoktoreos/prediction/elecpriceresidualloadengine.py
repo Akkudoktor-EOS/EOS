@@ -1,9 +1,7 @@
-"""Betriebssteuerung für ``ElecPriceResidualLoad``: Cache, Monatstraining, Fehlerhistorie, Prognose.
+"""Operate the residual-load price model with background data and training updates.
 
-Schwere oder langsame Arbeit (Datenabruf, Monatstraining, Aufbau der Fehlerhistorie) läuft in einem
-Hintergrund-Thread mit niedriger Priorität; der Prognosepfad (``forecast``) ist schnell und blockiert den
-Optimierungslauf nicht. Ist etwas nicht bereit, liefert ``forecast`` ``None`` samt Grund; der Provider fällt dann auf
-das bisherige ETS-Verhalten zurück.
+When inputs or models are unavailable, the forecast method returns a reason
+so the provider can continue with its ETS forecast.
 """
 
 from __future__ import annotations
@@ -29,21 +27,22 @@ from akkudoktoreos.prediction import elecpricecalibration as calibration
 from akkudoktoreos.prediction import elecpriceresidualloadcore as core
 from akkudoktoreos.prediction import elecpriceresidualloaddata as data
 from akkudoktoreos.prediction import elecpricerevisionlive as revisionlive
+from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 BASIS_VERSION = "pv_nonnegative_u3_v1"
 
 SMARD_REFRESH_S = 3 * 3600
 WEATHER_REFRESH_S = 6 * 3600
-BACKOFF_S = 1800  # nach Fehlern (u. a. HTTP 429) so lange nicht erneut abrufen
+BACKOFF_S = 1800  # Wait before retrying after errors, including rate limits.
 
 
 @dataclass
 class ForecastOutcome:
-    """Ergebnis des schnellen Prognosepfads."""
+    """Point forecast, available uncertainty bands and diagnostic information."""
 
     forecast: core.DayForecast
     model_month: dt.date
-    quantiles: Optional[np.ndarray]  # Q x H (10/25/50/75/90 %) oder None
+    quantiles: Optional[np.ndarray]  # Q x H (10/25/50/75/90 %) or None
     uncertainty_reason: Optional[str]
     calibration: Optional[dict] = None
     revision: Optional[dict] = None
@@ -51,11 +50,10 @@ class ForecastOutcome:
 
 @contextmanager
 def _low_priority() -> Iterator[None]:
-    """Niedrige Priorität für den Hintergrund-Thread (Linux).
+    """Lower the background thread priority on Linux.
 
-    Bewusst keine Thread-Pool-Steuerung über die Bibliothek der Boosting-Abhängigkeiten: deren `dl_iterate_phdr`
-    hält die Lader-Sperre und braucht im Callback den GIL; ein gleichzeitiger `dlopen` (z. B. erster sklearn-Import in
-    einem anderen Thread) blockiert dann den ganzen Prozess (am 13.11.2026 beim ersten Live-Versuch beobachtet).
+    Thread-pool controls in the model dependencies can deadlock with a
+    concurrent library import while iterating the dynamic loader state.
     """
     try:
         if hasattr(os, "setpriority") and hasattr(os, "PRIO_PROCESS"):
@@ -66,13 +64,13 @@ def _low_priority() -> Iterator[None]:
 
 
 class ResidualLoadEngine:
-    """Hält Cache, Modelle und Fehlerhistorie eines Datenordners (ein Objekt je Ordner)."""
+    """Manage cache, models and error history for one data directory."""
 
     def __init__(
         self,
         folder: Path,
         get: data.Getter = data.http_get,
-        clock: Callable[[], pd.Timestamp] = lambda: pd.Timestamp.now(tz="UTC"),
+        clock: Callable[[], pd.Timestamp] = lambda: pd.Timestamp(to_datetime(in_timezone="UTC")),
     ) -> None:
         self.folder = Path(folder)
         self.cache = data.DataCache(self.folder)
@@ -89,14 +87,14 @@ class ResidualLoadEngine:
         self._backoff_until = 0.0
         self._lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
-        self.status = "neu"
+        self.status = "new"
         self.last_error: Optional[str] = None
         self._loaded = False
         self._result_cache: Optional[tuple[tuple, ForecastOutcome]] = (
-            None  # letztes vollständiges Ergebnis samt Eingangsschlüssel
+            None  # Last complete result and its input key.
         )
 
-    # ------------------------------------------------------------------ Zustand auf Platte
+    # Persisted model state
     def _models_path(self, m0: dt.date) -> Path:
         return self.folder / f"stage_a_{m0:%Y-%m}.joblib"
 
@@ -153,7 +151,7 @@ class ResidualLoadEngine:
             if added:
                 self._calibration_archive_dirty = True
             if self._calibration_archive_dirty:
-                cutoff = (fc.day - dt.timedelta(days=150)).isoformat()
+                cutoff = (fc.day - to_duration((150, 0, 0, 0))).isoformat()
                 self._calibration_archive["entries"] = {
                     key: value
                     for key, value in self._calibration_archive["entries"].items()
@@ -199,9 +197,7 @@ class ResidualLoadEngine:
             try:
                 self.records = json.loads(p.read_text(encoding="utf-8"))
             except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "ResidualLoad: Fehlerhistorie nicht lesbar ({}), wird neu aufgebaut", exc
-                )
+                logger.warning("ResidualLoad: could not read error history ({}); rebuilding", exc)
                 self.records = {}
         self._load_calibration()
         self._smard_at = self._weather_at = 0.0
@@ -219,7 +215,7 @@ class ResidualLoadEngine:
             return self.stage_a.has_month(m0)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "ResidualLoad: gespeichertes Modell {} nicht lesbar ({}), wird neu trainiert",
+                "ResidualLoad: could not read saved model {} ({}); retraining",
                 p.name,
                 exc,
             )
@@ -232,8 +228,9 @@ class ResidualLoadEngine:
         joblib.dump(self.stage_a.export_month(m0), tmp)
         tmp.replace(self._models_path(m0))
 
-    # ------------------------------------------------------------------ Eingaben
+    # Model inputs
     def inputs(self, price_override_ct: Optional[pd.Series] = None) -> Optional[core.Inputs]:
+        """Return inputs when both caches are available."""
         if self._smard is None or self._weather is None:
             return None
         return data.to_inputs(self._smard, self._weather, price_override_ct)
@@ -242,15 +239,17 @@ class ResidualLoadEngine:
         if self._load_models(m0):
             return
         t0 = time.time()
-        logger.info("ResidualLoad: trainiere Stufe-A-Modelle für {:%Y-%m}", m0)
+        logger.info("ResidualLoad: training stage A models for {:%Y-%m}", m0)
         with _low_priority():
             self.stage_a.train_month(inputs, m0)
         self._save_models(m0)
-        logger.info("ResidualLoad: Training {:%Y-%m} fertig in {:.0f} s", m0, time.time() - t0)
+        logger.info(
+            "ResidualLoad: training for {:%Y-%m} completed in {:.0f} s", m0, time.time() - t0
+        )
 
-    # ------------------------------------------------------------------ Hintergrundarbeit
+    # Background updates
     def kick(self, local_day: dt.date) -> None:
-        """Startet (falls nicht schon aktiv) die Hintergrundarbeit; kehrt sofort zurück."""
+        """Start a background update if idle and outside the retry backoff."""
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
@@ -262,6 +261,7 @@ class ResidualLoadEngine:
             self._thread.start()
 
     def wait(self, timeout: Optional[float] = None) -> None:
+        """Wait for the background update up to the supplied timeout."""
         t = self._thread
         if t is not None:
             t.join(timeout)
@@ -269,59 +269,57 @@ class ResidualLoadEngine:
     def _work(self, local_day: dt.date) -> None:
         try:
             self.run_once(local_day)
-            self.status = "bereit"
+            self.status = "ready"
             self.last_error = None
         except data.RateLimited as exc:
             self._backoff_until = time.time() + BACKOFF_S
-            self.last_error = f"{exc}; erneuter Versuch frühestens in {BACKOFF_S // 60} min"
-            self.status = "wartet (Limit)"
+            self.last_error = f"{exc}; next retry in at least {BACKOFF_S // 60} min"
+            self.status = "rate-limited"
             logger.warning("ResidualLoad: {}", self.last_error)
         except Exception as exc:  # noqa: BLE001
             self._backoff_until = time.time() + BACKOFF_S
             self.last_error = f"{type(exc).__name__}: {exc}"
-            self.status = "Fehler"
+            self.status = "error"
             logger.warning(
-                "ResidualLoad: Hintergrundarbeit fehlgeschlagen ({}); Rückfall auf ETS",
+                "ResidualLoad: background update failed ({}); using ETS",
                 self.last_error,
             )
 
     def run_once(self, local_day: dt.date) -> None:
-        """Daten aktualisieren, Monatsmodell sichern, Fehlerhistorie ergänzen (blockierend; nur im Hintergrund aufrufen)."""
+        """Refresh the sources, monthly model and error history on the worker thread."""
         now = time.time()
         with _low_priority():
             self._load_disk()
             if self._smard is None or now - self._smard_at > SMARD_REFRESH_S:
-                self.status = "lädt SMARD"
+                self.status = "loading SMARD"
                 self._smard = self.cache.update_smard(self.get)
                 self._smard_at = time.time()
             if self._weather is None or time.time() - self._weather_at > WEATHER_REFRESH_S:
-                self.status = "lädt Wetter"
+                self.status = "loading weather"
                 self._weather = self.cache.update_weather(self.get, self.clock().date())
                 self._weather_at = time.time()
         inputs = self.inputs()
         if inputs is None:
             raise RuntimeError("No price model inputs available")
-        self.status = "trainiert"
-        d_model = local_day - dt.timedelta(
-            days=1
-        )  # spätestens bekannte Tageszahl; genauer Tag steht erst im Prognosepfad fest
+        self.status = "training"
+        # The forecast path determines the exact known price day.
+        d_model = local_day - to_duration((1, 0, 0, 0))
         self._ensure_month(inputs, core.month_start(d_model))
-        self.status = "Fehlerhistorie"
+        self.status = "updating error history"
         self.extend_records(inputs, d_model)
 
     def extend_records(self, inputs: core.Inputs, day: dt.date) -> int:
-        """Ergänzt die Fehlerhistorie für alle Ausgabetage D' im Fenster, die an ``day`` nutzbar sind."""
+        """Add completed historical issues that were known on the supplied day."""
         added = 0
-        last = day - dt.timedelta(days=1 + max(core.TARGET_DAYS))
-        first = day - dt.timedelta(days=core.WINDOW_DAYS)
+        last = day - to_duration((1 + max(core.TARGET_DAYS), 0, 0, 0))
+        first = day - to_duration((core.WINDOW_DAYS, 0, 0, 0))
         d = first
         while d <= last:
             key = d.isoformat()
             if key not in self.records:
                 m0 = core.month_start(d)
-                self.stage_a.drop_months_before(
-                    m0
-                )  # Tage laufen aufsteigend: ältere Monatsmodelle werden nicht mehr gebraucht
+                # Dates are processed in order, so older models can be released.
+                self.stage_a.drop_months_before(m0)
                 if not self._load_models(m0):
                     self._ensure_month(inputs, m0)
                 k = core.build_knowledge(inputs, d)
@@ -330,51 +328,49 @@ class ResidualLoadEngine:
                 if rec is not None:
                     self.records[key] = rec
                     added += 1
-            d += dt.timedelta(days=1)
-        # Speicher: nur das Modell des aktuell benötigten Monats behalten (ältere liegen weiter auf Platte)
+            d += to_duration((1, 0, 0, 0))
+        # Retain the current month in memory. Older months remain on disk.
         self.stage_a.drop_months_before(core.month_start(day))
         gc.collect()
         if added:
-            cutoff = (day - dt.timedelta(days=core.WINDOW_DAYS + 30)).isoformat()
+            cutoff = (day - to_duration((core.WINDOW_DAYS + 30, 0, 0, 0))).isoformat()
             self.records = {k: v for k, v in self.records.items() if k >= cutoff}
             tmp = self._records_path().with_suffix(".tmp")
             tmp.write_text(json.dumps(self.records), encoding="utf-8")
             tmp.replace(self._records_path())
-            self.curve.drop_weeks_before(core.week_start(first) - dt.timedelta(days=7))
+            self.curve.drop_weeks_before(core.week_start(first) - to_duration((7, 0, 0, 0)))
         return added
 
-    # ------------------------------------------------------------------ schneller Prognosepfad
+    # Forecast from available inputs
     def forecast(
         self, day: dt.date, known_price_ct: pd.Series, local_today: dt.date
     ) -> tuple[Optional[ForecastOutcome], str]:
-        """Prognose für Ausgabetag ``day`` (D). Gibt (Ergebnis, Grund) zurück; Ergebnis ``None`` = nicht bereit."""
+        """Return the forecast or the reason it is unavailable for the issue day."""
         with self._lock:
             if not self._loaded:
                 self._load_disk()
             inputs = self.inputs(known_price_ct)
             if inputs is None:
                 self.kick(local_today)
-                return None, "Datencache wird aufgebaut"
+                return None, "Data cache is being populated"
             if self._weather_at == 0.0 or time.time() - self._weather_at > WEATHER_REFRESH_S:
-                self.kick(
-                    local_today
-                )  # Wetter-Zuwachs im Hintergrund; vorhandene Daten genügen meist
+                # Refresh weather in the background while using cached inputs.
+                self.kick(local_today)
             m0 = core.month_start(day)
             use = m0
             if not self._load_models(m0):
-                prev = (m0 - dt.timedelta(days=1)).replace(day=1)
+                prev = core.month_start(m0 - to_duration((1, 0, 0, 0)))
                 self.kick(local_today)
                 if not self._load_models(prev):
-                    return None, f"Stufe-A-Modell {m0:%Y-%m} wird trainiert"
+                    return None, f"Stage A model for {m0:%Y-%m} is being trained"
                 use = prev
             k = core.build_knowledge(inputs, day)
             for n in core.TARGET_DAYS:
                 w = k.weather[n + 1].reindex(k.target_hours(n))
                 if int(w.notna().all(axis=1).sum()) < 20:
                     self.kick(local_today)
-                    return None, f"Wetterprognose für Tag D+{n} fehlt im Cache"
-            # EOS ruft update_data mehrfach je Planzyklus auf; ohne neue Eingänge (bekannte Preise, Wetterstand, Fehlerhistorie, Modellmonat)
-            # ist das Ergebnis identisch -> nicht neu rechnen (Rechenlast würde sonst den Planlauf verlangsamen).
+                    return None, f"Weather forecast for day D+{n} is missing from the cache"
+            # EOS may update several times per planning cycle. Reuse an identical forecast.
             key = (
                 day,
                 use,
@@ -397,10 +393,10 @@ class ResidualLoadEngine:
                     q = core.scenario_quantiles(scen)
                     q, diagnostic = self._calibrate(q, inputs, fc, use)
                 else:
-                    reason = "Szenarien enthalten fehlende Werte"
+                    reason = "Scenarios contain missing values"
             except ValueError as exc:
                 reason = str(exc)
-                self.kick(local_today)  # Fehlerhistorie im Hintergrund auffüllen
+                self.kick(local_today)  # Fill the error history in the background.
             try:
                 fc, q, revision_info = revisionlive.correct(
                     self, inputs, k, use, known_price_ct, fc, q

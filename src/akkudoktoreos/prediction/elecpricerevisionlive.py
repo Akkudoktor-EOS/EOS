@@ -1,20 +1,32 @@
 """Daily immutable as-observed revision snapshot and price/band alignment."""
 
+from __future__ import annotations
+
 import datetime as dt
 import json
 import os
 import tempfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
 from akkudoktoreos.prediction import elecpricerevision as runtime
+from akkudoktoreos.prediction.elecpriceresidualloadcore import (
+    DayForecast,
+    Inputs,
+    Knowledge,
+    week_start,
+)
+from akkudoktoreos.utils.datetimeutil import to_duration
+
+if TYPE_CHECKING:
+    from akkudoktoreos.prediction.elecpriceresidualloadengine import ResidualLoadEngine
 
 
-def _write(path: Any, document: Any) -> Any:
+def _write(path: Path, document: dict[str, Any]) -> None:
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf8") as handle:
         tmp = Path(handle.name)
         try:
@@ -32,12 +44,20 @@ def _write(path: Any, document: Any) -> Any:
         tmp.unlink(missing_ok=True)
 
 
-def _read_frame(doc: Any) -> Any:
-    f = pd.DataFrame(doc["raw"], index=pd.to_datetime(doc["hours"], utc=True))
-    return f
+def _read_frame(doc: dict[str, Any]) -> pd.DataFrame:
+    return pd.DataFrame(doc["raw"], index=pd.to_datetime(doc["hours"], utc=True))
 
 
-def correct(engine: Any, inputs: Any, k: Any, month: Any, known: Any, fc: Any, q: Any) -> Any:
+def correct(
+    engine: ResidualLoadEngine,
+    inputs: Inputs,
+    k: Knowledge,
+    month: dt.date,
+    known: pd.Series,
+    fc: DayForecast,
+    q: np.ndarray | None,
+) -> tuple[DayForecast, np.ndarray | None, dict[str, Any]]:
+    """Apply or publish the first observed daily revision and align its quantiles."""
     day = fc.day
     folder = engine.folder / "revision_v1"
     folder.mkdir(exist_ok=True)
@@ -46,7 +66,7 @@ def correct(engine: Any, inputs: Any, k: Any, month: Any, known: Any, fc: Any, q
         now = engine.clock().tz_convert(runtime.ZONE)
         if now.date() != day or now.hour < 13:
             return fc, q, {"status": "awaiting_observed_issue"}
-        monday = day - dt.timedelta(days=day.weekday())
+        monday = week_start(day)
         wp = folder / ("weights-" + monday.isoformat() + ".json")
         if not wp.exists():
             return fc, q, {"status": "missing_weekly_fit"}
@@ -54,7 +74,7 @@ def correct(engine: Any, inputs: Any, k: Any, month: Any, known: Any, fc: Any, q
         if weights["week"] != monday.isoformat():
             raise ValueError("weight week mismatch")
         i = fc.point.index
-        d1i = runtime.hours(day + dt.timedelta(days=1))
+        d1i = runtime.hours(day + to_duration((1, 0, 0, 0)))
         a = known.reindex(d1i)
         if not np.isfinite(a).all():
             return fc, q, {"status": "incomplete_published_day"}
@@ -77,7 +97,7 @@ def correct(engine: Any, inputs: Any, k: Any, month: Any, known: Any, fc: Any, q
             frame[col + "_gw"] = sa[col + "_mw"].reindex(i) / 1000
         if not np.isfinite(frame.to_numpy()).all() or not np.isfinite(d1.to_numpy()).all():
             return fc, q, {"status": "incomplete_inputs"}
-        prev = folder / ("issue-" + (day - dt.timedelta(days=1)).isoformat() + ".json")
+        prev = folder / ("issue-" + (day - to_duration((1, 0, 0, 0))).isoformat() + ".json")
         previous = _read_frame(json.loads(prev.read_text())) if prev.exists() else None
         features = runtime.feature_frame(frame, d1, previous, day)
         if features is None:

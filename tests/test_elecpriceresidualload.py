@@ -12,9 +12,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core.coreabc import get_ems
 from akkudoktoreos.prediction import elecpriceresidualloadcore as core
 from akkudoktoreos.prediction import elecpriceresidualloaddata as data
+from akkudoktoreos.prediction import elecpricerevision as revision
 from akkudoktoreos.prediction.elecprice import (
     ElecPriceCommonSettings,
     elecprice_provider_ids,
@@ -36,7 +38,7 @@ def smard_recording() -> dict[str, Any]:
 
 
 @pytest.fixture
-def provider(config_eos):
+def provider(config_eos: ConfigEOS) -> ElecPriceResidualLoad:
     """Configure and return the residual-load provider singleton."""
     config_eos.elecprice = ElecPriceCommonSettings(provider="ElecPriceResidualLoad")
     get_ems().set_start_datetime(to_datetime("2026-11-23 00:00:00", in_timezone="Europe/Berlin"))
@@ -53,7 +55,7 @@ def test_provider_id_is_registered() -> None:
     assert "ElecPriceResidualLoad" in elecprice_provider_ids()
 
 
-def test_production_config_value_is_accepted(config_eos) -> None:
+def test_production_config_value_is_accepted() -> None:
     """The production configuration (provider only, no own settings) validates."""
     settings = ElecPriceCommonSettings.model_validate(
         {"provider": "ElecPriceResidualLoad", "smard": {"region": "DE-LU"}}
@@ -69,26 +71,36 @@ def test_price_is_known_from_13_local_the_day_before() -> None:
 
 
 @pytest.mark.parametrize(
-    ("day", "expected_hours"),
+    ("day", "expected_hours", "first_utc", "issue_utc"),
     [
-        (dt.date(2026, 3, 29), 23),
-        (dt.date(2026, 10, 25), 25),
-        (dt.date(2026, 11, 23), 24),
+        ("2026-03-29", 23, "2026-03-28T23:00Z", "2026-03-29T11:00Z"),
+        ("2026-10-25", 25, "2026-10-24T22:00Z", "2026-10-25T12:00Z"),
+        ("2026-11-23", 24, "2026-11-22T23:00Z", "2026-11-23T12:00Z"),
     ],
 )
-def test_local_day_hours_follow_daylight_saving(day: dt.date, expected_hours: int) -> None:
+def test_local_day_hours_follow_daylight_saving(
+    day: str, expected_hours: int, first_utc: str, issue_utc: str
+) -> None:
     """A local day has 23, 24 or 25 hours."""
-    assert len(core.local_day_hours(day)) == expected_hours
+    date = to_datetime(day, in_timezone="Europe/Berlin").date()
+    slots = core.local_day_hours(date)
+    assert len(slots) == expected_hours
+    assert slots[0] == pd.Timestamp(first_utc)
+    assert slots.is_unique
+    assert core.issue_time(date) == pd.Timestamp(issue_utc)
+    assert revision.hours(day).equals(slots)
+    persisted_slots = pd.to_datetime([slot.isoformat() for slot in slots], utc=True)
+    assert persisted_slots.equals(slots)
 
 
 def test_german_holidays_include_moveable_feasts() -> None:
     """Easter-dependent holidays are derived."""
     holidays = core.german_holidays(2026)
-    assert dt.date(2026, 4, 3) in holidays  # Good Friday
-    assert dt.date(2026, 12, 25) in holidays
+    assert to_datetime("2026-04-03", in_timezone="UTC").date() in holidays  # Good Friday
+    assert to_datetime("2026-12-25", in_timezone="UTC").date() in holidays
 
 
-def test_known_hourly_price_keeps_only_complete_hours(provider) -> None:
+def test_known_hourly_price_keeps_only_complete_hours(provider: ElecPriceResidualLoad) -> None:
     """Quarter-hour prices become hourly means in ct/kWh, an incomplete last hour is dropped."""
     index = pd.date_range("2026-11-23T10:00Z", periods=6, freq="15min")  # 10:00 .. 11:15
     raw_wh = pd.Series([0.0001] * 4 + [0.0003, 0.0003], index=index)  # EUR/Wh
@@ -97,20 +109,22 @@ def test_known_hourly_price_keeps_only_complete_hours(provider) -> None:
     assert hourly.iloc[0] == pytest.approx(10.0)
 
 
-def test_last_complete_local_day(provider) -> None:
+def test_last_complete_local_day(provider: ElecPriceResidualLoad) -> None:
     """The latest local day with all hours known is found, a partial day is skipped."""
-    complete = core.local_day_hours(dt.date(2026, 11, 22))
-    partial = core.local_day_hours(dt.date(2026, 11, 23))[:10]
+    complete_day = to_datetime("2026-11-22", in_timezone="Europe/Berlin").date()
+    partial_day = to_datetime("2026-11-23", in_timezone="Europe/Berlin").date()
+    complete = core.local_day_hours(complete_day)
+    partial = core.local_day_hours(partial_day)[:10]
     hourly = pd.Series(8.0, index=complete.append(partial))
-    assert provider._last_complete_local_day(hourly) == dt.date(2026, 11, 22)
+    assert provider._last_complete_local_day(hourly) == complete_day
     assert provider._last_complete_local_day(hourly.iloc[0:0]) is None
 
 
-def test_fetch_smard_series_from_recorded_response(smard_recording) -> None:
+def test_fetch_smard_series_from_recorded_response(smard_recording: dict[str, Any]) -> None:
     """The weekly SMARD chunks are combined into an hourly float series."""
     calls: list[str] = []
 
-    def getter(url: str, params: dict | None = None) -> bytes:
+    def getter(url: str, params: dict[str, str] | None = None) -> bytes:
         calls.append(url)
         if url.endswith("index_hour.json"):
             return json.dumps(smard_recording["index"]).encode()
@@ -143,11 +157,11 @@ def test_parse_weather_returns_all_lead_frames() -> None:
         assert list(frame.columns) == core.weather_columns()
         assert len(frame) == 3
 
-    with pytest.raises(ValueError, match="Punkte"):
+    with pytest.raises(ValueError, match="locations"):
         data.parse_weather(json.dumps(entries[:1]).encode())
 
 
-def test_fetch_error_falls_back_to_smard(provider) -> None:
+def test_fetch_error_falls_back_to_smard(provider: ElecPriceResidualLoad) -> None:
     """Without usable Energy-Charts data the SMARD result is returned unchanged."""
     smard = EnergyChartsElecPrice(
         unix_seconds=[1_795_000_000],
@@ -171,15 +185,15 @@ def test_fetch_error_falls_back_to_smard(provider) -> None:
 
 @pytest.mark.asyncio
 async def test_model_prices_replace_extrapolation_and_uncertainty_is_written(
-    provider, tmp_path
+    provider: ElecPriceResidualLoad, tmp_path: Path
 ) -> None:
     """Model prices are stored for the missing days and the quantile file is written."""
-    hours = core.local_day_hours(dt.date(2026, 11, 24))
+    hours = core.local_day_hours(to_datetime("2026-11-24", in_timezone="Europe/Berlin").date())
     point = pd.Series(7.5, index=hours)
     quantiles = np.tile(np.array([[6.0], [7.0], [7.5], [8.0], [9.0]]), (1, len(hours)))
     outcome = ForecastOutcome(
         forecast=core.DayForecast(
-            day=dt.date(2026, 11, 22),
+            day=to_datetime("2026-11-22", in_timezone="Europe/Berlin").date(),
             point=point,
             resid_hat=pd.Series(0.0, index=hours),
             offset=0.5,
@@ -187,13 +201,18 @@ async def test_model_prices_replace_extrapolation_and_uncertainty_is_written(
         ),
         quantiles=quantiles,
         uncertainty_reason=None,
-        model_month=dt.date(2026, 11, 1),
+        model_month=to_datetime("2026-11-01", in_timezone="Europe/Berlin").date(),
         calibration=None,
         revision=None,
     )
 
     class StubEngine:
-        def forecast(self, day, known, today):
+        """Return a known forecast in place of fitting models or fetching data."""
+
+        def forecast(
+            self, day: dt.date, known: pd.Series, today: dt.date
+        ) -> tuple[ForecastOutcome, str]:
+            """Provide the stub forecast for this test."""
             return outcome, "ok"
 
     provider.config.general.data_folder_path = tmp_path
