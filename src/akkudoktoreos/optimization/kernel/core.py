@@ -76,6 +76,26 @@ N_TOTALS = 6
 
 
 @njit
+def rated_export_energy_ac_wh(
+    s_fields: np.ndarray,
+    s_tables: np.ndarray,
+    i_fields: np.ndarray,
+    curve_x: np.ndarray,
+    curve_y: np.ndarray,
+    inverter: int,
+    battery: int,
+    export_factor: float,
+    slot_h: float,
+    scale: float,
+) -> float:
+    """Return the AC export bound of a battery's rated discharge at the selected level."""
+    rated_dc = sto.rated_discharge_energy_dc_wh(s_fields, s_tables, battery, scale) * export_factor
+    return rated_dc * inv.dc_to_ac_efficiency_at(
+        i_fields, curve_x, curve_y, inverter, rated_dc, slot_h, scale
+    )
+
+
+@njit
 def discharge_to_ac(
     s_fields: np.ndarray,
     s_tables: np.ndarray,
@@ -522,10 +542,17 @@ def run_plan(
             remaining_ac = remaining_dc * inv.dc_to_ac_efficiency_at(
                 i_fields, curve_x, curve_y, inverter, remaining_dc, slot_h, scale
             )
-            rated_dc = sto.rated_discharge_energy_dc_wh(s_fields, s_tables, battery, scale)
-            rated_dc = rated_dc * export_factor
-            rated_ac = rated_dc * inv.dc_to_ac_efficiency_at(
-                i_fields, curve_x, curve_y, inverter, rated_dc, slot_h, scale
+            rated_ac = rated_export_energy_ac_wh(
+                s_fields,
+                s_tables,
+                i_fields,
+                curve_x,
+                curve_y,
+                inverter,
+                battery,
+                export_factor,
+                slot_h,
+                scale,
             )
             export_capacity = spare[inverter]
             if remaining_ac < export_capacity:

@@ -834,6 +834,38 @@ class Objective:
         else:
             columns[:, B_BREAK_EVEN_ACTIVE] = 0.0
 
+    def _continuation_export_capacity_wh(self, rates: tuple[float, ...]) -> float:
+        """Bound the AC export of a full slot before load, PV or state-of-charge constraints."""
+        problem = self.problem
+        if not problem.direct_marketing or not rates:
+            return 0.0
+        slot_h = problem.slot_duration_h
+        arrays = problem.kernel_arrays()
+        capacity = max(
+            sum(
+                min(
+                    inverter.max_power_w * slot_h,
+                    core.rated_export_energy_ac_wh(
+                        arrays["storage_fields"],
+                        arrays["storage_tables"],
+                        arrays["inverter_fields"],
+                        arrays["curve_x"],
+                        arrays["curve_y"],
+                        index,
+                        inverter.battery_index,
+                        rate,
+                        slot_h,
+                        1.0,
+                    ),
+                )
+                for index, inverter in enumerate(problem.inverters)
+                if inverter.battery_index is not None
+            )
+            for rate in rates
+        )
+        limit = problem.grid.export_limit_w
+        return capacity if limit is None else min(capacity, limit * slot_h)
+
     def _build_curve(
         self, battery: StorageParams, inverter: InverterParams, reference: float
     ) -> ValueCurve:
@@ -860,15 +892,7 @@ class Objective:
         base_window = trailing_window(load_full, end_slot, terminal.window_slots)
         estimate = terminal.appliance_estimate_window_wh
         window_load = base_window + (estimate if estimate is not None else 0.0)
-        export_limit = problem.grid.export_limit_w
-        export_power_w = min(
-            float("inf") if export_limit is None else export_limit,
-            inverter.max_power_w,
-            battery.max_discharge_power_w
-            * battery.discharging_efficiency
-            * reference
-            * max(terminal.tail_export_rates, default=0.0),
-        )
+        export_capacity_wh = self._continuation_export_capacity_wh(terminal.tail_export_rates)
         continuation = build_continuation_curve(
             prices_per_wh=trailing_window(price_full, end_slot, terminal.window_slots),
             load_wh=window_load,
@@ -877,8 +901,8 @@ class Objective:
             max_energy_wh=max_energy_wh,
             lcos_per_kwh=battery.lcos_per_kwh,
             dc_to_ac_efficiency=reference,
-            grid_export_allowed=problem.direct_marketing and export_power_w > 0.0,
-            max_export_wh_per_slot=export_power_w * problem.slot_duration_h,
+            grid_export_allowed=export_capacity_wh > 0.0,
+            max_export_wh_per_slot=export_capacity_wh,
         )
         if terminal.lookahead:
             tail_estimate = terminal.appliance_estimate_tail_wh
@@ -893,9 +917,9 @@ class Objective:
                 feed_in_per_wh=problem.tail_feed_in_tariff_per_wh,
                 continuation=continuation,
                 charge_rates=list(terminal.tail_charge_rates),
-                export_rates=list(terminal.tail_export_rates) if export_power_w > 0.0 else [],
+                export_rates=list(terminal.tail_export_rates) if export_capacity_wh > 0.0 else [],
                 direct_marketing=problem.direct_marketing,
-                grid_export_limit_w=export_limit,
+                grid_export_limit_w=problem.grid.export_limit_w,
             )
         return continuation
 

@@ -191,6 +191,58 @@ def test_one_battery_keeps_the_end_energy_of_the_combined_battery_to_the_last_bi
         assert objective.terminal_credit_many(final[None, :])[0] == old * price
 
 
+@pytest.mark.parametrize(
+    ("pv_wh", "grid_limit_w", "rated_bound_wh", "delivered_wh"),
+    [(0.0, None, 490.0, 490.0), (0.0, 300.0, 300.0, 300.0), (600.0, 300.0, 300.0, 0.0)],
+)
+def test_continuation_export_uses_the_executable_conversion(
+    pv_wh: float,
+    grid_limit_w: float | None,
+    rated_bound_wh: float,
+    delivered_wh: float,
+) -> None:
+    """Use nonlinear rated conversion at 25%, with PV sharing the actual grid bandwidth."""
+    tariff = 0.001
+    level = 0.25
+    problem = PlanningProblem(
+        slot_duration_h=1.0,
+        pv_wh=np.array([pv_wh]),
+        load_wh=np.zeros(1),
+        import_price_per_wh=np.zeros(1),
+        feed_in_tariff_per_wh=np.array([tariff]),
+        batteries=(
+            battery(
+                10000.0,
+                100.0,
+                discharging_efficiency=0.98,
+                max_discharge_power_w=4000.0,
+                discharging_efficiency_curve=((0.0, 0.95), (0.5, 0.90), (1.0, 0.70)),
+            ),
+        ),
+        inverters=(
+            InverterParams(
+                max_power_w=4000.0,
+                battery_index=0,
+                dc_to_ac_efficiency_curve=((0.0, 0.98), (0.1, 0.98), (0.175, 0.70), (1.0, 0.70)),
+            ),
+        ),
+        direct_marketing=True,
+        grid=GridConnection(export_limit_w=grid_limit_w),
+    )
+    settings = ObjectiveSettings(
+        terminal_value=TerminalValueSettings(mode="AUTO", tail_export_rates=(level,))
+    )
+    objective = Objective(problem, settings)
+    plan = Plan.idle(problem)
+    plan.battery_export[0, 0] = level
+    result = simulate(problem, plan)
+
+    # 4000 Wh at the battery's rated 70%, at 25% export and 70% inverter efficiency.
+    assert objective.curve.energy_wh[-1] == pytest.approx(rated_bound_wh)
+    assert objective.curve.value(10000.0) == pytest.approx(rated_bound_wh * tariff)
+    assert result.battery_discharge_ac_wh[0, 0] == pytest.approx(delivered_wh)
+
+
 def test_import_limit_penalty_is_the_excess_energy_times_the_price() -> None:
     free = make_problem((battery(), battery()), (vehicle(),), appliances=APPLIANCES)
     limited = make_problem(

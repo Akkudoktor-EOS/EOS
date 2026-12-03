@@ -123,8 +123,9 @@ def build_continuation_curve(
             therefore subtracted so stored energy is not credited twice.
         dc_to_ac_efficiency: Converts the storage cost from DC to AC energy.
         grid_export_allowed: Whether the battery may feed the grid (direct marketing).
-        max_export_wh_per_slot: Export bandwidth at the highest permitted level [Wh];
-            None leaves the export segment uncapped by the number of positive-tariff slots.
+        max_export_wh_per_slot: Upper bound on the export bandwidth of a positive-tariff slot
+            [Wh], before PV feed-in, local load and state of charge can reduce it. The proxy
+            has no dispatch with which to allocate shared headroom. None leaves it uncapped.
 
     Returns:
         The curve; empty when the window carries no usable information.
