@@ -26,7 +26,8 @@ class SearchSettings:
             charging is always on.
         battery_discharge_levels: Discharge ceilings per battery (plan order); an empty tuple
             for a battery (or a missing entry) takes ``discharge_levels``.
-        battery_export_levels: Export levels per battery; same rule, with ``export_levels``.
+        battery_export_levels: Export levels per battery; a missing entry takes ``export_levels``.
+            An empty tuple for a battery disables its grid export.
         battery_pv_switchable: PV charging switchable per battery; a missing entry takes
             ``pv_charge_switchable``.
         soc_nodes: Least number of nodes of the state of charge grid of the single device

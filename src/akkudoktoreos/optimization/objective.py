@@ -103,7 +103,8 @@ class TerminalValueSettings:
             zero clamp and without the break-even penalty, as the former optimizer did.
         window_slots: Length of the trailing window of the concave curve.
         tail_charge_rates: Grid charge levels the lookahead may choose.
-        tail_export_rates: Battery export levels the lookahead may choose.
+        tail_export_rates: Battery export levels the lookahead may choose; empty disables sales
+            of stored energy in the lookahead and in the continuation after it.
         appliance_estimate_window_wh: Expected recurring appliance load aligned with the
             trailing window (one value per window slot); None for none.
         appliance_estimate_tail_wh: Expected recurring appliance load of the tail.
@@ -859,6 +860,15 @@ class Objective:
         base_window = trailing_window(load_full, end_slot, terminal.window_slots)
         estimate = terminal.appliance_estimate_window_wh
         window_load = base_window + (estimate if estimate is not None else 0.0)
+        export_limit = problem.grid.export_limit_w
+        export_power_w = min(
+            float("inf") if export_limit is None else export_limit,
+            inverter.max_power_w,
+            battery.max_discharge_power_w
+            * battery.discharging_efficiency
+            * reference
+            * max(terminal.tail_export_rates, default=0.0),
+        )
         continuation = build_continuation_curve(
             prices_per_wh=trailing_window(price_full, end_slot, terminal.window_slots),
             load_wh=window_load,
@@ -867,7 +877,8 @@ class Objective:
             max_energy_wh=max_energy_wh,
             lcos_per_kwh=battery.lcos_per_kwh,
             dc_to_ac_efficiency=reference,
-            grid_export_allowed=problem.direct_marketing,
+            grid_export_allowed=problem.direct_marketing and export_power_w > 0.0,
+            max_export_wh_per_slot=export_power_w * problem.slot_duration_h,
         )
         if terminal.lookahead:
             tail_estimate = terminal.appliance_estimate_tail_wh
@@ -882,8 +893,9 @@ class Objective:
                 feed_in_per_wh=problem.tail_feed_in_tariff_per_wh,
                 continuation=continuation,
                 charge_rates=list(terminal.tail_charge_rates),
-                export_rates=list(terminal.tail_export_rates),
+                export_rates=list(terminal.tail_export_rates) if export_power_w > 0.0 else [],
                 direct_marketing=problem.direct_marketing,
+                grid_export_limit_w=export_limit,
             )
         return continuation
 

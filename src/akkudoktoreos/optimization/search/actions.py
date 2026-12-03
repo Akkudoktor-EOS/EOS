@@ -90,9 +90,17 @@ def ac_charge_possible(problem: PlanningProblem, battery: int) -> bool:
 
 def export_possible(problem: PlanningProblem, battery: int) -> bool:
     """Return whether the battery can be exported to the grid through its inverter."""
-    return problem.direct_marketing and any(
-        inverter.battery_index == battery and inverter.max_power_w > 0.0
-        for inverter in problem.inverters
+    unit = problem.batteries[battery]
+    limit = problem.grid.export_limit_w
+    return (
+        problem.direct_marketing
+        and (limit is None or limit > 0.0)
+        and unit.max_discharge_power_w > 0.0
+        and unit.capacity_wh > 0.0
+        and any(
+            inverter.battery_index == battery and inverter.max_power_w > 0.0
+            for inverter in problem.inverters
+        )
     )
 
 
@@ -273,11 +281,7 @@ def battery_actions(
     grid_levels = positive_levels(unit.charge_rates) if ac_charge_possible(problem, battery) else ()
     can_discharge = unit.max_discharge_power_w > 0.0 and unit.capacity_wh > 0.0
     discharge_levels = settings.discharge_levels_of(battery) if can_discharge else ()
-    export_levels = (
-        settings.export_levels_of(battery)
-        if can_discharge and export_possible(problem, battery)
-        else ()
-    )
+    export_levels = settings.export_levels_of(battery) if export_possible(problem, battery) else ()
     all_grid_levels = grid_levels
     if levels_count is not None:
         grid_levels = thin(grid_levels, levels_count)

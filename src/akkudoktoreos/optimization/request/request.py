@@ -40,6 +40,7 @@ from akkudoktoreos.optimization.request.thermal import (
     ThermalDeviceInfo,
     ThermalResolver,
 )
+from akkudoktoreos.optimization.search.actions import export_possible
 from akkudoktoreos.optimization.search.settings import (
     ApplianceSchedule,
     SearchSettings,
@@ -145,11 +146,12 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             grid, self.heat_source_blocks, self.absences
         ).resolve_available()
         problem = self._problem(grid, devices, forecasts, thermal)
-        objective = self._objective(grid, devices, forecasts, thermal, problem)
+        search = self._search(devices)
+        objective = self._objective(grid, devices, forecasts, thermal, problem, search)
         return PlanningTask(
             problem=problem,
             objective=objective,
-            search=self._search(devices),
+            search=search,
             space=SearchSpace(
                 tuple(
                     ApplianceSchedule(
@@ -236,6 +238,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         forecasts: Forecasts,
         thermal: list[ThermalDeviceInfo],
         problem: PlanningProblem,
+        search: SearchSettings,
     ) -> ObjectiveSettings:
         """Build the objective settings: terminal value, targets and penalty prices."""
         settings = self.config.optimization
@@ -258,13 +261,20 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                 tail_estimate = estimate_daily_load(
                     inputs, grid.start, control, end_slot, skip_planned_days=True
                 )
+        # The tail pools stored energy. Only shared levels can be used without assuming that
+        # energy stored in a battery may be sold at a level forbidden for that battery.
+        export_levels = [
+            set(search.export_levels_of(index)) if export_possible(problem, index) else set()
+            for index in range(len(problem.batteries))
+        ]
+        shared_export_levels = set.intersection(*export_levels) if export_levels else set()
         terminal = TerminalValueSettings(
             mode="AUTO" if auto else "FIXED",
             fixed_price_per_wh=settings.terminal_value_euro_per_kwh / 1000,
             lookahead=grid.requested_tail_slots > 0,
             window_slots=window_slots,
             tail_charge_rates=devices.charge_rates,
-            tail_export_rates=devices.export_rates,
+            tail_export_rates=tuple(sorted(shared_export_levels, reverse=True)),
             appliance_estimate_window_wh=window_estimate,
             appliance_estimate_tail_wh=tail_estimate,
         )

@@ -83,7 +83,6 @@ class ElectricDevices:
         battery_settings: Settings behind the batteries (for the search levels).
         vehicle_settings: Settings behind the vehicles.
         charge_rates: Positive grid charge levels of all batteries, ascending.
-        export_rates: Export levels of all batteries, descending.
         warnings: Notes on inputs that were replaced or adjusted while resolving.
     """
 
@@ -101,7 +100,6 @@ class ElectricDevices:
     battery_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     vehicle_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     charge_rates: tuple[float, ...] = (1.0,)
-    export_rates: tuple[float, ...] = (1.0,)
     warnings: list[PlanningWarning] = field(default_factory=list)
 
 
@@ -543,12 +541,9 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             )
 
         rates: set[float] = set()
-        export: set[float] = set()
-        for unit, device in zip(result.batteries, result.battery_settings):
+        for unit in result.batteries:
             rates.update(r for r in unit.charge_rates if r > 0.0)
-            export.update(r for r in (device.grid_export_rates or []) if r > 0.0)
         result.charge_rates = tuple(sorted(rates)) or (1.0,)
-        result.export_rates = tuple(sorted(export, reverse=True)) or (1.0,)
         result.warnings = list(self.warnings)
         return result
 

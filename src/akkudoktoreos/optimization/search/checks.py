@@ -70,11 +70,7 @@ def _allowed_levels(
     grid = planned_levels(problem, unit) if ac_charge_possible(problem, battery) else ()
     can_discharge = unit.max_discharge_power_w > 0.0
     discharge = settings.discharge_levels_of(battery) if can_discharge else ()
-    export = (
-        settings.export_levels_of(battery)
-        if can_discharge and export_possible(problem, battery)
-        else ()
-    )
+    export = settings.export_levels_of(battery) if export_possible(problem, battery) else ()
     return (
         np.array((0.0,) + grid),
         np.array((0.0,) + tuple(sorted(discharge))),

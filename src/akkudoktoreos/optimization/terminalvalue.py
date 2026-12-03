@@ -104,6 +104,7 @@ def build_continuation_curve(
     lcos_per_kwh: float = 0.0,
     dc_to_ac_efficiency: float = 1.0,
     grid_export_allowed: bool = False,
+    max_export_wh_per_slot: Optional[float] = None,
 ) -> ValueCurve:
     """Build the concave terminal value curve from the trailing window.
 
@@ -122,6 +123,8 @@ def build_continuation_curve(
             therefore subtracted so stored energy is not credited twice.
         dc_to_ac_efficiency: Converts the storage cost from DC to AC energy.
         grid_export_allowed: Whether the battery may feed the grid (direct marketing).
+        max_export_wh_per_slot: Export bandwidth at the highest permitted level [Wh];
+            None leaves the export segment uncapped by the number of positive-tariff slots.
 
     Returns:
         The curve; empty when the window carries no usable information.
@@ -159,8 +162,10 @@ def build_continuation_curve(
         export_marginal = max(
             (float(np.median(positive)) if positive else 0.0) - lcos_per_wh_ac, 0.0
         )
-        if export_marginal > 0.0:
-            remaining = max_energy_wh - cumulative_energy
+        remaining = max_energy_wh - cumulative_energy
+        if max_export_wh_per_slot is not None:
+            remaining = min(remaining, max_export_wh_per_slot * len(positive))
+        if export_marginal > 0.0 and remaining > 0.0:
             cumulative_energy += remaining
             cumulative_value += remaining * export_marginal
             energy_points.append(cumulative_energy)

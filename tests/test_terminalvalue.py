@@ -82,14 +82,21 @@ def test_negative_prices_do_not_create_value() -> None:
     assert curve.value(5000.0) == pytest.approx(0.4)
 
 
-def test_export_tail_only_with_direct_marketing() -> None:
-    """Surplus beyond the residual load is worth an export - if export is allowed."""
+@pytest.mark.parametrize(("max_export_wh_per_slot", "exported_kwh"), [(None, 7.0), (500.0, 1.0)])
+def test_export_tail_only_with_direct_marketing(
+    max_export_wh_per_slot: float | None, exported_kwh: float
+) -> None:
+    """Surplus beyond the residual load is worth export within the positive-tariff bandwidth."""
     without = _curve(grid_export_allowed=False)
-    with_export = _curve(grid_export_allowed=True)
+    with_export = _curve(
+        grid_export_allowed=True,
+        feed_in_per_wh=np.array([0.00008, 0.00008, -0.0001]),
+        max_export_wh_per_slot=max_export_wh_per_slot,
+    )
 
     assert without.value(10000.0) == pytest.approx(0.8)
-    # 7 kWh beyond the residual load at the median feed-in tariff of 0.08 EUR/kWh.
-    assert with_export.value(10000.0) == pytest.approx(0.8 + 7.0 * 0.08)
+    assert with_export.energy_wh[-1] == pytest.approx(3000.0 + exported_kwh * 1000.0)
+    assert with_export.value(10000.0) == pytest.approx(0.8 + exported_kwh * 0.08)
     assert _marginals(with_export)[-1] == pytest.approx(0.08)
 
 

@@ -368,6 +368,7 @@ def build_tail_value_curve(
     export_rates: list[float],
     direct_marketing: bool,
     grid_points: int = 101,
+    grid_export_limit_w: float | None = None,
 ) -> ValueCurve:
     """Solve the finite tail once, backwards in time.
 
@@ -382,8 +383,9 @@ def build_tail_value_curve(
         continuation: The curve valid after the tail (concave proxy).
         charge_rates: Grid charge levels the lookahead may choose.
         export_rates: Battery export levels (direct marketing only).
-        direct_marketing: Whether the battery may export.
+        direct_marketing: Whether direct marketing is enabled, including PV behaviour.
         grid_points: Number of states of the stored-energy grid.
+        grid_export_limit_w: Grid feed-in power limit [W]; None means unlimited.
 
     Returns:
         The tail value curve over usable AC energy, with operating and continuation parts.
@@ -408,8 +410,18 @@ def build_tail_value_curve(
     reference = reference_dc_to_ac_efficiency(inverter, slot_duration_h)
     usable = (states - min_soc_wh) * battery.discharging_efficiency * reference
     continuation_values = np.array([continuation.value(e) for e in usable])
+    if grid_export_limit_w is not None and grid_export_limit_w <= 0.0:
+        export_rates = []
     actions = np.array(tail_actions(charge_rates, export_rates, direct_marketing), dtype=float)
-    constants = np.array([slot_duration_h, 1.0, 1.0 if direct_marketing else 0.0, np.nan, np.nan])
+    constants = np.array(
+        [
+            slot_duration_h,
+            1.0,
+            1.0 if direct_marketing else 0.0,
+            np.nan,
+            np.nan if grid_export_limit_w is None else grid_export_limit_w,
+        ]
+    )
     result_values = np.zeros(grid_points)
     result_operating = np.zeros(grid_points)
     result_continuation = np.zeros(grid_points)
@@ -453,7 +465,6 @@ def build_tail_value_curve(
             min_soc_wh=min_soc_wh,
             conversion=battery.discharging_efficiency * reference,
             slot_duration_h=slot_duration_h,
-            direct_marketing=direct_marketing,
         )
     return ValueCurve(
         energy_wh=usable,
@@ -480,7 +491,6 @@ class TailTrace:
         min_soc_wh: Lower stored-energy limit [Wh].
         conversion: Usable AC energy per Wh stored above the limit.
         slot_duration_h: Slot duration [h].
-        direct_marketing: Whether the battery may export.
     """
 
     arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
@@ -493,7 +503,6 @@ class TailTrace:
     min_soc_wh: float
     conversion: float
     slot_duration_h: float
-    direct_marketing: bool
 
 
 def action_name(action: TailAction) -> str:
@@ -600,7 +609,7 @@ def tail_plan(
 
 
 def tail_diagnostics(curve: ValueCurve) -> TailDiagnostics | None:
-    """Summarize the forecasts of the tail (None without a lookahead)."""
+    """Summarize the forecasts and count positive tariffs when battery sale is allowed."""
     trace: TailTrace | None = curve.trace
     if trace is None or len(trace.arrays[0]) == 0:
         return None
@@ -615,7 +624,7 @@ def tail_diagnostics(curve: ValueCurve) -> TailDiagnostics | None:
         max_feed_in_tariff_euro_per_kwh=float(np.max(tariffs)) * 1000,
         negative_import_price_slots=int(np.count_nonzero(prices < 0.0)),
         positive_battery_export_slots=(
-            int(np.count_nonzero(tariffs > 0.0)) if trace.direct_marketing else 0
+            int(np.count_nonzero(tariffs > 0.0)) if np.any(trace.actions[:, 3] > 0.0) else 0
         ),
     )
 
