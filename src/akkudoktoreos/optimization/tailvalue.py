@@ -34,19 +34,22 @@ TailAction = tuple[int, int, float, float]
 
 
 def tail_actions(
-    charge_rates: list[float], export_rates: list[float], direct_marketing: bool
+    charge_rates: list[float],
+    export_rates: list[float],
+    direct_marketing: bool,
+    pv_charge_switchable: bool = True,
 ) -> list[TailAction]:
     """Return the actions the lookahead chooses from in every slot.
 
-    PV charging with or without discharge, grid charging at each level; with direct marketing
-    additionally no PV charging (to keep headroom) and battery export at each level.
+    Local discharge and grid charging allow PV charging. A switchable battery may idle
+    with PV charging disabled. Direct battery sales always disable PV charging.
     """
     actions: list[TailAction] = [(1, 0, 0.0, 0.0), (1, 1, 0.0, 0.0)]
     actions += [(1, 0, rate, 0.0) for rate in charge_rates if rate > 0]
+    if pv_charge_switchable:
+        actions.append((0, 0, 0.0, 0.0))
     if direct_marketing:
-        actions += [(0, 0, 0.0, 0.0), (0, 1, 0.0, 0.0)]
-        actions += [(0, 0, rate, 0.0) for rate in charge_rates if rate > 0]
-        actions += [(dc, 1, 0.0, rate) for dc in (0, 1) for rate in export_rates if rate > 0]
+        actions += [(0, 1, 0.0, rate) for rate in export_rates if rate > 0]
     return actions
 
 
@@ -136,8 +139,9 @@ def _step(
     grid_charge[0, 0] = ac_rate
     # PV charging is allowed where the battery may charge at all.
     pv_charge[0, 0] = 1.0 if (ac_rate > 0.0 and ac_enabled) else action[0]
-    discharge_limit[0, 0] = action[1] if (export_rate == 0.0 or tariffs[slot] > 0.0) else 0.0
+    discharge_limit[0, 0] = action[1]
     export[0, 0] = export_rate
+    rated_export_limit_wh = action[4] if len(action) > 4 else math.inf
     core.run_plan(
         0,
         soc,
@@ -169,6 +173,8 @@ def _step(
         series,
         device,
         totals,
+        None,
+        rated_export_limit_wh,
     )
     return soc[0]
 
@@ -222,6 +228,8 @@ def solve_tail(
             best_operating[i] = 0.0
             best_continuation[i] = 0.0
         for action in range(actions.shape[0]):
+            if actions[action, 3] > 0.0 and tariffs[slot] <= 0.0:
+                continue
             for i in range(count):
                 next_states[i] = _step(
                     buffers,
@@ -316,6 +324,9 @@ def replay_tail(
     for slot in range(prices.shape[0]):
         best = -np.inf
         for action in range(actions.shape[0]):
+            if actions[action, 3] > 0.0 and tariffs[slot] <= 0.0:
+                candidates[slot, action] = -np.inf
+                continue
             next_state = _step(
                 buffers,
                 state,
@@ -369,6 +380,8 @@ def build_tail_value_curve(
     direct_marketing: bool,
     grid_points: int = 101,
     grid_export_limit_w: float | None = None,
+    export_capacity_by_rate_wh: dict[float, float] | None = None,
+    pv_charge_switchable: bool = True,
 ) -> ValueCurve:
     """Solve the finite tail once, backwards in time.
 
@@ -386,6 +399,9 @@ def build_tail_value_curve(
         direct_marketing: Whether direct marketing is enabled, including PV behaviour.
         grid_points: Number of states of the stored-energy grid.
         grid_export_limit_w: Grid feed-in power limit [W]; None means unlimited.
+        export_capacity_by_rate_wh: Combined AC energy available for battery sale at each
+            export level [Wh/slot], accounting for each battery's own inverter.
+        pv_charge_switchable: Whether all pooled batteries permit switching off PV charging.
 
     Returns:
         The tail value curve over usable AC energy, with operating and continuation parts.
@@ -412,7 +428,11 @@ def build_tail_value_curve(
     continuation_values = np.array([continuation.value(e) for e in usable])
     if grid_export_limit_w is not None and grid_export_limit_w <= 0.0:
         export_rates = []
-    actions = np.array(tail_actions(charge_rates, export_rates, direct_marketing), dtype=float)
+    rows = tail_actions(charge_rates, export_rates, direct_marketing, pv_charge_switchable)
+    actions = np.array(rows, dtype=float)
+    if export_capacity_by_rate_wh is not None:
+        limits = [export_capacity_by_rate_wh.get(rate, 0.0) for _, _, _, rate in rows]
+        actions = np.column_stack((actions, limits))
     constants = np.array(
         [
             slot_duration_h,
@@ -578,7 +598,11 @@ def tail_plan(
         chosen = int(row[RP_ACTION])
         dc, discharge, ac_rate, export_rate = table[chosen]
         best = candidates[slot, chosen]
-        other = [(candidates[slot, i], i) for i in range(len(table)) if names[i] != names[chosen]]
+        other = [
+            (value, i)
+            for i, value in enumerate(candidates[slot])
+            if names[i] != names[chosen] and np.isfinite(value)
+        ]
         alternative = max(other, default=None)
         plan.append(
             TailPlanSlot(

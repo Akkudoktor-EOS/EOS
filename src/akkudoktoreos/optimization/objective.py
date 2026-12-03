@@ -108,6 +108,7 @@ class TerminalValueSettings:
         appliance_estimate_window_wh: Expected recurring appliance load aligned with the
             trailing window (one value per window slot); None for none.
         appliance_estimate_tail_wh: Expected recurring appliance load of the tail.
+        tail_pv_charge_switchable: Whether the pooled battery may idle without PV charging.
     """
 
     mode: Literal["FIXED", "AUTO"] = "FIXED"
@@ -118,6 +119,7 @@ class TerminalValueSettings:
     tail_export_rates: tuple[float, ...] = (1.0,)
     appliance_estimate_window_wh: Optional[np.ndarray] = field(default=None, compare=False)
     appliance_estimate_tail_wh: Optional[np.ndarray] = field(default=None, compare=False)
+    tail_pv_charge_switchable: bool = True
 
 
 @dataclass(frozen=True)
@@ -834,15 +836,15 @@ class Objective:
         else:
             columns[:, B_BREAK_EVEN_ACTIVE] = 0.0
 
-    def _continuation_export_capacity_wh(self, rates: tuple[float, ...]) -> float:
-        """Bound the AC export of a full slot before load, PV or state-of-charge constraints."""
+    def _export_capacity_by_rate_wh(self, rates: tuple[float, ...]) -> dict[float, float]:
+        """Bound sales at each shared level using the power of each physical inverter pair."""
         problem = self.problem
         if not problem.direct_marketing or not rates:
-            return 0.0
+            return {}
         slot_h = problem.slot_duration_h
         arrays = problem.kernel_arrays()
-        capacity = max(
-            sum(
+        return {
+            rate: sum(
                 min(
                     inverter.max_power_w * slot_h,
                     core.rated_export_energy_ac_wh(
@@ -862,9 +864,7 @@ class Objective:
                 if inverter.battery_index is not None
             )
             for rate in rates
-        )
-        limit = problem.grid.export_limit_w
-        return capacity if limit is None else min(capacity, limit * slot_h)
+        }
 
     def _build_curve(
         self, battery: StorageParams, inverter: InverterParams, reference: float
@@ -892,7 +892,12 @@ class Objective:
         base_window = trailing_window(load_full, end_slot, terminal.window_slots)
         estimate = terminal.appliance_estimate_window_wh
         window_load = base_window + (estimate if estimate is not None else 0.0)
-        export_capacity_wh = self._continuation_export_capacity_wh(terminal.tail_export_rates)
+        export_bounds = self._export_capacity_by_rate_wh(terminal.tail_export_rates)
+        export_capacity_wh = max(export_bounds.values(), default=0.0)
+        if problem.grid.export_limit_w is not None:
+            export_capacity_wh = min(
+                export_capacity_wh, problem.grid.export_limit_w * problem.slot_duration_h
+            )
         continuation = build_continuation_curve(
             prices_per_wh=trailing_window(price_full, end_slot, terminal.window_slots),
             load_wh=window_load,
@@ -917,9 +922,11 @@ class Objective:
                 feed_in_per_wh=problem.tail_feed_in_tariff_per_wh,
                 continuation=continuation,
                 charge_rates=list(terminal.tail_charge_rates),
-                export_rates=list(terminal.tail_export_rates) if export_capacity_wh > 0.0 else [],
+                export_rates=[rate for rate, capacity in export_bounds.items() if capacity > 0.0],
                 direct_marketing=problem.direct_marketing,
                 grid_export_limit_w=problem.grid.export_limit_w,
+                export_capacity_by_rate_wh=export_bounds,
+                pv_charge_switchable=terminal.tail_pv_charge_switchable,
             )
         return continuation
 

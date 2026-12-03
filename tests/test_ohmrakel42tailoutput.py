@@ -125,7 +125,7 @@ class TestTailExportPolicy:
                 },
             },
             {"bat1": 100.0},
-            extra={**optimization(2, 3), "feedintariff": {"direct_marketing_enabled": True}},
+            extra={**optimization(2, 4), "feedintariff": {"direct_marketing_enabled": True}},
             forecasts=export_forecasts(profitable_control=grid_limit == 0.0),
         )
         if grid_limit is not None:
@@ -137,7 +137,7 @@ class TestTailExportPolicy:
         outcome = run_planning(task)
         report = report_of(outcome)
         assert configured_response(outcome).terminal_value == report
-        assert len(report.tail_plan) == 3
+        assert len(report.tail_plan) == 4
         assert report.tail_diagnostics is not None
         factors = {
             slot.battery_grid_export_factor
@@ -158,7 +158,43 @@ class TestTailExportPolicy:
             assert report.tail_plan[0].grid_export_wh >= 700.0 * 0.8
         else:
             assert max(slot.grid_export_wh for slot in report.tail_plan) <= grid_limit
-        assert report.tail_plan[-1].grid_export_wh == 0.0
+        for slot in report.tail_plan[-2:]:
+            assert slot.feed_in_tariff_euro_per_kwh <= 0.0
+            assert slot.action != "BATTERY_EXPORT"
+            assert slot.alternative_action != "BATTERY_EXPORT"
+            assert slot.grid_export_wh == 0.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("switchable", [False, True])
+    async def test_pv_sales_respect_charge_permission_and_available_storage(
+        self, config_eos: ConfigEOS, fake_measurement: Any, switchable: bool
+    ) -> None:
+        """A full battery feeds in surplus PV and a partly charged one obeys its PV setting."""
+        battery = {
+            **DEVICES["batteries"]["bat1"],
+            "grid_export_rates": [],
+            "pv_charge_switchable": switchable,
+        }
+        task = await resolve_task(
+            config_eos,
+            {**DEVICES, "batteries": {"bat1": battery}},
+            SOC,
+            extra={**optimization(2, 1), "feedintariff": {"direct_marketing_enabled": True}},
+            forecasts=export_forecasts(),
+        )
+        curve = Objective(task.problem, task.objective).curve
+        pv_wh = task.problem.tail_pv_wh[0]
+        assert pv_wh > 0.0
+        empty = tail_plan(curve, 0.0, 2.0)[0]
+        if switchable:
+            assert empty.battery_charge_wh == 0.0
+            assert empty.grid_export_wh == pytest.approx(pv_wh)
+        else:
+            assert empty.battery_charge_wh > 0.0
+            assert empty.grid_export_wh == pytest.approx(0.0, abs=1e-8)
+        full = tail_plan(curve, curve.energy_wh[-1], 2.0)[0]
+        assert full.battery_charge_wh == pytest.approx(0.0, abs=1e-8)
+        assert full.grid_export_wh == pytest.approx(pv_wh)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

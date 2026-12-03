@@ -24,6 +24,7 @@ from akkudoktoreos.devices.models.inverter import (
     InverterParams,
     reference_dc_to_ac_efficiency,
 )
+from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.optimization.kernel import (
     GridConnection,
     Plan,
@@ -40,6 +41,7 @@ from akkudoktoreos.optimization.objective import (
     stored_energy_value,
     value_segments,
 )
+from akkudoktoreos.optimization.tailvalue import tail_plan
 from akkudoktoreos.optimization.terminalvalue import combine_batteries
 
 PARTS = (
@@ -241,6 +243,96 @@ def test_continuation_export_uses_the_executable_conversion(
     assert objective.curve.energy_wh[-1] == pytest.approx(rated_bound_wh)
     assert objective.curve.value(10000.0) == pytest.approx(rated_bound_wh * tariff)
     assert result.battery_discharge_ac_wh[0, 0] == pytest.approx(delivered_wh)
+
+
+class TestLookaheadBatteryExport:
+    """Compare the one-hour sale preview with executable battery and inverter pairs."""
+
+    @pytest.mark.parametrize(
+        ("reserved_wh", "level", "expected_wh"), [(38750.0, 0.25, 1250.0), (38000.0, 1.0, 2000.0)]
+    )
+    def test_pooled_batteries_keep_each_inverter_limit_at_each_level(
+        self, reserved_wh: float, level: float, expected_wh: float
+    ) -> None:
+        """Either shared level can win when the remaining energy is needed for expensive load."""
+        batteries = tuple(
+            StorageParams(
+                capacity_wh=20000.0,
+                initial_soc_pct=100.0,
+                discharging_efficiency=1.0,
+                max_discharge_power_w=power,
+            )
+            for power in (10000.0, 1000.0)
+        )
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(1),
+            load_wh=np.array([reserved_wh]),
+            import_price_per_wh=np.array([0.002]),
+            feed_in_tariff_per_wh=np.array([0.00005]),
+            batteries=batteries,
+            inverters=(InverterParams(1000.0, 0), InverterParams(10000.0, 1)),
+            direct_marketing=True,
+            tail_pv_wh=np.zeros(1),
+            tail_load_wh=np.zeros(1),
+            tail_import_price_per_wh=np.array([0.002]),
+            tail_feed_in_tariff_per_wh=np.array([0.001]),
+        )
+        settings = ObjectiveSettings(
+            terminal_value=TerminalValueSettings(
+                mode="AUTO", lookahead=True, tail_export_rates=(0.25, 1.0)
+            )
+        )
+        preview = tail_plan(Objective(problem, settings).curve, 40000.0, 1.0)[0]
+        # Replay that sale in the executable slot with the same tariff and zero load.
+        actual = replace(
+            problem,
+            load_wh=problem.tail_load_wh,
+            feed_in_tariff_per_wh=problem.tail_feed_in_tariff_per_wh,
+        )
+        plan = Plan.idle(actual)
+        plan.battery_pv_charge[:] = 0.0
+        plan.battery_discharge_limit[:] = 1.0
+        plan.battery_export[:] = level
+        assert simulate(actual, plan).grid_export_wh[0] == pytest.approx(expected_wh)
+        assert preview.battery_grid_export_factor == level
+        assert preview.grid_export_wh == pytest.approx(expected_wh)
+
+    def test_pv_cannot_be_charged_while_selling_stored_energy(self) -> None:
+        """Charging all 500 Wh of PV is the best executable choice behind a 400 W grid limit."""
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(1),
+            load_wh=np.array([750.0]),
+            import_price_per_wh=np.array([0.002]),
+            feed_in_tariff_per_wh=np.array([0.00005]),
+            batteries=(
+                StorageParams(
+                    capacity_wh=2000.0,
+                    initial_soc_pct=25.0,
+                    charging_efficiency=1.0,
+                    discharging_efficiency=1.0,
+                    max_discharge_power_w=1000.0,
+                ),
+            ),
+            inverters=(InverterParams(1000.0),),
+            grid=GridConnection(export_limit_w=400.0),
+            direct_marketing=True,
+            tail_pv_wh=np.array([500.0]),
+            tail_load_wh=np.zeros(1),
+            tail_import_price_per_wh=np.array([0.002]),
+            tail_feed_in_tariff_per_wh=np.array([0.001]),
+        )
+        settings = ObjectiveSettings(
+            terminal_value=TerminalValueSettings(
+                mode="AUTO", lookahead=True, tail_export_rates=(0.25,)
+            )
+        )
+        preview = tail_plan(Objective(problem, settings).curve, 500.0, 1.0)[0]
+        assert preview.battery_charge_wh == pytest.approx(500.0)
+        assert preview.battery_discharge_wh == 0.0
+        assert preview.grid_export_wh == 0.0
+        assert preview.battery_grid_export_factor == 0.0
 
 
 def test_import_limit_penalty_is_the_excess_energy_times_the_price() -> None:

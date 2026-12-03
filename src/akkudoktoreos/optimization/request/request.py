@@ -275,6 +275,9 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             window_slots=window_slots,
             tail_charge_rates=devices.charge_rates,
             tail_export_rates=tuple(sorted(shared_export_levels, reverse=True)),
+            tail_pv_charge_switchable=all(
+                search.pv_switchable_of(index) for index in range(len(problem.batteries))
+            ),
             appliance_estimate_window_wh=window_estimate,
             appliance_estimate_tail_wh=tail_estimate,
         )

@@ -252,6 +252,7 @@ def run_plan(
     device: np.ndarray,
     totals: np.ndarray,
     slot_soc_wh: Optional[np.ndarray] = None,
+    rated_export_limit_wh: float = math.inf,
 ) -> None:
     """Simulate the slots ``start_slot ... slots - 1`` of a plan.
 
@@ -288,6 +289,8 @@ def run_plan(
         device: Result ``(storages, N_DEVICE, slots - start_slot)``.
         totals: Result ``(N_TOTALS,)``.
         slot_soc_wh: Optional reference state per storage at the start of every simulated slot.
+        rated_export_limit_wh: AC export ceiling of the battery/inverter pair [Wh]. The
+            lookahead supplies it when simulating several physical pairs as one pooled device.
     """
     slots = pv.shape[0]
     storages = s_fields.shape[0]
@@ -554,11 +557,7 @@ def run_plan(
                 slot_h,
                 scale,
             )
-            export_capacity = spare[inverter]
-            if remaining_ac < export_capacity:
-                export_capacity = remaining_ac
-            if rated_ac < export_capacity:
-                export_capacity = rated_ac
+            export_capacity = min(spare[inverter], remaining_ac, rated_ac, rated_export_limit_wh)
             # The inverter does not draw battery energy for what the limit would curtail.
             if export_cap - feed_in < export_capacity:
                 export_capacity = export_cap - feed_in
