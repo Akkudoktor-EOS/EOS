@@ -656,6 +656,15 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
         migrated_source_paths.add("pvforecast/akkudoktor")
         mapped_count += 1
 
+    # These dynamic maps contain entries whose required fields must be validated together.
+    # A leaf-wise migration can leave a partly initialized heat source or zone behind.
+    for path in ("measurement/channels", "presence/zones", "thermal/zones", "devices/heat_sources"):
+        value = _get_json_nested_value(config_data, path)
+        if value is not None:
+            new_config.set_nested_value(path, value)
+            migrated_source_paths.add(path)
+            mapped_count += 1
+
     # 1) Apply explicit migration map
     for old_path, mapping in MIGRATION_MAP.items():
         new_path = None
@@ -718,6 +727,7 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     auto_count += _migrate_matching_fields(
         config_data, new_config, migrated_source_paths, skipped_paths
     )
+    SettingsEOSDefaults.model_validate(new_config)
 
     # 3) Ensure version
     try:
@@ -1009,6 +1019,15 @@ def _strip_computed_fields(
         value = cleaned[field_name]
         annotation = field.annotation
         origin = get_origin(annotation)
+
+        # Dictionary keys are runtime names; the value model still declares computed fields.
+        if origin is dict and isinstance(value, dict):
+            entry_type = _unwrap_model_type(get_args(annotation)[1])
+            if entry_type:
+                cleaned[field_name] = {
+                    key: _strip_computed_fields(entry, entry_type) for key, entry in value.items()
+                }
+            continue
 
         # 1️⃣ Direct nested model or Optional/Union-wrapped model
         nested_model = _unwrap_model_type(annotation)

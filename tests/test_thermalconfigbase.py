@@ -2,13 +2,18 @@
 
 # ruff: noqa: S101 -- pytest assertions are the test contract.
 
+import json
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from akkudoktoreos.config import configmigrate
 from akkudoktoreos.config.config import SettingsEOS, SettingsEOSDefaults
+from akkudoktoreos.core.coreabc import get_config
+from akkudoktoreos.core.version import __version__
 
 SETTINGS: dict[str, Any] = {
     "measurement": {
@@ -61,6 +66,65 @@ def settings(**changes: Any) -> dict[str, Any]:
 
 
 class TestThermalConfigBlocks:
+    @pytest.mark.parametrize("custom_profile", [False, True])
+    def test_version_change_preserves_coupled_thermal_settings_on_reset(
+        self, uncreated_config: Path, custom_profile: bool
+    ) -> None:
+        """A new process and subsequent configuration reset keep linked thermal settings."""
+        source = settings(general={"version": "0.0.0-old", "config_save_mode": "MANUAL"})
+        if custom_profile:
+            from akkudoktoreos.devices.settings.heatsourcesettings import HeatPumpConfiguration
+
+            pump = source["devices"]["heat_sources"]["hp1"]["heat_pump"]
+            profile = HeatPumpConfiguration.model_validate(pump).resolve_profile()
+            pump.pop("preset")
+            pump["custom_profile"] = profile.model_dump(mode="json", exclude_computed_fields=True)
+        expected = SettingsEOSDefaults.model_validate(source)
+        uncreated_config.write_text(json.dumps(source), encoding="utf-8")
+
+        config = get_config(init=True)
+
+        assert config.general.version == __version__
+
+        def linked_blocks(settings: SettingsEOSDefaults) -> tuple[dict[str, Any], ...]:
+            dumped = settings.model_dump(mode="json", exclude_computed_fields=True)
+            return (
+                dumped["devices"]["heat_sources"],
+                dumped["thermal"]["zones"],
+                dumped["presence"]["zones"],
+                dumped["measurement"]["channels"],
+            )
+
+        wanted = linked_blocks(expected)
+        for _ in range(2):
+            assert linked_blocks(config) == wanted
+            config.reset_settings()
+
+        persisted = SettingsEOSDefaults.model_validate_json(
+            uncreated_config.read_text(encoding="utf-8")
+        )
+        assert linked_blocks(persisted) == wanted
+
+    @pytest.mark.parametrize("invalid", ["heat_pump", "zone_ids"])
+    def test_invalid_thermal_map_does_not_replace_configuration(
+        self, tmp_path: Path, invalid: str
+    ) -> None:
+        """Missing required settings and invalid bindings must stop migration."""
+        source = settings(general={"version": "0.0.0-old"})
+        heat_source = source["devices"]["heat_sources"]["hp1"]
+        if invalid == "heat_pump":
+            heat_source.pop(invalid)
+        else:
+            heat_source[invalid] = ["unknown_zone"]
+        tmp_config_file = tmp_path / "EOS.config.json"
+        original = json.dumps(source)
+        tmp_config_file.write_text(original, encoding="utf-8")
+        backup = tmp_config_file.with_suffix(".bak")
+
+        assert not configmigrate.migrate_config_file(tmp_config_file, backup)
+        assert tmp_config_file.read_text(encoding="utf-8") == original
+        assert not backup.exists()
+
     def test_defaults_leave_heat_features_off(self):
         config = SettingsEOSDefaults()
         assert config.thermal.mode == "off"
