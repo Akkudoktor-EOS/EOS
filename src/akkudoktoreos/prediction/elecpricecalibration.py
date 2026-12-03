@@ -1,20 +1,24 @@
-"""Versioned, causal calibration of raw U3 q10/q90; standard library only.
+"""Versioned, causal calibration of raw U3 q10/q90.
 
-No file/network access, model fitting or EOS imports. The owner persists the raw
-archive atomically. known_prices must be actual exchange prices in ct/kWh, never
-the EOS series containing predictions. Returned quantiles are a new 5xH list.
+The caller persists the raw archive atomically. Known prices must be actual exchange
+prices in ct/kWh, independent of EOS predictions. Returned quantiles are a new 5xH list.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import math
 from numbers import Real
 from typing import Any
-from zoneinfo import ZoneInfo
 
-TZ = ZoneInfo("Europe/Berlin")
-UTC = dt.timezone.utc
+from akkudoktoreos.utils.datetimeutil import (
+    Date,
+    DateTime,
+    to_aware_iso_datetime,
+    to_datetime,
+    to_iso_date,
+)
+
+MARKET_TIMEZONE = "Europe/Berlin"
 LEVELS = ("0.1", "0.25", "0.5", "0.75", "0.9")
 CALIBRATED_HORIZONS = (4, 5)
 MIN_DAYS = 40
@@ -28,32 +32,21 @@ def _number(value: Any) -> Any:
     return float(value)
 
 
-def _day(value: Any) -> Any:
-    if isinstance(value, dt.datetime):
-        raise ValueError("model day must be a date")
-    return value if isinstance(value, dt.date) else dt.date.fromisoformat(value)
+def _day(value: Any) -> Date:
+    return to_iso_date(value)
 
 
-def _time(value: Any) -> Any:
-    result = (
-        value
-        if isinstance(value, dt.datetime)
-        else dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    )
-    if result.tzinfo is None:
-        raise ValueError("calibration hours require a timezone")
-    return result.astimezone(UTC)
+def _time(value: Any) -> DateTime:
+    return to_aware_iso_datetime(value, in_timezone="UTC")
 
 
-def _hours(day: Any) -> Any:
-    start = dt.datetime.combine(day + dt.timedelta(days=2), dt.time(), TZ).astimezone(UTC)
-    end = dt.datetime.combine(day + dt.timedelta(days=6), dt.time(), TZ).astimezone(UTC)
-    return [
-        start + dt.timedelta(hours=i) for i in range(int((end - start).total_seconds() // 3600))
-    ]
+def _hours(day: Date) -> list[DateTime]:
+    start = to_datetime(day.add(days=2).isoformat(), in_timezone=MARKET_TIMEZONE).in_timezone("UTC")
+    end = to_datetime(day.add(days=6).isoformat(), in_timezone=MARKET_TIMEZONE).in_timezone("UTC")
+    return [start.add(hours=i) for i in range(start.diff(end).in_hours())]
 
 
-def _validate_hours(hours: Any, day: Any) -> Any:
+def _validate_hours(hours: Any, day: Date) -> list[DateTime]:
     parsed = [_time(t) for t in hours]
     if parsed != _hours(day):
         raise ValueError("calibration horizon is not the complete D+2..D+5 UTC series")
@@ -153,8 +146,8 @@ def observed_entries(
         day = _day(key)
         if model_day is not None:
             current = _day(model_day)
-            if day > current - dt.timedelta(days=6) or (
-                window_days is not None and day < current - dt.timedelta(days=window_days)
+            if day > current.subtract(days=6) or (
+                window_days is not None and day < current.subtract(days=window_days)
             ):
                 continue
         if entry.get("model_day") != key:
@@ -177,7 +170,7 @@ def observed_entries(
             vals = [_number(q[k][i]) for k in keys]
             if vals != sorted(vals):
                 raise ValueError("historical quantiles are not ordered")
-            n = (t.astimezone(TZ).date() - day).days
+            n = day.diff(t.in_timezone(MARKET_TIMEZONE).date(), abs=False).in_days()
             if n in CALIBRATED_HORIZONS:
                 y = _number(prices[t])
                 scale = max(vals[3] - vals[0], WIDTH_FLOOR_CT)
@@ -193,9 +186,7 @@ def fit_parameters(
         raise ValueError("unregistered calibration policy")
     day = _day(model_day)
     eligible = sorted(
-        d
-        for d in records
-        if day - dt.timedelta(days=window_days) <= d <= day - dt.timedelta(days=6)
+        d for d in records if day.subtract(days=window_days) <= d <= day.subtract(days=6)
     )
     diagnostics = {
         "method": mode,
@@ -231,7 +222,7 @@ def apply_parameters(
     if parameters is None:
         return result
     for i, t in enumerate(hours):
-        n = (t.astimezone(TZ).date() - day).days
+        n = day.diff(t.in_timezone(MARKET_TIMEZONE).date(), abs=False).in_days()
         if n not in CALIBRATED_HORIZONS:
             continue
         result[0][i], result[4][i] = adjust_bounds(

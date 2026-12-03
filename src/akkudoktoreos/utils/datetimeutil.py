@@ -1126,6 +1126,26 @@ def to_datetime(
     return dt
 
 
+def to_iso_date(value: datetime.date | str) -> Date:
+    """Return a written ISO calendar date without interpreting it as an instant."""
+    if isinstance(value, datetime.datetime):
+        raise ValueError("An ISO calendar date must not include a time")
+    parsed = value if isinstance(value, datetime.date) else datetime.date.fromisoformat(value)
+    return pendulum.date(parsed.year, parsed.month, parsed.day)
+
+
+def to_aware_iso_datetime(value: datetime.datetime | str, *, in_timezone: str) -> DateTime:
+    """Parse an ISO instant with an explicit timezone and convert it to the requested zone."""
+    parsed = (
+        value
+        if isinstance(value, datetime.datetime)
+        else datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    )
+    if parsed.tzinfo is None:
+        raise ValueError("An ISO date-time requires a timezone")
+    return to_datetime(parsed.astimezone(datetime.timezone.utc), in_timezone=in_timezone)
+
+
 # to duration helper
 def duration_to_iso8601(duration: pendulum.Duration) -> str:
     """Convert pendulum.Duration to ISO-8601 duration string."""
