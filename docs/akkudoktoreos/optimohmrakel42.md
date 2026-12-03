@@ -55,7 +55,9 @@ feed into the grid within the connection limit. Beyond the control horizon, EOS 
 stored energy of all house batteries to estimate its future value. This preview uses only
 export levels shared by all of them and limits each level to the combined output of the
 individual battery and inverter pairs. If they share no level, the preview assigns no sale
-value to stored energy. Within the control horizon, each battery keeps its own export levels.
+value to stored energy. When PV and batteries feed in together, the pooled estimate can
+differ from a per-inverter simulation. Within the control horizon, EOS simulates each pair
+and uses each battery's own export levels.
 
 For the heat pump EOS sets temperature targets and limits. The planned electric power is a
 forecast of consumption. The end-of-slot target uses the following slot's temperature band.

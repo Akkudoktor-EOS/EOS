@@ -14,6 +14,7 @@ from akkudoktoreos.config import configmigrate
 from akkudoktoreos.config.config import SettingsEOS, SettingsEOSDefaults
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.version import __version__
+from akkudoktoreos.devices.settings.heatsourcesettings import HeatPumpConfiguration
 
 SETTINGS: dict[str, Any] = {
     "measurement": {
@@ -73,8 +74,6 @@ class TestThermalConfigBlocks:
         """A new process and subsequent configuration reset keep linked thermal settings."""
         source = settings(general={"version": "0.0.0-old", "config_save_mode": "MANUAL"})
         if custom_profile:
-            from akkudoktoreos.devices.settings.heatsourcesettings import HeatPumpConfiguration
-
             pump = source["devices"]["heat_sources"]["hp1"]["heat_pump"]
             profile = HeatPumpConfiguration.model_validate(pump).resolve_profile()
             pump.pop("preset")

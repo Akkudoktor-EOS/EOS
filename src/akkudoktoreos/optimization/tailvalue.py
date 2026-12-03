@@ -3,8 +3,8 @@
 Beyond the planning horizon the forecasts continue for some hours (the tail). A Bellman
 recursion over a grid of stored-energy states finds, per state at the end of the horizon, the
 best cash flow the battery can earn in the tail plus the continuation value after it. The
-slot physics is the kernel's own (``optimization.kernel.core.run_plan`` on a one-slot
-problem), so the lookahead and the plan simulation cannot drift apart.
+lookahead uses the same slot kernel as the executable plan. For several batteries it
+pools stored energy, load and PV, and caps each sale level using the physical inverter pairs.
 
 The curve is neither monotone nor clamped: an empty battery can earn money by charging at
 negative prices and selling later.

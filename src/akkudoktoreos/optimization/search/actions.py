@@ -9,8 +9,8 @@ Battery
     discharge ceiling at every level; with direct marketing export at every export level (with
     the full discharge ceiling); and "fill the grid limit", the largest grid charge level that
     keeps the import below the connection limit (also a multiple of ``charge_power_step_w``). Grid charging never comes with discharging.
-    PV charging is off only in the first action: discharging, grid charging and export always
-    come with PV charging on, because the operation modes carry no other combination.
+    Local discharge and grid charging allow PV charging. Idling with PV charging off requires
+    a switchable battery. Battery export disables PV charging and allows full discharge.
 Vehicle
     Every charge level while it is plugged in, and "fill the grid limit".
 
