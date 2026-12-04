@@ -4,6 +4,12 @@ The model uses gradient boosting, retrained monthly, to estimate load, onshore
 wind, offshore wind and solar generation from ECMWF forecasts at 12 locations.
 A monotonic price curve, trained weekly on the preceding eight weeks, converts
 residual load to a price anchored to the known day-ahead price for the following day.
+Above the top quantile of the learned residual load the curve does not continue flat but
+grows as its own line fitted to prices of earlier weeks above the knee (``TailCurve``:
+the merit order turns steep towards scarcity).
+The load error of the last known 24 hours (measurement minus model) persists for days;
+``StageA.predict`` carries it forward onto the load forecast with a weight per target
+day (``LOAD_ERROR_WEIGHT``) before the residual load is formed.
 
 All timestamps are UTC. Forecast day D is issued at 13:00 Europe/Berlin for
 days D+2 through D+5. At issue time, prices are known through D+1 and measurements
@@ -94,6 +100,31 @@ LEVEL_DAYS = 28  # U3 price level averages the daily means over the past 28 days
 LEVEL_MIN_DAYS = 20
 LEVEL_FLOOR = 2.0  # ct/kWh
 SCALE_CLIP = (0.5, 2.5)
+# Upper branch of the price curve (scarcity): above the knee ``CURVE_TAIL_KNEE_QUANTILE`` (quantile of the residual load in the
+# learning window; ``None`` disables the branch and keeps the plain tree) its own line
+# ``base price * exp(intercept + growth * (r - knee))`` continues the curve (``TailCurve``). The top leaf of the tree needs
+# 20 hours, which is 1.5 % of 8 weeks; from that quantile on the tree is flat. Intercept and growth (1/GW) come from earlier
+# weeks of the known history: hours above the knee of their learning window, price relative to the median of the hours
+# between the ``CURVE_TAIL_BASE_QUANTILE`` and the knee. ``CURVE_TAIL_GROWTH_MAX`` is the safety bound against a wild estimate.
+CURVE_TAIL_KNEE_QUANTILE: Optional[float] = 0.985
+CURVE_TAIL_BASE_QUANTILE = 0.95
+CURVE_TAIL_GROWTH_MAX = 0.15  # 1/GW
+# Fewer hours above the knee in the history give no reliable rate and no branch.
+TAIL_MIN_ROWS = 50
+# Fewer hours between the base and knee quantile give no reliable base price, the week does not count.
+TAIL_MIN_BASE_ROWS = 10
+
+
+# Load correction: the error of the load forecast (measurement minus model) persists for days. The reference is the mean error
+# of the last 24 hours with a known load measurement (model with the lead of D+1). The weight per target day n is the measured
+# autocorrelation of the daily error at a distance of n+1 days; also for n = 1, otherwise the price anchor counts the load error
+# twice. ``LOAD_ERROR_MIN_HOURS``: fewer hours with measurement and model -> no correction; ``LOAD_ERROR_MAX_AGE_H``: if the
+# latest measured hour is older than the issue time minus these hours -> no correction; ``LOAD_ERROR_LIMIT_MW``: bound of the
+# reference error.
+LOAD_ERROR_WEIGHT: dict[int, float] = {1: 0.6, 2: 0.55, 3: 0.45, 4: 0.35, 5: 0.3}
+LOAD_ERROR_MIN_HOURS = 20
+LOAD_ERROR_MAX_AGE_H = 48
+LOAD_ERROR_LIMIT_MW = 6000.0
 
 
 # Market calendar
@@ -138,6 +169,11 @@ def measurement_available_at(hours_utc: pd.Index) -> pd.DatetimeIndex:
         .tz_convert("UTC")
     )
     return nxt + pd.Timedelta(hours=MEASUREMENT_DELAY_H)
+
+
+def weather_lead(n: int) -> int:
+    """Return the weather lead K in days for target day D+n: 3 for D+1, otherwise n + 1."""
+    return 3 if n == 1 else n + 1
 
 
 def weather_available_at(target_hours_utc: pd.Index, lead_k: int) -> pd.DatetimeIndex:
@@ -312,9 +348,14 @@ class StageA:
     time on the first day of the month.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, load_error_weight: Optional[dict[int, float]] = LOAD_ERROR_WEIGHT) -> None:
+        """Create empty stage A models; ``load_error_weight`` is the weight of the load error per target day n.
+
+        ``None`` disables the load correction.
+        """
         self.models: dict[tuple[dt.date, int, str], object] = {}
         self.audit: list[dict] = []
+        self.load_error_weight = load_error_weight
 
     # -- Training --
     def has_month(self, m0: dt.date) -> bool:
@@ -388,6 +429,36 @@ class StageA:
         df.loc[w.isna().all(axis=1).to_numpy(), :] = np.nan  # No forecast without weather.
         return df
 
+    def load_error(self, k: Knowledge, m0: dt.date) -> float:
+        """Return the mean load error (measurement minus model, MW) of the last 24 known measured hours.
+
+        The monthly model ``m0`` computes the reference hours with the lead ``weather_lead(1)`` and the same features as
+        ``_predict``. The result is 0.0 for a missing model, measurements that are too old (latest hour older than the
+        issue time minus ``LOAD_ERROR_MAX_AGE_H``), fewer than ``LOAD_ERROR_MIN_HOURS`` hours with measurement and model,
+        or a non-finite result; otherwise it is bounded to ``±LOAD_ERROR_LIMIT_MW``. Never raises.
+        """
+        try:
+            mdl = self.models.get((m0, weather_lead(1), "load_mw"))
+            load = k.meas["load_mw"].dropna().iloc[-24:]
+            if mdl is None or load.empty:
+                return 0.0
+            if load.index.max() < k.issue_utc - pd.Timedelta(hours=LOAD_ERROR_MAX_AGE_H):
+                return 0.0
+            hours = pd.DatetimeIndex(load.index)
+            w = k.weather[weather_lead(1)].reindex(hours)
+            X = pd.concat([w, calendar_features(hours)], axis=1)
+            X["level"] = current_level(k.meas["load_mw"])
+            model = pd.Series(mdl.predict(X), index=hours)  # type: ignore[attr-defined]
+            ok = (load.notna() & model.notna() & ~w.isna().all(axis=1)).to_numpy()
+            if int(ok.sum()) < LOAD_ERROR_MIN_HOURS:
+                return 0.0
+            err = float((load[ok] - model[ok]).mean())
+            if not np.isfinite(err):
+                return 0.0
+            return float(np.clip(err, -LOAD_ERROR_LIMIT_MW, LOAD_ERROR_LIMIT_MW))
+        except Exception:  # noqa: BLE001 - the correction must never abort a forecast
+            return 0.0
+
     def predict(
         self,
         k: Knowledge,
@@ -398,7 +469,10 @@ class StageA:
         """Predict load and generation for each hour of D+1 through D+5.
 
         The frame includes residual load in MW, target day offset and weather
-        lead. Use the issue month by default or pass an earlier trained month.
+        lead (``weather_lead(n)``). Use the issue month by default or pass an
+        earlier trained month. The load forecast carries the load correction
+        ``load_error_weight[n] * load_error`` (see ``load_error``); its value is in
+        ``attrs["load_error_mw"]`` (0.0 without correction).
         """
         m0 = month or month_start(k.day)
         if not self.has_month(m0):
@@ -408,11 +482,17 @@ class StageA:
         parts = []
         h1 = local_day_hours(k.day + to_duration((1, 0, 0, 0)))
         for n, hours in [(1, h1)] + [(n, k.target_hours(n)) for n in TARGET_DAYS]:
-            K = 3 if n == 1 else n + 1
+            K = weather_lead(n)
             df = self._predict(k, m0, hours, K)
             df["n"], df["K"] = n, K
             parts.append(df)
         out = pd.concat(parts)
+        weights = self.load_error_weight
+        load_error = 0.0 if weights is None else self.load_error(k, m0)
+        if weights is not None and load_error != 0.0:
+            factor = np.array([weights.get(int(n), 0.0) for n in out["n"]], dtype=float)
+            out["load_mw"] = out["load_mw"] + factor * load_error
+        out.attrs["load_error_mw"] = load_error
         out["resid_mw"] = out["load_mw"] - out["wind_on_mw"] - out["wind_off_mw"] - out["pv_mw"]
         return out
 
@@ -434,11 +514,128 @@ def _curve_X(resid_mw: np.ndarray, idx: pd.Index) -> pd.DataFrame:
     )
 
 
-class PriceCurve:
-    """Monotonic residual-load price curve trained on the preceding eight weeks."""
+def _knee_base(
+    resid_mw: np.ndarray, price: np.ndarray, knee_quantile: float, base_quantile: float
+) -> Optional[tuple[float, float]]:
+    """Return knee (MW) and base price (ct/kWh) of a learning window, or ``None`` if the window is too small.
 
-    def __init__(self) -> None:
+    The knee is the ``knee_quantile`` of the residual load; the base price is the median price of the hours with a
+    residual load between ``base_quantile`` and the knee (at least ``TAIL_MIN_BASE_ROWS`` hours, base price > 0).
+    """
+    knee = float(np.quantile(resid_mw, knee_quantile))
+    band = (resid_mw >= float(np.quantile(resid_mw, base_quantile))) & (resid_mw <= knee)
+    if band.sum() < TAIL_MIN_BASE_ROWS:
+        return None
+    base = float(np.median(price[band]))
+    return (knee, base) if base > 0.0 else None
+
+
+def tail_line(
+    resid_mw: pd.Series,
+    price: pd.Series,
+    w0: dt.date,
+    knee_quantile: float,
+    base_quantile: float,
+) -> tuple[float, float]:
+    """Return intercept and growth rate (1/GW) of the line ``ln(price / base price)`` above the knee, from knowledge before ``w0`` only.
+
+    For each earlier Monday ``w`` with a full learning window (8 weeks before it), ``_knee_base`` gives knee and base
+    price. The hours of the week from ``w`` with a residual load above the knee and a price above 1 ct/kWh give the
+    points ``x`` = distance to the knee in GW and ``y = ln(price / base price)``. Over all weeks together
+    ``growth = cov(x, y) / var(x)`` limited to ``[0, CURVE_TAIL_GROWTH_MAX]`` and
+    ``intercept = mean(y) - growth * mean(x)``. Returns ``(0.0, 0.0)`` when the history is too short.
+    """
+    df = (
+        pd.concat([resid_mw.rename("r"), price.rename("p")], axis=1, join="inner")
+        .dropna()
+        .sort_index()
+    )
+    df = df[df.index < local_midnight_utc(w0)]
+    if df.empty:
+        return 0.0, 0.0
+    idx = pd.DatetimeIndex(df.index)
+    r = df["r"].to_numpy(dtype=float)
+    p = df["p"].to_numpy(dtype=float)
+    span = to_duration((7 * CURVE_WEEKS, 0, 0, 0))
+    first = week_start(idx[0].tz_convert(TZ_LOCAL).date()) + span
+    mondays = [first + to_duration((7 * i, 0, 0, 0)) for i in range((w0 - first).days // 7)]
+    if not mondays:
+        return 0.0, 0.0
+    days = [
+        mondays[0] - span + to_duration((7 * i, 0, 0, 0))
+        for i in range(CURVE_WEEKS + len(mondays) + 1)
+    ]
+    cut = dict(zip(days, idx.searchsorted(pd.DatetimeIndex([local_midnight_utc(d) for d in days]))))
+    xs: list[np.ndarray] = []
+    ys: list[np.ndarray] = []
+    for w in mondays:
+        lo, mid, hi = cut[w - span], cut[w], cut[w + to_duration((7, 0, 0, 0))]
+        if mid - lo < MIN_CURVE_ROWS:
+            continue
+        kb = _knee_base(r[lo:mid], p[lo:mid], knee_quantile, base_quantile)
+        if kb is None:
+            continue
+        over = (r[mid:hi] > kb[0]) & (p[mid:hi] > 1.0)
+        xs.append((r[mid:hi][over] - kb[0]) / 1000.0)
+        ys.append(np.log(p[mid:hi][over] / kb[1]))
+    if not xs:
+        return 0.0, 0.0
+    x = np.concatenate(xs)
+    y = np.concatenate(ys)
+    if len(x) < TAIL_MIN_ROWS or float(np.var(x)) <= 0.0:
+        return 0.0, 0.0
+    growth = min(max(float(np.cov(x, y, ddof=0)[0, 1] / np.var(x)), 0.0), CURVE_TAIL_GROWTH_MAX)
+    return float(np.mean(y) - growth * np.mean(x)), growth
+
+
+class TailCurve:
+    """Price curve with an upper branch: tree up to the knee ``knee_gw``, above it never flatter than its own line.
+
+    For a residual load ``r > knee_gw`` the curve is ``max(tree(r), base * exp(intercept + growth * (r - knee_gw)))``; the
+    line does not depend on hour or weekday. Below the knee the tree is unchanged (``predict_tree`` returns it everywhere).
+    The curve is monotone in the residual load and nowhere below the tree.
+    """
+
+    def __init__(
+        self, tree: Any, knee_gw: float, base: float, intercept: float, growth: float
+    ) -> None:
+        self.tree = tree
+        self.knee_gw = float(knee_gw)
+        self.base = float(base)
+        self.intercept = float(intercept)
+        self.growth = float(growth)
+
+    def predict_tree(self, X: pd.DataFrame) -> np.ndarray:
+        """Return the plain tree prices in ct/kWh for the rows of ``X`` (see ``_curve_X``), without the upper branch."""
+        return np.asarray(self.tree.predict(X), dtype=float)
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        """Return the prices in ct/kWh for the rows of ``X`` (see ``_curve_X``)."""
+        out = self.predict_tree(X)
+        r = X["resid_gw"].to_numpy(dtype=float)
+        over = (r > self.knee_gw) & (self.growth > 0.0)
+        if over.any():
+            line = self.base * np.exp(self.intercept + self.growth * (r[over] - self.knee_gw))
+            out[over] = np.maximum(out[over], line)
+        return out
+
+
+class PriceCurve:
+    """Monotonic residual-load price curve trained on the preceding eight weeks.
+
+    Above the knee ``tail_knee_quantile`` of the residual load in the learning window a curved upper branch continues the
+    curve (``TailCurve``, its own line from base price, intercept and growth according to ``tail_line`` with
+    ``tail_base_quantile``); ``tail_knee_quantile=None`` gives the plain tree as before.
+    """
+
+    def __init__(
+        self,
+        tail_knee_quantile: Optional[float] = CURVE_TAIL_KNEE_QUANTILE,
+        tail_base_quantile: float = CURVE_TAIL_BASE_QUANTILE,
+    ) -> None:
         self.curves: dict[dt.date, object] = {}
+        self.tail_knee_quantile = tail_knee_quantile
+        self.tail_base_quantile = tail_base_quantile
 
     def curve(self, inputs: Inputs, day: dt.date) -> Any:
         """Return or train the curve for the week of the given market day."""
@@ -449,30 +646,52 @@ class PriceCurve:
             return self.curves[w0]
         cutoff = issue_time(w0)
         ma = measurement_available_at(inputs.meas.index)
-        meas = inputs.meas[np.asarray(ma <= cutoff)]
-        meas = meas[meas.index >= local_midnight_utc(w0 - to_duration((7 * CURVE_WEEKS, 0, 0, 0)))]
+        known = inputs.meas[np.asarray(ma <= cutoff)]
+        meas = known[
+            known.index >= local_midnight_utc(w0 - to_duration((7 * CURVE_WEEKS, 0, 0, 0)))
+        ]
         resid = meas["load_mw"] - meas["wind_on_mw"] - meas["wind_off_mw"] - meas["pv_mw"]
         pa = price_available_at(inputs.price.index)
-        price = inputs.price[np.asarray(pa <= cutoff)].reindex(meas.index)
+        known_price = inputs.price[np.asarray(pa <= cutoff)]
+        price = known_price.reindex(meas.index)
         ok = (resid.notna() & price.notna()).to_numpy()
         if ok.sum() < MIN_CURVE_ROWS:
             self.curves[w0] = None
             return None
         ids = meas.index[ok]
-        mdl = HistGradientBoostingRegressor(**CURVE_PARAMS, monotonic_cst=[1, 0, 0])
+        mdl: Any = HistGradientBoostingRegressor(**CURVE_PARAMS, monotonic_cst=[1, 0, 0])
         mdl.fit(_curve_X(resid[ok].to_numpy(), ids), price[ok])
+        if self.tail_knee_quantile is not None:
+            kb = _knee_base(
+                resid[ok].to_numpy(),
+                price[ok].to_numpy(),
+                self.tail_knee_quantile,
+                self.tail_base_quantile,
+            )
+            intercept, growth = tail_line(
+                known["load_mw"] - known["wind_on_mw"] - known["wind_off_mw"] - known["pv_mw"],
+                known_price,
+                w0,
+                self.tail_knee_quantile,
+                self.tail_base_quantile,
+            )
+            if kb is not None and growth > 0.0:
+                mdl = TailCurve(mdl, kb[0] / 1000.0, kb[1], intercept, growth)
         self.curves[w0] = mdl
         return mdl
 
-    def price_from_resid(self, inputs: Inputs, day: dt.date, resid: pd.Series) -> pd.Series:
-        """Convert residual load in MW to prices in ct/kWh."""
+    def price_from_resid(
+        self, inputs: Inputs, day: dt.date, resid: pd.Series, tail: bool = True
+    ) -> pd.Series:
+        """Convert residual load in MW to prices in ct/kWh; ``tail=False`` gives the plain tree without the upper branch."""
         mdl = self.curve(inputs, day)
         if mdl is None:
             return pd.Series(np.nan, index=resid.index)
         ok = resid.notna().to_numpy()
         out = np.full(len(resid), np.nan)
         if ok.any():
-            out[ok] = mdl.predict(_curve_X(resid.to_numpy()[ok], resid.index[ok]))
+            predict = mdl.predict_tree if (not tail and isinstance(mdl, TailCurve)) else mdl.predict
+            out[ok] = predict(_curve_X(resid.to_numpy()[ok], resid.index[ok]))
         return pd.Series(out, index=resid.index)
 
     def drop_weeks_before(self, w0: dt.date) -> None:
@@ -494,7 +713,10 @@ class DayForecast:
 def anchor_forecast(
     k: Knowledge, sa: pd.DataFrame, base_all: pd.Series, d1: pd.Series
 ) -> DayForecast:
-    """Anchor modeled prices to the D+1 price level with damping by lead day."""
+    """Anchor modeled prices to the D+1 price level with damping by lead day.
+
+    ``d1`` is the curve forecast for D+1 (the plain tree, without the upper branch).
+    """
     base = base_all
     actual = k.price.reindex(d1.index)
     diff = (actual - d1).dropna()
@@ -521,10 +743,15 @@ def forecast_day(
     auto_train: bool = False,
     month: Optional[dt.date] = None,
 ) -> DayForecast:
-    """Forecast D+2 through D+5 prices with the D+1 anchor."""
+    """Forecast D+2 through D+5 prices with the D+1 anchor.
+
+    The offset is a pure level shift: it is formed against the tree without the upper branch for D+1, while the target
+    hours get the full curve (with the branch).
+    """
     sa = stage_a.predict(k, inputs, auto_train=auto_train, month=month)
     p = curve.price_from_resid(inputs, k.day, sa["resid_mw"])
-    return anchor_forecast(k, sa, p[sa["n"] >= 2], p[sa["n"] == 1])
+    d1 = curve.price_from_resid(inputs, k.day, sa.loc[sa["n"] == 1, "resid_mw"], tail=False)
+    return anchor_forecast(k, sa, p[sa["n"] >= 2], d1)
 
 
 # Forecast uncertainty

@@ -264,3 +264,353 @@ async def test_model_prices_replace_extrapolation_and_uncertainty_is_written(
     assert written["unit"] == "ct/kWh"
     assert len(written["hours_utc"]) == len(hours)
     assert set(written["quantiles"]) == {"0.1", "0.25", "0.5", "0.75", "0.9"}
+
+
+# --------------------------------------------------------------------------------------------
+# Upper branch of the price curve (scarcity)
+# --------------------------------------------------------------------------------------------
+MONDAY = dt.date(2025, 6, 2)
+
+
+@pytest.fixture(scope="module")
+def tail_inputs() -> core.Inputs:
+    """Synthetic hourly history (2024-01-01 .. 2025-06-01): the price rises convexly with the residual load."""
+    index = pd.date_range("2024-01-01", "2025-06-01 23:00", freq="1h", tz="UTC")
+    rng = np.random.default_rng(0)
+    t = np.arange(len(index))
+    resid_gw = (
+        38.0
+        + 9.0 * np.sin(2 * np.pi * t / (24 * 7))
+        + 6.0 * np.sin(2 * np.pi * t / 24)
+        + rng.normal(0, 2.0, len(t))
+    )
+    price = (
+        6.0 + 0.2 * np.maximum(resid_gw - 30.0, 0.0) + 0.05 * np.maximum(resid_gw - 45.0, 0.0) ** 2
+    )
+    price = price + rng.normal(0, 0.5, len(t))
+    meas = pd.DataFrame(
+        {"load_mw": resid_gw * 1000.0, "wind_on_mw": 0.0, "wind_off_mw": 0.0, "pv_mw": 0.0},
+        index=index,
+    )
+    return core.Inputs(price=pd.Series(price, index=index), meas=meas, weather={})
+
+
+def _curve_grid(low: float, high: float) -> pd.DataFrame:
+    """Every hour of the day, working day and weekend, residual load ``low`` .. ``high`` GW in 0.5 GW steps."""
+    grid = np.arange(low, high + 0.25, 0.5)
+    frames = [
+        pd.DataFrame({"resid_gw": grid, "hour": hour, "weekend": weekend})
+        for hour in range(24)
+        for weekend in (0.0, 1.0)
+    ]
+    return pd.concat(frames, ignore_index=True)
+
+
+def _exp_history(growth: float) -> tuple[pd.Series, pd.Series, dt.date]:
+    """Hourly history of 61 weeks, the last week after the Monday: residual load 40 GW + exponential tail, price 10 ct/kWh * exp(growth * (r - 40 GW))."""
+    index = pd.date_range("2024-01-01", "2025-03-02 23:00", freq="1h", tz="UTC")
+    rng = np.random.default_rng(1)
+    resid_gw = 40.0 + rng.exponential(3.0, len(index))
+    price = 10.0 * np.exp(growth * (resid_gw - 40.0))
+    return (
+        pd.Series(resid_gw * 1000.0, index=index),
+        pd.Series(price, index=index),
+        dt.date(2025, 2, 24),
+    )
+
+
+def test_tail_defaults_and_switch_off(tail_inputs) -> None:
+    """The parameters have defaults; without a knee the curve is the plain tree as before."""
+    assert core.CURVE_TAIL_KNEE_QUANTILE == 0.985
+    assert core.CURVE_TAIL_BASE_QUANTILE == 0.95
+    assert core.CURVE_TAIL_GROWTH_MAX == 0.15
+    default = core.PriceCurve()
+    assert default.tail_knee_quantile == core.CURVE_TAIL_KNEE_QUANTILE
+    assert default.tail_base_quantile == core.CURVE_TAIL_BASE_QUANTILE
+    assert isinstance(default.curve(tail_inputs, MONDAY), core.TailCurve)
+    plain = core.PriceCurve(tail_knee_quantile=None).curve(tail_inputs, MONDAY)
+    assert not isinstance(plain, core.TailCurve)
+
+
+def test_tail_curve_formula_with_stub_tree() -> None:
+    """Above the knee the curve is max(tree, base * exp(intercept + growth * (r - knee))) without hour dependence."""
+
+    class Plateau:
+        def predict(self, X: pd.DataFrame) -> np.ndarray:
+            # rises to 31 ct at 62 GW, then flat; a small hour term shows that the line ignores the hour
+            return 0.5 * np.minimum(X["resid_gw"].to_numpy(), 62.0) + 0.01 * X["hour"].to_numpy()
+
+    curve = core.TailCurve(Plateau(), knee_gw=60.0, base=30.0, intercept=0.1, growth=0.1)
+    assert (curve.knee_gw, curve.base, curve.intercept, curve.growth) == (60.0, 30.0, 0.1, 0.1)
+    r = np.array([55.0, 60.0, 61.0, 62.0, 70.0])
+    for hour in (0, 18):
+        frame = pd.DataFrame({"resid_gw": r, "hour": hour, "weekend": 0.0})
+        tree = 0.5 * np.minimum(r, 62.0) + 0.01 * hour
+        np.testing.assert_allclose(curve.predict_tree(frame), tree)
+        line = 30.0 * np.exp(0.1 + 0.1 * (r - 60.0))
+        expected = np.where(r > 60.0, np.maximum(tree, line), tree)
+        np.testing.assert_allclose(curve.predict(frame), expected)
+    # no growth: the tree stays; the line never lowers the tree
+    flat = core.TailCurve(Plateau(), 60.0, 30.0, 0.1, 0.0)
+    np.testing.assert_allclose(flat.predict(frame), tree)
+    low = core.TailCurve(Plateau(), 60.0, 1.0, -3.0, 0.1)
+    np.testing.assert_allclose(low.predict(frame), tree)
+
+
+def test_tail_curve_is_unchanged_below_the_knee(tail_inputs) -> None:
+    """Up to the knee the curve equals the plain tree."""
+    new = core.PriceCurve().curve(tail_inputs, MONDAY)
+    old = core.PriceCurve(tail_knee_quantile=None).curve(tail_inputs, MONDAY)
+    assert isinstance(new, core.TailCurve)
+    grid = _curve_grid(10.0, new.knee_gw)
+    grid = grid[grid["resid_gw"] <= new.knee_gw]
+    np.testing.assert_array_equal(new.predict(grid), old.predict(grid))
+    np.testing.assert_array_equal(new.predict_tree(grid), old.predict(grid))
+
+
+def test_tail_curve_continues_above_the_knee_on_its_own_line(tail_inputs) -> None:
+    """The plain tree is flat above the learned range, the new curve follows its own line from the knee."""
+    new = core.PriceCurve().curve(tail_inputs, MONDAY)
+    old = core.PriceCurve(tail_knee_quantile=None).curve(tail_inputs, MONDAY)
+    assert 0.0 < new.growth <= core.CURVE_TAIL_GROWTH_MAX
+    assert new.base > 0.0
+    knee = new.knee_gw
+    at = lambda curve, r: curve.predict(
+        pd.DataFrame({"resid_gw": [r], "hour": [18], "weekend": [0.0]})
+    )[0]  # noqa: E731
+    top = knee + 40.0
+    assert at(old, top) == pytest.approx(at(old, knee + 20.0))  # flat: the defect
+    for distance in (5.0, 20.0, 40.0):
+        line = new.base * np.exp(new.intercept + new.growth * distance)
+        assert at(new, knee + distance) >= line - 1e-9
+        assert at(new, knee + distance) >= at(old, knee + distance) - 1e-9
+    # far above the knee the line dominates the flat tree: the value is exact
+    assert at(new, top) == pytest.approx(new.base * np.exp(new.intercept + new.growth * 40.0))
+
+
+@pytest.mark.parametrize("knee_quantile", [0.985, 0.95])
+def test_tail_curve_is_monotone_and_never_below_the_tree(tail_inputs, knee_quantile: float) -> None:
+    """Monotone in the residual load for every hour and weekday type; nowhere below the plain tree."""
+    new = core.PriceCurve(tail_knee_quantile=knee_quantile).curve(tail_inputs, MONDAY)
+    old = core.PriceCurve(tail_knee_quantile=None).curve(tail_inputs, MONDAY)
+    grid = _curve_grid(20.0, 90.0)
+    features = grid.copy()
+    grid["new"] = new.predict(features)
+    grid["old"] = old.predict(features)
+    assert (grid["new"] >= grid["old"] - 1e-9).all()
+    for _, group in grid.groupby(["hour", "weekend"]):
+        assert (np.diff(group.sort_values("resid_gw")["new"].to_numpy()) >= -1e-9).all()
+
+
+def test_tail_line_needs_history(tail_inputs) -> None:
+    """No line without a usable history, and no negative growth for a falling price/load relation."""
+    meas = tail_inputs.meas
+    resid = meas["load_mw"] - meas["wind_on_mw"] - meas["wind_off_mw"] - meas["pv_mw"]
+    knee_q, base_q = core.CURVE_TAIL_KNEE_QUANTILE, core.CURVE_TAIL_BASE_QUANTILE
+    assert core.tail_line(
+        resid.iloc[:200], tail_inputs.price.iloc[:200], MONDAY, knee_q, base_q
+    ) == (0.0, 0.0)
+    assert core.tail_line(resid.iloc[:0], tail_inputs.price.iloc[:0], MONDAY, knee_q, base_q) == (
+        0.0,
+        0.0,
+    )
+    inverted = pd.Series(30.0 - 0.2 * (resid.to_numpy() / 1000.0), index=resid.index).clip(
+        lower=5.0
+    )
+    assert core.tail_line(resid, inverted, MONDAY, knee_q, base_q)[1] == 0.0
+
+
+def test_tail_line_recovers_known_values() -> None:
+    """On an exactly exponential price/load relation growth and intercept are the analytic ones."""
+    growth = 0.08
+    resid, price, w0 = _exp_history(growth)
+    intercept, estimate = core.tail_line(resid, price, w0, 0.985, 0.95)
+    assert estimate == pytest.approx(growth, rel=0.1)
+    # y = growth * (x + knee - median of the base band): quantiles of the exponential load (scale 3 GW)
+    knee = 40.0 + 3.0 * np.log(1.0 / 0.015)
+    band_median = 40.0 + 3.0 * np.log(1.0 / 0.0325)
+    assert intercept == pytest.approx(growth * (knee - band_median), abs=0.05)
+    # only knowledge before the Monday counts: a later, wildly different price does not change the result
+    later = price.copy()
+    later.loc[later.index >= core.local_midnight_utc(w0)] = 1.0e3
+    assert core.tail_line(resid, later, w0, 0.985, 0.95) == (intercept, estimate)
+
+
+def test_tail_line_is_capped() -> None:
+    """A steeper relation than the safety limit gives exactly the limit."""
+    resid, price, w0 = _exp_history(0.4)
+    assert core.tail_line(resid, price, w0, 0.985, 0.95)[1] == core.CURVE_TAIL_GROWTH_MAX
+
+
+def test_knee_base_definition() -> None:
+    """Knee is the knee quantile, base price the median price between the base quantile and the knee."""
+    r = np.arange(1000.0)
+    price = np.where(r >= 950.0, 10.0, 1.0) + 0.0 * r
+    knee, base = core._knee_base(r, price, 0.985, 0.95)
+    assert knee == pytest.approx(984.015)
+    assert base == 10.0
+    assert core._knee_base(r[:100], price[:100], 0.985, 0.95) is None  # band of 5 hours only
+    assert core._knee_base(r, 0.0 * price, 0.985, 0.95) is None  # base price not positive
+
+
+class _StubStageA:
+    """Stage A replacement: a fixed residual load for D+1 (n = 1) and the target days."""
+
+    def __init__(self, day: dt.date) -> None:
+        hours = core.local_day_hours(day + dt.timedelta(days=1))
+        n = [1] * len(hours)
+        for target in core.TARGET_DAYS:
+            hours = hours.append(core.local_day_hours(day + dt.timedelta(days=target)))
+            n += [target] * 24
+        resid_gw = (
+            30.0 + 36.0 * np.linspace(0.0, 1.0, len(hours)) ** 2
+        )  # up to 66 GW, above the knee
+        self.frame = pd.DataFrame({"resid_mw": resid_gw * 1000.0, "n": n}, index=hours)
+        self.frame.loc[self.frame["n"] == 1, "resid_mw"] = np.linspace(35.0, 62.0, 24) * 1000.0
+
+    def predict(self, k, inputs, auto_train=False, month=None) -> pd.DataFrame:
+        return self.frame
+
+
+def test_anchor_offset_and_hours_below_the_knee_ignore_the_tail(tail_inputs) -> None:
+    """The branch never moves the anchor offset nor any hour at or below the knee; it only lifts hours above it."""
+    day = dt.date(2025, 5, 30)
+    knowledge = core.build_knowledge(tail_inputs, day)
+    stage_a = _StubStageA(day)
+    with_tail, without = core.PriceCurve(), core.PriceCurve(tail_knee_quantile=None)
+    tail_curve = with_tail.curve(tail_inputs, day)
+    assert isinstance(tail_curve, core.TailCurve)
+    fc_tail = core.forecast_day(tail_inputs, knowledge, stage_a, with_tail)
+    fc_plain = core.forecast_day(tail_inputs, knowledge, stage_a, without)
+    # the anchor offset is identical although D+1 reaches above the knee
+    d1 = stage_a.frame.loc[stage_a.frame["n"] == 1, "resid_mw"]
+    assert (d1 / 1000.0 > tail_curve.knee_gw).any()
+    assert fc_tail.offset == fc_plain.offset
+    assert fc_tail.anchor_hours == fc_plain.anchor_hours
+    resid_gw = fc_tail.resid_hat / 1000.0
+    below = (resid_gw <= tail_curve.knee_gw).to_numpy()
+    above = (resid_gw > tail_curve.knee_gw).to_numpy()
+    assert below.any()
+    assert above.any()
+    np.testing.assert_array_equal(fc_tail.point.to_numpy()[below], fc_plain.point.to_numpy()[below])
+    assert (fc_tail.point.to_numpy()[above] >= fc_plain.point.to_numpy()[above]).all()
+    # the error records stay consistent: forecast minus the curve at the forecast residual load is the damped offset
+    delta = fc_tail.point - with_tail.price_from_resid(tail_inputs, day, fc_tail.resid_hat)
+    damping = np.concatenate([[core.DAMPING[n]] * 24 for n in core.TARGET_DAYS])
+    np.testing.assert_allclose(delta.to_numpy(), damping * fc_tail.offset, atol=1e-9)
+    # tail=False is the plain tree
+    r = stage_a.frame["resid_mw"]
+    np.testing.assert_array_equal(
+        with_tail.price_from_resid(tail_inputs, day, r, tail=False).to_numpy(),
+        without.price_from_resid(tail_inputs, day, r).to_numpy(),
+    )
+
+
+# --------------------------------------------------------------------------------------------
+# Load correction (persistent load error of the last known day)
+# --------------------------------------------------------------------------------------------
+class _LoadModel:
+    """Stage A model stub: load 50 GW for every hour, independent of the features."""
+
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return np.full(len(X), self.value)
+
+
+LOAD_DAY = dt.date(2026, 11, 25)
+LOAD_MONTH = dt.date(2026, 11, 1)
+
+
+def _load_stage_a(load_error_weight: Any = core.LOAD_ERROR_WEIGHT) -> core.StageA:
+    """Stage A with constant stub models (load 50, wind on 5, wind off 2, pv 1 GW)."""
+    stage_a = core.StageA(load_error_weight=load_error_weight)
+    for lead in core.WEATHER_LEADS:
+        for target, value in zip(core.STAGE_A_TARGETS, (50000.0, 5000.0, 2000.0, 1000.0)):
+            stage_a.models[(LOAD_MONTH, lead, target)] = _LoadModel(value)
+    return stage_a
+
+
+def _load_knowledge(offset_mw: float = 0.0, drop_last_days: int = 0) -> core.Knowledge:
+    """Knowledge of ``LOAD_DAY`` with measured load 50 GW + ``offset_mw`` in the last 24 known hours, 50 GW before."""
+    index = pd.date_range("2026-10-01", "2026-11-30 23:00", freq="1h", tz="UTC")
+    meas = pd.DataFrame(
+        {"load_mw": 50000.0, "wind_on_mw": 5000.0, "wind_off_mw": 2000.0, "pv_mw": 1000.0},
+        index=index,
+    )
+    weather = {
+        lead: pd.DataFrame(1.0, index=index, columns=core.weather_columns())
+        for lead in core.WEATHER_LEADS
+    }
+    inputs = core.Inputs(price=pd.Series(8.0, index=index), meas=meas, weather=weather)
+    knowledge = core.build_knowledge(inputs, LOAD_DAY)
+    if drop_last_days:
+        knowledge.meas = knowledge.meas.iloc[: -24 * drop_last_days]
+    last = knowledge.meas.index[-24:]
+    knowledge.meas.loc[last, "load_mw"] += offset_mw
+    return knowledge
+
+
+def test_load_correction_off_gives_the_plain_forecast() -> None:
+    """``load_error_weight=None`` leaves the load forecast untouched, a shifted measurement does not matter."""
+    plain = _load_stage_a(None).predict(_load_knowledge(0.0), month=LOAD_MONTH)
+    shifted = _load_stage_a(None).predict(_load_knowledge(3000.0), month=LOAD_MONTH)
+    pd.testing.assert_frame_equal(plain, shifted)
+    assert plain.attrs["load_error_mw"] == 0.0
+    np.testing.assert_array_equal(plain["load_mw"].to_numpy(), 50000.0)
+
+
+def test_load_correction_shifts_load_and_residual_load_by_weight_times_error() -> None:
+    """A load measurement 2 GW above the model for the last day shifts each target day by weight * 2 GW."""
+    base = _load_stage_a().predict(_load_knowledge(0.0), month=LOAD_MONTH)
+    corrected = _load_stage_a().predict(_load_knowledge(2000.0), month=LOAD_MONTH)
+    assert corrected.attrs["load_error_mw"] == pytest.approx(2000.0)
+    assert base.attrs["load_error_mw"] == 0.0
+    for n, weight in core.LOAD_ERROR_WEIGHT.items():
+        rows = corrected["n"] == n
+        assert rows.any()
+        np.testing.assert_allclose(
+            (corrected.loc[rows, "load_mw"] - base.loc[rows, "load_mw"]).to_numpy(), weight * 2000.0
+        )
+        np.testing.assert_allclose(
+            (corrected.loc[rows, "resid_mw"] - base.loc[rows, "resid_mw"]).to_numpy(),
+            weight * 2000.0,
+        )
+    for target in ("wind_on_mw", "wind_off_mw", "pv_mw"):
+        pd.testing.assert_series_equal(corrected[target], base[target])
+
+
+def test_load_correction_ignores_stale_or_sparse_measurements() -> None:
+    """Without enough recent hours with a measurement there is no correction."""
+    stage_a = _load_stage_a()
+    # newest measured hour more than 48 h before the issue time
+    stale = _load_knowledge(2000.0, drop_last_days=3)
+    assert stage_a.load_error(stale, LOAD_MONTH) == 0.0
+    # only 19 hours with a measurement are known
+    few = _load_knowledge(2000.0)
+    few.meas = few.meas.iloc[-19:]
+    assert stage_a.load_error(few, LOAD_MONTH) == 0.0
+    # no monthly model
+    assert stage_a.load_error(_load_knowledge(2000.0), dt.date(2026, 10, 1)) == 0.0
+    forecast = stage_a.predict(stale, month=LOAD_MONTH)
+    assert forecast.attrs["load_error_mw"] == 0.0
+    np.testing.assert_array_equal(forecast["load_mw"].to_numpy(), 50000.0)
+
+
+def test_load_correction_is_limited() -> None:
+    """The reference error is limited to the configured bound in both directions."""
+    stage_a = _load_stage_a()
+    assert stage_a.load_error(_load_knowledge(20000.0), LOAD_MONTH) == core.LOAD_ERROR_LIMIT_MW
+    assert stage_a.load_error(_load_knowledge(-20000.0), LOAD_MONTH) == -core.LOAD_ERROR_LIMIT_MW
+    forecast = stage_a.predict(_load_knowledge(20000.0), month=LOAD_MONTH)
+    rows = forecast["n"] == 3
+    np.testing.assert_allclose(
+        forecast.loc[rows, "load_mw"].to_numpy(),
+        50000.0 + core.LOAD_ERROR_WEIGHT[3] * core.LOAD_ERROR_LIMIT_MW,
+    )
+
+
+def test_weather_lead_rule() -> None:
+    """D+1 uses the three-day-old run, every other target day n the run K = n + 1."""
+    assert [core.weather_lead(n) for n in (1, 2, 3, 4, 5)] == [3, 3, 4, 5, 6]
