@@ -24,7 +24,9 @@ logic decoupled from other implementations**.
 EOS **receives** e.g. measurements via HTTP-IN by Node-RED before each energy management run.
 (The HTTP-IN Node "eos_data_acquisition" is NOT yet functional)
 
-EOS **provides control instructions** via HTTP-IN to Node-RED after each optimisation run.
+EOS **provides control instructions** via HTTP-IN to Node-RED after each successful optimisation
+run. After a failed run it sends no new instructions and does not withdraw the last ones. Check
+`generated_at` of `GET /v1/energy-management/plan` before a flow relies on them.
 
 Typical use cases with Node-RED:
 
@@ -80,6 +82,8 @@ E.g.:
 * **Entity attributes** provide additional parameters for the operation mode, such as:
 
   * `operation_mode_factor`
+  * `<resource>_peak_shaving_threshold_w` (battery with `adapter_supports_peak_shaving` and a grid
+    import limit only)
   * Power or rate limits
   * Mode-specific control parameters
 
@@ -104,7 +108,7 @@ responsible for executing the actual control actions.
 
 An existing Node-RED scheduler can call `POST /v1/optimize` with device SoC and
 forecast overrides. Hardware settings and the desired charging target remain in EOS
-configuration. See the [upgrade guide](../upgrade-genetic.md) for the request contract.
+configuration. See the [upgrade guide](../upgrade-ohmrakel42.md) for the request contract.
 
 ### Reuse the latest available EV SoC
 

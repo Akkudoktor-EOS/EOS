@@ -53,6 +53,7 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.databaseabc import (
     UNBOUND_WINDOW,
+    DatabaseRecordProtocolLoadPhase,
     DatabaseRecordProtocolMixin,
     DatabaseTimestamp,
     DatabaseTimeWindowType,
@@ -1702,6 +1703,13 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         end_timestamp = DatabaseTimestamp.from_datetime(end_datetime) if end_datetime else None
 
         async for record in self.db_iterate_records(start_timestamp, end_timestamp):
+            # Native fields reset to None. Configured fields are removed,
+            # including entries that explicitly store None.
+            if key in type(record).model_fields:
+                if getattr(record, key) is None:
+                    continue
+            elif key not in record.configured_data:
+                continue
             del record[key]
             await self.db_mark_dirty_record(record)
 
@@ -1729,10 +1737,13 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         Returns:
             True in case the data records were loaded, False otherwise.
         """
+        await self._db_ensure_initialized()
         if not self.db_enabled:
             return False
 
         loaded = await self.db_load_records()
+        # An explicit unbounded load has already covered the full database.
+        self._db_load_phase = DatabaseRecordProtocolLoadPhase.FULL
         return loaded > 0
 
     async def save(self) -> bool:

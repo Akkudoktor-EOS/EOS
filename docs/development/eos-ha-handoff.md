@@ -1,6 +1,8 @@
 # EOS interface handoff to Home Assistant
 
-2026-09-16 — complete EOS feature port prepared for review in eight PRs.
+This 2026-09-16 handoff records the GENETIC feature port prepared for review in eight PRs.
+For current Home Assistant integration behavior, see the
+[OHMRAKEL42 upgrade guide](../akkudoktoreos/upgrade-ohmrakel42.md).
 
 The combined branch is `feat/genetic-complete`, based on main `4a37244` and the
 prerequisite PRs. Use [review handoff](review-handoff.md) for merge order and current
@@ -46,8 +48,8 @@ the earlier `integration/eos-consolidation-20260916` is a historical checkpoint.
 - Automatic GENETIC runs use the site's timezone derived from its coordinates;
   explicit run starts and warmstart timestamps retain their timezone/instant.
   Configure device IDs and schedules against this timezone, including DST.
-- GET `/v1/energy-management/optimization/solution/GENETIC` (and `.../GENETIC0`) returns
-  the stored algorithm-specific result. Native/generic results and execution plans publish
+- GET `/v1/energy-management/optimization/solution/{algorithm}` returns the stored
+  algorithm-specific result. Native/generic results and execution plans publish
   atomically for the successful run. Failed Optimize calls return errors rather
   than a previous successful result.
 - GET `/v1/energy-management/optimization/solution/GENETIC/pdf` renders the stored

@@ -1,6 +1,6 @@
 """Controllable home appliance device settings.
 
-Note: Used for the GENETIC and GENETIC0 algorithm.
+Used by OHMRAKEL42.
 """
 
 from typing import Any, Optional, Self
@@ -115,7 +115,9 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
         json_schema_extra={
             "description": "Energy consumption per run cycle [Wh].",
             "examples": [2000],
-            "x-scope": [str(ConfigScope.GENETIC), str(ConfigScope.GENETIC0)],
+            "x-scope": [
+                str(ConfigScope.OHMRAKEL42),
+            ],
         },
     )
     duration_h: Optional[int] = Field(
@@ -125,7 +127,9 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
         json_schema_extra={
             "description": "Run duration per cycle [h] (1-24).",
             "examples": [2],
-            "x-scope": [str(ConfigScope.GENETIC), str(ConfigScope.GENETIC0)],
+            "x-scope": [
+                str(ConfigScope.OHMRAKEL42),
+            ],
         },
     )
     num_cycles: int = Field(
@@ -140,7 +144,9 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
                 "Defaults to 1."
             ),
             "examples": [1, 2],
-            "x-scope": [str(ConfigScope.GENETIC), str(ConfigScope.GENETIC0)],
+            "x-scope": [
+                str(ConfigScope.OHMRAKEL42),
+            ],
         },
     )
     cycle_time_windows: Optional[CycleTimeWindowSequence] = Field(
@@ -162,7 +168,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
                 },
             ],
             "x-scope": [
-                str(ConfigScope.GENETIC),
+                str(ConfigScope.OHMRAKEL42),
             ],
         },
     )
@@ -177,7 +183,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
             ),
             "examples": [0, 1, 4],
             "x-scope": [
-                str(ConfigScope.GENETIC),
+                str(ConfigScope.OHMRAKEL42),
             ],
         },
     )
@@ -192,7 +198,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
             ),
             "examples": ["dishwasher.cycles_completed", None],
             "x-scope": [
-                str(ConfigScope.GENETIC),
+                str(ConfigScope.OHMRAKEL42),
             ],
         },
     )
@@ -204,13 +210,13 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
                 "UNIX time in seconds, 0 when no run is in progress. The executor "
                 "sets it when it switches the appliance on for a planned run and "
                 "sets 0 when the device reports the run as finished (then it also "
-                "increments the completed cycles). The GENETIC optimizer keeps a "
+                "increments the completed cycles). The OHMRAKEL42 optimizer keeps a "
                 "run in progress until then. Defaults to "
                 "'{device_id}.run_started_at' when null."
             ),
             "examples": ["dishwasher.run_started_at", None],
             "x-scope": [
-                str(ConfigScope.GENETIC),
+                str(ConfigScope.OHMRAKEL42),
             ],
         },
     )
@@ -228,7 +234,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
     load_profile_power_w: Optional[list[float]] = Field(
         default=None,
         json_schema_extra={
-            "x-scope": [str(ConfigScope.GENETIC)],
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
                 "Explicit load profile describing a single complete run as a "
                 "sequence of non-negative power values in watts. Each value "
@@ -242,7 +248,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
         default=None,
         gt=0,
         json_schema_extra={
-            "x-scope": [str(ConfigScope.GENETIC)],
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
                 "Duration of one 'load_profile_power_w' step in seconds. Defaults "
                 "to the configured optimization interval when a profile is given."
@@ -253,7 +259,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
     schedule_mode: ConsumerScheduleMode = Field(
         default=ConsumerScheduleMode.ONCE,
         json_schema_extra={
-            "x-scope": [str(ConfigScope.GENETIC)],
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
                 "Scheduling mode: ONCE (a single run within the horizon) or DAILY "
                 "(one run per local calendar day with a feasible full run)."
@@ -264,7 +270,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
     time_windows: Optional[TimeWindowSequence] = Field(
         default=None,
         json_schema_extra={
-            "x-scope": [str(ConfigScope.GENETIC)],
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": "List of allowed time windows. Defaults to optimization general time window.",
             "examples": [
                 [
@@ -276,7 +282,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
     earliest_start_datetime: Optional[DateTime] = Field(
         default=None,
         json_schema_extra={
-            "x-scope": [str(ConfigScope.GENETIC)],
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
                 "Absolute earliest moment the run may start. Starts before it are "
                 "dropped, in addition to 'time_windows' and the horizon. A date "
@@ -289,7 +295,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
     deadline_datetime: Optional[DateTime] = Field(
         default=None,
         json_schema_extra={
-            "x-scope": [str(ConfigScope.GENETIC)],
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
                 "Absolute deadline: the complete run must have *finished* at or "
                 "before this moment (e.g. end of the day, or 03:00 tonight). A "
@@ -302,12 +308,12 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
     deadline_policy: ConsumerDeadlinePolicy = Field(
         default=ConsumerDeadlinePolicy.BEST_EFFORT,
         json_schema_extra={
-            "x-scope": [str(ConfigScope.GENETIC)],
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
                 "What to do when 'deadline_datetime' cannot be met: BEST_EFFORT "
                 "runs as early as possible instead (warning logged), STRICT keeps "
                 "the deadline (an appliance that cannot meet it is left out of the "
-                "run, error logged)."
+                "plan or planned without a run, with a warning)."
             ),
             "examples": ["BEST_EFFORT", "STRICT"],
         },
@@ -365,6 +371,10 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
         if self.cycle_time_windows is not None:
             return self.cycle_time_windows.num_cycles()
         return self.num_cycles
+
+    # ------------------------------------------------------------------
+    # Inverter model conversion
+    # ------------------------------------------------------------------
 
     @computed_field  # type: ignore[prop-decorator]
     @property

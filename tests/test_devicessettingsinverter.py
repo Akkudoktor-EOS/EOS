@@ -23,8 +23,6 @@ from akkudoktoreos.devices.settings.invertersettings import (
     InverterCommonSettings,
     InverterProfileAdjustment,
 )
-from akkudoktoreos.optimization.genetic import geneticprepare
-from akkudoktoreos.optimization.genetic0 import genetic0prepare
 
 
 def make_settings(**adjustment: Any) -> InverterCommonSettings:
@@ -142,7 +140,7 @@ class TestResolution:
         curve = settings.resolve_operating_parameters().dc_to_ac_efficiency_curve
         assert [x for x, _ in curve] == [0.0, 1.0]
         assert [y for _, y in curve] == pytest.approx([0.88, 0.88])
-        geneticprepare.inverter_request(settings)
+        settings.to_inverter_params(settings.resolve_operating_parameters(), 0)
 
     def test_no_power_at_the_operating_point(self, generic):
         settings = make_settings(nominal_power_w=10000)
@@ -150,7 +148,9 @@ class TestResolution:
             settings.resolve_operating_parameters(InverterOperatingPoint(70.0))
 
     def test_installation_limits_only_lower(self, generic):
-        settings = make_settings(nominal_power_w=10000, max_power_w=8000, max_ac_charge_power_w=3000)
+        settings = make_settings(
+            nominal_power_w=10000, max_power_w=8000, max_ac_charge_power_w=3000
+        )
         parameters = settings.resolve_operating_parameters()
         assert parameters.max_power_w == pytest.approx(8000)
         assert parameters.max_ac_charge_power_w == pytest.approx(3000)
@@ -167,7 +167,12 @@ class TestResolution:
         parameters = settings.resolve_operating_parameters()
         assert parameters.max_ac_charge_power_w == 0
         assert math.isfinite(parameters.ac_to_dc_efficiency)
-        assert geneticprepare.inverter_request(settings).max_ac_charge_power_w == 0
+        assert (
+            settings.to_inverter_params(
+                settings.resolve_operating_parameters(), 0
+            ).max_ac_charge_power_w
+            == 0
+        )
 
     def test_model_ac_charge_limit_is_derated(self, generic, use_profile):
         use_profile(dataclasses.replace(generic, nominal_power_w=10000, max_ac_charge_power_w=5000))
@@ -230,27 +235,19 @@ class TestMeasurement:
 
 
 class TestConversion:
-    def test_genetic_parameters(self, generic):
+    def test_inverter_parameters(self, generic):
         settings = make_settings(nominal_power_w=10000, max_ac_charge_power_w=4000)
         parameters = settings.resolve_operating_parameters(InverterOperatingPoint(60.0))
-        genetic = geneticprepare.inverter_request(settings, parameters)
-        assert genetic.device_id == "inverter1"
-        assert genetic.battery_id == "battery1"
-        assert genetic.max_power_wh == pytest.approx(6000)
-        assert genetic.max_ac_charge_power_w == pytest.approx(4000)
-        assert genetic.dc_to_ac_efficiency == pytest.approx(parameters.dc_to_ac_efficiency)
-        assert genetic.ac_to_dc_efficiency == pytest.approx(parameters.ac_to_dc_efficiency)
-        assert genetic.dc_to_ac_efficiency_curve == [
+        inverter = settings.to_inverter_params(parameters, 0)
+        assert inverter.battery_index == 0
+        assert inverter.max_power_w == pytest.approx(6000)
+        assert inverter.max_ac_charge_power_w == pytest.approx(4000)
+        assert inverter.dc_to_ac_efficiency == pytest.approx(parameters.dc_to_ac_efficiency)
+        assert inverter.ac_to_dc_efficiency == pytest.approx(parameters.ac_to_dc_efficiency)
+        assert inverter.dc_to_ac_efficiency_curve == tuple(
             tuple(point) for point in parameters.dc_to_ac_efficiency_curve
-        ]
-        assert genetic.ac_charge_limits_total_charge is False
-
-    def test_genetic0_parameters(self, generic):
-        settings = make_settings(nominal_power_w=10000)
-        genetic0 = genetic0prepare.inverter_request(settings)
-        assert genetic0.max_power_wh == pytest.approx(10000)
-        assert genetic0.dc_to_ac_efficiency == pytest.approx(settings.effective_dc_to_ac_efficiency)
-        assert genetic0.ac_to_dc_efficiency == pytest.approx(settings.effective_ac_to_dc_efficiency)
+        )
+        assert inverter.ac_charge_limits_total_charge is False
 
 
 @pytest.fixture
@@ -268,19 +265,52 @@ class TestOptimizationDefaults:
     """The parameter preparation of the optimizations never fails (defaults with an error log)."""
 
     @pytest.mark.asyncio
-    async def test_derated_to_zero_uses_the_reference_temperature(
-        self, generic, measured, logged_errors
+    @pytest.mark.parametrize("limits", [{}, {"max_power_w": 6000, "max_ac_charge_power_w": 4000}])
+    async def test_derated_to_zero_is_planned_with_zero_power(
+        self, generic, measured, logged_errors, limits
     ):
-        """generic-hybrid derates to 0 W at 65 degC; the run gets the 45 degC parameters."""
-        settings = make_settings(nominal_power_w=10000)
-        measured["inverter1-temperature-degc"] = 70.0
+        """generic-hybrid derates to 0 W at 65 degC; no limit of another temperature applies."""
+        settings = make_settings(nominal_power_w=10000, **limits)
+        measured["inverter1-temperature-degc"] = 65.0
         parameters = await settings.resolve_current_operating_parameters_or_defaults()
-        assert parameters.max_power_w == pytest.approx(10000)
-        assert parameters.temperature_degC == INVERTER_DEFAULT_TEMPERATURE_DEGC
-        assert len(logged_errors) == 1
-        assert "allows no power at 70.0 degC" in logged_errors[0]
-        # The conversion gets valid parameters.
-        assert geneticprepare.inverter_request(settings, parameters).max_power_wh == pytest.approx(10000)
+        assert parameters.max_power_w == 0.0
+        assert parameters.max_ac_charge_power_w == 0.0
+        assert parameters.temperature_degC == 65.0
+        assert parameters.nominal_power_w == pytest.approx(10000)
+        assert logged_errors == []  # the limit of the profile is no configuration error
+        inverter = settings.to_inverter_params(parameters, 0)
+        assert inverter.max_power_w == inverter.max_ac_charge_power_w == 0.0
+        assert 0.0 < inverter.dc_to_ac_efficiency <= 1.0
+        assert 0.0 < inverter.ac_to_dc_efficiency <= 1.0
+        with pytest.raises(InverterResolutionError, match="allows no power at 65.0 degC"):
+            settings.resolve_operating_parameters(InverterOperatingPoint(65.0))
+
+    def test_derated_to_almost_zero_keeps_its_limit(self, generic, logged_errors):
+        settings = make_settings(nominal_power_w=10000)
+        point = InverterOperatingPoint(64.9)
+        parameters = settings.resolve_operating_parameters_or_defaults(point)
+        assert 0.0 < parameters.max_power_w < 200.0
+        assert parameters == settings.resolve_operating_parameters(point)
+        assert logged_errors == []
+
+    def test_a_profile_without_power_at_the_reference_gets_no_power_either(
+        self, generic, monkeypatch, logged_errors
+    ):
+        """Without any temperature that allows power, no fallback value applies."""
+        never = dataclasses.replace(
+            generic,
+            power_derating=dataclasses.replace(
+                generic.power_derating,
+                y=tuple(0.0 for _ in generic.power_derating.y),
+                slopes=tuple(0.0 for _ in generic.power_derating.slopes),
+                intercepts=tuple(0.0 for _ in generic.power_derating.intercepts),
+            ),
+        )
+        monkeypatch.setattr(InverterCommonSettings, "get_inverter_profile", lambda self: never)
+        settings = make_settings(nominal_power_w=10000)
+        parameters = settings.resolve_operating_parameters_or_defaults()
+        assert parameters.max_power_w == 0.0
+        assert logged_errors == []
 
     def test_missing_nominal_power_gives_the_fallback(self, generic, logged_errors):
         parameters = make_settings().resolve_operating_parameters_or_defaults()

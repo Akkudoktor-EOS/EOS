@@ -1,0 +1,74 @@
+{
+    "general": {
+        "version": "__ANY__",
+        "data_output_subpath": "generated-results",
+        "latitude": 0.0,
+        "longitude": 0.0
+    },
+    "cache": {
+        "subpath": "sample-cache"
+    },
+    "logging": {
+        "console_level": "INFO"
+    },
+    "devices": {
+        "batteries": {
+            "sample-storage": {
+                "device_id": "sample-storage",
+                "profile_adjustment": {
+                    "nominal_capacity_wh": 12000
+                }
+            }
+        },
+        "electric_vehicles": {
+            "ev0": {
+                "device_id": "ev0",
+                "charge_rates": [
+                    0,
+                    0.25,
+                    0.5,
+                    1
+                ]
+            }
+        }
+    },
+    "measurement": {
+        "load_emr_keys": [
+            "sample-meter"
+        ]
+    },
+    "optimization": {
+        "horizon_hours": 36,
+        "tail_horizon_hours": 0,
+        "terminal_value_mode": "FIXED"
+    },
+    "elecprice": {
+        "provider": "ElecPriceImport"
+    },
+    "load": {
+        "loadakkudoktor": {
+            "loadakkudoktor_year_energy_kwh": 3750
+        }
+    },
+    "pvforecast": {
+        "provider": "PVForecastImport",
+        "planes": [
+            {
+                "surface_tilt": 23,
+                "surface_azimuth": 150,
+                "peakpower": 4.0,
+                "loss": 12,
+                "modules_per_string": 8,
+                "strings_per_inverter": 1
+            }
+        ]
+    },
+    "weather": {
+        "provider": "WeatherImport"
+    },
+    "server": {
+        "host": "192.0.2.10",
+        "verbose": true,
+        "eosdash_host": "192.0.2.11"
+    }
+}

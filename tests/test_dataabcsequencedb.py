@@ -17,13 +17,14 @@ import pytest
 import pytest_asyncio
 from pydantic import Field
 
-from akkudoktoreos.core.coreabc import get_database
+from akkudoktoreos.core.coreabc import get_database, get_measurement
 from akkudoktoreos.core.dataabc import DataProvider, DataRecord, DataSequence
 from akkudoktoreos.core.database import Database, LMDBDatabase, SQLiteDatabase
 from akkudoktoreos.core.databaseabc import (
     DatabaseRecordProtocolLoadPhase,
     DatabaseTimestamp,
 )
+from akkudoktoreos.measurement.measurement import Measurement, MeasurementDataRecord
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     Duration,
@@ -108,7 +109,7 @@ class SampleDataRecord(DataRecord):
     """Minimal DataRecord for testing."""
     temperature: float = Field(default=0.0)
     humidity: float = Field(default=0.0)
-    pressure: float = Field(default=0.0)
+    pressure: Optional[float] = Field(default=0.0)
 
 
 class SampleDataSequence(DataSequence[SampleDataRecord]):
@@ -280,6 +281,72 @@ class TestDataSequenceDatabaseProtocol:
         for i, record in enumerate(sequence.records):
             assert record.temperature == 20.0 + i
 
+    async def test_full_startup_load_prevents_reloading_history_on_first_unbounded_clear(
+        self, async_database_instance: Database, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An explicit load finds all rows before bounded writes and the first full clear."""
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        start = to_datetime("2024-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.db_insert_record(SampleDataRecord(date_time=start, pressure=7.0))
+        await sequence.db_insert_record(SampleDataRecord(date_time=start.add(hours=2)))
+        await sequence.db_save_records()
+        await _reset_sequence_state(sequence)
+
+        load_records = AsyncMock(wraps=sequence.db_load_records)
+        monkeypatch.setattr(SampleDataSequence, "db_load_records", load_records)
+        assert await sequence.load()
+        telemetry = start.add(hours=1)
+        await sequence.update_value(telemetry, "temperature", 19.0)
+        load_records.assert_awaited_once_with()
+        await sequence.key_delete_by_datetime("pressure")
+
+        load_records.assert_awaited_once_with()
+        assert await sequence.key_to_value("temperature", telemetry) == 19.0
+        assert [record.pressure for record in sequence.records] == [None, None, None]
+        assert not await sequence.load()
+        assert load_records.await_count == 2
+        assert await sequence.key_to_value("temperature", telemetry) == 19.0
+
+    async def test_measurement_startup_opens_configured_database_before_file_fallback(
+        self, async_database_instance: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Use existing persisted measurements at startup and fall back for an empty database."""
+        measurement = get_measurement()
+        measurement.config.measurement.load_emr_keys = ["startup_meter"]
+        measurement._db_reset_state()
+        persisted_time = to_datetime("2024-01-01T00:00:00Z", in_timezone="UTC")
+        fallback_record = MeasurementDataRecord(
+            date_time=persisted_time.add(hours=1), startup_meter=99.0
+        )
+        fallback_file = tmp_path / "measurement.json"
+        fallback_file.write_text(
+            '{"records":[' + fallback_record.model_dump_json() + "]}", encoding="utf-8"
+        )
+        monkeypatch.setattr(Measurement, "_measurement_file_path", lambda _: fallback_file)
+
+        try:
+            await measurement.update_value(persisted_time, "startup_meter", 7.0)
+            assert await measurement.db_save_records() == 1
+            await async_database_instance.close()
+            measurement._db_reset_state()
+            assert not async_database_instance.is_open
+
+            assert await measurement.load()
+            assert async_database_instance.is_open
+            assert [record["startup_meter"] for record in measurement.records] == [7.0]
+            assert measurement._db_load_phase is DatabaseRecordProtocolLoadPhase.FULL
+
+            assert await measurement.delete_by_datetime() == 1
+            assert await measurement.db_save_records() == 1
+            await async_database_instance.close()
+            measurement._db_reset_state()
+
+            assert await measurement.load()
+            assert [record["startup_meter"] for record in measurement.records] == [99.0]
+        finally:
+            measurement._db_reset_state()
+
     async def test_load_records_with_range(self, async_database_instance):
         sequence = SampleDataSequence()
         await _reset_sequence_state(sequence)
@@ -369,6 +436,27 @@ class TestDataSequenceDatabaseProtocol:
         await _reset_sequence_state(sequence)
         await sequence.db_load_records()
         assert len(sequence.records) == 3
+
+    @pytest.mark.parametrize("record_count", [0, 1], ids=("empty", "nonempty"))
+    async def test_delete_all_after_full_startup_load(
+        self, async_database_instance: Database, record_count: int
+    ) -> None:
+        """An unbounded wipe can reuse the complete startup load."""
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        if record_count:
+            stamp = to_datetime("2024-01-01T00:00:00Z", in_timezone="UTC")
+            await sequence.db_insert_record(SampleDataRecord(date_time=stamp))
+            assert await sequence.db_save_records() == record_count
+            await _reset_sequence_state(sequence)
+
+        assert await sequence.load() is bool(record_count)
+        assert await sequence.delete_by_datetime() == record_count
+        assert await sequence.db_save_records() == record_count
+
+        await _reset_sequence_state(sequence)
+        assert not await sequence.load()
+        assert not sequence.records
 
     async def test_delete_tombstone_prevents_resurrection(self, async_database_instance):
         """Deleted records must not re-appear when db_load_records is called."""
@@ -509,6 +597,26 @@ class TestDataSequenceDatabaseProtocol:
         await sequence.db_load_records()
         assert sequence.records[0].temperature == 99.0
 
+    async def test_delete_key_persists_reset_of_native_default(
+        self, async_database_instance: Database
+    ) -> None:
+        """Reset a native default while leaving a previously stored null unchanged."""
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        start = to_datetime("2024-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.db_insert_record(SampleDataRecord(date_time=start))
+        await sequence.db_insert_record(
+            SampleDataRecord(date_time=start.add(hours=1), pressure=None)
+        )
+        assert await sequence.db_save_records() == 2
+
+        await sequence.key_delete_by_datetime("pressure")
+        assert await sequence.db_save_records() == 1
+
+        await _reset_sequence_state(sequence)
+        await sequence.db_load_records()
+        assert [record.pressure for record in sequence.records] == [None, None]
+
     async def test_db_vacuum_keep_hours(self, async_database_instance):
         """db_vacuum(keep_hours=N) retains only the last N hours of records."""
         sequence = SampleDataSequence()
@@ -634,6 +742,27 @@ class TestDataSequenceDatabaseProtocol:
         records = [record async for record in sequence.db_iterate_records(start_timestamp=db_start, end_timestamp=db_end)]
 
         assert sequence._db_load_phase is DatabaseRecordProtocolLoadPhase.INITIAL
+
+    async def test_unbounded_initial_window_prevents_reloading_history(
+        self, async_database_instance: Database, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The default lazy initial window loads the full history once."""
+        sequence = SampleDataSequence()
+        sequence.config.database.initial_load_window_h = None
+        await _reset_sequence_state(sequence)
+        start = to_datetime("2024-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.db_insert_record(SampleDataRecord(date_time=start, pressure=7.0))
+        await sequence.db_insert_record(SampleDataRecord(date_time=start.add(hours=1)))
+        assert await sequence.db_save_records() == 2
+        await _reset_sequence_state(sequence)
+
+        load_records = AsyncMock(wraps=sequence.db_load_records)
+        monkeypatch.setattr(SampleDataSequence, "db_load_records", load_records)
+        assert len([record async for record in sequence.db_iterate_records()]) == 2
+        assert await sequence.delete_by_datetime() == 2
+
+        assert load_records.await_count == 1
+        assert sequence._db_load_phase is DatabaseRecordProtocolLoadPhase.FULL
 
     async def test_lazy_load_phase_initial_to_full(self, async_database_instance):
         """Phase transitions from INITIAL to FULL when iterate is called without range."""

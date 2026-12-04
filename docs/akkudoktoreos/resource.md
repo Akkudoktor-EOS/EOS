@@ -97,6 +97,13 @@ battery's nominal maximum charge or discharge power. A value of 1.0 corresponds 
 charging or discharging, while 0.0 indicates no power transfer. Intermediate values scale the power
 proportionally.
 
+The optional **peak shaving threshold** (`peak_shaving_threshold_w`, W) is the grid import limit
+(`devices.grid_connection.import_limit_w`). Only the instructions of batteries with
+`adapter_supports_peak_shaving` carry it. While the instruction is active, the site should keep its
+grid import at or below the threshold: charging from the grid is reduced, and where the operation
+mode holds the battery, the battery still discharges to cover the import above the threshold.
+Otherwise it is `null`.
+
 The **fill level** (0.0–1.0) specifies the normalized fill level relative to the
 battery's nominal maximum charge. A value of 1.0 corresponds to full while 0.0 indicates empty.
 Intermediate values scale the fill level proportionally.
@@ -144,7 +151,7 @@ fallback values:
   outside the hard cutoffs of the profile charging or discharging is inhibited.
 - **Efficiencies**: the profile efficiency curves at the charge and discharge power.
 
-The GENETIC optimization evaluates the profile at the measured battery temperature, or at 25 °C if
+OHMRAKEL42 evaluates the profile at the measured battery temperature, or at 25 °C if
 no temperature is measured. Its battery simulation then limits the charge and discharge power
 by the SoC at the start of each charge or discharge step, and takes the charge and discharge
 efficiency at the power of the slot.
@@ -161,17 +168,40 @@ capacity in the adjustment, its read-only fields are empty (`null`) and EOS logs
 the battery whenever the configuration is set up or changed. A power limit in the adjustment above
 the profile limit has no effect and is logged as a warning.
 
-The parameter preparation of the GENETIC and GENETIC0 optimizations always succeeds for such a
-configuration error. It resolves whatever the configuration allows and fills only the rest with
-the defaults of earlier versions, and it logs an error that names the battery, the problem and the
-default values used:
+The parameter preparation of OHMRAKEL42 succeeds for such a configuration error, except for an
+empty SoC range of a battery and some ranges of a vehicle (see below). It resolves whatever the
+configuration allows and fills
+only the rest with the defaults of earlier versions, and it logs an error that names the battery,
+the problem and the default values used:
 
 - **Profile not usable** (missing, unreadable, invalid): the packaged generic profile
   `generic-lfp` with the profile adjustment.
 - **Generic profile not usable either**: the profile adjustment where set, else 8000 Wh, 5000 W
   charge and discharge power and efficiencies of 0.88, without SoC dependent power limits.
 - **Generic profile without capacity in the adjustment**: the profile with a capacity of 8000 Wh.
-- **SoC range outside the technical SoC bounds of the profile**: the technical SoC range.
+- **Electric vehicle with a SoC range above the technical SoC bounds of its profile**: these
+  bounds. Its maximum is never raised: a minimum above the maximum or a range below the bounds
+  ends the run without a plan, as for a battery.
+
+The SoC range of a battery protects it, so EOS never replaces an empty one by a wider one. It is
+empty if `min_soc_percentage` is above `max_soc_percentage`, or if the two have nothing in common
+with the technical SoC bounds of the profile (rounded inwards to whole percent). The run then ends
+with an error that names the battery and the kind of conflict, and without a new plan. The plan of
+an earlier run stays available with its own time stamps. The next run after the correction of the
+range plans again. A range with a single value (minimum equal to maximum) is not empty.
+
+After such a run, `GET /v1/energy-management/plan` and the solution endpoints keep returning the
+results of the last successful run until the next successful one or a restart of EOS. If there was
+no successful run since the start, they return 404. The Home Assistant and Node-RED adapters send
+no new command and do not withdraw the last one. Check the age of a result and do not execute an
+old plan as a fresh one:
+
+- `generated_at` of the plan and of the solutions is the time of the run that made them.
+- `valid_until` of the plan can be `null`: the instructions for batteries, electric vehicles and
+  home appliances have no duration, so the last one has no end. Do not rely on `valid_until`
+  alone.
+- `last_run_datetime` under `energy-management` in `GET /v1/health` is the time of the last
+  successful optimization. A failed run does not change it.
 
 A profile that inhibits charging at the measured battery temperature is not a configuration
 error; the optimization reports it as error.
@@ -203,7 +233,7 @@ A battery profile is a JSON document with:
 - optionally the nominal voltage and model power limits,
 - optionally the cell chemistry and the periodic full charge the battery management system needs
   to recalibrate its SoC: `full_charge_interval_days` (none by default) and
-  `full_charge_detect_percentage` (default 99), see the periodic full charge of the GENETIC
+  `full_charge_detect_percentage` (default 99), see the periodic full charge of OHMRAKEL42
   optimization.
 
 All of these are required, except the optional ones. Unknown keys are rejected, so a misspelled
@@ -375,64 +405,21 @@ without a measurement. Inverter profiles are stored, looked up and managed like 
 REST API and the **Profiles** page of EOSdash.
 
 The optimization always gets valid inverter parameters. If they cannot be resolved, EOS logs an
-error and uses defaults: the profile `generic-hybrid` for an unusable profile, a nominal power of
-10000 W if none is set, and the parameters at 45 °C if the inverter is derated to zero power at
-the measured temperature.
+error and uses defaults: the profile `generic-hybrid` for an unusable profile and a nominal power
+of 10000 W if none is set. An inverter that its profile derates to zero power at the measured
+temperature is planned with 0 W AC power: its own battery is planned without discharging and
+without grid charging. The batteries of other inverters are planned as usual. The plan does not
+lock the battery, so an inverter that does not protect itself from heat can still discharge it.
+Without another inverter, PV neither covers the load nor is fed in. The solution
+carries the warning `inverter_no_power`. The measured temperature applies to all slots, as for every
+derating. PV surplus can still charge the battery, because derating limits only the AC side.
 
 ## Home Appliance
 
-The optimization algorithm supports one start of the home appliance within the optimization
-horizon.
+Appliances can have multiple scheduled starts per horizon. See the cycle and deadline
+settings below.
 
-### Home Appliance Simulation
-
-### GENETIC0 Home Appliance Configuration
-
-Home appliance to run within the optimization horizon.
-
-```json
-{
-  "dishwasher1": {
-    "device_id": "dishwasher1",
-    "consumption_wh": 2000,
-    "duration_h": 3
-  }
-}
-```
-
-Home appliance to run within a time window of 5 hours starting at 8:00 every day and another time
-window of 3 hours starting at 15:00 every day. See
-[Time Window Sequence Configuration](configtimewindow-page) for more information.
-
-```json
-{
-  "dishwasher1": {
-    "device_id": "dishwasher1",
-    "consumption_wh": 2000,
-    "duration_h": 3,
-    "time_windows": {
-      "windows": [
-        {
-          "start_time": "08:00",
-          "duration": "5 hours"
-        },
-        {
-          "start_time": "15:00",
-          "duration": "3 hours"
-        }
-      ]
-    }
-  }
-}
-```
-
-:::{admonition} Note
-:class: note
-The optimization algorithm always restricts to one start within the optimization horizon per
-energy management run.
-:::
-
-### GENETIC Home Appliance Configuration
+### Home appliance configuration
 
 Home appliance to run once, unconstrained, within the optimization horizon:
 
@@ -512,6 +499,61 @@ the measurement store, under the key configured in `cycles_completed_measurement
 to `{device_id}.cycles_completed`). This lets the optimizer skip cycles the appliance has already
 completed earlier the same day.
 
+Without a report on the day, no cycle is completed. A count above the number of cycles means that
+all are completed. Any other invalid count (text, NaN, infinite, negative or not a whole number) is
+replaced by the last valid count of the same day. Without one, only a run in progress is kept; if
+there is none, this appliance is left out of the plan. The warning `appliance_count_invalid` names
+the appliance. `POST /v1/energy-management/run` and the periodic runs still plan the other devices.
+`POST /v1/optimize` has no warnings in its response: it answers with 503 and plans no device. The
+deprecated `POST /optimize` takes its appliance from the request and does not read the count.
+
+The count alone does not say which cycles a run has served. EOS only plans a cycle if, as far as
+the reports and the configured windows tell, it would not repeat one that the completed runs may
+already have served. Reported starts make this more precise. Above 8 cycles per appliance or 10
+home appliances, a stricter rule leaves out every cycle that may already have been served. The
+warning `appliance_rule_strict` names the appliance.
+
+Known limits:
+
+- Repeated runs are still possible, for example after the windows change during the day or after
+  manual runs that are not reported.
+- If the end of a run is reported late or not at all, the finished run stays in the plan as RUN
+  with 0 Wh for up to twice its duration, even if the count is already higher. Only the energy can
+  tell this RUN from a new start.
+- An old start report with a new time stamp can show a finished run as running again.
+- `min_cycle_gap_h` does not apply after an end that is already reported.
+- A run that ends early without a higher count seems to count as served and is not repeated. This
+  is not fully understood yet.
+- Fewer runs are left out overall, but more can be left out in some situations.
+- A run can count as missing although it is not, for example if it can only start after the
+  horizon or if an earlier run fits several cycles. Then `POST /v1/optimize` answers with 503, and
+  the native runs give a warning. Example at 3:00 with a horizon of 6 hours and one completed
+  cycle: cycle 1 may run from 22:00 to 4:00, so the completed run was cycle 1. Cycle 0 may run from
+  11:00 to 17:00 and counts as missing. 0.4.0rc3 plans cycle 1 again instead. In two sets of 3000
+  invented configurations, EOS answers with 503 in 1268 and 914 cases (0.4.0rc3: 1360 and 950).
+  In 56 and 66 of them, neither 0.4.0rc3 nor the planner before this rule answers with 503. A
+  separate check rated these 122 cases: a run is certainly missing in 49, possibly missing in 37
+  and not missing in 35; one case is not rated. The check itself has not been verified.
+- Runs are placed in a fixed order: by their earliest start, their latest start and their cycle.
+  Another order that would fit more runs is not tried. This is not new.
+- If a completed run of a ONCE appliance has no reported start, it may have begun on the day
+  before, up to its duration before midnight. At most one run of the day can be such a run. The
+  cycles it may have served are not planned, so a cycle can be left out. A count of `0` rules this
+  out if it is reported at least twice the duration after midnight, and all earlier reports of the
+  day are `0` as well. Example: an appliance with a run of 2 hours has completed its cycle at noon,
+  and its other cycle may run from 22:00 to 24:00. That cycle is planned if the count was still `0`
+  at 4:00 or later, and is left out if it never was. A reported run that reaches midnight does
+  not rule this out either: it may have ended early, and its report as finished may belong to
+  another run. This does not cover a run that took longer
+  than its duration and began earlier, or a count that is reported late.
+- A completed run without a reported start may also have been shorter than its duration. Example:
+  cycle 0 may run from 23:00 to 1:00 or from 12:00 to 14:00, cycle 1 from 0:00 to 4:00. If the
+  count is `1` at 1:00, the run may have been either cycle, so no cycle of a ONCE appliance is
+  planned. 0.4.0rc3 plans cycle 1 here, but always assumes that cycle 0 is the one completed.
+- Overlapping starts of a ONCE appliance without a report as finished between them are ambiguous.
+  All of them count as long as any of them may have run, so a run can be left out. A report as
+  finished only ends runs whose start was reported before it.
+
 A run that has started is kept until the device reports it as finished. The executor writes the
 start of the run as UNIX time in seconds to the key configured in `run_started_measurement_key`
 (defaults to `{device_id}.run_started_at`) when it switches the appliance on for a planned run.
@@ -522,7 +564,13 @@ reached the temperature, a dishwasher may run longer than its profile. Until the
 - places the remaining energy of the run from now on, independent of time windows and deadline,
 - sends RUN for the appliance and does not move or stop the run,
 - counts the run as a cycle of its start day and plans further cycles after its end and
-  `min_cycle_gap_h`.
+  `min_cycle_gap_h`. A run of a ONCE appliance that ends at midnight or later also counts for
+  the new day, even after it has ended. The reported end or the next start decides, or the
+  configured duration if there is neither. A run of a DAILY appliance only counts for the day of
+  its start.
+
+If several starts are reported since the last `0`, the newest start is the run in progress. The
+order of these reports does not matter. This also applies to DAILY appliances.
 
 A run past its configured duration keeps the current slot without extra energy. A start more than
 two run durations ago is taken as a stale report and ignored, as are invalid values; both are
@@ -530,7 +578,7 @@ logged.
 
 :::{admonition} Note
 :class: note
-Unlike GENETIC0, the GENETIC algorithm can plan multiple cycles -- and therefore multiple starts
+OHMRAKEL42 can plan multiple cycles -- and therefore multiple starts
 -- of the same appliance within a single energy management run, whenever `num_cycles` (or the
 number of distinct cycle indices in `cycle_time_windows`) is greater than 1.
 :::

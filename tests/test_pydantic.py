@@ -774,3 +774,77 @@ class TestPydanticDateTimeSeries:
 
         assert list(model.data) == [expected_key]
         assert PydanticDateTimeSeries.model_validate_json(model.model_dump_json()).model_dump() == model.model_dump()
+
+
+class TestValidatedIndexInstants:
+    """The instants of validated keys are the ones measured in d3745ea0.
+
+    A key without a timezone is a local time of the host, also if ``tz`` is another zone. A key
+    with a timezone is always the same instant.
+    """
+
+    BERLIN = [
+        ("2026-09-16T10:00:00", "2026-09-16T08:00:00Z"),
+        ("2026-09-16 10:00", "2026-09-16T08:00:00Z"),
+        ("2026-12-16T10:00:00", "2026-12-16T09:00:00Z"),
+        ("2026-09-16", "2026-09-15T22:00:00Z"),
+        # 2:00 to 3:00 does not exist
+        ("2027-03-28T01:30:00", "2027-03-28T00:30:00Z"),
+        ("2027-03-28T02:30:00", "2027-03-28T01:30:00Z"),
+        ("2027-03-28T03:30:00", "2027-03-28T01:30:00Z"),
+        # 2:00 to 3:00 exists twice
+        ("2026-10-25T01:30:00", "2026-10-24T23:30:00Z"),
+        ("2026-10-25T02:30:00", "2026-10-25T01:30:00Z"),
+        ("2026-10-25T03:30:00", "2026-10-25T02:30:00Z"),
+    ]
+    AWARE = [
+        ("2026-09-16T10:00:00Z", "2026-09-16T10:00:00Z"),
+        ("2026-09-16T10:00:00+02:00", "2026-09-16T08:00:00Z"),
+        ("2026-09-16T10:00:00-05:00", "2026-09-16T15:00:00Z"),
+        ("2026-10-25T02:30:00+02:00", "2026-10-25T00:30:00Z"),
+        ("2026-10-25T02:30:00+01:00", "2026-10-25T01:30:00Z"),
+    ]
+
+    def check(self, key: str, tz: Optional[str], instant: str) -> None:
+        expected = to_datetime(instant, as_string=True, in_timezone=tz or "UTC")
+        series = PydanticDateTimeSeries.model_validate({"data": {key: 1.0}, "tz": tz})
+        frame = PydanticDateTimeDataFrame.model_validate({"data": {key: {"v": 1.0}}, "tz": tz})
+        for _ in range(2):
+            assert list(series.data) == list(frame.data) == [expected]
+            for index in (series.to_series().index, frame.to_dataframe().index):
+                assert pd.Timestamp(index[0]) == pd.Timestamp(instant)
+            series = type(series).model_validate_json(series.model_dump_json())
+            frame = type(frame).model_validate_json(frame.model_dump_json())
+
+    @pytest.mark.parametrize("tz", ["Europe/Berlin", "America/New_York", "UTC", None])
+    @pytest.mark.parametrize("key, instant", BERLIN + AWARE)
+    def test_host_in_berlin(
+        self, key: str, instant: str, tz: Optional[str], set_other_timezone: Any
+    ) -> None:
+        set_other_timezone("Europe/Berlin")
+        self.check(key, tz, instant)
+
+    @pytest.mark.parametrize("tz", ["Europe/Berlin", "UTC", None])
+    @pytest.mark.parametrize(
+        "key, instant", [("2026-09-16T10:00:00", "2026-09-16T10:00:00Z"), *AWARE]
+    )
+    def test_host_in_utc(
+        self, key: str, instant: str, tz: Optional[str], set_other_timezone: Any
+    ) -> None:
+        set_other_timezone("UTC")
+        self.check(key, tz, instant)
+
+    @pytest.mark.parametrize("host", ["UTC", "Europe/Berlin"])
+    @pytest.mark.parametrize("tz", ["Europe/Berlin", "America/New_York", "UTC", None])
+    @pytest.mark.parametrize("key, instant", BERLIN + AWARE)
+    def test_row_access_finds_the_validated_key(
+        self, key: str, instant: str, tz: Optional[str], host: str, set_other_timezone: Any
+    ) -> None:
+        set_other_timezone(host)
+        frame = PydanticDateTimeDataFrame.model_validate({"data": {key: {"v": 1.0}}, "tz": tz})
+        assert frame.get_value(key, "v") == 1.0
+        frame.update_row(key, {"v": 2.0})
+        frame.add_row(key, {"v": 3.0})
+        assert list(frame.data.values()) == [{"v": 3.0}]
+        frame.delete_row(key)
+        assert frame.data == {}

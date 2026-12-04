@@ -253,7 +253,7 @@ jobs:
           uv run pytest --finalize --check-config-side-effect -m docs -vs
 
   docker-test:
-    # Docker image and Home Assistant add-on builder checks (tests marked 'docker').
+    # Release packaging, Docker image and Home Assistant add-on builder checks.
     runs-on: ubuntu-latest
 
     steps:
@@ -273,6 +273,9 @@ jobs:
       - name: Sync environment with uv
         run: |
           uv sync --extra dev
+
+      - name: Check release candidate packaging
+        run: uv run --locked --extra dev python scripts/check_release_package.py
 
       - name: Run Docker tests
         run: |

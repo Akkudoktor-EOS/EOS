@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import asyncio
-import functools
 import json
 import os
 import signal
@@ -10,12 +9,20 @@ import sys
 import traceback
 from contextlib import asynccontextmanager
 from enum import Enum
-from typing import Annotated, Any, AsyncGenerator, Dict, List, NoReturn, Optional, Union
+from typing import (
+    Annotated,
+    Any,
+    AsyncGenerator,
+    Dict,
+    List,
+    Optional,
+    Union,
+)
 from urllib.parse import urljoin, urlsplit
 
 import psutil
 import uvicorn
-from fastapi import Body, FastAPI
+from fastapi import Body, Depends, FastAPI
 from fastapi import Path as FastapiPath
 from fastapi import Query, Request
 from fastapi.exceptions import HTTPException
@@ -26,6 +33,8 @@ from fastapi.responses import (
     Response,
 )
 from loguru import logger
+from pydantic import TypeAdapter, ValidationError
+from pydantic_core import PydanticSerializationError
 
 from akkudoktoreos.config.config import ConfigEOS, SettingsEOS
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
@@ -56,13 +65,21 @@ from akkudoktoreos.core.types import (
     ResampleMethod,
 )
 from akkudoktoreos.core.version import __version__
-from akkudoktoreos.devices.devices import ResourceKey
-from akkudoktoreos.optimization.optimization import (
-    OptimizationAlgorithm,
-    OptimizationSolution,
+from akkudoktoreos.devices.devices import DevicesCommonSettings, ResourceKey
+from akkudoktoreos.devices.models.jit import set_cache_folder
+from akkudoktoreos.devices.settings.formersettings import (
+    convert_client_devices,
+    is_former_version,
+    uses_direct_marketing,
 )
-from akkudoktoreos.optimization.optimizer import OptimizerRun, RunTrigger
-from akkudoktoreos.optimization.optimizerregistry import get_optimizer, optimizer_names
+from akkudoktoreos.measurement.energy import hourly_energy_to_meter_readings
+from akkudoktoreos.optimization.optimization import (
+    OptimizationCommonSettings,
+    OptimizationSolution,
+    client_optimization_settings,
+)
+from akkudoktoreos.optimization.request import EnergyManagementRunRequest
+from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.prediction.elecprice import ElecPriceCommonSettings
 from akkudoktoreos.prediction.load import LoadCommonSettings
 from akkudoktoreos.prediction.loadakkudoktor import LoadAkkudoktorCommonSettings
@@ -74,7 +91,22 @@ from akkudoktoreos.server.rest.error import (
     create_error_page,
     register_problem_handlers,
 )
+from akkudoktoreos.server.rest.legacysolution import (
+    Genetic0Solution,
+    HourlySnapshot,
+    LegacyRepresentationError,
+    genetic0_solution,
+    genetic_solution,
+)
 from akkudoktoreos.server.rest.measurement import router as measurement_router
+from akkudoktoreos.server.rest.optimizecompatmodels import (
+    ConfigOptimizationRequest,
+    ConfigOptimizationResponse,
+    HourlyOptimizationRequest,
+    HourlyOptimizationResponse,
+)
+from akkudoktoreos.server.rest.optimizereport import optimization_report
+from akkudoktoreos.server.rest.presence import router as presence_router
 from akkudoktoreos.server.rest.profile import router as profile_router
 from akkudoktoreos.server.rest.pvakkuadaptrest import router as pvadaptive_router
 from akkudoktoreos.server.rest.starteosdash import supervise_eosdash
@@ -86,6 +118,7 @@ from akkudoktoreos.server.server import (
     get_host_ip,
     wait_for_port_free,
 )
+from akkudoktoreos.thermal.thermalmodels import ThermalPlan
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     Duration,
@@ -189,6 +222,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # The worker process of uvicorn's auto-reload (server.reload) imports the
         # app afresh; run_eos() did not run in this process.
         setup_eos_config(get_config(init=True))
+    # Keep the compiled optimizer functions in the cache folder. run_eos() handed it over to
+    # the user, who may not be allowed to write next to the source and may have no home.
+    cache_path = get_config().cache.path()
+    set_cache_folder(None if cache_path is None else cache_path / "numba")
+
     # Create the singletons that do not exist yet; a no-op after run_eos().
     singletons_init()
 
@@ -249,7 +287,7 @@ Field names containing cost, price, revenue, tariff, or similar monetary terms (
 
 ## Deprecated Field Names
 
-The genetic optimization API fields were renamed from German to English. For backward compatibility the old German field names (e.g. `gesamtlast`, `pv_prognose_wh`, `Gesamtbilanz_Euro`) are still accepted on input and are emitted in responses alongside the English names, marked as deprecated in the schema. They will be removed in a future release — new clients should use the English field names only.
+The compatibility optimization API accepts both English and historically German fields. For backward compatibility the old German field names (e.g. `gesamtlast`, `pv_prognose_wh`, `Gesamtbilanz_Euro`) are still accepted on input and are emitted in responses alongside the English names, marked as deprecated in the schema. They will be removed in a future release — new clients should use the English field names only.
 """,
     summary="Comprehensive solution for simulating and optimizing an energy system based on renewable energy sources",
     version=f"v{__version__}",
@@ -266,33 +304,9 @@ The genetic optimization API fields were renamed from German to English. For bac
 # ----------------------
 
 app.include_router(measurement_router)
+app.include_router(presence_router)
 app.include_router(profile_router)
 app.include_router(pvadaptive_router)
-
-
-def _optimizer_last_run(name: str) -> Optional[OptimizerRun[Any, Any]]:
-    """The latest run of the optimizer ``name``; fills its ``last_run`` placeholder."""
-    return get_ems().optimizer_run(name)
-
-
-def _optimizer_run_trigger(name: str) -> RunTrigger:
-    """Starts a run of the optimizer ``name``; fills its ``run`` placeholder."""
-    return functools.partial(
-        get_ems().run,
-        mode=EnergyManagementMode.OPTIMIZATION,
-        algorithm=OptimizationAlgorithm(name),
-    )
-
-
-# Optimizers contribute their own endpoints (ADR 0005, 0011). They are included before the
-# server's routes, so an optimizer's specific path takes precedence over a generic one.
-for _name in optimizer_names():
-    _optimizer = get_optimizer(_name)
-    _api = None if _optimizer is None else _optimizer.api()
-    if _api is not None:
-        app.include_router(_api.router)
-        app.dependency_overrides[_api.last_run] = functools.partial(_optimizer_last_run, _name)
-        app.dependency_overrides[_api.run] = functools.partial(_optimizer_run_trigger, _name)
 
 register_problem_handlers(app)
 
@@ -584,6 +598,8 @@ def fastapi_config_file_put() -> ConfigEOS:
     Returns:
         configuration (ConfigEOS): The current configuration that was saved.
     """
+    if (reason := get_config().planning_block()) is not None:
+        raise EOSProblem(status=409, title="Configuration not saved", detail=reason)
     get_config().to_config_file()
     return get_config()
 
@@ -598,8 +614,21 @@ def fastapi_config_get() -> ConfigEOS:
     return get_config()
 
 
+async def _request_json(request: Request) -> Any:
+    """Return the body of a request, with the fields its model does not know.
+
+    None if it is not JSON, e.g. empty: the validation of the model then refuses the request.
+    """
+    try:
+        return await request.json()
+    except ValueError:
+        return None
+
+
 @app.put("/v1/config", tags=["config"])
-def fastapi_config_put(settings: SettingsEOS) -> ConfigEOS:
+def fastapi_config_put(
+    settings: SettingsEOS, body: Annotated[Any, Depends(_request_json)]
+) -> ConfigEOS:
     """Update the current config with the provided settings.
 
     Note that for any setting value that is None or unset, the configuration will fall back to
@@ -613,8 +642,22 @@ def fastapi_config_put(settings: SettingsEOS) -> ConfigEOS:
         configuration (ConfigEOS): The current configuration after the write.
     """
     try:
-        get_config().merge_settings(settings)
-        return get_config()
+        config = get_config()
+        if isinstance(devices := body.get("devices"), dict):
+            converted = convert_client_devices(
+                devices,
+                config.devices,
+                former_version=is_former_version(body),
+                direct_marketing=uses_direct_marketing(body, config.feedintariff),
+            )
+            if converted is not devices:
+                settings.devices = DevicesCommonSettings.model_validate(converted)
+        if settings.optimization and isinstance(body.get("optimization"), dict):
+            settings.optimization = OptimizationCommonSettings.model_validate(
+                client_optimization_settings(body["optimization"])
+            )
+        config.merge_settings(settings)
+        return config
     except Exception as e:
         raise EOSProblem(
             status=400,
@@ -1016,10 +1059,11 @@ async def fastapi_measurement_series_put(
         )
 
     try:
-        pdseries = series.to_series()  # make pandas series from PydanticDateTimeSeries
+        pdseries = await asyncio.to_thread(series.to_series)
         await get_measurement().key_from_series(key=key, series=pdseries)
         pdseries = await get_measurement().key_to_raw_series(key=key)
-        return PydanticDateTimeSeries.from_series(pdseries)
+        # Render the detached snapshot without blocking the server's event loop.
+        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1867,31 +1911,98 @@ def fastapi_energy_management_optimization_solution_get() -> OptimizationSolutio
     return solution
 
 
-@app.get(
-    "/v1/energy-management/optimization/solution/{algorithm}",
-    tags=["energy-management"],
-    include_in_schema=False,
-    response_model=None,
-)
-def fastapi_energy_management_optimization_solution_unknown_get(algorithm: str) -> NoReturn:
-    """Answer a solution request for an algorithm without its own solution endpoint.
+@app.get("/v1/energy-management/optimization/solution/OHMRAKEL42", tags=["energy-management"])
+def fastapi_energy_management_optimization_solution_algorithm_get() -> Ohmrakel42Solution:
+    """Get the latest native OHMRAKEL42 solution."""
+    solution = get_ems().ohmrakel42_solution()
+    if solution is None:
+        raise EOSProblem(
+            status=404,
+            title="Optimization solution retrieval failed",
+            detail="Run the energy management optimization first.",
+        )
+    return solution
 
-    The registered optimizers serve their solutions from their own routers, which take
-    precedence; any other algorithm name is unknown.
 
-    Args:
-        algorithm: Name of the requested optimization algorithm.
+def _legacy_solution_error(exc: ValueError) -> EOSProblem:
+    message = str(exc)
+    if isinstance(exc, ValidationError):
+        first = exc.errors(include_input=False)[0]
+        message = f"{'.'.join(map(str, first['loc']))}: {first['msg']}."
+    return EOSProblem(
+        status=409,
+        title="Plan cannot be represented in the historical solution format",
+        detail=f"{message} Use /v1/energy-management/optimization/solution/OHMRAKEL42.",
+    )
 
-    Raises:
-        EOSProblem: Always, with status 404.
-    """
+
+@app.get("/v1/energy-management/optimization/solution/GENETIC", tags=["energy-management"])
+def fastapi_energy_management_optimization_solution_genetic_get() -> ConfigOptimizationResponse:
+    """Read the published plan using GENETIC's slot-based wire format."""
+    outcome = get_ems().planning_outcome()
+    if outcome is None:
+        raise EOSProblem(
+            status=404, title="No optimization result", detail="Run configured optimization first."
+        )
+    try:
+        return genetic_solution(outcome)
+    except ValueError as exc:
+        raise _legacy_solution_error(exc) from exc
+
+
+@app.get("/v1/energy-management/optimization/solution/GENETIC0", tags=["energy-management"])
+def fastapi_energy_management_optimization_solution_genetic0_get(
+    request: Request,
+) -> Genetic0Solution:
+    """Read the latest successful run using GENETIC0's hourly wire format."""
+    configured = get_ems().planning_outcome()
+    hourly: Optional[HourlySnapshot] = getattr(
+        request.app.state, "hourly_optimization_outcome", None
+    )
+    try:
+        if hourly is not None and hourly.is_latest(configured):
+            return hourly.solution()
+        if configured is not None:
+            return genetic0_solution(configured)
+    except ValueError as exc:
+        raise _legacy_solution_error(exc) from exc
     raise EOSProblem(
         status=404,
-        title="Unknown optimization algorithm",
-        detail=(
-            f"Optimization algorithm '{algorithm}' unknown; "
-            f"known algorithms: {', '.join(optimizer_names())}."
-        ),
+        title="No optimization result",
+        detail="Submit an hourly or configured run first.",
+    )
+
+
+@app.get("/v1/energy-management/optimization/solution/{algorithm}", include_in_schema=False)
+def fastapi_energy_management_optimization_solution_unknown_get(algorithm: str) -> None:
+    """Return a problem for unknown, case-sensitive algorithm names."""
+    raise EOSProblem(status=422, title="Unknown optimization algorithm", detail=algorithm)
+
+
+@app.get(
+    "/v1/energy-management/optimization/solution/GENETIC/pdf",
+    tags=["energy-management"],
+    deprecated=True,
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def fastapi_energy_management_optimization_solution_genetic_pdf_get() -> Response:
+    """Get the latest configuration-based OHMRAKEL42 report at the historical PDF URL.
+
+    Fetch the plan at GET /v1/energy-management/plan and the result series at
+    GET /v1/energy-management/optimization/solution when migrating.
+    """
+    outcome = get_ems().planning_outcome()
+    if outcome is None:
+        raise EOSProblem(
+            status=404,
+            title="Optimization solution report retrieval failed",
+            detail="Run the configuration-based energy management optimization first.",
+        )
+    return Response(
+        content=optimization_report(outcome),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="optimization-genetic.pdf"'},
     )
 
 
@@ -1910,6 +2021,63 @@ def fastapi_energy_management_plan_get() -> EnergyManagementPlan:
             ),
         )
 
+    return plan
+
+
+@app.get("/v1/energy-management/thermal-plan", tags=["energy-management"])
+def fastapi_energy_management_thermal_plan_get() -> list[ThermalPlan]:
+    """Get the latest thermal plans, one per heat source with a zone.
+
+    Each plan holds the room temperature target and limits per slot. The planned heat and
+    electric power are forecast columns of the optimization solution
+    (`<source id>_planned_heat_w`, `<source id>_planned_electric_w`), not set points.
+    The list is empty when the latest run planned no heat source.
+    """
+    if get_ems().ohmrakel42_solution() is None:
+        raise EOSProblem(
+            status=404,
+            title="Thermal plan retrieval failed",
+            detail=(
+                "Can not get the thermal plan.\n"
+                "Did you run the energy management with the 'OHMRAKEL42' algorithm?"
+            ),
+        )
+    return get_ems().thermal_plans()
+
+
+@app.post("/v1/energy-management/run", tags=["energy-management"])
+async def fastapi_energy_management_run_post(
+    request: Request,
+    parameters: EnergyManagementRunRequest = Body(default_factory=EnergyManagementRunRequest),
+) -> EnergyManagementPlan:
+    """Run the energy management with the stored configuration and return the plan.
+
+    The body may carry runtime values (state of charge, forecast series, vehicle plug-in
+    times, blocks of heat sources, reported absences) and changed_devices. Those devices
+    are planned first, starting from the last plan. Everything else comes from the
+    configuration. Query parameters are rejected.
+    """
+    if request.query_params:
+        raise EOSProblem(
+            status=422,
+            title="Invalid optimization query",
+            detail="Configure optimization settings; query overrides are not supported.",
+        )
+    try:
+        solution = await get_ems().run(
+            mode=EnergyManagementMode.OPTIMIZATION,
+            ohmrakel42_request=parameters,
+            changed_devices=parameters.changed_devices,
+        )
+    except ValueError as exc:
+        raise EOSProblem(status=422, title="Planning failed", detail=str(exc)) from exc
+    plan = get_ems().plan()
+    if solution is None or plan is None:
+        raise EOSProblem(
+            status=503,
+            title="Planning produced no plan",
+            detail="The energy management is disabled or did not complete.",
+        )
     return plan
 
 
@@ -2005,12 +2173,10 @@ async def fastapi_gesamtlast(request: GesamtlastRequest) -> list[float]:
     await get_measurement().key_delete_by_datetime(
         key=measurement_key
     )  # delete all gesamtlast_emr measurements
-    energy = {}
+    hourly_energy_kwh: list[tuple[DateTime, float]] = []
     try:
         for data_dict in request.measured_data:
-            dt_str = to_datetime(data_dict["time"], as_string=True)
-            value = float(data_dict["Last"])
-            energy[dt_str] = value
+            hourly_energy_kwh.append((to_datetime(data_dict["time"]), float(data_dict["Last"])))
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -2026,19 +2192,9 @@ async def fastapi_gesamtlast(request: GesamtlastRequest) -> list[float]:
             cause=e,
         ) from e
 
-    energy_mr_dates = []
-    energy_mr_values = []
-    energy_mr = 0.0
-    for i, key in enumerate(sorted(energy)):
-        energy_mr += energy[key]
-        dt = to_datetime(key)
-        if i == 0:
-            # first element, add start value before
-            dt_before = dt - to_duration("1 hour")
-            energy_mr_dates.append(dt_before)
-            energy_mr_values.append(0.0)
-        energy_mr_dates.append(dt)
-        energy_mr_values.append(energy_mr)
+    # `time` is the start of the hour and `Last` the energy of that hour (time .. time + 1 hour),
+    # so each meter reading belongs to the end of its hour.
+    energy_mr_dates, energy_mr_values = hourly_energy_to_meter_readings(hourly_energy_kwh)
     await get_measurement().key_from_lists(measurement_key, energy_mr_dates, energy_mr_values)
 
     # Ensure there is only one optimization/ energy management run at a time
@@ -2200,6 +2356,137 @@ async def fastapi_pvforecast() -> ForecastResponse:
 
     # Return both forecasts as a JSON response
     return ForecastResponse(temperature=temp_air_list, pvpower=ac_power_list)
+
+
+@app.post("/v1/optimize", tags=["optimize"])
+async def fastapi_optimize_config(
+    request: Request,
+    parameters: ConfigOptimizationRequest = Body(default_factory=ConfigOptimizationRequest),
+) -> ConfigOptimizationResponse:
+    """Optimize with OHMRAKEL42 using configured devices and optional observations.
+
+    Forecast arrays start at local midnight and contain Wh per configured slot. Prices
+    are currency per Wh. Query overrides are rejected. The compatibility response keeps the
+    historical on/off discharge contract, so this run plans only on/off discharge.
+    """
+    if request.query_params:
+        raise EOSProblem(
+            status=422,
+            title="Invalid optimization query",
+            detail="Configure optimization settings; query overrides are not supported.",
+        )
+
+    from akkudoktoreos.optimization.solution import PlanningOutcome
+    from akkudoktoreos.server.rest.optimizecompat import (
+        ConfiguredCompatibilityPlanningRequest,
+    )
+
+    responses: list[ConfigOptimizationResponse] = []
+
+    def build_response(outcome: PlanningOutcome) -> None:
+        """Build the response and check it as JSON, before the plan is published."""
+        try:
+            response = genetic_solution(outcome)
+            TypeAdapter(ConfigOptimizationResponse).dump_json(
+                response, by_alias=True, warnings=False
+            )
+        except LegacyRepresentationError:
+            raise
+        except (ValueError, PydanticSerializationError) as exc:
+            # The message of the cause can contain values.
+            raise ValueError(
+                f"The response for the plan is not valid ({type(exc).__name__})."
+            ) from None
+        responses.append(response)
+
+    try:
+        await get_ems().run(
+            mode=EnergyManagementMode.OPTIMIZATION,
+            ohmrakel42_request=ConfiguredCompatibilityPlanningRequest.from_compatibility_request(
+                parameters
+            ),
+            binary_discharge=True,
+            before_publish=build_response,
+        )
+    except LegacyRepresentationError as exc:
+        raise EOSProblem(
+            status=409,
+            title="Plan cannot be represented in the historical solution format",
+            detail=f"{exc} Use /v1/energy-management/run.",
+        ) from exc
+    except ValueError as exc:
+        raise EOSProblem(status=503, title="Optimization failed", detail=str(exc)) from exc
+    if not responses:
+        raise EOSProblem(
+            status=503,
+            title="Optimization failed",
+            detail="No new solution was produced. Check configured devices and forecast coverage.",
+        )
+    return responses[0]
+
+
+@app.post("/optimize", tags=["optimize"], deprecated=True)
+async def fastapi_optimize(
+    request: Request,
+    parameters: HourlyOptimizationRequest,
+    start_hour: Annotated[
+        Optional[int], Query(ge=0, le=23, description="Defaults to the current local hour.")
+    ] = None,
+    ngen: Annotated[
+        Optional[int], Query(deprecated=True, description="Accepted for compatibility.")
+    ] = None,
+) -> HourlyOptimizationResponse:
+    """Plan with hourly forecasts and devices for this request only.
+
+    For new integrations use /v1/energy-management/run with devices in the configuration.
+    The historical genome, number of generations and display temperatures have no effect.
+    """
+    from akkudoktoreos.server.rest.optimizecompat import optimize_hourly
+
+    now = to_datetime(in_timezone=get_config().general.timezone)
+    start = now.start_of("hour")
+    if start_hour is not None:
+        start = start.set(hour=start_hour)
+        if start.date() < now.date() or start.hour < start_hour:
+            # The clock skips this hour and start is before it. GENETIC0 took the next one.
+            start = start.add(hours=1)
+    try:
+        response, outcome = await optimize_hourly(parameters, start)
+    except ValueError as exc:
+        raise EOSProblem(status=422, title="Hourly planning failed", detail=str(exc)) from exc
+    request.app.state.hourly_optimization_outcome = HourlySnapshot.published(
+        parameters, response, outcome, get_ems().planning_outcome()
+    )
+    return response
+
+
+@app.get(
+    "/visualization_results.pdf",
+    tags=["optimize"],
+    deprecated=True,
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def get_pdf(request: Request) -> Response:
+    """Get the report for the latest hourly compatibility request.
+
+    The POST /optimize response includes the controls and series. For ongoing operation,
+    use the energy-management run, plan and optimization solution APIs.
+    """
+    snapshot: Optional[HourlySnapshot] = getattr(
+        request.app.state, "hourly_optimization_outcome", None
+    )
+    if snapshot is None:
+        raise EOSProblem(
+            status=404,
+            title="Optimization solution report retrieval failed",
+            detail="Submit an hourly optimization request to POST /optimize first.",
+        )
+    return Response(
+        content=optimization_report(snapshot.outcome, hourly=True),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="optimization-report.pdf"'},
+    )
 
 
 @app.get("/site-map", include_in_schema=False)
