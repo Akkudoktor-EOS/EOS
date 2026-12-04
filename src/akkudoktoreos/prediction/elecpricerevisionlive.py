@@ -85,6 +85,13 @@ def _read_weights(path: Path, monday: dt.date) -> tuple[dict[str, Any] | None, s
         or not isinstance(weights.get("models"), dict)
     ):
         return None, "incompatible_weekly_fit"
+    models = weights["models"]
+    if not any(
+        isinstance(models.get(str(horizon)), dict)
+        and any(models[str(horizon)].get(name) is not None for name in runtime.FEATURES)
+        for horizon in runtime.DAMP
+    ):
+        return None, "invalid_weekly_fit"
     return weights, "revision"
 
 

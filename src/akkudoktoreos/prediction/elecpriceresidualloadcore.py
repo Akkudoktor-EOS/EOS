@@ -560,7 +560,12 @@ def tail_line(
     p = df["p"].to_numpy(dtype=float)
     span = to_duration((7 * CURVE_WEEKS, 0, 0, 0))
     first = week_start(idx[0].tz_convert(TZ_LOCAL).date()) + span
-    mondays = [first + to_duration((7 * i, 0, 0, 0)) for i in range((w0 - first).days // 7)]
+    week = to_duration((7, 0, 0, 0))
+    mondays: list[dt.date] = []
+    monday = first
+    while monday < w0:
+        mondays.append(monday)
+        monday += week
     if not mondays:
         return 0.0, 0.0
     days = [

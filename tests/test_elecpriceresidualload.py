@@ -25,7 +25,10 @@ from akkudoktoreos.prediction.elecprice import (
 )
 from akkudoktoreos.prediction.elecpriceenergycharts import EnergyChartsElecPrice
 from akkudoktoreos.prediction.elecpriceresidualload import ElecPriceResidualLoad
-from akkudoktoreos.prediction.elecpriceresidualloadengine import ForecastOutcome, ResidualLoadEngine
+from akkudoktoreos.prediction.elecpriceresidualloadengine import (
+    ForecastOutcome,
+    ResidualLoadEngine,
+)
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 DIR_TESTDATA = Path(__file__).absolute().parent.joinpath("testdata")
@@ -439,9 +442,16 @@ class TestRevisionBasisMigration:
             np.full((5, len(hrs)), 10.0),
         )
 
-    @pytest.mark.parametrize("include_mislabeled_weights", [False, True])
+    @pytest.mark.parametrize(
+        ("basis", "expected"),
+        [
+            (None, "missing_weekly_fit"),
+            ("pv_nonnegative_u3_v1", "incompatible_weekly_fit"),
+            (core.BASIS_VERSION, "invalid_weekly_fit"),
+        ],
+    )
     def test_records_first_issue_without_a_valid_fit_then_uses_new_weights_next_day(
-        self, model: ResidualLoadEngine, include_mislabeled_weights: bool
+        self, model: ResidualLoadEngine, basis: str | None, expected: str
     ) -> None:
         """Keep old forecasts and coefficients out of the active revision path."""
         old_folder = model.folder / "revision_v1"
@@ -453,11 +463,12 @@ class TestRevisionBasisMigration:
         folder = model.folder / revision.REVISION_DIRECTORY
         folder.mkdir()
         fitfile = folder / filename
-        if include_mislabeled_weights:
-            fitfile.write_text(json.dumps(old_weights), encoding="utf-8")
+        if basis is not None:
+            fitfile.write_text(
+                json.dumps({**old_weights, "basis_version": basis}), encoding="utf-8"
+            )
         baseline, _, meta = self.issue(model, "2026-11-24")
         assert baseline.point.eq(10.0).all()
-        expected = "incompatible_weekly_fit" if include_mislabeled_weights else "missing_weekly_fit"
         assert meta["status"] == expected
 
         archive = folder / "issue-2026-11-24.json"
