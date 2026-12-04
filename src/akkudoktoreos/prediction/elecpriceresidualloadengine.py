@@ -29,7 +29,7 @@ from akkudoktoreos.prediction import elecpriceresidualloaddata as data
 from akkudoktoreos.prediction import elecpricerevisionlive as revisionlive
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
-BASIS_VERSION = "pv_nonnegative_u3_v1"
+BASIS_VERSION = core.BASIS_VERSION
 
 SMARD_REFRESH_S = 3 * 3600
 WEATHER_REFRESH_S = 6 * 3600
@@ -96,13 +96,14 @@ class ResidualLoadEngine:
 
     # Persisted model state
     def _models_path(self, m0: dt.date) -> Path:
+        # This basis changes prediction and the price curve, but retains the Stage A fit.
         return self.folder / f"stage_a_{m0:%Y-%m}.joblib"
 
     def _records_path(self) -> Path:
-        return self.folder / "error_records_pv_nonnegative_v1.json"
+        return self.folder / f"error_records_{BASIS_VERSION}.json"
 
     def _calibration_path(self) -> Path:
-        return self.folder / "calibration_raw_pv_nonnegative_v1.json"
+        return self.folder / f"calibration_raw_{BASIS_VERSION}.json"
 
     def _load_calibration(self) -> None:
         try:
@@ -116,7 +117,7 @@ class ResidualLoadEngine:
                 ):
                     raise ValueError("calibration archive basis differs")
                 self._calibration_archive = archived
-            policy_path = self.folder / "calibration_policy_pv_nonnegative_v1.json"
+            policy_path = self.folder / f"calibration_policy_{BASIS_VERSION}.json"
             if policy_path.exists():
                 policy = json.loads(policy_path.read_text(encoding="utf-8"))
                 if (
@@ -195,8 +196,15 @@ class ResidualLoadEngine:
         p = self._records_path()
         if p.exists():
             try:
-                self.records = json.loads(p.read_text(encoding="utf-8"))
-            except Exception as exc:  # noqa: BLE001
+                history = json.loads(p.read_text(encoding="utf-8"))
+                if (
+                    not isinstance(history, dict)
+                    or history.get("basis_version") != BASIS_VERSION
+                    or not isinstance(history.get("records"), dict)
+                ):
+                    raise ValueError("error history basis differs")
+                self.records = history["records"]
+            except (OSError, ValueError) as exc:
                 logger.warning("ResidualLoad: could not read error history ({}); rebuilding", exc)
                 self.records = {}
         self._load_calibration()
@@ -311,12 +319,14 @@ class ResidualLoadEngine:
     def extend_records(self, inputs: core.Inputs, day: dt.date) -> int:
         """Add completed historical issues that were known on the supplied day."""
         added = 0
+        # Forecasts can keep reading the previous complete history during background rebuild.
+        records = self.records.copy()
         last = day - to_duration((1 + max(core.TARGET_DAYS), 0, 0, 0))
         first = day - to_duration((core.WINDOW_DAYS, 0, 0, 0))
         d = first
         while d <= last:
             key = d.isoformat()
-            if key not in self.records:
+            if key not in records:
                 m0 = core.month_start(d)
                 # Dates are processed in order, so older models can be released.
                 self.stage_a.drop_months_before(m0)
@@ -326,7 +336,7 @@ class ResidualLoadEngine:
                 fc = core.forecast_day(inputs, k, self.stage_a, self.curve)
                 rec = core.error_record(inputs, self.curve, fc)
                 if rec is not None:
-                    self.records[key] = rec
+                    records[key] = rec
                     added += 1
             d += to_duration((1, 0, 0, 0))
         # Retain the current month in memory. Older months remain on disk.
@@ -334,10 +344,14 @@ class ResidualLoadEngine:
         gc.collect()
         if added:
             cutoff = (day - to_duration((core.WINDOW_DAYS + 30, 0, 0, 0))).isoformat()
-            self.records = {k: v for k, v in self.records.items() if k >= cutoff}
+            records = {k: v for k, v in records.items() if k >= cutoff}
+            self.folder.mkdir(parents=True, exist_ok=True)
             tmp = self._records_path().with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.records), encoding="utf-8")
+            tmp.write_text(
+                json.dumps({"basis_version": BASIS_VERSION, "records": records}), encoding="utf-8"
+            )
             tmp.replace(self._records_path())
+            self.records = records
             self.curve.drop_weeks_before(core.week_start(first) - to_duration((7, 0, 0, 0)))
         return added
 
@@ -371,6 +385,7 @@ class ResidualLoadEngine:
                     self.kick(local_today)
                     return None, f"Weather forecast for day D+{n} is missing from the cache"
             # EOS may update several times per planning cycle. Reuse an identical forecast.
+            records = self.records
             key = (
                 day,
                 use,
@@ -380,15 +395,15 @@ class ResidualLoadEngine:
                     known_price_ct.to_numpy().tobytes(), usedforsecurity=False
                 ).hexdigest(),
                 self._weather_at,
-                len(self.records),
-                max(self.records) if self.records else "",
+                len(records),
+                max(records) if records else "",
             )
             if self._result_cache is not None and self._result_cache[0] == key:
                 return self._result_cache[1], "ok"
             fc = self._day_forecast(inputs, k, use)
             q, reason, diagnostic = None, None, None
             try:
-                scen = core.residual_scenarios(inputs, k, self.curve, fc, self.records)
+                scen = core.residual_scenarios(inputs, k, self.curve, fc, records)
                 if np.isfinite(scen).all():
                     q = core.scenario_quantiles(scen)
                     q, diagnostic = self._calibrate(q, inputs, fc, use)
@@ -406,7 +421,7 @@ class ResidualLoadEngine:
                 revision_info = {"status": "unavailable"}
             outcome = ForecastOutcome(fc, use, q, reason, diagnostic, revision_info)
             if (
-                revision_info.get("status") in {"revision", "profile_fallback"}
+                revision_info.get("status") in revisionlive.OBSERVED_ISSUE_STATUSES
                 and reason is None
                 and not self._calibration_archive_dirty
                 and (diagnostic or {}).get("status") != "unavailable"

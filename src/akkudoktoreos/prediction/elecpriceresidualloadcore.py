@@ -67,6 +67,8 @@ def weather_columns() -> list[str]:
 
 
 # Model settings
+BASIS_VERSION = "pv_nonnegative_u3_tail_load_error_v2"
+
 GBM_PARAMS = dict(
     max_iter=250,
     learning_rate=0.06,

@@ -347,6 +347,38 @@ of the data folder. After each update it writes the 10/25/50/75/90 % quantiles o
 forecast to `uncertainty.json` there. The file is informational only and not used by the
 optimization.
 
+#### Updating to the new residual-load model basis
+
+The scarcity branch of the price curve and the recent load-error adjustment change the point
+forecast and its error distribution. The new basis is `pv_nonnegative_u3_tail_load_error_v2`.
+The provider keeps the existing SMARD and weather files and can reuse the existing
+`stage_a_YYYY-MM.joblib` monthly fits. The Stage A training and its inputs are unchanged.
+The worker rebuilds the error history in `error_records_<basis>.json` using completed
+past issues and starts a fresh `calibration_raw_<basis>.json` archive. The point forecast
+can run while the worker builds the history. Quantiles become available when there are
+enough matching errors. To configure calibration, supply a policy with the new
+`basis_version` in `calibration_policy_<basis>.json`. Its sample window fills with newly
+observed issues. The older error and calibration files stay in place for the previous basis.
+A provider update retires the old-basis `uncertainty.json`. New sidecars carry the new
+`model_basis` at the same path.
+
+An external weekly revision fit should use the provider's new
+`elecprice_residualload/revision_<basis>` directory. Python callers can import the basis
+from `elecpriceresidualloadcore.BASIS_VERSION` and the directory name from
+`elecpricerevision.REVISION_DIRECTORY`. Read `issue-YYYY-MM-DD.json` files with the
+matching `basis_version`. The inputs are still in `raw`, `d1` and their hour grids.
+The provider records its first complete observation of the day even without usable
+weekly weights. The issue's `status` then identifies the uncorrected forecast and
+its `corrected` array contains the raw point prices.
+
+Once matching observations are available, fit on those issues and publish
+`weights-YYYY-MM-DD.json`, with the Berlin week's Monday in `week`, the existing
+`models` mapping and the matching `basis_version`. Publish the completed JSON file
+atomically. The next eligible issue can use the fit; already observed daily issues are
+immutable. The provider continues to use its uncorrected point forecast and any available
+bands while a compatible fit is missing. Keep the prior `revision_v1` directory separate
+for the previous model basis.
+
 ### ElecPriceTibber Provider
 
 :::{admonition} Warning

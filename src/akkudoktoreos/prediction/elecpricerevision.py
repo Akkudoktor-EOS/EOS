@@ -7,12 +7,14 @@ import numpy as np
 import pandas as pd
 
 from akkudoktoreos.prediction.elecpriceresidualloadcore import (
+    BASIS_VERSION,
     local_day_hours,
     week_start,
 )
 from akkudoktoreos.utils.datetimeutil import to_duration
 
 ZONE = "Europe/Berlin"
+REVISION_DIRECTORY = f"revision_{BASIS_VERSION}"
 DAMP = {2: 0.8, 3: 0.6, 4: 0.5, 5: 0.4}
 COMPONENTS = ["point", "rl_gw", "load_gw", "wind_on_gw", "wind_off_gw", "pv_gw"]
 RAMPS = [
@@ -98,7 +100,7 @@ def feature_frame(
     f["d1_error_shape"] = profile("err", h)
     f["d1_price_shape"] = profile("price", h)
     f["known_shape_adjacent"] = profile("err", (h + 1) % 24) - profile("err", (h - 1) % 24)
-    f["is_weekend_diff"] = (local.weekday >= 5) != (tomorrow.weekday() >= 5)
+    f["is_weekend_diff"] = (local.day_of_week >= 5) != (tomorrow.weekday() >= 5)
     f["shape_regime"] = f.d1_error_shape * f.is_weekend_diff
     for key in ["rhat_gw", "renewable_gw", "pv_gw", "wind_on_gw", "point"]:
         for step in (1, 3):

@@ -180,6 +180,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
     # ------------------------------------------------------------------ update
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Base update (SMARD + ETS), then replace the ETS slots of the model days by the model prices."""
+        self._retire_incompatible_uncertainty()
         await super()._update_data(force_update=force_update)
         try:
             await self._apply_model()
@@ -256,9 +257,24 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
         )
         self._write_uncertainty(outcome, model_day)
 
+    def _retire_incompatible_uncertainty(self) -> None:
+        """Clear the derived sidecar before publishing data from a different model basis."""
+        path = self._engine_folder() / "uncertainty.json"
+        try:
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                doc = None
+            if not isinstance(doc, dict) or doc.get("model_basis") != core.BASIS_VERSION:
+                path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("ElecPriceResidualLoad: could not retire obsolete uncertainty ({})", exc)
+
     def _write_uncertainty(self, outcome: ForecastOutcome, model_day: dt.date) -> None:
-        folder = self._engine_folder()
-        folder.mkdir(parents=True, exist_ok=True)
+        path = self._engine_folder() / "uncertainty.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
         idx = outcome.forecast.point.index
         doc = {
             "provider": self.provider_id(),
@@ -273,7 +289,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
             ],
             "quantiles": None,
             "reason": outcome.uncertainty_reason,
-            "model_basis": "pv_nonnegative_u3_v1",
+            "model_basis": core.BASIS_VERSION,
             "calibration": outcome.calibration,
             "revision": outcome.revision,
         }
@@ -282,6 +298,6 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
                 f"{q:g}": [round(float(v), 4) for v in row]
                 for q, row in zip(core.QUANTILES, outcome.quantiles)
             }
-        tmp = folder / "uncertainty.json.tmp"
+        tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(doc), encoding="utf-8")
-        tmp.replace(folder / "uncertainty.json")
+        tmp.replace(path)
