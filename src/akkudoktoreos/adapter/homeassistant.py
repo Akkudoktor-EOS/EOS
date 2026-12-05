@@ -5,13 +5,17 @@ import threading
 import time
 from typing import Any, Callable, NamedTuple, Optional, TypeVar, Union
 
-import pandas as pd
 import requests
 from loguru import logger
 from pydantic import Field, PrivateAttr, computed_field, field_validator
 from urllib3.exceptions import ConnectTimeoutError
 
-from akkudoktoreos.adapter.adapterabc import AdapterProvider, instruction_payload
+from akkudoktoreos.adapter.adapterabc import AdapterProvider
+from akkudoktoreos.adapter.dispatch import (
+    active_instruction_states,
+    active_solution_values,
+)
+from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.config.homeassistantaccess import (
     HomeAssistantAccessSettings,
     homeassistant_api,
@@ -717,39 +721,37 @@ class HomeAssistantAdapter(AdapterProvider):
 
     async def _dispatch_control(self) -> None:
         """Send the active solution values and instructions to Home Assistant."""
-        # Currently active optimization solution
-        optimization_solution = self.ems.optimization_solution()
-        entity_ids = self.config.adapter.homeassistant.solution_entity_ids
-        if optimization_solution and entity_ids:
-            df = optimization_solution.solution.to_dataframe()
-            now = pd.Timestamp.now(tz=df.index.tz)
-            rows = df.loc[:now]
-            end = optimization_solution.valid_until
-            if not rows.empty and (end is None or now.timestamp() < end.timestamp()):
-                row = rows.iloc[-1]
-                for entity_id in entity_ids:
-                    solution_key = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
-                    try:
-                        await self._request(self.set_entity_state, entity_id, row[solution_key])
-                    except HomeAssistantUnreachable:
-                        raise
-                    except Exception as e:
-                        logger.error(f"{e}")
-        # Currently active instructions
-        instructions = self.ems.plan().get_active_instructions()
-        entity_ids = self.config.adapter.homeassistant.device_instruction_entity_ids
-        if instructions and entity_ids:
-            for instruction in instructions:
-                entity_id = self._entity_id_from_resource_id(instruction.resource_id)
-                payload = instruction_payload(instruction)
-                if entity_id in entity_ids and payload is not None:
-                    # Home Assistant states are lower case by convention.
-                    mode, attributes = payload
-                    try:
-                        await self._request(
-                            self.set_entity_state, entity_id, mode.lower(), dict(attributes)
-                        )
-                    except HomeAssistantUnreachable:
-                        raise
-                    except Exception as e:
-                        logger.error(f"{e}")
+        # entities the MQTT adapter publishes to Home Assistant are not written here
+        mqtt_adapter = get_adapter().provider_by_id("MQTT")
+
+        def by_mqtt(key: str, device: bool = False) -> bool:
+            return isinstance(mqtt_adapter, MQTTAdapter) and (
+                mqtt_adapter.publishes_to_homeassistant(key, device)
+            )
+
+        solution_values = active_solution_values(self.ems)
+        if solution_values:  # none or outdated: keep the last values
+            for entity_id in self.config.adapter.homeassistant.solution_entity_ids or []:
+                solution_key = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
+                if by_mqtt(solution_key):
+                    continue
+                try:
+                    await self._request(
+                        self.set_entity_state, entity_id, solution_values[solution_key]
+                    )
+                except HomeAssistantUnreachable:
+                    raise
+                except Exception as e:
+                    logger.error(f"{e}")
+        instruction_states = active_instruction_states(self.ems)
+        for entity_id in self.config.adapter.homeassistant.device_instruction_entity_ids or []:
+            resource_id = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
+            if resource_id not in instruction_states or by_mqtt(resource_id, device=True):
+                continue
+            state, attributes = instruction_states[resource_id]
+            try:
+                await self._request(self.set_entity_state, entity_id, state, attributes)
+            except HomeAssistantUnreachable:
+                raise
+            except Exception as e:
+                logger.error(f"{e}")

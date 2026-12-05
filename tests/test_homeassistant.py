@@ -1,16 +1,15 @@
-import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional, cast
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import yaml
-from pydantic import ValidationError
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
 from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.core.ems import EnergyManagementStage
 
 
@@ -43,7 +42,7 @@ class TestHomeAssistantAddon:
         assert isinstance(cfg["arch"], list), "arch must be a list"
         assert len(cfg["arch"]) > 0, "arch list cannot be empty"
 
-        print(f"✓ config.yaml valid:")
+        print("✓ config.yaml valid:")
         print(f"  Name: {cfg['name']}")
         print(f"  Version: {cfg['version']}")
         print(f"  Slug: {cfg['slug']}")
@@ -62,7 +61,9 @@ class TestHomeAssistantAddon:
     def test_docs_md_exists(self):
         """Ensure DOCS.md exists in the repo root (for Home Assistant add-on documentation)."""
         docs_path = self.root / "DOCS.md"
-        assert docs_path.is_file(), "DOCS.md must exist in the repository root for add-on documentation."
+        assert docs_path.is_file(), (
+            "DOCS.md must exist in the repository root for add-on documentation."
+        )
 
         content = docs_path.read_text(encoding="utf-8")
         assert len(content.strip()) > 0, "DOCS.md is empty"
@@ -93,17 +94,15 @@ class TestHomeAssistantAddon:
         """
         # Check if Docker is available
         try:
-            subprocess.run(
-                ["docker", "--version"],
-                capture_output=True,
-                check=True
-            )
+            subprocess.run(["docker", "--version"], capture_output=True, check=True)
         except (FileNotFoundError, subprocess.CalledProcessError):
             pytest.skip("Docker not found or not running")
 
         cmd = [
-            "docker", "build",
-            "-t", "ha-addon-test:latest",
+            "docker",
+            "build",
+            "-t",
+            "ha-addon-test:latest",
             str(self.root),
         ]
 
@@ -111,16 +110,12 @@ class TestHomeAssistantAddon:
 
         try:
             result = subprocess.run(
-                cmd,
-                check=True,
-                capture_output=True,
-                text=True,
-                cwd=str(self.root)
+                cmd, check=True, capture_output=True, text=True, cwd=str(self.root)
             )
             print("✓ Docker build successful")
             if result.stdout:
                 print("\nBuild output (last 20 lines):")
-                print('\n'.join(result.stdout.splitlines()[-20:]))
+                print("\n".join(result.stdout.splitlines()[-20:]))
         except subprocess.CalledProcessError as e:
             print("\n✗ Docker build failed")
             print("\nSTDOUT:")
@@ -143,11 +138,7 @@ class TestHomeAssistantAddon:
 
         # Check if Docker is available
         try:
-            subprocess.run(
-                ["docker", "--version"],
-                capture_output=True,
-                check=True
-            )
+            subprocess.run(["docker", "--version"], capture_output=True, check=True)
         except (FileNotFoundError, subprocess.CalledProcessError):
             pytest.skip("Docker not found or not running")
 
@@ -160,6 +151,7 @@ class TestHomeAssistantAddon:
 
         # Detect host architecture
         import platform
+
         machine = platform.machine().lower()
 
         # Map Python's platform names to Home Assistant architectures
@@ -187,20 +179,27 @@ class TestHomeAssistantAddon:
         builder_image = f"ghcr.io/home-assistant/{host_arch}-builder:latest"
         result = subprocess.run(
             [
-                "docker", "run", "--rm", "--privileged",
-                "-v", f"{self.root}:/data",
-                "-v", "/var/run/docker.sock:/var/run/docker.sock",
+                "docker",
+                "run",
+                "--rm",
+                "--privileged",
+                "-v",
+                f"{self.root}:/data",
+                "-v",
+                "/var/run/docker.sock:/var/run/docker.sock",
                 builder_image,
-                "--generic", cfg["version"],
-                "--target", "/data",
+                "--generic",
+                cfg["version"],
+                "--target",
+                "/data",
                 f"--{host_arch}",
-                "--test"
+                "--test",
             ],
             capture_output=True,
             text=True,
             cwd=str(self.root),
             check=False,
-            timeout=600
+            timeout=600,
         )
 
         # Print output for debugging
@@ -215,13 +214,9 @@ class TestHomeAssistantAddon:
         if result.returncode != 0:
             # Check if it's just because the builder tool is unavailable
             if "exec format error" in result.stderr or "not found" in result.stderr:
-                pytest.fail(
-                    "Builder tool not compatible with this system."
-                )
+                pytest.fail("Builder tool not compatible with this system.")
 
-            pytest.fail(
-                f"Add-on builder validation failed with exit code {result.returncode}"
-            )
+            pytest.fail(f"Add-on builder validation failed with exit code {result.returncode}")
 
         print("✓ Add-on builder validation passed")
 
@@ -269,14 +264,14 @@ class TestHomeAssistantAddon:
         # Validate slug (lowercase, no special chars except dash)
         slug = cfg["slug"]
         assert slug.islower() or "-" in slug, "slug should be lowercase"
-        assert slug.replace("-", "").replace("_", "").isalnum(), \
+        assert slug.replace("-", "").replace("_", "").isalnum(), (
             "slug should only contain alphanumeric characters, dash, or underscore"
+        )
 
         # Optional but common fields
         if "startup" in cfg:
             valid_startup = ["initialize", "system", "services", "application", "once"]
-            assert cfg["startup"] in valid_startup, \
-                f"Invalid startup value: {cfg['startup']}"
+            assert cfg["startup"] in valid_startup, f"Invalid startup value: {cfg['startup']}"
 
         if "boot" in cfg:
             valid_boot = ["auto", "manual"]
@@ -299,8 +294,9 @@ class TestHomeAssistantAddon:
         # Validate URL if present
         if "url" in cfg:
             url = cfg["url"]
-            assert url.startswith("http://") or url.startswith("https://"), \
+            assert url.startswith("http://") or url.startswith("https://"), (
                 "URL must start with http:// or https://"
+            )
 
         # Validate map directories if present
         if "map" in cfg:
@@ -309,8 +305,7 @@ class TestHomeAssistantAddon:
             for mapping in cfg["map"]:
                 # Handle both "config:rw" and "config" formats
                 base_mapping = mapping.split(":")[0]
-                assert base_mapping in valid_mappings, \
-                    f"Invalid map directory: {base_mapping}"
+                assert base_mapping in valid_mappings, f"Invalid map directory: {base_mapping}"
 
         print("✓ Add-on configuration validation passed")
         print(f"  Name: {cfg['name']}")
@@ -413,9 +408,7 @@ class TestHomeAssistantDeviceMeasurementKeys:
 
     @pytest.mark.asyncio
     async def test_maps_legacy_key_at_observation_time(self) -> None:
-        adapter = _HomeAssistantAdapterHarness(
-            "battery1_soc_factor", {"battery1-soc-factor"}
-        )
+        adapter = _HomeAssistantAdapterHarness("battery1_soc_factor", {"battery1-soc-factor"})
 
         await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
 
@@ -426,9 +419,7 @@ class TestHomeAssistantDeviceMeasurementKeys:
 
     @pytest.mark.asyncio
     async def test_warns_only_once_when_mapping_legacy_key(self, monkeypatch) -> None:
-        adapter = _HomeAssistantAdapterHarness(
-            "battery1_soc_factor", {"battery1-soc-factor"}
-        )
+        adapter = _HomeAssistantAdapterHarness("battery1_soc_factor", {"battery1-soc-factor"})
         mock_logger = Mock()
         monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
 
@@ -442,14 +433,20 @@ class TestHomeAssistantDeviceMeasurementKeys:
         )
 
     def test_preserves_canonical_key(self) -> None:
-        assert HomeAssistantAdapter._resolve_device_measurement_key(
-            "battery1-soc-factor", {"battery1-soc-factor"}
-        ) == "battery1-soc-factor"
+        assert (
+            HomeAssistantAdapter._resolve_device_measurement_key(
+                "battery1-soc-factor", {"battery1-soc-factor"}
+            )
+            == "battery1-soc-factor"
+        )
 
     def test_preserves_unknown_custom_key(self) -> None:
-        assert HomeAssistantAdapter._resolve_device_measurement_key(
-            "custom_measurement", {"battery1-soc-factor"}
-        ) == "custom_measurement"
+        assert (
+            HomeAssistantAdapter._resolve_device_measurement_key(
+                "custom_measurement", {"battery1-soc-factor"}
+            )
+            == "custom_measurement"
+        )
 
     def test_does_not_guess_ambiguous_legacy_key(self) -> None:
         key = "battery_1_soc_factor"
@@ -478,7 +475,9 @@ class TestHomeAssistantMeasurementEntities:
         """The adapter guide must not turn a missing reading into a full battery."""
         root = Path(__file__).resolve().parents[1]
         guide = root / "docs/akkudoktoreos/adapter/adapterhomeassistant.md"
-        section = guide.read_text(encoding="utf-8").split("### Example: Battery SoC conversion", 1)[1]
+        section = guide.read_text(encoding="utf-8").split("### Example: Battery SoC conversion", 1)[
+            1
+        ]
         block = section.split("```yaml", 1)[1].split("```", 1)[0]
         sensor = yaml.safe_load(block)["template"][0]["sensor"][0]
 
@@ -613,7 +612,9 @@ class TestHomeAssistantConfigEntityIds:
     async def test_sets_value_by_device_id(self, config) -> None:
         await self._sync(
             config,
-            {"devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.capacity"},
+            {
+                "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.capacity"
+            },
             {"sensor.capacity": "12000"},
         )
         assert config.devices.batteries["battery1"].profile_adjustment.nominal_capacity_wh == 12000
@@ -633,7 +634,9 @@ class TestHomeAssistantConfigEntityIds:
     async def test_keeps_value_of_unavailable_entity(self, config, state) -> None:
         await self._sync(
             config,
-            {"devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.capacity"},
+            {
+                "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.capacity"
+            },
             {"sensor.capacity": state},
         )
         assert config.devices.batteries["battery1"].profile_adjustment.nominal_capacity_wh == 8000
@@ -667,9 +670,7 @@ class _ApiAccessHarness:
 
     def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None) -> None:
         self.config = SimpleNamespace(
-            adapter=SimpleNamespace(
-                homeassistant=SimpleNamespace(base_url=base_url, token=token)
-            )
+            adapter=SimpleNamespace(homeassistant=SimpleNamespace(base_url=base_url, token=token))
         )
 
 
@@ -725,3 +726,75 @@ class TestHomeAssistantApiAccess:
         adapter = _adapter(base_url="http://ha:8123", token="long-lived-token")
         HomeAssistantAdapter.set_entity_state(adapter, "sensor.eos_test", "1")
         assert post.call_args.args[0] == "http://ha:8123/api/states/sensor.eos_test"
+
+
+class TestHomeAssistantAdapterDispatch:
+    @pytest.fixture
+    def adapter(self, config_eos):
+        config_eos.set_nested_value("adapter/provider", ["HomeAssistant"])
+        config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_costs_amt"]
+        config_eos.adapter.homeassistant.device_instruction_entity_ids = ["sensor.eos_battery1"]
+        ad = HomeAssistantAdapter()
+        ems = MagicMock()
+        ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
+        object.__setattr__(ad, "ems", ems)
+        with (
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_solution_values",
+                return_value={"costs_amt": 0.5, "grid_wh": 1.0},
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_instruction_states",
+                return_value={
+                    "battery1": ("self_consumption", {"operation_mode_factor": 1.0}),
+                    "ev11": ("idle", {"operation_mode_factor": 0.0}),
+                },
+            ),
+            patch.object(HomeAssistantAdapter, "set_entity_state") as set_state,
+        ):
+            yield ad, set_state
+
+    @pytest.mark.asyncio
+    async def test_writes_configured_entities(self, adapter):
+        ad, set_state = adapter
+        await ad.update_data()
+        assert set_state.call_args_list == [
+            call("sensor.eos_costs_amt", 0.5),
+            call("sensor.eos_battery1", "self_consumption", {"operation_mode_factor": 1.0}),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_no_current_solution_keeps_last_values(self, adapter):
+        ad, set_state = adapter
+        with patch("akkudoktoreos.adapter.homeassistant.active_solution_values", return_value={}):
+            await ad.update_data()
+        set_state.assert_called_once_with(
+            "sensor.eos_battery1", "self_consumption", {"operation_mode_factor": 1.0}
+        )
+
+    @pytest.mark.asyncio
+    async def test_mqtt_connected_writes_nothing(self, adapter):
+        ad, set_state = adapter
+        with patch.object(MQTTAdapter, "publishes_to_homeassistant", return_value=True):
+            await ad.update_data()
+        set_state.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_writes_what_mqtt_does_not_publish(self, adapter):
+        ad, set_state = adapter
+        with patch.object(
+            MQTTAdapter,
+            "publishes_to_homeassistant",
+            side_effect=lambda key, device=False: key == "costs_amt",
+        ):
+            await ad.update_data()
+        assert [c.args[0] for c in set_state.call_args_list] == ["sensor.eos_battery1"]
+
+    @pytest.mark.asyncio
+    async def test_mqtt_not_connected_keeps_writing(self, adapter):
+        # e.g. broker down or login refused: Home Assistant still gets the values
+        ad, set_state = adapter
+        ad.config.adapter.provider = ["HomeAssistant", "MQTT"]
+        with patch.object(MQTTAdapter, "publishes_to_homeassistant", return_value=False):
+            await ad.update_data()
+        assert set_state.call_count == 2
