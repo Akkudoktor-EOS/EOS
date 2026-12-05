@@ -320,6 +320,10 @@ completed plan. See the [upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md
   them as JSON (preview without saving, save, save as, delete, revert to the packaged profile)
   and shows the limit maps as heat maps and the efficiency and derating curves.
 - A guide for running EOS on small devices (memory and CPU settings).
+- MQTT adapter (`MQTT` in `adapter.provider`): publishes the current solution values and device
+  instructions to an MQTT broker, with Home Assistant MQTT discovery. In the add-on the broker
+  comes from the Supervisor. Together with the Home Assistant adapter the entities get a unique
+  ID and are restored right after a Home Assistant restart.
 
 ### Changed / compatibility
 

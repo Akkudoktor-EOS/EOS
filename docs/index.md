@@ -36,6 +36,7 @@ akkudoktoreos/smalldevices.md
 develop/revert.md
 akkudoktoreos/adapter/adapterhomeassistant.md
 akkudoktoreos/adapter/adapternodered.md
+akkudoktoreos/adapter/adaptermqtt.md
 
 ```
 

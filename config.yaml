@@ -28,6 +28,8 @@ map:
 # API access
 homeassistant: true
 homeassistant_api: true
+services:
+  - mqtt:want
 
 # Ports exposed by the add-on
 # 8504 is listed without a host port, so it stays unpublished by default. Users that run
