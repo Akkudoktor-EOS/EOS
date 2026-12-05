@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Added
+
+- MQTT adapter (`MQTT` in `adapter.provider`): publishes the current solution values and device
+  instructions to an MQTT broker, with Home Assistant MQTT discovery. In the add-on the broker
+  comes from the Supervisor. Together with the Home Assistant adapter the entities get a unique
+  ID and are restored right after a Home Assistant restart.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
