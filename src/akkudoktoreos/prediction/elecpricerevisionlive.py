@@ -126,11 +126,15 @@ def correct(
         resid = fc.resid_hat
         base = curve(inputs, day, resid)
         d1 = pd.DataFrame({"actual": a, "curve": curve(inputs, day, sa.resid_mw.reindex(d1i))})
+        # Undamped anchor actually applied to each target hour (normal and scarcity hours can differ).
+        anchor: Any = fc.offset
+        if fc.adjustment is not None:
+            anchor = fc.adjustment / sa.n.reindex(i).map(runtime.DAMP)
         frame = pd.DataFrame(
             {
                 "point": fc.point,
                 "rl_gw": resid / 1000,
-                "anchor": fc.offset,
+                "anchor": anchor,
                 "horizon": sa.n.reindex(i),
                 "curve_up10": curve(inputs, day, resid + 10000) - base,
                 "curve_down10": base - curve(inputs, day, resid - 10000),

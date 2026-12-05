@@ -4,6 +4,7 @@
 
 import datetime as dt
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -600,6 +601,221 @@ class _StubStageA(core.StageA):
 
 
 # --------------------------------------------------------------------------------------------
+# Anchor from normal hours
+# --------------------------------------------------------------------------------------------
+ANCHOR_DAY = to_datetime("2025-05-20", in_timezone=core.TZ_LOCAL).date()
+THRESHOLD_MW = 50_000.0
+
+
+def _anchor_case(
+    d1_resid_gw: np.ndarray,
+    diff: np.ndarray,
+    target_resid_gw: np.ndarray | None = None,
+) -> tuple[core.Knowledge, pd.DataFrame, pd.Series, pd.Series]:
+    """Knowledge, stage A frame, curve price of the target hours and curve forecast of D+1 with a known price offset ``diff`` per D+1 hour.
+
+    The curve forecast of D+1 is 10 ct/kWh, the known D+1 price is ``10 + diff``; the target hours get 20 ct/kWh.
+    """
+    inputs = _anchor_inputs()
+    k = core.build_knowledge(inputs, ANCHOR_DAY)
+    h1 = core.local_day_hours(ANCHOR_DAY + to_duration((1, 0, 0, 0)))
+    price = k.price.copy()
+    price.loc[h1] = 10.0 + diff
+    k = replace(k, price=price)
+    frame = _StubStageA(ANCHOR_DAY).frame.copy()
+    frame.loc[frame["n"] == 1, "resid_mw"] = d1_resid_gw * 1000.0
+    if target_resid_gw is not None:
+        frame.loc[frame["n"] >= 2, "resid_mw"] = target_resid_gw * 1000.0
+    base = pd.Series(20.0, index=k.all_target_hours())
+    return k, frame, base, pd.Series(10.0, index=h1)
+
+
+def _anchor_inputs() -> core.Inputs:
+    index = pd.date_range("2025-04-01", "2025-06-01 23:00", freq="1h", tz="UTC")
+    meas = pd.DataFrame(
+        {"load_mw": 40_000.0, "wind_on_mw": 0.0, "wind_off_mw": 0.0, "pv_mw": 0.0}, index=index
+    )
+    return core.Inputs(price=pd.Series(10.0, index=index), meas=meas, weather={})
+
+
+def _damping(n_hours: int = 24) -> np.ndarray:
+    return np.concatenate([[core.DAMPING[n]] * n_hours for n in core.TARGET_DAYS])
+
+
+def test_anchor_normal_defaults_and_switch_off() -> None:
+    """The rule has named defaults; switching it off leaves the curve without threshold."""
+    assert core.ANCHOR_NORMAL_QUANTILE == 0.95
+    assert core.ANCHOR_NORMAL_MIN_HOURS == 6
+    assert core.PriceCurve().anchor_normal_quantile == core.ANCHOR_NORMAL_QUANTILE
+    assert core.PriceCurve(anchor_normal_quantile=None).anchor_normal_quantile is None
+
+
+def test_anchor_threshold_is_the_quantile_of_the_learning_window(tail_inputs) -> None:
+    """The threshold is the quantile of the residual load of the rows the curve learns from; none when switched off."""
+    day = to_datetime("2025-05-30", in_timezone=core.TZ_LOCAL).date()
+    curve = core.PriceCurve()
+    meas = tail_inputs.meas
+    start = core.local_midnight_utc(
+        core.week_start(day) - to_duration((7 * core.CURVE_WEEKS, 0, 0, 0))
+    )
+    cutoff = core.issue_time(core.week_start(day))
+    known = meas[np.asarray(core.measurement_available_at(meas.index) <= cutoff)]
+    window = known[known.index >= start]
+    resid = window["load_mw"] - window["wind_on_mw"] - window["wind_off_mw"] - window["pv_mw"]
+    assert curve.anchor_threshold(tail_inputs, day) == pytest.approx(
+        float(np.quantile(resid.to_numpy(), core.ANCHOR_NORMAL_QUANTILE)), abs=1e-9
+    )
+    assert core.PriceCurve(anchor_normal_quantile=None).anchor_threshold(tail_inputs, day) is None
+    # no curve for the week (no history): no threshold
+    empty = core.Inputs(
+        price=tail_inputs.price.iloc[:0], meas=tail_inputs.meas.iloc[:0], weather={}
+    )
+    assert core.PriceCurve().anchor_threshold(empty, day) is None
+
+
+def test_anchor_without_threshold_is_the_previous_behaviour() -> None:
+    """Without threshold every target hour gets the damped offset over all hours, bit for bit as before."""
+    diff = np.linspace(-2.0, 20.0, 24)
+    k, frame, base, d1 = _anchor_case(np.linspace(35.0, 62.0, 24), diff)
+    fc = core.anchor_forecast(k, frame, base, d1)
+    offset = float(diff.mean())
+    np.testing.assert_array_equal(fc.point.to_numpy(), base.to_numpy() + _damping() * offset)
+    assert fc.offset == offset
+    assert fc.anchor_hours == 24
+    assert fc.offset_normal == offset
+    assert fc.anchor_hours_normal == 24
+    assert fc.threshold_mw is None
+    np.testing.assert_array_equal(fc.adjustment.to_numpy(), _damping() * offset)
+    # old call shape: positional arguments only
+    again = core.anchor_forecast(k, frame, base, d1, None)
+    pd.testing.assert_series_equal(again.point, fc.point)
+
+
+def test_anchor_switched_off_curve_gives_the_previous_forecast(tail_inputs) -> None:
+    """``PriceCurve(anchor_normal_quantile=None)`` makes ``forecast_day`` equal to the call without threshold."""
+    day = to_datetime("2025-05-30", in_timezone=core.TZ_LOCAL).date()
+    knowledge = core.build_knowledge(tail_inputs, day)
+    stage_a = _StubStageA(day)
+    curve = core.PriceCurve(anchor_normal_quantile=None)
+    fc = core.forecast_day(tail_inputs, knowledge, stage_a, curve)
+    assert fc.threshold_mw is None
+    sa = stage_a.frame
+    p = curve.price_from_resid(tail_inputs, day, sa["resid_mw"])
+    d1 = curve.price_from_resid(tail_inputs, day, sa.loc[sa["n"] == 1, "resid_mw"], tail=False)
+    old = core.anchor_forecast(knowledge, sa, p[sa["n"] >= 2], d1)
+    pd.testing.assert_series_equal(fc.point, old.point)
+    assert fc.offset == old.offset
+    on = core.forecast_day(tail_inputs, knowledge, stage_a, core.PriceCurve())
+    assert on.threshold_mw == pytest.approx(core.PriceCurve().anchor_threshold(tail_inputs, day))
+    assert on.offset == fc.offset  # ``offset`` keeps its meaning: all D+1 hours
+
+
+def test_anchor_with_only_normal_hours_has_one_offset() -> None:
+    """When every D+1 hour is below the threshold both offsets are equal and the forecast is unchanged."""
+    diff = np.linspace(-2.0, 20.0, 24)
+    k, frame, base, d1 = _anchor_case(np.linspace(30.0, 49.0, 24), diff)
+    plain = core.anchor_forecast(k, frame, base, d1)
+    fc = core.anchor_forecast(k, frame, base, d1, threshold_mw=THRESHOLD_MW)
+    assert fc.offset_normal == fc.offset == plain.offset
+    assert fc.anchor_hours_normal == 24
+    assert fc.threshold_mw == THRESHOLD_MW
+    np.testing.assert_array_equal(fc.point.to_numpy(), plain.point.to_numpy())
+
+
+def test_scarcity_hours_of_d1_do_not_change_the_normal_offset() -> None:
+    """Hours of D+1 from the threshold on move the offset over all hours, not the offset of normal hours."""
+    resid = np.concatenate([np.linspace(30.0, 49.0, 18), np.linspace(55.0, 65.0, 6)])
+    low = np.concatenate([np.full(18, 1.0), np.full(6, 3.0)])
+    high = np.concatenate([np.full(18, 1.0), np.full(6, 25.0)])
+    k1, frame1, base, d1 = _anchor_case(resid, low)
+    k2, frame2, _, _ = _anchor_case(resid, high)
+    fc1 = core.anchor_forecast(k1, frame1, base, d1, threshold_mw=THRESHOLD_MW)
+    fc2 = core.anchor_forecast(k2, frame2, base, d1, threshold_mw=THRESHOLD_MW)
+    assert fc1.anchor_hours_normal == fc2.anchor_hours_normal == 18
+    assert fc1.offset_normal == fc2.offset_normal == pytest.approx(1.0)
+    assert fc1.offset == pytest.approx((18 * 1.0 + 6 * 3.0) / 24)
+    assert fc2.offset == pytest.approx((18 * 1.0 + 6 * 25.0) / 24)
+    assert fc2.offset > fc1.offset
+
+
+def test_target_hours_above_the_threshold_get_the_offset_over_all_hours() -> None:
+    """Target hours below the threshold get the damped normal offset, from the threshold on the damped offset of all hours."""
+    resid = np.concatenate([np.linspace(30.0, 49.0, 18), np.linspace(55.0, 65.0, 6)])
+    diff = np.concatenate([np.full(18, 1.0), np.full(6, 25.0)])
+    target = np.tile(np.concatenate([np.full(12, 40.0), [49.999, 50.0], np.full(10, 60.0)]), 4)
+    k, frame, base, d1 = _anchor_case(resid, diff, target)
+    fc = core.anchor_forecast(k, frame, base, d1, threshold_mw=THRESHOLD_MW)
+    scarcity = target * 1000.0 >= THRESHOLD_MW
+    assert scarcity.sum() == 4 * 11
+    expected = _damping() * np.where(scarcity, fc.offset, fc.offset_normal)
+    np.testing.assert_array_equal(fc.adjustment.to_numpy(), expected)
+    np.testing.assert_array_equal(fc.point.to_numpy(), base.to_numpy() + expected)
+    assert fc.offset_normal == pytest.approx(1.0)
+    assert fc.offset == pytest.approx(7.0)
+    assert fc.point.to_numpy()[0] == pytest.approx(20.0 + 0.8 * 1.0)
+    assert fc.point.to_numpy()[23] == pytest.approx(20.0 + 0.8 * 7.0)
+
+
+@pytest.mark.parametrize(("normal_hours", "expect_offset"), [(5, 0.0), (6, 2.0)])
+def test_fewer_than_six_normal_hours_give_a_zero_normal_offset(
+    normal_hours: int, expect_offset: float
+) -> None:
+    """With fewer than ``ANCHOR_NORMAL_MIN_HOURS`` normal D+1 hours the normal offset is 0.0."""
+    resid = np.concatenate([np.full(normal_hours, 40.0), np.full(24 - normal_hours, 60.0)])
+    diff = np.concatenate([np.full(normal_hours, 2.0), np.full(24 - normal_hours, 10.0)])
+    k, frame, base, d1 = _anchor_case(resid, diff)
+    fc = core.anchor_forecast(k, frame, base, d1, threshold_mw=THRESHOLD_MW)
+    assert fc.anchor_hours_normal == normal_hours
+    assert fc.offset_normal == expect_offset
+    assert fc.offset == pytest.approx((normal_hours * 2.0 + (24 - normal_hours) * 10.0) / 24)
+
+
+def test_anchor_is_off_when_the_known_d1_hours_are_too_few() -> None:
+    """With fewer than 20 known D+1 hours neither offset applies."""
+    diff = np.full(24, 5.0)
+    k, frame, base, d1 = _anchor_case(np.full(24, 40.0), diff)
+    price = k.price.copy()
+    price.loc[d1.index[:6]] = np.nan
+    fc = core.anchor_forecast(replace(k, price=price), frame, base, d1, threshold_mw=THRESHOLD_MW)
+    assert fc.anchor_hours == 18
+    assert fc.offset == fc.offset_normal == 0.0
+    np.testing.assert_array_equal(fc.point.to_numpy(), base.to_numpy())
+
+
+def test_error_record_matches_the_hourly_adjustment() -> None:
+    """The record of price errors uses the hourly adjustment: ``e_p = actual - curve(actual load) - adjustment``."""
+    inputs = _anchor_inputs()
+    inputs.meas.loc[:, "load_mw"] = 38_000.0 + 12_000.0 * np.sin(np.arange(len(inputs.meas)) / 5.0)
+    inputs.price.loc[:] = 8.0 + 0.2 * np.maximum(inputs.meas["load_mw"] / 1000.0 - 30.0, 0.0)
+    knowledge = core.build_knowledge(inputs, ANCHOR_DAY)
+    stage_a = _StubStageA(ANCHOR_DAY)
+    stage_a.frame["resid_mw"] = stage_a.frame["resid_mw"] * 0.0 + np.where(
+        np.arange(len(stage_a.frame)) % 2 == 0, 42_000.0, 58_000.0
+    )
+    curve = core.PriceCurve()
+    fc = core.forecast_day(inputs, knowledge, stage_a, curve)
+    assert fc.threshold_mw is not None
+    below = (fc.resid_hat < fc.threshold_mw).to_numpy()
+    assert below.any()
+    assert (~below).any()
+    assert fc.offset_normal != fc.offset
+    delta = fc.point - curve.price_from_resid(inputs, ANCHOR_DAY, fc.resid_hat)
+    np.testing.assert_allclose(delta.to_numpy(), fc.adjustment.to_numpy(), atol=1e-9)
+    rec = core.error_record(inputs, curve, fc)
+    assert rec is not None
+    idx = fc.point.index
+    actual = inputs.meas.reindex(idx)
+    act_resid = actual["load_mw"] - actual["wind_on_mw"] - actual["wind_off_mw"] - actual["pv_mw"]
+    expected = (
+        inputs.price.reindex(idx)
+        - curve.price_from_resid(inputs, ANCHOR_DAY, act_resid)
+        - fc.adjustment
+    )
+    got = np.concatenate([rec["n"][str(n)]["e_p"] for n in core.TARGET_DAYS])
+    np.testing.assert_allclose(got, expected.to_numpy(), atol=1e-9)
+
+
+# --------------------------------------------------------------------------------------------
 # Load correction (persistent load error of the last known day)
 # --------------------------------------------------------------------------------------------
 class _LoadModel:
@@ -796,7 +1012,8 @@ class TestTailCurve:
         day = to_datetime("2025-05-30", in_timezone=core.TZ_LOCAL).date()
         knowledge = core.build_knowledge(tail_inputs, day)
         stage_a = _StubStageA(day)
-        with_tail, without = core.PriceCurve(), core.PriceCurve(tail_knee_quantile=None)
+        with_tail = core.PriceCurve(anchor_normal_quantile=None)  # one offset for every hour
+        without = core.PriceCurve(tail_knee_quantile=None, anchor_normal_quantile=None)
         tail_curve = with_tail.curve(tail_inputs, day)
         assert isinstance(tail_curve, core.TailCurve)
         fc_tail = core.forecast_day(tail_inputs, knowledge, stage_a, with_tail)
