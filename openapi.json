@@ -10639,8 +10639,9 @@
             },
             "type": "array",
             "maxItems": 2048,
-            "minItems": 1,
-            "title": "Cop Points"
+            "title": "Cop Points",
+            "description": "COP map used only without operating_points. Ignored for profiles with operating points.",
+            "default": []
           },
           "thermal_max_points": {
             "items": {
@@ -10720,7 +10721,6 @@
         "required": [
           "profile_id",
           "heat_pump_type",
-          "cop_points",
           "thermal_max_points",
           "provenance"
         ],

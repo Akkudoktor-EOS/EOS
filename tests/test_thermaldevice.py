@@ -6,12 +6,15 @@ from typing import Any
 import numpy as np
 import pytest
 import test_searchscenarios as sc
+from pydantic import ValidationError
 
 from akkudoktoreos.devices.heatpump import (
+    HeatPumpElectricalSettings,
     HeatPumpProfile,
     evaluate_heat_pump,
     evaluate_heat_pump_electricity,
     get_heat_pump_operating_points,
+    infer_thermal_power_from_electric,
 )
 from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.inverter import InverterParams
@@ -100,6 +103,57 @@ def device(
         profile,
         **defaults,
     )
+
+
+class TestHeatPumpProfile:
+    @pytest.fixture
+    def operating_without_cop(self) -> HeatPumpProfile:
+        return HeatPumpProfile.model_validate(OPERATING_PROFILE.model_dump(exclude={"cop_points"}))
+
+    def test_operating_points_allow_an_omitted_cop_map(
+        self, operating_without_cop: HeatPumpProfile
+    ) -> None:
+        assert operating_without_cop.cop_points == ()
+        assert operating_without_cop.model_dump(
+            exclude={"cop_points"}
+        ) == OPERATING_PROFILE.model_dump(exclude={"cop_points"})
+
+    def test_operating_table_is_bit_identical_without_a_cop_map(
+        self, operating_without_cop: HeatPumpProfile
+    ) -> None:
+        with_cop = device("direct", OPERATING_PROFILE)
+        without_cop = device("direct", operating_without_cop)
+        for expected, actual in (
+            (with_cop.operating_count, without_cop.operating_count),
+            (with_cop.operating_heat_w, without_cop.operating_heat_w),
+            (with_cop.operating_electric_w, without_cop.operating_electric_w),
+        ):
+            assert actual.shape == expected.shape
+            assert actual.dtype == expected.dtype
+            assert actual.tobytes() == expected.tobytes()
+
+    def test_thermal_inference_is_bit_identical_without_a_cop_map(
+        self, operating_without_cop: HeatPumpProfile
+    ) -> None:
+        weather = WeatherDataRecord(weather_temp_air=0.0)
+        electrical = HeatPumpElectricalSettings()
+        with_cop = infer_thermal_power_from_electric(
+            OPERATING_PROFILE, weather, 20.0, 750.0, electrical
+        )
+        without_cop = infer_thermal_power_from_electric(
+            operating_without_cop, weather, 20.0, 750.0, electrical
+        )
+        assert without_cop.thermal_power_w.hex() == with_cop.thermal_power_w.hex()
+        assert without_cop.quality_flags == with_cop.quality_flags
+
+    def test_profile_requires_a_cop_map_or_operating_points(self) -> None:
+        data = OPERATING_PROFILE.model_dump(exclude={"cop_points", "operating_points"})
+        with pytest.raises(ValidationError, match="requires cop_points or operating_points"):
+            HeatPumpProfile.model_validate(data)
+
+    def test_evaluate_requires_a_cop_map(self, operating_without_cop: HeatPumpProfile) -> None:
+        with pytest.raises(ValueError, match=r"get_heat_pump_operating_points\(\)"):
+            evaluate_heat_pump(operating_without_cop, WeatherDataRecord(weather_temp_air=0.0), 20.0)
 
 
 def house(unit: thm.ThermalParams, **kwargs: Any) -> PlanningProblem:

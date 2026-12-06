@@ -128,7 +128,11 @@ class HeatPumpProfile(HeatPumpModel):
         "brine_to_air",
         "water_to_air",
     ]
-    cop_points: tuple[HeatPumpCOPPoint, ...] = Field(min_length=1, max_length=2048)
+    cop_points: tuple[HeatPumpCOPPoint, ...] = Field(
+        default=(),
+        max_length=2048,
+        description="COP map used only without operating_points. Ignored for profiles with operating points.",
+    )
     thermal_max_points: tuple[HeatPumpCapacityPoint, ...] = Field(min_length=1, max_length=2048)
     thermal_min_points: tuple[HeatPumpCapacityPoint, ...] = Field(default=(), max_length=2048)
     cop_includes_defrost: bool | None = Field(default=None, strict=True)
@@ -140,9 +144,11 @@ class HeatPumpProfile(HeatPumpModel):
 
     @model_validator(mode="after")
     def validate_maps(self) -> Self:
-        """Reject duplicate coordinates and contradictory known capacities."""
+        """Require a performance map and reject duplicates and contradictory capacities."""
         if not self.profile_id.strip() or not self.provenance.source.strip():
             raise ValueError("Profile identifiers and sources must not be blank")
+        if not self.cop_points and not self.operating_points:
+            raise ValueError("Heat pump profile requires cop_points or operating_points")
         for points in (self.cop_points, self.thermal_min_points, self.thermal_max_points):
             coordinates = [(p.delivery_temperature_c, p.outdoor_temperature_c) for p in points]
             if len(set(coordinates)) != len(coordinates):
@@ -521,6 +527,10 @@ def evaluate_heat_pump(
     Raises:
         ValueError: Required inputs are missing, nonfinite or contradictory.
     """
+    if not profile.cop_points:
+        raise ValueError(
+            "This heat pump profile uses operating points. Use get_heat_pump_operating_points()."
+        )
     outdoor = _source_temperature(profile, weather, source_temperature_c)
     if (
         not profile.heat_pump_type.startswith("air_to_")
