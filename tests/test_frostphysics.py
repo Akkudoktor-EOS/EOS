@@ -15,16 +15,18 @@ from akkudoktoreos.devices.heatpump import (
     get_heat_pump_operating_points,
 )
 from akkudoktoreos.devices.models.inverter import InverterParams
+from akkudoktoreos.devices.models.thermal import ThermalParams
 from akkudoktoreos.optimization.kernel import PlanningProblem
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
-from akkudoktoreos.optimization.search import DeviceSearch, SearchSettings, check_plan
+from akkudoktoreos.optimization.search import DeviceSearch, SearchResult, SearchSettings, check_plan
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.thermal.planninginput import build_thermal_device
 from akkudoktoreos.thermal.thermaldistribution import DirectDistributionSettings
-from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
+from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand, ThermalPlan
 
 FROST = HeatPumpDefrostSettings(mode="frost_physics", frost_energy_per_defrost_kwh=0.29)
 BAND = ThermalComfortBand(min_temperature_c=20.0, target_temperature_c=21.0, max_temperature_c=23.0)
+SEARCH = SearchSettings(thermal_order="first", max_passes=4)
 
 
 def operating_profile(cop_includes_defrost: Optional[bool] = False) -> HeatPumpProfile:
@@ -280,7 +282,9 @@ class TestPlanOutput:
         assert unit.defrost_at(1, 0.0) == (pytest.approx(rate0), 0.0, 0.0)
 
 
-def small_house(humidity: np.ndarray, defrost: Optional[HeatPumpDefrostSettings]) -> Any:
+def small_house(
+    humidity: np.ndarray, defrost: Optional[HeatPumpDefrostSettings]
+) -> tuple[PlanningProblem, Objective, SearchResult]:
     slots = len(humidity)
     unit = build_thermal_device(
         sc.HEAT_BUILDING,
@@ -305,9 +309,7 @@ def small_house(humidity: np.ndarray, defrost: Optional[HeatPumpDefrostSettings]
         thermal=(unit,),
     )
     objective = Objective(problem, ObjectiveSettings())
-    result = DeviceSearch(
-        problem, objective, settings=SearchSettings(thermal_order="first", max_passes=4)
-    ).solve()
+    result = DeviceSearch(problem, objective, settings=SEARCH).solve()
     return problem, objective, result
 
 
@@ -332,23 +334,53 @@ class TestLinearProgram:
 
 
 class TestThermalPlanOutput:
-    def plans(self, defrost: Optional[HeatPumpDefrostSettings]) -> Any:
-        from types import SimpleNamespace
-
-        from akkudoktoreos.optimization.kernel import Plan, simulate
+    def plans(
+        self, defrost: Optional[HeatPumpDefrostSettings]
+    ) -> tuple[ThermalParams, ThermalPlan]:
+        from akkudoktoreos.optimization.kernel import simulate
+        from akkudoktoreos.optimization.request.grid import Forecasts, build_time_grid
+        from akkudoktoreos.optimization.request.task import PlanningTask
+        from akkudoktoreos.optimization.request.thermal import ThermalDeviceInfo
+        from akkudoktoreos.optimization.search import SearchSpace
         from akkudoktoreos.optimization.solution import thermal_plans_of
         from akkudoktoreos.utils.datetimeutil import to_datetime
 
         humidity = np.array([100.0, 100.0, 60.0, 100.0])
-        problem, _, result = small_house(humidity, defrost)
-        plan: Plan = result.plan
+        problem, objective, result = small_house(humidity, defrost)
+        plan = result.plan
         plan.thermal_heat_w[0] = [0.0, 1500.0, 4000.0, 4500.0]
         start = to_datetime("2026-12-07T22:00:00+01:00", in_timezone="Europe/Berlin")
-        grid = SimpleNamespace(observation=start, slot_start=lambda s: start.add(minutes=15 * s))
-        info = SimpleNamespace(
-            zone_id="living", source_id="ac", params=problem.thermal[0], bands=(BAND,) * 4
+        grid = build_time_grid(
+            interval_seconds=900,
+            horizon_hours=1,
+            tail_horizon_hours=0,
+            prediction_hours=1,
+            start=start,
+            observation=start,
         )
-        task = SimpleNamespace(grid=grid, problem=problem, thermal=(info,))
+        info = ThermalDeviceInfo(
+            zone_id="living",
+            source_id="ac",
+            params=problem.thermal[0],
+            bands=(BAND,) * problem.slots,
+            comfort_eur_per_kh=0.0,
+            protection_eur_per_kh=0.0,
+        )
+        task = PlanningTask(
+            problem=problem,
+            objective=objective.settings,
+            search=SEARCH,
+            space=SearchSpace(),
+            grid=grid,
+            forecasts=Forecasts(
+                pv_wh=problem.pv_wh,
+                load_wh=problem.load_wh,
+                price_per_wh=problem.import_price_per_wh,
+                tariff_per_wh=problem.feed_in_tariff_per_wh,
+                control_slots=problem.slots,
+            ),
+            thermal=(info,),
+        )
         (control,) = thermal_plans_of(task, plan, simulate(problem, plan), 600)
         return problem.thermal[0], control
 
@@ -365,7 +397,8 @@ class TestThermalPlanOutput:
         for slot, heat in ((1, 1500.0), (3, 4500.0)):
             expected = unit.defrost_at(slot, heat)
             assert values[slot] == pytest.approx(expected)
-            assert values[slot][2] > 0.0
+            probability = values[slot][2]
+            assert probability is not None and probability > 0.0
         assert values[2] == (0.0, 0.0, 0.0)  # dry slot
         dumped = control.model_dump(mode="json")
         assert dumped["intervals"][3]["defrost_probability"] == pytest.approx(values[3][2])
