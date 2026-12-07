@@ -18,7 +18,7 @@ from typing import (
     Optional,
     Union,
 )
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urlsplit
 
 import psutil
 import uvicorn
@@ -2531,18 +2531,19 @@ def _sanitize_redirect_path(path: str) -> Optional[str]:
     if lowered.startswith(("http://", "https://", "//")) or "://" in lowered:
         return None
     # Prevent directory traversal outside the intended root
-    parts = [p for p in cleaned.split("/") if p not in ("", ".")]
-    depth = 0
-    for p in parts:
-        if p == "..":
-            depth -= 1
+    segments = [segment for segment in cleaned.split("/") if segment not in ("", ".")]
+    parts: list[str] = []
+    for segment in segments:
+        if segment == "..":
+            if not parts:
+                return None
+            parts.pop()
         else:
-            depth += 1
-        if depth < 0:
-            return None
+            parts.append(segment)
     safe_path = "/".join(parts)
-    # urljoin treats a colon in the first segment as a scheme, even without "://".
-    # Check after normalization, which can expose a scheme hidden by "./".
+    if safe_path and segments[-1] == "..":
+        safe_path += "/"
+    # Check the normalized first segment before encoding the path.
     parsed = urlsplit(safe_path)
     if parsed.scheme or parsed.netloc:
         return None
@@ -2586,22 +2587,24 @@ def _eosdash_base_url(request: Request) -> Optional[str]:
     if settings.eosdash_public_url:
         return settings.eosdash_public_url.rstrip("/")
     port = settings.eosdash_port or 8504
-    scheme = request.url.scheme
-    if scheme not in ("http", "https"):
-        scheme = "http"
+    scheme = "https" if request.url.scheme == "https" else "http"
     # Request.url honours the Host header and parses bracketed IPv6 correctly.
-    # Proxy scheme handling belongs to the ASGI server's trusted proxy middleware;
-    # do not trust arbitrary raw X-Forwarded-* headers here.
+    # Forwarding headers are handled by the ASGI server and are not read here.
     host = urlsplit(str(request.url)).hostname or ""
     if not host or host in ("0.0.0.0", "::"):  # noqa: S104
         host = str(settings.eosdash_host or settings.host)
         if host in ("0.0.0.0", "::"):  # noqa: S104
             host = get_host_ip()
-    if host.lower() not in _trusted_request_hosts():
+    requested_host = host.lower()
+    # Build the authority from the configured host, the detected host IP or a loopback entry.
+    trusted_host = next(
+        (trusted for trusted in _trusted_request_hosts() if trusted == requested_host), None
+    )
+    if trusted_host is None:
         return None
-    if ":" in host:
-        host = f"[{host}]"
-    return f"{scheme}://{host}:{port}"
+    if ":" in trusted_host:
+        trusted_host = f"[{trusted_host}]"
+    return f"{scheme}://{trusted_host}:{port}"
 
 
 def _eosdash_unknown_page(request: Request, status_code: int) -> HTMLResponse:
@@ -2642,7 +2645,8 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
         safe_path = _sanitize_redirect_path(path)
         if safe_path is None:
             return _eosdash_unknown_page(request, 404)
-        url = urljoin(f"{base_url.rstrip('/')}/", safe_path)
+        # Append an encoded path to the selected base so the request cannot supply URL delimiters.
+        url = f"{base_url}/" + quote(safe_path, safe="/")
         return RedirectResponse(url=url, status_code=303)
 
     # Redirect the root URL to the site map
