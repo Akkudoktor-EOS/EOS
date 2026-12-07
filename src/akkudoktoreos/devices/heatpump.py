@@ -198,46 +198,44 @@ class HeatPumpDefrostSettings(HeatPumpModel):
         default="off",
         description=(
             "off: no defrost correction. html_heuristic: static COP penalty of an HTML sizing "
-            "tool (fixed-COP path only). frost_physics: expected defrosts per run hour from "
-            "frost physics, lambda = k * max(0, (RH - d)/100 * e_w(T) - e_i(T_reg)) with "
-            "T_reg = T - (a + c * load share) where T_reg < 0 C; adds lambda * E as electricity "
-            "on both planning paths (operating points and fixed COP)."
+            "tool (fixed-COP path only). frost_physics: expected defrosts per run hour "
+            "lambda = lambda0 * frost zone(T) * humidity gate(RH); adds lambda * E as "
+            "electricity on both planning paths (operating points and fixed COP)."
         ),
     )
     allow_unknown_cop_basis: bool = Field(default=False, strict=True)
-    frost_rate_per_hour_hpa: FiniteNumber = Field(
-        default=0.226,
+    frost_rate_per_run_hour: FiniteNumber = Field(
+        default=0.58,
         ge=0,
         description=(
-            "frost_physics k: defrosts per run hour and hPa of vapour-pressure excess over ice. "
-            "Default fitted on 452 defrosts of one split air conditioner over 3.5 winters."
+            "frost_physics lambda0: defrosts per run hour inside the frost zone at saturated "
+            "air. Default from one split air conditioner (452 defrosts, 3.5 winters)."
         ),
     )
-    frost_offset_k: FiniteNumber = Field(
-        default=3.0,
-        ge=0,
+    frost_zone_full_below_c: FiniteNumber = Field(
+        default=1.0,
+        description="Outdoor temperature below which the frost zone is complete [°C].",
+    )
+    frost_zone_end_c: FiniteNumber = Field(
+        default=5.0,
         description=(
-            "frost_physics a: evaporator temperature below outdoor air at zero load [K]. "
-            "Default from a split air conditioner."
+            "Outdoor temperature from which no frost forms [°C]; the zone falls linearly "
+            "between frost_zone_full_below_c and this value."
         ),
     )
-    frost_load_offset_k: FiniteNumber = Field(
-        default=5.26,
+    frost_humidity_gate_start_percent: FiniteNumber = Field(
+        default=80.0,
         ge=0,
-        description=(
-            "frost_physics c: additional evaporator depression at full load share [K]. The "
-            "load share is electric power over the largest electric power of the operating "
-            "points (fixed-COP path: heat over maximum heat). Default from a split air "
-            "conditioner: 2 K per kW times its 2.63 kW maximum."
-        ),
+        le=100,
+        description="Relative humidity below which no frost forms [%].",
     )
-    frost_humidity_offset_percent: FiniteNumber = Field(
-        default=3.0,
+    frost_humidity_gate_full_percent: FiniteNumber = Field(
+        default=100.0,
         ge=0,
         le=100,
         description=(
-            "frost_physics d: humidity points subtracted from the forecast relative humidity "
-            "(forecast bias near saturation). Default from a split air conditioner."
+            "Relative humidity at which the full rate applies [%]; linear from "
+            "frost_humidity_gate_start_percent."
         ),
     )
     frost_energy_per_defrost_kwh: FiniteNumber | None = Field(
@@ -249,6 +247,17 @@ class HeatPumpDefrostSettings(HeatPumpModel):
             "conditioner measured 0.29 kWh."
         ),
     )
+
+    @model_validator(mode="after")
+    def validate_frost_ramps(self) -> Self:
+        """Require ascending ramps of the frost zone and the humidity gate."""
+        if self.frost_zone_end_c <= self.frost_zone_full_below_c:
+            raise ValueError("frost_zone_end_c must exceed frost_zone_full_below_c")
+        if self.frost_humidity_gate_full_percent <= self.frost_humidity_gate_start_percent:
+            raise ValueError(
+                "frost_humidity_gate_full_percent must exceed frost_humidity_gate_start_percent"
+            )
+        return self
 
 
 class HeatPumpPerformance(HeatPumpModel):
@@ -501,47 +510,38 @@ def calculate_dew_point(temperature_c: float, relative_humidity: float) -> float
     return 243.12 * alpha / (17.62 - alpha)
 
 
-def saturation_vapor_pressure_water_hpa(temperature_c: float) -> float:
-    """Return the Magnus saturation vapour pressure over (supercooled) water [hPa]."""
-    return 6.112 * math.exp(17.62 * temperature_c / (243.12 + temperature_c))
-
-
-def saturation_vapor_pressure_ice_hpa(temperature_c: float) -> float:
-    """Return the Magnus saturation vapour pressure over ice [hPa]."""
-    return 6.112 * math.exp(22.46 * temperature_c / (272.62 + temperature_c))
-
-
 def frost_defrost_rate_per_hour(
     outdoor_c: float,
     relative_humidity: float,
-    load_share: float,
     settings: HeatPumpDefrostSettings,
 ) -> float:
     """Return the expected defrosts per run hour of the ``frost_physics`` rule.
 
-    ``lambda = k * max(0, (RH - d)/100 * e_w(T) - e_i(T_reg))`` with the evaporator
-    temperature ``T_reg = T - (a + c * load_share)``; zero where ``T_reg >= 0`` (no ice).
-    The rate of frost growth is proportional to the vapour-pressure excess of the outdoor air
-    over ice at the evaporator surface. It predicts how many defrosts, not when they happen.
+    ``lambda = lambda0 * zone(T) * gate(RH)``. The zone is 1 below ``frost_zone_full_below_c``
+    and falls linearly to 0 at ``frost_zone_end_c``; the gate is 0 below
+    ``frost_humidity_gate_start_percent`` and rises linearly to 1 at
+    ``frost_humidity_gate_full_percent``. Physics decides where frost can form; inside that zone
+    the defrost control of the unit sets a roughly constant pace. It predicts how many defrosts,
+    not when they happen, and it does not depend on the load (the higher power before a defrost
+    is a consequence of the ice, not its cause).
 
     Args:
         outdoor_c: Outdoor air temperature [°C].
-        relative_humidity: Relative humidity of the outdoor air over water [%].
-        load_share: Electric load share of the compressor (0 ... 1).
-        settings: Parameters k, a, c, d of the rule.
+        relative_humidity: Relative humidity of the outdoor air [%].
+        settings: lambda0 and the two ramps.
     """
     outdoor = _finite(outdoor_c, "Outdoor temperature")
     humidity = _finite(relative_humidity, "Relative humidity")
     if not 0 <= humidity <= 100:
         raise ValueError("Relative humidity must be in [0,100]")
-    share = min(max(_finite(load_share, "Load share"), 0.0), 1.0)
-    evaporator = outdoor - (settings.frost_offset_k + settings.frost_load_offset_k * share)
-    if evaporator >= 0.0:
-        return 0.0
-    excess = (humidity - settings.frost_humidity_offset_percent) / 100.0 * (
-        saturation_vapor_pressure_water_hpa(outdoor)
-    ) - saturation_vapor_pressure_ice_hpa(evaporator)
-    return settings.frost_rate_per_hour_hpa * max(excess, 0.0)
+    full, end = settings.frost_zone_full_below_c, settings.frost_zone_end_c
+    zone = min(max((end - outdoor) / (end - full), 0.0), 1.0)
+    start, top = (
+        settings.frost_humidity_gate_start_percent,
+        settings.frost_humidity_gate_full_percent,
+    )
+    gate = min(max((humidity - start) / (top - start), 0.0), 1.0)
+    return settings.frost_rate_per_run_hour * zone * gate
 
 
 def frost_energy_per_defrost_kwh(
@@ -752,11 +752,7 @@ def evaluate_heat_pump(
         elif thermal_load_w is None:
             flags.append("defrost_correction_skipped_missing_inputs")
         elif maximum > 0 and thermal_load_w > 0 and humidity is not None:
-            load_factor = min(1.0, thermal_load_w / maximum)
-            evaporator = outdoor - (
-                settings.frost_offset_k + settings.frost_load_offset_k * load_factor
-            )
-            rate = frost_defrost_rate_per_hour(outdoor, humidity, load_factor, settings)
+            rate = frost_defrost_rate_per_hour(outdoor, humidity, settings)
             electric = thermal_load_w / cop
             extra = rate * frost_energy_per_defrost_kwh(profile, settings) * 1000.0
             multiplier = electric / (electric + extra)

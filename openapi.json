@@ -10482,7 +10482,7 @@
         "properties": {
           "mode": {
             "default": "off",
-            "description": "off: no defrost correction. html_heuristic: static COP penalty of an HTML sizing tool (fixed-COP path only). frost_physics: expected defrosts per run hour from frost physics, lambda = k * max(0, (RH - d)/100 * e_w(T) - e_i(T_reg)) with T_reg = T - (a + c * load share) where T_reg < 0 C; adds lambda * E as electricity on both planning paths (operating points and fixed COP).",
+            "description": "off: no defrost correction. html_heuristic: static COP penalty of an HTML sizing tool (fixed-COP path only). frost_physics: expected defrosts per run hour lambda = lambda0 * frost zone(T) * humidity gate(RH); adds lambda * E as electricity on both planning paths (operating points and fixed COP).",
             "enum": [
               "off",
               "html_heuristic",
@@ -10509,33 +10509,39 @@
             "description": "frost_physics E: extra electricity per defrost [kWh]; the heat output stays unchanged. None: 0.08 kWh per kW of the largest heat of the profile. A split air conditioner measured 0.29 kWh.",
             "title": "Frost Energy Per Defrost Kwh"
           },
-          "frost_humidity_offset_percent": {
-            "default": 3.0,
-            "description": "frost_physics d: humidity points subtracted from the forecast relative humidity (forecast bias near saturation). Default from a split air conditioner.",
+          "frost_humidity_gate_full_percent": {
+            "default": 100.0,
+            "description": "Relative humidity at which the full rate applies [%]; linear from frost_humidity_gate_start_percent.",
             "maximum": 100.0,
             "minimum": 0.0,
-            "title": "Frost Humidity Offset Percent",
+            "title": "Frost Humidity Gate Full Percent",
             "type": "number"
           },
-          "frost_load_offset_k": {
-            "default": 5.26,
-            "description": "frost_physics c: additional evaporator depression at full load share [K]. The load share is electric power over the largest electric power of the operating points (fixed-COP path: heat over maximum heat). Default from a split air conditioner: 2 K per kW times its 2.63 kW maximum.",
+          "frost_humidity_gate_start_percent": {
+            "default": 80.0,
+            "description": "Relative humidity below which no frost forms [%].",
+            "maximum": 100.0,
             "minimum": 0.0,
-            "title": "Frost Load Offset K",
+            "title": "Frost Humidity Gate Start Percent",
             "type": "number"
           },
-          "frost_offset_k": {
-            "default": 3.0,
-            "description": "frost_physics a: evaporator temperature below outdoor air at zero load [K]. Default from a split air conditioner.",
+          "frost_rate_per_run_hour": {
+            "default": 0.58,
+            "description": "frost_physics lambda0: defrosts per run hour inside the frost zone at saturated air. Default from one split air conditioner (452 defrosts, 3.5 winters).",
             "minimum": 0.0,
-            "title": "Frost Offset K",
+            "title": "Frost Rate Per Run Hour",
             "type": "number"
           },
-          "frost_rate_per_hour_hpa": {
-            "default": 0.226,
-            "description": "frost_physics k: defrosts per run hour and hPa of vapour-pressure excess over ice. Default fitted on 452 defrosts of one split air conditioner over 3.5 winters.",
-            "minimum": 0.0,
-            "title": "Frost Rate Per Hour Hpa",
+          "frost_zone_end_c": {
+            "default": 5.0,
+            "description": "Outdoor temperature from which no frost forms [\u00b0C]; the zone falls linearly between frost_zone_full_below_c and this value.",
+            "title": "Frost Zone End C",
+            "type": "number"
+          },
+          "frost_zone_full_below_c": {
+            "default": 1.0,
+            "description": "Outdoor temperature below which the frost zone is complete [\u00b0C].",
+            "title": "Frost Zone Full Below C",
             "type": "number"
           }
         },
