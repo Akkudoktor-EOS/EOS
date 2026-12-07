@@ -536,7 +536,13 @@ def thermal_plans_of(
         if protection is None:
             protection = np.full(slots, -np.inf)
         intervals = []
+        # Defrost columns only with frost_physics (expected defrosts at the planned heat).
+        frost = getattr(info.params, "defrost_rate_per_hour", None) is not None
+        heat_plan = plan.thermal_heat_w[number] if frost else None
         for slot in range(slots):
+            defrost = (
+                None if heat_plan is None else info.params.defrost_at(slot, float(heat_plan[slot]))
+            )
             band = info.bands[slot]
             next_slot = min(slot + 1, slots - 1)
             following = info.bands[next_slot]
@@ -559,6 +565,9 @@ def thermal_plans_of(
                     start_datetime=task.grid.slot_start(slot),
                     end_datetime=task.grid.slot_start(slot + 1),
                     heating_allowed=not barred,
+                    defrost_rate_per_run_hour=None if defrost is None else defrost[0],
+                    defrost_extra_electric_w=None if defrost is None else defrost[1],
+                    defrost_probability=None if defrost is None else defrost[2],
                 )
             )
         last_end = intervals[-1].end_datetime
@@ -573,6 +582,7 @@ def thermal_plans_of(
                 issued_at=now,
                 valid_until=valid_until,
                 intervals=tuple(intervals),
+                defrost_flags=tuple(getattr(info.params, "defrost_flags", ())),
             )
         )
     return tuple(plans)

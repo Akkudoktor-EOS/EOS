@@ -114,6 +114,12 @@ class ThermalParams:
             the shortfall (``UNDER_TIER_WIDTHS_K``) and slot, relative to the comfort price: the
             presence probability of the slot times the tier price over the comfort price.
             None = 1, the shortfall is priced at the comfort price.
+        defrost_rate_per_hour: ``(slots, points)`` expected defrosts per run hour at each
+            operating point (defrost mode ``frost_physics``); None without it. Output only: the
+            electricity of the defrosts is already part of ``operating_electric_w``.
+        defrost_electric_w: ``(slots, points)`` part of ``operating_electric_w`` that the
+            defrosts add at each point [W]; None without ``frost_physics``.
+        defrost_flags: Quality flags of the defrost correction (why it was skipped, if so).
     """
 
     initial_temperature_c: np.ndarray
@@ -140,6 +146,9 @@ class ThermalParams:
     reference_heat_w: float = 0.0
     under_weight: Optional[np.ndarray] = None
     name: str = "heat_pump"
+    defrost_rate_per_hour: Optional[np.ndarray] = None
+    defrost_electric_w: Optional[np.ndarray] = None
+    defrost_flags: tuple[str, ...] = ()
     _arrays: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -180,6 +189,9 @@ class ThermalParams:
         points = self.operating_heat_w.shape[1]
         as_float("operating_heat_w", (slots, points))
         as_float("operating_electric_w", (slots, points))
+        for name in ("defrost_rate_per_hour", "defrost_electric_w"):
+            if getattr(self, name) is not None:
+                as_float(name, (slots, points))
         count = np.ascontiguousarray(self.operating_count, dtype=np.int64)
         if count.shape != (slots,) or np.any(count < 0) or np.any(count > points):
             raise ValueError("operating_count needs one value in 0 ... points per slot.")
@@ -265,6 +277,37 @@ class ThermalParams:
             if count > 0 and not (self.blocked is not None and self.blocked[slot]):
                 top[slot] = self.operating_heat_w[slot, count - 1]
         return top
+
+    def defrost_at(self, slot: int, heat_w: float) -> Optional[tuple[float, float, float]]:
+        """Return the expected defrosts of a slot at a planned heat; None without ``frost_physics``.
+
+        Returns:
+            ``(rate, extra_w, probability)``: defrosts per run hour at the planned operating
+            point (below the first point the compressor runs that point for part of the slot;
+            without heat the rate of the first point), the slot mean of the electricity they add
+            [W], and the probability of at least one defrost in the slot,
+            ``1 - exp(-rate * run share * hours)``.
+        """
+        if self.defrost_rate_per_hour is None or self.defrost_electric_w is None:
+            return None
+        count = int(self.operating_count[slot])
+        if count == 0:
+            return 0.0, 0.0, 0.0
+        heat = self.operating_heat_w[slot, :count]
+        rates = self.defrost_rate_per_hour[slot, :count]
+        extras = self.defrost_electric_w[slot, :count]
+        first = max(float(heat[0]), RUN_TOLERANCE_W)
+        running = not (self.blocked is not None and bool(self.blocked[slot]))
+        if not running or not np.isfinite(heat_w) or heat_w <= RUN_TOLERANCE_W:
+            return float(rates[0]), 0.0, 0.0
+        share = min(heat_w / first, 1.0)
+        if heat_w < first:
+            rate, extra = float(rates[0]), float(extras[0]) * share
+        else:
+            rate = float(np.interp(heat_w, heat, rates))
+            extra = float(np.interp(heat_w, heat, extras))
+        probability = 1.0 - math.exp(-rate * share * float(self.slot_hours[slot]))
+        return rate, extra, probability
 
     def unsupported_heat(self, heat_w: np.ndarray) -> np.ndarray:
         """Return per slot whether the heat is not finite or above the operating table."""

@@ -17,7 +17,10 @@ the matrices come from ``build_distribution_dynamics`` and the performance from
   the run share times the energy of one start, spread over the slot) counts against the limit
   on top (the planning and the check of the plan count it the same way),
 - the comfort bounds and the protection minimum,
-- the reference state of the end value of the stored heat.
+- the reference state of the end value of the stored heat,
+- with the defrost mode ``frost_physics``: the expected defrosts per run hour of every operating
+  point and their electricity ``lambda * E``, added to the compressor power of the point (paired
+  points) or folded into the coefficient of performance (fixed path).
 
 Water and buffer distributions (4-5 states) are rejected.
 """
@@ -34,6 +37,9 @@ from akkudoktoreos.devices.heatpump import (
     HeatPumpElectricalSettings,
     HeatPumpProfile,
     evaluate_heat_pump,
+    frost_defrost_rate_per_hour,
+    frost_energy_per_defrost_kwh,
+    frost_physics_skip_flag,
     get_heat_pump_operating_points,
 )
 from akkudoktoreos.devices.models.thermal import ThermalParams
@@ -171,8 +177,10 @@ def build_thermal_device(
         blocked: True per slot where the heat pump must not run.
         fan_levels: Air distribution: fan level id per slot (default level if omitted).
         source_temperature_c: Source temperature per slot for water or brine sources.
-        relative_humidity: Relative humidity per slot (percent) for the defrost heuristic.
-        defrost: Defrost heuristic of the fixed coefficient of performance path.
+        relative_humidity: Relative humidity per slot (percent) for the defrost correction.
+        defrost: Defrost correction. ``html_heuristic`` acts on the fixed coefficient of
+            performance path only; ``frost_physics`` acts on both paths (see
+            ``HeatPumpDefrostSettings``) and records its rates in the device.
         assumed_thermal_load_fraction: Share of the maximum heat at which the coefficient of
             performance of the fixed path is evaluated (as the planning of the source did).
         protection_min_c: Protection temperature in °C, supplied as a scalar or one value per
@@ -217,6 +225,25 @@ def build_thermal_device(
         raise ValueError("first_slot_fraction must be in (0, 1].")
     electrical = electrical or HeatPumpElectricalSettings()
     defrost = defrost or HeatPumpDefrostSettings()
+    frost = defrost.mode == "frost_physics"
+    defrost_flags: list[str] = []
+    frost_active = False
+    frost_energy_kwh = 0.0
+    largest_electric_w = 0.0
+    if frost:
+        if not profile.heat_pump_type.startswith("air_to_"):
+            raise ValueError("Air frost correction cannot be applied to water or brine sources")
+        defrost_flags.append("defrost_frost_physics_expected_count_not_event_prediction")
+        humidity_ok = humidity_series is not None and bool(np.all(np.isfinite(humidity_series)))
+        skip = frost_physics_skip_flag(profile, defrost, humidity_ok)
+        if skip is not None:
+            defrost_flags.append(skip)
+        else:
+            frost_active = True
+            frost_energy_kwh = frost_energy_per_defrost_kwh(profile, defrost)
+            largest_electric_w = max(
+                (p.electric_power_w for p in profile.operating_points), default=0.0
+            )
     seconds = np.full(slots, float(slot_seconds))
     seconds[0] *= first_slot_fraction
     hours = seconds / 3600.0
@@ -247,6 +274,8 @@ def build_thermal_device(
     points = np.zeros((slots, MAX_OPERATING_POINTS))
     electric = np.zeros((slots, MAX_OPERATING_POINTS))
     count = np.zeros(slots, dtype=np.int64)
+    rates = np.zeros((slots, MAX_OPERATING_POINTS)) if frost_active else None
+    extras = np.zeros((slots, MAX_OPERATING_POINTS)) if frost_active else None
     for slot in range(slots):
         record = WeatherDataRecord(
             weather_temp_air=float(outdoor[slot]),
@@ -263,6 +292,22 @@ def build_thermal_device(
                 raise ValueError(f"At most {MAX_OPERATING_POINTS} operating points per slot.")
             heat = [p.thermal_power_w for p in table]
             power = [p.electric_power_w for p in table]
+            rate = [0.0] * len(heat)
+            extra = [0.0] * len(heat)
+            if frost_active and humidity_series is not None and largest_electric_w > 0:
+                # Load share of a point = its electric power over the largest of the profile, so
+                # T_reg = T - (a + c * P / P_max) falls by the same K per kW in every slice.
+                rate = [
+                    frost_defrost_rate_per_hour(
+                        float(outdoor[slot]),
+                        float(humidity_series[slot]),
+                        value / largest_electric_w,
+                        defrost,
+                    )
+                    for value in power
+                ]
+                extra = [lam * frost_energy_kwh * 1000.0 for lam in rate]
+                power = [value + add for value, add in zip(power, extra, strict=True)]
         else:
             rating = evaluate_heat_pump(
                 profile, record, float(delivery[slot]), source_temperature_c=source
@@ -284,17 +329,35 @@ def build_thermal_device(
             high = performance.max_thermal_power_w
             heat = [low, high] if high > low else [high]
             power = [h / performance.cop for h in heat]
+            # frost_physics folds lambda * E into the coefficient of performance at the assumed
+            # load (P / (P + lambda E)); the extra of a point is what that adds to its power.
+            raw_cop = performance.cop / performance.defrost_multiplier
+            rate = [performance.defrost_rate_per_hour or 0.0] * len(heat)
+            extra = [value - h / raw_cop for value, h in zip(power, heat, strict=True)]
+            if frost:
+                for flag in performance.quality_flags:
+                    if flag.startswith("defrost_") and flag not in defrost_flags:
+                        defrost_flags.append(flag)
         if max_electric_power_w is not None:
             compressor_w = (
                 max_electric_power_w - fixed[slot] - (electrical.running_auxiliary_power_w or 0.0)
             )
+            uncut_heat = heat
             heat, power = _within_electric_limit(heat, power, compressor_w)
+            if rates is not None and heat:
+                rate = list(np.interp(heat, uncut_heat, rate))
+                extra = list(np.interp(heat, uncut_heat, extra))
         count[slot] = len(heat)
         if heat:
             points[slot, : len(heat)] = heat
             points[slot, len(heat) :] = heat[-1]
             electric[slot, : len(power)] = power
             electric[slot, len(power) :] = power[-1]
+            if rates is not None and extras is not None:
+                rates[slot, : len(heat)] = rate
+                rates[slot, len(heat) :] = rate[-1]
+                extras[slot, : len(heat)] = extra
+                extras[slot, len(heat) :] = extra[-1]
 
     lower = np.array([band.min_temperature_c for band in comfort_bands])
     upper = np.array([band.max_temperature_c for band in comfort_bands])
@@ -339,4 +402,7 @@ def build_thermal_device(
         reference_heat_w=reference_heat,
         max_electric_power_w=math.inf if max_electric_power_w is None else max_electric_power_w,
         under_weight=under_weight,
+        defrost_rate_per_hour=rates,
+        defrost_electric_w=extras,
+        defrost_flags=tuple(defrost_flags),
     )
