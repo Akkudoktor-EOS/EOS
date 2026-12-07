@@ -135,3 +135,43 @@ def test_predict_respects_capacity_feature_arrival_and_expiry():
     assert result.iloc[-1] == pred.iloc[-1]
     features.loc[features.index[0], "feature_available_at"] = issue + pd.Timedelta(minutes=1)
     assert model.predict(pred, sky, features, issue, pred).iloc[0] == pred.iloc[0]
+
+
+def test_fit_accepts_iso_strings_mixed_with_and_without_fractional_seconds():
+    samples = training()
+    cutoff = pd.Timestamp("2026-09-15T00:00:00Z")
+    expected = LocalPVTrendModel().fit(samples, cutoff).coefficients[15]
+    text = samples.copy()
+    for column in ("issue", "time", "target_available_at", "feature_available_at"):
+        text[column] = [stamp.isoformat() for stamp in samples[column]]
+    # PVLearningStore.dump() uses isoformat(), which drops a zero fractional part.
+    text.loc[text.index[0], "feature_available_at"] = "2026-09-01T08:05:00.243000+00:00"
+    assert "." not in text.issue.iloc[0]
+    assert "." in text.feature_available_at.iloc[0]
+    assert "." not in text.feature_available_at.iloc[1]
+    fitted = LocalPVTrendModel().fit(text, cutoff)
+    assert fitted.coefficients, "fit must not raise on mixed ISO formats"
+    np.testing.assert_allclose(fitted.coefficients[15], expected, rtol=0.05, atol=0.05)
+    # and the reverse mix: first value without fraction, a later one with.
+    text.loc[text.index[0], "feature_available_at"] = samples.feature_available_at.iloc[
+        0
+    ].isoformat()
+    text.loc[text.index[5], "feature_available_at"] = "2026-09-01T13:05:00.5+00:00"
+    assert LocalPVTrendModel().fit(text, cutoff).coefficients
+
+
+def test_history_available_at_strings_with_mixed_fractional_seconds():
+    issue, hist, pred, sky = case()
+    expected = local_trend_features(hist, pred, sky, issue)
+    text = hist.copy()
+    text["available_at"] = [stamp.isoformat() for stamp in hist.available_at]
+    text.loc[text.index[0], "available_at"] = (
+        hist.available_at.iloc[0] + pd.Timedelta(milliseconds=243)
+    ).isoformat()
+    assert "." in text.available_at.iloc[0]
+    assert "." not in text.available_at.iloc[1]
+    result = local_trend_features(text, pred, sky, issue)
+    pd.testing.assert_frame_equal(result, expected)
+    reverse = text.iloc[::-1].copy()
+    assert "." not in reverse.available_at.iloc[0]
+    apply_local_nowcast(pred, sky, reverse, issue)
