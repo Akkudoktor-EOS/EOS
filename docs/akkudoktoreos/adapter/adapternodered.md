@@ -160,6 +160,23 @@ when checking raw prices, including daylight-saving transition days.
 Prediction recovery must not send device commands or change operator permissions.
 Keep existing handling for failed or stale plans until a new successful plan arrives.
 
+### Reuse a valid thermal plan during a failed poll
+
+An external heat controller can poll `GET /v1/energy-management/thermal-plan`.
+If a poll fails, keep the last accepted proposal only while its local lease and
+the EOS plan are valid. A failed poll never renews either deadline. A successful
+response that withdraws the plan clears the proposal immediately.
+
+During continuous control, changing only a local fan limit can keep a valid
+proposal active. Update the controller revision and fan limit together and
+preserve the existing expiry. Keep the existing invalidation rules for changes
+to heating permission, the heating operation, or active presence overrides.
+
+Use `heating_allowed` and the temperature bounds from the current interval when
+executing the plan. A controller can account for sensor quantization when
+choosing between plan tracking and recovery near the lower bound. Keep this
+tolerance in the device controller and continue enforcing the upper limit.
+
 ### Summary
 
 * **EOS** focuses on **forecasting, simulation, and optimisation**
