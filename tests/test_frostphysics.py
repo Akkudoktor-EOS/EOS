@@ -18,7 +18,12 @@ from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.thermal import ThermalParams
 from akkudoktoreos.optimization.kernel import PlanningProblem
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
-from akkudoktoreos.optimization.search import DeviceSearch, SearchResult, SearchSettings, check_plan
+from akkudoktoreos.optimization.search import (
+    DeviceSearch,
+    SearchResult,
+    SearchSettings,
+    check_plan,
+)
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.thermal.planninginput import build_thermal_device
 from akkudoktoreos.thermal.thermaldistribution import DirectDistributionSettings
