@@ -134,6 +134,62 @@ vehicles and appliances are planned anyway, the log carries a warning, and the s
 `warnings` entry with the code `thermal_not_planned`, the heat source ids and the cause. Water and
 buffer distributions are not supported yet.
 
+#### Defrost: `frost_physics`
+
+An air-source heat pump frosts up below about 5 °C in humid air and has to defrost. With
+`heat_pump.defrost.mode` = `frost_physics` the planner counts the expected electricity of these
+defrosts. The rule gives the expected defrosts per run hour:
+
+- `lambda = k * max(0, (RH - d)/100 * e_w(T) - e_i(T_reg))`, zero where `T_reg >= 0 °C`
+- `T_reg = T - (a + c * load share)`: the evaporator is colder than the outdoor air `T`, the more
+  so the harder the compressor works
+- `e_w(T) = 6.112 * exp(17.62 T / (243.12 + T))` and `e_i(T) = 6.112 * exp(22.46 T / (272.62 + T))`
+  [hPa], the saturation vapour pressure over water and over ice
+- `RH`: the relative humidity forecast of the slot (`weather_relative_humidity`)
+
+Each defrost costs the energy `E`; the heat output stays as rated (the unit keeps heating the room
+on average). With paired `operating_points` every point gets `lambda * E` added to its electric
+power, with its own load share (electric power over the largest electric power of the
+operating points). The planner then weighs the extra electricity of high load and humid slots
+directly, and the program stays linear. The fixed-COP path divides the COP by
+`(P + lambda * E) / P` at the assumed load (load share = heat over maximum heat).
+
+<!-- pyml disable line-length -->
+| Field of `heat_pump.defrost` | Rule | Default |
+| --- | --- | --- |
+| `frost_rate_per_hour_hpa` | k | 0.226 defrosts per run hour and hPa |
+| `frost_offset_k` | a | 3 K |
+| `frost_load_offset_k` | c | 5.26 K (2 K per kW at 2.63 kW) |
+| `frost_humidity_offset_percent` | d | 3 % |
+| `frost_energy_per_defrost_kwh` | E | none: 0.08 kWh per kW of the largest heat of the profile |
+<!-- pyml enable line-length -->
+
+The defaults come from one split air conditioner (452 defrosts over 3.5 winters; it used 0.29 kWh
+per defrost). For another unit at least `frost_load_offset_k` (2 K per kW of its largest electric
+power) and `frost_energy_per_defrost_kwh` should be adapted. The rule predicts how many defrosts
+happen, not when.
+
+Nothing is added, and `defrost_flags` of the thermal plan says why, when:
+
+- `cop_includes_defrost` is `true` (`defrost_correction_skipped_already_in_cop`). Rating points
+  measured to EN 14511 at A2/W35 or A2 (indoor air) with 84 % RH already contain the defrosts;
+  such a profile must not be corrected again. Operating points from steady runs without defrost
+  are `false`.
+- `cop_includes_defrost` is unset and `allow_unknown_cop_basis` is `false`
+  (`defrost_correction_skipped_unknown_cop_basis`).
+- the humidity forecast is missing for a slot of the horizon
+  (`defrost_correction_skipped_missing_humidity`); no humidity is assumed.
+
+`GET /v1/energy-management/thermal-plan` gives per interval (null without the mode):
+
+<!-- pyml disable line-length -->
+| Field | Meaning |
+| --- | --- |
+| `defrost_rate_per_run_hour` | Expected defrosts per run hour at the planned operating point |
+| `defrost_extra_electric_w` | Slot mean of the electricity the defrosts add at the planned run share [W] |
+| `defrost_probability` | Probability of at least one defrost in the interval, `1 - exp(-lambda * run share * hours)` |
+<!-- pyml enable line-length -->
+
 ## Output
 
 Run `POST /v1/energy-management/run` or `ems.run()`; the automatic

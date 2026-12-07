@@ -10481,24 +10481,68 @@
       "HeatPumpDefrostSettings": {
         "properties": {
           "mode": {
-            "type": "string",
+            "default": "off",
+            "description": "off: no defrost correction. html_heuristic: static COP penalty of an HTML sizing tool (fixed-COP path only). frost_physics: expected defrosts per run hour from frost physics, lambda = k * max(0, (RH - d)/100 * e_w(T) - e_i(T_reg)) with T_reg = T - (a + c * load share) where T_reg < 0 C; adds lambda * E as electricity on both planning paths (operating points and fixed COP).",
             "enum": [
               "off",
-              "html_heuristic"
+              "html_heuristic",
+              "frost_physics"
             ],
             "title": "Mode",
-            "default": "off"
+            "type": "string"
           },
           "allow_unknown_cop_basis": {
-            "type": "boolean",
+            "default": false,
             "title": "Allow Unknown Cop Basis",
-            "default": false
+            "type": "boolean"
+          },
+          "frost_energy_per_defrost_kwh": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "frost_physics E: extra electricity per defrost [kWh]; the heat output stays unchanged. None: 0.08 kWh per kW of the largest heat of the profile. A split air conditioner measured 0.29 kWh.",
+            "title": "Frost Energy Per Defrost Kwh"
+          },
+          "frost_humidity_offset_percent": {
+            "default": 3.0,
+            "description": "frost_physics d: humidity points subtracted from the forecast relative humidity (forecast bias near saturation). Default from a split air conditioner.",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Frost Humidity Offset Percent",
+            "type": "number"
+          },
+          "frost_load_offset_k": {
+            "default": 5.26,
+            "description": "frost_physics c: additional evaporator depression at full load share [K]. The load share is electric power over the largest electric power of the operating points (fixed-COP path: heat over maximum heat). Default from a split air conditioner: 2 K per kW times its 2.63 kW maximum.",
+            "minimum": 0.0,
+            "title": "Frost Load Offset K",
+            "type": "number"
+          },
+          "frost_offset_k": {
+            "default": 3.0,
+            "description": "frost_physics a: evaporator temperature below outdoor air at zero load [K]. Default from a split air conditioner.",
+            "minimum": 0.0,
+            "title": "Frost Offset K",
+            "type": "number"
+          },
+          "frost_rate_per_hour_hpa": {
+            "default": 0.226,
+            "description": "frost_physics k: defrosts per run hour and hPa of vapour-pressure excess over ice. Default fitted on 452 defrosts of one split air conditioner over 3.5 winters.",
+            "minimum": 0.0,
+            "title": "Frost Rate Per Hour Hpa",
+            "type": "number"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "HeatPumpDefrostSettings",
-        "description": "Opt-in HTML frost heuristic; unknown COP test basis requires explicit consent.\n\nIf COP already includes defrost, it is never penalized a second time. No\ncycling penalty, minimum-power estimate or capacity derating is invented."
+        "description": "Opt-in defrost correction; unknown COP test basis requires explicit consent.\n\nIf COP already includes defrost, it is never penalized a second time. No\ncycling penalty, minimum-power estimate or capacity derating is invented.\n``frost_physics`` needs the relative humidity forecast; without it nothing is added."
       },
       "HeatPumpElectricalSettings": {
         "properties": {
@@ -18605,31 +18649,68 @@
       "TemperatureInterval": {
         "properties": {
           "min_temperature_c": {
-            "type": "number",
-            "title": "Min Temperature C"
+            "title": "Min Temperature C",
+            "type": "number"
           },
           "target_temperature_c": {
-            "type": "number",
-            "title": "Target Temperature C"
+            "title": "Target Temperature C",
+            "type": "number"
           },
           "max_temperature_c": {
-            "type": "number",
-            "title": "Max Temperature C"
+            "title": "Max Temperature C",
+            "type": "number"
           },
           "start_datetime": {
-            "type": "string",
             "format": "date-time",
-            "title": "Start Datetime"
+            "title": "Start Datetime",
+            "type": "string"
           },
           "end_datetime": {
-            "type": "string",
             "format": "date-time",
-            "title": "End Datetime"
+            "title": "End Datetime",
+            "type": "string"
           },
           "heating_allowed": {
-            "type": "boolean",
+            "default": true,
             "title": "Heating Allowed",
-            "default": true
+            "type": "boolean"
+          },
+          "defrost_extra_electric_w": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defrost Extra Electric W"
+          },
+          "defrost_probability": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defrost Probability"
+          },
+          "defrost_rate_per_run_hour": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defrost Rate Per Run Hour"
           }
         },
         "additionalProperties": false,
@@ -19058,48 +19139,56 @@
       "ThermalPlan": {
         "properties": {
           "zone_id": {
-            "type": "string",
             "minLength": 1,
-            "title": "Zone Id"
+            "title": "Zone Id",
+            "type": "string"
           },
           "plan_id": {
-            "type": "string",
             "minLength": 1,
-            "title": "Plan Id"
+            "title": "Plan Id",
+            "type": "string"
           },
           "source": {
-            "type": "string",
             "minLength": 1,
-            "title": "Source"
+            "title": "Source",
+            "type": "string"
           },
           "revision": {
-            "type": "integer",
             "minimum": 0.0,
-            "title": "Revision"
+            "title": "Revision",
+            "type": "integer"
           },
           "basis_control_revision": {
-            "type": "integer",
             "minimum": 0.0,
-            "title": "Basis Control Revision"
+            "title": "Basis Control Revision",
+            "type": "integer"
           },
           "issued_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Issued At"
+            "title": "Issued At",
+            "type": "string"
           },
           "valid_until": {
-            "type": "string",
             "format": "date-time",
-            "title": "Valid Until"
+            "title": "Valid Until",
+            "type": "string"
           },
           "intervals": {
             "items": {
               "$ref": "#/components/schemas/TemperatureInterval"
             },
-            "type": "array",
             "maxItems": 384,
             "minItems": 1,
-            "title": "Intervals"
+            "title": "Intervals",
+            "type": "array"
+          },
+          "defrost_flags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Defrost Flags",
+            "type": "array"
           }
         },
         "additionalProperties": false,

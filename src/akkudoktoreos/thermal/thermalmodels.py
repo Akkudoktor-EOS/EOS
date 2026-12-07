@@ -158,6 +158,12 @@ class TemperatureInterval(ThermalComfortBand):
     start_datetime: UTCDatetime
     end_datetime: UTCDatetime
     heating_allowed: bool = True
+    # Defrost mode frost_physics only (None otherwise): expected defrosts per run hour at the
+    # planned operating point, the slot mean of the electricity they add at the planned run
+    # share [W], and the probability of at least one defrost in the interval.
+    defrost_rate_per_run_hour: FiniteNumber | None = Field(default=None, ge=0)
+    defrost_extra_electric_w: FiniteNumber | None = Field(default=None, ge=0)
+    defrost_probability: FiniteNumber | None = Field(default=None, ge=0, le=1)
 
     @model_validator(mode="after")
     def check_time_order(self) -> Self:
@@ -185,6 +191,7 @@ class ThermalPlan(ThermalModel):
     issued_at: UTCDatetime
     valid_until: UTCDatetime
     intervals: tuple[TemperatureInterval, ...] = Field(min_length=1, max_length=384)
+    defrost_flags: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def check_lease_and_horizon(self) -> Self:
