@@ -126,16 +126,21 @@ def correct(
         resid = fc.resid_hat
         base = curve(inputs, day, resid)
         d1 = pd.DataFrame({"actual": a, "curve": curve(inputs, day, sa.resid_mw.reindex(d1i))})
+        horizon = sa.n.reindex(i)
+        damping = horizon.map(runtime.DAMP)
         # Undamped anchor actually applied to each target hour (normal and scarcity hours can differ).
         anchor: Any = fc.offset
-        if fc.adjustment is not None:
-            anchor = fc.adjustment / sa.n.reindex(i).map(runtime.DAMP)
+        if fc.adjustment is None:
+            adjustment = damping * fc.offset
+        else:
+            adjustment = fc.adjustment.reindex(i)
+            anchor = adjustment / damping
         frame = pd.DataFrame(
             {
                 "point": fc.point,
                 "rl_gw": resid / 1000,
                 "anchor": anchor,
-                "horizon": sa.n.reindex(i),
+                "horizon": horizon,
                 "curve_up10": curve(inputs, day, resid + 10000) - base,
                 "curve_down10": base - curve(inputs, day, resid - 10000),
             }
@@ -174,6 +179,7 @@ def correct(
             "observed_at": now.isoformat(),
             "hours": [t.isoformat() for t in i],
             "raw": frame.to_dict("list"),
+            "anchor_adjustment_ct": adjustment.tolist(),
             "d1_hours": [t.isoformat() for t in d1i],
             "d1": d1.to_dict("list"),
             "corrected": prediction.tolist(),
