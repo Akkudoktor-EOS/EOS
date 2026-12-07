@@ -13,8 +13,6 @@ from akkudoktoreos.devices.heatpump import (
     evaluate_heat_pump,
     frost_defrost_rate_per_hour,
     get_heat_pump_operating_points,
-    saturation_vapor_pressure_ice_hpa,
-    saturation_vapor_pressure_water_hpa,
 )
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.optimization.kernel import PlanningProblem
@@ -26,13 +24,7 @@ from akkudoktoreos.thermal.thermaldistribution import DirectDistributionSettings
 from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
 
 FROST = HeatPumpDefrostSettings(mode="frost_physics", frost_energy_per_defrost_kwh=0.29)
-P_MAX = 2340.0  # largest electric power of the test profile [W]
 BAND = ThermalComfortBand(min_temperature_c=20.0, target_temperature_c=21.0, max_temperature_c=23.0)
-
-
-def share(power_w: float) -> float:
-    """Return the load share of an electric power in the test profile."""
-    return power_w / P_MAX
 
 
 def operating_profile(cop_includes_defrost: Optional[bool] = False) -> HeatPumpProfile:
@@ -102,62 +94,46 @@ def device(
 
 
 class TestRule:
-    def test_magnus_pressures(self) -> None:
-        assert saturation_vapor_pressure_water_hpa(0.0) == pytest.approx(6.112)
-        assert saturation_vapor_pressure_ice_hpa(0.0) == pytest.approx(6.112)
-        assert saturation_vapor_pressure_ice_hpa(-5.0) < saturation_vapor_pressure_water_hpa(-5.0)
-
-    @pytest.mark.parametrize("power_w", [460.0, 700.0, 1000.0])
+    @pytest.mark.parametrize("humidity", [80.0, 95.0, 100.0])
     @pytest.mark.parametrize("outdoor_c", [5.0, 6.0, 8.0, 12.0])
-    def test_no_defrost_above_five_degrees_at_usual_load(
-        self, outdoor_c: float, power_w: float
-    ) -> None:
-        # Usual load: up to 1 kW of 2.34 kW; T_reg = T - (3 + 5.26 * share) >= 0 there.
-        rate = frost_defrost_rate_per_hour(outdoor_c, 100.0, power_w / 2631.58, FROST)
-        assert rate == pytest.approx(0.0, abs=1e-12)
+    def test_no_defrost_from_five_degrees(self, outdoor_c: float, humidity: float) -> None:
+        assert frost_defrost_rate_per_hour(outdoor_c, humidity, FROST) == 0.0
 
-    def test_reference_value(self) -> None:
-        # T = -2 C, 100 % RH, 800 W of 2.63 kW: T_reg = -2 - (3 + 5.26 * 0.304) = -6.60 C.
-        load = 800.0 / 2631.58
-        evaporator = -2.0 - (3.0 + 5.26 * load)
-        expected = 0.226 * (
-            0.97 * saturation_vapor_pressure_water_hpa(-2.0)
-            - saturation_vapor_pressure_ice_hpa(evaporator)
-        )
-        assert frost_defrost_rate_per_hour(-2.0, 100.0, load, FROST) == pytest.approx(expected)
-        assert 0.3 < expected < 0.45
+    def test_reference_values(self) -> None:
+        # Zone 1 below 1 C, 0 at 5 C; gate 0 at 80 %, 1 at 100 %; lambda0 0.58 per run hour.
+        assert frost_defrost_rate_per_hour(-2.0, 100.0, FROST) == pytest.approx(0.58)
+        assert frost_defrost_rate_per_hour(3.0, 100.0, FROST) == pytest.approx(0.29)
+        assert frost_defrost_rate_per_hour(-2.0, 90.0, FROST) == pytest.approx(0.29)
+        assert frost_defrost_rate_per_hour(3.0, 90.0, FROST) == pytest.approx(0.145)
 
-    def test_rate_is_positive_in_the_frost_range_and_peaks_below_the_ice_free_limit(self) -> None:
-        # At a fixed load the excess over ice grows up to T_reg = 0 and vanishes above: the
-        # maximum lies just below T = a + c * share, not between -3 and 0 C (see the report).
-        load = share(800.0)
-        temperatures = np.arange(-10.0, 10.01, 0.1)
-        rates = np.array([frost_defrost_rate_per_hour(t, 100.0, load, FROST) for t in temperatures])
-        limit = 3.0 + 5.26 * load
-        assert np.all(rates[(temperatures >= -3.0) & (temperatures <= 0.0)] > 0.3)
-        peak = float(temperatures[int(np.argmax(rates))])
-        assert limit - 0.2 <= peak < limit
-        assert np.all(rates[temperatures >= limit] == 0.0)
+    def test_maximum_between_minus_three_and_zero_at_saturation(self) -> None:
+        temperatures = np.arange(-10.0, 10.01, 0.25)
+        rates = np.array([frost_defrost_rate_per_hour(t, 100.0, FROST) for t in temperatures])
+        band = (temperatures >= -3.0) & (temperatures <= 0.0)
+        assert np.all(rates[band] == rates.max())
+        assert rates.max() == pytest.approx(0.58)
+        assert np.all(np.diff(rates) <= 0.0)  # never rises with the temperature
 
     def test_monotone_in_humidity(self) -> None:
-        for outdoor in (-5.0, -2.0, 0.0, 2.0):
+        for outdoor in (-5.0, -2.0, 0.0, 2.0, 4.0):
             rates = [
-                frost_defrost_rate_per_hour(outdoor, rh, share(800.0), FROST)
+                frost_defrost_rate_per_hour(outdoor, rh, FROST)
                 for rh in np.arange(50.0, 100.01, 1.0)
             ]
             assert np.all(np.diff(rates) >= 0.0)
             assert rates[-1] > 0.0
 
-    def test_monotone_in_load(self) -> None:
-        for outdoor in (-5.0, -2.0, 0.0, 2.0, 4.0):
-            rates = [
-                frost_defrost_rate_per_hour(outdoor, 98.0, load, FROST)
-                for load in np.linspace(0.0, 1.0, 41)
-            ]
-            assert np.all(np.diff(rates) >= 0.0)
-
     def test_dry_air_does_not_frost(self) -> None:
-        assert frost_defrost_rate_per_hour(-2.0, 60.0, share(800.0), FROST) == 0.0
+        assert frost_defrost_rate_per_hour(-2.0, 60.0, FROST) == 0.0
+        assert frost_defrost_rate_per_hour(-2.0, 80.0, FROST) == 0.0
+
+    def test_ramps_must_ascend(self) -> None:
+        with pytest.raises(ValueError, match="frost_zone_end_c"):
+            HeatPumpDefrostSettings(frost_zone_full_below_c=5.0, frost_zone_end_c=5.0)
+        with pytest.raises(ValueError, match="gate"):
+            HeatPumpDefrostSettings(
+                frost_humidity_gate_start_percent=97.0, frost_humidity_gate_full_percent=90.0
+            )
 
 
 class TestOperatingPoints:
@@ -172,7 +148,8 @@ class TestOperatingPoints:
         assert count == len(table)
         assert unit.defrost_flags == ("defrost_frost_physics_expected_count_not_event_prediction",)
         for index, point in enumerate(table):
-            rate = frost_defrost_rate_per_hour(0.0, 100.0, share(point.electric_power_w), FROST)
+            # The same rate at every load: the load does not cause the frost.
+            rate = frost_defrost_rate_per_hour(0.0, 100.0, FROST)
             assert rate > 0.0
             assert unit.defrost_rate_per_hour[0, index] == pytest.approx(rate)
             extra = unit.operating_electric_w[0, index] - off.operating_electric_w[0, index]
@@ -248,7 +225,8 @@ class TestOperatingPoints:
         unit = device(profile, [0.0], [100.0], max_electric_power_w=1500.0)
         count = int(unit.operating_count[0])
         assert unit.operating_electric_w[0, count - 1] == pytest.approx(1500.0)
-        assert unit.defrost_rate_per_hour[0, count - 1] > unit.defrost_rate_per_hour[0, 0]
+        assert unit.defrost_rate_per_hour[0, :count] == pytest.approx(0.58)
+        assert unit.defrost_electric_w[0, :count] == pytest.approx(0.58 * 290.0)
 
     def test_water_source_is_rejected(self) -> None:
         profile = HeatPumpProfile.model_validate(
@@ -264,8 +242,7 @@ class TestFixedCop:
         weather = WeatherDataRecord(weather_temp_air=-2.0, weather_relative_humidity=100.0)
         plain = evaluate_heat_pump(profile, weather, 20.0, thermal_load_w=3000.0)
         frost = evaluate_heat_pump(profile, weather, 20.0, thermal_load_w=3000.0, defrost=FROST)
-        load = 3000.0 / plain.max_thermal_power_w
-        rate = frost_defrost_rate_per_hour(-2.0, 100.0, load, FROST)
+        rate = frost_defrost_rate_per_hour(-2.0, 100.0, FROST)
         electric = 3000.0 / plain.cop
         assert frost.defrost_rate_per_hour == pytest.approx(rate)
         assert frost.defrost_multiplier == pytest.approx(electric / (electric + rate * 290.0))
@@ -294,9 +271,9 @@ class TestPlanOutput:
         assert rate == pytest.approx(rate0)
         assert extra == pytest.approx(unit.defrost_electric_w[0, 0] / 2)
         assert probability == pytest.approx(1.0 - math.exp(-rate0 * 0.5 * 0.25))
-        # Above the first point: interpolated along the table, full run share.
+        # Above the first point: full run share.
         rate, extra, probability = unit.defrost_at(0, 4500.0)
-        assert rate > rate0
+        assert rate == pytest.approx(rate0)
         assert extra == pytest.approx(rate * 290.0)
         assert probability == pytest.approx(1.0 - math.exp(-rate * 0.25))
         # Without heat nothing runs.

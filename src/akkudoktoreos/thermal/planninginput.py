@@ -18,9 +18,10 @@ the matrices come from ``build_distribution_dynamics`` and the performance from
   on top (the planning and the check of the plan count it the same way),
 - the comfort bounds and the protection minimum,
 - the reference state of the end value of the stored heat,
-- with the defrost mode ``frost_physics``: the expected defrosts per run hour of every operating
-  point and their electricity ``lambda * E``, added to the compressor power of the point (paired
-  points) or folded into the coefficient of performance (fixed path).
+- with the defrost mode ``frost_physics``: the expected defrosts per run hour of the slot (from
+  its outdoor temperature and humidity) and their electricity ``lambda * E``, added to the
+  compressor power of every operating point (paired points) or folded into the coefficient of
+  performance (fixed path).
 
 Water and buffer distributions (4-5 states) are rejected.
 """
@@ -229,7 +230,6 @@ def build_thermal_device(
     defrost_flags: list[str] = []
     frost_active = False
     frost_energy_kwh = 0.0
-    largest_electric_w = 0.0
     if frost:
         if not profile.heat_pump_type.startswith("air_to_"):
             raise ValueError("Air frost correction cannot be applied to water or brine sources")
@@ -241,9 +241,6 @@ def build_thermal_device(
         else:
             frost_active = True
             frost_energy_kwh = frost_energy_per_defrost_kwh(profile, defrost)
-            largest_electric_w = max(
-                (p.electric_power_w for p in profile.operating_points), default=0.0
-            )
     seconds = np.full(slots, float(slot_seconds))
     seconds[0] *= first_slot_fraction
     hours = seconds / 3600.0
@@ -294,19 +291,13 @@ def build_thermal_device(
             power = [p.electric_power_w for p in table]
             rate = [0.0] * len(heat)
             extra = [0.0] * len(heat)
-            if frost_active and humidity_series is not None and largest_electric_w > 0:
-                # Load share of a point = its electric power over the largest of the profile, so
-                # T_reg = T - (a + c * P / P_max) falls by the same K per kW in every slice.
-                rate = [
-                    frost_defrost_rate_per_hour(
-                        float(outdoor[slot]),
-                        float(humidity_series[slot]),
-                        value / largest_electric_w,
-                        defrost,
-                    )
-                    for value in power
-                ]
-                extra = [lam * frost_energy_kwh * 1000.0 for lam in rate]
+            if frost_active and humidity_series is not None:
+                # The rate depends on the weather of the slot only, not on the load of a point.
+                lam = frost_defrost_rate_per_hour(
+                    float(outdoor[slot]), float(humidity_series[slot]), defrost
+                )
+                rate = [lam] * len(heat)
+                extra = [lam * frost_energy_kwh * 1000.0] * len(heat)
                 power = [value + add for value, add in zip(power, extra, strict=True)]
         else:
             rating = evaluate_heat_pump(

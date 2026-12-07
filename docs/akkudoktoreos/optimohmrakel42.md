@@ -136,38 +136,41 @@ buffer distributions are not supported yet.
 
 #### Defrost: `frost_physics`
 
-An air-source heat pump frosts up below about 5 °C in humid air and has to defrost. With
+An air-source heat pump frosts up in cold, humid air and has to defrost. With
 `heat_pump.defrost.mode` = `frost_physics` the planner counts the expected electricity of these
-defrosts. The rule gives the expected defrosts per run hour:
+defrosts. Physics decides where frost can form at all: below a few degrees and in humid air. Inside
+that zone the defrost control of the unit sets a roughly constant pace. The rule gives the expected
+defrosts per run hour:
 
-- `lambda = k * max(0, (RH - d)/100 * e_w(T) - e_i(T_reg))`, zero where `T_reg >= 0 °C`
-- `T_reg = T - (a + c * load share)`: the evaporator is colder than the outdoor air `T`, the more
-  so the harder the compressor works
-- `e_w(T) = 6.112 * exp(17.62 T / (243.12 + T))` and `e_i(T) = 6.112 * exp(22.46 T / (272.62 + T))`
-  [hPa], the saturation vapour pressure over water and over ice
-- `RH`: the relative humidity forecast of the slot (`weather_relative_humidity`)
+- `lambda = lambda0 * zone(T) * gate(RH)`
+- `zone(T)`: 1 below `frost_zone_full_below_c`, falling linearly to 0 at `frost_zone_end_c`
+  (outdoor temperature `T`)
+- `gate(RH)`: 0 below `frost_humidity_gate_start_percent`, rising linearly to 1 at
+  `frost_humidity_gate_full_percent` (relative humidity forecast `weather_relative_humidity`)
+
+The rate does not depend on the load. Measured power rises shortly before a defrost because the
+ice already throttles the unit. The higher load is a consequence of the ice, not its cause.
 
 Each defrost costs the energy `E`; the heat output stays as rated (the unit keeps heating the room
-on average). With paired `operating_points` every point gets `lambda * E` added to its electric
-power, with its own load share (electric power over the largest electric power of the
-operating points). The planner then weighs the extra electricity of high load and humid slots
-directly, and the program stays linear. The fixed-COP path divides the COP by
-`(P + lambda * E) / P` at the assumed load (load share = heat over maximum heat).
+on average). With paired `operating_points` every point of the slot gets `lambda * E` added to its
+electric power. The planner then sees the extra electricity of cold, humid slots, and the program
+stays linear. The fixed-COP path divides the COP by `(P + lambda * E) / P` at the assumed load.
 
 <!-- pyml disable line-length -->
 | Field of `heat_pump.defrost` | Rule | Default |
 | --- | --- | --- |
-| `frost_rate_per_hour_hpa` | k | 0.226 defrosts per run hour and hPa |
-| `frost_offset_k` | a | 3 K |
-| `frost_load_offset_k` | c | 5.26 K (2 K per kW at 2.63 kW) |
-| `frost_humidity_offset_percent` | d | 3 % |
+| `frost_rate_per_run_hour` | lambda0 | 0.58 defrosts per run hour |
+| `frost_zone_full_below_c` | zone complete below | 1 °C |
+| `frost_zone_end_c` | no frost from | 5 °C |
+| `frost_humidity_gate_start_percent` | no frost below | 80 % |
+| `frost_humidity_gate_full_percent` | full rate from | 100 % |
 | `frost_energy_per_defrost_kwh` | E | none: 0.08 kWh per kW of the largest heat of the profile |
 <!-- pyml enable line-length -->
 
-The defaults come from one split air conditioner (452 defrosts over 3.5 winters; it used 0.29 kWh
-per defrost). For another unit at least `frost_load_offset_k` (2 K per kW of its largest electric
-power) and `frost_energy_per_defrost_kwh` should be adapted. The rule predicts how many defrosts
-happen, not when.
+The defaults come from one split air conditioner (452 defrosts over 3.5 winters). It used 0.29 kWh
+per defrost. For another unit, at least `frost_rate_per_run_hour` and
+`frost_energy_per_defrost_kwh` should be adapted. The rule predicts how many defrosts happen, not
+when. The humidity gate rests on few hours below 97 % (the sensor rarely reads less in the cold).
 
 Nothing is added, and `defrost_flags` of the thermal plan says why, when:
 
