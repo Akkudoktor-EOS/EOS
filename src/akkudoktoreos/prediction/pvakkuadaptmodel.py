@@ -53,7 +53,7 @@ class AdaptivePVModel:
             raise ValueError("Training timestamps must align with their actual interval.")
         if history.index.has_duplicates:
             raise ValueError("One training pair per interval is required.")
-        available = pd.to_datetime(history["available_at"], utc=True)
+        available = pd.to_datetime(history["available_at"], utc=True, format="ISO8601")
         local_day = history_index.tz_convert(self.timezone).normalize()
         today = cutoff.tz_convert(self.timezone).normalize()
         valid = (
@@ -183,7 +183,7 @@ def apply_nowcast(
     if history.empty:
         return prediction.copy()
     _aware_index(history.index)
-    available = pd.to_datetime(history["available_at"], utc=True)
+    available = pd.to_datetime(history["available_at"], utc=True, format="ISO8601")
     usable = history[
         (available <= cutoff)
         & (history.index + pd.Timedelta(minutes=15) <= cutoff)
@@ -241,7 +241,7 @@ def apply_local_nowcast(
         raise ValueError("One reference measurement per interval is required.")
     if history.empty:
         return prediction.copy()
-    available = pd.to_datetime(history["available_at"], utc=True)
+    available = pd.to_datetime(history["available_at"], utc=True, format="ISO8601")
     recent = (
         history[
             (available <= cutoff)
