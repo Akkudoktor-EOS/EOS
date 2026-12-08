@@ -39,9 +39,8 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
 
     dvhub.online serves EPEX day-ahead prices (15-minute slots, EUR/MWh) via
     ``GET /api/prices?start=YYYY-MM-DD&end=YYYY-MM-DD&zone=DE-LU``. The raw
-    market price is stored as ``feed_in_tariff_wh`` (EUR/Wh) — like
-    ``FeedInTariffEnergyCharts`` this intentionally adds no import charges or
-    VAT, so the series is the direct-marketing revenue the optimizer needs.
+    market price is stored as ``feed_in_tariff_raw_wh`` (EUR/Wh); ElecFee
+    feed-in fees then give ``feed_in_tariff_wh``, like ``FeedInTariffEnergyCharts``.
     Only published slots are stored. Automatic optimization requires real
     tariff coverage for the OHMRAKEL42 control horizon.
     """
@@ -130,5 +129,9 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
         series_data = self._parse_data(dvhub_data)
         if series_data.empty:
             raise ValueError("No dvhub.online feed-in tariff data available")
-        await self.key_from_series("feed_in_tariff_wh", series_data)
+        await self.key_from_series("feed_in_tariff_raw_wh", series_data)
+        await self._store_gross_series(
+            start_datetime=series_data.index.min(),
+            end_datetime=series_data.index.max() + to_duration("1 second"),
+        )
         self.highest_orig_datetime = series_data.index.max()
