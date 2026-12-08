@@ -183,6 +183,29 @@ def test_grid_charging_is_cut_to_what_is_left_of_the_limit(
         )
 
 
+@pytest.mark.parametrize("total", [False, True])
+def test_the_cut_without_a_rated_power_converts_like_the_charging(total: bool) -> None:
+    """Without a rated power the curve counts with its last point, also for the cut.
+
+    The cut converted the headroom with the constant efficiency (1.0) and the charging drew the
+    AC energy with the curve (0.8), so the import rose above the limit.
+    """
+    problem = site(
+        [1000.0, 5000.0],
+        (unit(),),
+        max_power_w=0.0,
+        ac_to_dc_efficiency=1.0,
+        ac_to_dc_efficiency_curve=((0.1, 0.8), (1.0, 0.8)),
+        ac_charge_limits_total_charge=total,
+    )
+    result = simulate(problem, held(problem, 1.0))
+    np.testing.assert_allclose(power(problem, result.grid_import_wh), [LIMIT_W] * 2, atol=1e-6)
+    np.testing.assert_allclose(result.import_excess_wh, 0.0, atol=1e-6)
+    np.testing.assert_allclose(
+        result.charge_raw_wh[0], result.battery_grid_charge_ac_wh[0] * 0.8, atol=1e-6
+    )
+
+
 @pytest.mark.parametrize("first", [True, False])
 def test_the_vehicle_and_batteries_without_peak_shaving_go_first(first: bool) -> None:
     """Only the battery that shaves peaks is cut, in both orders of the batteries."""
