@@ -475,6 +475,54 @@ def test_a_cut_level_that_changes_the_stored_energy_stays() -> None:
     np.testing.assert_array_equal(after.final_soc_wh, before.final_soc_wh)
 
 
+@pytest.mark.parametrize(("price", "above"), [(10.0, True), (100.0, False)])
+def test_a_vehicle_target_can_outweigh_the_price_of_the_limit(price: float, above: bool) -> None:
+    """The limit is priced, not hard: the default lets a vehicle target exceed it.
+
+    House 22 kW, limit 28 kW, an empty battery and a 60 kWh vehicle that wants 50 percentage
+    points in 3 hours: a missed point costs 10 EUR, i.e. 16.67 EUR per kWh, more than the
+    default price of the limit. A higher price keeps the limit (see ``import_limit_w``).
+    """
+    slots, rates = 16, tuple(round(0.1 * i, 1) for i in range(11))
+    storage = StorageParams(
+        capacity_wh=77000.0,
+        initial_soc_pct=5.0,
+        min_soc_pct=5.0,
+        max_charge_power_w=27000.0,
+        max_discharge_power_w=27000.0,
+        charge_rates=rates,
+    )
+    car = StorageParams(
+        capacity_wh=60000.0,
+        initial_soc_pct=30.0,
+        charging_efficiency=0.95,
+        max_charge_power_w=11000.0,
+        max_discharge_power_w=0.0,
+        charge_rates=rates,
+        is_vehicle=True,
+    )
+    problem = PlanningProblem(
+        slot_duration_h=0.25,
+        pv_wh=np.zeros(slots),
+        load_wh=np.full(slots, 22000.0 * 0.25),
+        import_price_per_wh=np.full(slots, 3e-4),
+        feed_in_tariff_per_wh=np.full(slots, 8e-5),
+        batteries=(storage,),
+        vehicles=(car,),
+        inverters=(InverterParams(max_power_w=24000.0, battery_index=0),),
+        grid=GridConnection(28000.0, None),
+    )
+    objective = Objective(
+        problem,
+        ObjectiveSettings(
+            import_limit_eur_per_kwh=price, vehicle_targets=(VehicleTarget(80.0, 12),)
+        ),
+    )
+    found = DeviceSearch(problem, objective, None, SearchSettings(discharge_levels=(1.0,))).solve()
+    result = simulate(problem, found.plan)
+    assert (result.total_import_excess_wh > 1.0) is above
+
+
 @pytest.mark.parametrize("path", ["/v1/energy-management/run", "/v1/optimize"])
 @pytest.mark.parametrize("supports", [True, False])
 def test_the_instructions_carry_the_threshold(
