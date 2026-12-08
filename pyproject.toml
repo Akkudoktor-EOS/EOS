@@ -14,7 +14,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "babel==2.18.0",
+    "babel==2.19.0",
     "beautifulsoup4==4.15.0",
     "cachebox==6.2.11",
     "numpy==2.4.6",
