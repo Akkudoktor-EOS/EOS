@@ -562,9 +562,12 @@ EOS optimizes costs, so it needs to know what electricity from the grid costs an
 get for the energy you feed in. Three predictions work together:
 
 - `elecprice.provider` - the electricity price. The market price providers
-  (`ElecPriceAkkudoktor`, `ElecPriceEnergyCharts`, `ElecPriceSMARD`, `ElecPriceTibber`)
-  deliver the raw market price **without** fees. `ElecPriceFixed` uses prices you set for
-  time windows of the day.
+  (`ElecPriceAkkudoktor`, `ElecPriceEnergyCharts`, `ElecPriceResidualLoad`,
+  `ElecPriceSMARD`) deliver the raw market price **without** fees. `ElecPriceTibber`
+  delivers your Tibber price, which already includes taxes and grid fees.
+  `ElecPriceResidualLoad` is for the bidding zone `DE-LU`: day-ahead prices from SMARD and
+  Energy-Charts, plus a residual-load model for the days after the published ones (D+2 to D+5).
+  `ElecPriceFixed` uses prices you set for time windows of the day.
 - `elecfee.provider` - what is added to the raw price. With `ElecFeeFixed` you set a fee per
   kWh (grid fee, levies, the margin of your supplier) and a surcharge in percent (VAT). The
   price EOS uses is `(raw price + fee per kWh) * (100 + percent) / 100`.
