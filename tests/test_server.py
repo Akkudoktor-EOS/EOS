@@ -615,6 +615,26 @@ class TestEosdashRedirect:
         assert response.status_code == HTTPStatus.SEE_OTHER
         assert response.headers["location"] == "http://localhost:8504/eosdash/health"
 
+    def test_encoded_path_stays_in_dashboard_path(self, client, config_eos) -> None:
+        """Escaped filename characters stay in the path under the public base URL."""
+        config_eos.server.eosdash_public_url = "https://energy.example.com/dashboard"
+        path = "/eosdash/export%3Fweekly%23summary"
+
+        response = client.get(path, headers={"Host": "localhost:8503"})
+
+        assert response.status_code == HTTPStatus.SEE_OTHER
+        assert response.headers["location"] == f"https://energy.example.com/dashboard{path}"
+
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [("eosdash/assets/../health", "eosdash/health"), ("eosdash/assets/..", "eosdash/")],
+    )
+    def test_sanitizer_normalizes_path_segments(self, path: str, expected: str) -> None:
+        """Dot segments resolve before the path is appended to the dashboard base."""
+        from akkudoktoreos.server.eos import _sanitize_redirect_path
+
+        assert _sanitize_redirect_path(path) == expected
+
     @pytest.mark.parametrize(
         "path",
         [

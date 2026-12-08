@@ -24,8 +24,8 @@ MIGRATION_PAIRS = [
         DIR_TESTDATA / "eos_config_minimal_now.json",
     ),
     (
-        DIR_TESTDATA / "eos_config_andreas_0_1_0.json",
-        DIR_TESTDATA / "eos_config_andreas_now.json",
+        DIR_TESTDATA / "eos_config_synthetic_0_1_0.json",
+        DIR_TESTDATA / "eos_config_synthetic_now.json",
     ),
     (
         DIR_TESTDATA / "eos_config_unstripped.json",
@@ -243,6 +243,24 @@ class TestConfigMigration:
         assert result is False
         assert tmp_config_file.read_bytes() == original
 
+    def test_migrate_config_file_leaves_environment_values_out(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The migrated file holds the migrated content, not values of the environment."""
+        monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", "test-token")
+        monkeypatch.setenv("EOS_SERVER__PORT", "9001")
+        config_file = tmp_path / ConfigEOS.CONFIG_FILE_NAME
+        config_file.write_text(
+            json.dumps({"general": {"version": "0.0.0-old", "latitude": 48.1}}), encoding="utf-8"
+        )
+
+        assert configmigrate.migrate_config_file(config_file, tmp_path / "EOS.config.bak")
+
+        migrated_data = json.loads(config_file.read_text(encoding="utf-8"))
+        assert migrated_data["general"]["latitude"] == 48.1
+        assert "port" not in migrated_data.get("server", {})
+        assert "test-token" not in json.dumps(migrated_data)
+
 
     @pytest.mark.parametrize("old_file, expected_file", MIGRATION_PAIRS)
     def test_migrate_old_version_config(self, tmp_path: Path, old_file: Path, expected_file: Path):
@@ -418,7 +436,12 @@ class TestDeviceMigration:
         messages: list[str] = []
         sink_id = logger.add(lambda message: messages.append(message.record["message"]), level="ERROR")
         try:
-            battery = {"device_id": "house", "charging_efficiency": 0.9, "discharging_efficiency": 0.85}
+            battery = {
+                "device_id": "house",
+                "battery_profile": "generic-lfp",
+                "charging_efficiency": 0.9,
+                "discharging_efficiency": 0.85,
+            }
             migrate_config_data({"devices": {"batteries": {"house": battery}}})
         finally:
             logger.remove(sink_id)
@@ -524,6 +547,7 @@ class TestDeviceMigration:
         try:
             inverter = {
                 "device_id": "inv1",
+                "inverter_profile": "generic-hybrid",
                 "max_power_w": 8000,
                 "dc_to_ac_efficiency_curve": [[0.1, 0.9], [1.0, 0.97]],
             }
@@ -535,7 +559,7 @@ class TestDeviceMigration:
         assert "dc_to_ac_efficiency_curve" in messages[0]
 
     def test_migration_of_legacy_inverter_fields(self):
-        """Inverter power limits move into the adjustment, efficiencies are dropped."""
+        """All inverter settings move into the adjustment."""
         inverter = {
             "device_id": "inv1",
             "max_power_w": 8000,
@@ -552,6 +576,9 @@ class TestDeviceMigration:
         assert settings.profile_adjustment.nominal_power_w == 8000
         assert settings.profile_adjustment.max_ac_charge_power_w == 3000
         assert settings.profile_adjustment.max_power_w is None
+        assert settings.profile_adjustment.ac_to_dc_efficiency == 0.95
+        assert settings.profile_adjustment.dc_to_ac_efficiency_curve == [(0.1, 0.9), (1.0, 0.96)]
+        assert settings.profile_adjustment.ac_charge_limits_total_charge is True
         assert settings.battery_id == "bat1"
         dumped = settings.model_dump(exclude_computed_fields=True)
         for legacy in ("max_power_w", "max_ac_charge_power_w", "ac_to_dc_efficiency",
@@ -564,7 +591,9 @@ class TestDeviceMigration:
         inverter = {"device_id": "inv1", "max_power_w": 8000, "ac_to_dc_efficiency": 0.0}
         migrated = migrate_config_data({"devices": {"inverters": [inverter]}})
         assert migrated.devices.inverters is not None
-        assert migrated.devices.inverters["inv1"].profile_adjustment.max_ac_charge_power_w == 0
+        inverter_settings = migrated.devices.inverters["inv1"]
+        assert inverter_settings.profile_adjustment.ac_to_dc_efficiency == 0
+        assert inverter_settings.effective_max_ac_charge_power_w == 0
 
     def test_migration_keeps_present_inverter_adjustment(self):
         inverter = {
@@ -591,6 +620,7 @@ class TestDeviceMigration:
         migrated = migrate_config_data(raw)
         assert migrated.adapter.homeassistant.config_entity_ids == {
             "devices/inverters/inv1/profile_adjustment/nominal_power_w": "sensor.inverter_power",
+            "devices/inverters/inv1/profile_adjustment/dc_to_ac_efficiency": "sensor.efficiency",
             "devices/inverters/inv1/battery_id": "sensor.battery",
         }
 
@@ -655,7 +685,7 @@ class TestDeviceMigration:
             "devices/electric_vehicles/car/profile_adjustment/max_discharge_power_w": (
                 "sensor.ev_limit"
             ),
-            # charging_efficiency is computed now and cannot be set.
+            "devices/batteries/house/profile_adjustment/charge_efficiency": "sensor.efficiency",
             "devices/batteries/house/min_soc_percentage": "sensor.min_soc",
             "general/latitude": "sensor.latitude",
         }
@@ -799,6 +829,8 @@ class TestDeviceMigration:
             "nominal_capacity_wh": 12000,
             "max_charge_power_w": 3000,
             "max_discharge_power_w": 3000,
+            "charge_efficiency": 0.88,
+            "discharge_efficiency": 0.88,
         }
         assert "max_charge_power_w" not in house
         assert "capacity_wh" not in house

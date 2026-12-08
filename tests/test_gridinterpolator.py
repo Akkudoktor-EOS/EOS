@@ -1,4 +1,4 @@
-"""Tests for the SciPy-free evaluation of the self-consumption probability tables."""
+"""Tests for the SciPy-free evaluation of the self-consumption probability table."""
 
 import io
 import os
@@ -18,11 +18,7 @@ from akkudoktoreos.utils.gridinterpolator import (
     load_grid_interpolator,
 )
 
-DATA_DIR = Path(__file__).parent.parent / "src" / "akkudoktoreos" / "data"
-TABLES = [
-    DATA_DIR / "regular_grid_interpolator.pkl",
-    DATA_DIR / "genetic0_load_interpolator.pkl",
-]
+TABLE = Path(__file__).parent.parent / "src/akkudoktoreos/data/regular_grid_interpolator.pkl"
 
 
 def _reference(grid, values, point, fill_value):
@@ -70,11 +66,10 @@ def _points(grid, n=20000, seed=0):
     return np.vstack([random, nodes, pattern, edges])
 
 
-@pytest.mark.parametrize("table", TABLES, ids=lambda path: path.name)
-def test_loaded_table_matches_scipy(table: Path):
-    with table.open("rb") as file:
+def test_loaded_table_matches_scipy() -> None:
+    with TABLE.open("rb") as file:
         scipy_interpolator = pickle.load(file)  # noqa: S301 - shipped data file
-    interpolator = load_grid_interpolator(table)
+    interpolator = load_grid_interpolator(TABLE)
 
     for ours, theirs in zip(interpolator.grid, scipy_interpolator.grid):
         np.testing.assert_array_equal(ours, theirs)
@@ -137,12 +132,12 @@ def test_loader_rejects_foreign_pickles():
         load_grid_interpolator(io.BytesIO(pickle.dumps(method_nearest)))
 
 
-def test_loading_the_tables_does_not_import_scipy():
+def test_loading_the_table_does_not_import_scipy() -> None:
     code = (
         "import sys\n"
         "from akkudoktoreos.utils.gridinterpolator import load_grid_interpolator\n"
-        + "".join(f"load_grid_interpolator({str(table)!r})([[500.0, 100.0]])\n" for table in TABLES)
-        + "print('scipy' in sys.modules)\n"
+        f"load_grid_interpolator({str(TABLE)!r})([[500.0, 100.0]])\n"
+        "print('scipy' in sys.modules)\n"
     )
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
@@ -150,12 +145,11 @@ def test_loading_the_tables_does_not_import_scipy():
     assert result.stdout.strip().splitlines()[-1] == "False"
 
 
-@pytest.mark.parametrize("table", TABLES, ids=lambda path: path.name)
-def test_switchable_interpolator_defaults_to_scipy(table: Path):
-    with table.open("rb") as file:
+def test_switchable_interpolator_defaults_to_scipy() -> None:
+    with TABLE.open("rb") as file:
         scipy_interpolator = pickle.load(file)  # noqa: S301 - shipped data file
     backend: dict[str, str] = {"value": GridInterpolatorBackend.SCIPY}
-    switchable = SwitchableGridInterpolator(load_grid_interpolator(table), lambda: backend["value"])
+    switchable = SwitchableGridInterpolator(load_grid_interpolator(TABLE), lambda: backend["value"])
     points = _points(switchable.grid, n=5000)
 
     # SciPy backend: the same RegularGridInterpolator as the pickle, so exactly its results.
@@ -163,7 +157,7 @@ def test_switchable_interpolator_defaults_to_scipy(table: Path):
 
     # NumPy backend: LinearGridInterpolator; the switch applies to the next call.
     backend["value"] = GridInterpolatorBackend.NUMPY
-    np.testing.assert_array_equal(switchable(points), load_grid_interpolator(table)(points))
+    np.testing.assert_array_equal(switchable(points), load_grid_interpolator(TABLE)(points))
     backend["value"] = "scipy"
     np.testing.assert_array_equal(switchable(points), scipy_interpolator(points))
 
@@ -174,13 +168,13 @@ def test_setting_selects_the_backend(config_eos):
     assert config_eos.optimization.self_consumption_interpolator == GridInterpolatorBackend.SCIPY
     interpolator = get_eos_load_interpolator().interpolator
     points = _points(interpolator.grid, n=2000)
-    with (DATA_DIR / "regular_grid_interpolator.pkl").open("rb") as file:
+    with TABLE.open("rb") as file:
         scipy_values = pickle.load(file)(points)  # noqa: S301 - shipped data file
     np.testing.assert_array_equal(interpolator(points), scipy_values)
 
     config_eos.merge_settings_from_dict({"optimization": {"self_consumption_interpolator": "numpy"}})
     assert config_eos.optimization.self_consumption_interpolator == GridInterpolatorBackend.NUMPY
-    linear = load_grid_interpolator(DATA_DIR / "regular_grid_interpolator.pkl")
+    linear = load_grid_interpolator(TABLE)
     np.testing.assert_array_equal(interpolator(points), linear(points))
 
     with pytest.raises(ValueError):
@@ -194,11 +188,9 @@ def test_numpy_backend_does_not_import_scipy(backend: str, imports_scipy: str):
     code = (
         "import sys\n"
         "from akkudoktoreos.utils.gridinterpolator import SwitchableGridInterpolator, load_grid_interpolator\n"
-        + "".join(
-            f"SwitchableGridInterpolator(load_grid_interpolator({str(table)!r}), lambda: {backend!r})([[500.0, 100.0]])\n"
-            for table in TABLES
-        )
-        + "print('scipy' in sys.modules)\n"
+        f"table = load_grid_interpolator({str(TABLE)!r})\n"
+        f"SwitchableGridInterpolator(table, lambda: {backend!r})([[500.0, 100.0]])\n"
+        "print('scipy' in sys.modules)\n"
     )
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120

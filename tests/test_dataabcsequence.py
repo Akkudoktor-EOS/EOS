@@ -2,6 +2,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 from typing import Any, ClassVar, List, Optional, Union
+from unittest.mock import AsyncMock
 
 import numpy as np
 import pandas as pd
@@ -86,6 +87,29 @@ class DerivedSequence2(DataSequence[DerivedRecord]):
 
 @pytest.mark.asyncio
 class TestDataSequence:
+    async def test_delete_key_only_dirties_changed_records(
+        self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Clear stored numeric and null values while leaving other records untouched."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        records = [
+            DerivedRecord(date_time=start, dish_washer_emr=12.0),
+            DerivedRecord(date_time=start.add(hours=1), solar_power=10.0),
+            DerivedRecord(date_time=start.add(hours=2), dish_washer_emr=None),
+            DerivedRecord(date_time=start.add(hours=3), dish_washer_emr=18.0),
+        ]
+        for record in records:
+            await sequence.insert_by_datetime(record)
+
+        mark_dirty = AsyncMock(wraps=sequence.db_mark_dirty_record)
+        monkeypatch.setattr(DerivedSequence, "db_mark_dirty_record", mark_dirty)
+        await sequence.key_delete_by_datetime("dish_washer_emr", end_datetime=start.add(hours=3))
+
+        assert [call.args[0] for call in mark_dirty.await_args_list] == [records[0], records[2]]
+        assert "dish_washer_emr" not in records[0].configured_data
+        assert "dish_washer_emr" not in records[2].configured_data
+        assert records[1].configured_data == {"solar_power": 10.0}
+        assert records[3].configured_data == {"dish_washer_emr": 18.0}
 
     @pytest_asyncio.fixture
     async def sequence(self):
@@ -1073,9 +1097,7 @@ class TestDataSequence:
         assert pd.isna(values_keep[1])
 
     async def test_raw_none_record_keeps_forecast_gap_and_true_interval_length(self, sequence):
-        from akkudoktoreos.optimization.genetic.geneticforecast import (
-            bounded_forecast_array,
-        )
+        from akkudoktoreos.optimization.forecast import bounded_forecast_array
 
         start = to_datetime("2026-09-16T10:00:00Z", in_timezone="UTC")
         for minute, value in [(0, 100.0), (15, None), (30, 100.0)]:

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from akkudoktoreos.config.config import ConfigEOS, GeneralSettings
+from akkudoktoreos.config.config import ConfigEOS, GeneralSettings, SettingsEOS
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DevicesCommonSettings
 
@@ -632,7 +632,7 @@ class TestConfigEOS:
         write_config_file(
             config_eos_file,
             {
-                "optimization": {"genetic": {"individuals": 200}},
+                "optimization": {"measurement_max_age_seconds": 200},
                 "pvforecast": {
                     "planes": [
                         {"surface_tilt": 30.0, "surface_azimuth": azimuth, "peakpower": 5.0}
@@ -641,30 +641,30 @@ class TestConfigEOS:
                 },
             },
         )
-        assert config_eos_file.optimization.genetic.individuals == 200
+        assert config_eos_file.optimization.measurement_max_age_seconds == 200
         assert len(config_eos_file.pvforecast.planes) == 4
 
         config_eos_file.merge_settings_from_dict(
             {
-                "optimization": {"genetic": {"individuals": 300}},
+                "optimization": {"measurement_max_age_seconds": 300},
                 "pvforecast": {
                     "planes": [{"surface_tilt": 30.0, "surface_azimuth": 180.0, "peakpower": 5.0}]
                 },
             }
         )
 
-        assert config_eos_file.optimization.genetic.individuals == 300
+        assert config_eos_file.optimization.measurement_max_age_seconds == 300
         assert len(config_eos_file.pvforecast.planes) == 1
 
     def test_merge_settings_overrides_env(self, config_eos_file, monkeypatch):
         """Runtime settings take precedence over environment variables."""
-        monkeypatch.setenv("EOS_OPTIMIZATION__GENETIC__INDIVIDUALS", "150")
+        monkeypatch.setenv("EOS_OPTIMIZATION__MEASUREMENT_MAX_AGE_SECONDS", "150")
         config_eos_file.reset_settings()
-        assert config_eos_file.optimization.genetic.individuals == 150
+        assert config_eos_file.optimization.measurement_max_age_seconds == 150
 
-        config_eos_file.merge_settings_from_dict({"optimization": {"genetic": {"individuals": 300}}})
+        config_eos_file.merge_settings_from_dict({"optimization": {"measurement_max_age_seconds": 300}})
 
-        assert config_eos_file.optimization.genetic.individuals == 300
+        assert config_eos_file.optimization.measurement_max_age_seconds == 300
 
     def test_env_overrides_config_file_after_merge(self, config_eos_file, monkeypatch):
         """Environment variables keep precedence over the config file for untouched keys."""
@@ -684,13 +684,13 @@ class TestConfigEOS:
 
     def test_reset_settings_drops_runtime_settings(self, config_eos_file):
         """Reset drops runtime settings and falls back to the config file."""
-        write_config_file(config_eos_file, {"optimization": {"genetic": {"individuals": 200}}})
+        write_config_file(config_eos_file, {"optimization": {"measurement_max_age_seconds": 200}})
 
-        config_eos_file.merge_settings_from_dict({"optimization": {"genetic": {"individuals": 300}}})
-        assert config_eos_file.optimization.genetic.individuals == 300
+        config_eos_file.merge_settings_from_dict({"optimization": {"measurement_max_age_seconds": 300}})
+        assert config_eos_file.optimization.measurement_max_age_seconds == 300
 
         config_eos_file.reset_settings()
-        assert config_eos_file.optimization.genetic.individuals == 200
+        assert config_eos_file.optimization.measurement_max_age_seconds == 200
 
     def test_settings_generation_changes_with_every_settings_change(self, config_eos):
         """Merge, nested set, failed set, reset and update each start a new generation."""
@@ -721,7 +721,7 @@ class TestConfigEOS:
             config_eos_file,
             {
                 "general": {"latitude": 48.0},
-                "optimization": {"genetic": {"individuals": 200}},
+                "optimization": {"measurement_max_age_seconds": 200},
                 "pvforecast": {
                     "planes": [
                         {"surface_tilt": 30.0, "surface_azimuth": azimuth, "peakpower": 5.0}
@@ -731,7 +731,7 @@ class TestConfigEOS:
             },
         )
 
-        config_eos_file.set_nested_value("optimization/genetic/individuals", 400)
+        config_eos_file.set_nested_value("optimization/measurement_max_age_seconds", 400)
         # A list index can not be expressed by the settings dictionary
         config_eos_file.set_nested_value("pvforecast/planes/1/peakpower", 9.9)
         # Clearing a value must not be reverted by the config file either
@@ -740,13 +740,13 @@ class TestConfigEOS:
         config_eos_file.merge_settings_from_dict({"server": {"port": 8600}})
 
         assert config_eos_file.server.port == 8600
-        assert config_eos_file.optimization.genetic.individuals == 400
+        assert config_eos_file.optimization.measurement_max_age_seconds == 400
         assert config_eos_file.pvforecast.planes[1].peakpower == 9.9
         assert config_eos_file.general.latitude is None
 
     def test_revert_settings_restores_backup(self, config_eos_file):
         """Revert restores the backup values even if the config file differs."""
-        write_config_file(config_eos_file, {"optimization": {"genetic": {"individuals": 200}}})
+        write_config_file(config_eos_file, {"optimization": {"measurement_max_age_seconds": 200}})
 
         config_file_path = config_eos_file.general.config_file_path
         assert config_file_path is not None
@@ -755,7 +755,7 @@ class TestConfigEOS:
             json.dumps(
                 {
                     "general": {"version": config_eos_file.general.version},
-                    "optimization": {"genetic": {"individuals": 500}},
+                    "optimization": {"measurement_max_age_seconds": 500},
                 }
             ),
             encoding="utf-8",
@@ -763,7 +763,7 @@ class TestConfigEOS:
 
         config_eos_file.revert_settings("backup")
 
-        assert config_eos_file.optimization.genetic.individuals == 500
+        assert config_eos_file.optimization.measurement_max_age_seconds == 500
 
     def test_config_from_env_on_first_init(self, config_eos, config_default_dirs, monkeypatch):
         """Environment variables are applied on the first configuration build."""
@@ -951,6 +951,147 @@ class TestUnreadableConfigFile:
         assert saved["general"]["longitude"] == 11.5
 
 
+class TestConfigFileSources:
+    """The configuration file holds its own content and the changes made at runtime.
+
+    Values that only come from the environment or the command line, e.g. a token passed to a
+    container as environment variable, are not written to the file.
+    """
+
+    TOKEN = "test-token"
+
+    @pytest.fixture(autouse=True)
+    def config_mixin(self) -> None:
+        """Let config_eos_file create the configuration, without the ConfigMixin patch."""
+
+    @staticmethod
+    def saved_config(config: ConfigEOS) -> dict[str, Any]:
+        """Save the configuration and return the content of the configuration file."""
+        config.to_config_file()
+        config_file_path = config.general.config_file_path
+        assert config_file_path is not None
+        return json.loads(config_file_path.read_text(encoding="utf-8"))
+
+    def test_autosave_leaves_environment_value_out(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", self.TOKEN)
+        config_eos_file.reset_settings()
+        assert config_eos_file.elecprice.tibber.access_token == self.TOKEN
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+
+        config_eos_file.autosave()
+
+        config_file_path = config_eos_file.general.config_file_path
+        assert config_file_path is not None
+        assert self.TOKEN not in config_file_path.read_text(encoding="utf-8")
+
+    def test_save_keeps_file_value_shadowed_by_environment(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_config_file(config_eos_file, {"server": {"port": 9000}})
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+        config_eos_file.reset_settings()
+        assert config_eos_file.server.port == 9500
+
+        assert self.saved_config(config_eos_file)["server"]["port"] == 9000
+
+        monkeypatch.delenv("EOS_SERVER__PORT")
+        config_eos_file.reset_settings()
+        assert config_eos_file.server.port == 9000
+
+    def test_save_leaves_command_line_value_out(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sys.argv", ["eos.py", "--port", "9002"])
+        config_eos_file.reset_settings()
+        assert config_eos_file.server.port == 9002
+
+        assert "port" not in self.saved_config(config_eos_file).get("server", {})
+
+    def test_save_keeps_runtime_change_of_environment_value(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+        config_eos_file.reset_settings()
+
+        config_eos_file.set_nested_value("server/port", 9600)
+
+        assert self.saved_config(config_eos_file)["server"]["port"] == 9600
+
+    def test_settings_update_takes_no_environment_values(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Settings given e.g. by PUT /v1/config hold only the given values."""
+        monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", self.TOKEN)
+        config_eos_file.reset_settings()
+
+        config_eos_file.merge_settings(SettingsEOS.model_validate({"general": {"latitude": 50.0}}))
+
+        saved = self.saved_config(config_eos_file)
+        assert saved["general"]["latitude"] == 50.0
+        assert self.TOKEN not in json.dumps(saved)
+
+    def test_save_keeps_changes_next_to_environment_values(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+        config_eos_file.reset_settings()
+
+        config_eos_file.server.eosdash_port = 9700
+
+        saved = self.saved_config(config_eos_file)
+        assert saved["server"] == {"eosdash_port": 9700}
+
+    def test_save_keeps_init_values_next_to_environment_values(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_SERVER__PORT", "9500")
+
+        config_eos_file._setup(server={"eosdash_port": 9700})
+
+        assert self.saved_config(config_eos_file)["server"] == {"eosdash_port": 9700}
+
+    def test_save_leaves_section_from_environment_out(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A section only the environment sets is left out with the values derived from it."""
+        monkeypatch.setenv("EOS_DEVICES__BATTERIES__HOUSE__MIN_SOC_PERCENTAGE", "20")
+        config_eos_file.reset_settings()
+        assert config_eos_file.devices.batteries is not None
+        assert config_eos_file.devices.batteries["house"].device_id == "house"
+
+        assert "devices" not in self.saved_config(config_eos_file)
+
+    def test_save_keeps_value_changed_after_setup(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A value changed in place, e.g. a list extended by an adapter, is saved."""
+        monkeypatch.setenv("EOS_MEASUREMENT__LOAD_EMR_KEYS", '["env_meter"]')
+        config_eos_file.reset_settings()
+
+        config_eos_file.measurement.load_emr_keys = ["env_meter", "adapter_meter"]
+
+        saved = self.saved_config(config_eos_file)
+        assert saved["measurement"]["load_emr_keys"] == ["env_meter", "adapter_meter"]
+
+    def test_save_keeps_collection_cleared_at_runtime(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_config_file(
+            config_eos_file,
+            {"devices": {"batteries": {"house": {"device_id": "house", "min_soc_percentage": 10}}}},
+        )
+        monkeypatch.setenv("EOS_DEVICES__BATTERIES__HOUSE__MIN_SOC_PERCENTAGE", "20")
+        config_eos_file.reset_settings()
+        assert config_eos_file.devices.batteries is not None
+        assert config_eos_file.devices.batteries["house"].min_soc_percentage == 20
+
+        config_eos_file.set_nested_value("devices/batteries", {})
+
+        assert "batteries" not in self.saved_config(config_eos_file).get("devices", {})
+
+
 class TestDeviceSettings:
     def test_device_map_supplies_stable_identity(self):
         raw = {"batteries": {"house": {"profile_adjustment": {"nominal_capacity_wh": 12000}}}}
@@ -1045,6 +1186,97 @@ class TestConfigProviderValidation:
 
         for section, value in providers.items():
             assert getattr(config, section).provider == value["provider"]
+
+
+class TestRetiredHeatSourceSettings:
+    """A configuration with the retired staged-model fields of a heat source loads without them."""
+
+    OLD_SOURCE = {
+        "device_id": "hp",
+        "kind": "electric_room",
+        "max_electric_power_w": 2300,
+        "stages": 5,
+        "min_run_seconds": 3600,
+        "min_pause_seconds": 1800,
+        "comfort_penalty_eur_per_kh": 80.0,
+    }
+
+    def _check(self, config) -> None:
+        source = config.devices.heat_sources["hp"]
+        assert source.max_electric_power_w == 2300
+        assert source.comfort_penalty_eur_per_kh == 80.0
+        assert not {"stages", "min_run_seconds", "min_pause_seconds"} & set(source.model_dump())
+
+    def test_the_current_version_loads_without_migration(self, uncreated_config):
+        """The version is pinned on the plant: no migration runs, the fields are dropped on load."""
+        from akkudoktoreos.core import coreabc
+        from akkudoktoreos.core.version import __version__
+
+        data = {"general": {"version": __version__}, "devices": {"heat_sources": {"hp": self.OLD_SOURCE}}}
+        uncreated_config.write_text(json.dumps(data))
+        self._check(coreabc.get_config(init=True))
+        assert json.loads(uncreated_config.read_text()) == data  # the file itself is not touched
+
+    def test_an_older_version_is_migrated(self, uncreated_config):
+        """A migration (version change) keeps every other setting and leaves the fields out."""
+        from akkudoktoreos.core import coreabc
+
+        data = {"general": {"version": "0.0.1"}, "devices": {"heat_sources": {"hp": self.OLD_SOURCE}}}
+        uncreated_config.write_text(json.dumps(data))
+        self._check(coreabc.get_config(init=True))
+        written = json.loads(uncreated_config.read_text())["devices"]["heat_sources"]["hp"]
+        assert "stages" not in written and "min_run_seconds" not in written
+        assert written["max_electric_power_w"] == 2300 and written["comfort_penalty_eur_per_kh"] == 80.0
+
+
+class TestRetiredInverterSettings:
+    """A configuration with the unused inverter fields of the former optimizer still loads."""
+
+    OLD_INVERTER = {
+        "device_id": "inv",
+        "battery_id": "bat",
+        "off_state_power_consumption_w": 5.0,
+        "on_state_power_consumption_w": 10.0,
+        "pv_to_ac_efficiency": 0.97,
+        "pv_to_battery_efficiency": 0.98,
+        "pv_max_power_w": 8000.0,
+        "pv_min_power_w": 50.0,
+        "pv_power_w_key": "pvforecast_dc_power_w",
+        "battery_capacity_wh": 10000.0,
+        "battery_charge_rates": [0.5, 1.0],
+        "battery_min_charge_rate": 0.1,
+        "battery_max_charge_rate": 0.5,
+        "battery_min_discharge_rate": 0.1,
+        "battery_max_discharge_rate": 0.5,
+        "battery_min_soc_factor": 0.1,
+        "battery_max_soc_factor": 0.9,
+        "battery_initial_soc_factor_key": "bat_soc",
+        "battery_lcos_amt_kwh": 0.05,
+        "battery_discharge_reward_amt_kwh": 0.17,
+        "profile_adjustment": {"nominal_power_w": 10000},
+    }
+
+    def _check(self, config) -> None:
+        inverter = config.devices.inverters["inv"]
+        assert inverter.battery_id == "bat"
+        assert not {k for k in self.OLD_INVERTER if k not in ("device_id", "battery_id", "profile_adjustment")} & set(
+            type(inverter).model_fields
+        )
+
+    def test_the_current_version_loads_without_migration(self, uncreated_config):
+        from akkudoktoreos.core import coreabc
+        from akkudoktoreos.core.version import __version__
+
+        data = {"general": {"version": __version__}, "devices": {"inverters": {"inv": self.OLD_INVERTER}}}
+        uncreated_config.write_text(json.dumps(data))
+        self._check(coreabc.get_config(init=True))
+
+    def test_an_older_version_is_migrated(self, uncreated_config):
+        from akkudoktoreos.core import coreabc
+
+        data = {"general": {"version": "0.0.1"}, "devices": {"inverters": {"inv": self.OLD_INVERTER}}}
+        uncreated_config.write_text(json.dumps(data))
+        self._check(coreabc.get_config(init=True))
 
 
 class TestDocumentationMode:

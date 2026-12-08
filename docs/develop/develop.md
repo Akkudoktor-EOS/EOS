@@ -81,14 +81,12 @@ This is recommended for developers who want to modify the source code and test c
 
      .. code-block:: powershell
 
-        uv run python scripts/get_version.py > version.txt
         uv sync --extra dev
 
   .. tab:: Linux
 
      .. code-block:: bash
 
-        uv run python scripts/get_version.py > version.txt
         uv sync --extra dev
 
   .. tab:: Linux Make

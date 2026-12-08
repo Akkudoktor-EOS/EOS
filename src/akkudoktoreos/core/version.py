@@ -18,6 +18,7 @@ from datetime import (  # Don't use akkudoktoreos.utils.datetimeutil (-> pendulu
     timezone,
 )
 from fnmatch import fnmatch
+from importlib.metadata import Distribution
 from pathlib import Path
 from typing import Optional
 
@@ -370,6 +371,14 @@ def _version_calculate() -> str:
     Returns:
         Full version string
     """
+    # Wheels carry the version calculated at build time in their metadata.
+    wheel_metadata = next(DIR_PACKAGE_ROOT.parent.glob("akkudoktor_eos-*.dist-info"), None)
+    if wheel_metadata is not None:
+        return Distribution.at(wheel_metadata).version
+    # An sdist already has its final version, including the original commit date.
+    source_root = DIR_PACKAGE_ROOT.parents[1]
+    if (source_root / "PKG-INFO").is_file():
+        return Distribution.at(source_root).version
     if VERSION_BASE.endswith(".dev"):
         # After dev only digits are allowed - convert hexdigest to digits
         version_date, version_hash = _version_date_hash()
@@ -394,7 +403,7 @@ def _version_calculate() -> str:
 _build_version = os.getenv("EOS_BUILD_VERSION", "")
 __version__ = (
     _build_version
-    if re.fullmatch(r"\d+\.\d+\.\d+(?:\.dev\d+)?", _build_version)
+    if re.fullmatch(r"\d+\.\d+\.\d+(?:rc[1-9]\d*)?(?:\.dev\d+)?", _build_version)
     else _version_calculate()
 )
 
@@ -407,6 +416,7 @@ __version__ = (
 VERSION_RE = re.compile(
     r"""
     ^(?P<base>\d+\.\d+\.\d+)       # x.y.z
+    (?P<rc>rc[1-9]\d*)?            # optional release candidate
     (?:\.dev                       # literal '.dev' for development versions
         (?P<date>\d{8})            # 8-digit date: YYMMDDHH
         (?P<hash>[a-f0-9]+)?       # hex hash
@@ -422,17 +432,18 @@ def version() -> dict[str, Optional[str]]:
 
     The version string shall be of the form:
         x.y.z
-        x.y.z.dev
-        x.y.z.dev<date><hash>
+        x.y.zrcN
+        x.y.z[rcN].dev<date><hash>
 
     Returns:
         .. code-block:: python
 
             {
-                "version": "0.2.0.dev.a96a65",
-                "base": "x.y.z",
-                "dev": "dev" or None,
-                "hash": "<hash>" or None,
+                "version": "0.4.0rc4",
+                "base": "0.4.0",
+                "rc": "rc4",
+                "date": None,
+                "hash": None,
             }
     """
     global __version__
@@ -442,6 +453,8 @@ def version() -> dict[str, Optional[str]]:
         raise ValueError(f"Invalid version format: {__version__}")  # Fixed: was 'version'
 
     info = match.groupdict()
+    if info["rc"] is None:
+        del info["rc"]
     info["version"] = __version__
 
     return info

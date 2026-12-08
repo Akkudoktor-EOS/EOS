@@ -1126,6 +1126,26 @@ def to_datetime(
     return dt
 
 
+def to_iso_date(value: datetime.date | str) -> Date:
+    """Return a written ISO calendar date without interpreting it as an instant."""
+    if isinstance(value, datetime.datetime):
+        raise ValueError("An ISO calendar date must not include a time")
+    parsed = value if isinstance(value, datetime.date) else datetime.date.fromisoformat(value)
+    return pendulum.date(parsed.year, parsed.month, parsed.day)
+
+
+def to_aware_iso_datetime(value: datetime.datetime | str, *, in_timezone: str) -> DateTime:
+    """Parse an ISO instant with an explicit timezone and convert it to the requested zone."""
+    parsed = (
+        value
+        if isinstance(value, datetime.datetime)
+        else datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    )
+    if parsed.tzinfo is None:
+        raise ValueError("An ISO date-time requires a timezone")
+    return to_datetime(parsed.astimezone(datetime.timezone.utc), in_timezone=in_timezone)
+
+
 # to duration helper
 def duration_to_iso8601(duration: pendulum.Duration) -> str:
     """Convert pendulum.Duration to ISO-8601 duration string."""
@@ -1637,6 +1657,24 @@ class DatetimesComparisonResult:
             f"approximately_equal={self.approximately_equal}, "
             f"ge={self.ge}, gt={self.gt}, le={self.le}, lt={self.lt})"
         )
+
+
+def start_of_day(moment: DateTime) -> DateTime:
+    """Return the first moment of the local calendar day, also if midnight is skipped or repeated.
+
+    ``DateTime.start_of("day")`` can return 23:00 of the day before if the clock skips midnight,
+    as in America/Santiago, and the second midnight if there are two. Otherwise both are the same.
+
+    Args:
+        moment: Any moment of the day, in the time zone of the day.
+
+    Returns:
+        The first moment with the same local date.
+    """
+    first = moment.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+    if first.date() == moment.date():
+        return first
+    return moment.replace(hour=0, minute=0, second=0, microsecond=0, fold=1)
 
 
 def compare_datetimes(

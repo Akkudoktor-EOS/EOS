@@ -30,11 +30,9 @@ from akkudoktoreos.config.configabc import (
     ValueTimeWindow,
     ValueTimeWindowSequence,
 )
-from akkudoktoreos.optimization.genetic.devices.genetichomeappliance import (
-    GeneticHomeAppliance,
-)
-from akkudoktoreos.optimization.genetic.geneticrequest import (
-    GeneticHomeApplianceRequest,
+from akkudoktoreos.devices.appliancescheduling import ApplianceTimes
+from akkudoktoreos.devices.settings.homeappliancesettings import (
+    HomeApplianceCommonSettings,
 )
 from akkudoktoreos.utils.datetimeutil import Time, to_datetime, to_duration
 
@@ -2414,21 +2412,19 @@ class TestTimeWindowBoundaries:
         )
         # Exercise the serialized settings used by the dashboard/API as well.
         sequence = CycleTimeWindowSequence.model_validate_json(sequence.model_dump_json())
-        appliance = GeneticHomeAppliance(
-            parameters=GeneticHomeApplianceRequest(
+        appliance = ApplianceTimes(
+            HomeApplianceCommonSettings(
                 device_id="dishwasher",
                 duration_h=2,
                 consumption_wh=2000,
-                num_cycles=1,
-                time_windows=sequence,
-            ).to_parameters(),
-            prediction_hours=24,
-            optimization_hours=24,
+                cycle_time_windows=sequence,
+            ),
+            slot_duration_h=1,
+            total_slots=24,
         )
-        start = pendulum.datetime(2026, 10, 26)
-
+        start = to_datetime("2026-10-26T00:00:00")
         assert appliance.allowed_start_slots(
-            slot0_datetime=start, earliest_slot=0, horizon_end_slot=24, cycle_index=0
+            slot0=start, earliest_slot=0, horizon_end_slot=24, cycle_index=0
         ) == [8, 9, 10]
 
 

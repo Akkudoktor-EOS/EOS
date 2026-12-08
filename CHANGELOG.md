@@ -6,57 +6,130 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
-### Energy planning update: read before upgrading
+### OHMRAKEL42 cutover
 
-This update brings the complete GENETIC energy planner to the current EOS interfaces.
-It can plan in 15-minute steps, consider battery export, schedule EV charging before
-departure and fit flexible household loads into their allowed time windows. Batteries and
-inverters are now described by **device profiles**: the technical data of a model (limits over
-temperature and state of charge, efficiency curves) comes from a profile, and the settings of a
-device only hold how the installed unit differs from it. New measurement tools make missing
-data, energy use and battery-capacity estimates easier to inspect. New providers add
-electricity prices, feed-in tariffs and PV forecasts, including a local, calibratable PV
-model. EOSdash gains a plan page, a setup assistant and a profile editor.
+- OHMRAKEL42 is the sole planner for batteries, vehicles, appliances and heat pumps.
+  Periodic runs and existing optimization endpoints use it. Startup migrates planning
+  settings from the selected GENETIC or GENETIC0 section into `optimization`.
+- The migration keeps all device settings of 0.4.0rc3: the efficiencies, the efficiency
+  curve and `ac_charge_limits_total_charge` move to `profile_adjustment`. An AC to DC
+  efficiency of 0 still locks AC charging, whatever `max_ac_charge_power_w` is. Batteries
+  use the profile `legacy-flat`, which has no limits of its own. The lowest
+  `max_grid_import_power_w` of PR #1531 becomes `devices/grid_connection/import_limit_w`.
+- If a device can not be migrated, e.g. because of an import limit of 0, nothing is
+  migrated and the file is kept. EOS then starts, but it does not plan and saves nothing
+  until the file is corrected. If only the migrated file can not be written, EOS uses its
+  settings.
+- The REST API and the environment variables accept the device fields of 0.4.0rc3 and the
+  planning fields of `optimization/genetic`. A value that can not be converted
+  unambiguously is refused, e.g. with status 400, and changes nothing. This includes a
+  device with its own profile or limits, which the former fields can not express, and an
+  import limit above the current one.
+- `grid_export_rates: []`, which disables the grid export of a battery, is saved.
+- POST /v1/optimize keeps its configured-device interface. POST /optimize continues
+  to accept hourly requests during its deprecation period.
+- The GENETIC and GENETIC0 solution URLs return stored OHMRAKEL42 results in their
+  historical response formats. GENETIC0 also serves the latest hourly `POST /optimize`
+  result until a newer configuration-based plan is published. A plan that the requested
+  format cannot represent returns HTTP 409. The native solution retains device-level controls.
+- The historical PDF URLs serve OHMRAKEL42 summaries during their deprecation
+  period. Their removal version is pending.
+- Battery adapters use binary discharge by default. A capable adapter can opt in to
+  staged discharge per battery.
+- The compiled optimizer functions cached on disk are no longer reused after a change in
+  another source file. Before, EOS could plan with outdated code after an update if the
+  cache was kept, e.g. with `NUMBA_CACHE_DIR` on a persistent volume.
+- A home appliance whose cycles do not fit its windows, deadline and the horizon no longer
+  cancels the whole plan. EOS plans as many of its cycles as fit or leaves it out, and keeps a
+  run in progress. The warnings `appliance_not_planned` and `appliance_cycles_reduced` of the
+  solution name it. `POST /v1/optimize` still answers with 503 and the cause, as its response
+  has no warnings.
+- EOS repeats fewer cycles of home appliances: a cycle that the completed runs may already
+  have served is not planned, as far as the reports and windows tell. Repeated runs are
+  still possible, see the known limits in the documentation of the home appliance. Above
+  8 cycles per appliance or 10 home appliances, a stricter rule applies and the warning
+  `appliance_rule_strict` names the appliance.
+- An invalid count of completed cycles no longer counts as 0. EOS uses the last valid count
+  of the day, or takes all cycles as completed if the count is too high. Without a valid
+  count, only a run in progress of this appliance is planned. The warning
+  `appliance_count_invalid` names the appliance. The other devices are still planned, except by
+  `POST /v1/optimize`, which answers with 503. 0.4.0rc3 makes no new plan in this case and answers
+  `POST /v1/optimize` with 503 as well; the development version counted such a value as 0. The
+  deprecated `POST /optimize` does not read the count.
+- If several starts of a home appliance are reported since the last `0`, the newest start is
+  the run in progress, for DAILY appliances as well. Before, it was the start reported last.
+  Ambiguous overlapping runs of a ONCE appliance all count, so a cycle is left out rather than
+  repeated. The same applies to a completed run without a reported start that may have begun on
+  the day before. A run of a ONCE appliance that ends exactly at midnight counts for the new
+  day. Reporting a count of `0` each morning avoids most of these left out cycles.
+- Time windows, the planning of home appliances and their completed cycles use the right day
+  in time zones that skip midnight at a time change, e.g. America/Santiago and America/Havana.
+  A window could open on the wrong day, and a cycle could run twice. Time zones that do not
+  change the clock at midnight are not affected.
+- Optimization works in the Docker image again. It failed on every run because the cache of
+  the compiled functions was not writable after EOS switched to the user `eos`. The server
+  now keeps it in the folder `numba` of its cache folder; `NUMBA_CACHE_DIR` still takes
+  precedence. If no folder is writable or a cache file is damaged, EOS logs a warning and
+  compiles the functions again.
+- Electric vehicles have an optional earliest charge start (`charge_start_datetime`),
+  e.g. for a vehicle that is not plugged in yet.
+- Electric vehicles have optional value steps (`soc_value_steps`): energy above
+  `min_soc_percentage` gets a value, so the vehicle also charges beyond its target where
+  that is cheap, up to `max_soc_percentage`.
+- Batteries have an optional peak shaving (`adapter_supports_peak_shaving`). With a grid
+  import limit, a battery the plan holds still covers the import above the limit, and its
+  grid charging is cut to the limit. Its instructions then carry the limit in the new optional
+  `peak_shaving_threshold_w`, also for Home Assistant and Node-RED. Without it nothing
+  changes.
+- Batteries and electric vehicles have an optional `charge_power_step_w`. With a grid import
+  limit, the plan can then charge with every multiple of it that fits the limit, between the
+  smallest and the largest positive charge rate. Without it nothing changes.
+- An empty SoC range of a battery is an error now. It was replaced by the technical bounds
+  of the battery profile, so the plan could discharge the battery below its configured
+  minimum. Now the run ends without a new plan and names the battery and the conflict.
+  The plan and solution of the last successful run stay available and the adapters send no
+  new command for the failed run. Clients can check `generated_at` for freshness. The last
+  plan expires at `valid_until`, its exclusive horizon end.
+- Electric vehicles are never charged above their maximum SoC. A minimum above the maximum
+  or a range below the technical bounds of the profile is an error now, and the run ends
+  without a new plan.
+- A value that is refused with 400 for a single configuration path is not used any more.
+- The former search settings and the algorithm are accepted and checked in all sources as
+  in 0.4.0rc3, but have no effect. EOS logs once per setting that it is ignored.
+- Reading the algorithm returns `OHMRAKEL42`. Old single-field paths for planning and
+  device settings with a current equivalent return the active value. Old search settings
+  such as `genetic/seed` have no current value and return HTTP 400 when read.
+- An inverter that its profile derates to zero power is planned with 0 W and the warning
+  `inverter_no_power`. It was planned with its power at 45 °C.
+- The solution column `genetic_battery_grid_export_allowed_factor` holds the planned export
+  level, e.g. 0.5, instead of 1. A Home Assistant entity that publishes it shows the level.
+- `POST /v1/optimize` builds and checks its response before the plan is published. If that
+  fails, it answers with 503, and the last plan stays. The plan was published before.
 
-**Existing installations need an integration check before upgrading.** Device settings
-now use stable IDs instead of list positions. The new `POST /v1/optimize` takes hardware
-and schedules from EOS configuration; its request body supplies only current observations,
-forecasts and a previous plan. The legacy `POST /optimize` remains available with GENETIC0;
-changing that URL alone does not migrate an integration to the new planner.
+### Before upgrading
 
-Automatic configuration migration handles supported old settings, but cannot rewrite
-Home Assistant automations, Node-RED flows or custom scripts. It moves battery and inverter
-settings into the profile adjustment and **drops the configured efficiencies**: the profile
-efficiencies apply instead, which can change plans. The configuration is now saved to the
-configuration file automatically. Back up configuration and stored data, then check device IDs,
-battery and inverter profiles, tariff units, battery measurements and the resulting plans. Read the
-[upgrade guide](docs/akkudoktoreos/upgrade-genetic.md) for the compatibility changes and a short
-test procedure. These changes are not yet a tagged release.
+Back up the configuration and stored data. EOS now uses device IDs in configuration paths.
+Check those IDs in Home Assistant automations, Node-RED flows and custom scripts, then verify
+the profile adjustments, tariff units, battery measurements and device instructions in a
+completed plan. See the [upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md).
 
 ### Added
 
 #### Energy planning
 
-- Complete GENETIC planning at 15- or 60-minute intervals, timestamp-aligned reuse of
+- Planning at 15- or 60-minute intervals, timestamp-aligned reuse of
   previous plans, explicitly enabled battery export, EV deadlines and flexible consumers.
 - Forecast continuation and AUTO/FIXED valuation of energy left in the battery, separate
   from battery wear costs. Continuation helps choose the plan; it does not add commands
   beyond the configured control horizon.
 - Optional `ems.notify_url`: EOS sends an HTTP POST with a small JSON event after every
   completed optimization, so a client can fetch the new plan right away instead of polling.
-- Configuration-driven `POST /v1/optimize` and a PDF report of the stored GENETIC result.
-- Optional periodic full charge of a stationary battery for GENETIC, e.g. to recalibrate an LFP
+- Configuration-driven `POST /v1/optimize` and a PDF report of the latest stored plan.
+- Optional periodic full charge of a stationary battery, e.g. to recalibrate an LFP
   battery: `full_charge_soc_percentage` and `full_charge_allow_grid` of the battery, and the
   interval and detection threshold from the battery profile or its `profile_adjustment`
   (`full_charge_interval_days`, unset = off; `full_charge_detect_percentage`). The last full
   charge is taken from the measured state of charge.
-- Optional size limit for the GENETIC fitness cache: `optimization.genetic.fitness_cache_max_entries`
-  (`null` = unbounded, the default; `0` = off; N = at most N keys). Bounding it lowers peak memory of
-  a run by up to ~150 MB on small devices without changing the plan.
-- Parallel fitness evaluation for GENETIC: `optimization.genetic.workers` (unset = automatic:
-  at most two worker processes, one CPU core and a container CPU limit stay free; `1` = one
-  process as before) and `optimization.genetic.pin_workers` (workers pinned to the last
-  cores, default on). For a fixed seed the plan is identical to a single-process run.
 - Time windows (e.g. for flexible loads and fixed prices) accept `month` (1–12) and an explicit
   `end_time`. A wall-clock `end_time` stays correct across DST changes, unlike a fixed `duration`,
   which becomes optional.
@@ -69,14 +142,14 @@ test procedure. These changes are not yet a tagged release.
   electric vehicle selects it by `battery_profile` (default: the packaged `generic-lfp`) and
   sets the differences of the installed unit in `profile_adjustment` (capacity, power limits of
   the installation, periodic full charge). The effective values are resolved at the measured
-  temperature, SoC and power and shown as `effective_*` fields. GENETIC simulates the battery
+  temperature, SoC and power and shown as `effective_*` fields. OHMRAKEL42 simulates the battery
   with the limits and efficiencies of the profile over the SoC.
 - Inverter profiles: nominal AC power, DC→AC and AC→DC efficiency curves over the load, the AC
   charge power limit of the model and an optional power derating over the ambient temperature
   (measurement key `<device_id>-temperature-degc`). An inverter selects it by `inverter_profile`
   (default: the packaged `generic-hybrid`) and sets `nominal_power_w`, `max_power_w` and
   `max_ac_charge_power_w` in `profile_adjustment`; an AC charge limit of 0 disables AC charging.
-  GENETIC uses the load-dependent efficiency of the profile.
+  The simulation uses the load-dependent efficiency of the profile.
 - User profiles are stored in the user data directory and override packaged profiles of the
   same name. The REST API `/v1/profile` lists, reads (document and JSON schema), saves and
   deletes profiles; saved profiles apply at once.
@@ -135,39 +208,21 @@ test procedure. These changes are not yet a tagged release.
 
 - Device collections are maps keyed by device ID. Old list-based configuration migrates,
   but integrations using paths such as `devices.batteries.0` must use the actual device ID.
-  GENETIC and GENETIC0 have separate algorithm settings.
 - Battery and inverter settings migrate to the device profiles: `capacity_wh` becomes
   `profile_adjustment.nominal_capacity_wh`, the battery power limits and the full charge interval
   and threshold move into `profile_adjustment`, an inverter's `max_power_w` becomes
   `profile_adjustment.nominal_power_w` and `max_ac_charge_power_w` moves into
-  `profile_adjustment`. The battery and inverter efficiencies (including
-  `dc_to_ac_efficiency_curve`), `ac_charge_limits_total_charge` and `cell_chemistry` are dropped
-  with an error log: the profile values apply. A generic profile without own power limits is
-  limited to the former default of 5000 W. Home Assistant configuration paths follow.
-- GENETIC never cancels a run because of its inputs; each fallback is logged as an error naming the
-  input. A forecast value that is missing, NaN or infinite within the control horizon gets a
-  fallback: PV 0, an even load of 3000 kWh per year, a price or feed-in tariff carried forward
-  (else the next known value, else 0); a negative PV or load value becomes 0. Surplus devices and a
-  battery not linked to the inverter are left out; without a usable inverter the run buys the whole
-  load from the grid, without PV and battery; without any known electricity price the run does not
-  charge the battery from the grid. An infinite forecast value after the control horizon shortens
-  the tail like a gap. A missing, future, invalid or stale state of charge no longer cancels the
-  run: an explicit SoC in the request takes precedence, otherwise the latest fresh measurement is
-  used, otherwise 0 % is assumed for that battery or EV and logged. The measurement age limit
-  (`measurement_max_age_seconds`) defaults to five minutes.
+  `profile_adjustment`. The RC3 migration keeps charging and discharging efficiencies,
+  the inverter efficiency curve and the AC charge lock. Home Assistant configuration paths
+  follow the device IDs.
+- Incomplete forecasts for the control horizon and inconsistent battery links fail validation.
+  The planner uses an explicit state of charge from the request first, then the latest fresh
+  measurement. If both are unavailable, it assumes 0% for that battery or EV and logs a warning.
+  The default measurement age limit is five minutes, or 24 hours for migrated GENETIC0 systems.
 - Imported sale prices, including zero and negative prices, are preserved. Corrected
   battery/inverter limits, losses and wear costs can change the chosen plan and its costs.
 - The electricity-fee framework replaces old `elecprice.charges_kwh` / `vat_rate` fields.
   Those old fields are dropped during migration: configure and verify fees explicitly.
-- GENETIC0's parameter preparation never cancels a run and never writes the configuration. A
-  missing or invalid input (location, horizon, a prediction) gets a fallback for the run, logged
-  as an error naming it, and a device that cannot be prepared is left out of the run. It no
-  longer switches to demo providers or writes defaults and demo devices into the configuration:
-  configure providers and devices explicitly. A NaN or infinite forecast value counts as missing,
-  a battery not linked to the inverter is left out of the run, and a `prediction.hours` that
-  leaves fewer than two hours after the start hour is extended to the control horizon. Without
-  any known electricity price (fallback price 0) the run does not charge the battery from the
-  grid.
 - The configuration is saved to the configuration file automatically by default.
 - Quarter-hour clients must use the returned timestamps and interval, not assume 24 hourly
   values. Runtime forecast energy is Wh per slot and prices are currency per Wh.
@@ -182,36 +237,14 @@ test procedure. These changes are not yet a tagged release.
   overnight window (e.g. Friday 22:00 to Saturday 06:00) belongs to the day it starts.
 - The Docker image is built in stages with uv; EOSdash binds to `0.0.0.0` in the image, so the
   Home Assistant ingress reaches it.
-- Lower idle memory: matplotlib (PDF reports), statsmodels (price fallback forecast), pvlib,
-  bs4/lxml, scipy (self-consumption table), the GENETIC0 optimizer and the timezone lookup
-  data are imported on first use instead of at server start. Results are unchanged.
-- New setting `optimization.self_consumption_interpolator` (`scipy` by default, `numpy`).
-  With `numpy` the self-consumption probability tables are evaluated without SciPy, so a
-  GENETIC run no longer loads SciPy (about 35 MB less memory). Results are bit-identical to
-  SciPy's Linux builds. The tables are read without SciPy in both cases.
-- Faster GENETIC runs with unchanged plans (about 60 % less run time on a Raspberry Pi 4):
-  table lookups, the appliance starts and the battery state decoding are worked out once per
-  run instead of once per candidate, the slot simulation and the battery bookkeeping work on
-  plain numbers instead of single NumPy elements, the terminal value report is built for the
-  final solution only, offspring are created without `deepcopy`, and identical genomes of a
-  generation are evaluated once also when the fitness cache is off.
+- Lower idle memory through lazy imports for PDF reports, price forecasts, PV models,
+  and timezone lookup.
 - Data management (predictions, measurements, database) runs asynchronously.
 - A gap longer than `measurement.emr_max_gap_seconds` (default 3 hours) between two readings of
   a `*_emr_keys` meter has no energy value instead of being spread evenly over the gap: PV
   calibration, the PV snow feedback and the load adjustment skip it, and `/v1/measurement/energy`
   and `/v1/measurement/household` report it as missing. Set it to `null` for the former behaviour, e.g.
   for a feeder that only sends a reading when the meter value changes.
-- The OpenAPI schema names of the optimizers follow one scheme; fields and paths are unchanged:
-  GENETIC0's `Genetic0OptimizationParameters` is `Genetic0Request`, its device and forecast
-  models are `Genetic0<Thing>Request` and `Genetic0CommonSettings` is `Genetic0Settings`;
-  GENETIC's `ConfigOptimizationRequest` is `GeneticRequest`, `RuntimeForecasts` is
-  `GeneticForecastsRequest`, its device and forecast models are `Genetic<Thing>Request` (e.g.
-  `SolarPanelBatteryParameters` is `GeneticBatteryRequest`) and `GeneticCommonSettings` is
-  `GeneticSettings`. Clients generated from `openapi.json` must follow the new names.
-- Each optimizer serves its stored result on its own path,
-  `GET /v1/energy-management/optimization/solution/GENETIC` and `.../solution/GENETIC0`,
-  with unchanged responses. The generic `.../solution/{algorithm}` route is removed; any other
-  algorithm name gets a 404 problem response instead of a 422.
 
 ### Fixed
 
@@ -219,14 +252,6 @@ test procedure. These changes are not yet a tagged release.
   belonged to the failed run; successful results and plans are published together.
 - The optimization no longer fails after a server restart.
 - The device IDs in the solution follow the configuration.
-- Without a usable inverter GENETIC0 buys the whole load from the grid instead of planning it at
-  no cost.
-- The GENETIC0 PDF report (`/visualization_results.pdf`) renders runs of any length, not only
-  runs with `prediction.hours` 48.
-- The GENETIC result echoes the request as sent: a home appliance without time windows no longer
-  shows an invented placeholder window in `parameters`, and a `start_solution` sent without
-  `start_solution_datetime` is echoed without it, also when the run aligns it with the previous
-  solution.
 - Restored JSON measurements retain their timestamps and values.
 - Configuration updates made at runtime, e.g. by `PUT /v1/config`, are no longer discarded when the
   same configuration key is set in the EOS configuration file or in the environment
@@ -234,25 +259,16 @@ test procedure. These changes are not yet a tagged release.
 - Environment variables are applied to the configuration on server startup instead of taking effect
   only after the first configuration change, and are no longer overridden by default server
   settings.
-- GENETIC reads its horizon, interval and prediction settings once at the start of a run. A
-  configuration change during a run (for example a client adapting the control horizon) no
-  longer fails the run with an out-of-bounds error; it applies to the next run.
 - Updating a read-only computed configuration field, e.g. `adapter.homeassistant.eos_solution_entity_ids`
   via `PUT /v1/config/{path}`, now reports a read-only error instead of claiming the field does
   not exist ([#913](https://github.com/Akkudoktor-EOS/EOS/issues/913)).
 - Configuration migration keeps map entries with `/` in their keys; prediction providers are
   validated before the prediction exists.
-- A GENETIC home appliance that cannot be scheduled (a STRICT deadline already missed, a time
-  window shorter than one run, more cycles than fit) no longer fails the optimization: the run
-  plans as many cycles as fit or leaves the appliance out, logged as an error. A DAILY appliance
-  whose open windows leave no room for a run is left out with that error too, instead of
-  silently.
 - Planning: the AC setpoint caps the total charge where the inverter does; EVs can finish
   charging within the final slot; full SoC targets are accepted; energy below the minimum state
-  of charge is preserved; GENETIC battery discharge is limited by the discharge power.
-- DST: GENETIC0 parameter arrays stay aligned with the start hour; time windows and appliance
-  scheduling honor DST boundaries; Tibber prices with mixed UTC offsets around a DST change are
-  read correctly; naive date/time strings are parsed in local time.
+  of charge is preserved. The battery's discharge power limit is applied in each slot.
+- Time windows and appliance scheduling honor DST boundaries. Tibber prices with mixed
+  UTC offsets around a DST change are read correctly. Naive date/time strings use local time.
 - Energy-Charts prices and feed-in tariffs honor the interval coverage and cadence of the source.
 - Price interpolation, Akkudoktor API requests and Forecast.Solar power resampling.
 - `PVForecastPVLib` applies the inverter AC limit (`inverter_paco`) and the system loss.
@@ -266,8 +282,6 @@ test procedure. These changes are not yet a tagged release.
   past days of the local PV forecast, the next update requests new data instead of reusing the
   response for the previous settings for up to an hour. Other settings changes don't cause
   requests, and settings changes cause at most one extra request per provider and hour.
-- Parallel GENETIC evaluation workers stop reliably at the end of a run; fitness-cache memory is
-  released after each run.
 - Home Assistant adapter: config entities with the state `0` or `off` are applied, unknown
   configuration paths are reported instead of adding a device, legacy measurement keys are
   resolved, and device states are stamped with the run time.
@@ -280,9 +294,6 @@ test procedure. These changes are not yet a tagged release.
   follow their `tz`, or UTC without one, instead of the timezone of the EOS host. A series takes
   the timezone of its data. The keys name the same instants as before; only their UTC offsets
   can differ ([#1592](https://github.com/Akkudoktor-EOS/EOS/issues/1592)).
-- The date-times of a GENETIC request (battery full-charge deadline, EV minimum-SoC deadline,
-  home appliance start window and run start) are held in UTC instead of the timezone of the EOS
-  host. Echoed requests and replay files show them with `Z`; they name the same instants.
 
 ### Security
 

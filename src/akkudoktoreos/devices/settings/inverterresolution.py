@@ -16,17 +16,19 @@ resolved, an ``InverterResolutionError`` names the inverter and the reason.
 
 The parameter preparation of the optimizations never fails: it falls back to
 defaults (``INVERTER_FALLBACK_*``) and reports them, see
-``InverterCommonSettings.resolve_operating_parameters_or_defaults``.
+``InverterCommonSettings.resolve_operating_parameters_or_defaults``. An inverter
+derated to zero power is no such error: it is planned with zero power.
 
 The functions here are pure: they neither load profiles nor read measurements.
 """
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+from akkudoktoreos.devices.profile.profilecurve import PrecomputedCurve
 
 if TYPE_CHECKING:
     from akkudoktoreos.devices.profile.inverterprofile import InverterProfile
-    from akkudoktoreos.devices.profile.profilecurve import PrecomputedCurve
     from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
 
 
@@ -130,6 +132,24 @@ def _curve_over_max_power(
     return tuple(points)
 
 
+def _adjusted_profile_values(settings: "InverterCommonSettings") -> dict[str, Any]:
+    """Return the inverter profile values that the profile adjustment replaces."""
+    adjustment = settings.profile_adjustment
+    values: dict[str, Any] = {}
+    if adjustment.dc_to_ac_efficiency_curve is not None:
+        fractions, efficiencies = zip(*adjustment.dc_to_ac_efficiency_curve)
+        values["dc_to_ac_efficiency"] = PrecomputedCurve.from_points(fractions, efficiencies)
+    elif adjustment.dc_to_ac_efficiency:
+        constant = [adjustment.dc_to_ac_efficiency] * 2
+        values["dc_to_ac_efficiency"] = PrecomputedCurve.from_points((0.0, 1.0), constant)
+    if adjustment.ac_to_dc_efficiency:
+        constant = [adjustment.ac_to_dc_efficiency] * 2
+        values["ac_to_dc_efficiency"] = PrecomputedCurve.from_points((0.0, 1.0), constant)
+    if adjustment.ac_charge_limits_total_charge is not None:
+        values["ac_charge_limits_total_charge"] = adjustment.ac_charge_limits_total_charge
+    return values
+
+
 def resolve_nominal_power_w(
     settings: "InverterCommonSettings", profile: "InverterProfile"
 ) -> float:
@@ -156,6 +176,7 @@ def resolve_inverter_parameters(
     settings: "InverterCommonSettings",
     profile: "InverterProfile",
     operating_point: InverterOperatingPoint,
+    allow_zero_power: bool = False,
 ) -> InverterOperatingParameters:
     """Resolve the effective inverter parameters at an operating point.
 
@@ -163,21 +184,28 @@ def resolve_inverter_parameters(
         settings: Inverter device settings.
         profile: Compiled inverter profile.
         operating_point: Conditions to evaluate the profile at.
+        allow_zero_power: Return an inverter derated to zero power with a maximum
+            power and AC charge power of 0 W. Its curves are then over the load
+            fraction of the nominal power.
 
     Returns:
         The effective parameters.
 
     Raises:
-        InverterResolutionError: If the nominal power cannot be resolved or the
-            inverter is derated to zero power at the operating point.
+        InverterResolutionError: If the nominal power cannot be resolved, or the
+            inverter is derated to zero power at the operating point without
+            ``allow_zero_power``.
     """
     adjustment = settings.profile_adjustment
+    profile = replace(profile, **_adjusted_profile_values(settings))
     nominal_power_w = resolve_nominal_power_w(settings, profile)
     power_fraction = profile.power_fraction_at(operating_point.temperature_degC)
     max_power_w = nominal_power_w * power_fraction
     if adjustment.max_power_w is not None:
         max_power_w = min(max_power_w, adjustment.max_power_w)
     if max_power_w <= 0.0:
+        max_power_w = 0.0
+    if max_power_w == 0.0 and not allow_zero_power:
         raise _resolution_error(
             settings,
             f"inverter profile '{settings.inverter_profile}' allows no power at "
@@ -191,10 +219,12 @@ def resolve_inverter_parameters(
         )
     if adjustment.max_ac_charge_power_w is not None:
         max_ac_charge_power_w = min(max_ac_charge_power_w, adjustment.max_ac_charge_power_w)
+    if adjustment.ac_to_dc_efficiency == 0:
+        max_ac_charge_power_w = 0.0
 
     # The profile curves are over the load fraction of the nominal power, the
     # optimizers read them over the load fraction of the maximum power.
-    scale = nominal_power_w / max_power_w
+    scale = nominal_power_w / max_power_w if max_power_w > 0.0 else 1.0
     dc_to_ac_curve = _curve_over_max_power(profile.dc_to_ac_efficiency, scale)
     ac_to_dc_curve = _curve_over_max_power(profile.ac_to_dc_efficiency, scale)
     reference_power_w = settings.dc_to_ac_efficiency_reference_load_fraction * max_power_w
@@ -240,20 +270,28 @@ def resolve_inverter_parameters_without_profile(
     max_ac_charge_power_w = max_power_w
     if adjustment.max_ac_charge_power_w is not None:
         max_ac_charge_power_w = min(max_ac_charge_power_w, adjustment.max_ac_charge_power_w)
+    if adjustment.ac_to_dc_efficiency == 0:
+        max_ac_charge_power_w = 0.0
+    values = _adjusted_profile_values(settings)
     efficiency = INVERTER_FALLBACK_EFFICIENCY
-    defaults.append(f"constant efficiency {efficiency:g}")
-    flat = ((0.0, efficiency), (1.0, efficiency))
+    if not {"dc_to_ac_efficiency", "ac_to_dc_efficiency"} <= values.keys():
+        defaults.append(f"constant efficiency {efficiency:g}")
+    flat = PrecomputedCurve.from_points((0.0, 1.0), (efficiency, efficiency))
+    dc_to_ac = values.get("dc_to_ac_efficiency", flat)
+    ac_to_dc = values.get("ac_to_dc_efficiency", flat)
+    scale = nominal_power_w / max_power_w
+    reference = settings.dc_to_ac_efficiency_reference_load_fraction / scale
     parameters = InverterOperatingParameters(
         temperature_degC=operating_point.temperature_degC,
         nominal_power_w=nominal_power_w,
         power_fraction=1.0,
         max_power_w=max_power_w,
         max_ac_charge_power_w=max_ac_charge_power_w,
-        ac_charge_limits_total_charge=False,
-        dc_to_ac_efficiency_curve=flat,
-        ac_to_dc_efficiency_curve=flat,
-        dc_to_ac_efficiency=efficiency,
-        ac_to_dc_efficiency=efficiency,
+        ac_charge_limits_total_charge=values.get("ac_charge_limits_total_charge", False),
+        dc_to_ac_efficiency_curve=_curve_over_max_power(dc_to_ac, scale),
+        ac_to_dc_efficiency_curve=_curve_over_max_power(ac_to_dc, scale),
+        dc_to_ac_efficiency=dc_to_ac.lookup(reference),
+        ac_to_dc_efficiency=ac_to_dc.y[0],
     )
     return parameters, defaults
 

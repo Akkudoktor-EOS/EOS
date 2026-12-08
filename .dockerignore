@@ -8,8 +8,5 @@
 .gitignore
 docker-compose.yaml
 Dockerfile
-LICENSE
 Makefile
-NOTICE
-README.md
 .venv/

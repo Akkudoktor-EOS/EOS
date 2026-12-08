@@ -1,5 +1,8 @@
 # EOS review and merge handoff
 
+This handoff records the September 2026 GENETIC integration. For current planning interfaces,
+see the [OHMRAKEL42 upgrade guide](../akkudoktoreos/upgrade-ohmrakel42.md).
+
 The consolidation implements the remaining GENETIC optimizer, configuration-owned
 Optimize request and result/PDF output. See [GENETIC rollout](genetic-rollout.md)
 for configuration and manual acceptance. Historical planning documents in this
