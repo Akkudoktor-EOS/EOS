@@ -271,6 +271,76 @@ def test_step_model_matches_pvlib_coverage_nrel():
     np.testing.assert_allclose(coverage[0], expected.to_numpy(), atol=1e-12)
 
 
+def _measured_snow_run(depth: np.ndarray, temp_c: float = -0.5) -> np.ndarray:
+    """Run the snow model with 3 rows of near-zero production against snow on the ground."""
+    rows = len(depth)
+    coverage, corrections = PVForecastAkkudoktorLocal._simulate_snow_coverage(
+        snowfall_cm=np.zeros(rows),
+        snow_depth_cm=depth,
+        temp_air=np.full(rows, temp_c),
+        poa_global=np.full((1, rows), 10.0),
+        surface_tilt=np.full((1, rows), 30.0),
+        interval_hours=1.0,
+        threshold_snowfall=0.5,
+        threshold_depth=1.0,
+        clear_ac_w=np.full((1, rows), 1000.0),
+        observations=[(0, 3, 0.06)],
+        installed_ac_w=1000.0,
+    )
+    assert corrections == 1
+    return coverage[0]
+
+
+def test_short_dip_in_modelled_snow_depth_keeps_measured_coverage():
+    """Weather models flip: 0 cm for two hours must not erase coverage the plant confirmed."""
+    steady = _measured_snow_run(np.array([3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0]))
+    dip = _measured_snow_run(np.array([3.0, 3.0, 3.0, 0.0, 0.0, 3.0, 3.0, 3.0]))
+
+    assert steady[3:].min() > 0.5
+    np.testing.assert_allclose(dip, steady, atol=1e-12)
+
+
+def test_measured_coverage_still_slides_off_while_modelled_ground_is_clear():
+    """Only the dip is ignored: warm weather still clears the modules through the slide model."""
+    depth = np.array([3.0, 3.0, 3.0] + [0.0] * 40)
+    coverage = _measured_snow_run(depth, temp_c=5.0)
+
+    assert coverage[3] > 0.5
+    assert np.all(np.diff(coverage[3:]) <= 1e-12)
+    assert coverage[-1] < coverage[3]
+
+
+def test_ground_clear_resets_coverage_once_the_feedback_memory_has_passed():
+    """The dip protection fades: 12 h after the last evidence the model's reset applies again."""
+    coverage = _measured_snow_run(np.array([3.0, 3.0, 3.0] + [0.0] * 20))
+
+    assert coverage[3:15].min() > 0.5
+    assert np.all(coverage[15:] == 0.0)
+
+
+def test_clearing_evidence_lets_the_ground_clear_reset_apply_again():
+    """When production shows clear modules after a snow correction, a clear ground resets."""
+    depth = np.array([3.0] * 6 + [0.0] * 3)
+    coverage, corrections = PVForecastAkkudoktorLocal._simulate_snow_coverage(
+        snowfall_cm=np.zeros(9),
+        snow_depth_cm=depth,
+        temp_air=np.full(9, -0.5),
+        poa_global=np.full((1, 9), 10.0),
+        surface_tilt=np.full((1, 9), 30.0),
+        interval_hours=1.0,
+        threshold_snowfall=0.5,
+        threshold_depth=1.0,
+        clear_ac_w=np.full((1, 9), 1000.0),
+        # Rows 0-2 nearly nothing (snow), rows 3-5 full clear-module output (no snow).
+        observations=[(0, 3, 0.06), (3, 6, 3.0)],
+        installed_ac_w=1000.0,
+    )
+
+    assert corrections == 2
+    assert coverage[0, 3] > 0.5
+    assert np.all(coverage[0, 6:] == 0.0)
+
+
 @pytest.mark.asyncio
 async def test_weather_alone_lowers_the_forecast_after_heavy_snowfall(snow_instance):
     """Run at midnight before the covered day: no measurement evidence yet."""
