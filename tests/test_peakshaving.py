@@ -430,6 +430,51 @@ def test_grid_charging_cut_to_nothing_becomes_a_hold() -> None:
     assert drop_cut_charge(plain, plan) is plan
 
 
+def test_a_cut_level_that_changes_the_stored_energy_stays() -> None:
+    """The level is kept if dropping it would change what the battery stores.
+
+    With a charging curve and ``ac_charge_limits_total_charge`` the cut level (0 Wh from the
+    grid) still lowers the power the PV charges with, which the curve stores more efficiently.
+    Raw charge and import stay the same, the stored energy does not.
+    """
+    storage = StorageParams(
+        capacity_wh=1000.0,
+        initial_soc_pct=55.0,
+        charging_efficiency=0.9,
+        discharging_efficiency=1.0,
+        max_charge_power_w=1000.0,
+        max_discharge_power_w=1000.0,
+        peak_shaving=True,
+        charging_efficiency_curve=((0.5, 0.8), (1.0, 0.9)),
+    )
+    inverter = InverterParams(
+        max_power_w=5000.0,
+        battery_index=0,
+        ac_to_dc_efficiency=1.0,
+        dc_to_ac_efficiency=1.0,
+        ac_charge_limits_total_charge=True,
+    )
+    problem = PlanningProblem(
+        slot_duration_h=1.0,
+        pv_wh=np.array([1000.0, 0.0]),
+        load_wh=np.zeros(2),
+        import_price_per_wh=np.full(2, 3e-4),
+        feed_in_tariff_per_wh=np.zeros(2),
+        batteries=(storage,),
+        vehicles=(),
+        inverters=(inverter,),
+        grid=GridConnection(0.0, None),
+    )
+    plan = held(problem)
+    plan.battery_grid_charge[0, 0] = 0.5
+    before = simulate(problem, plan)
+    assert before.battery_grid_charge_ac_wh[0, 0] == 0.0  # cut to nothing
+    after = simulate(problem, drop_cut_charge(problem, plan))
+    np.testing.assert_array_equal(after.charge_stored_wh, before.charge_stored_wh)
+    np.testing.assert_array_equal(after.soc_wh, before.soc_wh)
+    np.testing.assert_array_equal(after.final_soc_wh, before.final_soc_wh)
+
+
 @pytest.mark.parametrize("path", ["/v1/energy-management/run", "/v1/optimize"])
 @pytest.mark.parametrize("supports", [True, False])
 def test_the_instructions_carry_the_threshold(
