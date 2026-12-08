@@ -820,3 +820,16 @@ def test_thin_history_drops_redundant_rows_once(tmp_path):
             10,
             22,
         ]
+
+
+def test_candidate_version_is_preserved_in_immutable_archive(tmp_path):
+    store = PVLearningStore(tmp_path / "unused.sqlite3")
+    issue = pd.Timestamp("2026-09-01T12:01Z")
+    target = issue + pd.Timedelta(hours=4)
+    store.remember_long("a", issue, [(target, dict(response_version=2, planes={}))])
+    store.remember_long(
+        "a", issue + pd.Timedelta(minutes=1), [(target, dict(response_version=1, planes={}))]
+    )
+    rows = store.long_rows("a", issue, target + pd.Timedelta(hours=1))
+    assert len(rows) == 1
+    assert rows[0]["response_version"] == 2
