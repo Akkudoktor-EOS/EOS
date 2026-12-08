@@ -75,6 +75,7 @@ def _scratch() -> tuple:
         np.zeros((core.N_SERIES, 1)),  # series of the slot
         np.zeros((1, core.N_DEVICE, 1)),  # device columns of the slot
         np.zeros(core.N_TOTALS),  # totals of the slot
+        np.zeros((1, 1)),  # discharge floor: none after the control horizon
     )
 
 
@@ -124,6 +125,7 @@ def _step(
         series,
         device,
         totals,
+        s_floor,
     ) = buffers
     max_ac = i_fields[0, inv.F_MAX_AC_CHARGE_W]
     ac_enabled = i_fields[0, inv.F_AC_TO_DC_EFFICIENCY] > 0.0 and (
@@ -157,6 +159,7 @@ def _step(
         s_tables,
         s_rates,
         s_available,
+        s_floor,
         1,
         i_fields,
         curve_x,

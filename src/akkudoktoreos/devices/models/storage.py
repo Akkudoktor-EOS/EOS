@@ -93,6 +93,9 @@ class StorageParams:
         discharging_efficiency_curve: Same for discharging.
         is_vehicle: Electric vehicle: no discharging, charges up to full within a slot.
         available: Vehicle only: per slot whether it is plugged in (None: always).
+        discharge_floor_pct: Battery only: per slot the state of charge planned discharge stops
+            at [%], e.g. a reserve for unplanned consumption (``optimization.reserve``). It only
+            raises ``min_soc_pct``; slots it does not cover, and None, keep ``min_soc_pct``.
     """
 
     capacity_wh: float
@@ -113,6 +116,7 @@ class StorageParams:
     discharging_efficiency_curve: Optional[tuple[tuple[float, float], ...]] = None
     is_vehicle: bool = False
     available: Optional[tuple[bool, ...]] = field(default=None, compare=False)
+    discharge_floor_pct: Optional[tuple[float, ...]] = field(default=None, compare=False)
 
 
 def levels_with_steps(storage: StorageParams) -> tuple[float, ...]:
@@ -204,6 +208,21 @@ def pack_storages(
     return fields, tables, rates, available
 
 
+def pack_discharge_floors(storages: tuple[StorageParams, ...], slots: int) -> np.ndarray:
+    """Return the discharge floor of every storage and slot [Wh], 0 where none is set.
+
+    See ``StorageParams.discharge_floor_pct``; a floor below the minimum state of charge has no
+    effect (the step functions take the higher of both).
+    """
+    floors = np.zeros((len(storages), slots))
+    for index, storage in enumerate(storages):
+        if storage.discharge_floor_pct is None or storage.is_vehicle:
+            continue
+        values = np.asarray(storage.discharge_floor_pct, dtype=float)[:slots]
+        floors[index, : len(values)] = values / 100.0 * storage.capacity_wh
+    return floors
+
+
 @njit
 def table_entry(tables: np.ndarray, storage: int, table: int, index: int) -> float:
     """Return a table entry with the index clamped to ``0 ... 100``."""
@@ -259,11 +278,17 @@ def remaining_discharge_energy_dc_wh(
     storage: int,
     slot_duration_h: float,
     scale: float,
+    floor_wh: float = 0.0,
 ) -> float:
-    """Return the DC energy still deliverable within the slot [Wh]."""
+    """Return the DC energy still deliverable within the slot [Wh].
+
+    ``floor_wh`` raises the minimum state of charge for this slot (see ``discharge``).
+    """
     cap_wh = discharge_slot_cap_wh(fields, tables, soc_wh, storage, slot_duration_h, scale)
     power_remaining = max(cap_wh - discharged_raw_wh, 0.0)
     min_soc_wh = fields[storage, F_MIN_SOC_PCT] / 100.0 * fields[storage, F_CAPACITY_WH]
+    if floor_wh > min_soc_wh:
+        min_soc_wh = floor_wh
     soc_available = max(soc_wh - min_soc_wh, 0.0)
     raw_remaining = min(power_remaining, soc_available)
     return raw_remaining * discharging_efficiency_at(
@@ -283,10 +308,12 @@ def discharge(
     slot_duration_h: float,
     scale: float,
     limit_factor: float,
+    floor_wh: float = 0.0,
 ) -> tuple[float, float]:
     """Discharge a storage to deliver ``request_dc_wh`` (DC side).
 
-    The delivery is limited by the request, by the energy above the minimum SoC, and by
+    The delivery is limited by the request, by the energy above the minimum SoC (or above
+    ``floor_wh`` where that is higher), and by
     the discharge power of the slot: the rated power or the SoC dependent limit, and at
     most ``limit_factor`` times the rated power (the plan's discharge ceiling). Power
     already used in this slot counts. The state of charge and the slot counters are updated.
@@ -302,11 +329,15 @@ def discharge(
         slot_duration_h: Slot duration [h].
         scale: Simulated part of the slot (``first_slot_fraction`` in slot 0, else 1).
         limit_factor: Ceiling on the discharge power as factor of the rated power.
+        floor_wh: Stored energy planned discharge stops at in this slot [Wh], e.g. a reserve;
+            it only raises the minimum SoC.
 
     Returns:
         ``(delivered_dc_wh, losses_wh)``.
     """
     min_soc_wh = fields[storage, F_MIN_SOC_PCT] / 100.0 * fields[storage, F_CAPACITY_WH]
+    if floor_wh > min_soc_wh:
+        min_soc_wh = floor_wh
     raw_available_wh = max(soc[storage] - min_soc_wh, 0.0)
     if raw_available_wh == 0.0:
         # A measured SoC below the reserve must not be raised by discharging.

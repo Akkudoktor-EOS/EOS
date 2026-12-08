@@ -30,8 +30,8 @@ device by device:
 
 The objective is the cost balance (import cost, storage cost, minus feed-in revenue) minus the
 value of the energy left in the batteries, plus penalties: missed vehicle charge target, missed
-periodic full charge, import above the grid connection limit, and leaving the comfort band of a
-heat pump zone. The search is deterministic: the same input gives the same plan.
+periodic full charge, a battery below its reserve for unplanned consumption, import above the grid
+connection limit, and leaving the comfort band of a heat pump zone. The search is deterministic: the same input gives the same plan.
 
 ## Control values
 
@@ -74,6 +74,8 @@ and can report a target and lower limit below protection.
 | --- | --- |
 | `devices.batteries.<id>.discharge_rates` | Available discharge levels with a capable adapter, default 0.1 … 1.0 |
 | `devices.batteries.<id>.pv_charge_switchable` | PV charging may be switched off per slot, default off |
+| `devices.batteries.<id>.reserve_soc_percentage`, `reserve_soc_time_windows` | Reserve for unplanned consumption, see "Reserve for unplanned consumption" in [Automatic Optimization](optimauto.md); default off |
+| `optimization.penalties.battery_reserve_miss` | Price of one percent point below the reserve for one hour, default 10 |
 | `devices.grid_connection.import_limit_w`, `export_limit_w` | Limits at the grid connection point |
 | `devices.grid_connection.import_limit_penalty_eur_per_kwh` | Price of exceeding the import limit, default 10 |
 | `devices.heat_sources.<id>.comfort_penalty_eur_per_kh`, `protection_penalty_eur_per_kh` | Default 100 and 1000 |

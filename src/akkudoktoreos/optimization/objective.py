@@ -12,6 +12,10 @@ into one number in EUR, lower is better, split into named parts:
   same moment (value steps of ``VehicleTarget``), subtracted.
 - ``full_charge_penalty_eur``: per battery, the shortfall of the highest state of charge
   reached before the full charge deadline, in percent points times a price per point.
+- ``reserve_penalty_eur``: per battery with a reserve for unplanned consumption
+  (``optimization.reserve``), the shortfall of the state of charge below the reserve at every
+  slot start it applies to, in percent points times the slot duration times a price per
+  point and hour. Reported only where a battery has a reserve.
 - ``ac_break_even_penalty_eur``: grid charging in slots whose energy cannot earn back its
   round-trip losses at the best future price not already covered by the energy in the
   battery: AC energy times the price gap times a factor.
@@ -50,6 +54,7 @@ from akkudoktoreos.optimization.kernel.simulate import (
     simulate,
     simulate_thermal,
 )
+from akkudoktoreos.optimization.reserve import ReserveTargets
 from akkudoktoreos.optimization.tailvalue import build_tail_value_curve
 from akkudoktoreos.optimization.terminalvalue import (
     ValueCurve,
@@ -73,7 +78,8 @@ P_BREAK_EVEN = 4
 P_IMPORT_LIMIT = 5
 P_TOTAL = 6
 P_VEHICLE_VALUE = 7
-N_PARTS = 8
+P_RESERVE = 8
+N_PARTS = 9
 
 # Price of one Kelvin hour outside of the comfort band [EUR/Kh]. It has to exceed what the heat
 # that avoids it can cost so that the band behaves as a hard one. Sustained, one Kelvin hour needs
@@ -185,8 +191,12 @@ class ObjectiveSettings:
         terminal_value: Valuation of the energy left in the batteries.
         vehicle_targets: One target (or None) per vehicle.
         full_charge_targets: One target (or None) per battery.
+        reserve_targets: One reserve for unplanned consumption (or None) per battery; only
+            its ``required_percent`` counts here (the floor is part of the battery, see
+            ``StorageParams.discharge_floor_pct``).
         vehicle_miss_eur_per_pct: Price of one percent point of missed vehicle target.
         full_charge_miss_eur_per_pct: Price of one percent point of missed full charge.
+        reserve_miss_eur_per_pct_h: Price of one percent point below the reserve for one hour.
         ac_break_even_factor: Multiplier of the break-even penalty; 0 switches it off.
         import_limit_eur_per_kwh: Price of import above the grid connection limit.
         thermal: Prices of the thermal devices.
@@ -195,8 +205,10 @@ class ObjectiveSettings:
     terminal_value: TerminalValueSettings = field(default_factory=TerminalValueSettings)
     vehicle_targets: tuple[Optional[VehicleTarget], ...] = ()
     full_charge_targets: tuple[Optional[FullChargeTarget], ...] = ()
+    reserve_targets: tuple[Optional[ReserveTargets], ...] = ()
     vehicle_miss_eur_per_pct: float = 10.0
     full_charge_miss_eur_per_pct: float = 10.0
+    reserve_miss_eur_per_pct_h: float = 10.0
     ac_break_even_factor: float = 1.0
     import_limit_eur_per_kwh: float = DEFAULT_IMPORT_LIMIT_PENALTY_EUR_PER_KWH
     thermal: ThermalObjectiveSettings = field(default_factory=ThermalObjectiveSettings)
@@ -217,6 +229,7 @@ class ObjectiveBreakdown:
     protection_penalty_eur: float = 0.0
     heat_terminal_eur: float = 0.0
     vehicle_value_eur: float = 0.0
+    reserve_penalty_eur: float = 0.0
 
 
 @dataclass(frozen=True, eq=False)
@@ -234,6 +247,7 @@ class ObjectiveBatch:
     protection_penalty_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
     heat_terminal_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
     vehicle_value_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    reserve_penalty_eur: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
 
 # Columns of the per-battery array.
@@ -499,6 +513,8 @@ def objective_parts(
     full_charge_miss: float,
     import_limit_eur_per_kwh: float,
     vehicle_values: np.ndarray,
+    reserve_pct: np.ndarray,
+    reserve_miss: float,
     parts: np.ndarray,
 ) -> None:
     """Compute the parts of the objective of one simulated plan into ``parts``.
@@ -530,6 +546,10 @@ def objective_parts(
         import_limit_eur_per_kwh: Price of import above the limit.
         vehicle_values: Value of the stored energy per vehicle, see ``stored_energy_value``;
             shape ``(vehicles, segments, N_VALUE_COLUMNS)``, 0 segments if no vehicle has one.
+        reserve_pct: Reserve per battery at every slot start and after the last slot
+            ``(batteries, slots + 1)`` [%], 0 where none applies; ``(batteries, 0)`` without
+            any reserve.
+        reserve_miss: Price of one percent point below the reserve for one hour.
         parts: Result array of ``N_PARTS`` entries.
     """
     length = slots - start_slot
@@ -613,6 +633,24 @@ def objective_parts(
                     break_even_factor,
                 )
 
+    # Reserve for unplanned consumption: every slot start it applies to, from the first
+    # simulated one on, and the end of the horizon; weighted by the slot duration so that the
+    # price does not depend on the slot length.
+    reserve_penalty = 0.0
+    if reserve_pct.shape[1] > 0:
+        for battery in range(batteries):
+            capacity = battery_columns[battery, B_CAPACITY_WH]
+            for boundary in range(start_slot, slots + 1):
+                required = reserve_pct[battery, boundary]
+                if required <= 0.0:
+                    continue
+                if boundary < slots:
+                    soc = soc_pct[battery, boundary - start_slot]
+                else:
+                    soc = final_soc_wh[battery] / capacity * 100 if capacity > 0.0 else 0.0
+                if soc < required - 1e-9:
+                    reserve_penalty += (required - soc) * slot_h * reserve_miss
+
     limit_penalty = import_excess_wh / 1000.0 * import_limit_eur_per_kwh
     parts[P_BALANCE] = balance
     parts[P_TERMINAL] = credit
@@ -624,6 +662,9 @@ def objective_parts(
     parts[P_VEHICLE_VALUE] = vehicle_value
     if valued:
         parts[P_TOTAL] -= vehicle_value
+    parts[P_RESERVE] = reserve_penalty
+    if reserve_pct.shape[1] > 0:
+        parts[P_TOTAL] += reserve_penalty
 
 
 @njit
@@ -641,6 +682,7 @@ def evaluate_plans(
     s_tables: np.ndarray,
     s_rates: np.ndarray,
     s_available: np.ndarray,
+    s_floor: np.ndarray,
     batteries: int,
     i_fields: np.ndarray,
     curve_x_inv: np.ndarray,
@@ -666,6 +708,8 @@ def evaluate_plans(
     full_charge_miss: float,
     import_limit_eur_per_kwh: float,
     vehicle_values: np.ndarray,
+    reserve_pct: np.ndarray,
+    reserve_miss: float,
     parts: np.ndarray,
 ) -> None:
     """Simulate many plans from slot 0 and write the parts of their objective ``(plans, N_PARTS)``."""
@@ -695,6 +739,7 @@ def evaluate_plans(
             s_tables,
             s_rates,
             s_available,
+            s_floor,
             batteries,
             i_fields,
             curve_x_inv,
@@ -737,6 +782,8 @@ def evaluate_plans(
             full_charge_miss,
             import_limit_eur_per_kwh,
             vehicle_values,
+            reserve_pct,
+            reserve_miss,
             parts[plan],
         )
 
@@ -760,6 +807,8 @@ class Objective:
             raise ValueError("vehicle_targets needs one entry per vehicle.")
         if settings.full_charge_targets and len(settings.full_charge_targets) != batteries:
             raise ValueError("full_charge_targets needs one entry per battery.")
+        if settings.reserve_targets and len(settings.reserve_targets) != batteries:
+            raise ValueError("reserve_targets needs one entry per battery.")
         slot_h = problem.slot_duration_h
         inverter_of = {i.battery_index: i for i in problem.inverters if i.battery_index is not None}
 
@@ -792,6 +841,14 @@ class Objective:
             )
         self._battery_columns = columns
         self._has_full_charge = bool(np.any(~np.isnan(columns[:, B_FULL_TARGET])))
+        self._reserve_pct: np.ndarray = np.zeros((batteries, 0))
+        if any(target is not None for target in settings.reserve_targets):
+            self._reserve_pct = np.zeros((batteries, problem.slots + 1))
+            for index, reserve in enumerate(settings.reserve_targets):
+                if reserve is None:
+                    continue
+                required = np.array(reserve.required_percent, dtype=float)[: problem.slots + 1]
+                self._reserve_pct[index, : len(required)] = required
 
         vehicle_columns = np.zeros((vehicles, N_VEHICLE_COLUMNS))
         segments: list[np.ndarray] = []
@@ -1050,6 +1107,33 @@ class Objective:
             return None
         return float(row[B_FULL_TARGET]), int(row[B_FULL_DEADLINE])
 
+    @property
+    def has_reserve(self) -> bool:
+        """Whether a battery has a reserve for unplanned consumption in this problem."""
+        return self._reserve_pct.shape[1] > 0
+
+    def reserve_wh(self, battery: int) -> np.ndarray:
+        """Return the reserve of a battery at every slot start and after the last slot [Wh].
+
+        0 where none applies; empty if no battery of the problem has a reserve.
+        """
+        if not self.has_reserve:
+            return np.zeros(0)
+        capacity = self.problem.batteries[battery].capacity_wh
+        return np.asarray(self._reserve_pct[battery] / 100.0 * capacity)
+
+    def reserve_miss_per_wh(self, battery: int) -> float:
+        """Return the penalty of a Wh below the reserve of a battery at one slot start [EUR]."""
+        capacity = self.problem.batteries[battery].capacity_wh
+        if capacity <= 0.0:
+            return 0.0
+        return (
+            self.settings.reserve_miss_eur_per_pct_h
+            * self.problem.slot_duration_h
+            * 100.0
+            / capacity
+        )
+
     def vehicle_target(self, vehicle: int) -> Optional[tuple[float, Optional[int]]]:
         """Return ``(target_pct, deadline_slot)`` of an active vehicle target, else None.
 
@@ -1092,6 +1176,8 @@ class Objective:
             settings.full_charge_miss_eur_per_pct,
             settings.import_limit_eur_per_kwh,
             self._vehicle_values,
+            self._reserve_pct,
+            settings.reserve_miss_eur_per_pct_h,
         )
 
     def evaluate(
@@ -1150,6 +1236,7 @@ class Objective:
             protection_penalty_eur=protection,
             heat_terminal_eur=terminal,
             vehicle_value_eur=float(parts[P_VEHICLE_VALUE]),
+            reserve_penalty_eur=float(parts[P_RESERVE]),
         )
 
     def evaluate_batch(self, plans: list[Plan]) -> ObjectiveBatch:
@@ -1217,6 +1304,7 @@ class Objective:
             protection_penalty_eur=protection,
             heat_terminal_eur=terminal,
             vehicle_value_eur=parts[:, P_VEHICLE_VALUE].copy(),
+            reserve_penalty_eur=parts[:, P_RESERVE].copy(),
         )
 
     def _evaluate_each(self, plans: list[Plan]) -> ObjectiveBatch:
@@ -1240,4 +1328,5 @@ class Objective:
             protection_penalty_eur=column("protection_penalty_eur"),
             heat_terminal_eur=column("heat_terminal_eur"),
             vehicle_value_eur=column("vehicle_value_eur"),
+            reserve_penalty_eur=column("reserve_penalty_eur"),
         )

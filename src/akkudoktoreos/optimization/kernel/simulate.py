@@ -271,6 +271,7 @@ def _kernel_arguments(
         data["storage_tables"],
         data["storage_rates"],
         data["storage_available"],
+        data["storage_floor"],
         len(problem.batteries),
         data["inverter_fields"],
         data["curve_x"],

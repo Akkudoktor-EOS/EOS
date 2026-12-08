@@ -34,6 +34,7 @@ K_S_RATES = 7
 K_I_FIELDS = 8
 K_CURVE_X = 9
 K_CURVE_Y = 10
+K_S_FLOOR = 11
 
 # Entries of the ``one`` tuple (arrays of one slot).
 O_PV = 0
@@ -53,6 +54,7 @@ O_STARTS = 13
 O_SERIES = 14
 O_DEVICE = 15
 O_TOTALS = 16
+O_FLOOR = 17
 
 
 @njit
@@ -77,6 +79,7 @@ def make_one_slot_arrays(storages: int, batteries: int) -> tuple[Any, ...]:
         np.zeros((core.N_SERIES, 1)),
         np.zeros((storages, core.N_DEVICE, 1)),
         np.zeros(core.N_TOTALS),
+        np.zeros((storages, 1)),
     )
 
 
@@ -138,10 +141,15 @@ def _run_slot(
     import_penalty_per_wh: float,
 ) -> float:
     """Simulate one slot; return its balance plus the penalty of the import above the limit."""
+    floors = kern[K_S_FLOOR]
+    for storage in range(floors.shape[0]):
+        one[O_FLOOR][storage, 0] = floors[storage, slot]
+    # Not inline: numba cannot compile a call with this many arguments and a conditional in one.
+    constants = kern[K_CONSTANTS_FIRST] if slot == 0 else kern[K_CONSTANTS_REST]
     core.run_plan(
         0,
         soc,
-        kern[K_CONSTANTS_FIRST] if slot == 0 else kern[K_CONSTANTS_REST],
+        constants,
         one[O_PV],
         one[O_LOAD],
         one[O_PRICE],
@@ -153,6 +161,7 @@ def _run_slot(
         kern[K_S_TABLES],
         kern[K_S_RATES],
         one[O_AVAILABLE],
+        one[O_FLOOR],
         batteries,
         kern[K_I_FIELDS],
         kern[K_CURVE_X],
@@ -219,6 +228,8 @@ def solve_single(
     soc_start: float,
     flag_target_wh: float,
     flag_last: int,
+    reserve_wh: np.ndarray,
+    reserve_per_wh: float,
     chosen: np.ndarray,
 ) -> float:
     """Plan one storage; write the chosen action per slot into ``chosen`` and return its value.
@@ -258,6 +269,10 @@ def solve_single(
             "target reached so far". A state still short of the target at ``flag_last`` stands in
             for the highest state (never above it).
         flag_last: Last slot start (position) that counts for the full charge, at most ``slots``.
+        reserve_wh: Reserve of a battery per slot start, the last entry for the end of the
+            horizon [Wh]; empty for none. ``reserve_per_wh`` applies to the shortfall of the
+            state of charge below it, as the objective counts it.
+        reserve_per_wh: Penalty of a missing Wh of the reserve at one slot start [EUR].
         chosen: Result ``(slots, 4)``.
 
     Returns:
@@ -273,6 +288,7 @@ def solve_single(
     value = np.zeros((slots + 1, count))
     # Layer of the full charge not yet reached (only up to position ``flag_last``).
     flagged = flag_target_wh > 0.0 and flag_last > 0
+    reserved = reserve_wh.shape[0] > 0
     open_value = np.zeros((slots + 1, count))
     for i in range(count):
         value[slots, i] = value_end[i]
@@ -351,6 +367,13 @@ def solve_single(
             value[slot, i] = best
             if track:
                 open_value[slot, i] = best_open
+        if reserved and reserve_wh[slot] > 0.0:
+            # The reserve applies to the state at the start of the slot, as the deadline does.
+            for i in range(count):
+                missing = max(reserve_wh[slot] - nodes[i], 0.0) * reserve_per_wh
+                value[slot, i] += missing
+                if track:
+                    open_value[slot, i] += missing
         if slot == deadline:
             for i in range(count):
                 value[slot, i] += max(penalty_target_wh - nodes[i], 0.0) * penalty_per_wh
@@ -440,6 +463,8 @@ def solve_pair(
     deadlines: np.ndarray,
     vehicle_values: np.ndarray,
     import_penalty_per_wh: float,
+    reserve_wh: np.ndarray,
+    reserve_per_wh: np.ndarray,
     label_cost: np.ndarray,
     label_a: np.ndarray,
     label_b: np.ndarray,
@@ -460,6 +485,9 @@ def solve_pair(
         deadlines: ``(2,)`` deadline slots of the two storages, -1 for none.
         vehicle_values: ``(2, segments, 3)`` value of the energy of the two storages at their
             deadline, see ``stored_energy_value``; 0 segments for none.
+        reserve_wh: ``(2, slots + 1)`` reserve of the two storages per slot start [Wh], see
+            ``solve_single``; ``(2, 0)`` for none.
+        reserve_per_wh: ``(2,)`` penalty of a missing Wh of the reserve at one slot start.
         label_cost: Result ``(slots + 1, labels)``, inf where a label does not exist.
         label_a: State of the first storage per label [Wh].
         label_b: State of the second storage per label [Wh].
@@ -516,6 +544,9 @@ def solve_pair(
                 base_cost += max(geometry[1, 3] - state_b, 0.0) * geometry[1, 4]
                 if vehicle_values.shape[1] > 0:
                     base_cost -= stored_energy_value(vehicle_values[1], state_b)
+            if reserve_wh.shape[1] > 0:
+                base_cost += max(reserve_wh[0, slot] - state_a, 0.0) * reserve_per_wh[0]
+                base_cost += max(reserve_wh[1, slot] - state_b, 0.0) * reserve_per_wh[1]
             for action_a in range(values_a.shape[1]):
                 if valid_a[slot, action_a] == 0 or not _usable(
                     values_a[slot, action_a], state_a, geometry[0, 0], geometry[0, 2], vehicle_a

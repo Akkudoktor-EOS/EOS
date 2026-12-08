@@ -93,7 +93,9 @@ config path from ``self.device_id`` without needing an external index.
                    "charge_start_datetime": null,
                    "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
-                   "full_charge_allow_grid": false
+                   "full_charge_allow_grid": false,
+                   "reserve_soc_percentage": null,
+                   "reserve_soc_time_windows": null
                }
            },
            "max_batteries": 1,
@@ -156,7 +158,9 @@ config path from ``self.device_id`` without needing an external index.
                    "charge_start_datetime": null,
                    "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
-                   "full_charge_allow_grid": false
+                   "full_charge_allow_grid": false,
+                   "reserve_soc_percentage": null,
+                   "reserve_soc_time_windows": null
                }
            },
            "max_electric_vehicles": 1,
@@ -261,6 +265,8 @@ config path from ``self.device_id`` without needing an external index.
                    "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
                    "full_charge_allow_grid": false,
+                   "reserve_soc_percentage": null,
+                   "reserve_soc_time_windows": null,
                    "effective_nominal_capacity_wh": 8000,
                    "effective_max_charge_power_w": 5000.0,
                    "effective_max_discharge_power_w": 4000.0,
@@ -351,6 +357,8 @@ config path from ``self.device_id`` without needing an external index.
                    "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
                    "full_charge_allow_grid": false,
+                   "reserve_soc_percentage": null,
+                   "reserve_soc_time_windows": null,
                    "effective_nominal_capacity_wh": 60000,
                    "effective_max_charge_power_w": 5000.0,
                    "effective_max_discharge_power_w": 5000.0,
