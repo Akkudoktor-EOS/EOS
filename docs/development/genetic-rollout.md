@@ -1,5 +1,8 @@
 # GENETIC configuration and manual acceptance
 
+This September 2026 rollout record describes the former GENETIC backend. For current
+configuration and acceptance, use the [OHMRAKEL42 upgrade guide](../akkudoktoreos/upgrade-ohmrakel42.md).
+
 Apply the dependencies in [review handoff](review-handoff.md) before the complete
 GENETIC PR. These changes implement the feature branch on current EOS interfaces;
 they do not migrate a running Home Assistant installation automatically.
@@ -33,8 +36,7 @@ Use `interval_sec: 3600` for hourly operation. AUTO evaluates available forecast
 continuation; FIXED uses `terminal_value_euro_per_kwh`. Battery wear/LCOS remains a
 separate cost. The tail affects scoring, never the emitted control horizon.
 `prediction.hours` must cover the control horizon; shorter available tails are
-clipped with diagnostics. Missing control forecasts do not cancel the run: each
-gets a fallback for the run, logged as an error naming the forecast.
+clipped with diagnostics. Missing control forecasts cancel the run.
 
 Old feature settings such as `optimization.interval` and flat terminal-value fields
 migrate into `optimization.genetic`; explicit nested settings win. Check the saved

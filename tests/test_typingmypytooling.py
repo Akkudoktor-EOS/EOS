@@ -27,8 +27,9 @@ def test_mypy_entry_points(tmp_path: Path, is_finalize: bool) -> None:
 
     for name in ("Makefile", "pyproject.toml", "uv.lock", ".python-version", "README.md", "LICENSE"):
         shutil.copy2(PROJECT_ROOT / name, tmp_path / name)
-    (tmp_path / "version.txt").write_text("0.0.0", encoding="utf-8")
-    (tmp_path / "src").mkdir()
+    version_module = tmp_path / "src/akkudoktoreos/core/version.py"
+    version_module.parent.mkdir(parents=True)
+    version_module.write_text('__version__ = "0.0.0"\n', encoding="utf-8")
     (tmp_path / "tests").mkdir()
     source_probe = tmp_path / "src" / "typing_probe.py"
     test_probe = tmp_path / "tests" / "test_typing_probe.py"

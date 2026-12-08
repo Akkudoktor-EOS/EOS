@@ -3,14 +3,15 @@ import threading
 import traceback
 import urllib.request
 from asyncio import Lock, get_running_loop
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from enum import StrEnum
-from typing import Any, ClassVar, Optional
+from typing import TYPE_CHECKING, Callable, ClassVar, Optional, Sequence
 
 from loguru import logger
 from pydantic import computed_field
 
+from akkudoktoreos.config.configabc import OHMRAKEL42_ALGORITHM_NAME
 from akkudoktoreos.core.cache import CacheEnergyManagementStore
 from akkudoktoreos.core.coreabc import (
     AdapterMixin,
@@ -21,13 +22,16 @@ from akkudoktoreos.core.coreabc import (
 from akkudoktoreos.core.emplan import EnergyManagementPlan
 from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.core.pydantic import PydanticBaseModel
-from akkudoktoreos.optimization.optimization import (
-    OptimizationAlgorithm,
-    OptimizationSolution,
-)
-from akkudoktoreos.optimization.optimizer import OptimizerRun, RunClock
-from akkudoktoreos.optimization.optimizerregistry import get_optimizer
+from akkudoktoreos.optimization.optimization import OptimizationSolution
+from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
+from akkudoktoreos.thermal.thermalmodels import ThermalPlan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+
+if TYPE_CHECKING:
+    # The device by device optimizer is imported on first use (it needs numba).
+    from akkudoktoreos.optimization.planner import WarmStart
+    from akkudoktoreos.optimization.request import PlanningRequest
+    from akkudoktoreos.optimization.solution import PlanningOutcome
 
 # The executor to execute the CPU heavy energy management run
 executor = ThreadPoolExecutor(max_workers=1)
@@ -115,9 +119,15 @@ class EnergyManagement(
     # opimization solution of the latest energy management run
     _optimization_solution: ClassVar[Optional[OptimizationSolution]] = None
 
-    # Parameters and result of the latest run per optimizer of the registry, by optimizer name.
-    # The result is the warm start of the optimizer's next run.
-    _optimizer_runs: ClassVar[dict[str, OptimizerRun[Any, Any]]] = {}
+    # Solution of the device by device algorithm of latest energy management run with optimization
+    _ohmrakel42_solution: ClassVar[Optional[Ohmrakel42Solution]] = None
+    _planning_outcome: ClassVar[Optional["PlanningOutcome"]] = None
+
+    # Thermal plans (one per heat source) of the latest device by device run
+    _thermal_plans: ClassVar[list[ThermalPlan]] = []
+
+    # Plan of the latest device by device run, the start of the next one
+    _ohmrakel42_warm_start: ClassVar[Optional["WarmStart"]] = None
 
     # energy management lock (for energy management run)
     _run_lock: ClassVar[Lock] = Lock()
@@ -155,8 +165,7 @@ class EnergyManagement(
         Args:
             start_datetime (Optional[DateTime]): The datetime to set as the start.
                 If None, the current datetime is used.
-            interval_seconds: Explicit slot duration; otherwise the slot of the configured
-                optimizer's run clock.
+            interval_seconds: Explicit slot duration; otherwise use the configured interval.
 
         Returns:
             DateTime: The adjusted start datetime.
@@ -165,7 +174,7 @@ class EnergyManagement(
             start_datetime = to_datetime()
         cls._observation_datetime = start_datetime
         if interval_seconds is None:
-            interval_seconds = cls._run_clock(cls.config.optimization.algorithm).slot_seconds
+            interval_seconds = cls.config.optimization.interval_sec
         if interval_seconds not in (900, 3600):
             raise ValueError("Optimization slots must be 900 or 3600 seconds.")
         midnight = start_datetime.start_of("day").int_timestamp
@@ -175,12 +184,6 @@ class EnergyManagement(
             in_timezone=start_datetime.timezone_name,
         )
         return cls._start_datetime
-
-    @staticmethod
-    def _run_clock(algorithm: str) -> RunClock:
-        """The run clock of the optimizer ``algorithm``; hourly local slots if unknown."""
-        optimizer = get_optimizer(algorithm)
-        return RunClock(slot_seconds=3600) if optimizer is None else optimizer.run_clock()
 
     @classmethod
     def stage(cls) -> EnergyManagementStage:
@@ -210,40 +213,32 @@ class EnergyManagement(
         return cls._optimization_solution
 
     @classmethod
-    def optimizer_run(cls, name: str) -> Optional[OptimizerRun[Any, Any]]:
-        """Get the parameters and result of the latest successful run of an optimizer.
-
-        Args:
-            name: The optimizer's name, e.g. ``"GENETIC0"``.
-
-        Returns:
-            The optimizer's latest run, or None if it has not run yet.
-        """
-        return cls._optimizer_runs.get(name)
+    def planning_outcome(cls) -> Optional["PlanningOutcome"]:
+        """Get the latest successful configuration-based planning outcome."""
+        return cls._planning_outcome
 
     @classmethod
-    def optimizer_result(cls, name: str) -> Optional[Any]:
-        """Get the result of the latest successful run of an optimizer of the registry.
+    def ohmrakel42_solution(cls) -> Optional[Ohmrakel42Solution]:
+        """Get the latest OHMRAKEL42 solution."""
+        return cls._ohmrakel42_solution
 
-        Args:
-            name: The optimizer's name, e.g. ``"GENETIC0"``.
-
-        Returns:
-            The optimizer's native optimization result, or None if it has not run yet.
-        """
-        run = cls._optimizer_runs.get(name)
-        return None if run is None else run.result
+    @classmethod
+    def thermal_plans(cls) -> list[ThermalPlan]:
+        """Get the thermal plans (one per heat source) of the latest device by device run."""
+        return list(cls._thermal_plans)
 
     async def run(
         self,
         start_datetime: Optional[DateTime] = None,
         mode: Optional[EnergyManagementMode] = None,
-        algorithm: Optional[OptimizationAlgorithm] = None,
-        request: Optional[Any] = None,
-        overrides: Optional[Mapping[str, Any]] = None,
+        ohmrakel42_request: Optional["PlanningRequest"] = None,
+        changed_devices: Optional[Sequence[str]] = None,
+        binary_discharge: bool = False,
+        include_outcome: bool = False,
         force_enable: Optional[bool] = False,
         force_update: Optional[bool] = False,
-    ) -> Optional[Any]:
+        before_publish: Optional[Callable[["PlanningOutcome"], None]] = None,
+    ) -> "Ohmrakel42Solution | PlanningOutcome | None":
         """Run the energy management.
 
         This method initializes the energy management run by setting its
@@ -258,23 +253,22 @@ class EnergyManagement(
                 - "DISABLED": Does not run.
 
                 Defaults to the mode defined in the current configuration.
-            algorithm (OptimizationAlgorithm, optional):
-                The algorithm to use. Must be one of:
-                - "GENETIC": Optimization uses the `GENETIC` optimization algorithm.
-                - "GENETIC0": Optimization uses the `GENETIC0` optimization algorithm.
-
-                Defaults to the algorithm defined in the current configuration.
-            request (optional): An optimization request for the optimizer (e.g. a
-                `GeneticRequest` for `GENETIC`), completed by its
-                `prepare_from_request()`. If not provided, the optimizer prepares its
-                parameters from configuration and predictions.
-            overrides (Mapping, optional): Run-time overrides of the optimizer's settings,
-                e.g. ``{"generations": 10, "seed": 42}``.
+            ohmrakel42_request (PlanningRequest, optional): Runtime values (state of charge,
+                forecasts, blocks, absences) for the `OHMRAKEL42` algorithm. Everything else
+                is resolved from the current configuration and predictions.
+            changed_devices (Sequence[str], optional): Ids of devices an event concerns
+                (for example a vehicle that leaves earlier). The `OHMRAKEL42` algorithm plans
+                them first, starting from the last plan. An unknown id is an error.
+            include_outcome: Include the simulation and plan for callers translating the result.
+            binary_discharge: Limit discharge to on/off for compatibility clients.
             force_enable (bool, optional): If True, bypasses any disabled state
                 to force the update process. This is mostly applicable to
                 prediction providers.
             force_update (bool, optional): If True, forces data to be refreshed
                 even if a cached version is still valid.
+            before_publish: Called with the outcome before it is published, e.g. to build a
+                response from it. It must only read the outcome. If it raises, nothing is
+                published or dispatched. It blocks the event loop, so it has to be short.
 
         Returns:
             The native optimization solution produced by this run, or None when
@@ -298,14 +292,9 @@ class EnergyManagement(
 
             # Remember/ set the start datetime of this energy management run.
             # None leads to current time as start datetime
-            if algorithm is None:
-                algorithm = self.config.optimization.algorithm
-            run_clock = EnergyManagement._run_clock(algorithm)
-            if start_datetime is None and run_clock.timezone is not None:
-                # E.g. consumer windows and midnight-based forecasts use the site clock,
-                # which can differ from the server's local timezone.
-                start_datetime = to_datetime(in_timezone=run_clock.timezone)
-            self.set_start_datetime(start_datetime, interval_seconds=run_clock.slot_seconds)
+            if start_datetime is None:
+                start_datetime = to_datetime(in_timezone=self.config.general.timezone)
+            self.set_start_datetime(start_datetime)
 
             # Throw away any memory cached results of the last energy management run.
             CacheEnergyManagementStore().clear()
@@ -346,60 +335,51 @@ class EnergyManagement(
             optimization_start = to_datetime()
             logger.info("Starting energy management optimization.")
 
-            if algorithm is None:
-                algorithm = self.config.optimization.algorithm
+            algorithm = OHMRAKEL42_ALGORITHM_NAME
+            from akkudoktoreos.optimization.planner import run_planning, warm_start_of
+            from akkudoktoreos.optimization.request import PlanningRequest
 
-            run_solution: Any
-            optimizer = get_optimizer(algorithm)
-
-            # --- Optimizers of the registry ---
-            if optimizer is not None:
-                # Prepare optimization parameters
-                logger.info(f"{algorithm}: Starting optimzation parameter preparation.")
-                if EnergyManagement._start_datetime is None:  # Make mypy happy - already set by us
-                    raise RuntimeError(f"{algorithm}: Start datetime not set.")
-                start = EnergyManagement._start_datetime
-                observation = EnergyManagement._observation_datetime or start
-                previous = EnergyManagement._optimizer_runs.get(optimizer.name)
-                warm_start = None if previous is None else previous.result
-                try:
-                    # The preparation never fails: invalid inputs get fallbacks (ADR 0006). An
-                    # exception here is a bug, handled like one in the run or the conversion.
-                    if request is None:
-                        parameters = await optimizer.prepare(
-                            start, observation, warm_start, overrides
-                        )
-                    else:
-                        parameters = await optimizer.prepare_from_request(
-                            request, start, observation, warm_start, overrides
-                        )
-
-                    # --- Optimization (CPU-bound → MUST offload) ---
-                    loop = get_running_loop()
-                    result = await loop.run_in_executor(None, optimizer.run, parameters)
-
-                    # Build all representations before publishing any of them.
-                    optimization_solution, plan = await optimizer.convert(parameters, result)
-
-                except Exception:
-                    logger.exception(f"{algorithm}: Energy management optimization failed.")
-                    EnergyManagement._stage = EnergyManagementStage.IDLE
-                    return None
-
-                # Publish a consistent set without yielding to another coroutine.
-                EnergyManagement._optimizer_runs[optimizer.name] = OptimizerRun(
-                    parameters=parameters, result=result
+            logger.info(f"{algorithm}: Starting planning task preparation.")
+            try:
+                request = (
+                    ohmrakel42_request if ohmrakel42_request is not None else PlanningRequest()
                 )
-                EnergyManagement._optimization_solution = optimization_solution
-                EnergyManagement._plan = plan
-                run_solution = result
+                task = await request.resolve()
+                if binary_discharge:
+                    task = replace(
+                        task,
+                        search=replace(
+                            task.search,
+                            battery_discharge_levels=((1.0,),) * len(task.battery_ids),
+                        ),
+                    )
+                previous = EnergyManagement._ohmrakel42_warm_start
+                ttl_seconds = self.config.thermal.plan_ttl_seconds
+                changed = list(changed_devices or [])
 
-                logger.debug("{}: Energy management optimizer result:\n{}", algorithm, result)
-
-            else:
-                logger.error(f"Unknown optimization algorithm: '{algorithm}'. Skipping.")
+                # --- Planning (CPU-bound → MUST offload) ---
+                loop = get_running_loop()
+                outcome = await loop.run_in_executor(
+                    None, lambda: run_planning(task, previous, changed, ttl_seconds)
+                )
+                if before_publish is not None:
+                    before_publish(outcome)
+            except Exception:
+                # A failed planning is loud: the cause goes to the caller, no plan is made up.
+                logger.exception(f"{algorithm}: Energy management optimization failed.")
                 EnergyManagement._stage = EnergyManagementStage.IDLE
-                return None
+                raise
+
+            # Publish a consistent set without yielding to another coroutine.
+            EnergyManagement._planning_outcome = outcome
+            EnergyManagement._ohmrakel42_solution = outcome.solution
+            EnergyManagement._optimization_solution = outcome.optimization_solution
+            EnergyManagement._plan = outcome.energy_management_plan
+            EnergyManagement._thermal_plans = list(outcome.thermal_plans)
+            # The outcome's task may be the one without heat pumps (see ``run_planning``).
+            EnergyManagement._ohmrakel42_warm_start = warm_start_of(outcome.task, outcome.plan)
+
+            logger.debug("{}: Energy management solution:\n{}", algorithm, outcome.solution)
 
             optimization_duration = to_datetime() - optimization_start
             logger.info(
@@ -445,4 +425,4 @@ class EnergyManagement(
 
             # energy management run finished
             EnergyManagement._stage = EnergyManagementStage.IDLE
-            return run_solution
+            return outcome if include_outcome else outcome.solution

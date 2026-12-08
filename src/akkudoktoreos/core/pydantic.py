@@ -1049,6 +1049,15 @@ def _datetime_index_key(index: Any, tz: Optional[str]) -> str:
     return to_datetime(index, as_string=True, in_timezone=tz or "UTC")
 
 
+def _input_datetime_index_key(index: Any, tz: Optional[str]) -> str:
+    """Render a datetime index key of validated input or of a row access in ``tz``.
+
+    A naive ``index`` is a local time of the host, whatever ``tz`` is. So the same input always
+    is the same row.
+    """
+    return _datetime_index_key(to_datetime(index), tz)
+
+
 def _render_index_in_tz(data: Dict[str, Any], tz: Optional[str]) -> None:
     """Render the keys of a datetime model's ``data`` in ``tz``, in place.
 
@@ -1132,7 +1141,7 @@ class PydanticDateTimeDataFrame(PydanticBaseModel):
         # Convert index datetime strings; `render_index_in_tz` renders them in `tz` afterwards,
         # as `tz` is validated after `data`.
         try:
-            d = {_datetime_index_key(dt, None): value for dt, value in v.items()}
+            d = {_input_datetime_index_key(dt, None): value for dt, value in v.items()}
             v = d
         except (ValueError, TypeError) as e:
             raise ValueError(f"Invalid datetime string in index: {e}")
@@ -1289,7 +1298,7 @@ class PydanticDateTimeDataFrame(PydanticBaseModel):
         Returns:
             str: Normalized datetime string based on model timezone.
         """
-        return _datetime_index_key(index, self.tz)
+        return _input_datetime_index_key(index, self.tz)
 
     def add_row(self, index: str | DateTime, row: Dict[str, Any]) -> None:
         """Add a new row to the dataset.
@@ -1440,7 +1449,7 @@ class PydanticDateTimeSeries(PydanticBaseModel):
             ValueError: If any key cannot be parsed as a datetime.
         """
         try:
-            return {_datetime_index_key(dt_str, None): value for dt_str, value in v.items()}
+            return {_input_datetime_index_key(dt_str, None): value for dt_str, value in v.items()}
         except (ValueError, TypeError) as e:
             raise ValueError(f"Invalid datetime string in index: {e}")
 

@@ -42,10 +42,10 @@ git checkout -b release/vX.Y.Z
 
 #### Bump the version information
 
-Set `__version__` in src/akkudoktoreos/core/version.py
+Set `VERSION_BASE` in `src/akkudoktoreos/core/version.py`.
 
 ```python
-__version__ = 0.3.0
+VERSION_BASE = "0.4.0"
 ```
 
 Prepare version by updating versioned files, e.g.:
@@ -142,6 +142,10 @@ If they are missing, rerun the `Bump Version` workflow run of the release commit
 for the tag by hand: `gh workflow run docker-build.yml --ref vX.Y.Z`.
 
 The CI does not create the GitHub Release; a maintainer publishes it in step 7.
+
+For a candidate tagged `vX.Y.ZrcN`, the Docker build publishes only the exact `X.Y.ZrcN`
+image tag on each registry. Test installations can pin that tag. The normal build for a push
+to `main` still updates `latest`.
 
 ### 5️⃣ CI: Open Pull Request for Development Version Marker
 

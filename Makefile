@@ -57,7 +57,7 @@ version-txt:
 
 # Target to install EOS in editable form (development mode) into virtual environment.
 # Upgrades installation and dependencies
-install: version-txt
+install:
 	$(UV) sync --extra dev
 	@echo "EOS version $(VERSION) installed in editable form (development mode)."
 
@@ -68,13 +68,12 @@ update-env:
 	@echo "Environment rebuilt."
 
 # Target to create a distribution.
-dist: version-txt
-	$(PIP) install build
-	$(PYTHON) -m build --wheel
+dist:
+	$(UV) build --wheel
 	@echo "Distribution created (see dist/)."
 
 # Target to generate documentation
-gen-docs: version-txt
+gen-docs:
 	$(PYTHON) ./scripts/generate_config_md.py --output-file docs/_generated/config.md
 	$(PYTHON) ./scripts/generate_openapi_md.py --output-file docs/_generated/openapi.md
 	$(PYTHON) ./scripts/generate_openapi.py --output-file openapi.json
@@ -98,7 +97,7 @@ clean-bytecode:
 
 # Clean target to remove generated documentation and documentation artefacts
 clean-docs:
-	@echo "Searching and deleting all '_autosummary' directories in docs..."
+	@echo "Searching and deleting all '_autosum' directories in docs..."
 	@find docs -type d -name '_autosummary' -exec rm -rf {} +;
 	@echo "Cleaning docs build directories"
 	rm -rf build/docs

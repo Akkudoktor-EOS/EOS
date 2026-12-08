@@ -15,10 +15,12 @@ temperature, SoC and the current charge / discharge power. There are no built-in
 fallback values: if the parameters cannot be resolved, a
 ``BatteryResolutionError`` names the battery and the reason.
 
-The one exception is the parameter preparation of the optimizations, which
-always succeeds for a configuration error: it fills the values that cannot be
-resolved with the former defaults (``BATTERY_FALLBACK_*``) and reports them,
-see ``BatteriesCommonSettings.resolve_operating_parameters_or_defaults``.
+The one exception is the parameter preparation of the optimizations: it fills the
+values that cannot be resolved with the former defaults (``BATTERY_FALLBACK_*``)
+and reports them, see
+``BatteriesCommonSettings.resolve_operating_parameters_or_defaults``. It never
+replaces the SoC range of a battery: an empty one is an error
+(``BatterySocRangeError``) and the optimization ends without a plan.
 
 The functions here are pure: they neither load profiles nor read measurements.
 Loading the profile is done by the profile store, reading the operating point by
@@ -71,7 +73,15 @@ class BatteryResolutionError(ValueError):
 
 
 class BatterySocRangeError(BatteryResolutionError):
-    """The configured SoC range lies outside the technical SoC bounds of the profile."""
+    """The SoC range is empty: no state of charge is within all of its limits.
+
+    Either the settings contradict themselves, or they have nothing in common with the
+    technical SoC bounds of the profile. The message names the battery and the kind of
+    conflict, but no values. The limits protect the battery, so nothing replaces them.
+
+    A handler of ``BatteryResolutionError`` also catches this error. One that goes on with
+    another profile must let this error through: wider bounds would be such a replacement.
+    """
 
 
 @dataclass(frozen=True)
@@ -164,6 +174,43 @@ def _resolution_error(
 ) -> BatteryResolutionError:
     """Return a resolution error naming the battery device."""
     return error_type(f"Battery '{settings.device_id}': {reason}")
+
+
+def resolve_soc_range(
+    settings: "BatteriesCommonSettings", profile: Optional["BatteryProfile"]
+) -> tuple[int, int]:
+    """Return the SoC range of the settings within the technical SoC bounds of the profile.
+
+    The technical bounds are rounded inwards to whole percent. There are no default values.
+
+    Args:
+        settings: Battery device settings.
+        profile: Compiled battery profile, None to check the settings alone.
+
+    Returns:
+        ``(min_soc_percentage, max_soc_percentage)``, the minimum never above the maximum.
+
+    Raises:
+        BatterySocRangeError: If the range is empty.
+    """
+    min_soc, max_soc = settings.min_soc_percentage, settings.max_soc_percentage
+    if min_soc > max_soc:
+        raise _resolution_error(
+            settings,
+            "the SoC range is empty: min_soc_percentage is above max_soc_percentage.",
+            BatterySocRangeError,
+        )
+    if profile is not None:
+        min_soc = max(min_soc, math.ceil(profile.technical_min_soc_percent))
+        max_soc = min(max_soc, math.floor(profile.technical_max_soc_percent))
+        if min_soc > max_soc:
+            raise _resolution_error(
+                settings,
+                "the SoC range is empty: min_soc_percentage ... max_soc_percentage has nothing "
+                "in common with the technical SoC bounds of the battery profile.",
+                BatterySocRangeError,
+            )
+    return min_soc, max_soc
 
 
 def profile_limit_to_power_w(limit: float, profile: "BatteryProfile", capacity_wh: int) -> float:
@@ -413,14 +460,14 @@ def resolve_battery_parameters(
         except ValueError as exc:
             raise _resolution_error(settings, str(exc)) from exc
 
-    # --- efficiencies: measured power, else maximum power --------------
-    charging_efficiency = _efficiency_at_power(
+    # --- efficiencies: adjustment, else measured power, else maximum power
+    charging_efficiency = adjustment.charge_efficiency or _efficiency_at_power(
         profile.charge_efficiency,
         operating_point.charge_power_w,
         max_charge_power_w,
         capacity_wh,
     )
-    discharging_efficiency = _efficiency_at_power(
+    discharging_efficiency = adjustment.discharge_efficiency or _efficiency_at_power(
         profile.discharge_efficiency,
         operating_point.discharge_power_w,
         max_discharge_power_w,
@@ -428,15 +475,7 @@ def resolve_battery_parameters(
     )
 
     # --- SOC range: user's operational range within technical bounds ---
-    min_soc = max(settings.min_soc_percentage, math.ceil(profile.technical_min_soc_percent))
-    max_soc = min(settings.max_soc_percentage, math.floor(profile.technical_max_soc_percent))
-    if min_soc > max_soc:
-        raise _resolution_error(
-            settings,
-            f"SOC range [{min_soc}, {max_soc}] is empty after applying the technical "
-            f"SOC bounds of battery profile '{settings.battery_profile}'.",
-            BatterySocRangeError,
-        )
+    min_soc, max_soc = resolve_soc_range(settings, profile)
 
     return BatteryOperatingParameters(
         temperature_degC=temperature_degC,
@@ -483,16 +522,22 @@ def resolve_battery_parameters_without_profile(
     if max_discharge_power_w is None:
         max_discharge_power_w = BATTERY_FALLBACK_MAX_DISCHARGE_POWER_W
         defaults.append(f"maximum discharge power {max_discharge_power_w} W")
-    defaults.append(f"charging efficiency {BATTERY_FALLBACK_CHARGING_EFFICIENCY}")
-    defaults.append(f"discharging efficiency {BATTERY_FALLBACK_DISCHARGING_EFFICIENCY}")
+    if adjustment.charge_efficiency is None:
+        defaults.append(f"charging efficiency {BATTERY_FALLBACK_CHARGING_EFFICIENCY}")
+    if adjustment.discharge_efficiency is None:
+        defaults.append(f"discharging efficiency {BATTERY_FALLBACK_DISCHARGING_EFFICIENCY}")
     defaults.append("no SoC dependent power limits")
     return (
         BatteryOperatingParameters(
             temperature_degC=operating_point.temperature_degC,
             soc_factor=operating_point.soc_factor,
             capacity_wh=capacity_wh,
-            charging_efficiency=BATTERY_FALLBACK_CHARGING_EFFICIENCY,
-            discharging_efficiency=BATTERY_FALLBACK_DISCHARGING_EFFICIENCY,
+            charging_efficiency=(
+                adjustment.charge_efficiency or BATTERY_FALLBACK_CHARGING_EFFICIENCY
+            ),
+            discharging_efficiency=(
+                adjustment.discharge_efficiency or BATTERY_FALLBACK_DISCHARGING_EFFICIENCY
+            ),
             max_charge_power_w=max_charge_power_w,
             max_discharge_power_w=max_discharge_power_w,
             min_soc_percentage=settings.min_soc_percentage,
@@ -518,7 +563,7 @@ class BatteryPowerCurves:
     """Power limits and efficiencies of a battery profile at one temperature.
 
     Prepared for simulations that evaluate the battery many times, e.g. the
-    GENETIC optimizer: plain lists instead of profile lookups.
+    OHMRAKEL42 optimizer: plain lists instead of profile lookups.
 
     Attributes:
         temperature_degC: Battery temperature the profile was evaluated at.

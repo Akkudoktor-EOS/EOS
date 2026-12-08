@@ -7,8 +7,11 @@ format, enabling consistent access to forecasted and historical electricity pric
 """
 
 import time
+from asyncio import CancelledError, get_running_loop, shield, to_thread
+from contextvars import copy_context
 from enum import StrEnum
-from typing import Any, List, Optional, Union
+from functools import partial
+from typing import Any, Callable, List, Optional, Union
 
 import pandas as pd
 import requests
@@ -251,6 +254,29 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
         # raw+predicted series in _store_gross_series().
         return prices_wh
 
+    async def _fetch_forecast(
+        self, start_date: str, force_update: Optional[bool]
+    ) -> EnergyChartsElecPrice:
+        """Fetch prices off the loop and finish any cache write before releasing the caller."""
+        request: Callable[..., EnergyChartsElecPrice] = self._request_forecast
+        fetch = partial(request, start_date=start_date, force_update=force_update)
+        worker = get_running_loop().run_in_executor(None, copy_context().run, fetch)
+        try:
+            return await shield(worker)
+        except CancelledError:
+            # A running thread cannot be interrupted. Keep the caller's update lock until
+            # the cached fetch has finished touching the cache and provider metadata.
+            while not worker.done():
+                try:
+                    await shield(worker)
+                except CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not worker.cancelled():
+                worker.exception()
+            raise
+
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the ElecPriceDataRecord format.
 
@@ -329,10 +355,10 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
 
             # Get Energy-Charts electricity price data
             try:
-                energy_charts_data = self._request_forecast(
+                energy_charts_data = await self._fetch_forecast(
                     start_date=to_datetime(start_datetime, as_string="YYYY-MM-DD"),
                     force_update=force_update,
-                )  # type: ignore
+                )
 
                 # Parse and store data
                 series_data = await self._parse_data(energy_charts_data)
@@ -416,7 +442,9 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
             )
             return
 
-        prediction = self._predict(history, needed_slots, slots_per_hour=slots_per_hour)
+        prediction = await to_thread(
+            self._predict, history, needed_slots, slots_per_hour=slots_per_hour
+        )
 
         # write predictions into the records, update if exist.
         prediction_series = pd.Series(

@@ -26,6 +26,16 @@ from loguru import logger
 
 from akkudoktoreos.core.pydantic import BaseModel
 from akkudoktoreos.core.version import __version__
+from akkudoktoreos.devices.settings.formersettings import (
+    FORMER_FIELDS,
+    PROFILE_KEYS,
+    convert_former_device,
+    has_former_fields,
+    is_former_version,
+    move_former_import_limit,
+    uses_direct_marketing,
+)
+from akkudoktoreos.optimization.optimization import planning_setting_path
 
 if TYPE_CHECKING:
     # There are circular dependencies - only import here for type checking
@@ -136,14 +146,6 @@ _BATTERY_PROFILE_KEYS = (
     "max_discharge_power_limit_w",
 )
 
-# Defaults of the battery settings before battery profiles. Configuration files
-# leave out default values, so a battery that relied on them gets them written
-# into its profile adjustment and keeps its capacity and charge power limit.
-_BATTERY_PRE_PROFILE_DEFAULTS = (
-    ("nominal_capacity_wh", 8000),
-    ("max_charge_power_w", 5000.0),
-)
-
 
 def _migrate_battery_item(item: Dict[str, Any]) -> None:
     """Migrate one battery or electric vehicle settings dict in place.
@@ -156,10 +158,6 @@ def _migrate_battery_item(item: Dict[str, Any]) -> None:
     - The periodic full charge interval and detection threshold move into
       ``profile_adjustment`` under their names.
     - A value already present in ``profile_adjustment`` wins over a legacy one.
-    - A battery without any battery profile key is from before battery
-      profiles; it gets the former defaults (8000 Wh, 5000 W) for the values it
-      left out. Its charge power limit also limited discharging, so it becomes
-      the discharge power limit too.
     - Fields that are computed from the battery profile now, or that the
       profile provides (``cell_chemistry``), are dropped. A dropped efficiency
       is logged as error, as the profile efficiency applies instead.
@@ -168,7 +166,6 @@ def _migrate_battery_item(item: Dict[str, Any]) -> None:
     ``max_charge_power_w`` at the top level of a battery in a file is always the
     legacy configuration value.
     """
-    before_profiles = not any(key in item for key in _BATTERY_PROFILE_KEYS)
     raw_adjustment = item.get("profile_adjustment")
     adjustment = dict(raw_adjustment) if isinstance(raw_adjustment, dict) else {}
     for legacy_name, new_name in _BATTERY_FIELDS_TO_ADJUSTMENT:
@@ -176,11 +173,6 @@ def _migrate_battery_item(item: Dict[str, Any]) -> None:
             value = item.pop(legacy_name)
             if value is not None:
                 adjustment.setdefault(new_name, value)
-    if before_profiles:
-        for name, default in _BATTERY_PRE_PROFILE_DEFAULTS:
-            adjustment.setdefault(name, default)
-        # Before battery profiles the charge power limit also capped discharging.
-        adjustment.setdefault("max_discharge_power_w", adjustment["max_charge_power_w"])
     for name in _BATTERY_FIELDS_NOW_COMPUTED:
         value = item.pop(name, None)
         if value is not None:
@@ -261,24 +253,19 @@ def _migrate_config_entity_ids(value: Any) -> Any:
 
     E.g. ``devices/batteries/bat0/capacity_wh`` becomes
     ``devices/batteries/bat0/profile_adjustment/nominal_capacity_wh``. Paths of
-    fields that are computed now are dropped, because they cannot be set.
+    fields that the battery profile provides now are dropped, because they cannot be set.
     """
     if not isinstance(value, dict):
         return value
     moved = dict(_BATTERY_FIELDS_TO_ADJUSTMENT)
-    inverter_moved = dict(_INVERTER_FIELDS_TO_ADJUSTMENT)
+    moved.update((name, field) for name, (field, _) in FORMER_FIELDS["batteries"].items())
+    inverter_moved = {name: field for name, (field, _) in FORMER_FIELDS["inverters"].items()}
     result: Dict[str, Any] = {}
     for path, entity_id in value.items():
         parts = path.strip("/").split("/") if isinstance(path, str) else []
         if len(parts) == 4 and parts[0] == "devices" and parts[1] == "inverters":
             if parts[3] in inverter_moved:
                 path = "/".join([*parts[:3], "profile_adjustment", inverter_moved[parts[3]]])
-            elif parts[3] in _INVERTER_FIELDS_NOW_IN_PROFILE:
-                logger.warning(
-                    f"Dropping Home Assistant config entity '{entity_id}' for '{path}': "
-                    "the value comes from the inverter profile now."
-                )
-                continue
         if (
             len(parts) == 4
             and parts[0] == "devices"
@@ -286,18 +273,17 @@ def _migrate_config_entity_ids(value: Any) -> Any:
         ):
             if parts[3] in moved:
                 path = "/".join([*parts[:3], "profile_adjustment", moved[parts[3]]])
-            elif parts[3] in _BATTERY_FIELDS_NOW_COMPUTED:
-                logger.warning(
-                    f"Dropping Home Assistant config entity '{entity_id}' for '{path}': "
-                    "the value is computed from the battery profile now."
-                )
-                continue
             elif parts[3] in _BATTERY_FIELDS_NOW_IN_PROFILE:
                 logger.warning(
                     f"Dropping Home Assistant config entity '{entity_id}' for '{path}': "
                     "the value comes from the battery profile now."
                 )
                 continue
+        if isinstance(path, str):
+            canonical = planning_setting_path(path)
+            if canonical != path and canonical in value:
+                continue
+            path = canonical
         result[path] = entity_id
     # Before battery profiles the charge power limit also capped discharging,
     # like the migrated profile adjustment does (see _migrate_battery_item).
@@ -382,6 +368,55 @@ def _migrate_config_entity_device_positions(config_data: Dict[str, Any]) -> Dict
 
     homeassistant = {**homeassistant, "config_entity_ids": result}
     return {**config_data, "adapter": {**adapter, "homeassistant": homeassistant}}
+
+
+def _convert_devices_before_profiles(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert the devices of a file from before device profiles, see `formersettings`.
+
+    Only a former field or the version of the file tells that a device is from before device
+    profiles: files leave out default values.
+
+    Raises:
+        ValueError: If a value can not be converted.
+    """
+    devices = config_data.get("devices")
+    if not isinstance(devices, dict):
+        return config_data
+    former_version = is_former_version(config_data)
+    direct_marketing = uses_direct_marketing(config_data)
+    general = config_data.get("general")
+    has_version = isinstance(general, dict) and bool(general.get("version"))
+
+    def convert(group: str, item: Any) -> Any:
+        if not isinstance(item, dict) or any(key in item for key in PROFILE_KEYS):
+            return item
+        if former_version or has_former_fields(group, item):
+            return convert_former_device(group, item, True, direct_marketing)
+        # Historical unversioned exports left the installation defaults out. A
+        # versioned profile-based file may omit the same fields deliberately.
+        if (
+            not has_version
+            and group in ("batteries", "electric_vehicles")
+            and not any(key in item for key in _BATTERY_PROFILE_KEYS)
+        ):
+            return {
+                **item,
+                "profile_adjustment": {
+                    "nominal_capacity_wh": 8000,
+                    "max_charge_power_w": 5000.0,
+                    "max_discharge_power_w": 5000.0,
+                },
+            }
+        return item
+
+    devices = dict(devices)
+    for group in FORMER_FIELDS.keys() & devices.keys():
+        items = devices[group]
+        if isinstance(items, dict):
+            devices[group] = {key: convert(group, item) for key, item in items.items()}
+        elif isinstance(items, list):
+            devices[group] = [convert(group, item) for item in items]
+    return {**config_data, "devices": move_former_import_limit(devices)}
 
 
 # -----------------------------
@@ -519,13 +554,10 @@ MIGRATION_MAP: Dict[
     # optimization
     # ============
     "optimization/interval": None,
-    "optimization/horizon_hours": "optimization/genetic0/horizon_hours",
     "optimization/ev_available_charge_rates_percent": (
         "devices/electric_vehicles/ev0/charge_rates",
         lambda v: [x / 100 for x in v],
     ),
-    "optimization/hours": "optimization/genetic0/horizon_hours",
-    "optimization/penalty": ("optimization/genetic0/penalties/ev_soc_miss", lambda v: float(v)),
     # pvforecast
     # ==========
     # - PVForecastAkkudoktor
@@ -589,17 +621,33 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     # Normalize this provider before the generic field-by-field transfer. Validate
     # coupled bounds together so a transient intermediate default cannot lose them.
     config_data = dict(config_data)
-    from akkudoktoreos.optimization.genetic import normalize_genetic_settings
+    from akkudoktoreos.optimization.optimization import OptimizationCommonSettings
 
-    if "optimization" in config_data:
-        config_data["optimization"] = normalize_genetic_settings(config_data["optimization"])
     pv_settings = normalize_akkudoktor_settings(config_data.get("pvforecast"))
     if isinstance(pv_settings, dict):
         config_data["pvforecast"] = pv_settings
     # Before the device lists become maps: config paths with list positions follow the device id.
     config_data = _migrate_config_entity_device_positions(config_data)
+    config_data = _convert_devices_before_profiles(config_data)
 
     new_config = SettingsEOSDefaults()
+    if isinstance(optimization := config_data.get("optimization"), dict):
+        genetic0 = optimization.get("genetic0")
+        if (
+            optimization.get("algorithm") == "GENETIC0"
+            and isinstance(genetic0, dict)
+            and "horizon_hours" in genetic0
+        ):
+            logger.warning(
+                "optimization.genetic0.horizon_hours is not used as planning horizon: GENETIC0 "
+                "planned up to the end of the forecasts, and the value only limited the charging "
+                "of the vehicle. Set optimization.horizon_hours to change the planning horizon."
+            )
+        # Validate the migrated settings together, including the entire penalties map.
+        planning = OptimizationCommonSettings.model_validate(optimization)
+        new_config.set_nested_value("optimization", planning)
+        migrated_source_paths.add("optimization")
+        mapped_count += 1
     if isinstance(pv_settings, dict) and "akkudoktor" in pv_settings:
         local_settings = PVForecastAkkudoktorLocalCommonSettings.model_validate(
             pv_settings["akkudoktor"]
@@ -607,6 +655,15 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
         new_config.set_nested_value("pvforecast/akkudoktor", local_settings)
         migrated_source_paths.add("pvforecast/akkudoktor")
         mapped_count += 1
+
+    # These dynamic maps contain entries whose required fields must be validated together.
+    # A leaf-wise migration can leave a partly initialized heat source or zone behind.
+    for path in ("measurement/channels", "presence/zones", "thermal/zones", "devices/heat_sources"):
+        value = _get_json_nested_value(config_data, path)
+        if value is not None:
+            new_config.set_nested_value(path, value)
+            migrated_source_paths.add(path)
+            mapped_count += 1
 
     # 1) Apply explicit migration map
     for old_path, mapping in MIGRATION_MAP.items():
@@ -659,6 +716,9 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
             mapped_count += 1
             logger.debug(f"✅ Migrated mapped '{old_path}' → '{new_path}' = {old_value!r}")
         except Exception as e:
+            if old_path in (f"devices/{group}" for group in _DEVICE_KEY_PREFIXES):
+                # Never lose the limits of the devices: no migration at all.
+                raise
             logger.opt(exception=True).warning(
                 f"Failed mapped migration '{old_path}' -> '{new_path}': {e}"
             )
@@ -667,6 +727,7 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     auto_count += _migrate_matching_fields(
         config_data, new_config, migrated_source_paths, skipped_paths
     )
+    SettingsEOSDefaults.model_validate(new_config)
 
     # 3) Ensure version
     try:
@@ -686,16 +747,20 @@ def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     return new_config
 
 
-def remove_empty(obj: dict) -> dict:
-    """Recursively remove empty dicts and lists from a dictionary or list."""
+def remove_empty(obj: Any) -> Any:
+    """Prune empty settings except battery rates, where an empty list controls the plan."""
     if isinstance(obj, dict):
         cleaned = {k: remove_empty(v) for k, v in obj.items()}
-        # Remove keys where value is None, empty dict, or empty list
-        return {k: v for k, v in cleaned.items() if v not in (None, {}, [])}
+        return {
+            k: v
+            for k, v in cleaned.items()
+            if v not in (None, {}, [])
+            or (k in {"discharge_rates", "grid_export_rates"} and v == [])
+        }
     elif isinstance(obj, list):
-        cleaned = [remove_empty(v) for v in obj]
+        cleaned_list = [remove_empty(v) for v in obj]
         # Remove empty elements
-        return [v for v in cleaned if v not in (None, {}, [])]
+        return [v for v in cleaned_list if v not in (None, {}, [])]
     else:
         return obj
 
@@ -744,6 +809,25 @@ def _replace_config_file(config_file: Path, content: str, backup_file: Optional[
         Path(tmp_name).unlink(missing_ok=True)
 
 
+def migrate_file_data(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the content of a configuration file, migrated to the current version.
+
+    Raises:
+        Exception: If the content can not be migrated.
+    """
+    from akkudoktoreos.config.config import SettingsEOSDefaults
+
+    new_config = migrate_config_data(_strip_computed_fields(config_data, SettingsEOSDefaults))
+    # Need model_dump_json (not model_dump) because of special serialisation.
+    json_str = new_config.model_dump_json(
+        exclude_computed_fields=True,
+        exclude_defaults=True,
+        exclude_none=True,
+        by_alias=True,
+    )
+    return remove_empty(json.loads(json_str))
+
+
 def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
     """Migrate configuration file to the current version.
 
@@ -753,7 +837,7 @@ def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
     Returns:
         bool: True if up-to-date or successfully migrated, False on failure.
     """
-    global migrated_source_paths, mapped_count, auto_count, skipped_paths, remove_empty
+    global migrated_source_paths, mapped_count, auto_count, skipped_paths
 
     # Reset globals at the start of each migration
     migrated_source_paths = set()
@@ -779,23 +863,7 @@ def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
             )
 
     try:
-        from akkudoktoreos.config.config import SettingsEOSDefaults
-
-        # Strip computed fields
-        config_data = _strip_computed_fields(config_data, SettingsEOSDefaults)
-
-        # Migrate config data
-        new_config = migrate_config_data(config_data)
-
-        # Need model_dump_json (not model_dump) because of special serialisation.
-        json_str = new_config.model_dump_json(
-            exclude_computed_fields=True,
-            exclude_defaults=True,
-            exclude_none=True,
-            by_alias=True,
-        )
-        cleaned = remove_empty(json.loads(json_str))
-        json_str = json.dumps(cleaned, indent=4, ensure_ascii=False)
+        json_str = json.dumps(migrate_file_data(config_data), indent=4, ensure_ascii=False)
 
         # Backup existing file - we already know it is existing. Copy it: the file stays in
         # place until the migrated configuration replaces it.
@@ -951,6 +1019,15 @@ def _strip_computed_fields(
         value = cleaned[field_name]
         annotation = field.annotation
         origin = get_origin(annotation)
+
+        # Dictionary keys are runtime names; the value model still declares computed fields.
+        if origin is dict and isinstance(value, dict):
+            entry_type = _unwrap_model_type(get_args(annotation)[1])
+            if entry_type:
+                cleaned[field_name] = {
+                    key: _strip_computed_fields(entry, entry_type) for key, entry in value.items()
+                }
+            continue
 
         # 1️⃣ Direct nested model or Optional/Union-wrapped model
         nested_model = _unwrap_model_type(annotation)

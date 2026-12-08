@@ -12,10 +12,10 @@ import uuid
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from enum import StrEnum
-from typing import Annotated, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 from loguru import logger
-from pydantic import Field, computed_field, model_validator
+from pydantic import Field, computed_field, field_validator, model_validator
 
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import DateTime, Duration, to_datetime
@@ -1870,6 +1870,30 @@ class FRBCInstruction(BaseInstruction):
         le=1,
         json_schema_extra={"description": "Factor for the operation mode configuration (0 to 1)."},
     )
+    peak_shaving_threshold_w: Optional[float] = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "description": (
+                "Grid import power [W] the site should not exceed while this "
+                "instruction is active. Charging from the grid is reduced to stay "
+                "within it, and where the operation mode holds the battery, the "
+                "battery still discharges to cover the import above it (threshold "
+                "peak shaving). Where the mode already discharges for the local "
+                "load, it changes nothing. None means no threshold."
+            ),
+            "examples": [None, 8000],
+        },
+    )
+
+    @field_validator("peak_shaving_threshold_w", mode="before")
+    @classmethod
+    def _reject_bool_threshold(cls, value: Any) -> Any:
+        """A boolean is no power: False would be read as a limit of 0 W."""
+        if isinstance(value, bool):
+            raise ValueError("The peak shaving threshold is a power in watts, not a boolean.")
+        return value
 
     def duration(self) -> Optional[Duration]:
         # Infinite, until next instruction
@@ -2191,8 +2215,7 @@ class EnergyManagementPlan(PydanticBaseModel):
         plan_id (ID): Unique identifier for this energy management plan.
         generated_at (DateTime): Timestamp when the plan was generated.
         valid_from (Optional[DateTime]): Earliest start time of any instruction.
-        valid_until (Optional[DateTime]): Latest end time across all instructions
-            with finite duration; None if all instructions have infinite duration.
+        valid_until (Optional[DateTime]): Exclusive end of the plan, if bounded.
         instructions (list[BaseInstruction]): List of control instructions for the plan.
         comment (Optional[str]): Optional comment or annotation for the plan.
     """
@@ -2210,8 +2233,8 @@ class EnergyManagementPlan(PydanticBaseModel):
         default=None,
         json_schema_extra={
             "description": (
-                "Latest end time across all instructions with finite duration; "
-                "None if all instructions have infinite duration."
+                "Exclusive end of the plan. Open-ended instructions also expire at this "
+                "time. None means the plan has no end time."
             )
         },
     )
@@ -2289,6 +2312,8 @@ class EnergyManagementPlan(PydanticBaseModel):
         Returns a list with at most one instruction per resource (the active one).
         """
         now = now or to_datetime()
+        if self.valid_until is not None and now.timestamp() >= self.valid_until.timestamp():
+            return []
         # Group instructions by resource_id
         by_resource: dict[str, list["EnergyManagementInstruction"]] = defaultdict(list)
         for instr in self.instructions:

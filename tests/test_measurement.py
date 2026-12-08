@@ -1,21 +1,30 @@
+import asyncio
 import json
+from threading import Event, get_ident
 from unittest.mock import AsyncMock
 
 import numpy as np
+import pandas as pd
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from pendulum import datetime, duration
 from pydantic import ValidationError
 
-from akkudoktoreos.core.coreabc import get_measurement
+from akkudoktoreos.core.coreabc import get_database, get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
+from akkudoktoreos.core.pydantic import PydanticDateTimeSeries
+from akkudoktoreos.measurement.energy import hourly_energy_to_meter_readings
 from akkudoktoreos.measurement.measurement import (
     MeasurementChannelSettings,
     MeasurementCommonSettings,
     MeasurementDataRecord,
 )
-from akkudoktoreos.measurement.quality import SampleQuality
+from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
+from akkudoktoreos.server.rest.measurement import router as measurement_router
 from akkudoktoreos.utils.datetimeutil import (
     compare_datetimes,
     to_datetime,
@@ -166,12 +175,12 @@ class TestMeasurementDataRecord:
         assert "dish_washer_mr" in record
         assert "solar_power" in record
         assert "date_time" in record  # standard field
-        assert "temp" in record       # allowed but not yet set
+        assert "temp" in record  # allowed but not yet set
         assert "unknown" not in record
 
     def test_dir_includes_measurement_keys(self, record):
         """`dir(record)` should include measurement keys for introspection.
-         It shall not include the internal 'measurements' attribute.
+        It shall not include the internal 'measurements' attribute.
         """
         keys = dir(record)
         assert "measurements" not in keys
@@ -234,6 +243,58 @@ class TestMeasurement:
         for record in records:
             await measurement.insert_by_datetime(record)
         return measurement
+
+    async def test_series_import_keeps_health_responsive_during_response_render(
+        self, measurement_eos: DataSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The response uses a detached snapshot while other requests can run."""
+        from akkudoktoreos.server.eos import app
+
+        loop = asyncio.get_running_loop()
+        loop_thread = get_ident()
+        rendering = asyncio.Event()
+        release_rendering = Event()
+        from_series = PydanticDateTimeSeries.from_series
+
+        def held_render(
+            _cls: type[PydanticDateTimeSeries], series: pd.Series
+        ) -> PydanticDateTimeSeries:
+            if get_ident() != loop_thread:
+                loop.call_soon_threadsafe(rendering.set)
+                if not release_rendering.wait(timeout=6):
+                    pytest.fail("Timed out waiting to release the series response renderer")
+            return from_series(series)
+
+        monkeypatch.setattr(PydanticDateTimeSeries, "from_series", classmethod(held_render))
+        start = to_datetime("2023-01-02T00:00:00Z", in_timezone="UTC")
+        values = {start.to_iso8601_string(): 90.0, start.add(hours=1).to_iso8601_string(): 95.0}
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            upload = asyncio.create_task(
+                client.put(
+                    "/v1/measurement/series",
+                    params={"key": "load0_mr"},
+                    json={"data": values, "dtype": "float64", "tz": "UTC"},
+                )
+            )
+            render_started = asyncio.create_task(rendering.wait())
+            try:
+                async with asyncio.timeout(5):
+                    await asyncio.wait(
+                        (upload, render_started), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    assert rendering.is_set()
+                    assert (await client.get("/v1/health")).status_code == 200
+                    await measurement_eos.update_value(start, "load0_mr", 999.0)
+                    assert not upload.done()
+            finally:
+                release_rendering.set()
+                render_started.cancel()
+                response = await asyncio.wait_for(upload, timeout=5)
+
+        assert response.status_code == 200
+        returned = response.json()["data"]
+        assert {key: returned[key] for key in values} == values
+        assert await measurement_eos.key_to_value("load0_mr", start) == 999.0
 
     async def test_interval_count(self, measurement_eos):
         """Test interval count calculation."""
@@ -471,11 +532,65 @@ class TestMeasurement:
         end_datetime = to_datetime("2023-01-01T05:00:00")
         interval = duration(hours=1)
 
-        result = await measurement_eos.load_total_kwh(start_datetime=start_datetime, end_datetime=end_datetime, interval=interval)
+        result = await measurement_eos.load_total_kwh(
+            start_datetime=start_datetime, end_datetime=end_datetime, interval=interval
+        )
 
         # Expected total load per interval
         expected = np.array([100, 100])  # Differences between consecutive meter readings
         np.testing.assert_array_equal(result, expected)
+
+    async def test_load_total_kwh_of_hourly_energy_readings(self, measurement_eos):
+        """Hour energy converted for `/gesamtlast` comes back for exactly its own hour.
+
+        The energy of the row that starts at 06:00 is the load of [06:00, 07:00).
+        """
+        measurement_eos.config.measurement.load_emr_keys = ["test_household_emr"]
+        await measurement_eos.delete_by_datetime(None, None)
+        rows = [
+            ("2026-11-26T04:00:00+01:00", 1.0),
+            ("2026-11-26T05:00:00+01:00", 2.0),
+            ("2026-11-26T06:00:00+01:00", 3.0),
+            ("2026-11-26T07:00:00+01:00", 0.5),
+            ("2026-11-26T08:00:00+01:00", 4.0),
+        ]
+        dates, values = hourly_energy_to_meter_readings(
+            [(to_datetime(time), kwh) for time, kwh in rows]
+        )
+        await measurement_eos.key_from_lists("test_household_emr", dates, values)
+
+        result = await measurement_eos.load_total_kwh(
+            start_datetime=to_datetime("2026-11-26T06:00:00+01:00"),
+            end_datetime=to_datetime("2026-11-26T07:00:00+01:00"),
+            interval=to_duration("1 hour"),
+        )
+        np.testing.assert_allclose(result, [3.0])
+
+        result = await measurement_eos.load_total_kwh(
+            start_datetime=to_datetime("2026-11-26T04:00:00+01:00"),
+            end_datetime=to_datetime("2026-11-26T09:00:00+01:00"),
+            interval=to_duration("1 hour"),
+        )
+        np.testing.assert_allclose(result, [kwh for _, kwh in rows])
+
+    async def test_load_total_kwh_of_hourly_energy_on_daylight_saving_change(self, measurement_eos):
+        """On 25.10.2026 (25 hours in Europe/Berlin) every elapsed hour keeps its own energy."""
+        measurement_eos.config.measurement.load_emr_keys = ["test_household_emr"]
+        await measurement_eos.delete_by_datetime(None, None)
+        first = to_datetime("2026-10-24T22:00:00+00:00")  # 00:00 CEST
+        energy = [1.0 + k / 10 for k in range(25)]
+        dates, values = hourly_energy_to_meter_readings(
+            [(first + to_duration(f"{k} hours"), kwh) for k, kwh in enumerate(energy)]
+        )
+        await measurement_eos.key_from_lists("test_household_emr", dates, values)
+
+        result = await measurement_eos.load_total_kwh(
+            start_datetime=first,
+            end_datetime=first + to_duration("25 hours"),
+            interval=to_duration("1 hour"),
+        )
+
+        np.testing.assert_allclose(result, energy)
 
     async def test_load_total_kwh_no_data(self, measurement_eos):
         """Test total load calculation with no data."""
@@ -496,7 +611,9 @@ class TestMeasurement:
         end_datetime = to_datetime("2023-01-01T01:30:00") # End in the middle of another interval
         interval = duration(hours=1)
 
-        result = await measurement_eos.load_total_kwh(start_datetime=start_datetime, end_datetime=end_datetime, interval=interval)
+        result = await measurement_eos.load_total_kwh(
+            start_datetime=start_datetime, end_datetime=end_datetime, interval=interval
+        )
         expected = np.array([100])  # Only one complete interval covered
         np.testing.assert_array_equal(result, expected)
 
@@ -601,13 +718,20 @@ class TestMeasurementFileRestore:
         assert [record["meter"] for record in measurement.records] == [123.5, 124.0]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("payload", [
-        "invalid json",
-        json.dumps({"records": [
-            {"date_time": "2026-09-16T08:00:00Z", "meter": 123.5},
-            {"date_time": "not a date", "meter": 124.0},
-        ]}),
-    ])
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "invalid json",
+            json.dumps(
+                {
+                    "records": [
+                        {"date_time": "2026-09-16T08:00:00Z", "meter": 123.5},
+                        {"date_time": "not a date", "meter": 124.0},
+                    ]
+                }
+            ),
+        ],
+    )
     async def test_invalid_json_does_not_partially_restore(self, file_measurements, payload):
         measurement = file_measurements
         measurement._measurement_file_path().write_text(payload, encoding="utf-8")
@@ -636,6 +760,27 @@ CHANNELS = {
 
 
 class TestMeasurementChannels:
+    @pytest.fixture
+    def nonenergy_measurement(self, config_eos):
+        measurement = get_measurement()
+        previous, records = config_eos.measurement, measurement.records
+        try:
+            config_eos.measurement = MeasurementCommonSettings.model_validate(
+                dict(
+                    channels={
+                        "room": dict(quantity="temperature", unit="degC"),
+                        "presence": dict(quantity="presence", unit="1"),
+                        "power": CHANNELS["house_power"],
+                    }
+                )
+            )
+            measurement._db_reset_state()
+            yield measurement
+        finally:
+            measurement._db_reset_state()
+            measurement.records = records
+            config_eos.measurement = previous
+
     @pytest.mark.parametrize(
         "definition",
         [
@@ -646,7 +791,10 @@ class TestMeasurementChannels:
             dict(quantity="cumulative_energy", unit="kWh", timestamp_reference="end"),
             dict(quantity="interval_energy", unit="Wh", interval_seconds=900),
             dict(
-                quantity="interval_energy", unit="Wh", interval_seconds=True, timestamp_reference="end"
+                quantity="interval_energy",
+                unit="Wh",
+                interval_seconds=True,
+                timestamp_reference="end",
             ),
         ],
     )
@@ -659,16 +807,18 @@ class TestMeasurementChannels:
         ["load_emr_keys", "grid_import_emr_keys", "grid_export_emr_keys", "pv_production_emr_keys"],
     )
     def test_legacy_keys_keep_meter_semantics(self, legacy_field):
-        settings = MeasurementCommonSettings.model_validate(dict(**{legacy_field: ["legacy"]}, channels=CHANNELS))
+        settings = MeasurementCommonSettings.model_validate(
+            dict(**{legacy_field: ["legacy"]}, channels=CHANNELS)
+        )
         assert settings.keys == sorted(["legacy", *CHANNELS])
-        compatible = MeasurementCommonSettings.model_validate(dict(
-            **{legacy_field: ["legacy"]}, channels={"legacy": CHANNELS["house_meter"]}
-        ))
+        compatible = MeasurementCommonSettings.model_validate(
+            dict(**{legacy_field: ["legacy"]}, channels={"legacy": CHANNELS["house_meter"]})
+        )
         assert compatible.keys == ["legacy"]
         with pytest.raises(ValidationError, match="must remain"):
-            MeasurementCommonSettings.model_validate(dict(
-                **{legacy_field: ["legacy"]}, channels={"legacy": CHANNELS["house_power"]}
-            ))
+            MeasurementCommonSettings.model_validate(
+                dict(**{legacy_field: ["legacy"]}, channels={"legacy": CHANNELS["house_power"]})
+            )
 
     def test_emr_max_gap_seconds_default(self):
         """Three hours tolerate hourly meters with jitter; None turns the limit off."""
@@ -682,6 +832,163 @@ class TestMeasurementChannels:
         with pytest.raises(ValidationError):
             MeasurementCommonSettings.model_validate(dict(channels={key: CHANNELS["house_meter"]}))
 
+    @pytest.mark.parametrize(
+        "definition",
+        [
+            dict(quantity="temperature", unit="W"),
+            dict(quantity="temperature", unit="kWh"),
+            dict(quantity="temperature", unit="degC", integration_method="linear"),
+            dict(quantity="temperature", unit="degC", max_gap_seconds=60),
+            dict(quantity="presence", unit="degC"),
+            dict(quantity="presence", unit="1", interval_seconds=900, timestamp_reference="start"),
+        ],
+    )
+    def test_nonenergy_units_and_time_semantics_are_explicit(self, definition):
+        with pytest.raises(ValidationError):
+            MeasurementChannelSettings.model_validate(definition)
+
+    @pytest.mark.asyncio
+    async def test_raw_history_preserves_unknown_zero_quality_and_original_times(
+        self, nonenergy_measurement
+    ):
+        measurement = nonenergy_measurement
+        start = to_datetime("2026-09-10T18:00:00Z")
+        await measurement.import_samples(
+            [
+                MeasurementSample(
+                    date_time=start,
+                    key="room",
+                    value=20.125,
+                    quality=SampleQuality(status="estimated"),
+                ),
+                MeasurementSample(date_time=start, key="presence", value=0),
+                MeasurementSample(date_time=start.add(seconds=17), key="power", value=800),
+                MeasurementSample(date_time=start.add(seconds=37), key="room", value=0),
+                MeasurementSample(
+                    date_time=start.add(seconds=129),
+                    key="presence",
+                    value=None,
+                    quality=SampleQuality(status="unavailable"),
+                ),
+            ]
+        )
+        presence = await measurement.get_samples("presence", start, start.add(days=56))
+        assert [sample.value for sample in presence] == [0, None]
+        assert [sample.date_time for sample in presence] == [start, start.add(seconds=129)]
+        assert [sample.quality.status for sample in presence] == ["measured", "unavailable"]
+        assert [
+            sample.value
+            for sample in await measurement.get_samples("presence", start, start.add(seconds=129))
+        ] == [0]
+        room = await measurement.get_samples("room", start, start.add(minutes=3))
+        assert [sample.value for sample in room] == [20.125, 0]
+        assert room[0].quality.status == "estimated"
+        # Consumers must not mutate stored quality through the returned DTO.
+        presence[0].quality.status = "invalid"
+        assert (await measurement.get_samples("presence", start, start.add(minutes=3)))[
+            0
+        ].quality.status == "measured"
+        with pytest.raises(ValueError, match="shorter range"):
+            await measurement.get_samples("presence", start, start.add(minutes=3), max_samples=1)
+        with pytest.raises(ValueError, match="90 days"):
+            await measurement.get_samples("presence", start, start.add(days=91))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [-1, 0.5, 2])
+    async def test_invalid_presence_rejects_entire_batch(self, nonenergy_measurement, value):
+        measurement = nonenergy_measurement
+        start = to_datetime("2026-09-10T18:00:00Z")
+        await measurement.import_samples(
+            [MeasurementSample(date_time=start, key="room", value=20.125)]
+        )
+        with pytest.raises(ValueError, match="Presence samples"):
+            await measurement.import_samples(
+                [
+                    MeasurementSample(date_time=start, key="room", value=25),
+                    MeasurementSample(date_time=start, key="presence", value=value),
+                ]
+            )
+        assert (await measurement.get_samples("room", start, start.add(seconds=1)))[
+            0
+        ].value == 20.125
+        assert await measurement.get_samples("presence", start, start.add(seconds=1)) == []
+
+    @pytest.mark.asyncio
+    async def test_mutated_nonfinite_temperature_cannot_be_imported(self, nonenergy_measurement):
+        sample = MeasurementSample(
+            date_time=to_datetime("2026-09-10T18:00:00Z"), key="room", value=20
+        )
+        sample.value = float("nan")
+        with pytest.raises(ValidationError):
+            await nonenergy_measurement.import_samples([sample])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("key", ["room", "presence"])
+    async def test_energy_queries_reject_nonenergy_channels(self, nonenergy_measurement, key):
+        start = to_datetime("2026-09-10T18:00:00Z")
+        with pytest.raises(ValueError, match="does not represent power or energy"):
+            await nonenergy_measurement.energy_intervals(key, start, start.add(minutes=15))
+
+    def test_sample_api_roundtrips_nonenergy_quality_without_energy_conversion(
+        self, nonenergy_measurement
+    ):
+        app = FastAPI()
+        app.include_router(measurement_router)
+        payload: list[dict[str, object]] = [
+            dict(
+                date_time="2026-09-10T18:00:00Z",
+                key="room",
+                value=-2.5,
+                quality={"status": "measured"},
+            ),
+            dict(
+                date_time="2026-09-10T18:00:00Z",
+                key="presence",
+                value=0,
+                quality={"status": "measured"},
+            ),
+            dict(
+                date_time="2026-09-10T18:01:00Z",
+                key="presence",
+                value=None,
+                quality={"status": "unavailable"},
+            ),
+        ]
+        params = dict(start="2026-09-10T18:00:00Z", end="2026-11-05T18:00:00Z")
+        with TestClient(app) as client:
+            response = client.put("/v1/measurement/samples", json=payload)
+            assert response.status_code == 200, response.text
+            samples = client.get("/v1/measurement/samples", params=params | {"key": "presence"})
+            assert samples.status_code == 200, samples.text
+            assert [s["value"] for s in samples.json()] == [0, None]
+            assert samples.json()[1]["quality"]["status"] == "unavailable"
+            assert (
+                client.get("/v1/measurement/samples", params=params | {"key": "room"}).json()[0][
+                    "value"
+                ]
+                == -2.5
+            )
+            assert (
+                client.put(
+                    "/v1/measurement/samples", json=[payload[1] | {"value": 0.3}]
+                ).status_code
+                == 422
+            )
+            assert (
+                client.put(
+                    "/v1/measurement/samples", json=[payload[1] | {"value": True}]
+                ).status_code
+                == 422
+            )
+            energy_params = params | {"end": "2026-09-10T18:15:00Z"}
+            for key in ("room", "presence"):
+                assert (
+                    client.get(
+                        "/v1/measurement/energy", params=energy_params | {"key": key}
+                    ).status_code
+                    == 422
+                )
+
     @pytest.mark.asyncio
     async def test_existing_import_and_file_reload(self, config_eos, tmp_path, monkeypatch):
         """All three quantities retain their raw values through the existing file path."""
@@ -690,7 +997,9 @@ class TestMeasurementChannels:
         previous_records = measurement.records
         previous_folder = config_eos.general.data_folder_path
         try:
-            config_eos.measurement = MeasurementCommonSettings.model_validate(dict(channels=CHANNELS))
+            config_eos.measurement = MeasurementCommonSettings.model_validate(
+                dict(channels=CHANNELS)
+            )
             config_eos.general.data_folder_path = tmp_path
             measurement._db_reset_state()
             values = dict(house_power=800.0, house_meter=12345.6, house_interval=200.0)
@@ -699,9 +1008,9 @@ class TestMeasurementChannels:
             assert set(values).issubset(measurement.record_keys)
             monkeypatch.setattr(DataSequence, "save", AsyncMock(return_value=False))
             monkeypatch.setattr(DataSequence, "load", AsyncMock(return_value=False))
-            assert (await measurement.save())
+            assert await measurement.save()
             measurement._db_reset_state()
-            assert (await measurement.load())
+            assert await measurement.load()
             assert len(measurement.records) == 1
             for key, value in values.items():
                 assert measurement.records[0][key] == value
@@ -777,3 +1086,82 @@ class TestMeasurementCommonPeriod:
             assert await measurement.keys_common_period(["meter_a_mr", "meter_b_mr"], "test") is None
 
         assert self.warnings(caplog, "meter 'meter_a_mr' last reported at") > 0
+
+
+@pytest.mark.asyncio
+class TestMeasurementCompaction:
+    """Database compaction keeps the raw measurements."""
+
+    @pytest_asyncio.fixture
+    async def stored_meter(self, config_eos, tmp_path):
+        """Grid import meter in a SQLite store, read every 5 minutes, with a 6 h outage.
+
+        The meter counts 0.05 kWh per 5 minutes (600 W) from 00:00 to 12:00 and does not
+        report between 02:00 and 08:00 (longer than the default gap limit of 3 h).
+        """
+        config_eos.measurement.grid_import_emr_keys = ["grid_import_mr"]
+        config_eos.general.data_folder_path = tmp_path
+        # The database keeps its backend, and so its storage path, while the provider
+        # stays the same: switch to no database first, so that SQLite opens in tmp_path.
+        config_eos.database.provider = None
+        await get_database().open()
+        config_eos.database.provider = "SQLite"
+        await get_database().open()
+        measurement = get_measurement()
+        measurement._db_reset_state()
+        start = to_datetime("2024-01-01T00:00:00Z")
+        try:
+            for step in range(12 * 12 + 1):
+                if 24 < step < 96:
+                    continue
+                await measurement.update_value(
+                    start.add(minutes=5 * step), "grid_import_mr", 100.0 + 0.05 * step
+                )
+            await measurement.save()
+            yield measurement, start
+        finally:
+            config_eos.database.provider = None
+            await get_database().open()
+            measurement._db_reset_state()
+
+    async def test_meter_outage_stays_unknown(self, stored_meter) -> None:
+        """A meter outage longer than the gap limit stays unknown after compaction."""
+        measurement, start = stored_meter
+        outage = (start.add(hours=3), start.add(hours=7))
+        before = await measurement.energy_intervals("grid_import_mr", *outage, 3600)
+        assert [interval.coverage_status for interval in before] == ["invalid"] * 4
+
+        await measurement.db_compact()
+
+        after = await measurement.energy_intervals("grid_import_mr", *outage, 3600)
+        assert [(interval.energy_wh, interval.coverage_status) for interval in after] == [
+            (None, "invalid")
+        ] * 4
+
+    async def test_meter_readings_stay_unchanged(self, stored_meter) -> None:
+        """Compaction keeps the readings, so the energy at the compaction cutoff stays right."""
+        measurement, start = stored_meter
+        readings = await measurement.key_to_lists("grid_import_mr")
+
+        await measurement.db_compact()
+
+        # Newest reading 12:00: the 2 h tier would compact everything before 10:00.
+        energy = await measurement.energy_intervals(
+            "grid_import_mr", start.add(hours=9), start.add(hours=10), 900
+        )
+        assert [interval.energy_wh for interval in energy] == pytest.approx([150.0] * 4)
+        assert await measurement.key_to_lists("grid_import_mr") == readings
+
+    async def test_old_meter_outage_stays_unknown(self, stored_meter) -> None:
+        """An outage more than 14 days before the newest reading also stays unknown."""
+        measurement, start = stored_meter
+        await measurement.update_value(start.add(days=20), "grid_import_mr", 200.0)
+        await measurement.save()
+        outage = (start.add(hours=3), start.add(hours=7))
+
+        assert await measurement.db_compact() == 0
+
+        after = await measurement.energy_intervals("grid_import_mr", *outage, 3600)
+        assert [(interval.energy_wh, interval.coverage_status) for interval in after] == [
+            (None, "invalid")
+        ] * 4

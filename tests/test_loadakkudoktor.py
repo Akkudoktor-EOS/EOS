@@ -61,6 +61,8 @@ async def measurement_eos():
     """Fixture to initialise the Measurement instance."""
     # Load meter readings are in kWh
     measurement = get_measurement()
+    # Another test of the same process can have left a measurement, e.g. of the current time.
+    await measurement.delete_by_datetime()
     load0_mr = 500.0
     load1_mr = 500.0
     dt = to_datetime("2024-01-01T00:00:00")

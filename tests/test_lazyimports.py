@@ -1,8 +1,8 @@
 """Heavy optional dependencies must not be imported by a plain server start.
 
-A GENETIC server with external (import) providers and EOSdash disabled should not
-load the PDF report stack, the price fallback forecast, pvlib-based providers,
-the HTML scraper, the GENETIC0 optimizer or the timezone polygon lookup. Each of
+A OHMRAKEL42 server with external (import) providers and EOSdash disabled should not
+load the price fallback forecast, pvlib-based providers, the HTML scraper,
+the OHMRAKEL42 search or the timezone polygon lookup. Each of
 these costs several to tens of MB of resident memory on small devices.
 """
 
@@ -16,28 +16,27 @@ import pytest
 
 from akkudoktoreos.config.config import GeneralSettings
 
+# Numba imports SciPy when the request package imports its numerical models.
 LAZY_MODULES = [
-    "matplotlib",
+    "akkudoktoreos.optimization.planner",
     "statsmodels",
     "pvlib",
     "bs4",
     "lxml",
-    "scipy",
     "tzfpy",
-    "akkudoktoreos.optimization.genetic0.genetic0algorithm",
-    "akkudoktoreos.optimization.genetic0.genetic0simulation",
-    "akkudoktoreos.optimization.genetic0.genetic0visualize",
-    "akkudoktoreos.optimization.genetic.geneticvisualize",
 ]
 
 PROBE = """
 import json
+import os
 import sys
+from pathlib import Path
 
 import akkudoktoreos.server.eos  # noqa: F401
 from akkudoktoreos.core.coreabc import get_config, get_prediction, singletons_init
 
 config = get_config(init=True)
+assert config.general.config_file_path.parent.resolve() == Path(os.environ["EOS_CONFIG_DIR"]).resolve()
 singletons_init()
 get_prediction()
 assert config.general.timezone == "Europe/Berlin", config.general.timezone
@@ -47,6 +46,8 @@ print("LOADED_MODULES=" + json.dumps(loaded))
 
 
 def _loaded_modules(tmp_path: Path, extra_env: dict[str, str]) -> list[str]:
+    # An existing file keeps discovery from falling back to the user's configuration.
+    (tmp_path / "EOS.config.json").write_text("{}", encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if not key.startswith("EOS_")}
     env.update(
         {
@@ -54,11 +55,12 @@ def _loaded_modules(tmp_path: Path, extra_env: dict[str, str]) -> list[str]:
             "EOS_CONFIG_DIR": str(tmp_path),
             "EOS_GENERAL__DATA_FOLDER_PATH": str(tmp_path / "data"),
             "EOS_SERVER__STARTUP_EOSDASH": "false",
-            "EOS_OPTIMIZATION__ALGORITHM": "GENETIC",
+            "EOS_DATA_DIR": str(tmp_path),
             "EOS_LOGGING__CONSOLE_LEVEL": "ERROR",
         }
     )
     env.update(extra_env)
+    (tmp_path / "EOS.config.json").write_text("{}", encoding="utf8")
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", PROBE.format(modules=LAZY_MODULES)],
         cwd=tmp_path,

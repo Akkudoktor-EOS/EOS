@@ -331,6 +331,54 @@ Fees are applied if given by the ElecFee prediction.
 The same raw SMARD series is also available as `FeedInTariffSMARD` for direct-marketing feed-in
 revenue.
 
+### ElecPriceResidualLoad Provider
+
+The `ElecPriceResidualLoad` provider builds on `ElecPriceSMARD`: published SMARD day-ahead prices
+(DE-LU), with Energy-Charts filling missing slots, are kept as they are. For the days after the
+last published day it replaces the seasonal ETS extrapolation by a model that predicts the residual
+load (load minus wind and PV) from the ECMWF weather forecast (Open-Meteo, 12 weather points) and
+turns it into a price with a monotonic price curve anchored at the known price level (days D+2 to
+D+5). Beyond D+5 and whenever the model is not available (no data yet, not trained, source error)
+the behaviour of `ElecPriceSMARD` is kept and a message is logged.
+
+The provider needs no settings of its own beyond `elecprice.smard.region` and stores its data
+(SMARD and weather cache, monthly models, error history) in the folder `elecprice_residualload`
+of the data folder. After each update it writes the 10/25/50/75/90 % quantiles of the price
+forecast to `uncertainty.json` there. The file is informational only and not used by the
+optimization.
+
+#### Updating to the new residual-load model basis
+
+The scarcity branch of the price curve and the recent load-error adjustment change the point
+forecast and its error distribution. The new basis is `pv_nonnegative_u3_tail_load_error_v2`.
+The provider keeps the existing SMARD and weather files and can reuse the existing
+`stage_a_YYYY-MM.joblib` monthly fits. The Stage A training and its inputs are unchanged.
+The worker rebuilds the error history in `error_records_<basis>.json` using completed
+past issues and starts a fresh `calibration_raw_<basis>.json` archive. The point forecast
+can run while the worker builds the history. Quantiles become available when there are
+enough matching errors. To configure calibration, supply a policy with the new
+`basis_version` in `calibration_policy_<basis>.json`. Its sample window fills with newly
+observed issues. The older error and calibration files stay in place for the previous basis.
+A provider update retires the old-basis `uncertainty.json`. New sidecars carry the new
+`model_basis` at the same path.
+
+An external weekly revision fit should use the provider's new
+`elecprice_residualload/revision_<basis>` directory. Python callers can import the basis
+from `elecpriceresidualloadcore.BASIS_VERSION` and the directory name from
+`elecpricerevision.REVISION_DIRECTORY`. Read `issue-YYYY-MM-DD.json` files with the
+matching `basis_version`. The inputs are still in `raw`, `d1` and their hour grids.
+The provider records its first complete observation of the day even without usable
+weekly weights. The issue's `status` then identifies the uncorrected forecast and
+its `corrected` array contains the raw point prices.
+
+Once matching observations are available, fit on those issues and publish
+`weights-YYYY-MM-DD.json`, with the Berlin week's Monday in `week`, the existing
+`models` mapping and the matching `basis_version`. Publish the completed JSON file
+atomically. The next eligible issue can use the fit; already observed daily issues are
+immutable. The provider continues to use its uncorrected point forecast and any available
+bands while a compatible fit is missing. Keep the prior `revision_v1` directory separate
+for the previous model basis.
+
 ### ElecPriceTibber Provider
 
 :::{admonition} Warning
@@ -356,6 +404,10 @@ Configuration options:
       Akkudoktor API without
     - `FeedInTariffEnergyCharts`: Retrieves Energy-Charts day-ahead market prices and extends
       them to the configured prediction horizon when necessary.
+      With `feedintariff.direct_marketing_enabled` and an `ElecPriceAkkudoktor`,
+      `ElecPriceEnergyCharts`, `ElecPriceSMARD` or `ElecPriceResidualLoad` price provider in the same
+      bidding zone, the series of that provider is mirrored instead of fetching a second one, so
+      purchase and feed-in forecasts do not diverge.
     - `FeedInTariffFixed`: Provides fixed feed in tariff values.
     - `FeedInTariffImport`: Imports from a file or JSON string or by endpoint data provision.
     - `FeedInTariffTibber`: Retrieves Tibber's native quarter-hour energy-price component.
@@ -412,11 +464,11 @@ as `feed_in_tariff_wh` in EUR/Wh, converted from the API's EUR/MWh prices. These
 are raw market prices; no import charges or VAT are added.
 
 Only published prices are stored. If the data does not cover the configured
-GENETIC or GENETIC0 control horizon, automatic optimization carries the last known
-tariff forward and logs the missing tariff as an error. Request, response, and storage
+OHMRAKEL42 control horizon, automatic optimization cancels with a
+missing tariff error instead of extending the final known price. Request, response, and storage
 errors also fail the update, including when older prices are already stored.
-Set the control horizon within the published day-ahead window to plan with the
-published tariffs.
+Set the control horizon within the published day-ahead window to use this
+provider for automatic optimization.
 
 Example configuration:
 
@@ -1081,7 +1133,7 @@ The provider integrates Forecast.Solar's instantaneous power samples into 15-min
 interval-average W before summing the planes. Sunrise and sunset retain their actual
 timestamps during integration; explicit zero boundaries establish nighttime zeros within
 each forecast day. Missing daylight samples, invalid values, and unavailable days remain
-missing. GENETIC converts the averages to Wh for its configured 15-minute or hourly slots.
+missing. OHMRAKEL42 converts the averages to Wh for its configured 15-minute or hourly slots.
 Refreshing the provider replaces older samples and removes unavailable forecast tails.
 On the first refresh after upgrading, legacy forecasts with non-aligned timestamps are
 cleared, including history, so they cannot distort cadence detection. Later refreshes

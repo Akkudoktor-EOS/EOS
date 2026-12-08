@@ -15,6 +15,15 @@ Before reverting, ensure you have a backup of your `EOS.config.json`.
 EOS also maintains internal configuration backups that can be restored after a downgrade.
 :::
 
+:::{admonition} Warning
+:class: warning
+0.4.0rc3 and earlier do not know the current device fields. With the current configuration file
+they lose limits and locks, e.g. of charging from the grid. Stop EOS and replace
+`EOS.config.json` by a copy of the backup of the former version before you start that version.
+The `general.version` in a backup shows its version. The backup does not hold limits and locks
+set after the update. Set them again before the former version plans.
+:::
+
 :::{admonition} Tip
 :class: Note
 If you need to update instead, see the [Update Guideline](update-page).

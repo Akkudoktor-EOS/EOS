@@ -18,9 +18,10 @@ dependencies = [
     "beautifulsoup4==4.15.0",
     "cachebox==6.2.10",
     "numpy==2.4.6",
+    "numba==0.68.1",
+    "scikit-learn==1.5.2",
+    "joblib==1.4.2",
     "numpydantic==2.0.0",
-    "matplotlib==3.11.2",
-    "contourpy==1.3.3",
     "fastapi[standard-no-fastapi-cloud-cli]==0.162.0",
     "fastapi_cli==0.0.34",
     "rich-toolkit==0.20.6",
@@ -32,7 +33,6 @@ dependencies = [
     "uvicorn==0.54.0",
     "scipy==1.17.1",
     "tzfpy==2.1.2",
-    "deap==1.4.4",
     "requests==2.34.2",
     "pandas==3.1.0",
     "pendulum==3.3.0",
@@ -102,15 +102,21 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]
-# version.txt must be generated
-version = { file = "version.txt" }
+version = { attr = "akkudoktoreos.core.version.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src/"]
-include = ["akkudoktoreos"]
+include = ["akkudoktoreos", "akkudoktoreos.*"]
 
 [tool.setuptools.package-data]
-akkudoktoreos = ["*.json", "data/*.npz", "data/profile/*/*.json"]
+akkudoktoreos = [
+    "*.json",
+    "data/*.csv",
+    "data/*.npz",
+    "data/regular_grid_interpolator.pkl",
+    "data/profile/*/*.json",
+]
+"akkudoktoreos.server.dash" = ["assets/*.png", "assets/favicon/*"]
 
 [tool.pyright]
 # used in Pylance extension for language server
@@ -198,11 +204,7 @@ module = "akkudoktoreos.*"
 disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = "sklearn.*"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = "deap.*"
+module = ["sklearn.*", "joblib.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -212,7 +214,7 @@ ignore_missing_imports = true
 # These dependencies do not publish complete PEP 561 typing information.
 # Keep their imports explicit; installed typed libraries and EOS code are checked.
 [[tool.mypy.overrides]]
-module = ["cachebox", "fasthtml.*", "monsterui.*", "pvlib.*", "statsmodels.*"]
+module = ["cachebox", "fasthtml.*", "monsterui.*", "numba.*", "pvlib.*", "statsmodels.*"]
 ignore_missing_imports = true
 
 [tool.eos-filename-linter]

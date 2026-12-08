@@ -1,6 +1,10 @@
 cache/
 output/
 EOS.config.json
+EOS.config.json.*
+*.private.*
+/AGENT_*.md
+/.claude/worktrees/
 
 # Default ignore folders and files for VS Code, Python
 
@@ -257,9 +261,6 @@ visualize_output_*.pdf
 
 # Test files
 tests/testdata/new_optimize_result*
-tests/testdata/genetic/new_golden_*
-tests/testdata/genetic/new_replay_golden_*
-tests/testdata/genetic/new_workers*_golden_*
 tests/testdata/openapi-new.json
 tests/testdata/openapi-new.md
 tests/testdata/config-new.md
@@ -267,8 +268,6 @@ tests/testdata/config-new.md
 tests/testdata/*.new
 # Written by test_visualize into the working directory
 example_report.pdf
-# Written by test_geneticvisualize and test_genetic0visualize
-tests/testdata/**/test_example_report_new.pdf
 # Written by test_config into the working directory
 tests/testdata/docs/
 
