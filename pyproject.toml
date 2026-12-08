@@ -19,7 +19,7 @@ dependencies = [
     "cachebox==6.2.11",
     "numpy==2.4.6",
     "numba==0.68.1",
-    "scikit-learn==1.5.2",
+    "scikit-learn==1.9.1",
     "joblib==1.4.2",
     "numpydantic==2.0.0",
     "fastapi[standard-no-fastapi-cloud-cli]==0.162.0",
