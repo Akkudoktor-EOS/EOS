@@ -4,7 +4,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from akkudoktoreos.prediction.pvakkuadaptmodel import apply_local_nowcast
+from akkudoktoreos.prediction.pvakkuadaptmodel import (
+    AdaptivePVModel,
+    apply_local_nowcast,
+    apply_nowcast,
+)
 from akkudoktoreos.prediction.pvakkuadapttrend import (
     FEATURES,
     LocalPVTrendModel,
@@ -135,3 +139,48 @@ def test_predict_respects_capacity_feature_arrival_and_expiry():
     assert result.iloc[-1] == pred.iloc[-1]
     features.loc[features.index[0], "feature_available_at"] = issue + pd.Timedelta(minutes=1)
     assert model.predict(pred, sky, features, issue, pred).iloc[0] == pred.iloc[0]
+
+
+def calibration_history():
+    """Five partial days of training pairs, 1000 W modelled and 600 W measured."""
+    index = pd.DatetimeIndex(
+        [
+            t
+            for d in pd.date_range("2026-09-01T10:00Z", periods=5, freq="D")
+            for t in pd.date_range(d, periods=8, freq="15min")
+        ]
+    )
+    return pd.DataFrame(
+        dict(raw_power=1000.0, measured_power=600.0, available_at=index + pd.Timedelta(minutes=20)),
+        index=index,
+    )
+
+
+@pytest.mark.parametrize("unit", ["fit", "nowcast", "local_nowcast"])
+def test_model_reads_available_at_strings_with_mixed_fractional_seconds(unit):
+    """ISO stamps with and without fractional seconds parse in both orders (#1605)."""
+    issue, hist, pred, sky = case()
+    if unit == "fit":
+        hist, issue = calibration_history(), pd.Timestamp("2026-09-07T00:00Z")
+
+    def run(history):
+        if unit == "fit":
+            model = AdaptivePVModel(min_days=5, allow_partial_days=True).fit(history, issue)
+            return pd.Series([model.gain, model.trained_days], dtype=float)
+        if unit == "nowcast":
+            return apply_nowcast(pred, history, issue)
+        return apply_local_nowcast(pred, sky, history, issue)
+
+    for fraction_first in (True, False):
+        stamps = list(hist.available_at)
+        stamps[0 if fraction_first else -1] -= pd.Timedelta(milliseconds=243)
+        # PVLearningStore.dump() writes isoformat(), which omits a zero fraction.
+        text = [stamp.isoformat() for stamp in stamps]
+        assert ("." in text[0]) is fraction_first
+        assert ("." in text[-1]) is not fraction_first
+        expected = run(hist.assign(available_at=stamps))
+        if unit == "fit":
+            assert expected.iloc[1] == 5
+        else:
+            assert not expected.equals(pred)
+        pd.testing.assert_series_equal(run(hist.assign(available_at=text)), expected)
