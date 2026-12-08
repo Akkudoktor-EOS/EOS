@@ -125,3 +125,30 @@ class TestFeedInTariffTibber:
 
         with pytest.raises(ValueError, match="requires native 15-minute prices"):
             await provider._update_data(force_update=True)
+
+    @pytest.mark.asyncio
+    async def test_update_deducts_feedin_fees_once_from_energy_price(
+        self, provider, quarter_hour_points, monkeypatch, config_eos, fixed_elecfee
+    ):
+        """Feed-in fees act on ``energy`` once; consumption fees do not touch it (#1254)."""
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 3}})
+        await fixed_elecfee(
+            consumption_amt_kwh=0.2,
+            consumption_percent_amt=19.0,
+            feedin_amt_kwh=0.01,
+            feedin_percent_amt=10.0,
+        )
+        response = TibberGraphQLResponse.model_validate(_payload(quarter_hour_points))
+        monkeypatch.setattr(provider, "_request_forecast", lambda **_: response)
+
+        for _ in range(2):
+            await provider._update_data(force_update=True)
+
+        start = to_datetime("2026-07-15T00:00:00+02:00", in_timezone="Europe/Berlin")
+        window = {"start_datetime": start, "end_datetime": start + to_duration("3 hours")}
+        raw = await provider.key_to_raw_series("feed_in_tariff_raw_wh", **window)
+        gross = await provider.key_to_raw_series("feed_in_tariff_wh", **window)
+        assert len(raw) == 12  # 8 published and 4 forecast slots
+        assert raw.iloc[:8].tolist() == pytest.approx([(0.10 + i / 100) / 1000 for i in range(8)])
+        assert gross.index.equals(raw.index)
+        assert gross.to_numpy() == pytest.approx(raw.to_numpy() * 0.9 - 0.01 / 1000)

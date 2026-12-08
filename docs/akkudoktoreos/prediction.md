@@ -381,10 +381,12 @@ for the previous model basis.
 
 ### ElecPriceTibber Provider
 
-:::{admonition} Warning
-:class: warning
-`elecprice_marketprice_raw_wh` is currently not filled by the `ElecPriceTibber` prediction.
-:::
+The `ElecPriceTibber` provider stores Tibber's end-customer `total` price as
+`elecprice_marketprice_raw_wh`. Missing future slots are forecast from the stored raw history.
+
+Fees are applied if given by the `ElecFee` prediction. Tibber's `total` already contains taxes and
+grid charges, so keep the `ElecFee` consumption fees at zero with this provider. Feed-in fees do
+not affect the electricity price.
 
 ## Feed In Tariff Prediction
 
@@ -401,7 +403,7 @@ Configuration options:
   - `provider`: Feed in tariff provider id of provider to be used.
 
     - `FeedInTariffAkkudoktor`: Retrieves raw day-ahead market prices from the public
-      Akkudoktor API without
+      Akkudoktor API.
     - `FeedInTariffEnergyCharts`: Retrieves Energy-Charts day-ahead market prices and extends
       them to the configured prediction horizon when necessary.
       With `feedintariff.direct_marketing_enabled` and an `ElecPriceAkkudoktor`,
@@ -430,7 +432,7 @@ Fees:
 ### FeedInTariffAkkudoktor Provider
 
 The `FeedInTariffAkkudoktor` provider uses raw day-ahead market prices from
-`https://api.akkudoktor.net/prices` as `feed_in_tariff_wh`. Published prices are extended to
+`https://api.akkudoktor.net/prices` as `feed_in_tariff_raw_wh`. Published prices are extended to
 the configured prediction horizon with the same seasonal ETS or median fallback used by the
 Akkudoktor electricity-price provider.
 
@@ -446,22 +448,14 @@ keeps the slot grid consistent but does not create genuine quarter-hour market p
 }
 ```
 
-:::{admonition} Warning
-:class: warning
-`feed_in_tariff_raw_wh` is currently not filled by the `FeedInTariffAkkudoktor` prediction.
-:::
-
-:::{admonition} Note
-:class: note
-No fees are applied, even if given by the `ElecFee` prediction.
-:::
+Fees are applied if given by the `ElecFee` prediction.
 
 ### FeedInTariffDvhubOnline Provider
 
 `FeedInTariffDvhubOnline` loads day-ahead prices from the dvhub.online `/api/prices`
 endpoint for the configured bidding zone. It stores the published 15-minute slots
-as `feed_in_tariff_wh` in EUR/Wh, converted from the API's EUR/MWh prices. These
-are raw market prices; no import charges or VAT are added.
+as `feed_in_tariff_raw_wh` in EUR/Wh, converted from the API's EUR/MWh prices.
+Fees are applied if given by the `ElecFee` prediction.
 
 Only published prices are stored. If the data does not cover the configured
 OHMRAKEL42 control horizon, automatic optimization cancels with a
@@ -588,10 +582,7 @@ are needed.
 }
 ```
 
-:::{admonition} Warning
-:class: warning
-`feed_in_tariff_raw_wh` is currently not filled by the `FeedInTariffTibber` prediction.
-:::
+Fees are applied if given by the `ElecFee` prediction.
 
 ## Load Prediction
 
