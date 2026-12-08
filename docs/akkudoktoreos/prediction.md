@@ -343,14 +343,21 @@ the behaviour of `ElecPriceSMARD` is kept and a message is logged.
 
 The provider needs no settings of its own beyond `elecprice.smard.region` and stores its data
 (SMARD and weather cache, monthly models, error history) in the folder `elecprice_residualload`
-of the data folder. After each update it writes the 10/25/50/75/90 % quantiles of the price
-forecast to `uncertainty.json` there. The file is informational only and not used by the
-optimization.
+of the data folder. When the model supplies prices, `uncertainty.json` records its point forecast
+and the 10/25/50/75/90 % quantiles when available. The file is informational only and not used by
+the optimization.
 
 #### Updating to the new residual-load model basis
 
-The scarcity branch of the price curve and the recent load-error adjustment change the point
-forecast and its error distribution. The new basis is `pv_nonnegative_u3_tail_load_error_v2`.
+The current basis is `pv_nonnegative_u3_tail_load_error_normal_anchor_v3`. It keeps the scarcity
+branch of the price curve and the recent load-error adjustment from v2. For normal hours on days
+D+2 to D+5, it now estimates the price-level offset using only normal hours with known D+1
+prices. A normal hour has a forecast residual load below the 95th percentile of the curve's
+eight-week training window. This keeps D+1 scarcity prices from shifting normal target hours.
+Target hours at or above the threshold still use the offset from all available D+1 hours.
+Anchoring requires at least 20 known D+1 hours in total. The normal-hours offset additionally
+requires at least six normal hours, otherwise it is zero.
+
 The provider keeps the existing SMARD and weather files and can reuse the existing
 `stage_a_YYYY-MM.joblib` monthly fits. The Stage A training and its inputs are unchanged.
 The worker rebuilds the error history in `error_records_<basis>.json` using completed
@@ -358,7 +365,7 @@ past issues and starts a fresh `calibration_raw_<basis>.json` archive. The point
 can run while the worker builds the history. Quantiles become available when there are
 enough matching errors. To configure calibration, supply a policy with the new
 `basis_version` in `calibration_policy_<basis>.json`. Its sample window fills with newly
-observed issues. The older error and calibration files stay in place for the previous basis.
+observed issues. Error histories and calibration files for earlier bases stay in their own files.
 A provider update retires the old-basis `uncertainty.json`. New sidecars carry the new
 `model_basis` at the same path.
 
@@ -376,8 +383,8 @@ Once matching observations are available, fit on those issues and publish
 `models` mapping and the matching `basis_version`. Publish the completed JSON file
 atomically. The next eligible issue can use the fit; already observed daily issues are
 immutable. The provider continues to use its uncorrected point forecast and any available
-bands while a compatible fit is missing. Keep the prior `revision_v1` directory separate
-for the previous model basis.
+bands while a compatible fit is missing. Keep earlier revision directories as archives for
+their corresponding bases. Train v3 weights exclusively on v3 issues.
 
 ### ElecPriceTibber Provider
 
