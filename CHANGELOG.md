@@ -6,6 +6,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.4.0rc4
+
+**OHMRAKEL42 is up to 37 times as fast as GENETIC in the benchmark.**
+
+| 24-hour optimization | GENETIC (0.4.0rc3) | OHMRAKEL42 | Speedup |
+| --- | ---: | ---: | ---: |
+| PV and home battery | 47.6 s | 1.29 s | 37× |
+| PV, home battery and electric vehicle | 64.8 s | 8.46 s | 7.7× |
+
+The benchmark measured the full `POST /v1/optimize` response in-process on the same Intel Core
+i9-12900H core for both versions. Both received the same synthetic forecasts and calculated 96
+quarter-hour control slots. Times are medians of four runs after one warm-up run. GENETIC used
+300 individuals, 400 generations and one worker.
+
+### Highlights since 0.3.0
+
+- **A new optimization algorithm for electricity and heat.** OHMRAKEL42 optimizes batteries,
+  electric vehicles, appliances and heat pumps together. More devices, deadlines, tariffs and
+  power limits increase the number of possible schedules. The algorithm improves the schedule
+  one device at a time and evaluates each change against the cost of the whole system. It can
+  account for nonlinear characteristics such as load-dependent inverter efficiency. Heat
+  optimization remains a linear subproblem. [OHMRAKEL42](docs/akkudoktoreos/optimohmrakel42.md)
+- **Quarter-hour prices and direct marketing.** EOS supports 15-minute optimization, dynamic
+  prices and feed-in tariffs, and scheduled battery exports when direct marketing is enabled.
+- **More PV and electricity price forecasts.** EOS can calculate PV production locally and
+  adapt forecasts to measured production. Its local Akkudoktor PV forecast can optionally
+  account for snow on the modules. The weather-based DE-LU price forecast covers days D+2 to
+  D+5 and can report uncertainty once enough forecast errors are available. Model v3 uses the
+  price level of normal hours to anchor forecasts for normal hours.
+  [Forecasts](docs/akkudoktoreos/prediction.md)
+- **Optional heat-pump defrosting costs.** The heat optimization can account for the expected
+  additional electricity for defrosting in cold, humid weather.
+- **Profiles and a clearer dashboard.** Battery and inverter profiles describe limits and
+  efficiencies. EOSdash offers a guided setup, a timeline by device and a profile editor.
+  Measurement APIs report data quality and coverage.
+
+### Electricity prices and fees after upgrading
+
+- Configured `ElecFee` fees now apply to Tibber electricity prices and the Tibber,
+  Akkudoktor and dvhub.online feed-in tariffs. Tibber's `total` price already includes taxes
+  and grid charges. Keep all `ElecFee` consumption fees at zero when using Tibber.
+- The price providers refill the history used for forecasting after the upgrade. Tibber
+  retrieves seven days of quarter-hour prices and Akkudoktor requests 35 days.
+  [#1619](https://github.com/Akkudoktor-EOS/EOS/pull/1619)
+
 ### OHMRAKEL42 cutover
 
 - OHMRAKEL42 is the sole planner for batteries, vehicles, appliances and heat pumps.
@@ -272,6 +317,8 @@ completed plan. See the [upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md
 - Energy-Charts prices and feed-in tariffs honor the interval coverage and cadence of the source.
 - Price interpolation, Akkudoktor API requests and Forecast.Solar power resampling.
 - `PVForecastPVLib` applies the inverter AC limit (`inverter_paco`) and the system loss.
+- The adaptive PV model accepts stored ISO timestamps with and without fractional seconds in
+  the same history ([#1617](https://github.com/Akkudoktor-EOS/EOS/pull/1617)).
 - DVhub feed-in tariff update failures are reported instead of being silent.
 - A failed prediction update no longer crashes the server.
 - Database: records persist and reload, compaction runs, `delete_by_datetime(None, None)` wipes
