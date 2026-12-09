@@ -33,6 +33,61 @@ value of the energy left in the batteries, plus penalties: missed vehicle charge
 periodic full charge, import above the grid connection limit, and leaving the comfort band of a
 heat pump zone. The search is deterministic: the same input gives the same plan.
 
+```mermaid
+flowchart TD
+  A["Configuration, measurements, forecasts<br/>become the planning task"]
+  B["Objective<br/>costs, penalties, value of stored energy"]
+  C["Start plan<br/>empty or last plan (warm start)"]
+  subgraph S["Device by device search"]
+    D1["Battery, vehicle<br/>dynamic programming over the state of charge"]
+    D2["Household appliance<br/>every allowed start slot"]
+    D3["Heat pump<br/>linear program over the heat power"]
+    G{"Exact simulation of the whole house:<br/>is the cost lower?"}
+    N["Next device, until no move saves"]
+    D1 --> G
+    D2 --> G
+    D3 --> G
+    G -- "yes: take the move, no: drop it" --> N
+  end
+  O["Output: solution, instructions, thermal plan"]
+  A --> B --> C --> S --> O
+  classDef linear fill:#FAEEDA,stroke:#854F0B,color:#633806
+  class D3 linear
+```
+
+## Linear and nonlinear parts
+
+Almost nothing in a house is linear. One more kWh of load costs only the lost feed-in while
+PV surplus lasts, and the full import price after that. The inverter efficiency depends on
+the load. The battery efficiency and power limits depend on the power and the state of
+charge. Direct PV consumption is the expected `min(load, pv)` over the load of each minute.
+Grid and inverter limits cut the power off.
+
+The simulation of a plan (`optimization/kernel`, compiled with numba) computes all of this
+slot by slot, and the objective turns the result into EUR. Every plan is judged there. The
+methods that build a plan differ by device:
+
+<!-- pyml disable line-length -->
+| Part | Method | Approximation |
+| --- | --- | --- |
+| Battery, vehicle | Dynamic programming over a grid of states of charge: backwards for the best value of each state, then forwards from the measured state. Every transition is one exactly simulated slot. | The grid of states. The later states of the other devices stay as planned. |
+| Two storages together | Pair move: the same search over both grids, within a corridor around the current plan. | The corridor. |
+| Household appliance | Every allowed start slot is simulated in full, the best counts. | None. |
+| Heat pump | Linear program over the heat power of every slot, solved with HiGHS. | See below. |
+| Value of stored energy | With `terminal_value_mode` `AUTO` (default), dynamic programming backwards over the forecast tail, once per run. | The grid of stored energy. |
+| Guard | Exact simulation and objective of the whole house. A move is taken only if the cost falls. | None. |
+<!-- pyml enable line-length -->
+
+The heat pump is the only linear part. A zone has two or three temperature states, so a grid
+over them would grow too fast, and the building model is linear in the heat anyway. The
+electricity cost is not: for every slot EOS simulates about a dozen heat levels against the
+current plan of the other devices, including the later battery states, and gives the program
+the lower convex hull of that cost curve. Starts enter as a convex bound, the shortfall below
+the comfort minimum as tiers with rising prices, and the electric power limit as linear rows.
+HiGHS solves this model exactly. Where the hull lies below the true cost curve, the result can
+look cheaper than it is. It is therefore only a candidate: the guard simulates it exactly and
+drops it if the whole house gets more expensive.
+
 ## Control values
 
 <!-- pyml disable line-length -->
