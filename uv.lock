@@ -129,7 +129,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = "==3.8.0" },
     { name = "pytest-xprocess", marker = "extra == 'dev'", specifier = "==1.0.2" },
-    { name = "python-fasthtml", specifier = "==0.14.14" },
+    { name = "python-fasthtml", specifier = "==0.15.2" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "rich-toolkit", specifier = "==0.20.6" },
     { name = "scikit-learn", specifier = "==1.5.2" },
@@ -2958,7 +2958,7 @@ wheels = [
 
 [[package]]
 name = "python-fasthtml"
-version = "0.14.14"
+version = "0.15.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -2970,10 +2970,11 @@ dependencies = [
     { name = "python-multipart" },
     { name = "starlette" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/73/4fd5fcda868caf968ff55fdd4e594486de60110e8a6a379a6d437df94791/python_fasthtml-0.14.14.tar.gz", hash = "sha256:611640c1b635667ab038798efc0aa0df6992deb845317b5fbe062b42b23f836b", size = 80458, upload-time = "2026-10-20T23:02:21.721Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e3/42/16083fab926fdcc86f6f62ff41a531c95f9a07ff803dcaaa4eb066960c64/python_fasthtml-0.15.2.tar.gz", hash = "sha256:e762d66f5f8985c5cdba874f3e535ead5b12f76812a76462a8e7aac63d4b3821", size = 97385, upload-time = "2026-12-04T20:53:24.674Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/e4/2452cf72e58ad33e979c3b9e4d75c58f89e7917bea6eea8cd0192a5d57c7/python_fasthtml-0.14.14-py3-none-any.whl", hash = "sha256:f9860d6c0961a48169218bcc21ce064c90a62abdb49ccf55e7472869e7e65a92", size = 83843, upload-time = "2026-10-20T23:02:19.798Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/f7/0fe41bf3b232d524fbe2753a90c64419ee8443786536db65ec7dcf6e2be3/python_fasthtml-0.15.2-py3-none-any.whl", hash = "sha256:5405680bdef0ccad2b0939955c2841fa6cf600a2b5905c804038924644ce8fc3", size = 100568, upload-time = "2026-12-04T20:53:23.254Z" },
 ]
 
 [[package]]
