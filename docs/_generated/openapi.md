@@ -481,7 +481,7 @@ Fastapi Config Get
 <!-- pyml disable line-length -->
 ```python
 """
-Get the current configuration.
+Get the current configuration with credentials masked as ``***``.
 
 Returns:
     configuration (ConfigEOS): The current configuration.
@@ -510,7 +510,7 @@ Update the current config with the provided settings.
 
 Note that for any setting value that is None or unset, the configuration will fall back to
 values from other sources such as environment variables, the EOS configuration file, or default
-values.
+values. Writing back a masked credential preserves its current value and source.
 
 Args:
     settings (SettingsEOS): The settings to write into the current settings.
@@ -652,7 +652,7 @@ Fastapi Config Get Key
 <!-- pyml disable line-length -->
 ```python
 """
-Get the value of a nested key or index in the config model.
+Get the value of a nested key or index with credentials masked as ``***``.
 
 Args:
     path (str): The nested path to the key (e.g., "general/latitude" or "optimize/nested_list/0").
