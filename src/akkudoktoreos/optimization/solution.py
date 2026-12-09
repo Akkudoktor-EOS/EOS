@@ -861,6 +861,9 @@ def build_outcome(
         "heat_terminal_eur": breakdown.heat_terminal_eur,
         "total_eur": breakdown.total_eur,
     }
+    if any(target is not None for target in task.objective.reserve_targets):
+        # Only with a reserve, so the objective of other plans stays as it was.
+        parts["reserve_penalty_eur"] = breakdown.reserve_penalty_eur
     optimization_solution = optimization_solution_of(task, plan, result, breakdown)
     instructions = energy_management_plan_of(task, plan)
     thermal = thermal_plans_of(task, plan, result, plan_ttl_seconds)

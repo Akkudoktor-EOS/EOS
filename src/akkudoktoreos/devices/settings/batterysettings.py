@@ -33,9 +33,11 @@ Configuration fields are inputs, in three groups:
 - Operating policy: ``min_soc_percentage`` / ``max_soc_percentage`` (kept within
   the technical SOC bounds of the profile), ``charge_rates``,
   ``min_charge_power_w``, ``levelized_cost_of_storage_amt_kwh``, the minimum SoC
-  deadline, the grid export rates and the periodic full charge target
+  deadline, the grid export rates, the periodic full charge target
   (``full_charge_soc_percentage``, ``full_charge_allow_grid``,
-  ``full_charge_completion`` with its counter, hold estimate and hold limit).
+  ``full_charge_completion`` with its counter, hold estimate and hold limit) and
+  the reserve for unplanned consumption (``reserve_soc_percentage``,
+  ``reserve_soc_time_windows``).
 - Runtime state: ``capacity_estimation`` / ``capacity_estimate``.
 
 Computed fields are outputs, all named ``effective_*``. They are evaluated on
@@ -87,7 +89,11 @@ from pydantic import (
     model_validator,
 )
 
-from akkudoktoreos.config.configabc import ConfigScope, SettingsBaseModel
+from akkudoktoreos.config.configabc import (
+    ConfigScope,
+    SettingsBaseModel,
+    ValueTimeWindowSequence,
+)
 from akkudoktoreos.devices.devicesabc import validate_soc_value_steps
 from akkudoktoreos.devices.settings import batterymeasurement
 from akkudoktoreos.devices.settings.batterymeasurement import (
@@ -1244,6 +1250,58 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         },
     )
 
+    # ------------------------------------------------------------------
+    # Reserve for unplanned consumption (stationary batteries)
+    # ------------------------------------------------------------------
+    #
+    # Operating policy of the household, not a property of the battery model,
+    # so it is not part of the battery profile. Same names and meaning as the
+    # reserve of the GENETIC optimizer (Akkudoktor-EOS pull request 1552).
+
+    reserve_soc_percentage: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=100,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "Reserve for unplanned consumption of a stationary battery [%] (ignored for "
+                "electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least "
+                "this state of charge for the planned consumption and reaches it by each window "
+                "start, charging from the grid in the cheapest slots if needed. The battery may "
+                "still discharge into the reserve down to 'min_soc_percentage' for consumption "
+                "the forecast does not contain. Between 'min_soc_percentage' and "
+                "'max_soc_percentage'; kept within the technical SOC bounds of the battery "
+                "profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value "
+                "instead. None disables the reserve in windows without a value."
+            ),
+            "examples": [None, 40],
+        },
+    )
+    reserve_soc_time_windows: Optional[ValueTimeWindowSequence] = Field(
+        default=None,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "Time windows in local time in which the reserve has to be "
+                "available, e.g. different ones on weekends or only in winter months. "
+                "A window may set its own reserve [%] as 'value' (e.g. more in winter "
+                "than in summer); the first window that contains a slot applies. "
+                "None means 06:00-22:00 every day."
+            ),
+            "examples": [
+                None,
+                {"windows": [{"start_time": "06:00", "duration": "16 hours"}]},
+                {
+                    "windows": [
+                        {"start_time": "06:00", "duration": "16 hours", "month": 12, "value": 40},
+                        {"start_time": "06:00", "duration": "16 hours", "month": 6, "value": 10},
+                    ]
+                },
+            ],
+        },
+    )
+
     def resolve_full_charge(self) -> BatteryFullCharge:
         """Return the effective periodic full charge policy of this battery.
 
@@ -1395,6 +1453,22 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     def _validate_soc_range(self) -> "BatteriesCommonSettings":
         if self.min_soc_percentage > self.max_soc_percentage:
             raise ValueError("min_soc_percentage must be <= max_soc_percentage")
+        reserve = self.reserve_soc_percentage
+        if reserve is not None and not (
+            self.min_soc_percentage <= reserve <= self.max_soc_percentage
+        ):
+            raise ValueError(
+                "reserve_soc_percentage must be between min_soc_percentage and max_soc_percentage"
+            )
+        if self.reserve_soc_time_windows is not None:
+            for window in self.reserve_soc_time_windows.windows:
+                if window.value is not None and not (
+                    self.min_soc_percentage <= window.value <= self.max_soc_percentage
+                ):
+                    raise ValueError(
+                        "reserve_soc_time_windows values must be between min_soc_percentage "
+                        "and max_soc_percentage"
+                    )
         detect_percentage = self.profile_adjustment.full_charge_detect_percentage
         if detect_percentage is not None and detect_percentage > self.full_charge_soc_percentage:
             raise ValueError(

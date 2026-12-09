@@ -345,6 +345,115 @@ Send the counter like any other measurement, e.g. with `PUT /v1/measurement/valu
 }
 ```
 
+##### Reserve for unplanned consumption
+
+The optimizer plans the battery for the forecast load only. In winter, with little PV surplus, a
+large battery therefore stays nearly empty, and consumption the forecast did not contain has to
+come from the grid, often at the expensive evening price. A reserve keeps cheap energy in the
+battery for such consumption during the hours in which it is likely.
+
+The reserve is off by default and applies to OHMRAKEL42 only. It is operating policy of the
+household, so it is a setting of a stationary battery (electric vehicles ignore it) and not part
+of the battery profile:
+
+- `reserve_soc_percentage` (default `null`): the reserve, between `min_soc_percentage` and
+  `max_soc_percentage`. It is kept within the technical SoC bounds of the battery profile.
+- `reserve_soc_time_windows` (default `null`, meaning 06:00-22:00 every day): the time windows in
+  local time in which the reserve has to be available. They use the same format as the time
+  windows of home appliances, so a window can be restricted to a weekday, a date or a month. A
+  window may set its own reserve as `value` (between `min_soc_percentage` and
+  `max_soc_percentage`), for example a larger one in winter than in summer; the first window that
+  contains a slot applies, and windows without `value` use `reserve_soc_percentage`. With values
+  in all windows, `reserve_soc_percentage` can stay `null`.
+
+The plan then:
+
+- reaches the reserve by the start of each window, charging from PV or from the grid in the
+  cheapest slots before it. All limits stay: the AC charge power of the inverter (`0` means no
+  grid charging, the reserve then only keeps what the battery has), the charge power of the
+  battery and, for a battery that shaves peaks, the grid import limit;
+- keeps the reserve for the planned consumption inside the window: planned discharge, battery
+  export and peak shaving stop at the reserve.
+
+The reserve only shapes the plan. The battery itself still discharges down to
+`min_soc_percentage`, so consumption the forecast does not contain is covered from the reserve. A
+slot in which the plan would only hold the battery at the reserve is sent as "discharge allowed"
+for that reason. The inverter cannot tell forecast from unplanned consumption, so in such a slot
+it covers all consumption from the reserve, also the part the plan expected from the grid; that is
+still cheap stored energy replacing expensive grid energy. When a run starts inside a window below
+the reserve (the reserve was used), the plan keeps the current state of charge and refills the
+reserve at the cheapest price: a later slot of the window needs the reserve again as soon as an
+earlier slot of the window could refill it for less than the later slot's import price, counting
+the round-trip losses of the battery (charging times discharging efficiency). With a time-of-use
+tariff, for example a cheap zone around noon and an expensive one in the evening, the reserve is
+refilled around noon for the evening; it is not refilled at the expensive prices themselves.
+Without a cheaper slot the window keeps the current state of charge, and the reserve is refilled
+for the next window.
+
+Unused reserve energy is not lost: it stays in the battery and is credited by the terminal value.
+The penalty `optimization.penalties.battery_reserve_miss` (default `10`, in EUR per percent point
+and hour below the reserve) weighs a missed reserve against the cost of the energy. Like the other
+targets it outweighs the price of exceeding the import limit of a battery that does not shave
+peaks (`import_limit_penalty_eur_per_kwh`) when the reserve cannot be reached otherwise. The
+solution reports it as `reserve_penalty_eur` in `objective` when a battery has a reserve.
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_soc_percentage": 40,
+                "reserve_soc_time_windows": {
+                    "windows": [
+                        {"start_time": "06:00", "duration": "16 hours"}
+                    ]
+                }
+            }
+        }
+    }
+}
+```
+
+A reserve by season needs one window per month. Here the reserve is 40 % in December and January,
+20 % in March, and there is none in the months without a window:
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_soc_time_windows": {
+                    "windows": [
+                        {
+                            "start_time": "06:00",
+                            "duration": "16 hours",
+                            "month": 12,
+                            "value": 40
+                        },
+                        {
+                            "start_time": "06:00",
+                            "duration": "16 hours",
+                            "month": 1,
+                            "value": 40
+                        },
+                        {
+                            "start_time": "06:00",
+                            "duration": "16 hours",
+                            "month": 3,
+                            "value": 20
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}
+```
+
 #### Home appliance simulation configuration
 
 **Example:**

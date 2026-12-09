@@ -24,6 +24,7 @@ from akkudoktoreos.optimization.search.actions import (
     drop_cut_charge,
     import_headroom,
     normalize_discharge,
+    release_reserve,
 )
 from akkudoktoreos.optimization.search.checks import Violation, check_plan, repair_plan
 from akkudoktoreos.optimization.search.moves import MoveContext
@@ -330,9 +331,11 @@ class DeviceSearch:
                     target[key] = target.get(key, 0) + value
             for key, value in outcome.stats.excess_max_eur.items():
                 stats.excess_max_eur[key] = max(stats.excess_max_eur.get(key, 0.0), value)
-        # Emit the largest equivalent discharge ceilings for the winning plan.
+        # Emit the largest equivalent discharge ceilings for the winning plan, and let the
+        # batteries cover unplanned consumption from a reserve they are only held at.
         final = normalize_discharge(self.problem, best.plan, settings, best.sim)
         final = drop_cut_charge(self.problem, final)
+        final = release_reserve(self.problem, final, settings)
         if final is not best.plan:
             sim = simulate(self.problem, final)
             best = _Outcome(

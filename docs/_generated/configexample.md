@@ -99,7 +99,9 @@
                    "full_charge_completion": "soc",
                    "full_charge_completed_measurement_key": null,
                    "full_charge_hold_hours": null,
-                   "full_charge_max_hold_hours": 12.0
+                   "full_charge_max_hold_hours": 12.0,
+                   "reserve_soc_percentage": null,
+                   "reserve_soc_time_windows": null
                }
            },
            "max_batteries": 1,
@@ -166,7 +168,9 @@
                    "full_charge_completion": "soc",
                    "full_charge_completed_measurement_key": null,
                    "full_charge_hold_hours": null,
-                   "full_charge_max_hold_hours": 12.0
+                   "full_charge_max_hold_hours": 12.0,
+                   "reserve_soc_percentage": null,
+                   "reserve_soc_time_windows": null
                }
            },
            "max_electric_vehicles": 1,

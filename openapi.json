@@ -4644,6 +4644,68 @@
             "x-scope": [
               "OHMRAKEL42"
             ]
+          },
+          "reserve_soc_percentage": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserve Soc Percentage",
+            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
+            "examples": [
+              null,
+              40
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "reserve_soc_time_windows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueTimeWindowSequence-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time windows in local time in which the reserve has to be available, e.g. different ones on weekends or only in winter months. A window may set its own reserve [%] as 'value' (e.g. more in winter than in summer); the first window that contains a slot applies. None means 06:00-22:00 every day.",
+            "examples": [
+              null,
+              {
+                "windows": [
+                  {
+                    "duration": "16 hours",
+                    "start_time": "06:00"
+                  }
+                ]
+              },
+              {
+                "windows": [
+                  {
+                    "duration": "16 hours",
+                    "month": 12,
+                    "start_time": "06:00",
+                    "value": 40
+                  },
+                  {
+                    "duration": "16 hours",
+                    "month": 6,
+                    "start_time": "06:00",
+                    "value": 10
+                  }
+                ]
+              }
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
           }
         },
         "type": "object",
@@ -5110,6 +5172,68 @@
             "default": 12.0,
             "examples": [
               12.0
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "reserve_soc_percentage": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserve Soc Percentage",
+            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
+            "examples": [
+              null,
+              40
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "reserve_soc_time_windows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueTimeWindowSequence-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time windows in local time in which the reserve has to be available, e.g. different ones on weekends or only in winter months. A window may set its own reserve [%] as 'value' (e.g. more in winter than in summer); the first window that contains a slot applies. None means 06:00-22:00 every day.",
+            "examples": [
+              null,
+              {
+                "windows": [
+                  {
+                    "duration": "16 hours",
+                    "start_time": "06:00"
+                  }
+                ]
+              },
+              {
+                "windows": [
+                  {
+                    "duration": "16 hours",
+                    "month": 12,
+                    "start_time": "06:00",
+                    "value": 40
+                  },
+                  {
+                    "duration": "16 hours",
+                    "month": 6,
+                    "start_time": "06:00",
+                    "value": 10
+                  }
+                ]
+              }
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -10626,68 +10750,68 @@
       "HeatPumpDefrostSettings": {
         "properties": {
           "mode": {
-            "default": "off",
-            "description": "off: no defrost correction. html_heuristic: static COP penalty of an HTML sizing tool (fixed-COP path only). frost_physics: expected defrosts per run hour lambda = lambda0 * frost zone(T) * humidity gate(RH); adds lambda * E as electricity on both planning paths (operating points and fixed COP).",
+            "type": "string",
             "enum": [
               "off",
               "html_heuristic",
               "frost_physics"
             ],
             "title": "Mode",
-            "type": "string"
+            "description": "off: no defrost correction. html_heuristic: static COP penalty of an HTML sizing tool (fixed-COP path only). frost_physics: expected defrosts per run hour lambda = lambda0 * frost zone(T) * humidity gate(RH); adds lambda * E as electricity on both planning paths (operating points and fixed COP).",
+            "default": "off"
           },
           "allow_unknown_cop_basis": {
-            "default": false,
+            "type": "boolean",
             "title": "Allow Unknown Cop Basis",
-            "type": "boolean"
+            "default": false
+          },
+          "frost_rate_per_run_hour": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Frost Rate Per Run Hour",
+            "description": "frost_physics lambda0: defrosts per run hour inside the frost zone at saturated air. Default from one split air conditioner (452 defrosts, 3.5 winters).",
+            "default": 0.58
+          },
+          "frost_zone_full_below_c": {
+            "type": "number",
+            "title": "Frost Zone Full Below C",
+            "description": "Outdoor temperature below which the frost zone is complete [\u00b0C].",
+            "default": 1.0
+          },
+          "frost_zone_end_c": {
+            "type": "number",
+            "title": "Frost Zone End C",
+            "description": "Outdoor temperature from which no frost forms [\u00b0C]; the zone falls linearly between frost_zone_full_below_c and this value.",
+            "default": 5.0
+          },
+          "frost_humidity_gate_start_percent": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Frost Humidity Gate Start Percent",
+            "description": "Relative humidity below which no frost forms [%].",
+            "default": 80.0
+          },
+          "frost_humidity_gate_full_percent": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Frost Humidity Gate Full Percent",
+            "description": "Relative humidity at which the full rate applies [%]; linear from frost_humidity_gate_start_percent.",
+            "default": 100.0
           },
           "frost_energy_per_defrost_kwh": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
+                "type": "number",
+                "exclusiveMinimum": 0.0
               },
               {
                 "type": "null"
               }
             ],
-            "description": "frost_physics E: extra electricity per defrost [kWh]; the heat output stays unchanged. None: 0.08 kWh per kW of the largest heat of the profile. A split air conditioner measured 0.29 kWh.",
-            "title": "Frost Energy Per Defrost Kwh"
-          },
-          "frost_humidity_gate_full_percent": {
-            "default": 100.0,
-            "description": "Relative humidity at which the full rate applies [%]; linear from frost_humidity_gate_start_percent.",
-            "maximum": 100.0,
-            "minimum": 0.0,
-            "title": "Frost Humidity Gate Full Percent",
-            "type": "number"
-          },
-          "frost_humidity_gate_start_percent": {
-            "default": 80.0,
-            "description": "Relative humidity below which no frost forms [%].",
-            "maximum": 100.0,
-            "minimum": 0.0,
-            "title": "Frost Humidity Gate Start Percent",
-            "type": "number"
-          },
-          "frost_rate_per_run_hour": {
-            "default": 0.58,
-            "description": "frost_physics lambda0: defrosts per run hour inside the frost zone at saturated air. Default from one split air conditioner (452 defrosts, 3.5 winters).",
-            "minimum": 0.0,
-            "title": "Frost Rate Per Run Hour",
-            "type": "number"
-          },
-          "frost_zone_end_c": {
-            "default": 5.0,
-            "description": "Outdoor temperature from which no frost forms [\u00b0C]; the zone falls linearly between frost_zone_full_below_c and this value.",
-            "title": "Frost Zone End C",
-            "type": "number"
-          },
-          "frost_zone_full_below_c": {
-            "default": 1.0,
-            "description": "Outdoor temperature below which the frost zone is complete [\u00b0C].",
-            "title": "Frost Zone Full Below C",
-            "type": "number"
+            "title": "Frost Energy Per Defrost Kwh",
+            "description": "frost_physics E: extra electricity per defrost [kWh]; the heat output stays unchanged. None: 0.08 kWh per kW of the largest heat of the profile. A split air conditioner measured 0.29 kWh."
           }
         },
         "additionalProperties": false,
@@ -18800,37 +18924,49 @@
       "TemperatureInterval": {
         "properties": {
           "min_temperature_c": {
-            "title": "Min Temperature C",
-            "type": "number"
+            "type": "number",
+            "title": "Min Temperature C"
           },
           "target_temperature_c": {
-            "title": "Target Temperature C",
-            "type": "number"
+            "type": "number",
+            "title": "Target Temperature C"
           },
           "max_temperature_c": {
-            "title": "Max Temperature C",
-            "type": "number"
+            "type": "number",
+            "title": "Max Temperature C"
           },
           "start_datetime": {
+            "type": "string",
             "format": "date-time",
-            "title": "Start Datetime",
-            "type": "string"
+            "title": "Start Datetime"
           },
           "end_datetime": {
+            "type": "string",
             "format": "date-time",
-            "title": "End Datetime",
-            "type": "string"
+            "title": "End Datetime"
           },
           "heating_allowed": {
-            "default": true,
+            "type": "boolean",
             "title": "Heating Allowed",
-            "type": "boolean"
+            "default": true
+          },
+          "defrost_rate_per_run_hour": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defrost Rate Per Run Hour"
           },
           "defrost_extra_electric_w": {
             "anyOf": [
               {
-                "minimum": 0.0,
-                "type": "number"
+                "type": "number",
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -18841,27 +18977,15 @@
           "defrost_probability": {
             "anyOf": [
               {
+                "type": "number",
                 "maximum": 1.0,
-                "minimum": 0.0,
-                "type": "number"
+                "minimum": 0.0
               },
               {
                 "type": "null"
               }
             ],
             "title": "Defrost Probability"
-          },
-          "defrost_rate_per_run_hour": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defrost Rate Per Run Hour"
           }
         },
         "additionalProperties": false,
@@ -19290,56 +19414,56 @@
       "ThermalPlan": {
         "properties": {
           "zone_id": {
+            "type": "string",
             "minLength": 1,
-            "title": "Zone Id",
-            "type": "string"
+            "title": "Zone Id"
           },
           "plan_id": {
+            "type": "string",
             "minLength": 1,
-            "title": "Plan Id",
-            "type": "string"
+            "title": "Plan Id"
           },
           "source": {
+            "type": "string",
             "minLength": 1,
-            "title": "Source",
-            "type": "string"
+            "title": "Source"
           },
           "revision": {
+            "type": "integer",
             "minimum": 0.0,
-            "title": "Revision",
-            "type": "integer"
+            "title": "Revision"
           },
           "basis_control_revision": {
+            "type": "integer",
             "minimum": 0.0,
-            "title": "Basis Control Revision",
-            "type": "integer"
+            "title": "Basis Control Revision"
           },
           "issued_at": {
+            "type": "string",
             "format": "date-time",
-            "title": "Issued At",
-            "type": "string"
+            "title": "Issued At"
           },
           "valid_until": {
+            "type": "string",
             "format": "date-time",
-            "title": "Valid Until",
-            "type": "string"
+            "title": "Valid Until"
           },
           "intervals": {
             "items": {
               "$ref": "#/components/schemas/TemperatureInterval"
             },
+            "type": "array",
             "maxItems": 384,
             "minItems": 1,
-            "title": "Intervals",
-            "type": "array"
+            "title": "Intervals"
           },
           "defrost_flags": {
-            "default": [],
             "items": {
               "type": "string"
             },
+            "type": "array",
             "title": "Defrost Flags",
-            "type": "array"
+            "default": []
           }
         },
         "additionalProperties": false,

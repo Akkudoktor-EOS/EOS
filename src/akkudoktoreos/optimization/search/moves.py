@@ -66,6 +66,7 @@ class MoveContext:
             data["inverter_fields"],
             data["curve_x"],
             data["curve_y"],
+            data["storage_floor"],
         )
         self.available = np.ascontiguousarray(data["storage_available"])
         self.batteries = len(problem.batteries)
@@ -140,6 +141,19 @@ class MoveContext:
         per_wh = miss.vehicle_miss_eur_per_pct * 100.0 / capacity
         return deadline, target[0] / 100.0 * capacity, per_wh
 
+    def reserve(self, storage: int) -> tuple[np.ndarray, float]:
+        """Return the reserve of a storage per slot start and at the end [Wh] and its price.
+
+        The price is the penalty of a missing Wh at one slot start [EUR]. Empty for a vehicle
+        or where no battery of the problem has a reserve.
+        """
+        if storage >= self.batteries or not self.objective.has_reserve:
+            return np.zeros(0), 0.0
+        return (
+            np.ascontiguousarray(self.objective.reserve_wh(storage)),
+            self.objective.reserve_miss_per_wh(storage),
+        )
+
     def vehicle_value(self, storage: int) -> np.ndarray:
         """Return the value of the energy of a storage, no rows for a battery or without value."""
         if storage < self.batteries:
@@ -191,6 +205,11 @@ class MoveContext:
             nodes = np.unique(np.append(nodes, target_wh))
         if flag_target_wh > 0.0 and low < flag_target_wh < high:
             nodes = np.unique(np.append(nodes, flag_target_wh))
+        # The penalty of the reserve changes its slope at the reserve: its levels are nodes.
+        reserve_wh, reserve_per_wh = self.reserve(storage)
+        if len(reserve_wh):
+            levels = np.unique(reserve_wh[(reserve_wh > low) & (reserve_wh < high)])
+            nodes = np.unique(np.append(nodes, levels))
         # The value changes its slope at the bounds of its segments: they are nodes as well.
         vehicle_value = self.vehicle_value(storage)
         if len(vehicle_value):
@@ -205,6 +224,8 @@ class MoveContext:
                 value_end[index] += max(target_wh - node, 0.0) * per_wh
             if len(vehicle_value) and at_end:
                 value_end[index] -= stored_energy_value(vehicle_value, float(node))
+            if len(reserve_wh):
+                value_end[index] += max(reserve_wh[slots] - node, 0.0) * reserve_per_wh
         # A deadline at or after the end of the horizon is a penalty of the final state.
         dp_deadline = deadline if 0 < deadline < slots else -1
         grid, discharge, pv_charge, export, vehicle = self._plan_arrays(plan)
@@ -239,6 +260,8 @@ class MoveContext:
             float(sim.soc_wh[storage, 0]),
             flag_target_wh,
             flag_last,
+            reserve_wh,
+            reserve_per_wh,
             chosen,
         )
         return self._with_rows(plan, {storage: chosen})
@@ -341,6 +364,12 @@ class MoveContext:
         final_penalty = [False, False]  # the vehicle's target is checked after the last slot
         final_value = [False, False]  # the vehicle's value counts after the last slot
         values = [self.vehicle_value(storage) for storage in members]
+        reserves = [self.reserve(storage) for storage in members]
+        reserve_wh = np.zeros((2, slots + 1 if any(len(wh) for wh, _ in reserves) else 0))
+        if reserve_wh.shape[1]:
+            for row, (wh, _) in enumerate(reserves):
+                reserve_wh[row, : len(wh)] = wh
+        reserve_per_wh = np.array([per_wh for _, per_wh in reserves])
         vehicle_values = np.zeros((2, max(len(rows) for rows in values), N_VALUE_COLUMNS))
         for row, storage in enumerate(members):
             vehicle_values[row, : len(values[row])] = values[row]
@@ -395,6 +424,8 @@ class MoveContext:
             deadlines,
             vehicle_values,
             self.import_penalty_per_wh,
+            reserve_wh,
+            reserve_per_wh,
             cost,
             state_a,
             state_b,
@@ -414,6 +445,9 @@ class MoveContext:
                     total += missing * geometry[row, G_PENALTY]
                 if final_value[row]:
                     total -= stored_energy_value(values[row], finals[storage])
+                if reserve_wh.shape[1] > 0:
+                    missing = max(reserve_wh[row, slots] - finals[storage], 0.0)
+                    total += missing * reserve_per_wh[row]
             if total < best_total:
                 best_total, best_label = total, label
         if best_label < 0:

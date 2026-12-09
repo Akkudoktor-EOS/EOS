@@ -275,6 +275,63 @@ def normalize_discharge(
     return candidate
 
 
+def release_reserve(
+    problem: PlanningProblem,
+    plan: Plan,
+    settings: SearchSettings,
+    reference: Optional[SimulationResult] = None,
+) -> Plan:
+    """Allow discharging where the plan only holds a battery at its reserve.
+
+    Inside a reserve window the simulation stops planned discharge at the reserve (the
+    discharge floor, ``StorageParams.discharge_floor_pct``), so a held slot that starts at the
+    floor simulates the same as "discharge allowed". Only the latter lets the real battery,
+    which knows only its minimum SoC, cover unplanned consumption from the reserve. A held slot
+    (no grid charging, no export, no discharging) where a floor applies gets the largest
+    discharge ceiling with PV charging on; it is only changed if its simulation stays the same,
+    so a hold that keeps energy above the reserve for later stays a hold.
+    """
+    floors = np.asarray(problem.kernel_arrays()["storage_floor"])
+    candidate = plan
+    for battery, unit in enumerate(problem.batteries):
+        levels = settings.discharge_levels_of(battery)
+        if not levels or unit.max_discharge_power_w <= 0.0 or unit.capacity_wh <= 0.0:
+            continue
+        min_soc_wh = unit.min_soc_pct / 100.0 * unit.capacity_wh
+        held = (
+            (floors[battery] > min_soc_wh)
+            & (plan.battery_discharge_limit[battery] == 0.0)
+            & (plan.battery_grid_charge[battery] == 0.0)
+            & (plan.battery_export[battery] == 0.0)
+        )
+        if not held.any():
+            continue
+        if reference is None:
+            reference = simulate(problem, plan)
+        trial = candidate.copy()
+        trial.battery_discharge_limit[battery, held] = levels[-1]
+        trial.battery_pv_charge[battery, held] = 1.0
+        result = simulate(problem, trial, slot_soc_wh=reference.soc_wh)
+        same = held.copy()
+        for name in ("charge_raw_wh", "discharge_raw_wh", "discharge_dc_wh"):
+            same &= np.all(getattr(result, name) == getattr(reference, name), axis=0)
+        for name in ("battery_discharge_ac_wh", "battery_grid_charge_ac_wh"):
+            same &= np.all(getattr(result, name) == getattr(reference, name), axis=0)
+        same &= (result.grid_import_wh == reference.grid_import_wh) & (
+            result.grid_export_wh == reference.grid_export_wh
+        )
+        if same.any():
+            released = candidate.copy()
+            released.battery_discharge_limit[battery] = np.where(
+                same, levels[-1], candidate.battery_discharge_limit[battery]
+            )
+            released.battery_pv_charge[battery] = np.where(
+                same, 1.0, candidate.battery_pv_charge[battery]
+            )
+            candidate = released
+    return candidate
+
+
 def battery_actions(
     problem: PlanningProblem,
     objective: Objective,

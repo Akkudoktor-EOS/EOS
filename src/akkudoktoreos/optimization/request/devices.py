@@ -9,7 +9,7 @@ device starts at 0 % and a warning says so (as the former optimizer did).
 import itertools
 import math
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import pandas as pd
 from loguru import logger
@@ -43,6 +43,12 @@ from akkudoktoreos.optimization.fullcharge import (
 )
 from akkudoktoreos.optimization.objective import FullChargeTarget, VehicleTarget
 from akkudoktoreos.optimization.request.grid import TimeGrid
+from akkudoktoreos.optimization.reserve import (
+    ReserveTargets,
+    default_reserve_time_windows,
+    reserve_targets,
+    reserve_window_percent,
+)
 from akkudoktoreos.optimization.solutionmodel import PlanningWarning
 from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_datetime
 
@@ -82,6 +88,8 @@ class ElectricDevices:
         appliance_ids: Their device ids.
         vehicle_targets: Charge target per vehicle (None where none is active).
         full_charge_targets: Periodic full charge per battery (None where not due).
+        reserve_targets: Reserve for unplanned consumption per battery (None where it has none
+            or no reserve window lies in the control horizon).
         battery_settings: Settings behind the batteries (for the search levels).
         vehicle_settings: Settings behind the vehicles.
         charge_rates: Positive grid charge levels of all batteries, ascending.
@@ -99,6 +107,7 @@ class ElectricDevices:
     appliance_ids: list[str] = field(default_factory=list)
     vehicle_targets: list[Optional[VehicleTarget]] = field(default_factory=list)
     full_charge_targets: list[Optional[FullChargeTarget]] = field(default_factory=list)
+    reserve_targets: list[Optional[ReserveTargets]] = field(default_factory=list)
     battery_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     vehicle_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     charge_rates: tuple[float, ...] = (1.0,)
@@ -157,6 +166,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         soc: dict[str, float],
         vehicle_available: dict[str, list[bool]],
         max_age_seconds: int,
+        import_price_per_wh: Optional[Iterable[float]] = None,
     ) -> None:
         """Prepare the resolver.
 
@@ -166,8 +176,11 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             vehicle_available: Plugged in per slot (from slot 0) per vehicle id; a vehicle
                 without an entry is plugged in all the time.
             max_age_seconds: Oldest SoC measurement that still counts [s].
+            import_price_per_wh: Import price per slot from slot 0 [EUR/Wh]; lets a reserve that
+                was used inside its window refill at the cheapest price (``reserve_targets``).
         """
         self.grid = grid
+        self.import_price_per_wh = import_price_per_wh
         self.soc = soc
         self.vehicle_available = vehicle_available
         self.max_age_seconds = max_age_seconds
@@ -392,6 +405,55 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             hold_until = limit
         return hold_until, remaining
 
+    def _reserve(
+        self, device: BatteriesCommonSettings, unit: StorageParams
+    ) -> Optional[ReserveTargets]:
+        """Return the reserve for unplanned consumption of a battery in this run.
+
+        The reserve is kept within the state of charge range of the resolved battery (the
+        profile may narrow the configured one). None without a reserve or without a reserve
+        window in the control horizon.
+        """
+        windows = device.reserve_soc_time_windows
+        reserve = device.reserve_soc_percentage
+        if reserve is None and (
+            windows is None or all(window.value is None for window in windows.windows)
+        ):
+            return None
+        grid = self.grid
+        per_slot = reserve_window_percent(
+            windows or default_reserve_time_windows(),
+            None if reserve is None else float(reserve),
+            grid.start,
+            0,
+            grid.control_slots,
+            grid.interval_seconds,
+        )
+        in_window = [value is not None for value in per_slot]
+        if not any(in_window):
+            return None
+        percent = [
+            min(max(value, unit.min_soc_pct), unit.max_soc_pct) if value is not None else 0.0
+            for value in per_slot
+        ]
+        targets = reserve_targets(
+            percent,
+            in_window,
+            unit.initial_soc_pct,
+            import_price_per_wh=self.import_price_per_wh,
+            round_trip_efficiency=unit.charging_efficiency * unit.discharging_efficiency,
+        )
+        logger.debug(
+            "Battery reserve of {}: {}-{}% in {} of {} slots; {} slots hold the start SoC.",
+            device.device_id,
+            min(value for value, inside in zip(percent, in_window) if inside),
+            max(value for value, inside in zip(percent, in_window) if inside),
+            sum(in_window),
+            len(in_window),
+            targets.relaxed_slots,
+        )
+        return targets
+
     def _deadline_adjusted(
         self,
         device: BatteriesCommonSettings,
@@ -548,10 +610,15 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                     full_charge_hold_slots=due[2],
                 )
                 target = due[1]
+            reserve = self._reserve(device, unit)
+            if reserve is not None:
+                # Planned discharge stops at the reserve (the battery itself does not).
+                unit = replace(unit, discharge_floor_pct=reserve.floor_percent)
             result.batteries.append(unit)
             result.battery_ids.append(device.device_id)
             result.battery_settings.append(device)
             result.full_charge_targets.append(target)
+            result.reserve_targets.append(reserve)
 
         for device in vehicles:
             # The minimum of a vehicle is its charge target, not a limit for discharging.

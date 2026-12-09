@@ -15,6 +15,7 @@ from akkudoktoreos.devices.models.inverter import InverterParams, pack_inverters
 from akkudoktoreos.devices.models.storage import (
     StorageParams,
     levels_with_steps,
+    pack_discharge_floors,
     pack_storages,
 )
 from akkudoktoreos.devices.models.thermal import ThermalParams
@@ -194,6 +195,7 @@ class PlanningProblem:
             "storage_tables": tables,
             "storage_rates": rates,
             "storage_available": np.ascontiguousarray(available),
+            "storage_floor": pack_discharge_floors(storages, self.slots),
             "inverter_fields": inverter_fields,
             "curve_x": curve_x,
             "curve_y": curve_y,
