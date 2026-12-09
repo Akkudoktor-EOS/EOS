@@ -4576,63 +4576,70 @@
               "OHMRAKEL42"
             ]
           },
-          "reserve_soc_percentage": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
+          "full_charge_completion": {
+            "type": "string",
+            "enum": [
+              "soc",
+              "measurement"
             ],
-            "title": "Reserve Soc Percentage",
-            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
+            "title": "Full Charge Completion",
+            "description": "When a periodic full charge counts as done. 'soc': as soon as the measured state of charge reaches the detection threshold once. 'measurement': when the completion counter 'measurement_key_full_charge_completed' goes up. Your own script increments it by whatever rule fits the battery management system (hold time, cell voltage difference, balancing finished). While the counter is pending and the measured state of charge is at or above the detection threshold, an enforced full charge ('full_charge_allow_grid') keeps the battery charging without discharge, see 'full_charge_max_hold_hours'.",
+            "default": "soc",
             "examples": [
-              null,
-              40
+              "soc",
+              "measurement"
             ],
             "x-scope": [
               "OHMRAKEL42"
             ]
           },
-          "reserve_soc_time_windows": {
+          "full_charge_completed_measurement_key": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ValueTimeWindowSequence-Input"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Time windows in local time in which the reserve has to be available, e.g. different ones on weekends or only in winter months. A window may set its own reserve [%] as 'value' (e.g. more in winter than in summer); the first window that contains a slot applies. None means 06:00-22:00 every day.",
+            "title": "Full Charge Completed Measurement Key",
+            "description": "Measurement key of the full charge completion counter. Defaults to '<device_id>-full-charge-completed' when null. Only read if 'full_charge_completion' is 'measurement'.",
             "examples": [
               null,
+              "battery1-full-charge-completed"
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "full_charge_hold_hours": {
+            "anyOf": [
               {
-                "windows": [
-                  {
-                    "duration": "16 hours",
-                    "start_time": "06:00"
-                  }
-                ]
+                "type": "number",
+                "exclusiveMinimum": 0.0
               },
               {
-                "windows": [
-                  {
-                    "duration": "16 hours",
-                    "month": 12,
-                    "start_time": "06:00",
-                    "value": 40
-                  },
-                  {
-                    "duration": "16 hours",
-                    "month": 6,
-                    "start_time": "06:00",
-                    "value": 10
-                  }
-                ]
+                "type": "null"
               }
+            ],
+            "title": "Full Charge Hold Hours",
+            "description": "Expected time the battery has to stay at 'full_charge_soc_percentage' until your script reports the full charge as done [h]. Only a planning estimate for 'full_charge_completion' 'measurement': the optimizer places the full charge so that the battery can stay full this long before the deadline, e.g. in cheap hours or under PV. Whether the full charge is done still comes only from the completion counter.",
+            "examples": [
+              null,
+              4
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "full_charge_max_hold_hours": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Full Charge Max Hold Hours",
+            "description": "Safety limit for 'full_charge_completion' 'measurement' [h]. If the battery has been at or above the detection threshold this long and the completion counter has still not gone up, the battery is no longer held full and an error is logged.",
+            "default": 12.0,
+            "examples": [
+              12.0
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -5039,63 +5046,70 @@
               "OHMRAKEL42"
             ]
           },
-          "reserve_soc_percentage": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
+          "full_charge_completion": {
+            "type": "string",
+            "enum": [
+              "soc",
+              "measurement"
             ],
-            "title": "Reserve Soc Percentage",
-            "description": "Reserve for unplanned consumption of a stationary battery [%] (ignored for electric vehicles). Within 'reserve_soc_time_windows' the plan keeps at least this state of charge for the planned consumption and reaches it by each window start, charging from the grid in the cheapest slots if needed. The battery may still discharge into the reserve down to 'min_soc_percentage' for consumption the forecast does not contain. Between 'min_soc_percentage' and 'max_soc_percentage'; kept within the technical SOC bounds of the battery profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value instead. None disables the reserve in windows without a value.",
+            "title": "Full Charge Completion",
+            "description": "When a periodic full charge counts as done. 'soc': as soon as the measured state of charge reaches the detection threshold once. 'measurement': when the completion counter 'measurement_key_full_charge_completed' goes up. Your own script increments it by whatever rule fits the battery management system (hold time, cell voltage difference, balancing finished). While the counter is pending and the measured state of charge is at or above the detection threshold, an enforced full charge ('full_charge_allow_grid') keeps the battery charging without discharge, see 'full_charge_max_hold_hours'.",
+            "default": "soc",
             "examples": [
-              null,
-              40
+              "soc",
+              "measurement"
             ],
             "x-scope": [
               "OHMRAKEL42"
             ]
           },
-          "reserve_soc_time_windows": {
+          "full_charge_completed_measurement_key": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ValueTimeWindowSequence-Output"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Time windows in local time in which the reserve has to be available, e.g. different ones on weekends or only in winter months. A window may set its own reserve [%] as 'value' (e.g. more in winter than in summer); the first window that contains a slot applies. None means 06:00-22:00 every day.",
+            "title": "Full Charge Completed Measurement Key",
+            "description": "Measurement key of the full charge completion counter. Defaults to '<device_id>-full-charge-completed' when null. Only read if 'full_charge_completion' is 'measurement'.",
             "examples": [
               null,
+              "battery1-full-charge-completed"
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "full_charge_hold_hours": {
+            "anyOf": [
               {
-                "windows": [
-                  {
-                    "duration": "16 hours",
-                    "start_time": "06:00"
-                  }
-                ]
+                "type": "number",
+                "exclusiveMinimum": 0.0
               },
               {
-                "windows": [
-                  {
-                    "duration": "16 hours",
-                    "month": 12,
-                    "start_time": "06:00",
-                    "value": 40
-                  },
-                  {
-                    "duration": "16 hours",
-                    "month": 6,
-                    "start_time": "06:00",
-                    "value": 10
-                  }
-                ]
+                "type": "null"
               }
+            ],
+            "title": "Full Charge Hold Hours",
+            "description": "Expected time the battery has to stay at 'full_charge_soc_percentage' until your script reports the full charge as done [h]. Only a planning estimate for 'full_charge_completion' 'measurement': the optimizer places the full charge so that the battery can stay full this long before the deadline, e.g. in cheap hours or under PV. Whether the full charge is done still comes only from the completion counter.",
+            "examples": [
+              null,
+              4
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "full_charge_max_hold_hours": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Full Charge Max Hold Hours",
+            "description": "Safety limit for 'full_charge_completion' 'measurement' [h]. If the battery has been at or above the detection threshold this long and the completion counter has still not gone up, the battery is no longer held full and an error is logged.",
+            "default": 12.0,
+            "examples": [
+              12.0
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -5259,6 +5273,12 @@
             "description": "Measurement key for symmetric 3-phase power [W].",
             "readOnly": true
           },
+          "measurement_key_full_charge_completed": {
+            "type": "string",
+            "title": "Measurement Key Full Charge Completed",
+            "description": "Measurement key for the full charge completion counter.",
+            "readOnly": true
+          },
           "measurement_keys": {
             "items": {
               "type": "string"
@@ -5288,6 +5308,7 @@
           "measurement_key_power_l2_w",
           "measurement_key_power_l3_w",
           "measurement_key_power_3_phase_sym_w",
+          "measurement_key_full_charge_completed",
           "measurement_keys"
         ],
         "title": "BatteriesCommonSettings",

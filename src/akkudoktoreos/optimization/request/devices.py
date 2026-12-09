@@ -36,8 +36,10 @@ from akkudoktoreos.devices.settings.homeappliancesettings import (
     HomeApplianceCommonSettings,
 )
 from akkudoktoreos.optimization.fullcharge import (
+    completion_counter_deadline,
     enforced_full_charge_deadline,
     full_charge_deadline,
+    full_charge_hold_start,
 )
 from akkudoktoreos.optimization.objective import FullChargeTarget, VehicleTarget
 from akkudoktoreos.optimization.request.grid import TimeGrid
@@ -230,15 +232,33 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             )
             return 0
 
+    async def _history(self, key: str, start: DateTime) -> tuple[list[Any], list[Any]]:
+        """Return the measured values of ``key`` from ``start`` up to now, empty if unknown."""
+        try:
+            return await self.measurement.key_to_lists(
+                key=key,
+                start_datetime=start,
+                end_datetime=self.grid.observation.add(seconds=1),
+                dropna=False,
+            )
+        except KeyError:
+            return [], []
+
     async def _full_charge(
-        self, device: BatteriesCommonSettings
-    ) -> Optional[tuple[float, Optional[FullChargeTarget]]]:
+        self, device: BatteriesCommonSettings, soc_percentage: float
+    ) -> Optional[tuple[float, Optional[FullChargeTarget], int]]:
         """Return the periodic full charge of a battery if one is due within the horizon.
 
+        Args:
+            device: The battery.
+            soc_percentage: Its state of charge at the start of the horizon [%].
+
         Returns:
-            None if none is due, else ``(target_pct, enforced)``: the state of charge to lift
-            the upper limit to, and the enforced target with its deadline slot (None where
-            grid charging is not allowed for it and PV surplus only may fill the battery).
+            None if none is due, else ``(target_pct, enforced, hold_slots)``: the state of
+            charge to lift the upper limit to, the enforced target with its deadline slot and
+            hold window (None where grid charging is not allowed for it and PV surplus only may
+            fill the battery), and the slots from slot 0 in which a full charge that waits for
+            its completion counter is held (0: none).
         """
         policy = device.resolve_full_charge()
         interval_days = policy.interval_days
@@ -246,21 +266,44 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             return None
         grid = self.grid
         observation = grid.observation
-        try:
-            dates, values = await self.measurement.key_to_lists(
-                key=device.measurement_key_soc_factor,
-                start_datetime=observation.subtract(days=math.ceil(interval_days)),
-                end_datetime=observation.add(seconds=1),
-                dropna=False,
-            )
-        except KeyError:
-            dates, values = [], []
-        deadline = full_charge_deadline(
-            zip(dates, values),
-            now=observation,
-            interval_days=interval_days,
-            detect_percentage=policy.detect_percentage,
+        dates, values = await self._history(
+            device.measurement_key_soc_factor,
+            observation.subtract(days=math.ceil(interval_days)),
         )
+        counter = device.full_charge_completion == "measurement"
+        if counter:
+            # One extra day, so that an increase right at the start of the interval is still
+            # seen as an increase.
+            counter_dates, counter_values = await self._history(
+                device.measurement_key_full_charge_completed,
+                observation.subtract(days=math.ceil(interval_days) + 1),
+            )
+            deadline = completion_counter_deadline(
+                zip(counter_dates, counter_values),
+                now=observation,
+                interval_days=interval_days,
+            )
+            if deadline is None:
+                logger.warning(
+                    "No readings of the full charge completion counter {} of {}; counting the "
+                    "interval from the oldest state of charge sample.",
+                    device.measurement_key_full_charge_completed,
+                    device.device_id,
+                )
+                # A threshold above 100 % never counts a sample as full.
+                deadline = full_charge_deadline(
+                    zip(dates, values),
+                    now=observation,
+                    interval_days=interval_days,
+                    detect_percentage=101,
+                )
+        else:
+            deadline = full_charge_deadline(
+                zip(dates, values),
+                now=observation,
+                interval_days=interval_days,
+                detect_percentage=policy.detect_percentage,
+            )
         if deadline is None:
             logger.warning(
                 "No state of charge history for {}; cannot schedule its periodic full charge.",
@@ -278,7 +321,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                 target,
                 deadline,
             )
-            return float(target), None
+            return float(target), None, 0
         enforced = enforced_full_charge_deadline(deadline, observation)
         logger.info(
             "Periodic full charge of {} to {}% due by {}; enforced by {}.",
@@ -287,8 +330,80 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             deadline,
             enforced,
         )
-        slot = self.grid.slot_of(enforced)
-        return float(target), FullChargeTarget(float(target), min(max(slot, 0), grid.control_slots))
+        hold_until: Optional[DateTime] = None
+        hold_hours = None
+        if counter:
+            hold_until, hold_hours = await self._full_charge_hold(
+                device, policy.detect_percentage, soc_percentage
+            )
+            if hold_until is not None:
+                logger.info(
+                    "Holding the full charge of {} until {} at the earliest; waiting for {} to "
+                    "increase.",
+                    device.device_id,
+                    hold_until,
+                    device.measurement_key_full_charge_completed,
+                )
+        slot = min(max(self.grid.slot_of(enforced), 0), grid.control_slots)
+        window = 0
+        if hold_hours:
+            window = min(
+                math.ceil(hold_hours * 3600 / grid.interval_seconds - 1e-9), grid.control_slots
+            )
+        held = 0
+        if hold_until is not None:
+            seconds = hold_until.timestamp() - grid.start.timestamp()
+            held = min(
+                max(1, math.ceil(seconds / grid.interval_seconds - 1e-9)), grid.control_slots
+            )
+        return float(target), FullChargeTarget(float(target), slot, window), held
+
+    async def _full_charge_hold(
+        self, device: BatteriesCommonSettings, detect_percentage: int, soc_percentage: float
+    ) -> tuple[Optional[DateTime], Optional[float]]:
+        """Return the hold of a full charge that waits for its completion counter.
+
+        Returns:
+            ``(hold_until, remaining_hold_hours)``. ``hold_until`` is None if the battery is
+            not being held. ``remaining_hold_hours`` is the planning estimate still to go, None
+            without an estimate.
+        """
+        observation = self.grid.observation
+        estimate = device.full_charge_hold_hours
+        if soc_percentage < detect_percentage:
+            return None, estimate
+        max_hold_hours = device.full_charge_max_hold_hours
+        # One hour more than the limit, so that a run of full samples longer than the limit is
+        # not cut at the window start.
+        dates, values = await self._history(
+            device.measurement_key_soc_factor,
+            observation.subtract(seconds=round((max_hold_hours + 1) * 3600)),
+        )
+        started = full_charge_hold_start(
+            zip(dates, values), now=observation, detect_percentage=detect_percentage
+        )
+        if started is None:
+            started = observation
+        held_hours = (observation.timestamp() - started.timestamp()) / 3600
+        if held_hours >= max_hold_hours:
+            logger.error(
+                "Full charge of {} held for {:.1f} h without an increase of {}; no longer holding "
+                "it (full_charge_max_hold_hours = {} h).",
+                device.device_id,
+                held_hours,
+                device.measurement_key_full_charge_completed,
+                max_hold_hours,
+            )
+            return None, None
+        limit = started.add(seconds=round(max_hold_hours * 3600))
+        remaining = None
+        hold_until = observation
+        if estimate is not None:
+            remaining = max(estimate - held_hours, 0.0)
+            hold_until = observation.add(seconds=round(remaining * 3600))
+        if hold_until.timestamp() > limit.timestamp():
+            hold_until = limit
+        return hold_until, remaining
 
     def _reserve(
         self, device: BatteriesCommonSettings, unit: StorageParams
@@ -480,16 +595,20 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             parameters, use_tables = await device.resolve_current_operating_parameters_or_defaults(
                 observation
             )
-            due = await self._full_charge(device)
-            unit = device.to_storage_params(
-                parameters, use_tables, initial_soc_percentage=await self._soc(device)
-            )
+            soc = await self._soc(device)
+            due = await self._full_charge(device, soc)
+            unit = device.to_storage_params(parameters, use_tables, initial_soc_percentage=soc)
             target: Optional[FullChargeTarget] = None
             if due is not None:
                 # Due within the horizon: lift the upper limit so the battery can reach the
                 # target; the target is enforced only if grid charging is allowed for it. It
-                # lies within the technical SoC bounds.
-                unit = replace(unit, max_soc_pct=max(unit.max_soc_pct, due[0]))
+                # lies within the technical SoC bounds. A full charge that waits for its
+                # completion counter is held in the first slots.
+                unit = replace(
+                    unit,
+                    max_soc_pct=max(unit.max_soc_pct, due[0]),
+                    full_charge_hold_slots=due[2],
+                )
                 target = due[1]
             reserve = self._reserve(device, unit)
             if reserve is not None:

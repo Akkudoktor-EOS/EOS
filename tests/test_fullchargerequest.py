@@ -28,12 +28,13 @@ from akkudoktoreos.optimization.objective import (
     FullChargeTarget,
     Objective,
     ObjectiveSettings,
+    held_full_charge_soc,
 )
 from akkudoktoreos.optimization.request.devices import (
     INVERTER_NO_POWER,
     DeviceResolver,
 )
-from akkudoktoreos.optimization.search import DeviceSearch
+from akkudoktoreos.optimization.search import DeviceSearch, check_plan, repair_plan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
 NOW = to_datetime(START, in_timezone="Europe/Berlin")
@@ -347,3 +348,195 @@ def test_the_search_reaches_a_due_full_charge_before_the_deadline() -> None:
     assert result.violations == []
     # The state at the start of slot 12 includes every charge that finished in time.
     assert simulate(problem, result.plan).soc_pct[0, :13].max() >= 99.0
+
+
+COUNTER_KEY = "storage-full-charge-completed"
+
+
+def counter_history(increase_days_ago: Optional[float]) -> list[tuple[DateTime, float]]:
+    """Daily counter readings over 30 days, increased once ``increase_days_ago``."""
+    return [
+        (NOW.subtract(days=day), 1 if increase_days_ago is not None and day <= increase_days_ago else 0)
+        for day in range(30, -1, -1)
+    ]
+
+
+def soc_history(full_hours: Optional[float]) -> list[tuple[DateTime, float]]:
+    """15 min SoC samples over 30 days, the last ``full_hours`` at 100 %, else 40 %."""
+    return [
+        (
+            NOW.subtract(minutes=15 * step),
+            1.0 if full_hours is not None and step * 15 <= full_hours * 60 else 0.4,
+        )
+        for step in range(30 * 96, -1, -1)
+    ]
+
+
+class TestCompletionCounter:
+    """``full_charge_completion`` "measurement": deadline from the counter, hold while pending."""
+
+    @staticmethod
+    async def resolve_counter(
+        config_eos: ConfigEOS, soc: float, hold_hours: Optional[float] = 4
+    ) -> Any:
+        settings = devices(allow_grid=True)
+        storage = settings["batteries"]["storage"]
+        storage["full_charge_completion"] = "measurement"
+        storage["full_charge_hold_hours"] = hold_hours
+        return await resolve_task(config_eos, settings, {"storage": soc}, interval=900, horizon=30)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("increase_days_ago", "full_hours", "held_slots", "window_slots", "logged"),
+        [
+            # Counter went up recently: not due, no hold.
+            (5, 3, None, None, None),
+            # Pending and full for 1 h of an estimated 4 h: hold the remaining 3 h (12 slots).
+            (None, 1, 12, 12, "Holding the full charge"),
+            # Pending but not full yet: no hold, the estimate (16 slots) is the planning window.
+            (None, None, 0, 16, None),
+            # Full for longer than the safety limit: stop holding, log an error.
+            (None, 13, 0, 0, "no longer holding"),
+        ],
+    )
+    async def test_counter_decides_due_and_hold(
+        self,
+        config_eos: ConfigEOS,
+        measurement: RecordingMeasurement,
+        caplog: pytest.LogCaptureFixture,
+        increase_days_ago: Optional[float],
+        full_hours: Optional[float],
+        held_slots: Optional[int],
+        window_slots: Optional[int],
+        logged: Optional[str],
+    ) -> None:
+        measurement.histories[COUNTER_KEY] = counter_history(increase_days_ago)
+        measurement.histories[KEY] = soc_history(full_hours)
+        task = await self.resolve_counter(config_eos, soc=100 if full_hours else 40)
+        (target,) = task.objective.full_charge_targets
+        battery = task.problem.batteries[0]
+        if held_slots is None:
+            assert target is None
+            assert battery.full_charge_hold_slots == 0
+            return
+        assert target is not None
+        assert target.hold_slots == window_slots
+        assert battery.full_charge_hold_slots == held_slots
+        if logged:
+            assert logged in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_full_soc_does_not_count_in_measurement_mode(
+        self, config_eos: ConfigEOS, measurement: RecordingMeasurement
+    ) -> None:
+        """Full two days ago, but the counter never went up: due."""
+        measurement.histories[COUNTER_KEY] = counter_history(None)
+        measurement.histories[KEY] = history(full_hours_ago=48)
+        task = await self.resolve_counter(config_eos, soc=40)
+        assert task.objective.full_charge_targets[0] is not None
+
+    @pytest.mark.asyncio
+    async def test_without_readings_counts_from_the_oldest_soc(
+        self,
+        config_eos: ConfigEOS,
+        measurement: RecordingMeasurement,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        measurement.histories[KEY] = history(full_hours_ago=48)
+        task = await self.resolve_counter(config_eos, soc=40)
+        assert task.objective.full_charge_targets[0] is not None
+        assert "No readings of the full charge completion counter" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_soc_mode_never_holds(
+        self, config_eos: ConfigEOS, measurement: RecordingMeasurement
+    ) -> None:
+        """Default mode: the same full battery is neither held nor given a window."""
+        measurement.histories[KEY] = history()
+        settings = devices(allow_grid=True)
+        settings["batteries"]["storage"]["full_charge_hold_hours"] = 4
+        task = await resolve_task(config_eos, settings, {"storage": 100}, interval=900, horizon=30)
+        (target,) = task.objective.full_charge_targets
+        assert target is not None and target.hold_slots == 0
+        assert task.problem.batteries[0].full_charge_hold_slots == 0
+        assert measurement.calls == [(KEY, NOW.subtract(days=21))]
+
+
+@pytest.mark.parametrize(
+    ("window", "expected"),
+    [(0, 100.0), (1, 100.0), (2, 100.0), (3, 60.0), (20, 30.0)],
+)
+def test_held_full_charge_soc_counts_the_window(window: int, expected: float) -> None:
+    earlier = np.array([30.0, 100.0])
+    current = np.array([60.0, 100.0, 100.0, 100.0, 50.0, 100.0])
+    # The last value is after the deadline: only the first five count.
+    assert held_full_charge_soc(earlier, current, 5, np.nan, window) == expected
+    assert held_full_charge_soc(np.empty(0), current, 0, np.nan, window) == -np.inf
+
+
+@pytest.mark.parametrize("window", [0, 1, 2, 3])
+def test_a_partial_run_sees_the_window_like_a_full_run(window: int) -> None:
+    """A move that simulates from slot 11 on still sees the states before it."""
+    load_wh = [0.0] * 10 + [0.0, 0.0, 0.0, 4_000.0, 1_000.0, 0.0]
+    problem = expensive_problem(16, load_wh, max_charge_power_w=7_000.0)
+    plan = Plan.idle(problem)
+    plan.battery_grid_charge[0, 10] = 1.0
+    plan.battery_discharge_limit[0, 11:13] = 0.0
+    full = simulate(problem, plan)
+    assert full.soc_pct[0, 10:15] == pytest.approx([30.0, 100.0, 100.0, 100.0, 60.0])
+    objective = objective_with(problem, FullChargeTarget(100.0, 15, window))
+    expected = objective.evaluate(plan, full).full_charge_penalty_eur
+    assert expected == pytest.approx(0.0 if window <= 2 else 400.0)
+    partial = simulate(problem, plan, 12, full.soc_wh[:, 12])
+    earlier = full.soc_pct[:, :12]
+    assert objective.evaluate(plan, partial, earlier).full_charge_penalty_eur == pytest.approx(
+        expected
+    )
+
+
+def test_the_search_holds_the_full_charge_for_the_window() -> None:
+    """Reaching 100 % once is not enough: the battery has to stay there for four slots."""
+    problem = expensive_problem(24, load_wh=[500.0] * 24)
+    objective = objective_with(problem, FullChargeTarget(100.0, 12, 4))
+    result = DeviceSearch(problem, objective).solve()
+    assert result.violations == []
+    assert result.objective.full_charge_penalty_eur == pytest.approx(0.0)
+    soc = simulate(problem, result.plan).soc_pct[0, :13]
+    held = max(soc[begin : begin + 5].min() for begin in range(len(soc) - 4))
+    assert held >= 99.9
+
+
+def held_problem(hold_slots: int) -> PlanningProblem:
+    """A full battery, no PV and expensive energy: without a hold it discharges at once."""
+    return expensive_problem(
+        24, load_wh=[800.0] * 24, initial_soc_pct=100.0, full_charge_hold_slots=hold_slots
+    )
+
+
+def test_a_held_full_charge_keeps_charging_in_the_first_slots() -> None:
+    problem = held_problem(3)
+    objective = objective_with(problem, FullChargeTarget(100.0, 24))
+    result = DeviceSearch(problem, objective).solve()
+    assert result.violations == []
+    plan = result.plan
+    assert plan.battery_grid_charge[0, :3] == pytest.approx([1.0] * 3)
+    assert plan.battery_discharge_limit[0, :3] == pytest.approx([0.0] * 3)
+    assert plan.battery_pv_charge[0, :3] == pytest.approx([1.0] * 3)
+    soc = simulate(problem, plan).soc_pct[0]
+    assert soc[:4] == pytest.approx([100.0] * 4)
+    assert soc.min() < 99.0  # discharges once the hold is over
+
+    free = held_problem(0)
+    unheld = DeviceSearch(free, objective_with(free, FullChargeTarget(100.0, 24))).solve()
+    assert unheld.plan.battery_discharge_limit[0, 0] > 0.0
+
+
+def test_check_and_repair_keep_the_hold() -> None:
+    problem = held_problem(2)
+    plan = Plan.idle(problem)  # discharges in every slot
+    reasons = {(v.slot, v.reason) for v in check_plan(problem, plan)}
+    assert reasons == {(0, "full charge hold not kept"), (1, "full charge hold not kept")}
+    repaired = repair_plan(problem, plan)
+    assert check_plan(problem, repaired) == []
+    assert repaired.battery_grid_charge[0, :3] == pytest.approx([1.0, 1.0, 0.0])
+    assert repaired.battery_discharge_limit[0, :3] == pytest.approx([0.0, 0.0, 1.0])

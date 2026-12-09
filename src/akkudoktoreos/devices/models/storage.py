@@ -96,6 +96,10 @@ class StorageParams:
         discharge_floor_pct: Battery only: per slot the state of charge planned discharge stops
             at [%], e.g. a reserve for unplanned consumption (``optimization.reserve``). It only
             raises ``min_soc_pct``; slots it does not cover, and None, keep ``min_soc_pct``.
+        full_charge_hold_slots: Battery only: a full charge is being held until its completion
+            is reported. In this many slots from slot 0 the battery keeps charging (grid
+            charging at its highest level where the inverter can, PV charging) and neither
+            discharges nor exports.
     """
 
     capacity_wh: float
@@ -117,6 +121,7 @@ class StorageParams:
     is_vehicle: bool = False
     available: Optional[tuple[bool, ...]] = field(default=None, compare=False)
     discharge_floor_pct: Optional[tuple[float, ...]] = field(default=None, compare=False)
+    full_charge_hold_slots: int = 0
 
 
 def levels_with_steps(storage: StorageParams) -> tuple[float, ...]:
