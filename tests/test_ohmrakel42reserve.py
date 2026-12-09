@@ -27,7 +27,10 @@ from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.profile.batteryprofile import BatteryProfileSettings
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
-from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
+from akkudoktoreos.devices.settings.batterysettings import (
+    BatteriesCommonSettings,
+    BatteryProfileAdjustment,
+)
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
 from akkudoktoreos.optimization.kernel.problem import GridConnection
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
@@ -150,7 +153,9 @@ def test_targets_in_an_active_window_at_the_reserve_are_not_relaxed() -> None:
 
 def _settings(**values: Any) -> BatteriesCommonSettings:
     return BatteriesCommonSettings(
-        device_id="storage", profile_adjustment={"nominal_capacity_wh": 10000}, **values
+        device_id="storage",
+        profile_adjustment=BatteryProfileAdjustment(nominal_capacity_wh=10000),
+        **values,
     )
 
 
