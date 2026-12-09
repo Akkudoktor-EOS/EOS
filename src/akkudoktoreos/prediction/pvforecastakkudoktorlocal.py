@@ -1679,6 +1679,12 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         covered day still clears the modules in the forecast. Clearing evidence or
         fresh snowfall resets it.
 
+        Coverage that measurements have confirmed (raised, or matched while the model
+        was covered) is not reset by the ground-clear rule, because modelled ground
+        snow depth is unreliable and can dip for hours. It only falls through the
+        slide model, through clearing evidence, or - once the modelled ground has been
+        clear for more than twice ``feedback_memory_hours`` in a row - the reset.
+
         Args:
             snowfall_cm: Snowfall per row [cm], shape (N,).
             snow_depth_cm: Ground snow depth per row [cm], shape (N,).
@@ -1726,26 +1732,30 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
         state = np.zeros(planes, dtype=float)
         corrections = 0
+        # Measured coverage from which the snow counts as confirmed by the plant.
+        snow_confirmed_min = 0.2
         # Learned slide damping: 1.0 is the plain NREL slide rate. When the plant shows
         # more snow than the model, the snow evidently slides slower than modelled; the
         # damping then fades back to 1.0 with the time since that observation.
         damping_observed = 1.0
         damping_row = 0
+        # Measured production has confirmed snow on the modules. Weather models flip
+        # their ground snow depth between runs, so while this holds a ground-clear row
+        # must not reset the coverage; it then falls only through the slide model or
+        # through production evidence. A long uninterrupted ground-clear period is a
+        # real thaw and ends it, as do clearing evidence and fresh snowfall.
+        confirmed = False
+        clear_run = 0
         for row in range(rows):
-            # A measurement showed more snow than the model holds, and it is still within
-            # the feedback memory. Weather models flip their ground snow depth between
-            # runs, so a short dip below the threshold must not clear what the plant
-            # confirmed. The coverage then falls through the slide model or through
-            # production evidence.
-            evidence_recent = (
-                damping_observed < 1.0
-                and (row - damping_row) * interval_hours <= feedback_memory_hours
-            )
+            clear_run = clear_run + 1 if ground_clear[row] else 0
+            if clear_run * interval_hours > 2.0 * feedback_memory_hours:
+                confirmed = False
             if covered[row]:
                 # Fresh snow restarts the physical model.
                 state = np.ones(planes, dtype=float)
                 damping_observed = 1.0
-            elif ground_clear[row] and not evidence_recent:
+                confirmed = False
+            elif ground_clear[row] and not confirmed:
                 state = np.zeros(planes, dtype=float)
             else:
                 damping = 1.0
@@ -1770,6 +1780,9 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             ratio = measured_kwh / clear_kwh
             observed = float(np.clip(1.0 - ratio, 0.0, 1.0))
             if abs(observed - modelled) < 0.02:
+                # Agreeing with a covered model confirms the snow just as well.
+                confirmed = observed >= snow_confirmed_min
+                clear_run = 0 if confirmed else clear_run
                 continue
             if observed > modelled:
                 snow_on_ground = float(snow_depth_cm[first_row : row + 1].max()) >= threshold_depth
@@ -1785,6 +1798,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 damping_observed *= 1.0 - feedback_gain
                 damping_row = row
             state = np.clip(state, 0.0, 1.0)
+            confirmed = observed >= snow_confirmed_min
+            clear_run = 0 if confirmed else clear_run
             corrections += 1
 
         return coverage, corrections
