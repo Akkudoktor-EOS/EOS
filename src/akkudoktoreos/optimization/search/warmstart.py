@@ -16,6 +16,7 @@ from akkudoktoreos.optimization.objective import (
     VS_LOWER_WH,
     VS_UPPER_WH,
     Objective,
+    held_full_charge_soc,
 )
 from akkudoktoreos.optimization.search.actions import (
     ac_charge_possible,
@@ -322,12 +323,18 @@ def secure_full_charge(
             result = simulate(problem, candidate)
             if seed_excess is not None and np.any(result.import_excess_wh > seed_excess + 1e-6):
                 return -np.inf, -np.inf
-            states = result.soc_pct[battery][: last + 1]
-            highest, end = float(states.max()), float(states[-1])
+            states = np.ascontiguousarray(result.soc_pct[battery][: last + 1])
+            end = float(states[-1])
+            final = np.nan
             if deadline >= slots:  # the state after the last slot counts as well
                 capacity = problem.batteries[battery].capacity_wh
-                end = float(result.final_soc_wh[battery]) / capacity * 100.0
-                highest = max(highest, end)
+                end = final = float(result.final_soc_wh[battery]) / capacity * 100.0
+            # With a hold window, the highest state held long enough counts.
+            highest = float(
+                held_full_charge_soc(
+                    np.empty(0), states, len(states), final, objective.full_charge_window(battery)
+                )
+            )
             return highest, end
 
         current = reach(secured)

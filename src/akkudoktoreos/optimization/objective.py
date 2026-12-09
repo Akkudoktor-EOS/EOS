@@ -171,10 +171,19 @@ class VehicleTarget:
 
 @dataclass(frozen=True)
 class FullChargeTarget:
-    """Periodic full charge of a battery: reach ``target_soc_pct`` once before the deadline."""
+    """Periodic full charge of a battery: reach ``target_soc_pct`` before the deadline.
+
+    Attributes:
+        target_soc_pct: State of charge to reach [%].
+        deadline_slot: Slot at whose start the full charge has to have happened.
+        hold_slots: Consecutive slots the battery has to stay at the target (0: reaching it
+            once is enough). The highest state of charge held over ``hold_slots + 1``
+            consecutive start-of-slot values counts.
+    """
 
     target_soc_pct: float
     deadline_slot: int
+    hold_slots: int = 0
 
 
 @dataclass(frozen=True)
@@ -248,7 +257,8 @@ B_BREAK_EVEN_ACTIVE = 7
 B_FULL_TARGET = 8  # NaN without full charge target
 B_FULL_DEADLINE = 9
 B_CAPACITY_WH = 10
-N_BATTERY_COLUMNS = 11
+B_FULL_WINDOW = 11  # consecutive slots the full charge has to be held
+N_BATTERY_COLUMNS = 12
 
 # Columns of the per-vehicle array.
 V_ACTIVE = 0
@@ -474,6 +484,43 @@ def break_even_unit_cost(
 
 
 @njit
+def held_full_charge_soc(
+    earlier: np.ndarray, current: np.ndarray, last: int, final_pct: float, window: int
+) -> float:
+    """Return the highest state of charge held for ``window`` slots [%].
+
+    The values are ``earlier``, the first ``last`` values of ``current`` and, if
+    ``final_pct`` is finite, ``final_pct``, in this order. Without a window this is their
+    maximum; with a window of n slots, the highest minimum over n + 1 consecutive values. A
+    window that does not fit counts the minimum of all values. ``-inf`` without values.
+    """
+    head = earlier.shape[0]
+    count = head + last + (0 if np.isnan(final_pct) else 1)
+    values = np.empty(count)
+    for position in range(head):
+        values[position] = earlier[position]
+    for position in range(last):
+        values[head + position] = current[position]
+    if count > head + last:
+        values[count - 1] = final_pct
+    if count == 0:
+        return -np.inf
+    if window <= 0:
+        return values.max()
+    if window >= count:
+        return values.min()
+    best = -np.inf
+    for begin in range(count - window):
+        lowest = values[begin]
+        for position in range(begin + 1, begin + window + 1):
+            if values[position] < lowest:
+                lowest = values[position]
+        if lowest > best:
+            best = lowest
+    return best
+
+
+@njit
 def objective_parts(
     start_slot: int,
     slots: int,
@@ -511,8 +558,8 @@ def objective_parts(
         balance: Cost minus revenue of the simulated slots [EUR].
         import_excess_wh: Import above the connection limit [Wh].
         soc_pct: Start-of-slot state of charge ``(storages, slots - start_slot)`` [%].
-        earlier_soc_pct: Highest state of charge per battery before ``start_slot`` [%], ``-inf``
-            if none (a full charge reached there still counts).
+        earlier_soc_pct: Start-of-slot state of charge of the batteries before ``start_slot``
+            ``(batteries, k)`` [%], ``k`` may be 0 (a full charge reached there still counts).
         final_soc_wh: State of charge after the last slot per storage [Wh].
         plan_grid_charge: Grid charge levels of the plan ``(batteries, slots)``.
         batteries: Number of batteries (the other storages are vehicles).
@@ -573,7 +620,8 @@ def objective_parts(
         if vehicle_columns[vehicle, V_ACTIVE] != 0.0 and reached < target:
             vehicle_penalty += abs(target - reached) * vehicle_miss
 
-    # Periodic full charge: the highest state of charge before the deadline counts.
+    # Periodic full charge: the highest state of charge before the deadline counts, held for
+    # the hold window if there is one.
     full_penalty = 0.0
     for battery in range(batteries):
         target = battery_columns[battery, B_FULL_TARGET]
@@ -581,15 +629,17 @@ def objective_parts(
             continue
         index = int(battery_columns[battery, B_FULL_DEADLINE]) - start_slot
         last = min(max(index, 0) + 1, length)
-        reached = earlier_soc_pct[battery]
-        for position in range(last):
-            if soc_pct[battery, position] > reached:
-                reached = soc_pct[battery, position]
+        final_pct = np.nan
         if index >= length:
             capacity = battery_columns[battery, B_CAPACITY_WH]
             final_pct = final_soc_wh[battery] / capacity * 100 if capacity > 0.0 else 0.0
-            if final_pct > reached:
-                reached = final_pct
+        reached = held_full_charge_soc(
+            earlier_soc_pct[battery],
+            soc_pct[battery],
+            last,
+            final_pct,
+            int(battery_columns[battery, B_FULL_WINDOW]),
+        )
         if reached < target:
             full_penalty += (target - reached) * full_charge_miss
 
@@ -676,7 +726,7 @@ def evaluate_plans(
     device = np.empty((storages, core.N_DEVICE, slots))
     totals = np.empty(core.N_TOTALS)
     soc = np.empty(storages)
-    no_history = np.full(batteries, -np.inf)
+    no_history = np.empty((batteries, 0))
     for plan in range(plans):
         for storage in range(storages):
             soc[storage] = soc_start[storage]
@@ -786,6 +836,7 @@ class Objective:
             target = settings.full_charge_targets[index] if settings.full_charge_targets else None
             row[B_FULL_TARGET] = np.nan if target is None else target.target_soc_pct
             row[B_FULL_DEADLINE] = 0 if target is None else target.deadline_slot
+            row[B_FULL_WINDOW] = 0 if target is None else target.hold_slots
             initial_wh = battery.initial_soc_pct / 100.0 * battery.capacity_wh
             free_ac_wh += (
                 max(0.0, initial_wh - min_soc_wh) * battery.discharging_efficiency * reference
@@ -1050,6 +1101,10 @@ class Objective:
             return None
         return float(row[B_FULL_TARGET]), int(row[B_FULL_DEADLINE])
 
+    def full_charge_window(self, battery: int) -> int:
+        """Return the consecutive slots a battery has to hold its full charge (0: once)."""
+        return int(self._battery_columns[battery, B_FULL_WINDOW])
+
     def vehicle_target(self, vehicle: int) -> Optional[tuple[float, Optional[int]]]:
         """Return ``(target_pct, deadline_slot)`` of an active vehicle target, else None.
 
@@ -1112,9 +1167,10 @@ class Objective:
         stacked[:batteries, 0] = result.soc_pct
         stacked[batteries:, 0] = result.vehicle_soc_pct
         soc_pct = stacked[:, 0, :]
-        earlier = np.full(batteries, -np.inf)
+        earlier: np.ndarray = np.empty((batteries, 0))
         if earlier_soc_pct is not None and self._has_full_charge and earlier_soc_pct.size:
-            earlier = earlier_soc_pct.max(axis=1)
+            # C-contiguous like the empty history, so both share one compiled function.
+            earlier = np.ascontiguousarray(earlier_soc_pct, dtype=float)
         call: tuple[Any, ...] = (
             result.start_slot,
             problem.slots,

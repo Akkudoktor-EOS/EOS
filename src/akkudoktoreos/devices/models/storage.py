@@ -93,6 +93,10 @@ class StorageParams:
         discharging_efficiency_curve: Same for discharging.
         is_vehicle: Electric vehicle: no discharging, charges up to full within a slot.
         available: Vehicle only: per slot whether it is plugged in (None: always).
+        full_charge_hold_slots: Battery only: a full charge is being held until its completion
+            is reported. In this many slots from slot 0 the battery keeps charging (grid
+            charging at its highest level where the inverter can, PV charging) and neither
+            discharges nor exports.
     """
 
     capacity_wh: float
@@ -113,6 +117,7 @@ class StorageParams:
     discharging_efficiency_curve: Optional[tuple[tuple[float, float], ...]] = None
     is_vehicle: bool = False
     available: Optional[tuple[bool, ...]] = field(default=None, compare=False)
+    full_charge_hold_slots: int = 0
 
 
 def levels_with_steps(storage: StorageParams) -> tuple[float, ...]:

@@ -95,7 +95,11 @@
                    "charge_start_datetime": null,
                    "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
-                   "full_charge_allow_grid": false
+                   "full_charge_allow_grid": false,
+                   "full_charge_completion": "soc",
+                   "full_charge_completed_measurement_key": null,
+                   "full_charge_hold_hours": null,
+                   "full_charge_max_hold_hours": 12.0
                }
            },
            "max_batteries": 1,
@@ -158,7 +162,11 @@
                    "charge_start_datetime": null,
                    "soc_value_steps": null,
                    "full_charge_soc_percentage": 100,
-                   "full_charge_allow_grid": false
+                   "full_charge_allow_grid": false,
+                   "full_charge_completion": "soc",
+                   "full_charge_completed_measurement_key": null,
+                   "full_charge_hold_hours": null,
+                   "full_charge_max_hold_hours": 12.0
                }
            },
            "max_electric_vehicles": 1,
