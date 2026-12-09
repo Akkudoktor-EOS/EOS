@@ -6,6 +6,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.4.0rc5
+
+### Added
+
+- **Battery reserve for unplanned consumption.** A stationary battery can keep
+  `reserve_soc_percentage` within `reserve_soc_time_windows` (default 06:00-22:00 local time;
+  the reserve is off by default). OHMRAKEL42 reaches the reserve by each window start, charged
+  from PV or in the cheapest grid slots, and stops planned discharge, export and peak shaving
+  at the reserve. The battery still covers unplanned consumption down to its minimum SoC.
+  `optimization.penalties.battery_reserve_miss` prices a missed reserve.
+  [#1630](https://github.com/Akkudoktor-EOS/EOS/pull/1630)
+- **External completion of the periodic full charge.** With `full_charge_completion:
+  measurement`, a script that talks to the battery management system confirms the full charge
+  by incrementing the measurement `<device_id>-full-charge-completed`. Until then EOS holds the
+  battery full, at most `full_charge_max_hold_hours` (default 12 h). `full_charge_hold_hours`
+  lets the plan place charging and holding in cheap hours or under PV.
+  [#1554](https://github.com/Akkudoktor-EOS/EOS/pull/1554)
+
+### Fixed
+
+- Configuration responses of the REST API mask secrets such as tokens, API keys and passwords
+  as `***`. A masked value written back leaves the stored secret unchanged.
+  [#1628](https://github.com/Akkudoktor-EOS/EOS/pull/1628)
+- ClearOutside forecasts are read in the location's time zone.
+  [#1606](https://github.com/Akkudoktor-EOS/EOS/pull/1606)
+- A battery that shaves peaks stays within the grid import limit when it charges with an
+  efficiency curve, and appliance deadlines compare correctly across daylight saving time
+  changes. [#1631](https://github.com/Akkudoktor-EOS/EOS/pull/1631)
+
+### Dependencies
+
+- python-fasthtml 0.15.2. EOSdash keeps htmx 2.
+  [#1632](https://github.com/Akkudoktor-EOS/EOS/pull/1632)
+- pandas 3.1.1, pydantic 2.14.4, pydantic-settings 2.16.3 (symlinks that lead out of a
+  configured secrets directory are skipped), commitizen 4.19.4 and pytest 9.2.0.
+  [#1633](https://github.com/Akkudoktor-EOS/EOS/pull/1633)
+- scikit-learn 1.9.1 for the DE-LU electricity price forecast. The forecast changes slightly
+  with equal accuracy. Saved monthly models of the previous version cannot be read and are
+  retrained once after the upgrade. [#1625](https://github.com/Akkudoktor-EOS/EOS/pull/1625)
+- babel 2.19.0, mdit-py-plugins 0.7.0 and platformdirs 4.14.9.
+
 ## 0.4.0rc4
 
 **OHMRAKEL42 is up to 37 times as fast as GENETIC in the benchmark.**
