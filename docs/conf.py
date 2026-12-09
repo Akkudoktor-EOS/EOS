@@ -73,6 +73,8 @@ myst_enable_extensions = [
     "attrs_inline",
     "attrs_block",
 ]
+# Render ```mermaid fences as diagrams, as GitHub does.
+myst_fence_as_directive = ["mermaid"]
 myst_url_schemes = {
     "http": None,
     "https": None,
@@ -152,4 +154,4 @@ napoleon_type_aliases = None
 napoleon_attr_annotations = True
 
 # -- Options for mermaid -------------------------------------------------
-mermaid_output_format = "html"  # no mmdc to be installed
+mermaid_output_format = "raw"  # rendered in the browser, no mmdc to be installed
