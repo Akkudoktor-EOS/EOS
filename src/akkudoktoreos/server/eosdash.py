@@ -239,6 +239,9 @@ app: FastHTML = FastHTML(
     title="EOSdash",  # Default page title
     hdrs=hdrs,  # Additional FT elements to add to <HEAD>
     # htmx=True,  # Include HTMX header?
+    # htmx 2: the wizard passes its step to the configuration cards through inherited hx-vals,
+    # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
+    htmx4=False,
     middleware=[Middleware(IngressMiddleware)],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
