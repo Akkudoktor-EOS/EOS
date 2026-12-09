@@ -1387,7 +1387,7 @@
           "config"
         ],
         "summary": "Fastapi Config Get",
-        "description": "Get the current configuration.\n\nReturns:\n    configuration (ConfigEOS): The current configuration.",
+        "description": "Get the current configuration with credentials masked as ``***``.\n\nReturns:\n    configuration (ConfigEOS): The current configuration.",
         "operationId": "fastapi_config_get_v1_config_get",
         "responses": {
           "200": {
@@ -1407,7 +1407,7 @@
           "config"
         ],
         "summary": "Fastapi Config Put",
-        "description": "Update the current config with the provided settings.\n\nNote that for any setting value that is None or unset, the configuration will fall back to\nvalues from other sources such as environment variables, the EOS configuration file, or default\nvalues.\n\nArgs:\n    settings (SettingsEOS): The settings to write into the current settings.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after the write.",
+        "description": "Update the current config with the provided settings.\n\nNote that for any setting value that is None or unset, the configuration will fall back to\nvalues from other sources such as environment variables, the EOS configuration file, or default\nvalues. Writing back a masked credential preserves its current value and source.\n\nArgs:\n    settings (SettingsEOS): The settings to write into the current settings.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after the write.",
         "operationId": "fastapi_config_put_v1_config_put",
         "requestBody": {
           "content": {
@@ -1508,7 +1508,7 @@
           "config"
         ],
         "summary": "Fastapi Config Get Key",
-        "description": "Get the value of a nested key or index in the config model.\n\nArgs:\n    path (str): The nested path to the key (e.g., \"general/latitude\" or \"optimize/nested_list/0\").\n\nReturns:\n    value (Any): The value of the selected nested key.",
+        "description": "Get the value of a nested key or index with credentials masked as ``***``.\n\nArgs:\n    path (str): The nested path to the key (e.g., \"general/latitude\" or \"optimize/nested_list/0\").\n\nReturns:\n    value (Any): The value of the selected nested key.",
         "operationId": "fastapi_config_get_key_v1_config__path__get",
         "parameters": [
           {
