@@ -621,9 +621,12 @@ def run_plan(
                     # Cut the level before charging, so a lower one still counts as requested.
                     headroom = max(import_cap - grid_import, 0.0)
                     rated_wh = i_fields[inverter, inv.F_MAX_POWER_W] * slot_h * scale
-                    if points > 0 and rated_wh > 0.0:
+                    if points > 0:
+                        # Without a rated power the charging below counts with the last point
+                        # of the curve (solve_ac_for_charge_dc_energy); so does the cut.
+                        headroom_load = headroom / rated_wh if rated_wh > 0.0 else math.inf
                         dc_headroom = headroom * inv.interpolate_curve_points(
-                            curve_x, curve_y, inverter, inv.AC_TO_DC, points, headroom / rated_wh
+                            curve_x, curve_y, inverter, inv.AC_TO_DC, points, headroom_load
                         )
                     else:
                         dc_headroom = headroom * i_fields[inverter, inv.F_AC_TO_DC_EFFICIENCY]

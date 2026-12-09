@@ -183,6 +183,29 @@ def test_grid_charging_is_cut_to_what_is_left_of_the_limit(
         )
 
 
+@pytest.mark.parametrize("total", [False, True])
+def test_the_cut_without_a_rated_power_converts_like_the_charging(total: bool) -> None:
+    """Without a rated power the curve counts with its last point, also for the cut.
+
+    The cut converted the headroom with the constant efficiency (1.0) and the charging drew the
+    AC energy with the curve (0.8), so the import rose above the limit.
+    """
+    problem = site(
+        [1000.0, 5000.0],
+        (unit(),),
+        max_power_w=0.0,
+        ac_to_dc_efficiency=1.0,
+        ac_to_dc_efficiency_curve=((0.1, 0.8), (1.0, 0.8)),
+        ac_charge_limits_total_charge=total,
+    )
+    result = simulate(problem, held(problem, 1.0))
+    np.testing.assert_allclose(power(problem, result.grid_import_wh), [LIMIT_W] * 2, atol=1e-6)
+    np.testing.assert_allclose(result.import_excess_wh, 0.0, atol=1e-6)
+    np.testing.assert_allclose(
+        result.charge_raw_wh[0], result.battery_grid_charge_ac_wh[0] * 0.8, atol=1e-6
+    )
+
+
 @pytest.mark.parametrize("first", [True, False])
 def test_the_vehicle_and_batteries_without_peak_shaving_go_first(first: bool) -> None:
     """Only the battery that shaves peaks is cut, in both orders of the batteries."""
@@ -405,6 +428,99 @@ def test_grid_charging_cut_to_nothing_becomes_a_hold() -> None:
     np.testing.assert_array_equal(before.soc_wh, after.soc_wh)
     plain = site([12000.0, 3000.0], (unit(False),))
     assert drop_cut_charge(plain, plan) is plan
+
+
+def test_a_cut_level_that_changes_the_stored_energy_stays() -> None:
+    """The level is kept if dropping it would change what the battery stores.
+
+    With a charging curve and ``ac_charge_limits_total_charge`` the cut level (0 Wh from the
+    grid) still lowers the power the PV charges with, which the curve stores more efficiently.
+    Raw charge and import stay the same, the stored energy does not.
+    """
+    storage = StorageParams(
+        capacity_wh=1000.0,
+        initial_soc_pct=55.0,
+        charging_efficiency=0.9,
+        discharging_efficiency=1.0,
+        max_charge_power_w=1000.0,
+        max_discharge_power_w=1000.0,
+        peak_shaving=True,
+        charging_efficiency_curve=((0.5, 0.8), (1.0, 0.9)),
+    )
+    inverter = InverterParams(
+        max_power_w=5000.0,
+        battery_index=0,
+        ac_to_dc_efficiency=1.0,
+        dc_to_ac_efficiency=1.0,
+        ac_charge_limits_total_charge=True,
+    )
+    problem = PlanningProblem(
+        slot_duration_h=1.0,
+        pv_wh=np.array([1000.0, 0.0]),
+        load_wh=np.zeros(2),
+        import_price_per_wh=np.full(2, 3e-4),
+        feed_in_tariff_per_wh=np.zeros(2),
+        batteries=(storage,),
+        vehicles=(),
+        inverters=(inverter,),
+        grid=GridConnection(0.0, None),
+    )
+    plan = held(problem)
+    plan.battery_grid_charge[0, 0] = 0.5
+    before = simulate(problem, plan)
+    assert before.battery_grid_charge_ac_wh[0, 0] == 0.0  # cut to nothing
+    after = simulate(problem, drop_cut_charge(problem, plan))
+    np.testing.assert_array_equal(after.charge_stored_wh, before.charge_stored_wh)
+    np.testing.assert_array_equal(after.soc_wh, before.soc_wh)
+    np.testing.assert_array_equal(after.final_soc_wh, before.final_soc_wh)
+
+
+@pytest.mark.parametrize(("price", "above"), [(10.0, True), (100.0, False)])
+def test_a_vehicle_target_can_outweigh_the_price_of_the_limit(price: float, above: bool) -> None:
+    """The limit is priced, not hard: the default lets a vehicle target exceed it.
+
+    House 22 kW, limit 28 kW, an empty battery and a 60 kWh vehicle that wants 50 percentage
+    points in 3 hours: a missed point costs 10 EUR, i.e. 16.67 EUR per kWh, more than the
+    default price of the limit. A higher price keeps the limit (see ``import_limit_w``).
+    """
+    slots, rates = 16, tuple(round(0.1 * i, 1) for i in range(11))
+    storage = StorageParams(
+        capacity_wh=77000.0,
+        initial_soc_pct=5.0,
+        min_soc_pct=5.0,
+        max_charge_power_w=27000.0,
+        max_discharge_power_w=27000.0,
+        charge_rates=rates,
+    )
+    car = StorageParams(
+        capacity_wh=60000.0,
+        initial_soc_pct=30.0,
+        charging_efficiency=0.95,
+        max_charge_power_w=11000.0,
+        max_discharge_power_w=0.0,
+        charge_rates=rates,
+        is_vehicle=True,
+    )
+    problem = PlanningProblem(
+        slot_duration_h=0.25,
+        pv_wh=np.zeros(slots),
+        load_wh=np.full(slots, 22000.0 * 0.25),
+        import_price_per_wh=np.full(slots, 3e-4),
+        feed_in_tariff_per_wh=np.full(slots, 8e-5),
+        batteries=(storage,),
+        vehicles=(car,),
+        inverters=(InverterParams(max_power_w=24000.0, battery_index=0),),
+        grid=GridConnection(28000.0, None),
+    )
+    objective = Objective(
+        problem,
+        ObjectiveSettings(
+            import_limit_eur_per_kwh=price, vehicle_targets=(VehicleTarget(80.0, 12),)
+        ),
+    )
+    found = DeviceSearch(problem, objective, None, SearchSettings(discharge_levels=(1.0,))).solve()
+    result = simulate(problem, found.plan)
+    assert (result.total_import_excess_wh > 1.0) is above
 
 
 @pytest.mark.parametrize("path", ["/v1/energy-management/run", "/v1/optimize"])

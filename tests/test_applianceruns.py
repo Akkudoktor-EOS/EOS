@@ -332,6 +332,23 @@ class TestWindowsAndDeadlines:
         assert not times.deadline_missed([2], eight)
         assert times.deadline_missed([3], eight)
 
+    @pytest.mark.parametrize(
+        ("slot0", "start", "deadline", "missed"),
+        [
+            # The run ends at the first 02:45 (00:45 UTC), 45 minutes before the second 02:30.
+            ("2026-10-25T01:45:00+02:00", 0, "2026-10-25T02:30:00+01:00", False),
+            # The run ends at the second 02:15 (01:15 UTC), 45 minutes after the first 02:30.
+            ("2026-10-25T01:00:00+02:00", 5, "2026-10-25T02:30:00+02:00", True),
+        ],
+    )
+    def test_a_deadline_in_the_repeated_hour_compares_the_instants(
+        self, slot0: str, start: int, deadline: str, missed: bool
+    ) -> None:
+        """In the hour the clocks go back, the same wall time occurs twice."""
+        times = appliance(20, 0.25, consumption_wh=1000, duration_h=1, deadline_datetime=deadline)
+        first = to_datetime(slot0, in_timezone=BERLIN)
+        assert times.deadline_missed([start], first) is missed
+
     def test_the_restrictions_of_a_window_across_midnight_belong_to_its_opening_day(self) -> None:
         """The window opens on Tuesday at 23:00 and closes on Wednesday at 02:00 (slot 8)."""
         times = washer(
