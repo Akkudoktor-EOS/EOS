@@ -41,6 +41,7 @@ from akkudoktoreos.devices.settings.homeappliancesettings import (
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     Duration,
+    compare_datetimes,
     start_of_day,
     to_duration,
 )
@@ -673,7 +674,8 @@ class ApplianceTimes:
         if not ends:
             return True
         deadline = self.deadline_datetime.in_timezone(timezone)
-        return any(end > deadline for end in ends)
+        # Compare instants: in the hour the clocks go back, the same wall time occurs twice.
+        return any(compare_datetimes(end, deadline).gt for end in ends)
 
 
 @dataclass(frozen=True)

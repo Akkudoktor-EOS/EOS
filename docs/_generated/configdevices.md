@@ -471,8 +471,8 @@ inverter and battery settings because they are a physical property of the instal
 | Name | Type | Read-Only | Default | Description |
 | ---- | ---- | --------- | ------- | ----------- |
 | export_limit_w | `Optional[float]` | `rw` | `None` | Maximum power fed into the grid [W], for example a network operator limit. Surplus above it is curtailed and counts as a loss. None means no limit. |
-| import_limit_penalty_eur_per_kwh | `float` | `rw` | `10.0` | Price of exceeding the import limit [EUR/kWh]. The default of 10 EUR/kWh lies above the highest price of the European intraday markets (9.99 EUR/kWh), so no price difference can pay for an excess. |
-| import_limit_w | `Optional[float]` | `rw` | `None` | Maximum power drawn from the grid [W], for example a fuse or a peak limit. The optimizer prices every kWh above it with 'import_limit_penalty_eur_per_kwh', so the limit is practically hard. None means no limit. |
+| import_limit_penalty_eur_per_kwh | `float` | `rw` | `10.0` | Price of exceeding the import limit [EUR/kWh]. The default of 10 EUR/kWh lies above the highest price of the European intraday markets (9.99 EUR/kWh), so no price difference can pay for an excess. Penalties such as a missed vehicle target can still outweigh it. |
+| import_limit_w | `Optional[float]` | `rw` | `None` | Maximum power drawn from the grid [W], for example a fuse or a peak limit. The optimizer prices every kWh above it with 'import_limit_penalty_eur_per_kwh'. The limit is not hard: a missed vehicle target or another penalty that weighs more per kWh can outweigh this price; raise it to keep the limit. None means no limit. |
 :::
 <!-- pyml enable line-length -->
 

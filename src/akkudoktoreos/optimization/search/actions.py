@@ -206,7 +206,7 @@ def drop_cut_charge(problem: PlanningProblem, plan: Plan) -> Plan:
         trial.battery_grid_charge[battery, empty] = 0.0
         result = simulate(problem, trial, slot_soc_wh=reference.soc_wh)
         same = empty & (result.grid_import_wh == reference.grid_import_wh)
-        for name in ("charge_raw_wh", "discharge_raw_wh"):
+        for name in ("charge_raw_wh", "charge_stored_wh", "discharge_raw_wh"):
             same &= np.all(getattr(result, name) == getattr(reference, name), axis=0)
         if same.any():
             trial.battery_grid_charge[battery] = np.where(same, 0.0, level)
