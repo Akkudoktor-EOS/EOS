@@ -22,7 +22,7 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 )
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.config.configabc import TimeWindowSequence
+from akkudoktoreos.config.configabc import TimeWindowSequence, ValueTimeWindowSequence
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.profile.batteryprofile import BatteryProfileSettings
@@ -40,6 +40,7 @@ from akkudoktoreos.optimization.reserve import (
     default_reserve_time_windows,
     reserve_targets,
     reserve_window_mask,
+    reserve_window_percent,
 )
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan
 from akkudoktoreos.utils.datetimeutil import to_datetime
@@ -140,6 +141,63 @@ def test_used_reserve_without_prices_keeps_the_start_soc() -> None:
     assert targets.floor_percent == (15.0, 15.0, 15.0)
 
 
+def test_window_values_set_the_reserve_per_slot() -> None:
+    windows = ValueTimeWindowSequence.model_validate(
+        {
+            "windows": [
+                {"start_time": "06:00", "duration": "2 hours", "value": 30},
+                {"start_time": "08:00", "duration": "2 hours"},
+            ]
+        }
+    )
+    start = to_datetime(f"{DAY}T05:00:00+01:00", in_timezone=BERLIN)
+    assert reserve_window_percent(windows, 20.0, start, 0, 6, 3600) == [
+        None,
+        30.0,
+        30.0,
+        20.0,
+        20.0,
+        None,
+    ]
+    # Without a reserve of its own, a window without value has none.
+    assert reserve_window_percent(windows, None, start, 0, 6, 3600) == [
+        None,
+        30.0,
+        30.0,
+        None,
+        None,
+        None,
+    ]
+
+
+def test_window_values_follow_the_month() -> None:
+    windows = ValueTimeWindowSequence.model_validate(
+        {
+            "windows": [
+                {"start_time": "06:00", "duration": "16 hours", "month": 11, "value": 40},
+                {"start_time": "06:00", "duration": "16 hours", "month": 7, "value": 10},
+            ]
+        }
+    )
+    november = to_datetime(f"{DAY}T06:00:00+01:00", in_timezone=BERLIN)
+    july = to_datetime("2026-07-20T06:00:00+02:00", in_timezone=BERLIN)
+    april = to_datetime("2026-04-20T06:00:00+02:00", in_timezone=BERLIN)
+    assert reserve_window_percent(windows, None, november, 0, 1, 3600) == [40.0]
+    assert reserve_window_percent(windows, None, july, 0, 1, 3600) == [10.0]
+    assert reserve_window_percent(windows, None, april, 0, 1, 3600) == [None]
+
+
+def test_targets_with_a_reserve_per_slot() -> None:
+    targets = reserve_targets(
+        [0.0, 40.0, 40.0, 20.0, 0.0], [False, True, True, True, False], start_soc_percent=50.0
+    )
+    assert targets.floor_percent == (0.0, 40.0, 40.0, 20.0, 0.0)
+    assert targets.required_percent == (0.0, 40.0, 40.0, 40.0, 20.0, 0.0)
+    # Started below the reserve: each held slot keeps at most its own reserve.
+    used = reserve_targets([30.0, 10.0], [True, True], start_soc_percent=15.0)
+    assert used.floor_percent == (15.0, 10.0)
+
+
 def test_targets_in_an_active_window_at_the_reserve_are_not_relaxed() -> None:
     targets = reserve_targets(40.0, [True, True], start_soc_percent=40.0)
     assert targets.relaxed_slots == 0
@@ -186,6 +244,27 @@ def test_reserve_windows_are_time_windows() -> None:
     )
     assert settings.reserve_soc_time_windows is not None
     assert settings.reserve_soc_time_windows.windows[0].start_time.hour == 17
+
+
+def test_reserve_window_values_alone_enable_the_reserve() -> None:
+    settings = _settings(
+        reserve_soc_time_windows={
+            "windows": [{"start_time": "06:00", "duration": "16 hours", "month": 12, "value": 40}]
+        }
+    )
+    assert settings.reserve_soc_percentage is None
+    assert settings.reserve_soc_time_windows is not None
+    assert settings.reserve_soc_time_windows.windows[0].value == 40
+
+
+def test_rejects_reserve_window_value_outside_soc_range() -> None:
+    with pytest.raises(ValidationError, match="reserve_soc_time_windows values"):
+        _settings(
+            min_soc_percentage=10,
+            reserve_soc_time_windows={
+                "windows": [{"start_time": "06:00", "duration": "16 hours", "value": 5}]
+            },
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +549,31 @@ async def test_reserve_is_charged_before_the_window_and_kept(
         if abs(soc[slot] - 40.0) <= 1e-6:
             assert plan.battery_discharge_limit[0, slot] > 0.0, slot
     assert check_plan(task.problem, plan, task.space, task.search) == []
+
+
+@pytest.mark.asyncio
+async def test_reserve_per_month(config_eos: ConfigEOS, fake_measurement: Any) -> None:
+    """A smaller reserve in the window of the current month charges less; none outside."""
+
+    def months(november: Optional[int]) -> dict[str, Any]:
+        windows = [{"start_time": "06:00", "duration": "16 hours", "month": 7, "value": 80}]
+        if november is not None:
+            windows.append(
+                {"start_time": "06:00", "duration": "16 hours", "month": 11, "value": november}
+            )
+        return {"reserve_soc_time_windows": {"windows": windows}}
+
+    _, large = await _plan(config_eos, battery=months(40))
+    _, small = await _plan(config_eos, battery=months(20))
+    soc_large, soc_small = _soc(large), _soc(small)
+    assert min(soc_large[6:23]) >= 40.0 - 1e-6
+    assert min(soc_small[6:23]) >= 20.0 - 1e-6
+    assert small.plan.battery_grid_charge.sum() < large.plan.battery_grid_charge.sum()
+    # Only the July window: no reserve in November, the plan is the one without reserve.
+    task, summer = await _plan(config_eos, battery=months(None))
+    _, plain = await _plan(config_eos)
+    assert task.objective.reserve_targets == (None,)
+    assert np.array_equal(summer.result.soc_pct, plain.result.soc_pct)
 
 
 @pytest.mark.asyncio

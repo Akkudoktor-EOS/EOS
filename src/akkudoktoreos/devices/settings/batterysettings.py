@@ -91,7 +91,7 @@ from pydantic import (
 from akkudoktoreos.config.configabc import (
     ConfigScope,
     SettingsBaseModel,
-    TimeWindowSequence,
+    ValueTimeWindowSequence,
 )
 from akkudoktoreos.devices.devicesabc import validate_soc_value_steps
 from akkudoktoreos.devices.settings import batterymeasurement
@@ -1208,23 +1208,32 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "still discharge into the reserve down to 'min_soc_percentage' for consumption "
                 "the forecast does not contain. Between 'min_soc_percentage' and "
                 "'max_soc_percentage'; kept within the technical SOC bounds of the battery "
-                "profile. None disables the reserve."
+                "profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value "
+                "instead. None disables the reserve in windows without a value."
             ),
             "examples": [None, 40],
         },
     )
-    reserve_soc_time_windows: Optional[TimeWindowSequence] = Field(
+    reserve_soc_time_windows: Optional[ValueTimeWindowSequence] = Field(
         default=None,
         json_schema_extra={
             "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
                 "Time windows in local time in which the reserve has to be "
-                "available, e.g. different ones on weekends. None means "
-                "06:00-22:00 every day."
+                "available, e.g. different ones on weekends or only in winter months. "
+                "A window may set its own reserve [%] as 'value' (e.g. more in winter "
+                "than in summer); the first window that contains a slot applies. "
+                "None means 06:00-22:00 every day."
             ),
             "examples": [
                 None,
                 {"windows": [{"start_time": "06:00", "duration": "16 hours"}]},
+                {
+                    "windows": [
+                        {"start_time": "06:00", "duration": "16 hours", "month": 12, "value": 40},
+                        {"start_time": "06:00", "duration": "16 hours", "month": 6, "value": 10},
+                    ]
+                },
             ],
         },
     )
@@ -1387,6 +1396,15 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             raise ValueError(
                 "reserve_soc_percentage must be between min_soc_percentage and max_soc_percentage"
             )
+        if self.reserve_soc_time_windows is not None:
+            for window in self.reserve_soc_time_windows.windows:
+                if window.value is not None and not (
+                    self.min_soc_percentage <= window.value <= self.max_soc_percentage
+                ):
+                    raise ValueError(
+                        "reserve_soc_time_windows values must be between min_soc_percentage "
+                        "and max_soc_percentage"
+                    )
         detect_percentage = self.profile_adjustment.full_charge_detect_percentage
         if detect_percentage is not None and detect_percentage > self.full_charge_soc_percentage:
             raise ValueError(

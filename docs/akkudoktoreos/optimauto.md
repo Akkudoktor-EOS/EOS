@@ -294,7 +294,11 @@ of the battery profile:
   `max_soc_percentage`. It is kept within the technical SoC bounds of the battery profile.
 - `reserve_soc_time_windows` (default `null`, meaning 06:00-22:00 every day): the time windows in
   local time in which the reserve has to be available. They use the same format as the time
-  windows of home appliances, so a window can be restricted to a weekday, a date or a month.
+  windows of home appliances, so a window can be restricted to a weekday, a date or a month. A
+  window may set its own reserve as `value` (between `min_soc_percentage` and
+  `max_soc_percentage`), for example a larger one in winter than in summer; the first window that
+  contains a slot applies, and windows without `value` use `reserve_soc_percentage`. With values
+  in all windows, `reserve_soc_percentage` can stay `null`.
 
 The plan then:
 
@@ -338,6 +342,44 @@ solution reports it as `reserve_penalty_eur` in `objective` when a battery has a
                 "reserve_soc_time_windows": {
                     "windows": [
                         {"start_time": "06:00", "duration": "16 hours"}
+                    ]
+                }
+            }
+        }
+    }
+}
+```
+
+A reserve by season needs one window per month. Here the reserve is 40 % in December and January,
+20 % in March, and there is none in the months without a window:
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_soc_time_windows": {
+                    "windows": [
+                        {
+                            "start_time": "06:00",
+                            "duration": "16 hours",
+                            "month": 12,
+                            "value": 40
+                        },
+                        {
+                            "start_time": "06:00",
+                            "duration": "16 hours",
+                            "month": 1,
+                            "value": 40
+                        },
+                        {
+                            "start_time": "06:00",
+                            "duration": "16 hours",
+                            "month": 3,
+                            "value": 20
+                        }
                     ]
                 }
             }

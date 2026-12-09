@@ -25,7 +25,7 @@ reserve of the former GENETIC optimizer (Akkudoktor-EOS pull request 1552).
 
 import math
 from dataclasses import dataclass
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Optional, Sequence, Union
 
 from akkudoktoreos.config.configabc import TimeWindow, TimeWindowSequence
 from akkudoktoreos.utils.datetimeutil import DateTime
@@ -69,6 +69,44 @@ def reserve_window_mask(
     ]
 
 
+def reserve_window_percent(
+    windows: TimeWindowSequence,
+    reserve_percent: Optional[float],
+    slot0_datetime: DateTime,
+    start_slot: int,
+    end_slot: int,
+    slot_seconds: float,
+) -> list[Optional[float]]:
+    """Return the reserve of each slot.
+
+    A slot that starts inside a window takes the ``value`` of the first window that contains it
+    (value time windows), otherwise ``reserve_percent``. Outside the windows, or inside a window
+    without a value when ``reserve_percent`` is None, the slot has no reserve.
+
+    Args:
+        windows: Reserve windows in local wall-clock time; windows may carry a ``value`` [%].
+        reserve_percent: Reserve of windows without a value [%], None for none.
+        slot0_datetime: Start of slot 0, in the local time zone the windows are read in.
+        start_slot: First slot (the current one).
+        end_slot: Exclusive end slot.
+        slot_seconds: Slot duration [s].
+
+    Returns:
+        One reserve per slot ``start_slot ... end_slot - 1``; None where there is none.
+    """
+    percent: list[Optional[float]] = []
+    for slot in range(start_slot, end_slot):
+        moment = slot0_datetime.add(seconds=slot * slot_seconds)
+        value: Optional[float] = None
+        for window in windows.windows:
+            if window.contains(moment):
+                own = getattr(window, "value", None)
+                value = float(own) if own is not None else reserve_percent
+                break
+        percent.append(value)
+    return percent
+
+
 @dataclass(frozen=True)
 class ReserveTargets:
     """Reserve of one run, indexed from the current slot.
@@ -90,7 +128,7 @@ class ReserveTargets:
 
 
 def reserve_targets(
-    reserve_percent: float,
+    reserve_percent: Union[float, Sequence[float]],
     in_window: Sequence[bool],
     start_soc_percent: float,
     import_price_per_wh: Optional[Iterable[float]] = None,
@@ -99,7 +137,8 @@ def reserve_targets(
     """Return the discharge floor and the required SoC of one run.
 
     Args:
-        reserve_percent: Reserve [%].
+        reserve_percent: Reserve [%], one value for all slots or one per slot (see
+            ``reserve_window_percent``; only window slots are read).
         in_window: Window flag per slot from the current slot on, see ``reserve_window_mask``.
         start_soc_percent: State of charge at the start of the current slot [%].
         import_price_per_wh: Import price per slot from the current slot on [EUR/Wh]. Used only
@@ -112,15 +151,21 @@ def reserve_targets(
         required.
     """
     slots = len(in_window)
-    floor = [reserve_percent if inside else 0.0 for inside in in_window]
+    if isinstance(reserve_percent, (int, float)):
+        percent = [float(reserve_percent)] * slots
+    else:
+        percent = [float(value) for value in reserve_percent]
+        if len(percent) < slots:
+            raise ValueError("reserve_percent needs one value per slot")
+    floor = [percent[slot] if inside else 0.0 for slot, inside in enumerate(in_window)]
 
     # Started inside a window below the reserve: hold the start SoC, refill where it pays.
     relaxed = 0
-    if slots and in_window[0] and start_soc_percent < reserve_percent:
+    if slots and in_window[0] and start_soc_percent < percent[0]:
         while relaxed < slots and in_window[relaxed]:
             relaxed += 1
         held = max(start_soc_percent, 0.0)
-        floor[:relaxed] = [held] * relaxed
+        floor[:relaxed] = [min(held, percent[slot]) for slot in range(relaxed)]
         # Refill at the cheapest price: a later slot of this window needs the reserve again if an
         # earlier slot of the window was cheaper by more than the round-trip losses.
         prices = list(import_price_per_wh) if import_price_per_wh is not None else []
@@ -132,7 +177,7 @@ def reserve_targets(
                 if not math.isfinite(price):
                     continue
                 if slot > 0 and cheapest / efficiency < price:
-                    floor[slot] = reserve_percent
+                    floor[slot] = percent[slot]
                 cheapest = min(cheapest, price)
 
     # A boundary is required when a window slot starts or ends there: the reserve has to be

@@ -45,7 +45,7 @@ from akkudoktoreos.optimization.reserve import (
     ReserveTargets,
     default_reserve_time_windows,
     reserve_targets,
-    reserve_window_mask,
+    reserve_window_percent,
 )
 from akkudoktoreos.optimization.solutionmodel import PlanningWarning
 from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_datetime
@@ -299,20 +299,28 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         profile may narrow the configured one). None without a reserve or without a reserve
         window in the control horizon.
         """
+        windows = device.reserve_soc_time_windows
         reserve = device.reserve_soc_percentage
-        if reserve is None:
+        if reserve is None and (
+            windows is None or all(window.value is None for window in windows.windows)
+        ):
             return None
-        percent = min(max(float(reserve), unit.min_soc_pct), unit.max_soc_pct)
         grid = self.grid
-        in_window = reserve_window_mask(
-            device.reserve_soc_time_windows or default_reserve_time_windows(),
+        per_slot = reserve_window_percent(
+            windows or default_reserve_time_windows(),
+            None if reserve is None else float(reserve),
             grid.start,
             0,
             grid.control_slots,
             grid.interval_seconds,
         )
+        in_window = [value is not None for value in per_slot]
         if not any(in_window):
             return None
+        percent = [
+            min(max(value, unit.min_soc_pct), unit.max_soc_pct) if value is not None else 0.0
+            for value in per_slot
+        ]
         targets = reserve_targets(
             percent,
             in_window,
@@ -321,9 +329,10 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             round_trip_efficiency=unit.charging_efficiency * unit.discharging_efficiency,
         )
         logger.debug(
-            "Battery reserve of {}: {}% in {} of {} slots; {} slots hold the start SoC.",
+            "Battery reserve of {}: {}-{}% in {} of {} slots; {} slots hold the start SoC.",
             device.device_id,
-            percent,
+            min(value for value, inside in zip(percent, in_window) if inside),
+            max(value for value, inside in zip(percent, in_window) if inside),
             sum(in_window),
             len(in_window),
             targets.relaxed_slots,
