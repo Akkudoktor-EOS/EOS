@@ -310,12 +310,103 @@ def test_measured_coverage_still_slides_off_while_modelled_ground_is_clear():
     assert coverage[-1] < coverage[3]
 
 
-def test_ground_clear_resets_coverage_once_the_feedback_memory_has_passed():
-    """The dip protection fades: 12 h after the last evidence the model's reset applies again."""
-    coverage = _measured_snow_run(np.array([3.0, 3.0, 3.0] + [0.0] * 20))
+def test_confirmed_coverage_survives_ground_clear_up_to_a_real_thaw_period():
+    """Confirmed snow is not reset by a ground-clear stretch; a day of it ends the protection.
 
-    assert coverage[3:15].min() > 0.5
-    assert np.all(coverage[15:] == 0.0)
+    The boundary is twice the feedback memory (24 h) of uninterrupted clear modelled ground.
+    This replaces the earlier 12 h boundary after the last raising measurement, which did not
+    cover winter nights without any daylight evidence.
+    """
+    coverage = _measured_snow_run(np.array([3.0, 3.0, 3.0] + [0.0] * 40))
+
+    assert coverage[3:27].min() > 0.5
+    assert np.all(coverage[27:] == 0.0)
+
+
+def _winter_day_run(dip_from: int, dip_to: int, raise_hours: list[int]) -> np.ndarray:
+    """Issue #1607: 29 hourly rows from 08:00, daylight 08-16, measurements only by day.
+
+    The ground snow depth is 3 cm except for the dip; each daylight hour of the first day with
+    a row in ``raise_hours`` carries a measurement showing almost no production.
+    """
+    rows = 29
+    day = ((8 + np.arange(rows)) % 24 >= 8) & ((8 + np.arange(rows)) % 24 < 16)
+    depth = np.full(rows, 3.0)
+    depth[dip_from:dip_to] = 0.0
+    observations = [
+        (row, row + 1, 0.003) for row in range(9) if day[row] and row in raise_hours
+    ]
+    coverage, _ = PVForecastAkkudoktorLocal._simulate_snow_coverage(
+        snowfall_cm=np.zeros(rows),
+        snow_depth_cm=depth,
+        temp_air=np.full(rows, -0.5),
+        poa_global=np.where(day, 100.0, 0.0)[np.newaxis, :],
+        surface_tilt=np.full((1, rows), 30.0),
+        interval_hours=1.0,
+        threshold_snowfall=0.5,
+        threshold_depth=1.0,
+        clear_ac_w=np.where(day, 1000.0, 0.0)[np.newaxis, :],
+        observations=observations,
+        installed_ac_w=1000.0,
+    )
+    return coverage[0]
+
+
+@pytest.mark.parametrize(
+    ("dip_from", "dip_to", "raise_hours"),
+    [
+        pytest.param(11, 16, range(8), id="issue-dip-19-00"),
+        pytest.param(11, 21, range(8), id="dip-19-05-over-the-night"),
+        pytest.param(20, 25, range(8), id="dip-04-09-in-the-morning"),
+        pytest.param(11, 16, [0, 1, 2], id="dip-19-00-last-raise-at-10"),
+    ],
+)
+def test_issue_1607_dip_after_measured_day_does_not_reset_coverage(dip_from, dip_to, raise_hours):
+    """A dip in modelled ground snow depth must not erase coverage a measured day confirmed."""
+    raise_hours = list(raise_hours)
+    steady = _winter_day_run(0, 0, raise_hours)
+    dip = _winter_day_run(dip_from, dip_to, raise_hours)
+
+    assert steady[8] > 0.5
+    np.testing.assert_allclose(dip, steady, atol=1e-12)
+
+
+def test_confirming_measurements_keep_the_protection_alive():
+    """Production that matches the covered model counts as evidence and restarts the 24 h clock."""
+    rows = 70
+    cold_run = dict(
+        snowfall_cm=np.zeros(rows),
+        temp_air=np.full(rows, -0.5),
+        poa_global=np.full((1, rows), 10.0),
+        surface_tilt=np.full((1, rows), 30.0),
+        interval_hours=1.0,
+        threshold_snowfall=0.5,
+        threshold_depth=1.0,
+        clear_ac_w=np.full((1, rows), 1000.0),
+        installed_ac_w=1000.0,
+    )
+    simulate = PVForecastAkkudoktorLocal._simulate_snow_coverage
+    raise_only = [(0, 3, 0.06)]
+    depth = np.array([3.0] * 3 + [0.0] * (rows - 3))
+    # What the model holds without any ground-clear reset (constant 3 cm depth).
+    held, _ = simulate(snow_depth_cm=np.full(rows, 3.0), observations=raise_only, **cold_run)
+    # Production agrees with it every 20 h, i.e. the plant keeps confirming the snow.
+    confirming = [(r, r + 1, 1.0 - float(held[0, r])) for r in (20, 40, 60)]
+
+    plain, _ = simulate(snow_depth_cm=depth, observations=raise_only, **cold_run)
+    extended, _ = simulate(snow_depth_cm=depth, observations=raise_only + confirming, **cold_run)
+
+    assert np.all(plain[0, 27:] == 0.0)
+    assert extended[0, 3:].min() > 0.5
+
+
+def test_warm_weather_clears_confirmed_coverage_through_the_slide_model():
+    """No reset is needed for a real thaw: above freezing the slide model removes the snow."""
+    coverage = _measured_snow_run(np.array([3.0, 3.0, 3.0] + [0.0] * 40), temp_c=5.0)
+
+    assert coverage[3] > 0.5
+    assert coverage[-1] == 0.0
+    assert np.all(np.diff(coverage[3:]) <= 1e-12)
 
 
 def test_clearing_evidence_lets_the_ground_clear_reset_apply_again():
