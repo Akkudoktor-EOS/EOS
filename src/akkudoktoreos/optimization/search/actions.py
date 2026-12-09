@@ -11,6 +11,9 @@ Battery
     keeps the import below the connection limit (also a multiple of ``charge_power_step_w``). Grid charging never comes with discharging.
     Local discharge and grid charging allow PV charging. Idling with PV charging off requires
     a switchable battery. Battery export disables PV charging and allows full discharge.
+    While a full charge is being held (``StorageParams.full_charge_hold_slots``), the held
+    slots allow only the held action: grid charging at the highest level (PV charging only
+    where the inverter cannot charge from the grid), no discharging, no export.
 Vehicle
     Every charge level while it is plugged in, and "fill the grid limit".
 
@@ -104,6 +107,23 @@ def export_possible(problem: PlanningProblem, battery: int) -> bool:
     )
 
 
+def held_slots(problem: PlanningProblem, battery: int) -> int:
+    """Return the number of slots from slot 0 in which a battery holds its full charge."""
+    hold = int(problem.batteries[battery].full_charge_hold_slots)
+    return min(max(hold, 0), problem.slots)
+
+
+def held_action(problem: PlanningProblem, battery: int) -> tuple[float, float, float, float]:
+    """Return the control values of a held full charge.
+
+    Grid charging at the highest level with PV charging, or PV charging only where the
+    inverter cannot charge from the grid; never discharging or export.
+    """
+    unit = problem.batteries[battery]
+    levels = positive_levels(unit.charge_rates) if ac_charge_possible(problem, battery) else ()
+    return (levels[-1] if levels else 0.0, 0.0, 1.0, 0.0)
+
+
 def slot_scale(problem: PlanningProblem) -> np.ndarray:
     """Return the part of each slot that is simulated (below 1 only for slot 0)."""
     scale = np.ones(problem.slots)
@@ -179,6 +199,7 @@ def drop_cut_charge(problem: PlanningProblem, plan: Plan) -> Plan:
     for battery in cut:
         level = candidate.battery_grid_charge[battery]
         empty = (level > 0.0) & (reference.battery_grid_charge_ac_wh[battery] == 0.0)
+        empty[: held_slots(problem, battery)] = False  # a held full charge keeps its action
         if not empty.any():
             continue
         trial = candidate.copy()
@@ -376,6 +397,13 @@ def battery_actions(
         values[:, fill, COL_PV] = 1.0
         extra[:, fill] = level_fill * cost_per_level
         valid[:, fill] = (level_fill > 0.0) & ~listed
+    hold = held_slots(problem, battery)
+    if hold:
+        # A held full charge leaves only its own action (one of the rows, never the fill).
+        wanted = np.asarray(held_action(problem, battery))
+        same = np.all(np.abs(values[:hold, : count - 1, :] - wanted) <= 1e-12, axis=2)
+        valid[:hold, : count - 1] = same
+        valid[:hold, fill] = 0
     return ActionTable(values=values, valid=valid, extra=extra)
 
 
