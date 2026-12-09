@@ -21,8 +21,12 @@ GITHUB_ACTIONS = os.getenv("GITHUB_ACTIONS")
 
 
 def _normalize_development_version(version: str) -> str:
-    """Ignore the commit-derived suffix, while retaining the release version."""
-    return re.sub(r"^(v?\d+\.\d+\.\d+)\.dev\d+$", r"\1.dev", version)
+    """Ignore the commit-derived suffix, while retaining the release version.
+
+    The release version may carry a release candidate suffix (``0.4.0rc4.dev<digits>``), as
+    ``akkudoktoreos.core.version`` allows.
+    """
+    return re.sub(r"^(v?\d+\.\d+\.\d+(?:rc[1-9]\d*)?)\.dev\d+$", r"\1.dev", version)
 
 
 def _comparable_openapi_spec(spec: dict) -> dict:
@@ -56,6 +60,15 @@ def test_openapi_version_comparison():
     assert _comparable_openapi_spec(
         actual | {"info": {"version": "v0.3.0"}}
     ) != _comparable_openapi_spec(expected)
+    rc_expected = {"info": {"version": "v0.4.0rc4.dev123", "title": "EOS"}, "paths": {}}
+    rc_actual = {"info": {"version": "v0.4.0rc4.dev456", "title": "EOS"}, "paths": {}}
+    assert _comparable_openapi_spec(rc_actual) == _comparable_openapi_spec(rc_expected)
+    assert _comparable_openapi_spec(
+        rc_actual | {"info": {"version": "v0.4.0rc5.dev456"}}
+    ) != _comparable_openapi_spec(rc_expected)
+    assert _comparable_openapi_spec(
+        rc_actual | {"info": {"version": "v0.4.0rc4"}}
+    ) != _comparable_openapi_spec(rc_expected)
 
 
 def test_openapi_markdown_version_comparison():
@@ -71,6 +84,10 @@ def test_openapi_markdown_version_comparison():
     assert _comparable_openapi_md(actual + "v0.3.0.dev456") != _comparable_openapi_md(
         expected + "v0.3.0.dev123"
     )
+    rc_expected = expected.replace("v0.3.0.dev123", "v0.4.0rc4.dev123")
+    assert _comparable_openapi_md(
+        rc_expected.replace("dev123", "dev456")
+    ) == _comparable_openapi_md(rc_expected)
 
 
 def test_config_documentation_requires_a_timezone_name(
