@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.4.0rc6
+
 ### Fixed
 
 - OHMRAKEL42 lets a home appliance cycle start at the planning time within the first slot when
@@ -15,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   first two minutes of the slot counts as a start at the slot start. A daily cycle that
   no longer fits today's open window is reported (`appliance_cycles_reduced`) also when the
   next day's run is planned; before, it was dropped without a warning.
+  [#1639](https://github.com/Akkudoktor-EOS/EOS/pull/1639)
 
 ## 0.4.0rc5
 
