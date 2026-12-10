@@ -960,7 +960,13 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         runs = len(planned.runs)
         code = APPLIANCE_CYCLES_REDUCED
         keep = True
-        if runs:
+        if runs and not planned.missing_runs:
+            # Only the runs of later days are planned: today's window is open, but too short.
+            message = (
+                f"No run of home appliance {name} is planned today: no run fits {limits}. "
+                "Its runs on the next days are planned."
+            )
+        elif runs:
             message = (
                 f"Only {runs} of {runs + planned.missing_runs} cycles of home appliance {name} "
                 f"are planned: the others do not fit {limits}."

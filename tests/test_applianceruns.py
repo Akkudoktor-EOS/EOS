@@ -634,10 +634,11 @@ class TestRunInProgress:
         assert times.pinned_end_slot == 0
         assert times.next_cycle_earliest_slot() == 0
         assert times.completed_cycles_on(self.SLOT0.date()) == 0
-        # The two-hour cycle can start at the next full slot after the observation.
+        # The two-hour cycle can start at the observation or at any later full slot.
         assert [run.allowed_starts for run in plan_appliance(times, self.SLOT0).runs] == [
-            (1, 2, 3, 4)
+            (0, 1, 2, 3, 4)
         ]
+        assert times.run_end_datetime(0, self.SLOT0) == self.NOW.add(hours=2)
 
     def test_it_counts_for_its_day_and_delays_the_next_cycle(self) -> None:
         times = self.running(
@@ -736,3 +737,108 @@ class TestDailyAppliance:
         assert [(str(run.date), run.allowed_starts) for run in planned.runs] == [
             ("2026-09-13", (20, 21, 22))
         ]
+
+
+class TestStartAtThePlanning:
+    """A run may start at the planning time, within slot 0.
+
+    The adapters dispatch a plan once, at the end of its energy management run, with the
+    instructions active then. A run planned for the next slot is therefore only started by the
+    next planning, which begins a little after that slot. If that planning may not start the run
+    in its slot 0, every planning moves the run by a slot and it never starts. A start within
+    the first two minutes of the slot counts as a start at the slot start.
+    """
+
+    # A heating rod: 6000 Wh in 2 h, one daily cycle from 00:00 for 5 hours.
+    HEATER: dict[str, Any] = {
+        "consumption_wh": 6000,
+        "duration_h": 2,
+        "schedule_mode": "DAILY",
+        "deadline_policy": "BEST_EFFORT",
+        "cycle_time_windows": cycle_windows(("00:00", "5 hours", 0)),
+    }
+
+    @classmethod
+    def planned(
+        cls, hour: int, seconds: int = 30, **settings: Any
+    ) -> tuple[AppliancePlanInput, DateTime]:
+        """Plan the heater some seconds after the hour, on 48 hourly slots."""
+        slot0 = to_datetime(f"2026-12-10T{hour:02}:00:00+01:00", in_timezone=BERLIN)
+        times = appliance(48, 1.0, **{**cls.HEATER, **settings})
+        times.pin_run_in_progress(slot0, slot0.add(seconds=seconds))
+        return plan_appliance(times, slot0, allow_missing=True), slot0
+
+    @pytest.mark.parametrize(
+        ("hour", "today"), [(0, (0, 1, 2, 3)), (1, (0, 1, 2)), (2, (0, 1)), (3, (0,))]
+    )
+    def test_todays_run_may_start_at_the_planning(self, hour: int, today: tuple[int, ...]) -> None:
+        """Started at hh:00:30, the run counts as started at the hour; it ends 30 s later."""
+        planned, slot0 = self.planned(hour)
+        runs = [(run.date, run.allowed_starts) for run in planned.runs]
+        assert runs[0] == (slot0.date(), today)
+        assert runs[1][0] == slot0.add(days=1).date()
+        assert not daily_run_has_no_room(planned, slot0)
+        assert planned.model.run_end_datetime(0, slot0) == slot0.add(hours=2, seconds=30)
+
+    def test_a_planning_on_the_slot_boundary_needs_no_shift(self) -> None:
+        planned, slot0 = self.planned(1, seconds=0)
+        assert planned.runs[0].allowed_starts == (0, 1, 2)
+        assert planned.model.run_end_datetime(0, slot0) == slot0.add(hours=2)
+
+    @pytest.mark.parametrize(("seconds", "today"), [(120, True), (121, False), (300, False)])
+    def test_after_the_grace_the_start_must_fit_from_the_planning(
+        self, seconds: int, today: bool
+    ) -> None:
+        """From 03:02:01 on, the run would end after the window at 05:00."""
+        planned, slot0 = self.planned(3, seconds)
+        assert (planned.runs[0].date == slot0.date()) is today
+
+    def test_after_the_grace_a_run_that_fits_starts_at_the_planning(self) -> None:
+        planned, slot0 = self.planned(1, 300)
+        assert planned.runs[0].allowed_starts == (0, 1, 2)
+        assert planned.model.run_end_datetime(0, slot0) == slot0.add(hours=2, minutes=5)
+
+    @pytest.mark.parametrize(
+        ("hour", "settings"),
+        [
+            (3, {}),
+            # A window of the run's length leaves no room once the grace has passed.
+            (9, {"cycle_time_windows": cycle_windows(("09:00", "2 hours", 0))}),
+        ],
+        ids=["end-of-window", "window-of-the-run-length"],
+    )
+    def test_no_room_today_is_noticed_although_tomorrow_is_planned(
+        self, hour: int, settings: dict[str, Any]
+    ) -> None:
+        planned, slot0 = self.planned(hour, 300, **settings)
+        assert [run.date for run in planned.runs][0] == slot0.add(days=1).date()
+        assert planned.missing_runs == 0
+        assert daily_run_has_no_room(planned, slot0)
+
+    def test_a_window_of_the_run_length_fits_within_the_grace(self) -> None:
+        window = cycle_windows(("09:00", "2 hours", 0))
+        planned, slot0 = self.planned(9, cycle_time_windows=window)
+        assert [(run.date, run.allowed_starts[0]) for run in planned.runs] == [
+            (slot0.date(), 0),
+            (slot0.add(days=1).date(), 24),
+        ]
+
+    @pytest.mark.parametrize(
+        ("hour", "completed"), [(6, 0), (3, 1)], ids=["window-closed", "done-today"]
+    )
+    def test_without_a_due_run_today_nothing_is_missing(self, hour: int, completed: int) -> None:
+        planned, slot0 = self.planned(hour, 300, completed_cycles=completed)
+        assert [run.date for run in planned.runs][0] == slot0.add(days=1).date()
+        assert not daily_run_has_no_room(planned, slot0)
+
+    @pytest.mark.parametrize(("seconds", "allowed"), [(30, (0,)), (300, ())])
+    def test_a_strict_deadline_counts_from_the_slot_within_the_grace(
+        self, seconds: int, allowed: tuple[int, ...]
+    ) -> None:
+        """The run must end by 03:00; started at 01:05 it ends at 03:05."""
+        deadline = {"deadline_datetime": "2026-12-10T03:00:00+01:00", "deadline_policy": "STRICT"}
+        planned, slot0 = self.planned(1, seconds, **deadline)
+        today = [run.allowed_starts for run in planned.runs if run.date == slot0.date()]
+        assert today == ([allowed] if allowed else [])
+        if allowed:
+            assert not planned.model.deadline_missed([0], slot0)

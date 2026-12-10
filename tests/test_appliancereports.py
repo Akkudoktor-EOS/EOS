@@ -481,6 +481,31 @@ class TestRunsAndWarnings:
         assert load.sum() == pytest.approx(2 * 1800)
 
     @pytest.mark.asyncio
+    async def test_a_daily_run_may_start_at_the_planning(
+        self, config_eos: ConfigEOS, fake_measurement: Any, inputs: dict[str, Any]
+    ) -> None:
+        """Planned 30 s after 01:00, the run may start right away, as the plan is dispatched.
+
+        Within the first two minutes of the slot, the run counts as started at 01:00.
+        """
+        washer = devices(schedule_mode="DAILY", cycle_time_windows=windows((0, 5)))
+        task = await resolve_task(config_eos, washer, {}, start="2026-06-10T01:00:30", horizon=34)
+        runs = [(run.date.day, run.allowed_starts) for run in inputs["washer"].runs]
+        assert runs == [(10, (0, 1, 2)), (11, (23, 24, 25, 26))]
+        assert codes(task) == []
+
+    @pytest.mark.asyncio
+    async def test_a_daily_run_without_room_today_is_reported_beside_tomorrows_run(
+        self, config_eos: ConfigEOS, fake_measurement: Any, inputs: dict[str, Any]
+    ) -> None:
+        """Planned 5 minutes after 09:00, the two-hour run ends after its window at 11:00."""
+        washer = devices(schedule_mode="DAILY", cycle_time_windows=windows((9, 11)))
+        task = await resolve_task(config_eos, washer, {}, start="2026-06-10T09:05:00", horizon=34)
+        assert [run.date.day for run in inputs["washer"].runs] == [11]
+        assert codes(task) == [("appliance_cycles_reduced", ["washer"])]
+        assert "No run of home appliance washer is planned today" in task.warnings[0].message
+
+    @pytest.mark.asyncio
     async def test_the_warning_tells_a_run_in_progress_from_no_run(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
