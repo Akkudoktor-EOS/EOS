@@ -425,7 +425,11 @@ async def test_native_provider_roundtrip_uses_measurement_quality_and_prediction
     monkeypatch.setattr(module, "to_datetime", fixed_issue_time)
     provider = next(row for row in get_prediction().providers if isinstance(row, PresenceHistory))
     monkeypatch.setattr(type(provider), "ems_start_datetime", NOW)
-    monkeypatch.setattr(provider, "_corrections", {})
+    # A private attribute lives in __pydantic_private__: monkeypatch.setattr would delete it on undo
+    # and break the shared provider for later tests (#1637).
+    private = provider.__pydantic_private__
+    assert private is not None
+    monkeypatch.setitem(private, "_corrections", {})
     await get_measurement().import_samples([sample(NOW, 1.0)])
     await provider._update_data()
     values = await provider.key_to_lists(
