@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- The Home Assistant adapter skips a measurement entity that is `unavailable`, `unknown` or `none`
+  instead of logging an error on every run. This applies to device measurements and the load, grid
+  export, grid import and PV production energy meter readings. Other non-numeric states are still
+  reported as errors.
+  [#1645](https://github.com/Akkudoktor-EOS/EOS/issues/1645)
+
 ## 0.4.0rc6
 
 ### Fixed
