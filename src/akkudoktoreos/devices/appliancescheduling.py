@@ -50,6 +50,11 @@ from akkudoktoreos.utils.datetimeutil import (
 # report (the executor stopped updating it).
 STALE_RUN_FACTOR = 2.0
 
+# A run that starts at most this many seconds after its slot began counts as started at the
+# slot start: windows, earliest start and deadline are checked from the slot start. A planning
+# begins a little after its slot, and the plan is dispatched at its end.
+START_GRACE_SECONDS = 120.0
+
 
 def resample_power_to_slot_energy(
     power_w: Sequence[float],
@@ -539,7 +544,7 @@ class ApplianceTimes:
             return []
         first_start = max(earliest_slot, 0)
         now = self.planning_time
-        if now is not None:
+        if now is not None and not self._within_start_grace(slot0):
             first_start = max(first_start, self._slot_offset(now, slot0, round_up=True))
         if self.earliest_start_datetime is not None:
             first_start = max(
@@ -550,15 +555,18 @@ class ApplianceTimes:
         if apply_deadline and self.deadline_datetime is not None:
             latest = self.deadline_datetime.timestamp() - duration_seconds - slot0.timestamp()
             last_start = min(last_start, math.floor(latest / self.slot_seconds + 1e-9))
-        # A short cycle that fits entirely in the remaining first slot draws its full
-        # energy in that slot. A longer shifted profile cannot be expressed on this grid.
+        # A run may start right away when the planning lies within slot 0: the windows, the
+        # earliest start and the deadline are checked from the planning time on. The adapters
+        # dispatch the plan once, at the end of the energy management run, so a start in a
+        # later slot is only dispatched by a later run, which again plans within its slot 0.
+        # Without this start such a run is moved by every run and never dispatched. Its energy
+        # is placed from slot 0 on; the grid cannot shift the profile by the elapsed part of
+        # slot 0. Once the start is reported, the run in progress is placed exactly.
         immediate = (
             now is not None
-            and now.timestamp() > slot0.timestamp()
+            and slot0.timestamp() < now.timestamp() < slot0.timestamp() + self.slot_seconds
             and earliest_slot <= 0
-            and min(horizon_end_slot, self.total_slots) > 0
-            and self.run_slots == 1
-            and now.timestamp() + self.run_duration_seconds <= slot0.timestamp() + self.slot_seconds
+            and run_slots <= min(horizon_end_slot, self.total_slots)
             and (
                 self.earliest_start_datetime is None
                 or self.earliest_start_datetime.timestamp() <= now.timestamp()
@@ -591,17 +599,22 @@ class ApplianceTimes:
             )
 
         allowed: list[int] = []
-        if (
-            immediate
-            and now is not None
-            and windows_allow(now, to_duration(self.run_duration_seconds))
-        ):
+        if immediate and now is not None and windows_allow(now, to_duration(duration_seconds)):
             allowed.append(0)
         run_duration = to_duration(f"{duration_seconds} seconds")
         for slot in range(first_start, last_start + 1):
+            if slot == 0 and allowed:
+                continue  # Already allowed from the planning time on.
             if windows_allow(slot0.add(seconds=slot * self.slot_seconds), run_duration):
                 allowed.append(slot)
         return allowed
+
+    def _within_start_grace(self, slot0: DateTime) -> bool:
+        """Return whether the planning lies in the first ``START_GRACE_SECONDS`` of slot 0."""
+        now = self.planning_time
+        return now is not None and 0.0 <= now.timestamp() - slot0.timestamp() <= min(
+            START_GRACE_SECONDS, self.slot_seconds
+        )
 
     @staticmethod
     def _windows_allow_run(
@@ -646,12 +659,16 @@ class ApplianceTimes:
         return False
 
     def run_end_datetime(self, start_slot: int, slot0: DateTime) -> DateTime:
-        """Return the moment at which a run started at ``start_slot`` finishes."""
+        """Return the moment at which a run started at ``start_slot`` finishes.
+
+        A run in slot 0 starts at the planning time if that lies within the slot.
+        """
         if (
             start_slot == 0
-            and self.run_slots == 1
             and self.planning_time is not None
-            and self.planning_time.timestamp() > slot0.timestamp()
+            and slot0.timestamp()
+            < self.planning_time.timestamp()
+            < slot0.timestamp() + self.slot_seconds
         ):
             return self.planning_time.add(seconds=self.run_duration_seconds)
         return slot0.add(seconds=start_slot * self.slot_seconds + self.run_duration_seconds)
@@ -668,7 +685,13 @@ class ApplianceTimes:
         timezone = slot0.timezone
         if timezone is None:
             raise ValueError("The slot origin must have a timezone.")
-        ends = [self.run_end_datetime(start, slot0) for start in starts]
+        # A start within the grace of slot 0 counts as a start at the slot start.
+        ends = [
+            slot0.add(seconds=self.run_duration_seconds)
+            if start == 0 and self._within_start_grace(slot0)
+            else self.run_end_datetime(start, slot0)
+            for start in starts
+        ]
         if self.pinned_end_datetime is not None:
             ends.append(self.pinned_end_datetime)
         if not ends:
@@ -945,16 +968,20 @@ def daily_run_has_no_room(planned: AppliancePlanInput, slot0: DateTime) -> bool:
     """Return whether a daily appliance has no run although its windows are open.
 
     They or the deadline are too short for the full run of a cycle that is still due. A horizon
-    in which no window is open has nothing to plan.
+    in which no window is open has nothing to plan. The first day counts on its own: a cycle
+    that is still due today and has an open window today is not served by tomorrow's run.
 
     Args:
         planned: The planning input of the appliance.
         slot0: Local, timezone aware start of slot 0.
     """
     model = planned.model
-    if planned.runs or model.schedule_mode != ConsumerScheduleMode.DAILY:
+    if model.schedule_mode != ConsumerScheduleMode.DAILY:
         return False
     first_date = slot0.date()
+    # A run planned today means the open orders were chosen; those left out are counted as
+    # missing runs.
+    planned_today = any(run.date == first_date for run in planned.runs)
     for cycle in range(model.num_cycles):
         for slot in model.open_start_slots(
             slot0=slot0,
@@ -963,7 +990,10 @@ def daily_run_has_no_room(planned: AppliancePlanInput, slot0: DateTime) -> bool:
             cycle_index=cycle,
         ):
             date = slot0.add(seconds=slot * model.slot_seconds).date()
-            if date != first_date or _may_run_today(planned, cycle, first_date):
+            if date == first_date:
+                if not planned_today and _may_run_today(planned, cycle, first_date):
+                    return True
+            elif not planned.runs:
                 return True
     return False
 

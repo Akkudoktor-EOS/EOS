@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- OHMRAKEL42 lets a home appliance cycle start at the planning time within the first slot when
+  its windows, earliest start and deadline allow the full run from then on. Before, a cycle
+  planned for the next slot was moved to a later slot by every following run, which plans a
+  little after its slot began, and the built-in adapters never dispatched it. A start within the
+  first two minutes of the slot counts as a start at the slot start. A daily cycle that
+  no longer fits today's open window is reported (`appliance_cycles_reduced`) also when the
+  next day's run is planned; before, it was dropped without a warning.
+
 ## 0.4.0rc5
 
 ### Added

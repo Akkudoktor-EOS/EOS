@@ -322,10 +322,16 @@ its last setpoint needs a local fallback if communication fails.
 - Households with several heat sources plan each source with its own zone.
 - Paired moves of two devices are off by default; they brought no gain in the measurements.
 - When planning begins inside the first slot, a new appliance cycle can start immediately
-  if its full profile fits in the remaining slot and its windows, subject to the configured
-  deadline policy. Its `RUN` begins at the observation time. If the remaining part of the slot
-  is too short, the new cycle can start only on a future slot boundary. An already running
-  cycle keeps its measured start and remaining load.
+  if its windows, earliest start and deadline (subject to the deadline policy) allow the full
+  run from the observation time on. Its `RUN` begins at the observation time. The built-in
+  adapters dispatch a plan once, at the end of its run, so this start is how they start a
+  cycle that the previous plan placed in the slot that has just begun. A start within the
+  first two minutes of the slot counts as a start at the slot start: the windows, the earliest
+  start and the deadline are then checked from the slot start. Its energy is placed
+  from the start of the first slot on, ahead by the elapsed part of that slot, until the start
+  is reported in `run_started_at`. A cycle that does not fit from the observation time on can
+  start only on a future slot boundary. An already running cycle keeps its measured start and
+  remaining load.
 - Windows and deadlines use the duration of the load profile. For a cycle lasting 20 minutes
   on a 15-minute grid, the last five minutes of energy belong to the second slot. Both slot
   rows show that the appliance runs during part of the interval. Use the timed instructions to
