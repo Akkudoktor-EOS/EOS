@@ -381,6 +381,10 @@ completed plan. See the [upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md
   not exist ([#913](https://github.com/Akkudoktor-EOS/EOS/issues/913)).
 - Configuration migration keeps map entries with `/` in their keys; prediction providers are
   validated before the prediction exists.
+- `GET /v1/logging/log` filters by `level`, `contains`, `from_time` and `to_time` instead of
+  returning nothing, and `tail=true` returns the newest matching entries. The `regex` filter is
+  removed: it never returned entries, and a user-supplied pattern could keep a server thread busy
+  for minutes; use `contains` ([#1602](https://github.com/Akkudoktor-EOS/EOS/issues/1602)).
 - Planning: the AC setpoint caps the total charge where the inverter does; EVs can finish
   charging within the final slot; full SoC targets are accepted; energy below the minimum state
   of charge is preserved. The battery's discharge power limit is applied in each slot.
