@@ -3,7 +3,7 @@
 import itertools
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Optional
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import numpy as np
@@ -35,7 +35,7 @@ from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
 from akkudoktoreos.optimization.request import grid as grid_module
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.server.retentionmanager import RetentionManager
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime
 
 START = to_datetime("2026-09-16T10:00:00+02:00", in_timezone="Europe/Berlin")
 SIMPLE_DEVICES: dict[str, Any] = {
@@ -502,9 +502,23 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
             assert found[name]["generated_at"] is not None
         return found
 
+    def last_run() -> Optional[str]:
+        """The time of the last run as a client reads it from the health endpoint."""
+        answer = client.get("/v1/health")
+        assert answer.status_code == 200, answer.text
+        value: Optional[str] = answer.json()["energy-management"]["last_run_datetime"]
+        return value
+
+    # No run happened since the start of EOS: there is no last run time.
+    assert last_run() is None
     await run()
     before, answered = published(), answers()
+    first_run = last_run()
     assert all(value is not None for value in before)
+    assert first_run is not None
+    run_time = EnergyManagement._last_run_datetime
+    assert run_time is not None
+    assert compare_datetimes(to_datetime(first_run), run_time).equal
     assert job.last_error is None
     assert config_eos.devices.batteries is not None
     battery = config_eos.devices.batteries["bat1"]
@@ -531,6 +545,7 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
     for name, answer in answers().items():
         assert answer["generated_at"] == answered[name]["generated_at"], name
         assert answer == answered[name], name
+    assert last_run() == first_run
     assert ems_world.adapter.update_data.await_count == calls + 1  # only the acquisition
     assert notify.call_count == notified
     assert EnergyManagement._stage == EnergyManagementStage.IDLE
@@ -542,3 +557,4 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
     assert all(now is not then for now, then in zip(published(), before))
     for name, answer in answers().items():
         assert answer["generated_at"] != answered[name]["generated_at"], name
+    assert last_run() != first_run
