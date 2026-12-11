@@ -56,6 +56,8 @@ from akkudoktoreos.server.dash.dashsettings import (
     EOSDASH_MODE_KEY_PREFIX,
     EOSdashPlanSettings,
 )
+from akkudoktoreos.server.dash.overview import MODE_LABELS, Overview
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime
 
 # bar width for 1 hour bars (time given in millseconds)
@@ -311,6 +313,14 @@ if (!window.eosdashAlign) {
     window.eosdashAlign = (pass = 0) => {
         const views = figures();
         if (!views.length) return;
+        // On narrow screens the chart scrolls independently of the summary cards.
+        if (window.matchMedia("(max-width: 767px)").matches) {
+            document.querySelectorAll("[data-time-axis]").forEach((el) => {
+                el.style.marginLeft = "0px";
+                el.style.marginRight = "0px";
+            });
+            return;
+        }
         const edges = views.map((view) => {
             const box = view.el.getBoundingClientRect();
             return {
@@ -647,7 +657,9 @@ def column_key(col: str, device_ids: list[str]) -> str:
 
 def plan_mode_label(mode: str) -> str:
     """Display name of an EMS plan command: the user chosen alias or the mode."""
-    return alias_clean(plan_settings().alias.get(mode_key(mode), "")) or mode
+    return alias_clean(plan_settings().alias.get(mode_key(mode), "")) or tr(
+        MODE_LABELS.get(mode, mode)
+    )
 
 
 def column_label(col: str, device_ids: list[str]) -> str:
@@ -669,7 +681,21 @@ def column_label(col: str, device_ids: list[str]) -> str:
             if alias:
                 return f"{alias} {col[len(device_id) + 1 :]}"
             break
-    return col
+    labels = {
+        "pvforecast_ac_energy_wh": "Solar generation",
+        "loadforecast_energy_wh": "Household demand",
+        "load_energy_wh": "Consumption",
+        "grid_consumption_energy_wh": "Grid import",
+        "grid_feedin_energy_wh": "Grid export",
+        "elec_price_amt_kwh": "Electricity price per kWh",
+        "feed_in_tariff_amt_kwh": "Feed-in remuneration per kWh",
+        "costs_amt": "Costs",
+        "revenue_amt": "Revenue",
+        "losses_energy_wh": "Energy losses",
+    }
+    if col.endswith("_soc_factor"):
+        return f"{device_alias(col.removesuffix('_soc_factor'))} · {tr('Battery level')}"
+    return tr(labels.get(col, col))
 
 
 # Approximate pixel sizes to decide whether a bar label fits into its bar
@@ -819,7 +845,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     energy_kwh = plan_option("energy_kwh")
     factor_percent = plan_option("factor_percent")
     currency = config_currency(config)
-    currency_unit = currency or "Amount"
+    currency_unit = currency or tr("Amount")
     minor_unit = currency_minor_unit(currency)
     price_minor = minor_unit if plan_option("price_minor_unit") else None
     for col in df.columns:
@@ -831,11 +857,11 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
             df[col] = df[col] * price_minor[1]
     price_unit = f"{price_minor[0] if price_minor else currency_unit}/kWh"
     axis_labels = {
-        "energy": "Energy [kWh]" if energy_kwh else "Energy [Wh]",
-        "power": "Power [W]",
-        "factor": "Factor [%]" if factor_percent else "Factor [0.0..1.0]",
-        "amt_kwh": f"Electricity Price [{price_unit}]",
-        "amt": f"Amount [{currency_unit}]",
+        "energy": tr("Energy [kWh]") if energy_kwh else tr("Energy [Wh]"),
+        "power": tr("Power [W]"),
+        "factor": tr("Factor [%]") if factor_percent else tr("Factor [0.0..1.0]"),
+        "amt_kwh": tr("Electricity Price [{value0}]", value0=price_unit),
+        "amt": tr("Amount [{value0}]", value0=currency_unit),
     }
     # Unit and number format in the mouseover
     axis_units = {
@@ -919,7 +945,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     main_axis = shown_axes[0]
 
     plot = create_figure(
-        title=f"Optimization Solution - last run: {last_run_datetime}",
+        title=tr("Optimization Solution - last run: {value0}", value0=last_run_datetime),
         name=TIME_AXIS_FIGURE_NAME,
         x_range=Range1d(
             start=df["date_time_local"].min(),
@@ -931,6 +957,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         sizing_mode="stretch_width",
         y_range=Range1d(start=axis_ranges[main_axis][0], end=axis_ranges[main_axis][1]),
         height=400,
+        min_width=640,
     )
     # Energy and power on the left, factors and amounts on the right
     range_names = {main_axis: "default"}
@@ -1115,15 +1142,15 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
                     cls="uk-text-center",
                 )
                 for label, value in (
-                    ("Total revenues", money(solution.total_revenues_amt)),
-                    ("Total costs", money(solution.total_costs_amt)),
-                    ("Total losses", f"{amount(solution.total_losses_energy_wh, 0.001)} kWh"),
-                    ("Fitness score", amount(solution.fitness_score)),
+                    (tr("Total revenues"), money(solution.total_revenues_amt)),
+                    (tr("Total costs"), money(solution.total_costs_amt)),
+                    (tr("Total losses"), f"{amount(solution.total_losses_energy_wh, 0.001)} kWh"),
+                    (tr("Fitness score"), amount(solution.fitness_score)),
                 )
             ],
             # Spans the time axis of the chart (PLAN_ALIGN_SCRIPT)
             data_time_axis="true",
-            cls="grid grid-cols-4 gap-3",
+            cls="grid grid-cols-2 sm:grid-cols-4 gap-3",
         ),
     )
 
@@ -1167,7 +1194,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     if other_modes:
         instruction_rows.append(
             Details(
-                Summary("More commands", cls="cursor-pointer text-xs opacity-70"),
+                Summary(tr("More commands"), cls="cursor-pointer text-xs opacity-70"),
                 Div(*[mode_row(mode) for mode in other_modes], cls="space-y-2 mt-2"),
                 id="solution-more-modes",
                 open="solution-more-modes" in plan_open_sections,
@@ -1178,7 +1205,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         [col for col in instruction_columns if not op_factor_device_mode(col, device_ids)]
     )
     if optimizer_rows:
-        instruction_rows += [P("Optimizer", cls="text-xs font-bold opacity-70 pt-2")]
+        instruction_rows += [P(tr("Optimizer"), cls="text-xs font-bold opacity-70 pt-2")]
         instruction_rows += optimizer_rows
 
     devices = config_device_ids(config)
@@ -1191,26 +1218,53 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     devices = list(dict.fromkeys(devices))
 
     sections = [
-        ("solution-prediction", "Prediction", column_rows(prediction_columns)),
-        ("solution-solution", "Solution", column_rows(solution_columns)),
-        ("solution-instruction", "Instruction", instruction_rows),
-        ("solution-devices", "Devices", [DeviceRow(device_id) for device_id in devices]),
+        ("solution-prediction", tr("Prediction"), column_rows(prediction_columns)),
+        ("solution-solution", tr("Solution"), column_rows(solution_columns)),
+        ("solution-instruction", tr("Instruction"), instruction_rows),
+        ("solution-devices", tr("Devices"), [DeviceRow(device_id) for device_id in devices]),
     ]
     # Commands under "More commands" are not counted
     counts = {"solution-instruction": len(modes) + len(optimizer_rows)}
 
-    chart_option_items = [("energy_kwh", "Energy in kWh"), ("factor_percent", "Factors in %")]
+    chart_option_items = [
+        ("energy_kwh", tr("Energy in kWh")),
+        ("factor_percent", tr("Factors in %")),
+    ]
     if minor_unit:
-        chart_option_items.append(("price_minor_unit", f"Electricity Price in {minor_unit[0]}/kWh"))
+        chart_option_items.append(
+            ("price_minor_unit", tr("Electricity Price in {value0}/kWh", value0=minor_unit[0]))
+        )
     chart_options = PlanOptionsMenu("solution-chart-options", chart_option_items)
     return Div(
         totals,
         Div(
-            Bokeh(plot),
+            P(tr("Scroll horizontally to explore the chart"), cls="text-xs opacity-70 md:hidden"),
+            chart_options,
+            cls="flex items-center justify-between gap-2",
+        ),
+        Div(
+            Div(
+                Bokeh(plot),
+                cls="overflow-x-auto",
+                role="region",
+                aria_label=tr("Optimization chart (scroll horizontally on small screens)"),
+                tabindex="0",
+            ),
             totals_view,
-            # Top right corner of the chart background, left of the Bokeh toolbar
-            Div(chart_options, style="position: absolute; top: 21px; right: 48px; z-index: 20;"),
             cls="relative",
+        ),
+        Div(
+            *[
+                Div(
+                    P("●", style=f"color: {renderer_colors[col]};", aria_hidden="true"),
+                    P(column_label(col, device_ids)),
+                    cls="flex items-center gap-2",
+                )
+                for col, (_, axis, visible) in column_settings.items()
+                if visible and axis is not None
+            ],
+            cls="flex flex-wrap gap-3 text-sm",
+            aria_label=tr("Prediction"),
         ),
         Div(
             *[
@@ -1221,7 +1275,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
                 )(id=section_id, data_keep_open="true")
                 for section_id, title, rows in sections
             ],
-            cls="grid grid-cols-4 gap-3 items-start",
+            cls="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start",
         ),
         Script(PLAN_POPOVER_SCRIPT),
         Script(PLAN_ALIGN_SCRIPT),
@@ -1266,18 +1320,21 @@ def SolutionTotals(
     background = "#1e1e1e" if dark else "white"
     return Details(
         Summary(
-            UkIcon(icon="chart-bar", title="Show totals", cls="totals-show"),
-            UkIcon(icon="chart-line", title="Show chart", cls="totals-hide"),
+            UkIcon(icon="chart-bar", title=tr("Show totals"), cls="totals-show"),
+            UkIcon(icon="chart-line", title=tr("Show chart"), cls="totals-hide"),
             # Top left corner of the chart background
             style="position: absolute; top: 21px; left: 21px; z-index: 20; padding: 6px;",
             cls="list-none cursor-pointer opacity-70 hover:opacity-100 border border-secondary "
             "rounded-lg",
         ),
         Div(
-            P(f"Totals {period}", cls="text-xs font-bold opacity-70 uk-text-center"),
+            P(
+                tr("Totals {value0}", value0=period),
+                cls="text-xs font-bold opacity-70 uk-text-center",
+            ),
             Div(
                 *[total_row(*row) for row in rows]
-                or [P("No energy or amount values displayed.", cls="text-xs uk-text-center")],
+                or [P(tr("No energy or amount values displayed."), cls="text-xs uk-text-center")],
                 # Spans the time axis of the chart (PLAN_ALIGN_SCRIPT)
                 data_time_axis="true",
                 cls="space-y-3",
@@ -1321,22 +1378,22 @@ def SolutionStyleMenu(col: str, is_prediction: bool) -> Details:
 
     rows = [
         DivLAligned(
-            option("style", "line", UkIcon(icon="chart-line"), style == "line", "Line"),
-            option("style", "bar", UkIcon(icon="chart-column"), style == "bar", "Bar"),
+            option("style", "line", UkIcon(icon="chart-line"), style == "line", tr("Line")),
+            option("style", "bar", UkIcon(icon="chart-column"), style == "bar", tr("Bar")),
             cls="gap-1",
         )
     ]
     if style == "line":
         rows += [
-            P("Width", cls="text-xs opacity-70 mt-2"),
+            P(tr("Width"), cls="text-xs opacity-70 mt-2"),
             DivLAligned(
                 *[
-                    option("width", w, str(w), w == width, f"Width {w}")
+                    option("width", w, str(w), w == width, tr("Width {value0}", value0=w))
                     for w in SOLUTION_LINE_WIDTHS
                 ],
                 cls="gap-1",
             ),
-            P("Line", cls="text-xs opacity-70 mt-2"),
+            P(tr("Line"), cls="text-xs opacity-70 mt-2"),
             DivLAligned(
                 *[
                     option("dash", d, dash_sample(d), d == dash, d.capitalize())
@@ -1348,7 +1405,7 @@ def SolutionStyleMenu(col: str, is_prediction: bool) -> Details:
     return Details(
         Summary(
             UkIcon(icon="chart-line" if style == "line" else "chart-column"),
-            title="Display style",
+            title=tr("Display style"),
             cls="list-none cursor-pointer opacity-80 hover:opacity-100",
         ),
         Div(
@@ -1375,12 +1432,12 @@ def AliasMenu(menu_id: str, name: str, alias: str, vals: dict[str, str]) -> Deta
     return Details(
         Summary(
             UkIcon(icon="tag", height=16, width=16),
-            title=f"Alias: {alias}" if alias else "Alias",
+            title=tr("Alias: {value0}", value0=alias) if alias else tr("Alias"),
             cls="list-none cursor-pointer "
             + ("opacity-100" if alias else "opacity-50 hover:opacity-100"),
         ),
         Div(
-            P(f"Alias for {name}", cls="text-xs opacity-70 truncate"),
+            P(tr("Alias for {value0}", value0=name), cls="text-xs opacity-70 truncate"),
             Form(
                 Input(
                     type="text",
@@ -1392,7 +1449,7 @@ def AliasMenu(menu_id: str, name: str, alias: str, vals: dict[str, str]) -> Deta
                 ),
                 DivLAligned(
                     FhButton(
-                        "Remove",
+                        tr("Remove"),
                         type="button",
                         hx_post=request_url_for("/eosdash/plan"),
                         hx_target="#page-content",
@@ -1402,7 +1459,7 @@ def AliasMenu(menu_id: str, name: str, alias: str, vals: dict[str, str]) -> Deta
                         cls="text-xs underline opacity-70 hover:opacity-100"
                         + ("" if alias else " invisible"),
                     ),
-                    FhButton("Save", type="submit", cls="uk-btn uk-btn-primary uk-btn-sm"),
+                    FhButton(tr("Save"), type="submit", cls="uk-btn uk-btn-primary uk-btn-sm"),
                     cls="justify-between",
                 ),
                 hx_post=request_url_for("/eosdash/plan"),
@@ -1468,7 +1525,7 @@ def SolutionColumnRow(
             value="true",
             checked=enabled and solution_column_visible(col),
             disabled=not enabled,
-            title=None if enabled else "Not in the current solution",
+            title=None if enabled else tr("Not in the current solution"),
             hx_post=request_url_for("/eosdash/plan"),
             hx_target="#page-content",
             hx_swap="innerHTML",
@@ -1491,7 +1548,7 @@ def SolutionColumnRow(
             type="color",
             name="color",
             value=color,
-            title="Color",
+            title=tr("Color"),
             hx_post=request_url_for("/eosdash/plan"),
             hx_trigger="change",
             hx_target="#page-content",
@@ -1502,7 +1559,7 @@ def SolutionColumnRow(
         SolutionStyleMenu(col, is_prediction),
         FhButton(
             UkIcon(icon="refresh-ccw", height=14, width=14),
-            title="Reset color to default",
+            title=tr("Reset color to default"),
             hx_post=request_url_for("/eosdash/plan"),
             hx_target="#page-content",
             hx_swap="innerHTML",
@@ -1560,7 +1617,7 @@ def PlanChartCard(
             instruction
         )
     if not resource_steps:
-        raise ValueError("Plan has no instructions.")
+        raise ValueError(tr("Plan has no instructions."))
 
     # The timeline shows the time range of the solution chart, so both time axes align
     solution_times = pd.to_datetime(solution.solution.to_dataframe()["date_time"], utc=True)
@@ -1617,13 +1674,14 @@ def PlanChartCard(
 
     background = "#1e1e1e" if dark else "white"
     plot = create_figure(
-        title="EMS Plan",
+        title=tr("EMS Plan"),
         name=TIME_AXIS_FIGURE_NAME,
         x_axis_type="datetime",
         y_range=FactorRange(factors=[resource_labels[r] for r in reversed(resources)]),
         x_range=Range1d(start=plan_start, end=plan_end),
         sizing_mode="stretch_width",
         height=90 + 45 * len(resources),
+        min_width=640,
         toolbar_location=None,
     )
     bars_renderer = plot.hbar(
@@ -1684,7 +1742,21 @@ def PlanChartCard(
     legend.background_fill_color = background
     legend.label_text_color = "white" if dark else "black"
 
-    return Div(Bokeh(plot), cls="w-full")
+    return Div(
+        P(tr("Scroll horizontally to explore the chart"), cls="text-xs opacity-70 md:hidden"),
+        Div(
+            Bokeh(plot),
+            cls="overflow-x-auto",
+            role="region",
+            aria_label=tr("EMS Plan"),
+            tabindex="0",
+        ),
+        Div(
+            *[P(plan_mode_label(mode)) for mode in dict.fromkeys(bars["mode"])],
+            cls="flex flex-wrap gap-3 text-sm",
+        ),
+        cls="w-full min-w-0 space-y-2",
+    )
 
 
 def PlanOptionsMenu(menu_id: str, options: list[tuple[str, str]]) -> Details:
@@ -1697,12 +1769,12 @@ def PlanOptionsMenu(menu_id: str, options: list[tuple[str, str]]) -> Details:
     return Details(
         Summary(
             UkIcon(icon="settings", height=16, width=16),
-            title="Options",
+            title=tr("Options"),
             style="padding: 6px;",
             cls="list-none cursor-pointer opacity-70 hover:opacity-100",
         ),
         Div(
-            P("Options", cls="text-sm font-bold"),
+            P(tr("Options"), cls="text-sm font-bold"),
             *[
                 DivLAligned(
                     CheckboxX(
@@ -1743,12 +1815,14 @@ def PlanTable(cards: list[Any], open: bool) -> Div:
     Returns:
         Div: The collapsible plan table with its options menu.
     """
-    options = PlanOptionsMenu(f"{PLAN_TABLE_ID}-options", [("plan_table_open", "Open by default")])
+    options = PlanOptionsMenu(
+        f"{PLAN_TABLE_ID}-options", [("plan_table_open", tr("Open by default"))]
+    )
     return Div(
         Style(PLAN_TABLE_STYLE),
-        ConfigSection(f"Energy Management Plan ({len(cards)})", *cards, open=open)(
-            id=PLAN_TABLE_ID, data_keep_open="true"
-        ),
+        ConfigSection(
+            tr("Energy Management Plan ({value0})", value0=len(cards)), *cards, open=open
+        )(id=PLAN_TABLE_ID, data_keep_open="true"),
         Div(
             options,
             cls="plan-table-options",
@@ -1775,7 +1849,7 @@ def InstructionCard(
         Card: A styled Card component containing the instruction details.
     """
     if instruction.id is None:
-        return Error("Instruction without id encountered. Can not handle")
+        return Error(tr("Instruction without id encountered. Can not handle"))
     idx = instruction.id.find("@")
     resource_id = instruction.id[:idx] if idx != -1 else instruction.id
     execution_time = to_datetime(instruction.execution_time, as_string=True)
@@ -1901,7 +1975,14 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             result.raise_for_status()
         except requests.exceptions.HTTPError as err:
             detail = result.json()["detail"]
-            return Error(f"Can not retrieve configuration from {server}: {err},\n{detail}")
+            return Error(
+                tr(
+                    "Can not retrieve configuration from {server}: {error},\n{detail}",
+                    server=server,
+                    error=err,
+                    detail=detail,
+                )
+            )
         eosstatus.eos_config = SettingsEOS(**result.json())
 
         # Get the optimization solution
@@ -1913,13 +1994,22 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             solution_json = result.json()
         except requests.exceptions.HTTPError as e:
             detail = result.json()["detail"]
-            warning_msg = f"Can not retrieve optimization solution from {server}: {e},\n{detail}"
+            warning_msg = tr(
+                "Can not retrieve optimization solution from {server}: {error},\n{detail}",
+                server=server,
+                error=e,
+                detail=detail,
+            )
             logger.warning(warning_msg)
-            return Error(warning_msg)
+            return Overview(eos_host, eos_port)
         except Exception as e:
-            warning_msg = f"Can not retrieve optimization solution from {server}: {e}"
+            warning_msg = tr(
+                "Can not retrieve optimization solution from {value0}: {value1}",
+                value0=server,
+                value1=e,
+            )
             logger.warning(warning_msg)
-            return Error(warning_msg)
+            return Overview(eos_host, eos_port)
         eosstatus.eos_solution = OptimizationSolution(**solution_json)
 
         # Get the plan
@@ -1929,13 +2019,20 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             plan_json = result.json()
         except requests.exceptions.HTTPError as e:
             detail = result.json()["detail"]
-            warning_msg = f"Can not retrieve plan from {server}: {e},\n{detail}"
+            warning_msg = tr(
+                "Can not retrieve plan from {server}: {error},\n{detail}",
+                server=server,
+                error=e,
+                detail=detail,
+            )
             logger.warning(warning_msg)
-            return Error(warning_msg)
+            return Overview(eos_host, eos_port)
         except Exception as e:
-            warning_msg = f"Can not retrieve plan from {server}: {e}"
+            warning_msg = tr(
+                "Can not retrieve plan from {value0}: {value1}", value0=server, value1=e
+            )
             logger.warning(warning_msg)
-            return Error(warning_msg)
+            return Overview(eos_host, eos_port)
         eosstatus.eos_plan = EnergyManagementPlan(**plan_json, data=data)
 
     # Device alias changed in the plan settings menu
@@ -1962,7 +2059,11 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             plan_settings_put(server, option, bool(data.get(option, False)))
 
     rows = [
-        SolutionCard(eosstatus.eos_solution, eosstatus.eos_config, data=data),
+        Overview(eos_host, eos_port),
+        Details(
+            Summary(tr("Charts and energy totals")),
+            SolutionCard(eosstatus.eos_solution, eosstatus.eos_config, data=data),
+        ),
     ]
     try:
         rows.append(
@@ -1972,7 +2073,7 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
         )
     except Exception as e:
         logger.warning(f"Can not create plan chart: {e}")
-        rows.append(Error(f"Can not create plan chart: {e}"))
+        rows.append(Error(tr("Can not create plan chart: {value0}", value0=e)))
     if keep_open_state:
         table_open = PLAN_TABLE_ID in plan_open_sections
     else:

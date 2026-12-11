@@ -11,6 +11,7 @@ from loguru import logger
 from monsterui.core import FastHTML, Theme
 from starlette.middleware import Middleware
 from starlette.requests import Request
+from starlette.responses import RedirectResponse, Response
 
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
@@ -30,9 +31,16 @@ from akkudoktoreos.server.dash.context import (
     safe_asset_path,
 )
 from akkudoktoreos.server.dash.footer import Footer
+from akkudoktoreos.server.dash.overview import Overview
 from akkudoktoreos.server.dash.plan import Plan
 from akkudoktoreos.server.dash.prediction import Prediction
 from akkudoktoreos.server.dash.profile import Profile
+from akkudoktoreos.server.dash.translation import (
+    COOKIE_NAME,
+    LANGUAGE,
+    SUPPORTED_LANGUAGES,
+    LanguageMiddleware,
+)
 from akkudoktoreos.server.dash.wizard import Wizard
 from akkudoktoreos.server.server import (
     drop_root_privileges,
@@ -242,7 +250,7 @@ app: FastHTML = FastHTML(
     # htmx 2: the wizard passes its step to the configuration cards through inherited hx-vals,
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
-    middleware=[Middleware(IngressMiddleware)],
+    middleware=[Middleware(IngressMiddleware), Middleware(LanguageMiddleware)],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
 
@@ -292,9 +300,11 @@ def get_eosdash(request: Request):  # type: ignore
 
     return (
         Base(href=f"{root_path}/") if root_path else None,
+        Script(f"document.documentElement.lang = '{LANGUAGE.get()}';"),
         Page(
             None,
             {
+                "Overview": "/eosdash/overview",
                 "Plan": "/eosdash/plan",
                 "Prediction": "/eosdash/prediction",
                 "Config": "/eosdash/configuration",
@@ -303,11 +313,42 @@ def get_eosdash(request: Request):  # type: ignore
                 "Admin": "/eosdash/admin",
                 "About": "/eosdash/about",
             },
-            About(),
-            Footer(*eos_server(), request.url.hostname or "localhost"),
+            Overview(*eos_server()),
+            Footer(
+                *eos_server(),
+                request.url.hostname or "localhost",
+                api_link=not bool(request.headers.get("x-ingress-path")),
+            ),
             "/eosdash/footer",
         ),
     )
+
+
+@app.post("/eosdash/language")
+def post_eosdash_language(request: Request, language: str) -> Response:
+    """Store a browser-local language preference without changing EOS settings.
+
+    Args:
+        request: Incoming request, including the ingress prefix.
+        language: Explicitly selected supported language.
+
+    Returns:
+        A redirect to the dashboard or a validation error for an unknown language.
+    """
+    if language not in SUPPORTED_LANGUAGES:
+        return Response("Unsupported language", status_code=400)
+    root = request.scope.get("root_path", "").rstrip("/")
+    response = RedirectResponse(root + "/", status_code=303)
+    response.set_cookie(
+        COOKIE_NAME,
+        language,
+        max_age=31536000,
+        path=root + "/",
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return response
 
 
 @app.get("/eosdash/footer")
@@ -320,7 +361,11 @@ def get_eosdash_footer(request: Request):  # type: ignore
     Returns:
         Footer: The Footer component.
     """
-    return Footer(*eos_server(), request.url.hostname or "localhost")
+    return Footer(
+        *eos_server(),
+        request.url.hostname or "localhost",
+        api_link=not bool(request.headers.get("x-ingress-path")),
+    )
 
 
 @app.get("/eosdash/about")
@@ -386,7 +431,7 @@ def get_eosdash_configuration(request: Request):  # type: ignore
     Returns:
         Configuration: The Configuration page component.
     """
-    return Configuration(*eos_server())
+    return Configuration(*eos_server(), {"search": request.query_params.get("search", "")})
 
 
 @app.put("/eosdash/configuration")
@@ -402,7 +447,7 @@ def put_eosdash_configuration(request: Request, data: dict):  # type: ignore
             setup wizard if the update was sent from the wizard.
     """
     if data.get("wizard_step"):
-        return Wizard(*eos_server(), data)
+        return Wizard(*eos_server(), data, session=request.session)
     return Configuration(*eos_server(), data)
 
 
@@ -459,7 +504,7 @@ def get_eosdash_wizard(request: Request, data: dict):  # type: ignore
     Returns:
         Wizard: The setup wizard page component.
     """
-    return Wizard(*eos_server(), data)
+    return Wizard(*eos_server(), data, session=request.session)
 
 
 @app.post("/eosdash/wizard")
@@ -473,7 +518,13 @@ def post_eosdash_wizard(request: Request, data: dict):  # type: ignore
     Returns:
         Wizard: The setup wizard page component.
     """
-    return Wizard(*eos_server(), data)
+    return Wizard(*eos_server(), data, session=request.session)
+
+
+@app.get("/eosdash/overview")
+def get_eosdash_overview(request: Request):  # type: ignore
+    """Serve the read-only energy overview."""
+    return Overview(*eos_server())
 
 
 @app.get("/eosdash/plan")

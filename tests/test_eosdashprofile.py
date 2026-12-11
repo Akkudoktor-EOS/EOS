@@ -121,7 +121,10 @@ class TestSave:
         html = render(
             {"action": "save", "profile_name": "generic-lfp", "document": json.dumps(document)}
         )
-        assert "Saved battery profile &#x27;generic-lfp&#x27;" in html or "Saved battery profile 'generic-lfp'" in html
+        assert (
+            "Saved battery profile &#x27;generic-lfp&#x27;" in html
+            or "Saved battery profile 'generic-lfp'" in html
+        )
         assert user_profile("generic-lfp").nominal_capacity_wh == 10240.0
         assert "generic-lfp (user, overrides packaged)" in html
         assert "Revert to packaged" in html
@@ -148,10 +151,15 @@ class TestSave:
 
     @pytest.mark.parametrize(
         ("new_name", "message"),
-        [("vendor/model", "Invalid profile name"), ("C:evil", "Invalid profile name"),
-         ("schema", "is reserved")],
+        [
+            ("vendor/model", "Invalid profile name"),
+            ("C:evil", "Invalid profile name"),
+            ("schema", "is reserved"),
+        ],
     )
-    def test_save_as_with_an_invalid_name_is_reported_without_request(self, rest, new_name, message):
+    def test_save_as_with_an_invalid_name_is_reported_without_request(
+        self, rest, new_name, message
+    ):
         """The name rule of the store is checked before EOS is asked to save."""
         html = render(
             {
@@ -180,7 +188,6 @@ class TestSave:
         assert get_profile_store().path(BatteryProfileSettings, "generic-lfp")[0].parent == (
             get_profile_store().package_dir(BatteryProfileSettings)
         )
-
 
 
 class TestJsonView:
@@ -322,7 +329,9 @@ class TestLayout:
         assert ">Close editor<" in html
 
     def test_editor_stays_open_on_a_profile_change(self, rest):
-        html = render({"action": "select", "profile_name": "generic-lfp", "open_sections": "editor"})
+        html = render(
+            {"action": "select", "profile_name": "generic-lfp", "open_sections": "editor"}
+        )
         assert 'name="document"' in html
 
     @pytest.mark.parametrize("open_sections", ["json", "editor,json"])
@@ -379,7 +388,9 @@ class TestLayout:
         assert f'<p class="{page.HINT_CLS}">The profile is too large to include' in html
 
     def test_saved_profiles_apply_at_once_is_explained(self, rest):
-        assert "saved profiles apply at once, also to running device controllers" in render_editing()
+        assert (
+            "saved profiles apply at once, also to running device controllers" in render_editing()
+        )
 
     def test_toolbar_has_no_heading_and_starts_with_the_selection(self, rest):
         """The selections name the profile kind; no extra heading."""
@@ -517,7 +528,10 @@ class TestDelete:
         html = render({"action": "delete", "profile_name": "generic-lfp"})
         assert "Reverted" in html
         assert "generic-lfp (packaged)" in html
-        assert get_profile_store().load(BatteryProfileSettings, "generic-lfp").nominal_capacity_wh is None
+        assert (
+            get_profile_store().load(BatteryProfileSettings, "generic-lfp").nominal_capacity_wh
+            is None
+        )
 
     def test_delete_of_a_packaged_profile_is_reported(self, rest):
         html = render({"action": "delete", "profile_name": "generic-lfp"})
@@ -621,7 +635,10 @@ class TestEfficiencyPlot:
         assert "No charge efficiency curve" in html
 
     def test_invalid_curve_while_editing_is_reported(self):
-        document = {**generic_lfp(), "charge_efficiency": {"c_rate": [0.5, 0.1], "efficiency": [1, 1]}}
+        document = {
+            **generic_lfp(),
+            "charge_efficiency": {"c_rate": [0.5, 0.1], "efficiency": [1, 1]},
+        }
         html = to_xml(page.EfficiencyPlot(document))
         assert "Invalid charge efficiency curve" in html
         assert "Discharge (linear" in html
@@ -649,7 +666,10 @@ def heatmap_value(image: dict[str, Any], temperature: float, soc: float) -> floa
 
 
 class TestLimitHeatMaps:
-    @pytest.mark.parametrize("attribute, lookup", [("charge_map", "max_charge_crate"), ("discharge_map", "max_discharge_crate")])
+    @pytest.mark.parametrize(
+        "attribute, lookup",
+        [("charge_map", "max_charge_crate"), ("discharge_map", "max_discharge_crate")],
+    )
     @pytest.mark.parametrize("interpolation", ["bilinear", "nearest"])
     def test_heatmap_shows_the_lookup_of_eos(self, attribute, lookup, interpolation):
         profile = BatteryProfileSettings.model_validate(
@@ -793,6 +813,35 @@ class TestInverterProfiles:
         html = to_xml(page.DeratingPlot(document))
         assert "No power derating" in html
 
+    @pytest.mark.parametrize("language", ["de", "en"])
+    def test_derating_markers_reference_existing_data_fields(
+        self, monkeypatch: pytest.MonkeyPatch, language: str
+    ) -> None:
+        """Localized labels must not change the renderer's data bindings."""
+        from bokeh.core.validation import check_integrity
+        from bokeh.models.renderers import GlyphRenderer
+
+        from akkudoktoreos.server.dash.translation import LANGUAGE
+
+        plots: list[Any] = []
+        original = page.create_figure
+
+        def capture_figure(*args: Any, **kwargs: Any) -> Any:
+            plot = original(*args, **kwargs)
+            plots.append(plot)
+            return plot
+
+        monkeypatch.setattr(page, "create_figure", capture_figure)
+        token = LANGUAGE.set(language)
+        try:
+            page.DeratingPlot(generic_hybrid())
+        finally:
+            LANGUAGE.reset(token)
+        assert len(plots) == 1
+        renderers = list(plots[0].select({"type": GlyphRenderer}))
+        assert renderers
+        assert not check_integrity(renderers).error
+
     def test_invalid_curves_while_editing_are_reported(self):
         document = generic_hybrid()
         document["ac_to_dc_efficiency"] = {"load_fraction": [0.5, 0.1], "efficiency": [0.9, 0.9]}
@@ -816,9 +865,7 @@ class TestInverterLayout:
         html = render({"action": "kind", "kind": "inverter"})
         for section_id in ("efficiency", "derating", "json"):
             assert f'data-profile-section="{section_id}"' in html
-        editing = render(
-            {"action": "edit", "kind": "inverter", "profile_name": "generic-hybrid"}
-        )
+        editing = render({"action": "edit", "kind": "inverter", "profile_name": "generic-hybrid"})
         assert 'data-profile-section="editor"' in editing
         assert html.index("as JSON") > html.index("Power derating")
         assert "opacity-70" not in html
