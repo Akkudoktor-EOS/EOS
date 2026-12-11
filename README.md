@@ -1,3 +1,5 @@
+**English** | [Deutsch](README.de.md)
+
 ![AkkudoktorEOS](./docs/_static/logo.png#gh-light-mode-only)
 ![AkkudoktorEOS](./docs/_static/logo_dark.png#gh-dark-mode-only)
 
