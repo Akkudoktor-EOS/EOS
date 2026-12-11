@@ -871,7 +871,6 @@ Args:
     limit (int): Maximum number of entries to return.
     level (Optional[str]): Filter logs by severity level (e.g., DEBUG, INFO).
     contains (Optional[str]): Return only logs that include this string in the message.
-    regex (Optional[str]): Return logs that match this regular expression in the message.
     from_time (Optional[str]): ISO 8601 timestamp to filter logs not older than this.
         Without a UTC offset, the time is in the location's time zone (UTC without location).
     to_time (Optional[str]): ISO 8601 timestamp to filter logs not newer than this.
@@ -891,8 +890,6 @@ Returns:
 - `level` (query, optional): Filter by log level (e.g., INFO, ERROR).
 
 - `contains` (query, optional): Filter logs containing this substring.
-
-- `regex` (query, optional): Filter logs by matching regex in message.
 
 - `from_time` (query, optional): Start time (ISO 8601). Without UTC offset: location's time zone.
 

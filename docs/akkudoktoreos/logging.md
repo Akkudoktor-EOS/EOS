@@ -77,8 +77,8 @@ the `/v1/logging/log` endpoint to access the file log.
 The endpoint returns the matching entries as written to the file, one JSON object per entry with
 the formatted `text` and the loguru `record` (level, message, time and more):
 
-- `level` returns only the entries of exactly this level, `contains` and `regex` match the
-  message.
+- `level` returns only the entries of exactly this level, `contains` matches the message
+  (ignoring case).
 - `from_time` and `to_time` take ISO 8601 times. A time without a UTC offset is in the
   location's time zone (`general.timezone`), or in UTC when no location is set.
 - `limit` caps the number of entries. Without `tail` the oldest matching entries are returned,

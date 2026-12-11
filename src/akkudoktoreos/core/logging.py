@@ -3,7 +3,6 @@
 import json
 import logging as pylogging
 import os
-import re
 import sys
 from pathlib import Path
 from types import FrameType
@@ -147,7 +146,6 @@ def read_file_log(
     limit: int = 100,
     level: Optional[str] = None,
     contains: Optional[str] = None,
-    regex: Optional[str] = None,
     from_time: Optional[str] = None,
     to_time: Optional[str] = None,
     tail: bool = False,
@@ -163,7 +161,6 @@ def read_file_log(
         limit (int, optional): Maximum number of log entries to return. Defaults to 100.
         level (Optional[str], optional): Filter logs by log level (e.g., "INFO", "ERROR"). Defaults to None.
         contains (Optional[str], optional): Filter logs that contain this substring in their message. Case-insensitive. Defaults to None.
-        regex (Optional[str], optional): Filter logs whose message matches this regular expression. Defaults to None.
         from_time (Optional[str], optional): ISO 8601 datetime string to filter logs not earlier than this time. Defaults to None.
         to_time (Optional[str], optional): ISO 8601 datetime string to filter logs not later than this time. Defaults to None.
         tail (bool, optional): If True, return the newest `limit` matching entries (like `tail -n`), in
@@ -176,7 +173,7 @@ def read_file_log(
 
     Raises:
         FileNotFoundError: If the log file does not exist.
-        ValueError: If the datetime strings or the regular expression are invalid.
+        ValueError: If the datetime strings are invalid.
         Exception: For other unforeseen I/O or parsing errors.
     """
     if not log_path.exists():
@@ -190,11 +187,6 @@ def read_file_log(
     except Exception as e:
         raise ValueError(f"Invalid date/time format: {e}") from e
 
-    try:
-        regex_pattern = re.compile(regex) if regex else None
-    except re.error as e:
-        raise ValueError(f"Invalid regular expression: {e}") from e
-
     def matches_filters(log: dict) -> bool:
         # The file sink uses ``serialize=True``: every line is ``{"text": ..., "record": {...}}``.
         rec = log.get("record", log)
@@ -202,8 +194,6 @@ def read_file_log(
         if level and rec.get("level", {}).get("name") != level.upper():
             return False
         if contains and contains.lower() not in message.lower():
-            return False
-        if regex_pattern and not regex_pattern.search(message):
             return False
         if from_ts is not None or to_ts is not None:
             record_time = rec.get("time")

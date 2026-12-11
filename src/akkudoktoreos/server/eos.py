@@ -674,7 +674,6 @@ def fastapi_logging_get_log(
     limit: int = Query(100, description="Maximum number of log entries to return."),
     level: Optional[str] = Query(None, description="Filter by log level (e.g., INFO, ERROR)."),
     contains: Optional[str] = Query(None, description="Filter logs containing this substring."),
-    regex: Optional[str] = Query(None, description="Filter logs by matching regex in message."),
     from_time: Optional[str] = Query(
         None,
         description="Start time (ISO 8601). Without UTC offset: location's time zone.",
@@ -696,7 +695,6 @@ def fastapi_logging_get_log(
         limit (int): Maximum number of entries to return.
         level (Optional[str]): Filter logs by severity level (e.g., DEBUG, INFO).
         contains (Optional[str]): Return only logs that include this string in the message.
-        regex (Optional[str]): Return logs that match this regular expression in the message.
         from_time (Optional[str]): ISO 8601 timestamp to filter logs not older than this.
             Without a UTC offset, the time is in the location's time zone (UTC without location).
         to_time (Optional[str]): ISO 8601 timestamp to filter logs not newer than this.
@@ -715,7 +713,6 @@ def fastapi_logging_get_log(
             limit=limit,
             level=level,
             contains=contains,
-            regex=regex,
             from_time=from_time,
             to_time=to_time,
             tail=tail,

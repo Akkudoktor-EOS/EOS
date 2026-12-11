@@ -96,14 +96,6 @@ class TestReadFileLog:
     def test_contains_filter_ignores_case(self, serialized_log):
         assert len(read_file_log(serialized_log, limit=10, contains="COVERAGE")) == 3
 
-    def test_regex_filter(self, serialized_log):
-        logs = read_file_log(serialized_log, limit=10, regex=r"coverage 1\d0%")
-        assert _messages(logs) == ["snow: coverage 150%"]
-
-    def test_invalid_regex_raises_value_error(self, serialized_log):
-        with pytest.raises(ValueError, match="regular expression"):
-            read_file_log(serialized_log, regex="(")
-
     def test_time_filter(self, serialized_log):
         # Minute 2 is "info 2", minute 4 is "info 4".
         logs = read_file_log(
@@ -195,7 +187,8 @@ class TestLoggingGetLogEndpoint:
         assert response.status_code == 200
         assert _messages(response.json()) == ["info 2"]
 
-    def test_invalid_regex_is_client_error(self, client):
-        response = client.get("/v1/logging/log", params={"regex": "("})
-        assert response.status_code == 400
-        assert response.headers["content-type"].startswith("application/problem+json")
+    def test_removed_regex_parameter_is_ignored(self, client):
+        # `regex` was removed; clients that still send it get the unfiltered entries.
+        response = client.get("/v1/logging/log", params={"regex": "(", "limit": 1})
+        assert response.status_code == 200
+        assert len(response.json()) == 1
