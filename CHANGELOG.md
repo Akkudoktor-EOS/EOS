@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.4.0rc7
+
 ### Fixed
 
 - The local PV forecast keeps snow coverage that measured production confirmed when the
@@ -17,6 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   export, grid import and PV production energy meter readings. Other non-numeric states are still
   reported as errors.
   [#1650](https://github.com/Akkudoktor-EOS/EOS/pull/1650)
+- EOS stops the EOSdash process it started when EOS shuts down or restarts. Before, EOSdash
+  kept running without its parent on the dashboard port, and after a restart the new EOSdash
+  waited up to 120 seconds for the port.
+  [#1659](https://github.com/Akkudoktor-EOS/EOS/pull/1659)
 
 ## 0.4.0rc6
 
