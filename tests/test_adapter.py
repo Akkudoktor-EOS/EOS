@@ -15,6 +15,7 @@ from akkudoktoreos.adapter.adapter import (
 )
 from akkudoktoreos.adapter.adapterabc import AdapterContainer
 from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.adapter.nodered import NodeREDAdapter
 from akkudoktoreos.core.coreabc import get_adapter
 
@@ -44,15 +45,17 @@ class TestAdapter:
         assert isinstance(adapter, Adapter)
 
     def test_providers_present(self, adapter: AdapterFixture) -> None:
-        """Adapter must contain HA and NodeRED providers."""
-        assert len(adapter.providers) == 2
+        """Adapter must contain HA, NodeRED and MQTT providers."""
+        assert len(adapter.providers) == 3
         assert any(isinstance(p, HomeAssistantAdapter) for p in adapter.providers)
         assert any(isinstance(p, NodeREDAdapter) for p in adapter.providers)
+        assert any(isinstance(p, MQTTAdapter) for p in adapter.providers)
 
     def test_adapter_order(self, adapter: AdapterFixture) -> None:
-        """Provider order should match HomeAssistantAdapter -> NodeREDAdapter."""
+        """Provider order should match HomeAssistantAdapter -> NodeREDAdapter -> MQTTAdapter."""
         assert isinstance(adapter.providers[0], HomeAssistantAdapter)
         assert isinstance(adapter.providers[1], NodeREDAdapter)
+        assert isinstance(adapter.providers[2], MQTTAdapter)
 
     # ----- AdapterCommonSettings -----
 
@@ -72,8 +75,10 @@ class TestAdapter:
         assert settings.provider == ["HomeAssistant", "NodeRED"]
 
     def test_provider_sub_settings(self, settings: SettingsFixture) -> None:
-        """sub-settings (homeassistant & nodered) must be initialized."""
+        """sub-settings (homeassistant, nodered & mqtt) must be initialized."""
         assert hasattr(settings, "homeassistant")
         assert hasattr(settings, "nodered")
+        assert hasattr(settings, "mqtt")
         assert settings.homeassistant is not None
         assert settings.nodered is not None
+        assert settings.mqtt is not None

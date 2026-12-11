@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional, cast
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import yaml
@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
 from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.core.ems import EnergyManagementStage
 
 
@@ -607,3 +608,75 @@ class TestHomeAssistantConfigEntityIds:
         assert config.devices.batteries["battery1"].profile_adjustment.nominal_capacity_wh == 8000
         mock_logger.error.assert_called_once()
         assert config_key in mock_logger.error.call_args.args[0]
+
+
+class TestHomeAssistantAdapterDispatch:
+    @pytest.fixture
+    def adapter(self, config_eos):
+        config_eos.set_nested_value("adapter/provider", ["HomeAssistant"])
+        config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_costs_amt"]
+        config_eos.adapter.homeassistant.device_instruction_entity_ids = ["sensor.eos_battery1"]
+        ad = HomeAssistantAdapter()
+        ems = MagicMock()
+        ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
+        object.__setattr__(ad, "ems", ems)
+        with (
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_solution_values",
+                return_value={"costs_amt": 0.5, "grid_wh": 1.0},
+            ),
+            patch(
+                "akkudoktoreos.adapter.homeassistant.active_instruction_states",
+                return_value={
+                    "battery1": ("self_consumption", {"operation_mode_factor": 1.0}),
+                    "ev11": ("idle", {"operation_mode_factor": 0.0}),
+                },
+            ),
+            patch.object(HomeAssistantAdapter, "set_entity_state") as set_state,
+        ):
+            yield ad, set_state
+
+    @pytest.mark.asyncio
+    async def test_writes_configured_entities(self, adapter):
+        ad, set_state = adapter
+        await ad.update_data()
+        assert set_state.call_args_list == [
+            call("sensor.eos_costs_amt", 0.5),
+            call("sensor.eos_battery1", "self_consumption", {"operation_mode_factor": 1.0}),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_no_current_solution_keeps_last_values(self, adapter):
+        ad, set_state = adapter
+        with patch("akkudoktoreos.adapter.homeassistant.active_solution_values", return_value={}):
+            await ad.update_data()
+        set_state.assert_called_once_with(
+            "sensor.eos_battery1", "self_consumption", {"operation_mode_factor": 1.0}
+        )
+
+    @pytest.mark.asyncio
+    async def test_mqtt_connected_writes_nothing(self, adapter):
+        ad, set_state = adapter
+        with patch.object(MQTTAdapter, "publishes_to_homeassistant", return_value=True):
+            await ad.update_data()
+        set_state.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_writes_what_mqtt_does_not_publish(self, adapter):
+        ad, set_state = adapter
+        with patch.object(
+            MQTTAdapter,
+            "publishes_to_homeassistant",
+            side_effect=lambda key, device=False: key == "costs_amt",
+        ):
+            await ad.update_data()
+        assert [c.args[0] for c in set_state.call_args_list] == ["sensor.eos_battery1"]
+
+    @pytest.mark.asyncio
+    async def test_mqtt_not_connected_keeps_writing(self, adapter):
+        # e.g. broker down or login refused: Home Assistant still gets the values
+        ad, set_state = adapter
+        ad.config.adapter.provider = ["HomeAssistant", "MQTT"]
+        with patch.object(MQTTAdapter, "publishes_to_homeassistant", return_value=False):
+            await ad.update_data()
+        assert set_state.call_count == 2

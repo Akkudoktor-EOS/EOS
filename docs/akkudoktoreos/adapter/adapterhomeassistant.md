@@ -71,6 +71,9 @@ Entities written by EOS automatically appear in Home Assistant’s state machine
 
 * Entities created by EOS have **no unique ID**.
 * To use them properly in dashboards, history, or automations, wrap them in **template sensors**.
+* Alternatively, select the MQTT adapter as well, see the [MQTT adapter](#adapter-mqtt-page). It
+  publishes the entities with MQTT discovery; they then have a unique ID. While it publishes to
+  Home Assistant, the Home Assistant adapter writes no entities through the API.
 
 #### 3. Use EOS data
 

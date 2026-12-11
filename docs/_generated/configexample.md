@@ -20,6 +20,17 @@
            "nodered": {
                "host": "127.0.0.1",
                "port": 1880
+           },
+           "mqtt": {
+               "host": null,
+               "port": null,
+               "username": null,
+               "password": null,
+               "discovery_prefix": "homeassistant",
+               "base_topic": "eos",
+               "homeassistant_discovery": true,
+               "solution_keys": null,
+               "device_ids": null
            }
        },
        "cache": {
