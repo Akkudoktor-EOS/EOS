@@ -188,11 +188,15 @@ When reading configuration values and measurements from entity states, the adapt
 applies the following heuristics to convert the Home Assistant state into a suitable
 EOS value:
 
-* **Boolean `True`**: `["y", "yes", "on", "true", "home", "open"]`
-* **Boolean `False`**: `["n", "no", "off", "false", "closed"]`
+* **Boolean `True`**: `["y", "yes", "on", "true", "home", "open", "opening", "locked", "detected", "active"]`
+* **Boolean `False`**: `["n", "no", "off", "false", "closed", "closing", "unlocked", "not_home", "clear", "idle"]`
 * **`None`**: `["unavailable", "unknown", "none"]`
 * **`float`**: if the value can be converted to a floating-point number
 * **`str`**: if none of the above apply
+
+A measurement entity (device, load, grid export, grid import or PV production) that is
+`None` (unavailable, unknown or none) is skipped for this run without an error. Any non-numeric
+state, including the boolean ones, is reported as an error in the EOS log.
 
 ### Recommendation: value conversion in Home Assistant
 

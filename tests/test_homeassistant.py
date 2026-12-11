@@ -349,6 +349,8 @@ class _HomeAssistantAdapterHarness:
     """Provide synthetic adapter dependencies without a Home Assistant instance."""
 
     _update_data = HomeAssistantAdapter._update_data
+    _convert_entity_state = HomeAssistantAdapter._convert_entity_state
+    _read_measurement_value = HomeAssistantAdapter._read_measurement_value
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key
     )
@@ -427,6 +429,90 @@ class TestHomeAssistantDeviceMeasurementKeys:
         registered_keys = {"battery-1-soc-factor", "battery_1-soc-factor"}
 
         assert HomeAssistantAdapter._resolve_device_measurement_key(key, registered_keys) == key
+
+
+class TestHomeAssistantMeasurementEntities:
+    """Measurement readings of entities that report no usable state."""
+
+    @pytest.fixture(autouse=True)
+    def cec_databases(self):
+        """This adapter test needs no CEC reference-device data."""
+        yield None
+
+    GROUPS = [
+        "device_measurement_entity_ids",
+        "load_emr_entity_ids",
+        "grid_export_emr_entity_ids",
+        "grid_import_emr_entity_ids",
+        "pv_production_emr_entity_ids",
+    ]
+
+    def _adapter(self, group: str, state: str) -> _HomeAssistantAdapterHarness:
+        adapter = _HomeAssistantAdapterHarness("battery1-soc-factor", {"battery1-soc-factor"})
+        homeassistant = adapter.config.adapter.homeassistant
+        homeassistant.device_measurement_entity_ids = None
+        entity_id = "sensor.synthetic"
+        if group == "device_measurement_entity_ids":
+            homeassistant.device_measurement_entity_ids = {"battery1-soc-factor": entity_id}
+        else:
+            setattr(homeassistant, group, [entity_id])
+            adapter.config.measurement = SimpleNamespace(
+                load_emr_keys=None,
+                grid_export_emr_keys=None,
+                grid_import_emr_keys=None,
+                pv_production_emr_keys=None,
+            )
+        adapter.get_entity_state = lambda _entity_id: state
+        return adapter
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("group", "state"),
+        list(zip(GROUPS, ["unavailable", "unknown", "none", "unavailable", "unknown"])),
+    )
+    async def test_skips_entity_without_state(self, group, state, monkeypatch) -> None:
+        adapter = self._adapter(group, state)
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_not_awaited()
+        mock_logger.error.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("group", GROUPS)
+    async def test_stores_numeric_state(self, group) -> None:
+        adapter = self._adapter(group, "12.5")
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_awaited_once()
+        assert adapter.measurement.update_value.await_args.args[2] == 12.5
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["playing", "on"])
+    async def test_reports_non_numeric_state(self, state, monkeypatch) -> None:
+        adapter = self._adapter("load_emr_entity_ids", state)
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_not_awaited()
+        mock_logger.error.assert_called_once()
+        assert "sensor.synthetic" in mock_logger.error.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        ("state", "expected"), [("0", 0.0), ("12.5", 12.5), (" 3 ", 3.0), ("", None)]
+    )
+    def test_read_measurement_value(self, state, expected) -> None:
+        adapter = self._adapter("load_emr_entity_ids", state)
+
+        value = HomeAssistantAdapter._read_measurement_value(
+            cast(HomeAssistantAdapter, adapter), "sensor.synthetic"
+        )
+        assert value == expected
 
 
 class _ConfigEntityHarness:

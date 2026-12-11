@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   modelled ground snow depth dips below `snow_threshold_depth_cm` for a few hours. Before, one
   such row cleared the modules in the forecast until the next daylight measurement
   ([#1607](https://github.com/Akkudoktor-EOS/EOS/issues/1607)).
+- The Home Assistant adapter skips a measurement entity that is `unavailable`, `unknown` or `none`
+  instead of logging an error on every run. This applies to device measurements and the load, grid
+  export, grid import and PV production energy meter readings. Other non-numeric states are still
+  reported as errors.
+  [#1650](https://github.com/Akkudoktor-EOS/EOS/pull/1650)
 
 ## 0.4.0rc6
 
