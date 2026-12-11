@@ -992,6 +992,14 @@ of the past hours:
 - Persisting snow also slows the modelled slide rate. This fades back with
   `snow_feedback_memory_hours`, so a warm night after a covered day still clears
   the modules in the forecast.
+- Snow that the measurements confirmed (at least 20 % coverage) survives a dip in
+  the modelled ground snow depth: weather models switch their snow depth between
+  runs, often for hours without any melt. The coverage then only falls through
+  the slide model, through production that shows clearer modules, through fresh
+  snowfall, or once the modelled ground has been snow-free for twice
+  `snow_feedback_memory_hours` in a row. On flat modules, which the slide model
+  clears slowly, the forecast after a thaw can therefore keep some snow until
+  the first daylight measurement shows the clean modules.
 
 Intervals with possible snow are excluded from the calibration fit, so snow is
 never learned as a permanent model loss. Meter jumps larger than the plant can
