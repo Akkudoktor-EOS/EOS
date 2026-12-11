@@ -851,6 +851,8 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
 
     if eosstatus.eos_health is not None:
         last_run_datetime = eosstatus.eos_health["energy-management"]["last_run_datetime"]
+        if last_run_datetime is None:
+            last_run_datetime = "unknown"
     else:
         last_run_datetime = "unknown"
 
@@ -1890,6 +1892,8 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
         or eosstatus.eos_solution is None
         or eosstatus.eos_plan is None
         or eosstatus.eos_health is None
+        # No successful run since the start of EOS.
+        or eosstatus.eos_health["energy-management"]["last_run_datetime"] is None
         or compare_datetimes(
             to_datetime(eosstatus.eos_plan.generated_at),
             to_datetime(eosstatus.eos_health["energy-management"]["last_run_datetime"]),
