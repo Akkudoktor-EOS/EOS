@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -103,6 +104,23 @@ class TestServerSettingsValidation:
         config_eos.server.eosdash_port = 9001
         assert config_eos.server.port == 9000
         assert config_eos.server.eosdash_port == 9001
+
+
+def wait_for_eosdash(eosdash_server: str, timeout: float) -> int:
+    """Return the PID of the EOSdash that answers the health check."""
+    deadline = time.monotonic() + timeout
+    error = "no answer"
+    while True:
+        try:
+            response = requests.get(f"{eosdash_server}/eosdash/health", timeout=2)
+            if response.status_code == HTTPStatus.OK:
+                return response.json()["pid"]
+            error = f"{response.status_code}, {response.text}"
+        except requests.RequestException as ex:
+            error = str(ex)
+        if time.monotonic() >= deadline:
+            pytest.fail(f"Connection to {eosdash_server}/eosdash/health failed: {error}")
+        time.sleep(0.5)
 
 
 class TestServerStartStop:
@@ -292,6 +310,114 @@ class TestServerStartStop:
             )
             if starteosdash.eosdash_proc is not None:
                 await asyncio.wait_for(starteosdash.eosdash_proc.wait(), timeout=timeout)
+
+    @pytest.mark.skipif(os.name == "nt", reason="Needs POSIX signals")
+    @pytest.mark.asyncio
+    async def test_stop_eosdash_terminates_the_process(self, monkeypatch, tmp_path):
+        """EOSdash ends when EOS asks it to."""
+        monkeypatch.setenv("EOS_DIR", str(tmp_path))
+        monkeypatch.setenv("EOS_CONFIG_DIR", str(tmp_path))
+
+        from akkudoktoreos.server.rest import starteosdash
+
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import time; time.sleep(60)",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            monkeypatch.setattr(starteosdash, "eosdash_proc", process)
+
+            await starteosdash.stop_eosdash()
+
+            assert process.returncode == -signal.SIGTERM
+        finally:
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+
+    @pytest.mark.skipif(os.name == "nt", reason="Needs POSIX signals")
+    @pytest.mark.asyncio
+    async def test_stop_eosdash_kills_after_the_timeout(self, monkeypatch, tmp_path):
+        """EOSdash that ignores the request is killed when EOS waited long enough."""
+        monkeypatch.setenv("EOS_DIR", str(tmp_path))
+        monkeypatch.setenv("EOS_CONFIG_DIR", str(tmp_path))
+
+        from akkudoktoreos.server.rest import starteosdash
+
+        # The child prints when its handler ignores SIGTERM.
+        ignore_sigterm = (
+            "import signal, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            ignore_sigterm,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            stdout = process.stdout
+            assert stdout is not None
+            assert await stdout.readline() == b"ready\n"
+            monkeypatch.setattr(starteosdash, "eosdash_proc", process)
+            monkeypatch.setattr(starteosdash, "EOSDASH_STOP_TIMEOUT", 0.5)
+
+            await starteosdash.stop_eosdash()
+
+            assert process.returncode == -signal.SIGKILL
+        finally:
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+
+    @pytest.mark.skipif(os.name == "nt", reason="The stop of EOSdash is verified on POSIX only")
+    @pytest.mark.parametrize("stop", ["shutdown endpoint", "SIGTERM"])
+    def test_server_shutdown_stops_eosdash(self, server_setup_for_function, stop):
+        """The EOSdash that EOS started ends with EOS, and its port is closed."""
+        server = server_setup_for_function["server"]
+        eosdash_server = server_setup_for_function["eosdash_server"]
+        timeout = server_setup_for_function["timeout"]
+
+        eosdash = psutil.Process(wait_for_eosdash(eosdash_server, timeout))
+
+        if stop == "SIGTERM":
+            result = requests.get(f"{server}/v1/health", timeout=2)
+            assert result.status_code == HTTPStatus.OK
+            psutil.Process(result.json()["pid"]).send_signal(signal.SIGTERM)
+        else:
+            result = requests.post(f"{server}/v1/admin/server/shutdown", timeout=2)
+            assert result.status_code == HTTPStatus.OK
+
+        _, alive = psutil.wait_procs([eosdash], timeout=timeout)
+        assert not alive, "EOSdash outlived the EOS that started it"
+        with pytest.raises(requests.RequestException):
+            requests.get(f"{eosdash_server}/eosdash/health", timeout=2)
+
+    @pytest.mark.skipif(os.name == "nt", reason="Server restart not supported on Windows")
+    def test_server_restart_stops_the_old_eosdash(self, server_setup_for_function):
+        """After a restart the EOSdash of the new EOS serves the dashboard."""
+        server = server_setup_for_function["server"]
+        eosdash_server = server_setup_for_function["eosdash_server"]
+        timeout = server_setup_for_function["timeout"]
+
+        old_eosdash = psutil.Process(wait_for_eosdash(eosdash_server, timeout))
+
+        result = requests.post(f"{server}/v1/admin/server/restart", timeout=2)
+        assert result.status_code == HTTPStatus.OK
+        new_pid = result.json()["pid"]
+
+        _, alive = psutil.wait_procs([old_eosdash], timeout=timeout)
+        assert not alive, "The EOSdash from before the restart is still alive"
+
+        eosdash_pid = wait_for_eosdash(eosdash_server, timeout)
+        assert eosdash_pid != old_eosdash.pid
+        assert psutil.Process(eosdash_pid).ppid() == new_pid
 
     @pytest.mark.skipif(os.name == "nt", reason="Server restart not supported on Windows")
     def test_server_restart(self, server_setup_for_function, is_system_test, is_in_test_dir):
