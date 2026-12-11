@@ -16210,7 +16210,7 @@
             "type": "number",
             "exclusiveMinimum": 0.0,
             "title": "Snow Feedback Memory Hours",
-            "description": "When measured production shows more snow than modelled, the snow is assumed to slide off slower than the NREL model says. This damping fades back to the model's rate with this time constant after the last measurement.",
+            "description": "When measured production shows more snow than modelled, the snow is assumed to slide off slower than the NREL model says. This damping fades back to the model's rate with this time constant after the last measurement. Snow that measurements confirmed is not cleared by a modelled snow-free ground until the ground has been snow-free for twice this time in a row.",
             "default": 12.0,
             "examples": [
               12.0,
@@ -16782,7 +16782,7 @@
             "type": "number",
             "exclusiveMinimum": 0.0,
             "title": "Snow Feedback Memory Hours",
-            "description": "When measured production shows more snow than modelled, the snow is assumed to slide off slower than the NREL model says. This damping fades back to the model's rate with this time constant after the last measurement.",
+            "description": "When measured production shows more snow than modelled, the snow is assumed to slide off slower than the NREL model says. This damping fades back to the model's rate with this time constant after the last measurement. Snow that measurements confirmed is not cleared by a modelled snow-free ground until the ground has been snow-free for twice this time in a row.",
             "default": 12.0,
             "examples": [
               12.0,

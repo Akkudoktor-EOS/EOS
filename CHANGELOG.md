@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- The local PV forecast keeps snow coverage that measured production confirmed when the
+  modelled ground snow depth dips below `snow_threshold_depth_cm` for a few hours. Before, one
+  such row cleared the modules in the forecast until the next daylight measurement
+  ([#1607](https://github.com/Akkudoktor-EOS/EOS/issues/1607)).
+
 ## 0.4.0rc6
 
 ### Fixed
