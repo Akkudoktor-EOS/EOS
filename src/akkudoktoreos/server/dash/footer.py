@@ -4,7 +4,7 @@ from urllib.parse import urlunsplit
 import requests
 from loguru import logger
 from monsterui.daisy import Loading, LoadingT
-from monsterui.franken import A, ButtonT, DivFullySpaced, P
+from monsterui.franken import A, ButtonT, Div, P
 from requests.exceptions import RequestException
 
 import akkudoktoreos.server.dash.eosstatus as eosstatus
@@ -65,7 +65,7 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
         alive_cls = f"{ButtonT.primary} uk-link rounded-md"
     else:
         alive_cls = f"{ButtonT.secondary} uk-link rounded-md"
-    return DivFullySpaced(
+    return Div(
         P(
             alive_icon,
             A(alive, href=docs_url, target="_blank", cls=alive_cls),
@@ -94,5 +94,5 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
                 cls="uk-link",
             ),
         ),
-        cls="uk-padding-remove-top uk-padding-remove-botton",
+        cls="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 break-all",
     )

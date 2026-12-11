@@ -219,3 +219,57 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_selector(f"{planes} >> text=1 item")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
         assert dash.errors == []
+
+
+class TestResponsiveDashboard:
+    """Wide charts must not widen the surrounding dashboard on a phone."""
+
+    @pytest.mark.parametrize("width,scheme", [(390, "light"), (1366, "dark")])
+    def test_wide_chart_keeps_summary_and_navigation_in_view(
+        self, chromium: Browser, width: int, scheme: Literal["light", "dark"]
+    ) -> None:
+        from fasthtml.common import Div
+        from monsterui.core import FastHTML, Theme
+        from starlette.testclient import TestClient
+
+        from akkudoktoreos.server.dash.components import Page as DashboardPage
+
+        app = FastHTML(hdrs=Theme.green.headers())
+
+        @app.get("/")
+        def preview() -> Any:
+            return DashboardPage(
+                None,
+                {"Plan": "/plan", "Prediction": "/prediction", "Config": "/config"},
+                Div(
+                    Div(
+                        Div("Wide chart", style="width:640px;height:300px"),
+                        cls="overflow-x-auto",
+                        id="wide-chart",
+                    ),
+                    Div("Summary remains in view", id="summary"),
+                ),
+                "Status",
+                "/footer",
+            )
+
+        with TestClient(app) as client:
+            markup = client.get("/").text
+        context = chromium.new_context(
+            viewport={"width": width, "height": 900}, color_scheme=scheme
+        )
+        try:
+            page = context.new_page()
+            page.set_content(markup, wait_until="networkidle")
+            summary = page.locator("#summary").bounding_box()
+            assert summary is not None
+            assert summary["x"] >= 0
+            assert summary["x"] + summary["width"] <= width
+            for button in page.locator("button[hx-get]").all():
+                box = button.bounding_box()
+                assert box is not None
+                assert box["x"] + box["width"] <= width
+            if width < 640:
+                assert page.locator("#wide-chart").evaluate("e => e.scrollWidth > e.clientWidth")
+        finally:
+            context.close()

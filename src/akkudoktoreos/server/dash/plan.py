@@ -311,6 +311,14 @@ if (!window.eosdashAlign) {
     window.eosdashAlign = (pass = 0) => {
         const views = figures();
         if (!views.length) return;
+        // On narrow screens the chart scrolls independently of the summary cards.
+        if (window.matchMedia("(max-width: 767px)").matches) {
+            document.querySelectorAll("[data-time-axis]").forEach((el) => {
+                el.style.marginLeft = "0px";
+                el.style.marginRight = "0px";
+            });
+            return;
+        }
         const edges = views.map((view) => {
             const box = view.el.getBoundingClientRect();
             return {
@@ -931,6 +939,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         sizing_mode="stretch_width",
         y_range=Range1d(start=axis_ranges[main_axis][0], end=axis_ranges[main_axis][1]),
         height=400,
+        min_width=640,
     )
     # Energy and power on the left, factors and amounts on the right
     range_names = {main_axis: "default"}
@@ -1123,7 +1132,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
             ],
             # Spans the time axis of the chart (PLAN_ALIGN_SCRIPT)
             data_time_axis="true",
-            cls="grid grid-cols-4 gap-3",
+            cls="grid grid-cols-2 sm:grid-cols-4 gap-3",
         ),
     )
 
@@ -1206,10 +1215,19 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     return Div(
         totals,
         Div(
-            Bokeh(plot),
+            P("Scroll horizontally to explore the chart", cls="text-xs opacity-70 md:hidden"),
+            chart_options,
+            cls="flex items-center justify-between gap-2",
+        ),
+        Div(
+            Div(
+                Bokeh(plot),
+                cls="overflow-x-auto",
+                role="region",
+                aria_label="Optimization chart (scroll horizontally on small screens)",
+                tabindex="0",
+            ),
             totals_view,
-            # Top right corner of the chart background, left of the Bokeh toolbar
-            Div(chart_options, style="position: absolute; top: 21px; right: 48px; z-index: 20;"),
             cls="relative",
         ),
         Div(
@@ -1221,7 +1239,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
                 )(id=section_id, data_keep_open="true")
                 for section_id, title, rows in sections
             ],
-            cls="grid grid-cols-4 gap-3 items-start",
+            cls="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start",
         ),
         Script(PLAN_POPOVER_SCRIPT),
         Script(PLAN_ALIGN_SCRIPT),

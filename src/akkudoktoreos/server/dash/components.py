@@ -2,7 +2,7 @@ import json
 import re
 from typing import Any, Callable, Optional, Union
 
-from fasthtml.common import H1, Button, Div, Li, Select
+from fasthtml.common import H1, Button, Div, Li, Select, Span
 from monsterui.foundations import stringify
 from monsterui.franken import (  # Select: Does not work - using Select from FastHTML instead;; Button: Does not pass hx_vals - using Button from FastHTML instead
     H3,
@@ -1257,7 +1257,7 @@ def DashboardTrigger(*c: Any, cls: Optional[Union[str, tuple]] = None, **kwargs:
         Button: A styled `Button` component.
     """
     #   new_cls = f"{ButtonT.primary} uk-border-rounded uk-padding-small"
-    new_cls = "uk-btn uk-btn-primary uk-border-rounded uk-padding-medium"
+    new_cls = "uk-btn uk-btn-primary uk-border-rounded px-3 py-2 min-h-11"
     if cls:
         new_cls += f" {stringify(cls)}"
     kwargs["cls"] = new_cls
@@ -1277,7 +1277,7 @@ def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
     dash_items = [
         Li(
             DashboardTrigger(
-                H3(menu),
+                Span(menu, cls="text-base font-semibold"),
                 hx_get=request_url_for(path),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
@@ -1287,7 +1287,7 @@ def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
         )
         for menu, path in dashboard_items.items()
     ]
-    return Card(TabContainer(*dash_items, cls="gap-4"), alt=True)
+    return Card(TabContainer(*dash_items, cls="flex flex-wrap gap-2"), alt=True)
 
 
 def DashboardContent(content: Any) -> Card:
@@ -1300,7 +1300,10 @@ def DashboardContent(content: Any) -> Card:
         Card: A styled `Card` element containing the content.
     """
     return Card(
-        ScrollArea(Container(content, id="page-content"), cls="h-[75vh] w-full rounded-md"),
+        Div(
+            Container(content, id="page-content"),
+            cls="h-[75vh] w-full min-w-0 overflow-auto rounded-md",
+        ),
     )
 
 
