@@ -1363,6 +1363,7 @@ def Page(
             LanguageButton(tr("Apply"), type="submit", cls="uk-btn uk-btn-default"),
             action="eosdash/language",
             method="post",
+            enctype="application/x-www-form-urlencoded",
             cls="flex flex-wrap items-center justify-end gap-2",
         ),
         DashboardTabs(dashboard_items),

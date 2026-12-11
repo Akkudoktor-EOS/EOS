@@ -224,8 +224,11 @@ class TestEOSdashInBrowser:
         """Explicit selection survives reload and applies to subsequent HTMX requests."""
         for language, heading in [("de", "Sprache"), ("en", "Language")]:
             dash.page.select_option("#dashboard-language", language)
-            with dash.page.expect_navigation(wait_until="networkidle"):
-                dash.page.locator("form[action='eosdash/language'] button").click()
+            with dash.page.expect_response(lambda response: response.request.method == "POST") as submitted:
+                with dash.page.expect_navigation(wait_until="networkidle"):
+                    dash.page.locator("form[action='eosdash/language'] button").click()
+            assert submitted.value.status == 303
+            assert submitted.value.request.headers["content-type"].startswith("application/x-www-form-urlencoded")
             assert dash.page.locator("html").get_attribute("lang") == language
             assert dash.page.locator("label[for='dashboard-language']").inner_text() == heading
             assert dash.open_tab("/eosdash/wizard") == 200

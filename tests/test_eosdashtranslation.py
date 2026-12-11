@@ -5,10 +5,10 @@ import asyncio
 import json
 from pathlib import Path
 from string import Formatter
-from typing import Any
+from typing import Sequence
 
 from starlette.requests import Request
-from starlette.types import Scope, Receive, Send
+from starlette.types import Message, Scope, Receive, Send
 
 import pytest
 from starlette.applications import Starlette
@@ -61,7 +61,7 @@ class TestTranslate:
                     continue
                 original = call.args[0].value
                 assert original in GERMAN, (path, original)
-                def fields(value: str) -> list[tuple[str, str, str | None]]:
+                def fields(value: str) -> list[tuple[str, str | None, str | None]]:
                     return sorted((field, spec, conv) for _, field, spec, conv in formatter.parse(value) if field is not None)
                 assert fields(original) == fields(GERMAN[original]), original
 
@@ -99,7 +99,7 @@ class TestTranslate:
                 return translate("Battery")
             finally:
                 LANGUAGE.reset(token)
-        async def run() -> list[str]:
+        async def run() -> Sequence[str]:
             return await asyncio.gather(render("de"), render("en"))
         assert asyncio.run(run()) == ["Batterie", "Battery"]
 
@@ -121,9 +121,9 @@ class TestLanguageMiddleware:
         async def fail(scope: Scope, receive: Receive, send: Send) -> None:
             assert LANGUAGE.get() == "de"
             raise RuntimeError("render failed")
-        async def receive() -> dict[str, Any]:
+        async def receive() -> Message:
             return {"type": "http.request", "body": b""}
-        async def send(message: dict[str, Any]) -> None:
+        async def send(message: Message) -> None:
             pass
         async def run() -> None:
             scope = {"type": "http", "headers": [(b"accept-language", b"de")]}
