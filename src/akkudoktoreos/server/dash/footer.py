@@ -9,6 +9,7 @@ from requests.exceptions import RequestException
 
 import akkudoktoreos.server.dash.eosstatus as eosstatus
 from akkudoktoreos.core.coreabc import get_config
+from akkudoktoreos.server.dash.translation import translate as tr
 
 
 def get_alive(eos_host: str, eos_port: Union[str, int]) -> str:
@@ -30,7 +31,7 @@ def get_alive(eos_host: str, eos_port: Union[str, int]) -> str:
             alive = eosstatus.eos_health["status"]
         else:
             eosstatus.eos_health = None
-            alive = f"Server responded with status code: {result.status_code}"
+            alive = tr("Server responded with status code: {value0}", value0=result.status_code)
     except RequestException as e:
         warning_msg = f"{e}"
         logger.warning(warning_msg)
@@ -72,7 +73,7 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
         ),
         P(
             A(
-                "Documentation",
+                tr("Documentation"),
                 href="https://akkudoktor-eos.readthedocs.io/en/latest/",
                 target="_blank",
                 cls="uk-link",
@@ -80,7 +81,7 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
         ),
         P(
             A(
-                "Issues",
+                tr("Issues"),
                 href="https://github.com/Akkudoktor-EOS/EOS/issues",
                 target="_blank",
                 cls="uk-link",

@@ -3,6 +3,21 @@ import re
 from typing import Any, Callable, Optional, Union
 
 from fasthtml.common import H1, Button, Div, Li, Select
+from fasthtml.common import (
+    Button as LanguageButton,
+)
+from fasthtml.common import (
+    Form as LanguageForm,
+)
+from fasthtml.common import (
+    Label as LanguageLabel,
+)
+from fasthtml.common import (
+    Option as LanguageOption,
+)
+from fasthtml.common import (
+    Select as LanguageSelect,
+)
 from monsterui.foundations import stringify
 from monsterui.franken import (  # Select: Does not work - using Select from FastHTML instead;; Button: Does not pass hx_vals - using Button from FastHTML instead
     H3,
@@ -30,6 +45,8 @@ from monsterui.franken import (  # Select: Does not work - using Select from Fas
 
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.translation import LANGUAGE
+from akkudoktoreos.server.dash.translation import translate as tr
 
 # ---------------------------------------------------------------------------
 # HTMX CONTEXT
@@ -94,7 +111,7 @@ def ScrollArea(
         tabindex="0",
         data_orientation=orientation,
         data_ref_scrollarea=True,
-        aria_label="Scrollable content",
+        aria_label=tr("Scrollable content"),
         **kwargs,
     )
 
@@ -225,7 +242,11 @@ def UpdateError(error_text: str) -> Div:
     short = None
     match = re.search(r"validation error for [^\n]+\n([^\n]+)\n\s+([^\[]+)", error_text)
     if match:
-        short = f"Validation error: {match.group(1).strip()}: {match.group(2).strip()}"
+        short = tr(
+            "Validation error: {value0}: {value1}",
+            value0=match.group(1).strip(),
+            value1=match.group(2).strip(),
+        )
     if not short:
         short = error_text.splitlines()[0].strip()
 
@@ -277,7 +298,7 @@ def make_config_update_form() -> Callable[[str, str], Grid]:
         config_id = config_name.lower().replace(".", "-")
 
         return Grid(
-            DivRAligned(P("update")),
+            DivRAligned(P(tr("update"))),
             Grid(
                 Form(
                     Input(value="update", type="hidden", id="action"),
@@ -311,10 +332,10 @@ def make_config_update_value_form(
         config_id = config_name.lower().replace(".", "-")
 
         return Grid(
-            DivRAligned(P("update value")),
+            DivRAligned(P(tr("update value"))),
             DivHStacked(
                 ConfigButton(
-                    "Set",
+                    tr("Set"),
                     hx_put=request_url_for("/eosdash/configuration"),
                     hx_target="#page-content",
                     hx_swap="innerHTML",
@@ -328,7 +349,7 @@ def make_config_update_value_form(
                     hx_include=HTMX_INCLUDE,
                 ),
                 Select(
-                    Option("Select a value...", value="", selected=True, disabled=True),
+                    Option(tr("Select a value..."), value="", selected=True, disabled=True),
                     *[
                         Option(
                             val,
@@ -381,12 +402,12 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
         config_id = config_name.lower().replace(".", "-")
 
         return Grid(
-            DivRAligned(P("update list")),
+            DivRAligned(P(tr("update list"))),
             Grid(
                 # Form to add new value to list
                 DivHStacked(
                     ConfigButton(
-                        "Add",
+                        tr("Add"),
                         hx_put=request_url_for("/eosdash/configuration"),
                         hx_target="#page-content",
                         hx_swap="innerHTML",
@@ -403,7 +424,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                         hx_include=HTMX_INCLUDE,
                     ),
                     Select(
-                        Option("Select a value...", value="", selected=True, disabled=True),
+                        Option(tr("Select a value..."), value="", selected=True, disabled=True),
                         *[
                             Option(val, value=val, disabled=val in current_values)
                             for val in available_values
@@ -417,7 +438,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                 # Form to delete value from list
                 DivHStacked(
                     ConfigButton(
-                        "Delete",
+                        tr("Delete"),
                         hx_put=request_url_for("/eosdash/configuration"),
                         hx_target="#page-content",
                         hx_swap="innerHTML",
@@ -433,7 +454,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                         hx_include=HTMX_INCLUDE,
                     ),
                     Select(
-                        Option("Select a value...", value="", selected=True, disabled=True),
+                        Option(tr("Select a value..."), value="", selected=True, disabled=True),
                         *[Option(val, value=val) for val in current_values],
                         id=f"{config_id}-delete-value-select",
                         name=f"{config_id}_selected_delete_value",  # Name of hidden input with selected value
@@ -480,10 +501,10 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
         current = "" if parsed is None else str(parsed)
 
         return Grid(
-            DivRAligned(P("update value")),
+            DivRAligned(P(tr("update value"))),
             DivHStacked(
                 ConfigButton(
-                    "Set",
+                    tr("Set"),
                     hx_put=request_url_for("/eosdash/configuration"),
                     hx_target="#page-content",
                     hx_swap="innerHTML",
@@ -496,7 +517,7 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
                 ),
                 Div(
                     Input(
-                        placeholder="Type to search…",
+                        placeholder=tr("Type to search…"),
                         id=f"{config_id}-lazy-search",
                         autocomplete="off",
                         hx_get=request_url_for(f"/eosdash/configuration/options/{options_source}"),
@@ -515,7 +536,9 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
                     Select(
                         Option(current, value=current, selected=True)
                         if current
-                        else Option("Select a value...", value="", selected=True, disabled=True),
+                        else Option(
+                            tr("Select a value..."), value="", selected=True, disabled=True
+                        ),
                         id=select_id,
                         name=select_name,
                         required=True,
@@ -551,12 +574,12 @@ def make_config_update_map_form(
         config_id = config_name.lower().replace(".", "-")
 
         return Grid(
-            DivRAligned(P("update map")),
+            DivRAligned(P(tr("update map"))),
             Grid(
                 # Add / update key-value pair
                 DivHStacked(
                     ConfigButton(
-                        "Set",
+                        tr("Set"),
                         hx_put=request_url_for("/eosdash/configuration"),
                         hx_target="#page-content",
                         hx_swap="innerHTML",
@@ -577,7 +600,7 @@ def make_config_update_map_form(
                     ),
                     (
                         Select(
-                            Option("Select key...", value="", selected=True, disabled=True),
+                            Option(tr("Select key..."), value="", selected=True, disabled=True),
                             *[Option(k, value=k) for k in (sorted(available_keys) or [])],
                             name=f"{config_id}_set_key",
                             cls="border rounded px-3 py-2 col-span-2",
@@ -585,14 +608,14 @@ def make_config_update_map_form(
                         if available_keys
                         else Input(
                             name=f"{config_id}_set_key",
-                            placeholder="Key",
+                            placeholder=tr("Key"),
                             required=True,
                             cls="border rounded px-3 py-2 col-span-2",
                         ),
                     ),
                     (
                         Select(
-                            Option("Select value...", value="", selected=True, disabled=True),
+                            Option(tr("Select value..."), value="", selected=True, disabled=True),
                             *[Option(k, value=k) for k in (sorted(available_values) or [])],
                             name=f"{config_id}_set_value",
                             cls="border rounded px-3 py-2 col-span-2",
@@ -600,7 +623,7 @@ def make_config_update_map_form(
                         if available_values
                         else Input(
                             name=f"{config_id}_set_value",
-                            placeholder="Value",
+                            placeholder=tr("Value"),
                             required=True,
                             cls="border rounded px-3 py-2 col-span-2",
                         ),
@@ -609,7 +632,7 @@ def make_config_update_map_form(
                 # Delete key
                 DivHStacked(
                     ConfigButton(
-                        "Delete",
+                        tr("Delete"),
                         hx_put=request_url_for("/eosdash/configuration"),
                         hx_target="#page-content",
                         hx_swap="innerHTML",
@@ -628,7 +651,7 @@ def make_config_update_map_form(
                         hx_include=HTMX_INCLUDE,
                     ),
                     Select(
-                        Option("Select key...", value="", selected=True, disabled=True),
+                        Option(tr("Select key..."), value="", selected=True, disabled=True),
                         *[Option(k, value=k) for k in sorted(current_map.keys())],
                         name=f"{config_id}_delete_key",
                         required=True,
@@ -672,14 +695,14 @@ def make_config_update_time_windows_windows_form(
         "6 – Sunday",
     ]
 
-    DOW_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    DOW_SHORT = [tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun")]
 
     def _dow_select(name: str, current: Optional[int]) -> Select:
         """Render a day-of-week dropdown pre-selected to *current*."""
         return Select(
-            Option("— any day —", value="", selected=(current is None)),
+            Option(tr("— any day —"), value="", selected=(current is None)),
             *[
-                Option(lbl, value=str(i), selected=(current == i))
+                Option(tr(lbl), value=str(i), selected=(current == i))
                 for i, lbl in enumerate(DOW_LABELS)
             ],
             name=name,
@@ -702,26 +725,26 @@ def make_config_update_time_windows_windows_form(
     ]
 
     MONTH_SHORT = [
-        "Jan",
-        "Feb",
-        "Mar",
-        "Apr",
-        "May",
-        "Jun",
-        "Jul",
-        "Aug",
-        "Sep",
-        "Oct",
-        "Nov",
-        "Dec",
+        tr("Jan"),
+        tr("Feb"),
+        tr("Mar"),
+        tr("Apr"),
+        tr("May"),
+        tr("Jun"),
+        tr("Jul"),
+        tr("Aug"),
+        tr("Sep"),
+        tr("Oct"),
+        tr("Nov"),
+        tr("Dec"),
     ]
 
     def _month_select(name: str, current: Optional[int]) -> Select:
         """Render a month dropdown pre-selected to *current*."""
         return Select(
-            Option("— any month —", value="", selected=(current is None)),
+            Option(tr("— any month —"), value="", selected=(current is None)),
             *[
-                Option(lbl, value=str(i), selected=(current == i))
+                Option(tr(lbl), value=str(i), selected=(current == i))
                 for i, lbl in enumerate(MONTH_LABELS, start=1)
             ],
             name=name,
@@ -737,7 +760,9 @@ def make_config_update_time_windows_windows_form(
         dur = win.get("duration") or None
         end_time = win.get("end_time") or None
         if dur and end_time:
-            time_text = f"{start}  ·  +{dur}  or  until {end_time}"
+            time_text = tr(
+                "{start}  ·  +{duration}  or  until {end}", start=start, duration=dur, end=end_time
+            )
         elif end_time:
             time_text = f"{start}  →  {end_time}"
         else:
@@ -804,7 +829,7 @@ def make_config_update_time_windows_windows_form(
                 Div(
                     ConfigButton(
                         UkIcon("trash-2"),
-                        " Confirm delete",
+                        tr(" Confirm delete"),
                         hx_put=request_url_for("/eosdash/configuration"),
                         hx_target="#page-content",
                         hx_swap="innerHTML",
@@ -830,7 +855,7 @@ def make_config_update_time_windows_windows_form(
 
             save_button = ConfigButton(
                 UkIcon("save"),
-                " Save",
+                tr(" Save"),
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
@@ -869,19 +894,19 @@ def make_config_update_time_windows_windows_form(
                 Input(
                     value=win.get("start_time", ""),
                     name=f"{wid}_start_time",
-                    placeholder="e.g. 08:00",
+                    placeholder=tr("e.g. 08:00"),
                     cls="border rounded px-2 py-1 text-sm",
                 ),
                 Input(
                     value=win.get("duration", ""),
                     name=f"{wid}_duration",
-                    placeholder="e.g. 8 hours",
+                    placeholder=tr("e.g. 8 hours"),
                     cls="border rounded px-2 py-1 text-sm",
                 ),
                 Input(
                     value=win.get("end_time", "") or "",
                     name=f"{wid}_end_time",
-                    placeholder="e.g. 06:00 (optional)",
+                    placeholder=tr("e.g. 06:00 (optional)"),
                     cls="border rounded px-2 py-1 text-sm",
                 ),
             ]
@@ -907,7 +932,7 @@ def make_config_update_time_windows_windows_form(
                 Input(
                     value=win.get("locale") or "",
                     name=f"{wid}_locale",
-                    placeholder="e.g. de",
+                    placeholder=tr("e.g. de"),
                     cls="border rounded px-2 py-1 text-sm",
                 ),
             ]
@@ -939,23 +964,23 @@ def make_config_update_time_windows_windows_form(
         add_wid = f"{config_id}_new"
 
         header_cols = [
-            P("start time *", cls="text-xs text-muted-foreground font-semibold"),
-            P("duration", cls="text-xs text-muted-foreground font-semibold"),
-            P("end time", cls="text-xs text-muted-foreground font-semibold"),
+            P(tr("start time *"), cls="text-xs text-muted-foreground font-semibold"),
+            P(tr("duration"), cls="text-xs text-muted-foreground font-semibold"),
+            P(tr("end time"), cls="text-xs text-muted-foreground font-semibold"),
         ]
         add_input_cols = [
             Input(
-                placeholder="e.g. 08:00 Europe/Berlin",
+                placeholder=tr("e.g. 08:00 Europe/Berlin"),
                 name=f"{add_wid}_start_time",
                 cls="border rounded px-2 py-1 text-sm",
             ),
             Input(
-                placeholder="e.g. 8 hours",
+                placeholder=tr("e.g. 8 hours"),
                 name=f"{add_wid}_duration",
                 cls="border rounded px-2 py-1 text-sm",
             ),
             Input(
-                placeholder="e.g. 06:00 (optional)",
+                placeholder=tr("e.g. 06:00 (optional)"),
                 name=f"{add_wid}_end_time",
                 cls="border rounded px-2 py-1 text-sm",
             ),
@@ -966,7 +991,7 @@ def make_config_update_time_windows_windows_form(
             )
             add_input_cols.append(
                 Input(
-                    placeholder="e.g. 0.288",
+                    placeholder=tr("e.g. 0.288"),
                     name=f"{add_wid}_value",
                     type="number",
                     step="0.001",
@@ -974,21 +999,21 @@ def make_config_update_time_windows_windows_form(
                 )
             )
         header_cols += [
-            P("day of week", cls="text-xs text-muted-foreground font-semibold"),
-            P("month", cls="text-xs text-muted-foreground font-semibold"),
-            P("date (YYYY-MM-DD)", cls="text-xs text-muted-foreground font-semibold"),
-            P("locale", cls="text-xs text-muted-foreground font-semibold"),
+            P(tr("day of week"), cls="text-xs text-muted-foreground font-semibold"),
+            P(tr("month"), cls="text-xs text-muted-foreground font-semibold"),
+            P(tr("date (YYYY-MM-DD)"), cls="text-xs text-muted-foreground font-semibold"),
+            P(tr("locale"), cls="text-xs text-muted-foreground font-semibold"),
         ]
         add_input_cols += [
             _dow_select(f"{add_wid}_dow", None),
             _month_select(f"{add_wid}_month", None),
             Input(
-                placeholder="e.g. 2025-12-24",
+                placeholder=tr("e.g. 2025-12-24"),
                 name=f"{add_wid}_date",
                 cls="border rounded px-2 py-1 text-sm",
             ),
             Input(
-                placeholder="e.g. de",
+                placeholder=tr("e.g. de"),
                 name=f"{add_wid}_locale",
                 cls="border rounded px-2 py-1 text-sm",
             ),
@@ -1008,7 +1033,7 @@ def make_config_update_time_windows_windows_form(
             Grid(*add_input_cols, cols=num_cols),
             ConfigButton(
                 UkIcon("plus"),
-                " Add window",
+                tr(" Add window"),
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
@@ -1047,13 +1072,14 @@ def make_config_update_time_windows_windows_form(
         )
 
         return Grid(
-            DivRAligned(P("update time windows")),
+            DivRAligned(P(tr("update time windows"))),
             Grid(
                 *window_rows,
-                P("Add new window", cls="text-sm font-semibold mt-3 mb-1"),
+                P(tr("Add new window"), cls="text-sm font-semibold mt-3 mb-1"),
                 P(
-                    "* required  |  date, day_of_week and month apply to the start date. "
-                    "Overnight windows remain applicable after midnight.",
+                    tr(
+                        "* required  |  date, day_of_week and month apply to the start date. Overnight windows remain applicable after midnight."
+                    ),
                     cls="text-xs text-muted-foreground mb-1",
                 ),
                 add_section,
@@ -1117,7 +1143,7 @@ def ConfigCard(
         update_form = update_form_factory(config_name, update_value)
     if deprecated:
         if isinstance(deprecated, bool):
-            deprecated = "Deprecated"
+            deprecated = tr("Deprecated")
     return Card(
         Details(
             Summary(
@@ -1150,13 +1176,13 @@ def ConfigCard(
             else None,
             Grid(
                 P(deprecated),
-                P("DEPRECATED!"),
+                P(tr("DEPRECATED!")),
             )
             if deprecated
             else None,
             # Default
             Grid(
-                DivRAligned(P("default")),
+                DivRAligned(P(tr("default"))),
                 P(default),
             )
             if read_only == "rw" and not deprecated
@@ -1165,7 +1191,7 @@ def ConfigCard(
             update_form if read_only == "rw" and not deprecated else None,
             # Last error
             Grid(
-                DivRAligned(P("update error")),
+                DivRAligned(P(tr("update error"))),
                 UpdateError(update_error),
             )
             if update_error
@@ -1277,7 +1303,7 @@ def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
     dash_items = [
         Li(
             DashboardTrigger(
-                H3(menu),
+                H3(tr(menu)),
                 hx_get=request_url_for(path),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
@@ -1325,6 +1351,20 @@ def Page(
     """
     return Container(
         DashboardHeader(title),
+        LanguageForm(
+            LanguageLabel(tr("Language"), fr="dashboard-language"),
+            LanguageSelect(
+                LanguageOption("Deutsch", value="de", selected=LANGUAGE.get() == "de"),
+                LanguageOption("English", value="en", selected=LANGUAGE.get() == "en"),
+                id="dashboard-language",
+                name="language",
+                cls="uk-select w-auto",
+            ),
+            LanguageButton(tr("Apply"), type="submit", cls="uk-btn uk-btn-default"),
+            action="eosdash/language",
+            method="post",
+            cls="flex flex-wrap items-center justify-end gap-2",
+        ),
         DashboardTabs(dashboard_items),
         DashboardContent(content),
         DashboardFooter(footer_content, path=footer_path),

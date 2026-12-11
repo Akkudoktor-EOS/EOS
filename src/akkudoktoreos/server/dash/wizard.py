@@ -48,6 +48,7 @@ from akkudoktoreos.server.dash.configuration import (
 )
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.translation import translate as tr
 
 WIZARD_PATH = "/eosdash/wizard"
 
@@ -138,7 +139,7 @@ def check_location(config_details: dict[str, dict]) -> list[str]:
     latitude = config_value(config_details, "general.latitude")
     longitude = config_value(config_details, "general.longitude")
     if latitude is None or longitude is None:
-        return ["Latitude and longitude are not set."]
+        return [tr("Latitude and longitude are not set.")]
 
     todo = []
     try:
@@ -150,13 +151,18 @@ def check_location(config_details: dict[str, dict]) -> list[str]:
         defaults = None
     if defaults == (latitude, longitude):
         todo.append(
-            f"Latitude and longitude are still the default values ({latitude}, {longitude}). "
-            "Set the location of your home."
+            tr(
+                "Latitude and longitude are still the default values ({value0}, {value1}). Set the location of your home.",
+                value0=latitude,
+                value1=longitude,
+            )
         )
     if not config_value(config_details, "general.timezone"):
         todo.append(
-            "EOS has no time zone for this location. Check latitude and longitude or set "
-            "general.timezone_override."
+            tr(
+                "EOS has no time zone for this location. Check latitude and longitude or set "
+                "general.timezone_override."
+            )
         )
     return todo
 
@@ -206,8 +212,10 @@ def check_pv(config_details: dict[str, dict]) -> list[str]:
     provider = config_value(config_details, "pvforecast.provider")
     if not provider:
         return [
-            "No PV forecast provider is selected, so EOS plans without PV yield. "
-            "Leave it like this only if you have no PV system."
+            tr(
+                "No PV forecast provider is selected, so EOS plans without PV yield. "
+                "Leave it like this only if you have no PV system."
+            )
         ]
     if provider in PV_PLANES_PROVIDERS:
         planes = config_value(config_details, "pvforecast.planes") or []
@@ -223,7 +231,7 @@ def check_pv(config_details: dict[str, dict]) -> list[str]:
 def check_weather(config_details: dict[str, dict]) -> list[str]:
     """Report what is still to do for the weather forecast."""
     if not config_value(config_details, "weather.provider"):
-        return ["No weather provider is selected."]
+        return [tr("No weather provider is selected.")]
     return []
 
 
@@ -233,8 +241,10 @@ def check_prices(config_details: dict[str, dict]) -> list[str]:
     provider = config_value(config_details, "elecprice.provider")
     if not provider:
         todo.append(
-            "No electricity price provider is selected. EOS needs the price of electricity "
-            "from the grid to optimize."
+            tr(
+                "No electricity price provider is selected. EOS needs the price of electricity "
+                "from the grid to optimize."
+            )
         )
     elif provider == "ElecPriceFixed":
         todo += _missing(
@@ -252,13 +262,15 @@ def check_prices(config_details: dict[str, dict]) -> list[str]:
             "feedin_percent_amt",
         )
     ):
-        todo.append("ElecFeeFixed is selected, but no fee is set.")
+        todo.append(tr("ElecFeeFixed is selected, but no fee is set."))
 
     provider = config_value(config_details, "feedintariff.provider")
     if not provider:
         todo.append(
-            "No feed-in tariff provider is selected. Select one if you are paid for the "
-            "energy you feed into the grid."
+            tr(
+                "No feed-in tariff provider is selected. Select one if you are paid for the "
+                "energy you feed into the grid."
+            )
         )
     elif provider == "FeedInTariffFixed":
         todo += _missing(
@@ -272,7 +284,9 @@ def check_load(config_details: dict[str, dict]) -> list[str]:
     provider = config_value(config_details, "load.provider")
     if not provider:
         return [
-            "No load provider is selected. EOS needs a forecast of your consumption to optimize."
+            tr(
+                "No load provider is selected. EOS needs a forecast of your consumption to optimize."
+            )
         ]
     if provider in ("LoadAkkudoktor", "LoadAkkudoktorAdjusted"):
         todo = _missing(config_details, "load.loadakkudoktor.loadakkudoktor_year_energy_kwh")
@@ -295,8 +309,10 @@ def check_devices(config_details: dict[str, dict]) -> list[str]:
         for kind in ("batteries", "electric_vehicles", "home_appliances")
     ):
         return [
-            "No battery, electric vehicle or home appliance is configured, so there is "
-            "nothing EOS can schedule."
+            tr(
+                "No battery, electric vehicle or home appliance is configured, so there is "
+                "nothing EOS can schedule."
+            )
         ]
     # The packaged profiles are generic: the unit has to give its size
     todo = []
@@ -326,9 +342,10 @@ def check_measurements(config_details: dict[str, dict]) -> list[str]:
     if not providers:
         devices = f" of {', '.join(device_ids)}" if device_ids else ""
         return [
-            "No adapter is selected, so no source for the state of charge"
-            f"{devices} is known. Select an adapter, or make sure your own system sends the "
-            "state of charge with PUT /v1/measurement/value."
+            tr(
+                "No adapter is selected, so no source for the state of charge{value0} is known. Select an adapter, or make sure your own system sends the state of charge with PUT /v1/measurement/value.",
+                value0=devices,
+            )
         ]
     # The mapping of the Home Assistant adapter is checked in the Home Assistant step
     return []
@@ -359,8 +376,11 @@ def check_homeassistant(config_details: dict[str, dict]) -> list[str]:
             key = f"{device_id}-soc-factor"
             if not entity_ids.get(key):
                 todo.append(
-                    f"No Home Assistant entity is set for the state of charge of {device_id} "
-                    f"({key}) in adapter.homeassistant.device_measurement_entity_ids."
+                    tr(
+                        "No Home Assistant entity is set for the state of charge of {value0} ({value1}) in adapter.homeassistant.device_measurement_entity_ids.",
+                        value0=device_id,
+                        value1=key,
+                    )
                 )
 
     if _is_empty(
@@ -941,10 +961,25 @@ def save_config(eos_host: str, eos_port: Union[str, int]) -> Any:
             detail = result.json().get("detail", result.text)
         except ValueError:
             detail = result.text
-        return Error(f"Can not save the configuration on '{eos_host}': {e}, {detail}")
+        return Error(
+            tr(
+                "Can not save the configuration on '{value0}': {value1}, {value2}",
+                value0=eos_host,
+                value1=e,
+                value2=detail,
+            )
+        )
     except Exception as e:
-        return Error(f"Can not save the configuration on '{eos_host}': {e}")
-    return Success(f"Saved the configuration to '{config_file_path}' on '{eos_host}'.")
+        return Error(
+            tr("Can not save the configuration on '{value0}': {value1}", value0=eos_host, value1=e)
+        )
+    return Success(
+        tr(
+            "Saved the configuration to '{value0}' on '{value1}'.",
+            value0=config_file_path,
+            value1=eos_host,
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -967,7 +1002,7 @@ def _step_button(label: Any, step: WizardStep, **kwargs: Any) -> Any:
 def _todo_list(todo: list[str]) -> Any:
     """What is still to do in a step, or that nothing is left to do."""
     if not todo:
-        return DivLAligned(UkIcon("circle-check"), P("Nothing left to do in this step."))
+        return DivLAligned(UkIcon("circle-check"), P(tr("Nothing left to do in this step.")))
     return Div(
         *[DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(item)) for item in todo],
         cls="space-y-2",
@@ -988,7 +1023,9 @@ def WizardSteps(current: WizardStep, config_details: dict[str, dict]) -> Card:
         badges.append(
             Div(
                 Badge(
-                    icon, f"{number + 1}. {step.title}", "accent" if step is current else "muted"
+                    icon,
+                    f"{number + 1}. {tr(step.title)}",
+                    "accent" if step is current else "muted",
                 ),
                 hx_get=request_url_for(WIZARD_PATH),
                 hx_target="#page-content",
@@ -1001,13 +1038,22 @@ def WizardSteps(current: WizardStep, config_details: dict[str, dict]) -> Card:
     return Card(
         Div(*badges, cls="flex flex-wrap gap-2"),
         DivHStacked(
-            _step_button("Back", WIZARD_STEPS[index - 1], id="wizard-back") if index > 0 else None,
-            _step_button("Next", WIZARD_STEPS[index + 1], id="wizard-next")
+            _step_button(tr("Back"), WIZARD_STEPS[index - 1], id="wizard-back")
+            if index > 0
+            else None,
+            _step_button(tr("Next"), WIZARD_STEPS[index + 1], id="wizard-next")
             if index + 1 < len(WIZARD_STEPS)
             else None,
             cls="gap-2 mt-4",
         ),
-        header=H3(f"Step {index + 1} of {len(WIZARD_STEPS)}: {current.title}"),
+        header=H3(
+            tr(
+                "Step {value0} of {value1}: {value2}",
+                value0=index + 1,
+                value1=len(WIZARD_STEPS),
+                value2=tr(current.title),
+            )
+        ),
     )
 
 
@@ -1045,13 +1091,13 @@ def Wizard(
 
     content: list[Any] = [
         WizardSteps(step, config_details),
-        Card(Markdown(step.intro)),
+        Card(Markdown(tr(step.intro))),
     ]
     if step.example:
-        content.append(Card(Markdown(step.example), header=H3("Example")))
+        content.append(Card(Markdown(tr(step.example)), header=H3(tr("Example"))))
 
     if step.check:
-        content.append(Card(_todo_list(step_todo(step, config_details)), header=H3("Status")))
+        content.append(Card(_todo_list(step_todo(step, config_details)), header=H3(tr("Status"))))
 
     for name in step_config_names(step, config_details):
         card = config_card(config_details[name], config_details)
@@ -1061,20 +1107,20 @@ def Wizard(
     if step is WIZARD_STEPS[-1]:
         summary = [
             Div(
-                P(f"{WIZARD_STEPS.index(other) + 1}. {other.title}", cls="font-bold"),
+                P(f"{WIZARD_STEPS.index(other) + 1}. {tr(other.title)}", cls="font-bold"),
                 _todo_list(step_todo(other, config_details)),
                 cls="space-y-2",
             )
             for other in WIZARD_STEPS
             if other.check
         ]
-        content.append(Card(*summary, header=H3("Status"), cls="space-y-4"))
+        content.append(Card(*summary, header=H3(tr("Status")), cls="space-y-4"))
         content.append(
             Card(
                 DivHStacked(
                     Div(
                         ConfigButton(
-                            "Save configuration",
+                            tr("Save configuration"),
                             hx_post=request_url_for(WIZARD_PATH),
                             hx_target="#page-content",
                             hx_swap="innerHTML",

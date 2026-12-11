@@ -29,6 +29,7 @@ from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.eosstatus import eos_pvlib_cec_names, eos_server_address
 from akkudoktoreos.server.dash.itemscard import ConfigItemsCard
 from akkudoktoreos.server.dash.mapcard import ConfigMapCard
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.uihints import (
     LAZY_OPTIONS_SOURCES,
     UI_HINTS,
@@ -88,7 +89,7 @@ def get_nested_value(
             elif isinstance(current, list):
                 current = current[int(key)]
             else:
-                raise KeyError(f"Invalid key or index: {key}")
+                raise KeyError(tr("Invalid key or index: {value0}", value0=key))
         return current
     except (KeyError, IndexError, TypeError):
         return default
@@ -130,10 +131,10 @@ def get_description(
     3) empty string
     """
     if "description" in extra:
-        return str(extra["description"])
+        return tr(str(extra["description"]))
 
     desc = getattr(subfield_info, "description", None)
-    return str(desc) if desc is not None else ""
+    return tr(str(desc)) if desc is not None else ""
 
 
 def get_deprecated(
@@ -352,7 +353,12 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
     except requests.exceptions.HTTPError as e:
         config = {}
         detail = result.json()["detail"]
-        warning_msg = f"Can not retrieve configuration from {server}: {e}, {detail}"
+        warning_msg = tr(
+            "Can not retrieve configuration from {value0}: {value1}, {value2}",
+            value0=server,
+            value1=e,
+            value2=detail,
+        )
         logger.warning(warning_msg)
 
     return config
@@ -496,12 +502,27 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
         try:
             # Try to get 'detail' from the JSON response
             detail = response.json().get(
-                "detail", f"No error details for value '{value}' '{response.text}'"
+                "detail",
+                tr(
+                    "No error details for value '{value0}' '{value1}'",
+                    value0=value,
+                    value1=response.text,
+                ),
             )
         except ValueError:
             # Response is not JSON
-            detail = f"No error details for value '{value}' '{response.text}'"
-        error = f"Can not set {key} on {server}: {err}, {detail}"
+            detail = tr(
+                "No error details for value '{value0}' '{value1}'",
+                value0=value,
+                value1=response.text,
+            )
+        error = tr(
+            "Can not set {value0} on {value1}: {value2}, {value3}",
+            value0=key,
+            value1=server,
+            value2=err,
+            value3=detail,
+        )
     # Mark all updates as closed
     for k in config_update_latest:
         config_update_latest[k]["open"] = False
@@ -619,7 +640,7 @@ def Configuration(
 
     SearchBar = Card(
         Input(
-            placeholder="Search configuration… (name, description, type)",
+            placeholder=tr("Search configuration… (name, description, type)"),
             name="search",
             value=search_value,
             hx_get=request_url_for("/eosdash/configuration"),
@@ -637,7 +658,7 @@ def Configuration(
         Grid(
             *[
                 LabelCheckboxX(
-                    label=config_visible[renderer]["label"],
+                    label=tr(config_visible[renderer]["label"]),
                     id=f"{renderer}-visible",
                     name=f"{renderer}-visible",
                     value="true",
@@ -658,7 +679,7 @@ def Configuration(
             ],
             cols=4,
         ),
-        header=CardTitle("Choose What's Shown"),
+        header=CardTitle(tr("Choose What's Shown")),
     )
 
     # find some special configuration values

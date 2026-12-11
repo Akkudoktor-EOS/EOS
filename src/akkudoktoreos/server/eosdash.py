@@ -11,6 +11,7 @@ from loguru import logger
 from monsterui.core import FastHTML, Theme
 from starlette.middleware import Middleware
 from starlette.requests import Request
+from starlette.responses import RedirectResponse, Response
 
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
@@ -33,6 +34,12 @@ from akkudoktoreos.server.dash.footer import Footer
 from akkudoktoreos.server.dash.plan import Plan
 from akkudoktoreos.server.dash.prediction import Prediction
 from akkudoktoreos.server.dash.profile import Profile
+from akkudoktoreos.server.dash.translation import (
+    COOKIE_NAME,
+    LANGUAGE,
+    SUPPORTED_LANGUAGES,
+    LanguageMiddleware,
+)
 from akkudoktoreos.server.dash.wizard import Wizard
 from akkudoktoreos.server.server import (
     drop_root_privileges,
@@ -242,7 +249,7 @@ app: FastHTML = FastHTML(
     # htmx 2: the wizard passes its step to the configuration cards through inherited hx-vals,
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
-    middleware=[Middleware(IngressMiddleware)],
+    middleware=[Middleware(IngressMiddleware), Middleware(LanguageMiddleware)],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
 
@@ -292,6 +299,7 @@ def get_eosdash(request: Request):  # type: ignore
 
     return (
         Base(href=f"{root_path}/") if root_path else None,
+        Script(f"document.documentElement.lang = '{LANGUAGE.get()}';"),
         Page(
             None,
             {
@@ -308,6 +316,33 @@ def get_eosdash(request: Request):  # type: ignore
             "/eosdash/footer",
         ),
     )
+
+
+@app.post("/eosdash/language")
+def post_eosdash_language(request: Request, language: str) -> Response:
+    """Store a browser-local language preference without changing EOS settings.
+
+    Args:
+        request: Incoming request, including the ingress prefix.
+        language: Explicitly selected supported language.
+
+    Returns:
+        A redirect to the dashboard or a validation error for an unknown language.
+    """
+    if language not in SUPPORTED_LANGUAGES:
+        return Response("Unsupported language", status_code=400)
+    root = request.scope.get("root_path", "").rstrip("/")
+    response = RedirectResponse(root + "/", status_code=303)
+    response.set_cookie(
+        COOKIE_NAME,
+        language,
+        max_age=31536000,
+        path=root + "/",
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return response
 
 
 @app.get("/eosdash/footer")

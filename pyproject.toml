@@ -116,7 +116,7 @@ akkudoktoreos = [
     "data/regular_grid_interpolator.pkl",
     "data/profile/*/*.json",
 ]
-"akkudoktoreos.server.dash" = ["assets/*.png", "assets/favicon/*"]
+"akkudoktoreos.server.dash" = ["assets/*.png", "assets/favicon/*", "german.json"]
 
 [tool.pyright]
 # used in Pylance extension for language server

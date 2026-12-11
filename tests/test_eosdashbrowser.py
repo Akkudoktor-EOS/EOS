@@ -219,3 +219,18 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_selector(f"{planes} >> text=1 item")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
         assert dash.errors == []
+
+    def test_language_switch_persists_and_translates_fragments(self, dash: DashPage) -> None:
+        """Explicit selection survives reload and applies to subsequent HTMX requests."""
+        for language, heading in [("de", "Sprache"), ("en", "Language")]:
+            dash.page.select_option("#dashboard-language", language)
+            with dash.page.expect_navigation(wait_until="networkidle"):
+                dash.page.locator("form[action='eosdash/language'] button").click()
+            assert dash.page.locator("html").get_attribute("lang") == language
+            assert dash.page.locator("label[for='dashboard-language']").inner_text() == heading
+            assert dash.open_tab("/eosdash/wizard") == 200
+            assert ("Schritt 1 von" if language == "de" else "Step 1 of") in dash.page_content()
+            dash.page.reload(wait_until="networkidle")
+            assert dash.page.input_value("#dashboard-language") == language
+            assert dash.page.locator("html").get_attribute("lang") == language
+        assert dash.errors == []

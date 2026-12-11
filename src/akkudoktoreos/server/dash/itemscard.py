@@ -58,6 +58,7 @@ from akkudoktoreos.server.dash.components import (
 )
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.uihints import (
     UiHint,
     hint_for_indexed_field,
@@ -95,7 +96,7 @@ def _add_control(
         appended_json = json.dumps(json.dumps(items_list + [new_item_defaults]))
         return ConfigButton(
             UkIcon("plus"),
-            " Add item",
+            tr(" Add item"),
             hx_put=request_url_for("/eosdash/configuration"),
             hx_target="#page-content",
             hx_swap="innerHTML",
@@ -120,13 +121,13 @@ def _add_control(
     return Details(
         Summary(
             UkIcon("plus"),
-            " Add item",
+            tr(" Add item"),
             cls="list-none cursor-pointer inline-flex items-center gap-1 ml-4",
         ),
         Form(
             *inputs,
             ConfigButton(
-                "Create",
+                tr("Create"),
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
@@ -164,7 +165,7 @@ def _delete_control(config_name: str, items_list: list, index: int) -> Details:
         Div(
             ConfigButton(
                 UkIcon("trash-2"),
-                " Confirm delete",
+                tr(" Confirm delete"),
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
@@ -287,7 +288,10 @@ def _outer_card(
                             UkIcon(icon="play"),
                             P(config_name),
                             P(
-                                f"{num_items} item{'s' if num_items != 1 else ''}",
+                                tr(
+                                    "{count} item" if num_items == 1 else "{count} items",
+                                    count=num_items,
+                                ),
                                 cls="ml-2 text-xs text-muted-foreground",
                             ),
                             add_button,
@@ -307,14 +311,14 @@ def _outer_card(
             ),
             # Default value row
             Grid(
-                DivRAligned(P("default")),
+                DivRAligned(P(tr("default"))),
                 P(default),
             )
             if read_only == "rw"
             else None,
             # Raw JSON fallback update form
             Grid(
-                DivRAligned(P("update")),
+                DivRAligned(P(tr("update"))),
                 Grid(
                     Form(
                         Input(value="update", type="hidden", id="action"),
@@ -330,7 +334,7 @@ def _outer_card(
             else None,
             # Last update error
             Grid(
-                DivRAligned(P("update error")),
+                DivRAligned(P(tr("update error"))),
                 UpdateError(items_update_error),
             )
             if items_update_error

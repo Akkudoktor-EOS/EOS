@@ -28,6 +28,7 @@ from monsterui.franken import (  # Select, TODO: Select from FrankenUI does not 
 from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
 from akkudoktoreos.server.dash.configuration import get_nested_value
 from akkudoktoreos.server.dash.context import export_import_directory, request_url_for
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
@@ -45,8 +46,8 @@ def AdminCache(
         tuple[str, Union[Card, list[Card]]]: A tuple containing the cache category label and the `Card` UI component.
     """
     server = f"http://{eos_host}:{eos_port}"
-    eos_hostname = "EOS server"
-    eosdash_hostname = "EOSdash server"
+    eos_hostname = tr("EOS server")
+    eosdash_hostname = tr("EOSdash server")
 
     category = "cache"
 
@@ -57,25 +58,51 @@ def AdminCache(
             try:
                 result = requests.post(f"{server}/v1/admin/cache/clear", timeout=10)
                 result.raise_for_status()
-                status = Success(f"Cleared all cache files on '{eos_hostname}'")
+                status = Success(tr("Cleared all cache files on '{value0}'", value0=eos_hostname))
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
-                status = Error(f"Can not clear all cache files on '{eos_hostname}': {e}, {detail}")
+                status = Error(
+                    tr(
+                        "Can not clear all cache files on '{value0}': {value1}, {value2}",
+                        value0=eos_hostname,
+                        value1=e,
+                        value2=detail,
+                    )
+                )
             except Exception as e:
-                status = Error(f"Can not clear all cache files on '{eos_hostname}': {e}")
+                status = Error(
+                    tr(
+                        "Can not clear all cache files on '{value0}': {value1}",
+                        value0=eos_hostname,
+                        value1=e,
+                    )
+                )
         elif data["action"] == "clear-expired":
             # Clear expired cache files
             try:
                 result = requests.post(f"{server}/v1/admin/cache/clear-expired", timeout=10)
                 result.raise_for_status()
-                status = Success(f"Cleared expired cache files on '{eos_hostname}'")
+                status = Success(
+                    tr("Cleared expired cache files on '{value0}'", value0=eos_hostname)
+                )
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
                 status = Error(
-                    f"Can not clear expired cache files on '{eos_hostname}': {e}, {detail}"
+                    tr(
+                        "Can not clear expired cache files on '{value0}': {value1}, {value2}",
+                        value0=eos_hostname,
+                        value1=e,
+                        value2=detail,
+                    )
                 )
             except Exception as e:
-                status = Error(f"Can not clear expired cache files on '{eos_hostname}': {e}")
+                status = Error(
+                    tr(
+                        "Can not clear expired cache files on '{value0}': {value1}",
+                        value0=eos_hostname,
+                        value1=e,
+                    )
+                )
 
     return (
         category,
@@ -87,18 +114,18 @@ def AdminCache(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Clear all",
+                                    tr("Clear all"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
                                     hx_vals='{"category": "cache", "action": "clear"}',
                                 ),
-                                P(f"cache files on '{eos_hostname}'"),
+                                P(tr("cache files on '{host}'", host=eos_hostname)),
                             ),
                         ),
                         cls="list-none",
                     ),
-                    P(f"Clear all cache files on '{eos_hostname}'."),
+                    P(tr("Clear all cache files on '{value0}'.", value0=eos_hostname)),
                 ),
             ),
             Card(
@@ -108,18 +135,18 @@ def AdminCache(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Clear expired",
+                                    tr("Clear expired"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
                                     hx_vals='{"category": "cache", "action": "clear-expired"}',
                                 ),
-                                P(f"cache files on '{eos_hostname}'"),
+                                P(tr("cache files on '{host}'", host=eos_hostname)),
                             ),
                         ),
                         cls="list-none",
                     ),
-                    P(f"Clear expired cache files on '{eos_hostname}'."),
+                    P(tr("Clear expired cache files on '{value0}'.", value0=eos_hostname)),
                 ),
             ),
         ],
@@ -144,8 +171,8 @@ def AdminConfig(
         tuple[str, Union[Card, list[Card]]]: A tuple containing the configuration category label and the `Card` UI component.
     """
     server = f"http://{eos_host}:{eos_port}"
-    eos_hostname = "EOS server"
-    eosdash_hostname = "EOSdash server"
+    eos_hostname = tr("EOS server")
+    eosdash_hostname = tr("EOSdash server")
 
     category = "configuration"
     # save config file
@@ -172,14 +199,31 @@ def AdminConfig(
                 result = requests.put(f"{server}/v1/config/file", timeout=10)
                 result.raise_for_status()
                 config_file_path = result.json()["general"]["config_file_path"]
-                status = Success(f"Saved configuration to '{config_file_path}' on '{eos_hostname}'")
+                status = Success(
+                    tr(
+                        "Saved configuration to '{value0}' on '{value1}'",
+                        value0=config_file_path,
+                        value1=eos_hostname,
+                    )
+                )
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
                 status = Error(
-                    f"Can not save actual config to file on '{eos_hostname}': {e}, {detail}"
+                    tr(
+                        "Can not save actual config to file on '{value0}': {value1}, {value2}",
+                        value0=eos_hostname,
+                        value1=e,
+                        value2=detail,
+                    )
                 )
             except Exception as e:
-                status = Error(f"Can not save actual config to file on '{eos_hostname}': {e}")
+                status = Error(
+                    tr(
+                        "Can not save actual config to file on '{value0}': {value1}",
+                        value0=eos_hostname,
+                        value1=e,
+                    )
+                )
         elif data["action"] == "revert_to_backup":
             # Revert configuration to backup file
             metadata = data.get("backup_metadata", None)
@@ -200,24 +244,47 @@ def AdminConfig(
                         result.raise_for_status()
                         config_file_path = result.json()["general"]["config_file_path"]
                         revert_to_backup_status = Success(
-                            f"Reverted configuration to backup `{backup_id}` on '{eos_hostname}'"
+                            tr(
+                                "Reverted configuration to backup `{value0}` on '{value1}'",
+                                value0=backup_id,
+                                value1=eos_hostname,
+                            )
                         )
                     except requests.exceptions.HTTPError as e:
                         detail = result.json()["detail"]
                         revert_to_backup_status = Error(
-                            f"Can not revert to backup `{backup_id}` on '{eos_hostname}': {e}, {detail}"
+                            tr(
+                                "Can not revert to backup `{value0}` on '{value1}': {value2}, {value3}",
+                                value0=backup_id,
+                                value1=eos_hostname,
+                                value2=e,
+                                value3=detail,
+                            )
                         )
                     except Exception as e:
                         revert_to_backup_status = Error(
-                            f"Can not revert to backup `{backup_id}` on '{eos_hostname}': {e}"
+                            tr(
+                                "Can not revert to backup `{value0}` on '{value1}': {value2}",
+                                value0=backup_id,
+                                value1=eos_hostname,
+                                value2=e,
+                            )
                         )
                 else:
                     revert_to_backup_status = Error(
-                        f"Can not revert to backup `{backup_id}` on '{eos_hostname}': Invalid backup datetime {date_time}"
+                        tr(
+                            "Can not revert to backup `{value0}` on '{value1}': Invalid backup datetime {value2}",
+                            value0=backup_id,
+                            value1=eos_hostname,
+                            value2=date_time,
+                        )
                     )
             else:
                 revert_to_backup_status = Error(
-                    f"Can not revert to backup configuration on '{eos_hostname}': No backup selected"
+                    tr(
+                        "Can not revert to backup configuration on '{value0}': No backup selected",
+                        value0=eos_hostname,
+                    )
                 )
         elif data["action"] == "export_to_file":
             # Export current configuration to file
@@ -227,21 +294,36 @@ def AdminConfig(
             )
             try:
                 if not config:
-                    raise ValueError(f"No config from '{eos_hostname}'")
+                    raise ValueError(tr("No config from '{value0}'", value0=eos_hostname))
                 export_to_file_path.parent.mkdir(parents=True, exist_ok=True)
                 with export_to_file_path.open("w", encoding="utf-8", newline="\n") as fd:
                     json.dump(config, fd, indent=4, sort_keys=True)
                 export_to_file_status = Success(
-                    f"Exported to '{export_to_file_path}' on '{eosdash_hostname}'"
+                    tr(
+                        "Exported to '{value0}' on '{value1}'",
+                        value0=export_to_file_path,
+                        value1=eosdash_hostname,
+                    )
                 )
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
                 export_to_file_status = Error(
-                    f"Can not export actual config to '{export_to_file_path}' on '{eosdash_hostname}': {e}, {detail}"
+                    tr(
+                        "Can not export actual config to '{value0}' on '{value1}': {value2}, {value3}",
+                        value0=export_to_file_path,
+                        value1=eosdash_hostname,
+                        value2=e,
+                        value3=detail,
+                    )
                 )
             except Exception as e:
                 export_to_file_status = Error(
-                    f"Can not export actual config to '{export_to_file_path}' on '{eosdash_hostname}': {e}"
+                    tr(
+                        "Can not export actual config to '{value0}' on '{value1}': {value2}",
+                        value0=export_to_file_path,
+                        value1=eosdash_hostname,
+                        value2=e,
+                    )
                 )
         elif data["action"] == "import_from_file":
             import_file_name = data.get("import_file_name", None)
@@ -259,26 +341,46 @@ def AdminConfig(
                     result = requests.put(f"{server}/v1/config", json=import_config, timeout=10)
                     result.raise_for_status()
                     import_from_file_status = Success(
-                        f"Config imported from '{import_file_path}' on '{eosdash_hostname}'"
+                        tr(
+                            "Config imported from '{value0}' on '{value1}'",
+                            value0=import_file_path,
+                            value1=eosdash_hostname,
+                        )
                     )
                 except requests.exceptions.HTTPError as e:
                     detail = result.json()["detail"]
                     import_from_file_status = Error(
-                        f"Can not import config from '{import_file_name}' on '{eosdash_hostname}' {e}, {detail}"
+                        tr(
+                            "Can not import config from '{value0}' on '{value1}' {value2}, {value3}",
+                            value0=import_file_name,
+                            value1=eosdash_hostname,
+                            value2=e,
+                            value3=detail,
+                        )
                     )
                 except Exception as e:
                     import_from_file_status = Error(
-                        f"Can not import config from '{import_file_name}' on '{eosdash_hostname}' {e}"
+                        tr(
+                            "Can not import config from '{value0}' on '{value1}' {value2}",
+                            value0=import_file_name,
+                            value1=eosdash_hostname,
+                            value2=e,
+                        )
                     )
             else:
                 import_from_file_status = Error(
-                    f"Can not import config from '{import_file_name}', not found in '{export_import_directory}' on '{eosdash_hostname}'"
+                    tr(
+                        "Can not import config from '{value0}', not found in '{value1}' on '{value2}'",
+                        value0=import_file_name,
+                        value1=export_import_directory,
+                        value2=eosdash_hostname,
+                    )
                 )
 
     # Update for display, in case we added a new file before
     import_from_file_names = sorted([f.name for f in list(export_import_directory.glob("*.json"))])
     if config_backup is None:
-        revert_to_backup_metadata_list = ["Backup list not available"]
+        revert_to_backup_metadata_list = [tr("Backup list not available")]
     else:
         revert_to_backup_metadata_list = sorted(
             [
@@ -297,7 +399,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Save to file",
+                                    tr("Save to file"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -309,7 +411,13 @@ def AdminConfig(
                         ),
                         cls="list-none",
                     ),
-                    P(f"Safe actual configuration to '{config_file_path}' on '{eos_hostname}'."),
+                    P(
+                        tr(
+                            "Safe actual configuration to '{value0}' on '{value1}'.",
+                            value0=config_file_path,
+                            value1=eos_hostname,
+                        )
+                    ),
                 ),
             ),
             Card(
@@ -319,7 +427,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Revert to backup",
+                                    tr("Revert to backup"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -330,14 +438,14 @@ def AdminConfig(
                                     id="backup_metadata",
                                     name="selected_backup_metadata",  # Name of hidden input field with selected value
                                     cls="border rounded px-3 py-2 mr-2",
-                                    placeholder="Select backup",
+                                    placeholder=tr("Select backup"),
                                 ),
                             ),
                             revert_to_backup_status,
                         ),
                         cls="list-none",
                     ),
-                    P(f"Revert configuration to backup on '{eosdash_hostname}'."),
+                    P(tr("Revert configuration to backup on '{value0}'.", value0=eosdash_hostname)),
                 ),
             ),
             Card(
@@ -347,7 +455,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Export to file",
+                                    tr("Export to file"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -366,7 +474,11 @@ def AdminConfig(
                         cls="list-none",
                     ),
                     P(
-                        f"Export actual configuration to 'eos_config_{export_to_file_next_tag}.json' on '{eosdash_hostname}'."
+                        tr(
+                            "Export actual configuration to 'eos_config_{value0}.json' on '{value1}'.",
+                            value0=export_to_file_next_tag,
+                            value1=eosdash_hostname,
+                        )
                     ),
                 ),
             ),
@@ -377,7 +489,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Import from file",
+                                    tr("Import from file"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -388,14 +500,19 @@ def AdminConfig(
                                     id="import_file_name",
                                     name="selected_import_file_name",  # Name of hidden input field with selected value
                                     cls="border rounded px-3 py-2 mr-2",
-                                    placeholder="Select file",
+                                    placeholder=tr("Select file"),
                                 ),
                             ),
                             import_from_file_status,
                         ),
                         cls="list-none",
                     ),
-                    P(f"Import configuration from config file on '{eosdash_hostname}'."),
+                    P(
+                        tr(
+                            "Import configuration from config file on '{value0}'.",
+                            value0=eosdash_hostname,
+                        )
+                    ),
                 ),
             ),
         ],
@@ -416,8 +533,8 @@ def AdminDatabase(
         tuple[str, Union[Card, list[Card]]]: A tuple containing the cache category label and the `Card` UI component.
     """
     server = f"http://{eos_host}:{eos_port}"
-    eos_hostname = "EOS server"
-    eosdash_hostname = "EOSdash server"
+    eos_hostname = tr("EOS server")
+    eosdash_hostname = tr("EOSdash server")
 
     category = "database"
 
@@ -430,16 +547,25 @@ def AdminDatabase(
                 result = requests.post(f"{server}/v1/admin/database/vacuum", timeout=30)
                 result.raise_for_status()
                 status_vacuum = Success(
-                    f"Removed old data records from database on '{eos_hostname}'"
+                    tr("Removed old data records from database on '{value0}'", value0=eos_hostname)
                 )
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
                 status_vacuum = Error(
-                    f"Can not remove old data records from database on '{eos_hostname}': {e}, {detail}"
+                    tr(
+                        "Can not remove old data records from database on '{value0}': {value1}, {value2}",
+                        value0=eos_hostname,
+                        value1=e,
+                        value2=detail,
+                    )
                 )
             except Exception as e:
                 status_vacuum = Error(
-                    f"Can not remove old data records from database on '{eos_hostname}': {e}"
+                    tr(
+                        "Can not remove old data records from database on '{value0}': {value1}",
+                        value0=eos_hostname,
+                        value1=e,
+                    )
                 )
 
     return (
@@ -452,19 +578,29 @@ def AdminDatabase(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Vacuum",
+                                    tr("Vacuum"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
                                     hx_vals='{"category": "database", "action": "vacuum"}',
                                 ),
-                                P(f"Remove old data records from database on '{eos_hostname}'"),
+                                P(
+                                    tr(
+                                        "Remove old data records from database on '{value0}'",
+                                        value0=eos_hostname,
+                                    )
+                                ),
                             ),
                             status_vacuum,
                         ),
                         cls="list-none",
                     ),
-                    P(f"Remove old data records from database on '{eos_hostname}'."),
+                    P(
+                        tr(
+                            "Remove old data records from database on '{value0}'.",
+                            value0=eos_hostname,
+                        )
+                    ),
                 ),
             ),
         ],
@@ -492,11 +628,18 @@ def Admin(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None)
         config = result.json()
     except requests.exceptions.HTTPError as e:
         detail = result.json()["detail"]
-        warning_msg = f"Can not retrieve configuration from {server}: {e}, {detail}"
+        warning_msg = tr(
+            "Can not retrieve configuration from {value0}: {value1}, {value2}",
+            value0=server,
+            value1=e,
+            value2=detail,
+        )
         logger.warning(warning_msg)
         return Error(warning_msg)
     except Exception as e:
-        warning_msg = f"Can not retrieve configuration from {server}: {e}"
+        warning_msg = tr(
+            "Can not retrieve configuration from {value0}: {value1}", value0=server, value1=e
+        )
         logger.warning(warning_msg)
         return Error(warning_msg)
     # Get current configuration backups from server
@@ -506,11 +649,18 @@ def Admin(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None)
         config_backup = result.json()
     except requests.exceptions.HTTPError as e:
         detail = result.json()["detail"]
-        warning_msg = f"Can not retrieve configuration from {server}: {e}, {detail}"
+        warning_msg = tr(
+            "Can not retrieve configuration from {value0}: {value1}, {value2}",
+            value0=server,
+            value1=e,
+            value2=detail,
+        )
         logger.warning(warning_msg)
         return Error(warning_msg)
     except Exception as e:
-        warning_msg = f"Can not retrieve configuration from {server}: {e}"
+        warning_msg = tr(
+            "Can not retrieve configuration from {value0}: {value1}", value0=server, value1=e
+        )
         logger.warning(warning_msg)
         return Error(warning_msg)
 
@@ -522,7 +672,7 @@ def Admin(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None)
         AdminDatabase(eos_host, eos_port, data, config),
     ]:
         if category != last_category:
-            rows.append(H3(category))
+            rows.append(H3(tr(category)))
             rows.append(DividerLine())
             last_category = category
         if isinstance(admin, list):

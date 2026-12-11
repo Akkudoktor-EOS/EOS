@@ -2,6 +2,7 @@ import re
 import time
 from http import HTTPStatus
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -85,6 +86,8 @@ def collect_testable_routes(app):
         if not hasattr(r, "path"):
             continue
         path = r.path
+        if "GET" not in getattr(r, "methods", set()):
+            continue
 
         # skip API-style or binary endpoints:
         if path.startswith("/api"):
@@ -118,6 +121,24 @@ class TestEOSDash:
         assert startup, f"Connection to {base_url}/eosdash/health failed: {error}"
         assert result is not None
         assert result.json()["status"] == "alive"
+
+    @pytest.mark.parametrize("prefix", ["", "/api/hassio_ingress/test-prefix"])
+    def test_language_preference_redirect_and_cookie(self, server_setup_for_class: dict[str, Any], prefix: str) -> None:
+        """Language preferences remain scoped to the dashboard, including ingress."""
+        base = server_setup_for_class["eosdash_server"]
+        self._assert_server_alive(base, 30)
+        headers = {"X-Ingress-Path": prefix} if prefix else {}
+        response = requests.post(f"{base}/eosdash/language", data={"language": "de"}, headers=headers, allow_redirects=False, timeout=10)
+        assert response.status_code == 303
+        assert response.headers["location"] == prefix + "/"
+        cookie = response.cookies.get("eosdash_language")
+        assert cookie == "de"
+        assert "HttpOnly" in response.headers["set-cookie"]
+        assert "SameSite=lax" in response.headers["set-cookie"]
+        assert next(iter(response.cookies)).path == prefix + "/"
+        invalid = requests.post(f"{base}/eosdash/language", data={"language": "invalid"}, headers=headers, allow_redirects=False, timeout=10)
+        assert invalid.status_code == 400
+        assert "eosdash_language" not in invalid.cookies
 
     def test_eosdash_started(self, server_setup_for_class, is_system_test):
         """Test the EOSdash server is started by EOS server."""

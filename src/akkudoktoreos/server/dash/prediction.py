@@ -12,6 +12,7 @@ from akkudoktoreos.server.dash.bokeh import (
     create_figure,
 )
 from akkudoktoreos.server.dash.components import Error
+from akkudoktoreos.server.dash.translation import translate as tr
 
 # bar width for 15 minutes bars (time given in millseconds)
 BAR_WIDTH_15MIN = 1000 * 60 * 15
@@ -23,9 +24,9 @@ def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark:
 
     plot = create_figure(
         x_axis_type="datetime",
-        title=f"PV Power Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Power [W]",
+        title=tr("PV Power Prediction ({value0})", value0=provider),
+        x_axis_label=tr("Datetime [localtime {value0}]", value0=date_time_tz),
+        y_axis_label=tr("Power [W]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -34,7 +35,7 @@ def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark:
         top="pvforecast_ac_power",
         source=source,
         width=BAR_WIDTH_15MIN * 0.8,
-        legend_label="AC Power",
+        legend_label=tr("AC Power"),
         color="lightblue",
     )
     plot.toolbar.autohide = True
@@ -55,9 +56,9 @@ def ElectricityPriceForecast(
             predictions["elecprice_marketprice_kwh"].min() - 0.1,
             predictions["elecprice_marketprice_kwh"].max() + 0.1,
         ),
-        title=f"Electricity Price Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Price [Amt./kWh]",
+        title=tr("Electricity Price Prediction ({value0})", value0=provider),
+        x_axis_label=tr("Datetime [localtime {value0}]", value0=date_time_tz),
+        y_axis_label=tr("Price [Amt./kWh]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -66,7 +67,7 @@ def ElectricityPriceForecast(
         top="elecprice_marketprice_kwh",
         source=source,
         width=BAR_WIDTH_15MIN * 0.8,
-        legend_label="Market Price",
+        legend_label=tr("Market Price"),
         color="lightblue",
     )
     plot.toolbar.autohide = True
@@ -83,26 +84,30 @@ def WeatherTempAirHumidityForecast(
 
     plot = create_figure(
         x_axis_type="datetime",
-        title=f"Air Temperature and Humidity Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Temperature [°C]",
+        title=tr("Air Temperature and Humidity Prediction ({value0})", value0=provider),
+        x_axis_label=tr("Datetime [localtime {value0}]", value0=date_time_tz),
+        y_axis_label=tr("Temperature [°C]"),
         sizing_mode="stretch_width",
         height=400,
     )
     # Add secondary y-axis for humidity
     plot.extra_y_ranges["humidity"] = Range1d(start=-5, end=105)
-    y2_axis = LinearAxis(y_range_name="humidity", axis_label="Relative Humidity [%]")
+    y2_axis = LinearAxis(y_range_name="humidity", axis_label=tr("Relative Humidity [%]"))
     y2_axis.axis_label_text_color = "green"
     plot.add_layout(y2_axis, "left")
 
     plot.line(
-        "date_time", "weather_temp_air", source=source, legend_label="Air Temperature", color="blue"
+        "date_time",
+        "weather_temp_air",
+        source=source,
+        legend_label=tr("Air Temperature"),
+        color="blue",
     )
     plot.line(
         "date_time",
         "weather_relative_humidity",
         source=source,
-        legend_label="Relative Humidity [%]",
+        legend_label=tr("Relative Humidity [%]"),
         color="green",
         y_range_name="humidity",
     )
@@ -120,9 +125,9 @@ def WeatherIrradianceForecast(
 
     plot = create_figure(
         x_axis_type="datetime",
-        title=f"Irradiance Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Irradiance [W/m2]",
+        title=tr("Irradiance Prediction ({value0})", value0=provider),
+        x_axis_label=tr("Datetime [localtime {value0}]", value0=date_time_tz),
+        y_axis_label=tr("Irradiance [W/m2]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -130,21 +135,21 @@ def WeatherIrradianceForecast(
         "date_time",
         "weather_ghi",
         source=source,
-        legend_label="Global Horizontal Irradiance",
+        legend_label=tr("Global Horizontal Irradiance"),
         color="red",
     )
     plot.line(
         "date_time",
         "weather_dni",
         source=source,
-        legend_label="Direct Normal Irradiance",
+        legend_label=tr("Direct Normal Irradiance"),
         color="green",
     )
     plot.line(
         "date_time",
         "weather_dhi",
         source=source,
-        legend_label="Diffuse Horizontal Irradiance",
+        legend_label=tr("Diffuse Horizontal Irradiance"),
         color="blue",
     )
     plot.toolbar.autohide = True
@@ -161,10 +166,10 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         provider = f"{provider}, {year_energy} kWh"
 
     plot = create_figure(
-        title=f"Load Prediction ({provider})",
+        title=tr("Load Prediction ({value0})", value0=provider),
         x_axis_type="datetime",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Load [W]",
+        x_axis_label=tr("Datetime [localtime {value0}]", value0=date_time_tz),
+        y_axis_label=tr("Load [W]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -172,7 +177,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         "date_time",
         "loadforecast_power_w",
         source=source,
-        legend_label="Load forecast value (adjusted by measurement)",
+        legend_label=tr("Load forecast value (adjusted by measurement)"),
         color="red",
     )
     if "loadakkudoktor_mean_power_w" in predictions:
@@ -180,7 +185,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
             "date_time",
             "loadakkudoktor_mean_power_w",
             source=source,
-            legend_label="Load mean value",
+            legend_label=tr("Load mean value"),
             color="blue",
         )
     if "loadakkudoktor_std_power_w" in predictions:
@@ -188,7 +193,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         stddev_min = predictions["loadakkudoktor_std_power_w"].min()
         stddev_max = predictions["loadakkudoktor_std_power_w"].max()
         plot.extra_y_ranges["stddev"] = Range1d(start=stddev_min - 5, end=stddev_max + 5)
-        y2_axis = LinearAxis(y_range_name="stddev", axis_label="Load Standard Deviation [W]")
+        y2_axis = LinearAxis(y_range_name="stddev", axis_label=tr("Load Standard Deviation [W]"))
         y2_axis.axis_label_text_color = "green"
         plot.add_layout(y2_axis, "left")
 
@@ -196,7 +201,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
             "date_time",
             "loadakkudoktor_std_power_w",
             source=source,
-            legend_label="Load standard deviation",
+            legend_label=tr("Load standard deviation"),
             color="green",
             y_range_name="stddev",
         )
@@ -222,7 +227,12 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
     except requests.exceptions.HTTPError as err:
         detail = result.json()["detail"]
         return P(
-            f"Can not retrieve configuration from {server}: {err}, {detail}",
+            tr(
+                "Can not retrieve configuration from {value0}: {value1}, {value2}",
+                value0=server,
+                value1=err,
+                value2=detail,
+            ),
             cls="text-center",
         )
     config = result.json()
@@ -284,15 +294,24 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
 
     except requests.exceptions.HTTPError as err:
         detail = result.json()["detail"]
-        return Error(f"Can not retrieve predictions from {server}: {err}, {detail}")
+        return Error(
+            tr(
+                "Can not retrieve predictions from {value0}: {value1}, {value2}",
+                value0=server,
+                value1=err,
+                value2=detail,
+            )
+        )
     except Exception as err:
-        return Error(f"Can not retrieve predictions from {server}: {err}")
+        return Error(
+            tr("Can not retrieve predictions from {value0}: {value1}", value0=server, value1=err)
+        )
 
     # ---------------------------------------------------------------------
     # Merge into dataframe
     # ---------------------------------------------------------------------
     if not series_list:
-        return P("No prediction data available.", cls="text-center")
+        return P(tr("No prediction data available."), cls="text-center")
 
     predictions = pd.concat(series_list, axis=1).reset_index()
     predictions = predictions.rename(columns={"index": "date_time"})
@@ -313,5 +332,5 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
             plots.append(forecast(predictions, config, date_time_tz, dark))
 
     if not plots:
-        return P("No prediction data available.", cls="text-center")
+        return P(tr("No prediction data available."), cls="text-center")
     return Grid(*plots, cols_max=2)
