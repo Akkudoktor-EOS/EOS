@@ -6,6 +6,69 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.4.0
+
+**OHMRAKEL42 ran 37× and 7.7× faster in two planning benchmarks.**
+
+| 24-hour optimization | GENETIC (0.4.0rc3) | OHMRAKEL42 | Speedup |
+| --- | ---: | ---: | ---: |
+| PV and home battery | 47.6 s | 1.29 s | 37× |
+| PV, home battery and electric vehicle | 64.8 s | 8.46 s | 7.7× |
+
+The benchmark measured the full `POST /v1/optimize` response in-process on the same
+Intel Core i9-12900H core. Both versions received the same synthetic forecasts and used
+96 quarter-hour slots. Times are medians of four runs after one warm-up run. GENETIC
+used 300 individuals, 400 generations and one worker.
+
+### Planning and control
+
+- **New optimization algorithm for electricity and heat.** OHMRAKEL42 plans batteries,
+  electric vehicles, appliances and heat pumps together. It improves the schedule one
+  device at a time against the cost of the whole system. This supports nonlinear device
+  behavior such as load-dependent inverter efficiency. Heat optimization uses a linear
+  subproblem. [OHMRAKEL42 documentation](docs/akkudoktoreos/optimohmrakel42.md)
+- **Quarter-hour prices and direct marketing.** EOS supports 15-minute planning, dynamic
+  prices and feed-in tariffs, and scheduled battery exports when direct marketing is enabled.
+- **More control over batteries and appliances.** An optional battery reserve keeps energy
+  available for unplanned consumption. An external counter can confirm completion of a
+  periodic full charge. Planned appliance cycles can start when their first slot is already
+  in progress if the full cycle still fits.
+  [#1630](https://github.com/Akkudoktor-EOS/EOS/pull/1630),
+  [#1554](https://github.com/Akkudoktor-EOS/EOS/pull/1554),
+  [#1639](https://github.com/Akkudoktor-EOS/EOS/pull/1639)
+
+### Forecasts and setup
+
+- **Local PV forecasts** adapt to measured production and can account for snow on the modules.
+  Snow coverage confirmed by measurements persists through brief dips in modeled snow depth.
+  The DE-LU electricity price forecast covers days D+2 to D+5 and can show uncertainty after
+  enough forecast errors have been recorded. Model v3 uses the price level of normal hours
+  to anchor forecasts for normal hours.
+  [Forecast documentation](docs/akkudoktoreos/prediction.md),
+  [#1657](https://github.com/Akkudoktor-EOS/EOS/pull/1657)
+- **Optional heat-pump defrosting costs** account for the expected additional electricity in
+  cold, humid weather. [#1615](https://github.com/Akkudoktor-EOS/EOS/pull/1615)
+- **Device profiles and EOSdash setup** make limits and efficiencies configurable and add
+  device timelines and a profile editor. Measurement APIs report data quality and coverage.
+  Configuration API responses mask stored secrets.
+  [#1628](https://github.com/Akkudoktor-EOS/EOS/pull/1628)
+- **Home Assistant and EOSdash reliability.** The Home Assistant adapter skips unavailable
+  measurements. EOS shuts down the EOSdash process it started when EOS stops or restarts.
+  [#1650](https://github.com/Akkudoktor-EOS/EOS/pull/1650),
+  [#1659](https://github.com/Akkudoktor-EOS/EOS/pull/1659)
+
+### Upgrading
+
+- EOS migrates supported GENETIC and GENETIC0 settings to `optimization`. The existing
+  optimization endpoints remain available during their deprecation period.
+  [Migration details](#ohmrakel42-cutover)
+- Keep the `ElecFee` consumption fees at zero with Tibber. Its `total` electricity price
+  already includes taxes and grid charges. Price history is refilled after the upgrade.
+  Tibber requests seven days of quarter-hour prices and Akkudoktor requests 35 days.
+  [#1619](https://github.com/Akkudoktor-EOS/EOS/pull/1619)
+- The DE-LU electricity price forecast retrains saved monthly models once after the
+  scikit-learn upgrade. [#1625](https://github.com/Akkudoktor-EOS/EOS/pull/1625)
+
 ## 0.4.0rc7
 
 ### Fixed
