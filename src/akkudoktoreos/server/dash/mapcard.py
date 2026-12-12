@@ -68,6 +68,7 @@ from akkudoktoreos.server.dash.components import (
 )
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.uihints import (
     UiHint,
     hint_for_indexed_field,
@@ -136,7 +137,7 @@ def _add_control(
     return Form(
         Grid(
             Input(
-                placeholder="Entry name / key",
+                placeholder=tr("Entry name / key"),
                 name=f"{config_id}_new_key",
                 id=f"{config_id}-new-key",
                 required=True,
@@ -148,7 +149,7 @@ def _add_control(
         ),
         ConfigButton(
             UkIcon("plus"),
-            " Add entry",
+            tr(" Add entry"),
             hx_put=request_url_for("/eosdash/configuration"),
             hx_target="#page-content",
             hx_swap="innerHTML",
@@ -184,7 +185,7 @@ def _delete_control(config_name: str, items_map: dict, key: str) -> Details:
         Div(
             ConfigButton(
                 UkIcon("trash-2"),
-                " Confirm delete",
+                tr(" Confirm delete"),
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
@@ -303,7 +304,10 @@ def _outer_card(
                             UkIcon(icon="play"),
                             P(config_name),
                             P(
-                                f"{num_entries} entr{'ies' if num_entries != 1 else 'y'}",
+                                tr(
+                                    "{count} entry" if num_entries == 1 else "{count} entries",
+                                    count=num_entries,
+                                ),
                                 cls="ml-2 text-xs text-muted-foreground",
                             ),
                         ),
@@ -324,14 +328,14 @@ def _outer_card(
             ),
             # Default value row
             Grid(
-                DivRAligned(P("default")),
+                DivRAligned(P(tr("default"))),
                 P(default),
             )
             if read_only == "rw"
             else None,
             # Raw JSON fallback update form
             Grid(
-                DivRAligned(P("update")),
+                DivRAligned(P(tr("update"))),
                 Grid(
                     Form(
                         Input(value="update", type="hidden", id="action"),
@@ -347,7 +351,7 @@ def _outer_card(
             else None,
             # Last update error
             Grid(
-                DivRAligned(P("update error")),
+                DivRAligned(P(tr("update error"))),
                 UpdateError(items_update_error),
             )
             if items_update_error

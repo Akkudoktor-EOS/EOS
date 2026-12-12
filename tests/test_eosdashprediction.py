@@ -35,11 +35,13 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
             return Mock(json=lambda: PREDICTION_KEYS)
         assert url.endswith("/v1/prediction/series")
         keys.append(kwargs["params"]["key"])
-        return Mock(json=lambda: {
-            "data": dict(zip(timestamps, values)),
-            "dtype": "float64",
-            "tz": "Europe/Berlin",
-        })
+        return Mock(
+            json=lambda: {
+                "data": dict(zip(timestamps, values)),
+                "dtype": "float64",
+                "tz": "Europe/Berlin",
+            }
+        )
 
     monkeypatch.setattr(prediction.requests, "get", get)
     plots = []
@@ -56,12 +58,16 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
     grid = Mock(return_value="prediction grid")
     monkeypatch.setattr(prediction, "Grid", grid)
 
-    assert prediction.Prediction("localhost", 8503, {"dark": str(dark).lower()}) == "prediction grid"
+    assert (
+        prediction.Prediction("localhost", 8503, {"dark": str(dark).lower()}) == "prediction grid"
+    )
 
-    expected = pd.DataFrame({
-        "date_time": pd.to_datetime(timestamps).tz_convert("Europe/Berlin").tz_localize(None),
-        **{key: values for key in keys},
-    })
+    expected = pd.DataFrame(
+        {
+            "date_time": pd.to_datetime(timestamps).tz_convert("Europe/Berlin").tz_localize(None),
+            **{key: values for key in keys},
+        }
+    )
     assert len(keys) == 10
     for plot in plots:
         plot.assert_called_once()
@@ -113,21 +119,38 @@ class TestAvailablePredictionSeries:
             assert key in self.available
             if key in self.failures:
                 return response({"detail": f"Cannot retrieve {key}"}, self.failures[key])
-            values = {} if key in self.empty_keys else {
-                "2026-10-30T00:00:00Z": None if key in self.null_keys else 100.0,
-                "2026-10-30T00:15:00Z": None if key in self.null_keys else 200.0,
-            }
+            values = (
+                {}
+                if key in self.empty_keys
+                else {
+                    "2026-10-30T00:00:00Z": None if key in self.null_keys else 100.0,
+                    "2026-10-30T00:15:00Z": None if key in self.null_keys else 200.0,
+                }
+            )
             return response({"data": values, "dtype": "float64", "tz": "Europe/Berlin"})
 
         monkeypatch.setattr(prediction.requests, "get", get)
         # Keep real Bokeh plotting: missing columns must not be hidden by plot mocks.
-        monkeypatch.setattr(prediction, "Bokeh", lambda plot: plot)
+        monkeypatch.setattr(prediction, "Bokeh", lambda plot, **kwargs: plot)
         self.grid = Mock(return_value="prediction grid")
         self.error = Mock(return_value="prediction error")
         self.message = Mock(return_value="prediction message")
         monkeypatch.setattr(prediction, "Grid", self.grid)
         monkeypatch.setattr(prediction, "Error", self.error)
         monkeypatch.setattr(prediction, "P", self.message)
+
+    def test_configured_timezone_overrides_provider_timezone(self, monkeypatch):
+        self.config["general"] = {"timezone": "America/New_York"}
+        captured = []
+        monkeypatch.setattr(
+            prediction,
+            "PVForecast",
+            lambda frame, config, zone, dark: captured.append((frame, zone)),
+        )
+        prediction.Prediction("localhost", 8503)
+        frame, zone = captured[0]
+        assert zone == "America/New_York"
+        assert str(frame["date_time"].iloc[0]) == "2026-10-29 20:00:00"
 
     def test_loadimport_preserves_all_five_charts_without_optional_statistics(self):
         assert prediction.Prediction("localhost", 8503) == "prediction grid"
@@ -164,7 +187,8 @@ class TestAvailablePredictionSeries:
         assert prediction.Prediction("localhost", 8503) == "prediction grid"
         load = self.grid.call_args.args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == [
-            "loadforecast_power_w", optional_key
+            "loadforecast_power_w",
+            optional_key,
         ]
         assert ("stddev" in load.extra_y_ranges) == optional_key.endswith("std_power_w")
 
@@ -212,9 +236,7 @@ class TestAvailablePredictionSeries:
         else:
             self.failures = {"loadforecast_power_w": 404}
         assert prediction.Prediction("localhost", 8503) == "prediction message"
-        self.message.assert_called_once_with(
-            "No prediction data available.", cls="text-center"
-        )
+        self.message.assert_called_once_with("No prediction data available.", cls="text-center")
         self.grid.assert_not_called()
         self.error.assert_not_called()
 
@@ -225,3 +247,55 @@ class TestAvailablePredictionSeries:
         load = self.grid.call_args.args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == ["loadforecast_power_w"]
         assert "stddev" not in load.extra_y_ranges
+
+
+class TestForecastPresentation:
+    def test_connection_failure_renders_help_instead_of_crashing(self, monkeypatch):
+        from fasthtml.common import to_xml
+
+        from akkudoktoreos.server.dash.translation import LANGUAGE
+
+        monkeypatch.setattr(
+            prediction.requests, "get", Mock(side_effect=requests.ConnectionError("offline"))
+        )
+        token = LANGUAGE.set("de")
+        try:
+            html = to_xml(prediction.Prediction("localhost", 8503))
+        finally:
+            LANGUAGE.reset(token)
+        assert "Prüfe die Verbindung" in html
+        assert 'role="alert"' in html
+
+    def test_mobile_chart_keeps_legend_outside_data(self, monkeypatch):
+        monkeypatch.setattr(prediction, "Bokeh", lambda plot, **kwargs: (plot, kwargs))
+        frame = pd.DataFrame(
+            {
+                "date_time": pd.to_datetime(["2026-12-11T08:00:00", "2026-12-11T09:00:00"]),
+                "loadforecast_power_w": [100, 200],
+                "loadakkudoktor_std_power_w": [10, 20],
+            }
+        )
+        plot, kwargs = prediction.LoadForecast(
+            frame, {"load": {"provider": "LoadImport"}}, "Europe/Berlin", True
+        )
+        legend = plot.legend[0]
+        assert legend in plot.below and legend not in plot.center
+        assert legend.label_text_color == "white"
+        assert plot.xaxis[0].ticker.desired_num_ticks == 3
+        assert plot.right[0].y_range_name == "stddev"
+        assert "Europe/Berlin" in plot.xaxis[0].axis_label
+        assert kwargs["header"] == "Load Prediction (LoadImport)"
+
+    def test_html_title_replaces_unwrappable_canvas_title(self):
+        from fasthtml.common import to_xml
+
+        from akkudoktoreos.server.dash.bokeh import Bokeh, create_figure
+
+        plot = create_figure(title="Long forecast title")
+        plot.line([0, 1], [1, 2])
+        from bokeh.models.annotations.labels import Title
+
+        assert isinstance(plot.title, Title)
+        html = to_xml(Bokeh(plot, header=str(plot.title.text)))
+        assert plot.title.text == ""
+        assert "Long forecast title</h4>" in html

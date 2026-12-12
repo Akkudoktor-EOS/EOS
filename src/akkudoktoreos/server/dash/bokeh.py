@@ -66,9 +66,11 @@ def bokey_apply_theme_to_plot(plot: Plot, dark: bool) -> None:
 
 def Bokeh(plot: Plot, header: Optional[str] = None) -> Card:
     """Convert a Bokeh plot to a FastHTML FT component."""
-    script, div = components(plot)
     if header:
-        header = H4(header, cls="mt-2")
+        # Canvas titles cannot wrap; the HTML heading remains readable on phones.
+        cast(Title, plot.title).text = ""
+        header = H4(header, cls="mt-2 break-words")
+    script, div = components(plot)
     # Reserve the plot height before BokehJS has rendered the plot, so the page
     # layout (and scroll position) does not jump when the content is replaced.
     height = getattr(plot, "height", None)

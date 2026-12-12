@@ -1,3 +1,5 @@
+**English** | [Deutsch](DOCS.de.md)
+
 <!--
   DOCS.md is used by Home Assistant for the Add-on Store documentation.
 -->

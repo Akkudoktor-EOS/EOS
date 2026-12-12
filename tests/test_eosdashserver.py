@@ -1,14 +1,14 @@
 import re
 import time
 from http import HTTPStatus
-from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 import requests
 from bs4 import BeautifulSoup
 
-from akkudoktoreos.server.dash.context import EOSDASH_ROOT, ROOT_PATH, request_url_for
+from akkudoktoreos.server.dash.context import request_url_for
 
 # -----------------------------------------------------
 # URL filtering logic
@@ -16,9 +16,11 @@ from akkudoktoreos.server.dash.context import EOSDASH_ROOT, ROOT_PATH, request_u
 
 ALLOWED_PREFIXES = [
     "/api/hassio_ingress/",
-    "http://", "https://",            # external URLs
-    "mailto:", "tel:",                # contact URLs
-    "#",                              # anchor links
+    "http://",
+    "https://",  # external URLs
+    "mailto:",
+    "tel:",  # contact URLs
+    "#",  # anchor links
 ]
 
 
@@ -34,6 +36,7 @@ WS_REGEX = re.compile(r'new\s+WebSocket\s*\(\s*[\'"]([^\'"]*)[\'"]')
 # -----------------------------------------------------
 # Core HTML parser
 # -----------------------------------------------------
+
 
 def scan_html_for_link_issues(html: str):
     soup = BeautifulSoup(html, "html.parser")
@@ -85,6 +88,8 @@ def collect_testable_routes(app):
         if not hasattr(r, "path"):
             continue
         path = r.path
+        if "GET" not in getattr(r, "methods", set()):
+            continue
 
         # skip API-style or binary endpoints:
         if path.startswith("/api"):
@@ -97,7 +102,6 @@ def collect_testable_routes(app):
 
 
 class TestEOSDash:
-
     def _assert_server_alive(self, base_url: str, timeout: int):
         """Poll the /eosdash/health endpoint until it's alive or timeout reached."""
         startup = False
@@ -118,6 +122,38 @@ class TestEOSDash:
         assert startup, f"Connection to {base_url}/eosdash/health failed: {error}"
         assert result is not None
         assert result.json()["status"] == "alive"
+
+    @pytest.mark.parametrize("prefix", ["", "/api/hassio_ingress/test-prefix"])
+    def test_language_preference_redirect_and_cookie(
+        self, server_setup_for_class: dict[str, Any], prefix: str
+    ) -> None:
+        """Language preferences remain scoped to the dashboard, including ingress."""
+        base = server_setup_for_class["eosdash_server"]
+        self._assert_server_alive(base, 30)
+        headers = {"X-Ingress-Path": prefix} if prefix else {}
+        response = requests.post(
+            f"{base}/eosdash/language",
+            data={"language": "de"},
+            headers=headers,
+            allow_redirects=False,
+            timeout=10,
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == prefix + "/"
+        cookie = response.cookies.get("eosdash_language")
+        assert cookie == "de"
+        assert "HttpOnly" in response.headers["set-cookie"]
+        assert "SameSite=lax" in response.headers["set-cookie"]
+        assert next(iter(response.cookies)).path == prefix + "/"
+        invalid = requests.post(
+            f"{base}/eosdash/language",
+            data={"language": "invalid"},
+            headers=headers,
+            allow_redirects=False,
+            timeout=10,
+        )
+        assert invalid.status_code == 400
+        assert "eosdash_language" not in invalid.cookies
 
     def test_eosdash_started(self, server_setup_for_class, is_system_test):
         """Test the EOSdash server is started by EOS server."""
@@ -146,24 +182,28 @@ class TestEOSDash:
 
             for path in collect_testable_routes(app):
                 url = f"{base}{path}"
-                resp = requests.get(url)
+                resp = requests.get(url, timeout=30)
                 resp.raise_for_status()
 
-                abs_issues, rel_up_issues, mixed_usage, ws_issues = scan_html_for_link_issues(resp.text)
+                abs_issues, rel_up_issues, mixed_usage, ws_issues = scan_html_for_link_issues(
+                    resp.text
+                )
 
-                #assert not abs_issues, (
+                # assert not abs_issues, (
                 #    f"Forbidden absolute paths detected on {path}:\n" +
                 #    "\n".join(abs_issues)
-                #)
+                # )
 
                 assert not rel_up_issues, (
-                    f"Relative paths navigating up (`../`) detected on {path}:\n" +
-                    "\n".join(rel_up_issues)
+                    f"Relative paths navigating up (`../`) detected on {path}:\n"
+                    + "\n".join(rel_up_issues)
                 )
 
                 assert not mixed_usage, f"Mixed absolute/relative linking detected on page {path}"
 
-                assert not ws_issues, f"Forbidden WebSocket paths detected on {path}:\n" + "\n".join(ws_issues)
+                assert not ws_issues, (
+                    f"Forbidden WebSocket paths detected on {path}:\n" + "\n".join(ws_issues)
+                )
 
     @pytest.mark.parametrize(
         "root_path,path,expected",
@@ -172,11 +212,27 @@ class TestEOSDash:
             ("/", "eosdash/footer", "/eosdash/footer"),
             ("/", "footer", "/eosdash/footer"),
             ("/", "eosdash/assets/logo.png", "/eosdash/assets/logo.png"),
-            ("/api/hassio_ingress/TOKEN/", "/api/hassio_ingress/TOKEN/eosdash/footer", "/api/hassio_ingress/TOKEN/eosdash/footer"),
-            ("/api/hassio_ingress/TOKEN/", "/eosdash/footer", "/api/hassio_ingress/TOKEN/eosdash/footer"),
-            ("/api/hassio_ingress/TOKEN/", "eosdash/footer", "/api/hassio_ingress/TOKEN/eosdash/footer"),
+            (
+                "/api/hassio_ingress/TOKEN/",
+                "/api/hassio_ingress/TOKEN/eosdash/footer",
+                "/api/hassio_ingress/TOKEN/eosdash/footer",
+            ),
+            (
+                "/api/hassio_ingress/TOKEN/",
+                "/eosdash/footer",
+                "/api/hassio_ingress/TOKEN/eosdash/footer",
+            ),
+            (
+                "/api/hassio_ingress/TOKEN/",
+                "eosdash/footer",
+                "/api/hassio_ingress/TOKEN/eosdash/footer",
+            ),
             ("/api/hassio_ingress/TOKEN/", "footer", "/api/hassio_ingress/TOKEN/eosdash/footer"),
-            ("/api/hassio_ingress/TOKEN/", "assets/logo.png", "/api/hassio_ingress/TOKEN/eosdash/assets/logo.png"),
+            (
+                "/api/hassio_ingress/TOKEN/",
+                "assets/logo.png",
+                "/api/hassio_ingress/TOKEN/eosdash/assets/logo.png",
+            ),
         ],
     )
     def test_request_url_for(self, root_path, path, expected):
@@ -187,8 +243,7 @@ class TestEOSDash:
             path (str): Path passed to request_url_for().
             expected (str): Final produced path.
         """
-
-        result = request_url_for(path, root_path = root_path)
+        result = request_url_for(path, root_path=root_path)
         assert result == expected, (
             f"URL rewriting mismatch. "
             f"root_path={root_path}, path={path}, expected={expected}, got={result}"
@@ -196,7 +251,7 @@ class TestEOSDash:
 
         # Test fallback to global var
         with patch("akkudoktoreos.server.dash.context.ROOT_PATH", root_path):
-            result = request_url_for(path, root_path = None)
+            result = request_url_for(path, root_path=None)
 
         assert result == expected, (
             f"URL rewriting mismatch. "
