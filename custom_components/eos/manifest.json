@@ -1,0 +1,14 @@
+{
+  "domain": "eos",
+  "name": "Akkudoktor EOS",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["http", "webhook"],
+  "after_dependencies": ["energy", "hassio"],
+  "documentation": "https://github.com/Akkudoktor-EOS/EOS",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Akkudoktor-EOS/EOS/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

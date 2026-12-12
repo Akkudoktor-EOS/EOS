@@ -1,0 +1,541 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect EOS",
+        "description": "EOS works out your energy plan. We already looked for it – result: {found}. If the address below is right, just continue.",
+        "data": {
+          "url": "EOS address"
+        },
+        "data_description": {
+          "url": "For example http://eos:8503 or http://localhost:8503."
+        }
+      },
+      "source": {
+        "title": "How do we get to know your system?",
+        "menu_options": {
+          "energy": "Take from the Energy dashboard (recommended)",
+          "dvhub": "Take from DVhub",
+          "manual": "Enter it yourself"
+        },
+        "description": "Choose where the details about meters, solar system and battery should come from. You can check and change everything afterwards."
+      },
+      "dvhub": {
+        "title": "Take from DVhub",
+        "description": "DVhub knows your location, solar panels, battery, tariff and electric car. We only read – nothing in DVhub is changed.",
+        "data": {
+          "dvhub_url": "DVhub address"
+        },
+        "data_description": {
+          "dvhub_url": "The address you use to open DVhub in your browser."
+        }
+      },
+      "site": {
+        "title": "Your system",
+        "description": "Connected to EOS {version}. Solar panels: {planes}.\n\nPlease check the suggestions. Simply leave empty what you don't have.",
+        "data": {
+          "grid_import_entity": "Meter for power from the grid (kWh)",
+          "grid_export_entity": "Meter for power fed into the grid (kWh)",
+          "grid_power_entity": "Grid power right now (W, plus = import)",
+          "pv_energy_entity": "Meter for solar production (kWh)",
+          "pv_power_entity": "Solar power right now (W)",
+          "load_energy_entity": "Meter for house consumption (kWh, optional)",
+          "pv_kwp": "Size of your solar system",
+          "pv_azimuth": "Direction the panels face",
+          "pv_tilt": "Tilt of the panels"
+        },
+        "data_description": {
+          "grid_power_entity": "EOS uses this to work out how much your home consumes. Leave empty if you don't have this value.",
+          "load_energy_entity": "Only needed if you have a separate meter for house consumption.",
+          "grid_import_entity": "Counts how much power you buy from the grid.",
+          "grid_export_entity": "Counts how much power you feed into the grid.",
+          "pv_energy_entity": "Counts how much power your solar system has produced.",
+          "pv_power_entity": "What your solar system is delivering right now.",
+          "pv_kwp": "You'll find it on the data sheet or invoice of your solar system.",
+          "pv_azimuth": "180 = south, 90 = east, 270 = west.",
+          "pv_tilt": "0 = flat, 90 = vertical. Most roofs are between 30 and 45 degrees."
+        }
+      },
+      "tariff": {
+        "title": "Your electricity tariff",
+        "data": {
+          "import_mode": "How do you pay for electricity?",
+          "import_fixed_ct": "Your price per kWh",
+          "import_fee_ct": "Surcharge per kWh",
+          "import_vat_percent": "VAT",
+          "feedin_mode": "What do you get for power you feed in?",
+          "feedin_fixed_ct": "Payment per kWh"
+        },
+        "description": "This tells EOS when power is cheap and what you earn for feeding in. You'll find the numbers on your electricity bill.",
+        "data_description": {
+          "import_fixed_ct": "Fixed price only: the price including VAT.",
+          "import_fee_ct": "Market price only: grid fees, levies and your supplier's surcharge, without VAT.",
+          "import_vat_percent": "Market price only. In Germany this is 19 %.",
+          "feedin_fixed_ct": "Fixed payment only."
+        }
+      },
+      "devices": {
+        "title": "Devices we found",
+        "description": "We found these devices. Untick anything EOS should not plan for. You can add more devices at any time later.",
+        "data": {
+          "devices": "Plan for these devices"
+        }
+      },
+      "endpoints": {
+        "title": "Where should EOS write its commands?",
+        "description": "EOS calculates a plan. To carry it out, EOS writes to an existing control in Home Assistant, for example your inverter's grid setpoint. If we found a matching control, it is already filled in.\n\nDon't worry: nothing happens yet. EOS only writes once you turn on the \"Control automatically\" switch on the device. Until then you just see what EOS would do.\n\nYou can change details like sign, limits or \"what means what\" later with the cog on the device.",
+        "data": {
+          "battery_control": "Home battery: how to control?",
+          "battery_entity": "Home battery: control in Home Assistant",
+          "ev_control": "Electric car: how to control?",
+          "ev_entity": "Electric car: control in Home Assistant"
+        },
+        "data_description": {
+          "battery_entity": "Grid setpoint or power control: a number (number/input_number). Mode selection: a list (select/input_select).",
+          "ev_entity": "Charging current: a number in A. Switch: charging on/off. Leave empty for evcc."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "EOS does not answer at this address. Is EOS running, and is the address right?",
+      "dvhub_failed": "DVhub does not answer or does not hand out its settings. Is the address right?",
+      "wrong_entity_grid": "The grid setpoint needs a number (number or input_number).",
+      "wrong_entity_setpoint": "The power control needs a number (number or input_number).",
+      "wrong_entity_select": "The mode selection needs a list (select or input_select).",
+      "wrong_entity_current": "The charging current needs a number (number or input_number).",
+      "wrong_entity_switch": "Only a switch fits here (switch or input_boolean)."
+    },
+    "abort": {
+      "already_configured": "This EOS is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "What would you like to change?",
+        "menu_options": {
+          "site": "System and meters",
+          "tariff": "Electricity tariff",
+          "advanced": "For advanced users"
+        }
+      },
+      "site": {
+        "title": "Your system",
+        "description": "Solar panels: {planes}.\n\nSimply leave empty what you don't have.",
+        "data": {
+          "grid_import_entity": "Meter for power from the grid (kWh)",
+          "grid_export_entity": "Meter for power fed into the grid (kWh)",
+          "grid_power_entity": "Grid power right now (W, plus = import)",
+          "pv_energy_entity": "Meter for solar production (kWh)",
+          "pv_power_entity": "Solar power right now (W)",
+          "load_energy_entity": "Meter for house consumption (kWh, optional)",
+          "pv_kwp": "Size of your solar system",
+          "pv_azimuth": "Direction the panels face",
+          "pv_tilt": "Tilt of the panels"
+        },
+        "data_description": {
+          "grid_power_entity": "EOS uses this to work out how much your home consumes. Leave empty if you don't have this value.",
+          "load_energy_entity": "Only needed if you have a separate meter for house consumption.",
+          "grid_import_entity": "Counts how much power you buy from the grid.",
+          "grid_export_entity": "Counts how much power you feed into the grid.",
+          "pv_energy_entity": "Counts how much power your solar system has produced.",
+          "pv_power_entity": "What your solar system is delivering right now.",
+          "pv_kwp": "You'll find it on the data sheet or invoice of your solar system.",
+          "pv_azimuth": "180 = south, 90 = east, 270 = west.",
+          "pv_tilt": "0 = flat, 90 = vertical. Most roofs are between 30 and 45 degrees."
+        }
+      },
+      "tariff": {
+        "title": "Your electricity tariff",
+        "data": {
+          "import_mode": "How do you pay for electricity?",
+          "import_fixed_ct": "Your price per kWh",
+          "import_fee_ct": "Surcharge per kWh",
+          "import_vat_percent": "VAT",
+          "feedin_mode": "What do you get for power you feed in?",
+          "feedin_fixed_ct": "Payment per kWh"
+        },
+        "description": "This tells EOS when power is cheap and what you earn for feeding in. You'll find the numbers on your electricity bill.",
+        "data_description": {
+          "import_fixed_ct": "Fixed price only: the price including VAT.",
+          "import_fee_ct": "Market price only: grid fees, levies and your supplier's surcharge, without VAT.",
+          "import_vat_percent": "Market price only. In Germany this is 19 %.",
+          "feedin_fixed_ct": "Fixed payment only."
+        }
+      },
+      "advanced": {
+        "title": "For advanced users",
+        "data": {
+          "algorithm": "Calculation method",
+          "push_interval": "Send measurements to EOS every",
+          "configure_eos": "Set up EOS automatically (recommended)",
+          "notify_base_url": "Home Assistant address as seen from EOS"
+        },
+        "description": "You normally don't need to touch these settings.",
+        "data_description": {
+          "configure_eos": "Home Assistant enters system, tariff and devices into EOS for you.",
+          "notify_base_url": "EOS uses this address to report when a new plan is ready."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "battery": {
+      "initiate_flow": {
+        "user": "Add home battery",
+        "reconfigure": "Change home battery"
+      },
+      "entry_type": "Home battery",
+      "step": {
+        "user": {
+          "title": "Home battery: key facts",
+          "description": "You'll find the values on the data sheet or in the manufacturer's app.",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Usable size",
+            "max_charge_kw": "Maximum charging power",
+            "max_discharge_kw": "Maximum discharging power",
+            "min_soc_pct": "Minimum charge level"
+          },
+          "data_description": {
+            "name": "This is what the battery is called in Home Assistant and in the energy plan.",
+            "capacity_kwh": "How much power fits into the battery.",
+            "min_soc_pct": "EOS never discharges the battery below this."
+          }
+        },
+        "measure": {
+          "title": "Home battery: measurements",
+          "description": "How can Home Assistant tell how full the battery is?",
+          "data": {
+            "soc_entity": "Battery charge level (%)",
+            "power_entity": "Battery power right now (W, plus = discharging)"
+          },
+          "data_description": {
+            "power_entity": "Optional. Helps EOS calculate household consumption more accurately. Required for control via the grid setpoint."
+          }
+        },
+        "control": {
+          "title": "Home battery: control",
+          "description": "So EOS can carry out the plan, link an existing control from Home Assistant here. EOS will write to it. Feel free to start with \"Display only\". Even with a control nothing happens by itself: the \"Control automatically\" switch stays off until you turn it on.",
+          "menu_options": {
+            "control_none": "Display only (recommended to start with)",
+            "control_grid": "Via the grid setpoint (e.g. Victron ESS, DVhub)",
+            "control_setpoint": "Via a power control (number)",
+            "control_select": "Via a mode selection (list)"
+          }
+        },
+        "control_setpoint": {
+          "title": "Home battery: power control",
+          "description": "EOS uses this control to set how much power the battery charges or discharges with. For “Save battery”, EOS sets 0.",
+          "data": {
+            "control_entity": "Control for battery power",
+            "setpoint_sign": "What does a positive value mean?",
+            "setpoint_normal": "Value in normal mode"
+          },
+          "data_description": {
+            "setpoint_normal": "Leave empty if EOS should not touch the control in normal mode."
+          }
+        },
+        "control_select": {
+          "title": "Home battery: mode selection",
+          "description": "Pick your inverter's selection list, for example “Working mode”. In the next step you decide what means what.",
+          "data": {
+            "control_entity": "Inverter selection list"
+          }
+        },
+        "select_map": {
+          "title": "What means what?",
+          "description": "For each state, pick the matching setting of {entity}. EOS does not change anything you leave empty.",
+          "data": {
+            "normal": "Normal mode: battery stores solar power for the house",
+            "charge": "Charge cheaply: battery charges from the grid",
+            "hold": "Save battery: keep the charge for later",
+            "discharge": "Battery delivers: feed power into the grid"
+          }
+        },
+        "reconfigure": {
+          "title": "What would you like to change?",
+          "description": "Pick one area. Everything else stays as it is.",
+          "menu_options": {
+            "basics": "Key facts (size, power, minimum charge level)",
+            "measure": "Measurements (where charge level and power come from)",
+            "control": "Control: link the control EOS writes to"
+          }
+        },
+        "control_grid": {
+          "title": "Home battery: grid setpoint",
+          "description": "EOS sets how much power should come from the grid. The inverter then runs the battery to match. While charging and during \"save battery\", EOS readjusts the value every 10 seconds so the battery runs at exactly the planned power.\n\nFor this, EOS needs two measurements so it can readjust accurately ({live}):\n{grid} Grid power (site, integration settings)\n{battery} Battery power (home battery → measurements)\n\nIf one is missing, EOS only sets a rough value and \"save battery\" becomes normal operation.",
+          "data": {
+            "control_entity": "Grid setpoint (number in W or kW)",
+            "grid_sign": "What does a positive value mean?",
+            "grid_normal_w": "Grid setpoint in normal operation",
+            "grid_max_import_kw": "Draw at most this much from the grid",
+            "grid_max_export_kw": "Feed at most this much into the grid"
+          },
+          "data_description": {
+            "control_entity": "For example the Victron ESS grid setpoint. EOS only writes when \"Control automatically\" is on.",
+            "grid_normal_w": "Usually 0 W: the battery covers the house, nothing comes from the grid. EOS also returns to this value when you turn off \"Control automatically\".",
+            "grid_max_import_kw": "Optional. For example your main fuse.",
+            "grid_max_export_kw": "Optional. For example a feed-in limit."
+          }
+        }
+      },
+      "error": {
+        "required": "Please pick something here.",
+        "no_options": "This list has no entries. Please pick another one.",
+        "evcc_failed": "evcc does not answer at this address, or the charging point does not exist."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "ev": {
+      "initiate_flow": {
+        "user": "Add electric car",
+        "reconfigure": "Change electric car"
+      },
+      "entry_type": "Electric car",
+      "step": {
+        "user": {
+          "title": "Electric car: key facts",
+          "description": "Charge target and departure are only the defaults. You can change both at any time later, right on the device.",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Car battery size",
+            "max_charge_kw": "Maximum charging power of the wallbox",
+            "default_target_soc": "Usual charge target",
+            "default_departure": "Usual departure",
+            "ev_source": "Where does the car's data come from?"
+          },
+          "data_description": {
+            "name": "This is what the car is called in Home Assistant and in the energy plan.",
+            "max_charge_kw": "11 kW for most wallboxes.",
+            "default_target_soc": "How full the car should be at departure.",
+            "default_departure": "The car should be done charging by then."
+          }
+        },
+        "source_ha": {
+          "title": "Electric car: measurements from Home Assistant",
+          "description": "We picked matching values from your wallbox. Please check them briefly. We only read, nothing is changed.",
+          "data": {
+            "soc_entity": "Car charge level (%)",
+            "plugged_entity": "Car plugged in (yes/no)",
+            "power_entity": "Charging power right now (W)"
+          }
+        },
+        "source_evcc": {
+          "title": "Electric car: measurements from evcc",
+          "description": "evcc tells us the charge level and whether the car is plugged in.",
+          "data": {
+            "evcc_url": "evcc address",
+            "evcc_loadpoint": "Charging point number"
+          },
+          "data_description": {
+            "evcc_url": "For example http://evcc.local:7070.",
+            "evcc_loadpoint": "With only one wallbox, this is 1."
+          }
+        },
+        "control": {
+          "title": "Electric car: control",
+          "description": "Should EOS control charging itself later on? Feel free to start with “Display only”. Even after that, nothing happens on its own: the “Control automatically” switch stays off until you turn it on.",
+          "menu_options": {
+            "control_none": "Display only (recommended to start with)",
+            "control_evcc": "Via evcc (switch charging mode)",
+            "control_current": "Via the wallbox's charging current control",
+            "control_switch": "Via an on/off switch"
+          }
+        },
+        "control_evcc": {
+          "title": "Electric car: control via evcc",
+          "data": {
+            "evcc_idle_mode": "What should evcc do when EOS does not want to charge right now?"
+          }
+        },
+        "control_current": {
+          "title": "Electric car: charging current control",
+          "data": {
+            "control_entity": "Control for the charging current (amps)",
+            "min_current": "Lowest charging current",
+            "max_current": "Highest charging current",
+            "phases": "Number of phases"
+          },
+          "data_description": {
+            "min_current": "Usually 6 A. Most cars do not charge with less.",
+            "max_current": "Usually 16 A. That equals 11 kW on 3 phases.",
+            "phases": "1 or 3. An 11 kW wallbox uses 3."
+          }
+        },
+        "control_switch": {
+          "title": "Electric car: switch",
+          "data": {
+            "control_entity": "Switch that enables charging"
+          }
+        },
+        "reconfigure": {
+          "title": "What would you like to change?",
+          "description": "Pick one area. Everything else stays as it is.",
+          "menu_options": {
+            "basics": "Key facts (battery size, charging power, target, departure)",
+            "source": "Measurements (wallbox in Home Assistant or evcc)",
+            "control": "Control: link the control EOS writes to"
+          }
+        }
+      },
+      "error": {
+        "required": "Please pick something here.",
+        "no_options": "This list has no entries. Please pick another one.",
+        "evcc_failed": "evcc does not answer at this address, or the charging point does not exist."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    }
+  },
+  "selector": {
+    "import_mode": {
+      "options": {
+        "fixed": "Fixed price – always the same price",
+        "dynamic": "Market price – changes every hour"
+      }
+    },
+    "feedin_mode": {
+      "options": {
+        "dashboard": "As entered in the Energy dashboard",
+        "fixed": "Fixed payment",
+        "spot": "Market price (direct marketing)"
+      }
+    },
+    "setpoint_sign": {
+      "options": {
+        "charge_positive": "Positive means: battery charges",
+        "discharge_positive": "Positive means: battery discharges"
+      }
+    },
+    "ev_source": {
+      "options": {
+        "ha": "Wallbox or car in Home Assistant",
+        "evcc": "evcc"
+      }
+    },
+    "evcc_idle_mode": {
+      "options": {
+        "pv": "Charge with surplus solar power only",
+        "off": "Do not charge at all"
+      }
+    },
+    "grid_sign": {
+      "options": {
+        "import_positive": "Positive means: draw from the grid",
+        "export_positive": "Positive means: feed into the grid"
+      }
+    },
+    "battery_control": {
+      "options": {
+        "none": "Display only (don't control yet)",
+        "grid": "Grid setpoint (e.g. Victron ESS)",
+        "setpoint": "Battery power control",
+        "select": "Inverter mode selection"
+      }
+    },
+    "ev_control": {
+      "options": {
+        "none": "Display only (don't control yet)",
+        "evcc": "Via evcc",
+        "current": "Wallbox charging current",
+        "switch": "Charging on/off switch"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "aktiv": "Plan up to date",
+          "veraltet": "Plan out of date",
+          "kein_plan": "No plan yet",
+          "fehler": "Problem"
+        }
+      },
+      "plan": {
+        "name": "Energy plan"
+      },
+      "last_optimization": {
+        "name": "Last calculation"
+      },
+      "plan_costs": {
+        "name": "Planned electricity costs"
+      },
+      "plan_revenue": {
+        "name": "Planned earnings"
+      },
+      "pv_forecast_today": {
+        "name": "Sun today"
+      },
+      "pv_forecast_tomorrow": {
+        "name": "Sun tomorrow"
+      },
+      "import_price": {
+        "name": "Electricity price now"
+      },
+      "device_mode": {
+        "name": "Mode",
+        "state": {
+          "self_consumption": "Normal operation",
+          "peak_shaving": "Peak shaving",
+          "ramp_rate_control": "Ramp rate control",
+          "frequency_regulation": "Frequency regulation",
+          "forced_charge": "Charge cheaply",
+          "grid_support_import": "Charge from grid",
+          "non_export": "Save battery",
+          "idle": "Idle",
+          "reserve_backup": "Backup reserve",
+          "outage_supply": "Outage supply",
+          "fault": "Fault",
+          "forced_discharge": "Discharge",
+          "grid_support_export": "Sell to grid"
+        }
+      },
+      "soc_plan": {
+        "name": "Planned charge level"
+      },
+      "action": {
+        "name": "Instruction"
+      },
+      "sources": {
+        "name": "Data sources",
+        "state": {
+          "ok": "All delivering",
+          "liefert_nicht": "One source is not delivering",
+          "fehlt": "Assignment missing"
+        }
+      }
+    },
+    "button": {
+      "optimize": {
+        "name": "Plan again now"
+      }
+    },
+    "switch": {
+      "auto_control": {
+        "name": "Control automatically"
+      }
+    },
+    "number": {
+      "ev_target": {
+        "name": "Charge target"
+      }
+    },
+    "time": {
+      "ev_departure": {
+        "name": "Departure"
+      }
+    }
+  },
+  "services": {
+    "optimize": {
+      "name": "Plan again now",
+      "description": "Sends the current measurements to EOS and has a new plan calculated right away."
+    }
+  }
+}
