@@ -1,0 +1,55 @@
+# Lokaler POC: Home Assistant (aktuell) + upstream EOS (Akkudoktor-EOS/EOS main)
+name: eos-ha-poc
+services:
+  eos:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        BUILD_VERSION: "upstream-main"
+    image: eos-upstream:poc
+    container_name: eos-poc
+    environment:
+      - OPENBLAS_NUM_THREADS=1
+      - OMP_NUM_THREADS=1
+      - EOS_SERVER__HOST=0.0.0.0
+      - EOS_SERVER__PORT=8503
+      - EOS_SERVER__EOSDASH_HOST=0.0.0.0
+      - EOS_SERVER__EOSDASH_PORT=8504
+      - EOS_SERVER__EOSDASH_SESSKEY=poc-local
+    ports:
+      - "18503:8503"
+      - "18504:8504"
+    volumes:
+      - ./dev/eos-data:/data:rw
+    restart: unless-stopped
+
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.11.1
+    container_name: ha-poc
+    environment:
+      - TZ=Europe/Berlin
+    ports:
+      - "18123:8123"
+    volumes:
+      - ./dev/ha-config:/config
+      - ../custom_components/eos:/config/custom_components/eos:ro
+    restart: unless-stopped
+
+  mirror:
+    # Liest ausgewaehlte DVhub-Werte NUR LESEND aus HA .21 und spiegelt sie in die POC-HA.
+    image: python:3.13-slim
+    container_name: mirror-poc
+    command: ["python", "-u", "/tools/mirror.py"]
+    env_file:
+      - ./source-ha.env
+    environment:
+      - TARGET_HA_URL=http://homeassistant:8123
+      - TARGET_HA_TOKEN_FILE=/state/target_token
+      - MIRROR_INTERVAL=10
+    volumes:
+      - ./tools:/tools:ro
+      - ./state:/state:ro
+    depends_on:
+      - homeassistant
+    restart: unless-stopped
