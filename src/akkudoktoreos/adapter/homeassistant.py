@@ -467,6 +467,33 @@ class HomeAssistantAdapter(AdapterProvider):
             # Preserve original state for enums and free-text states
             return raw_state
 
+    def _read_measurement_value(self, entity_id: str) -> Optional[float]:
+        """Read the state of an entity as a numeric measurement value.
+
+        The state is converted with :meth:`_convert_entity_state`. An entity that is
+        ``unavailable``, ``unknown`` or ``none`` is a missing reading, not an error.
+
+        Args:
+            entity_id: The Home Assistant entity ID to read.
+
+        Returns:
+            The measurement value, or ``None`` when the entity has no state, or is
+            unavailable or unknown.
+
+        Raises:
+            ValueError: If the state is not numeric, e.g. ``"playing"`` or ``"on"``.
+        """
+        state = self.get_entity_state(entity_id)
+        if not state:
+            return None
+        value = self._convert_entity_state(state)
+        if value is None:
+            logger.debug(f"Entity {entity_id} is {state}: no measurement value this run")
+            return None
+        if isinstance(value, (bool, str)):
+            raise ValueError(f"State '{state}' of entity '{entity_id}' is not a number.")
+        return value
+
     async def _update_data(self) -> None:
         stage = self.ems.stage()
         if stage == EnergyManagementStage.DATA_ACQUISITION:
@@ -525,10 +552,8 @@ class HomeAssistantAdapter(AdapterProvider):
                         measurement_key = resolved_measurement_key
                     if entity_id:
                         try:
-                            state = self.get_entity_state(entity_id)
-                            logger.debug(f"Entity {entity_id}: {state}")
-                            if state:
-                                measurement_value = float(state)
+                            measurement_value = self._read_measurement_value(entity_id)
+                            if measurement_value is not None:
                                 await self.measurement.update_value(
                                     measured_at, measurement_key, measurement_value
                                 )
@@ -547,10 +572,8 @@ class HomeAssistantAdapter(AdapterProvider):
                         measurement_keys.append(measurement_key)
                         self.config.measurement.load_emr_keys = measurement_keys
                     try:
-                        state = self.get_entity_state(entity_id)
-                        logger.debug(f"Entity {entity_id}: {state}")
-                        if state:
-                            measurement_value = float(state)
+                        measurement_value = self._read_measurement_value(entity_id)
+                        if measurement_value is not None:
                             await self.measurement.update_value(
                                 self.ems_start_datetime, measurement_key, measurement_value
                             )
@@ -569,10 +592,8 @@ class HomeAssistantAdapter(AdapterProvider):
                         measurement_keys.append(measurement_key)
                         self.config.measurement.grid_export_emr_keys = measurement_keys
                     try:
-                        state = self.get_entity_state(entity_id)
-                        logger.debug(f"Entity {entity_id}: {state}")
-                        if state:
-                            measurement_value = float(state)
+                        measurement_value = self._read_measurement_value(entity_id)
+                        if measurement_value is not None:
                             await self.measurement.update_value(
                                 self.ems_start_datetime, measurement_key, measurement_value
                             )
@@ -591,10 +612,8 @@ class HomeAssistantAdapter(AdapterProvider):
                         measurement_keys.append(measurement_key)
                         self.config.measurement.grid_import_emr_keys = measurement_keys
                     try:
-                        state = self.get_entity_state(entity_id)
-                        logger.debug(f"Entity {entity_id}: {state}")
-                        if state:
-                            measurement_value = float(state)
+                        measurement_value = self._read_measurement_value(entity_id)
+                        if measurement_value is not None:
                             await self.measurement.update_value(
                                 self.ems_start_datetime, measurement_key, measurement_value
                             )
@@ -613,10 +632,8 @@ class HomeAssistantAdapter(AdapterProvider):
                         measurement_keys.append(measurement_key)
                         self.config.measurement.pv_production_emr_keys = measurement_keys
                     try:
-                        state = self.get_entity_state(entity_id)
-                        logger.debug(f"Entity {entity_id}: {state}")
-                        if state:
-                            measurement_value = float(state)
+                        measurement_value = self._read_measurement_value(entity_id)
+                        if measurement_value is not None:
                             await self.measurement.update_value(
                                 self.ems_start_datetime, measurement_key, measurement_value
                             )

@@ -117,7 +117,7 @@ from akkudoktoreos.server.rest.secrets import (
     redact,
     strip_masked,
 )
-from akkudoktoreos.server.rest.starteosdash import supervise_eosdash
+from akkudoktoreos.server.rest.starteosdash import stop_eosdash, supervise_eosdash
 from akkudoktoreos.server.retentionmanager import RetentionManager
 from akkudoktoreos.server.server import (
     drop_root_privileges,
@@ -191,7 +191,8 @@ async def server_shutdown_task() -> None:
     This coroutine performs the following actions:
     1. Ensures the EOS state is saved by calling the save_eos_state function.
     2. Waits for 5 seconds to allow the EOS server to complete any ongoing tasks.
-    3. Gracefully shuts down the current process by sending the appropriate signal.
+    3. Stops the EOSdash subprocess that EOS started.
+    4. Gracefully shuts down the current process by sending the appropriate signal.
 
     If running on Windows, the CTRL_C_EVENT signal is sent to terminate the process.
     On other operating systems, the SIGTERM signal is used.
@@ -203,6 +204,7 @@ async def server_shutdown_task() -> None:
     # Give EOS time to finish some work
     await asyncio.sleep(5)
 
+    await stop_eosdash()
     terminate_eos()
 
     sys.exit(0)
@@ -279,6 +281,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # On shutdown
     await save_eos_state()
+    # A stop by a signal ends here. The admin endpoints stop EOSdash in server_shutdown_task().
+    await stop_eosdash()
 
 
 app = FastAPI(
