@@ -1,0 +1,93 @@
+{
+  "entity": {
+    "sensor": {
+      "status": {
+        "default": "mdi:check-circle-outline",
+        "state": {
+          "aktiv": "mdi:check-circle",
+          "veraltet": "mdi:clock-alert-outline",
+          "kein_plan": "mdi:timer-sand",
+          "fehler": "mdi:alert-circle"
+        }
+      },
+      "plan": {
+        "default": "mdi:chart-timeline-variant-shimmer"
+      },
+      "last_optimization": {
+        "default": "mdi:clock-check-outline"
+      },
+      "plan_costs": {
+        "default": "mdi:cash-minus"
+      },
+      "plan_revenue": {
+        "default": "mdi:cash-plus"
+      },
+      "pv_forecast_today": {
+        "default": "mdi:weather-sunny"
+      },
+      "pv_forecast_tomorrow": {
+        "default": "mdi:sun-clock"
+      },
+      "import_price": {
+        "default": "mdi:currency-eur"
+      },
+      "device_mode": {
+        "default": "mdi:home-battery",
+        "state": {
+          "self_consumption": "mdi:home-battery",
+          "peak_shaving": "mdi:chart-bell-curve",
+          "ramp_rate_control": "mdi:home-battery",
+          "frequency_regulation": "mdi:sine-wave",
+          "forced_charge": "mdi:battery-charging",
+          "grid_support_import": "mdi:transmission-tower-import",
+          "non_export": "mdi:battery-lock",
+          "idle": "mdi:pause-circle-outline",
+          "reserve_backup": "mdi:battery-heart-variant",
+          "outage_supply": "mdi:power-plug-off",
+          "fault": "mdi:alert-circle",
+          "forced_discharge": "mdi:battery-arrow-down",
+          "grid_support_export": "mdi:transmission-tower-export"
+        }
+      },
+      "action": {
+        "default": "mdi:tune-variant"
+      },
+      "sources": {
+        "default": "mdi:database-check",
+        "state": {
+          "ok": "mdi:database-check",
+          "liefert_nicht": "mdi:database-alert",
+          "fehlt": "mdi:database-off"
+        }
+      }
+    },
+    "button": {
+      "optimize": {
+        "default": "mdi:autorenew"
+      }
+    },
+    "switch": {
+      "auto_control": {
+        "default": "mdi:robot",
+        "state": {
+          "off": "mdi:robot-off"
+        }
+      }
+    },
+    "number": {
+      "ev_target": {
+        "default": "mdi:bullseye-arrow"
+      }
+    },
+    "time": {
+      "ev_departure": {
+        "default": "mdi:car-clock"
+      }
+    }
+  },
+  "services": {
+    "optimize": {
+      "service": "mdi:autorenew"
+    }
+  }
+}

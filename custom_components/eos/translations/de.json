@@ -1,0 +1,541 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "EOS verbinden",
+        "description": "EOS rechnet deinen Energieplan aus. Wir haben schon danach gesucht – Ergebnis: {found}. Wenn die Adresse unten stimmt, geh einfach weiter.",
+        "data": {
+          "url": "Adresse von EOS"
+        },
+        "data_description": {
+          "url": "Zum Beispiel http://eos:8503 oder http://localhost:8503."
+        }
+      },
+      "source": {
+        "title": "Woher kennen wir deine Anlage?",
+        "menu_options": {
+          "energy": "Aus dem Energie-Dashboard übernehmen (empfohlen)",
+          "dvhub": "Aus DVhub übernehmen",
+          "manual": "Selbst eintragen"
+        },
+        "description": "Wähle, woher die Angaben zu Zählern, Solaranlage und Akku kommen sollen. Du kannst danach alles prüfen und ändern."
+      },
+      "dvhub": {
+        "title": "Aus DVhub übernehmen",
+        "description": "DVhub kennt deinen Standort, die Solarflächen, den Akku, den Tarif und das E-Auto. Wir lesen dort nur – an DVhub wird nichts verändert.",
+        "data": {
+          "dvhub_url": "Adresse von DVhub"
+        },
+        "data_description": {
+          "dvhub_url": "Die Adresse, unter der du DVhub im Browser öffnest."
+        }
+      },
+      "site": {
+        "title": "Deine Anlage",
+        "description": "Verbunden mit EOS {version}. Solarflächen: {planes}.\n\nBitte prüfe die Vorschläge. Was es bei dir nicht gibt, lässt du einfach leer.",
+        "data": {
+          "grid_import_entity": "Zähler für Strom aus dem Netz (kWh)",
+          "grid_export_entity": "Zähler für eingespeisten Strom (kWh)",
+          "grid_power_entity": "Netzleistung im Moment (W, plus = Bezug)",
+          "pv_energy_entity": "Zähler für Solarertrag (kWh)",
+          "pv_power_entity": "Solarleistung im Moment (W)",
+          "load_energy_entity": "Zähler für Hausverbrauch (kWh, optional)",
+          "pv_kwp": "Größe der Solaranlage",
+          "pv_azimuth": "Ausrichtung der Module",
+          "pv_tilt": "Neigung der Module"
+        },
+        "data_description": {
+          "grid_power_entity": "Daraus rechnet EOS aus, wie viel dein Haus verbraucht. Leer lassen, wenn es den Wert bei dir nicht gibt.",
+          "load_energy_entity": "Nur nötig, wenn du einen eigenen Zähler für den Hausverbrauch hast.",
+          "grid_import_entity": "Zählt, wie viel Strom du aus dem Netz kaufst.",
+          "grid_export_entity": "Zählt, wie viel Strom du ins Netz abgibst.",
+          "pv_energy_entity": "Zählt, wie viel Strom deine Solaranlage erzeugt hat.",
+          "pv_power_entity": "Was deine Solaranlage gerade liefert.",
+          "pv_kwp": "Steht im Datenblatt oder auf der Rechnung deiner Solaranlage.",
+          "pv_azimuth": "180 = Süden, 90 = Osten, 270 = Westen.",
+          "pv_tilt": "0 = flach, 90 = senkrecht. Die meisten Dächer haben 30 bis 45 Grad."
+        }
+      },
+      "tariff": {
+        "title": "Dein Stromtarif",
+        "data": {
+          "import_mode": "Wie bezahlst du deinen Strom?",
+          "import_fixed_ct": "Dein Strompreis pro kWh",
+          "import_fee_ct": "Aufschlag pro kWh",
+          "import_vat_percent": "Mehrwertsteuer",
+          "feedin_mode": "Was bekommst du für eingespeisten Strom?",
+          "feedin_fixed_ct": "Vergütung pro kWh"
+        },
+        "description": "Damit weiß EOS, wann Strom günstig ist und was dir das Einspeisen bringt. Die Zahlen stehen auf deiner Stromrechnung.",
+        "data_description": {
+          "import_fixed_ct": "Nur beim Festpreis: der Preis inklusive Mehrwertsteuer.",
+          "import_fee_ct": "Nur beim Börsenpreis: Netzentgelte, Abgaben und der Aufschlag deines Anbieters, ohne Mehrwertsteuer.",
+          "import_vat_percent": "Nur beim Börsenpreis. In Deutschland sind das 19 %.",
+          "feedin_fixed_ct": "Nur bei fester Vergütung."
+        }
+      },
+      "devices": {
+        "title": "Gefundene Geräte",
+        "description": "Diese Geräte haben wir gefunden. Entferne den Haken bei allem, was EOS nicht einplanen soll. Weitere Geräte kannst du später jederzeit hinzufügen.",
+        "data": {
+          "devices": "Diese Geräte einplanen"
+        }
+      },
+      "endpoints": {
+        "title": "Wohin schreibt EOS seine Vorgaben?",
+        "description": "EOS rechnet einen Plan. Damit der Plan auch umgesetzt wird, schreibt EOS in einen vorhandenen Regler in Home Assistant, zum Beispiel den Netz-Sollwert deines Wechselrichters. Wenn wir einen passenden Regler gefunden haben, ist er schon eingetragen.\n\nKeine Sorge: Es passiert noch nichts. Erst wenn du am Gerät den Schalter „Automatisch steuern“ einschaltest, schreibt EOS wirklich. Bis dahin siehst du nur, was EOS tun würde.\n\nFeinheiten wie Vorzeichen, Grenzen oder „was heißt was“ änderst du später über das Zahnrad am Gerät.",
+        "data": {
+          "battery_control": "Hausakku: wie steuern?",
+          "battery_entity": "Hausakku: Regler in Home Assistant",
+          "ev_control": "E-Auto: wie steuern?",
+          "ev_entity": "E-Auto: Regler in Home Assistant"
+        },
+        "data_description": {
+          "battery_entity": "Netz-Sollwert oder Leistungs-Regler: eine Zahl (number/input_number). Modus-Auswahl: eine Liste (select/input_select).",
+          "ev_entity": "Ladestrom: eine Zahl in A. Schalter: Laden ein/aus. Bei evcc bleibt das Feld leer."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unter dieser Adresse antwortet EOS nicht. Läuft EOS, und stimmt die Adresse?",
+      "dvhub_failed": "DVhub antwortet nicht oder gibt keine Einstellungen heraus. Stimmt die Adresse?",
+      "wrong_entity_grid": "Für den Netz-Sollwert brauchst du eine Zahl (number oder input_number).",
+      "wrong_entity_setpoint": "Für den Leistungs-Regler brauchst du eine Zahl (number oder input_number).",
+      "wrong_entity_select": "Für die Modus-Auswahl brauchst du eine Liste (select oder input_select).",
+      "wrong_entity_current": "Für den Ladestrom brauchst du eine Zahl (number oder input_number).",
+      "wrong_entity_switch": "Hier passt nur ein Schalter (switch oder input_boolean)."
+    },
+    "abort": {
+      "already_configured": "Dieses EOS ist schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Was möchtest du ändern?",
+        "menu_options": {
+          "site": "Anlage und Zähler",
+          "tariff": "Stromtarif",
+          "advanced": "Für Fortgeschrittene"
+        }
+      },
+      "site": {
+        "title": "Deine Anlage",
+        "description": "Solarflächen: {planes}.\n\nWas es bei dir nicht gibt, lässt du einfach leer.",
+        "data": {
+          "grid_import_entity": "Zähler für Strom aus dem Netz (kWh)",
+          "grid_export_entity": "Zähler für eingespeisten Strom (kWh)",
+          "grid_power_entity": "Netzleistung im Moment (W, plus = Bezug)",
+          "pv_energy_entity": "Zähler für Solarertrag (kWh)",
+          "pv_power_entity": "Solarleistung im Moment (W)",
+          "load_energy_entity": "Zähler für Hausverbrauch (kWh, optional)",
+          "pv_kwp": "Größe der Solaranlage",
+          "pv_azimuth": "Ausrichtung der Module",
+          "pv_tilt": "Neigung der Module"
+        },
+        "data_description": {
+          "grid_power_entity": "Daraus rechnet EOS aus, wie viel dein Haus verbraucht. Leer lassen, wenn es den Wert bei dir nicht gibt.",
+          "load_energy_entity": "Nur nötig, wenn du einen eigenen Zähler für den Hausverbrauch hast.",
+          "grid_import_entity": "Zählt, wie viel Strom du aus dem Netz kaufst.",
+          "grid_export_entity": "Zählt, wie viel Strom du ins Netz abgibst.",
+          "pv_energy_entity": "Zählt, wie viel Strom deine Solaranlage erzeugt hat.",
+          "pv_power_entity": "Was deine Solaranlage gerade liefert.",
+          "pv_kwp": "Steht im Datenblatt oder auf der Rechnung deiner Solaranlage.",
+          "pv_azimuth": "180 = Süden, 90 = Osten, 270 = Westen.",
+          "pv_tilt": "0 = flach, 90 = senkrecht. Die meisten Dächer haben 30 bis 45 Grad."
+        }
+      },
+      "tariff": {
+        "title": "Dein Stromtarif",
+        "data": {
+          "import_mode": "Wie bezahlst du deinen Strom?",
+          "import_fixed_ct": "Dein Strompreis pro kWh",
+          "import_fee_ct": "Aufschlag pro kWh",
+          "import_vat_percent": "Mehrwertsteuer",
+          "feedin_mode": "Was bekommst du für eingespeisten Strom?",
+          "feedin_fixed_ct": "Vergütung pro kWh"
+        },
+        "description": "Damit weiß EOS, wann Strom günstig ist und was dir das Einspeisen bringt. Die Zahlen stehen auf deiner Stromrechnung.",
+        "data_description": {
+          "import_fixed_ct": "Nur beim Festpreis: der Preis inklusive Mehrwertsteuer.",
+          "import_fee_ct": "Nur beim Börsenpreis: Netzentgelte, Abgaben und der Aufschlag deines Anbieters, ohne Mehrwertsteuer.",
+          "import_vat_percent": "Nur beim Börsenpreis. In Deutschland sind das 19 %.",
+          "feedin_fixed_ct": "Nur bei fester Vergütung."
+        }
+      },
+      "advanced": {
+        "title": "Für Fortgeschrittene",
+        "data": {
+          "algorithm": "Rechenverfahren",
+          "push_interval": "Messwerte an EOS senden alle",
+          "configure_eos": "EOS automatisch passend einstellen (empfohlen)",
+          "notify_base_url": "Adresse von Home Assistant aus Sicht von EOS"
+        },
+        "description": "Diese Einstellungen musst du normalerweise nicht anfassen.",
+        "data_description": {
+          "configure_eos": "Home Assistant trägt Anlage, Tarif und Geräte selbst in EOS ein.",
+          "notify_base_url": "Über diese Adresse meldet EOS, wenn ein neuer Plan fertig ist."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "battery": {
+      "initiate_flow": {
+        "user": "Hausakku hinzufügen",
+        "reconfigure": "Hausakku ändern"
+      },
+      "entry_type": "Hausakku",
+      "step": {
+        "user": {
+          "title": "Hausakku: Eckdaten",
+          "description": "Die Werte stehen im Datenblatt oder in der App des Herstellers.",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Nutzbare Größe",
+            "max_charge_kw": "Höchste Ladeleistung",
+            "max_discharge_kw": "Höchste Entladeleistung",
+            "min_soc_pct": "Mindest-Ladestand"
+          },
+          "data_description": {
+            "name": "So heißt der Akku in Home Assistant und im Energieplan.",
+            "capacity_kwh": "Wie viel Strom in den Akku passt.",
+            "min_soc_pct": "Tiefer entlädt EOS den Akku nie."
+          }
+        },
+        "measure": {
+          "title": "Hausakku: Messwerte",
+          "description": "Woran erkennt Home Assistant, wie voll der Akku ist?",
+          "data": {
+            "soc_entity": "Ladestand des Akkus (%)",
+            "power_entity": "Akku-Leistung im Moment (W, plus = Entladen)"
+          },
+          "data_description": {
+            "power_entity": "Optional. Damit rechnet EOS den Hausverbrauch genauer aus. Für die Steuerung über den Netz-Sollwert nötig."
+          }
+        },
+        "control": {
+          "title": "Hausakku: Steuerung",
+          "description": "Damit EOS den Plan umsetzen kann, ordnest du hier einen vorhandenen Regler aus Home Assistant zu. EOS schreibt dann dort hinein. Fang ruhig mit „Nur anzeigen“ an. Auch mit Regler passiert nichts von allein: Der Schalter „Automatisch steuern“ bleibt aus, bis du ihn einschaltest.",
+          "menu_options": {
+            "control_none": "Nur anzeigen (empfohlen für den Anfang)",
+            "control_grid": "Über den Netz-Sollwert (z. B. Victron ESS, DVhub)",
+            "control_setpoint": "Über einen Leistungs-Regler (Zahl)",
+            "control_select": "Über eine Modus-Auswahl (Liste)"
+          }
+        },
+        "control_setpoint": {
+          "title": "Hausakku: Leistungs-Regler",
+          "description": "An diesem Regler stellt EOS ein, mit wie viel Leistung der Akku lädt oder entlädt. Bei „Akku sparen“ stellt EOS 0 ein.",
+          "data": {
+            "control_entity": "Regler für die Akku-Leistung",
+            "setpoint_sign": "Was bedeutet ein positiver Wert?",
+            "setpoint_normal": "Wert im Normalbetrieb"
+          },
+          "data_description": {
+            "setpoint_normal": "Leer lassen, wenn EOS den Regler im Normalbetrieb nicht anfassen soll."
+          }
+        },
+        "control_select": {
+          "title": "Hausakku: Modus-Auswahl",
+          "description": "Wähle die Auswahlliste deines Wechselrichters, zum Beispiel „Arbeitsmodus“. Im nächsten Schritt legst du fest, was was bedeutet.",
+          "data": {
+            "control_entity": "Auswahlliste des Wechselrichters"
+          }
+        },
+        "select_map": {
+          "title": "Was heißt was?",
+          "description": "Wähle für jeden Zustand die passende Einstellung von {entity}. Was du leer lässt, ändert EOS nicht.",
+          "data": {
+            "normal": "Normalbetrieb: Akku puffert Sonnenstrom fürs Haus",
+            "charge": "Günstig laden: Akku lädt aus dem Netz",
+            "hold": "Akku sparen: Ladung für später aufheben",
+            "discharge": "Akku liefert ab: Strom ins Netz abgeben"
+          }
+        },
+        "reconfigure": {
+          "title": "Was möchtest du ändern?",
+          "description": "Wähle einen Bereich. Alles andere bleibt, wie es ist.",
+          "menu_options": {
+            "basics": "Eckdaten (Größe, Leistung, Mindest-Ladestand)",
+            "measure": "Messwerte (woher Ladestand und Leistung kommen)",
+            "control": "Steuerung: Regler zuordnen, in den EOS schreibt"
+          }
+        },
+        "control_grid": {
+          "title": "Hausakku: Netz-Sollwert",
+          "description": "EOS gibt vor, wie viel Strom vom Netz kommen soll. Der Wechselrichter regelt den Akku dann so, dass das passt. Beim Laden und beim „Akku sparen“ führt EOS den Wert alle 10 Sekunden nach, damit der Akku genau die geplante Leistung hat.\n\nDafür braucht EOS zwei Messwerte, damit es genau nachregeln kann ({live}):\n{grid} Netzleistung (Anlage, Einstellungen der Integration)\n{battery} Akku-Leistung (Hausakku → Messwerte)\n\nFehlt einer, gibt EOS den Wert nur grob vor, und „Akku sparen“ wird zu Normalbetrieb.",
+          "data": {
+            "control_entity": "Netz-Sollwert (Zahl in W oder kW)",
+            "grid_sign": "Was bedeutet ein positiver Wert?",
+            "grid_normal_w": "Netz-Sollwert im Normalbetrieb",
+            "grid_max_import_kw": "Höchstens so viel vom Netz holen",
+            "grid_max_export_kw": "Höchstens so viel ins Netz abgeben"
+          },
+          "data_description": {
+            "control_entity": "Zum Beispiel der Netz-Sollwert von Victron ESS. EOS schreibt erst, wenn „Automatisch steuern“ an ist.",
+            "grid_normal_w": "Meist 0 W: Der Akku deckt den Hausverbrauch, nichts kommt vom Netz. Auf diesen Wert stellt EOS auch zurück, wenn du „Automatisch steuern“ ausschaltest.",
+            "grid_max_import_kw": "Optional. Zum Beispiel die Absicherung deines Hausanschlusses.",
+            "grid_max_export_kw": "Optional. Zum Beispiel eine Einspeisegrenze."
+          }
+        }
+      },
+      "error": {
+        "required": "Bitte wähle hier etwas aus.",
+        "no_options": "Diese Liste hat keine Einträge. Bitte wähle eine andere.",
+        "evcc_failed": "evcc antwortet unter dieser Adresse nicht, oder den Ladepunkt gibt es nicht."
+      },
+      "abort": {
+        "reconfigure_successful": "Gespeichert."
+      }
+    },
+    "ev": {
+      "initiate_flow": {
+        "user": "E-Auto hinzufügen",
+        "reconfigure": "E-Auto ändern"
+      },
+      "entry_type": "E-Auto",
+      "step": {
+        "user": {
+          "title": "E-Auto: Eckdaten",
+          "description": "Ladeziel und Abfahrt sind nur die Voreinstellung. Du kannst beides später jederzeit direkt am Gerät ändern.",
+          "data": {
+            "name": "Name",
+            "capacity_kwh": "Akkugröße des Autos",
+            "max_charge_kw": "Höchste Ladeleistung der Wallbox",
+            "default_target_soc": "Übliches Ladeziel",
+            "default_departure": "Übliche Abfahrt",
+            "ev_source": "Woher kommen die Daten des Autos?"
+          },
+          "data_description": {
+            "name": "So heißt das Auto in Home Assistant und im Energieplan.",
+            "max_charge_kw": "Bei den meisten Wallboxen 11 kW.",
+            "default_target_soc": "So voll soll das Auto zur Abfahrt sein.",
+            "default_departure": "Bis dahin soll das Auto fertig geladen sein."
+          }
+        },
+        "source_ha": {
+          "title": "E-Auto: Messwerte aus Home Assistant",
+          "description": "Wir haben passende Werte deiner Wallbox herausgesucht. Bitte prüfe sie kurz. Wir lesen nur, es wird nichts verändert.",
+          "data": {
+            "soc_entity": "Ladestand des Autos (%)",
+            "plugged_entity": "Auto angesteckt (ja/nein)",
+            "power_entity": "Ladeleistung im Moment (W)"
+          }
+        },
+        "source_evcc": {
+          "title": "E-Auto: Messwerte aus evcc",
+          "description": "evcc verrät uns den Ladestand und ob das Auto angesteckt ist.",
+          "data": {
+            "evcc_url": "Adresse von evcc",
+            "evcc_loadpoint": "Nummer des Ladepunkts"
+          },
+          "data_description": {
+            "evcc_url": "Zum Beispiel http://evcc.local:7070.",
+            "evcc_loadpoint": "Bei nur einer Wallbox ist das die 1."
+          }
+        },
+        "control": {
+          "title": "E-Auto: Steuerung",
+          "description": "Soll EOS das Laden später selbst steuern? Fang ruhig mit „Nur anzeigen“ an. Auch danach passiert nichts von allein: Der Schalter „Automatisch steuern“ bleibt aus, bis du ihn einschaltest.",
+          "menu_options": {
+            "control_none": "Nur anzeigen (empfohlen für den Anfang)",
+            "control_evcc": "Über evcc (Lademodus umschalten)",
+            "control_current": "Über den Ladestrom-Regler der Wallbox",
+            "control_switch": "Über einen Ein/Aus-Schalter"
+          }
+        },
+        "control_evcc": {
+          "title": "E-Auto: Steuerung über evcc",
+          "data": {
+            "evcc_idle_mode": "Was soll evcc tun, wenn EOS gerade nicht laden will?"
+          }
+        },
+        "control_current": {
+          "title": "E-Auto: Ladestrom-Regler",
+          "data": {
+            "control_entity": "Regler für den Ladestrom (Ampere)",
+            "min_current": "Kleinster Ladestrom",
+            "max_current": "Größter Ladestrom",
+            "phases": "Anzahl der Phasen"
+          },
+          "data_description": {
+            "min_current": "Meist 6 A. Mit weniger laden die meisten Autos nicht.",
+            "max_current": "Meist 16 A. Das entspricht 11 kW bei 3 Phasen.",
+            "phases": "1 oder 3. Bei einer 11-kW-Wallbox sind es 3."
+          }
+        },
+        "control_switch": {
+          "title": "E-Auto: Schalter",
+          "data": {
+            "control_entity": "Schalter, der das Laden freigibt"
+          }
+        },
+        "reconfigure": {
+          "title": "Was möchtest du ändern?",
+          "description": "Wähle einen Bereich. Alles andere bleibt, wie es ist.",
+          "menu_options": {
+            "basics": "Eckdaten (Akkugröße, Ladeleistung, Ziel, Abfahrt)",
+            "source": "Messwerte (Wallbox in Home Assistant oder evcc)",
+            "control": "Steuerung: Regler zuordnen, in den EOS schreibt"
+          }
+        }
+      },
+      "error": {
+        "required": "Bitte wähle hier etwas aus.",
+        "no_options": "Diese Liste hat keine Einträge. Bitte wähle eine andere.",
+        "evcc_failed": "evcc antwortet unter dieser Adresse nicht, oder den Ladepunkt gibt es nicht."
+      },
+      "abort": {
+        "reconfigure_successful": "Gespeichert."
+      }
+    }
+  },
+  "selector": {
+    "import_mode": {
+      "options": {
+        "fixed": "Festpreis – immer derselbe Preis",
+        "dynamic": "Börsenpreis – ändert sich stündlich"
+      }
+    },
+    "feedin_mode": {
+      "options": {
+        "dashboard": "Wie im Energie-Dashboard eingetragen",
+        "fixed": "Feste Vergütung",
+        "spot": "Börsenpreis (Direktvermarktung)"
+      }
+    },
+    "setpoint_sign": {
+      "options": {
+        "charge_positive": "Positiv bedeutet: Akku lädt",
+        "discharge_positive": "Positiv bedeutet: Akku entlädt"
+      }
+    },
+    "ev_source": {
+      "options": {
+        "ha": "Wallbox oder Auto in Home Assistant",
+        "evcc": "evcc"
+      }
+    },
+    "evcc_idle_mode": {
+      "options": {
+        "pv": "Nur mit Sonnenüberschuss laden",
+        "off": "Gar nicht laden"
+      }
+    },
+    "grid_sign": {
+      "options": {
+        "import_positive": "Positiv bedeutet: Strom vom Netz holen",
+        "export_positive": "Positiv bedeutet: Strom ins Netz abgeben"
+      }
+    },
+    "battery_control": {
+      "options": {
+        "none": "Nur anzeigen (noch nicht steuern)",
+        "grid": "Netz-Sollwert (z. B. Victron ESS)",
+        "setpoint": "Leistungs-Regler des Akkus",
+        "select": "Modus-Auswahl des Wechselrichters"
+      }
+    },
+    "ev_control": {
+      "options": {
+        "none": "Nur anzeigen (noch nicht steuern)",
+        "evcc": "Über evcc",
+        "current": "Ladestrom der Wallbox",
+        "switch": "Schalter Laden ein/aus"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "aktiv": "Plan aktuell",
+          "veraltet": "Plan veraltet",
+          "kein_plan": "Noch kein Plan",
+          "fehler": "Störung"
+        }
+      },
+      "plan": {
+        "name": "Energieplan"
+      },
+      "last_optimization": {
+        "name": "Letzte Berechnung"
+      },
+      "plan_costs": {
+        "name": "Stromkosten laut Plan"
+      },
+      "plan_revenue": {
+        "name": "Einnahmen laut Plan"
+      },
+      "pv_forecast_today": {
+        "name": "Sonne heute"
+      },
+      "pv_forecast_tomorrow": {
+        "name": "Sonne morgen"
+      },
+      "import_price": {
+        "name": "Strompreis jetzt"
+      },
+      "device_mode": {
+        "name": "Modus",
+        "state": {
+          "self_consumption": "Normalbetrieb",
+          "peak_shaving": "Spitzen kappen",
+          "ramp_rate_control": "Normalbetrieb (sanft)",
+          "frequency_regulation": "Netzstützung",
+          "forced_charge": "Günstig laden",
+          "grid_support_import": "Laden aus dem Netz",
+          "non_export": "Akku sparen",
+          "idle": "Pause",
+          "reserve_backup": "Notstrom-Reserve",
+          "outage_supply": "Notstrombetrieb",
+          "fault": "Störung",
+          "forced_discharge": "Akku liefert ab",
+          "grid_support_export": "Ins Netz verkaufen"
+        }
+      },
+      "soc_plan": {
+        "name": "Ladestand laut Plan"
+      },
+      "action": {
+        "name": "Vorgabe"
+      },
+      "sources": {
+        "name": "Datenquellen",
+        "state": {
+          "ok": "Alle liefern Werte",
+          "liefert_nicht": "Eine Quelle liefert nicht",
+          "fehlt": "Zuordnung fehlt"
+        }
+      }
+    },
+    "button": {
+      "optimize": {
+        "name": "Jetzt neu planen"
+      }
+    },
+    "switch": {
+      "auto_control": {
+        "name": "Automatisch steuern"
+      }
+    },
+    "number": {
+      "ev_target": {
+        "name": "Ladeziel"
+      }
+    },
+    "time": {
+      "ev_departure": {
+        "name": "Abfahrt"
+      }
+    }
+  },
+  "services": {
+    "optimize": {
+      "name": "Jetzt neu planen",
+      "description": "Schickt die aktuellen Messwerte an EOS und lässt sofort einen neuen Plan rechnen."
+    }
+  }
+}

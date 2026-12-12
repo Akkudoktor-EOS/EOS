@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Lokale Vorschau der Plan-Karte ohne Home Assistant (Fake-hass).
+     Wird vom lokalen Test-HA ausgeliefert: dev/preview/* nach dev/ha-config/www/eos-preview/ kopieren
+     (cp dev/preview/* dev/ha-config/www/eos-preview/), die Karte selbst kommt live aus /eos_static.
+     Dann:  http://localhost:18123/local/eos-preview/index.html?case=dyn&dark=1&lang=de&w=400
+     case = live | dyn (dynamische Preise, Akku lädt/verkauft) | problem (veraltet, Quelle fehlt, Auto ab) | nacht | leer -->
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>EOS Plan-Karte – Vorschau</title>
+<style>
+  html { font-family: Roboto, system-ui, sans-serif; }
+  body { margin: 0; padding: 8px; background: var(--primary-background-color); }
+  :root { --primary-background-color:#fafafa; --card-background-color:#fff; --primary-text-color:#212121; --secondary-text-color:#727272;
+          --divider-color:rgba(0,0,0,.12); --secondary-background-color:#e5e5e5; --primary-color:#03a9f4;
+          --success-color:#43a047; --warning-color:#ffa600; --error-color:#db4437; }
+  :root.dark { --primary-background-color:#111; --card-background-color:#1c1c1c; --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b;
+          --divider-color:rgba(225,225,225,.12); --secondary-background-color:#282828; }
+  ha-card { display:block; background: var(--card-background-color); border-radius: 12px; border: 1px solid var(--divider-color); }
+  #wrap { margin: 0 auto; }
+  eos-plan-card { background: var(--card-background-color); border-radius: 12px; border: 1px solid var(--divider-color); }
+</style>
+<div id="wrap"></div>
+<script>document.write('<script src="/eos_static/eos-plan-card.js?'+Date.now()+'"><\/script>')</script>
+<script>
+  const q = new URLSearchParams(location.search);
+  const dark = q.get("dark") === "1";
+  document.documentElement.classList.toggle("dark", dark);
+  if (q.get("w")) document.getElementById("wrap").style.maxWidth = q.get("w") + "px";
+  fetch("plan-live.json").then((r) => r.json()).then((st) => {
+    const a = st.attributes;
+    const kind = q.get("case") || "live";
+    // Zeitachse auf „jetzt“ schieben, damit die Vorschau immer aktuell aussieht
+    const base = new Date(); base.setMinutes(0, 0, 0);
+    if (kind === "nacht") base.setHours(21);
+    const realNow = Date.now;
+    if (kind === "nacht") { const off = base.getTime() + 20 * 60e3 - realNow(); Date.now = () => realNow() + off;
+      const RD = Date; window.Date = class extends RD { constructor(...x) { x.length ? super(...x) : super(RD.now()); } static now() { return realNow() + off; } }; }
+    const n = kind === "dyn" ? 36 : a.slots.length;
+    const slots = [];
+    for (let i = 0; i < n; i++) {
+      const s = JSON.parse(JSON.stringify(a.slots[i % a.slots.length]));
+      const t = new Date(base.getTime() + i * 3600e3);
+      s.start = t.toISOString(); s.ende = new Date(t.getTime() + 3600e3).toISOString();
+      const h = t.getHours();
+      const sun = Math.max(0, Math.sin(((h - 7.5) / 9) * Math.PI));
+      s.pv_wh = h >= 8 && h <= 16 ? Math.round(sun * 4200) : 0;
+      s.last_wh = 900 + (h >= 17 && h <= 21 ? 1400 : h >= 6 && h <= 8 ? 700 : 0) + ((i * 37) % 200);
+      if (kind === "dyn") {
+        s.preis_eur_kwh = 0.24 + 0.09 * Math.sin(((h - 13) / 24) * 2 * Math.PI) + (h >= 17 && h <= 20 ? 0.08 : 0) - (h >= 1 && h <= 4 ? 0.05 : 0);
+        const b = s.geraete.battery1;
+        b.modus = h >= 2 && h <= 4 ? "FORCED_CHARGE" : h >= 18 && h <= 19 ? "GRID_SUPPORT_EXPORT" : h >= 5 && h <= 7 ? "NON_EXPORT" : "SELF_CONSUMPTION";
+        b.soc_pct = Math.round(55 + 35 * Math.sin(((h - 9) / 24) * 2 * Math.PI));
+        s.geraete.ev1.modus = h >= 1 && h <= 4 ? "GRID_SUPPORT_IMPORT" : "IDLE";
+        s.geraete.ev1.soc_pct = Math.min(100, 40 + Math.max(0, i - (25 - base.getHours())) * 9);
+        s.netzbezug_wh = b.modus === "FORCED_CHARGE" ? 9000 : 0; s.einspeisung_wh = b.modus === "GRID_SUPPORT_EXPORT" ? 6000 : 0;
+      }
+      slots.push(s);
+    }
+    a.slots = slots;
+    a.erzeugt_um = new Date(Date.now() - (kind === "problem" ? 4 : 0.2) * 3600e3).toISOString();
+    a.geraete[1].abfahrt = new Date(base.getTime() + 18 * 3600e3).toISOString();
+    if (kind === "dyn") { a.zusammenfassung.kosten_plan_eur = 3.42; a.zusammenfassung.erloes_plan_eur = 1.18; }
+    if (kind === "problem") {
+      a.veraltet = true; a.geraete[1].angesteckt = false;
+      a.quellen[1].eintraege[0] = { rolle: "Ladestand", entity_id: "sensor.x", pflicht: true, name: "Batterie SoC", status: "liefert_nicht", hinweis: "Sensor liefert gerade keinen Wert" };
+      a.quellen[2].eintraege[3] = { rolle: "Wird gesteuert über", entity_id: null, pflicht: true, status: "fehlt" };
+    }
+    if (kind === "leer") a.slots = [];
+    const card = document.createElement("eos-plan-card");
+    card.setConfig({});
+    document.getElementById("wrap").appendChild(card);
+    card.hass = { states: { "sensor.plan": { attributes: a, last_updated: "x" } }, themes: { darkMode: dark }, locale: { language: q.get("lang") || "de" } };
+    window.card = card;
+  });
+</script>
