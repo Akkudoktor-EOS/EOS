@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `GET /v1/prediction/dataframe` answers 400 instead of 500 for an invalid `start_datetime`
   or `end_datetime`, and reports all its errors as RFC 7807 problem details.
-  [#OSS_PR_NUMBER](https://github.com/Akkudoktor-EOS/EOS/pull/OSS_PR_NUMBER) (fixes #1652)
+  [#1681](https://github.com/Akkudoktor-EOS/EOS/pull/1681) (fixes #1652)
 
 ## 0.4.0
 
