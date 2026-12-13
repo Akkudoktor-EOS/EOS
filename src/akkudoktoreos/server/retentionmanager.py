@@ -107,7 +107,8 @@ class JobState:
         interval = self.interval()
         if interval is None:
             return False
-        return (time.monotonic() - self.last_run_at) >= interval
+        # Zero is the never-run sentinel, not the host boot timestamp.
+        return self.last_run_at == 0.0 or (time.monotonic() - self.last_run_at) >= interval
 
     def summary(self) -> dict:
         """Build a serialisable snapshot of the job's current state.

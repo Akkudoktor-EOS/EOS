@@ -29,12 +29,48 @@ from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.eosstatus import eos_pvlib_cec_names, eos_server_address
 from akkudoktoreos.server.dash.itemscard import ConfigItemsCard
 from akkudoktoreos.server.dash.mapcard import ConfigMapCard
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.uihints import (
     LAZY_OPTIONS_SOURCES,
     UI_HINTS,
     register_lazy_options_source,
     resolve_form_factory,
 )
+
+FRIENDLY_NAMES = {
+    "adapter.homeassistant.config_entity_ids": "Optional settings from Home Assistant sensors",
+    "adapter.homeassistant.host": "Home Assistant address",
+    "adapter.homeassistant.port": "Home Assistant port",
+    "adapter.homeassistant.load_emr_entity_ids": "Household energy meters (kWh)",
+    "adapter.homeassistant.grid_import_emr_entity_ids": "Grid import meters (kWh)",
+    "adapter.homeassistant.grid_export_emr_entity_ids": "Grid export meters (kWh)",
+    "adapter.homeassistant.pv_production_emr_entity_ids": "Solar generation meters (kWh)",
+    "adapter.homeassistant.solution_entity_ids": "Optional calculation results in Home Assistant",
+    "adapter.nodered.host": "Node-RED address",
+    "adapter.nodered.port": "Node-RED port",
+    "adapter.homeassistant.device_measurement_entity_ids": "Battery-level sensor assignments",
+    "adapter.homeassistant.device_instruction_entity_ids": "Optional device instruction outputs",
+    "pvforecast.planes": "Solar panel groups",
+    "devices.batteries": "Batteries",
+    "devices.inverters": "Inverters",
+    "devices.electric_vehicles": "Electric vehicles",
+    "devices.home_appliances": "Household appliances",
+    "elecprice.elecpricefixed.elecprice_marketprice_amt_kwh.windows": "Fixed electricity prices (currency/kWh)",
+    "feedintariff.feedintarifffixed.feed_in_tariff_amt_kwh.windows": "Feed-in remuneration (currency/kWh)",
+    "general.latitude": "Location latitude (degrees)",
+    "general.longitude": "Location longitude (degrees)",
+    "optimization.horizon_hours": "Planning period (hours)",
+    "prediction.hours": "Forecast period (hours)",
+    "elecprice.provider": "Electricity tariff source",
+    "elecfee.provider": "Additional electricity fees",
+    "feedintariff.provider": "Feed-in tariff source",
+    "weather.provider": "Weather forecast source",
+    "pvforecast.provider": "Solar forecast source",
+    "load.provider": "Household consumption forecast",
+    "adapter.provider": "Measurement connection",
+    "optimization.measurement_max_age_seconds": "Maximum measurement age (seconds)",
+    "general.config_save_mode": "Save mode",
+}
 
 T = TypeVar("T")
 
@@ -88,7 +124,7 @@ def get_nested_value(
             elif isinstance(current, list):
                 current = current[int(key)]
             else:
-                raise KeyError(f"Invalid key or index: {key}")
+                raise KeyError(tr("Invalid key or index: {value0}", value0=key))
         return current
     except (KeyError, IndexError, TypeError):
         return default
@@ -130,10 +166,10 @@ def get_description(
     3) empty string
     """
     if "description" in extra:
-        return str(extra["description"])
+        return tr(str(extra["description"]))
 
     desc = getattr(subfield_info, "description", None)
-    return str(desc) if desc is not None else ""
+    return tr(str(desc)) if desc is not None else ""
 
 
 def get_deprecated(
@@ -352,7 +388,12 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
     except requests.exceptions.HTTPError as e:
         config = {}
         detail = result.json()["detail"]
-        warning_msg = f"Can not retrieve configuration from {server}: {e}, {detail}"
+        warning_msg = tr(
+            "Can not retrieve configuration from {value0}: {value1}, {value2}",
+            value0=server,
+            value1=e,
+            value2=detail,
+        )
         logger.warning(warning_msg)
 
     return config
@@ -363,7 +404,8 @@ def config_matches_search(config: dict, search: str) -> bool:
         return True
 
     return (
-        search in config["name"].lower()
+        search in tr(FRIENDLY_NAMES.get(config["name"], config["name"])).lower()
+        or search in config["name"].lower()
         or search in config["description"].lower()
         or search in config["type"].lower()
         or search in config["value"].lower()
@@ -496,12 +538,27 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
         try:
             # Try to get 'detail' from the JSON response
             detail = response.json().get(
-                "detail", f"No error details for value '{value}' '{response.text}'"
+                "detail",
+                tr(
+                    "No error details for value '{value0}' '{value1}'",
+                    value0=value,
+                    value1=response.text,
+                ),
             )
         except ValueError:
             # Response is not JSON
-            detail = f"No error details for value '{value}' '{response.text}'"
-        error = f"Can not set {key} on {server}: {err}, {detail}"
+            detail = tr(
+                "No error details for value '{value0}' '{value1}'",
+                value0=value,
+                value1=response.text,
+            )
+        error = tr(
+            "Can not set {value0} on {value1}: {value2}, {value3}",
+            value0=key,
+            value1=server,
+            value2=err,
+            value3=detail,
+        )
     # Mark all updates as closed
     for k in config_update_latest:
         config_update_latest[k]["open"] = False
@@ -512,6 +569,68 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
         "value": value_json_str,
         "open": True,
     }
+
+
+def adapter_field_note(config: dict[str, Any], config_details: dict[str, dict]) -> str | None:
+    """Explain adapter configuration without claiming runtime connectivity or freshness."""
+    name = config["name"]
+    if not name.startswith(("adapter.homeassistant.", "adapter.nodered.")):
+        return None
+    provider = "NodeRED" if name.startswith("adapter.nodered.") else "HomeAssistant"
+    provider_value = config_details.get("adapter.provider", {}).get("value")
+    if provider_value is None:
+        return tr("Connection selection unavailable; check the active connections first.")
+    active = json.loads(provider_value) or []
+    if provider not in active:
+        return tr("Inactive connection. These stored values are not used; no setup is needed here.")
+    value = json.loads(config["value"])
+    if name.endswith("solution_entity_ids"):
+        return tr(
+            "Optional output of calculation results to Home Assistant. Not required for planning "
+            "or cards that read the plan from a status sensor."
+        )
+    if name.endswith("device_instruction_entity_ids"):
+        return tr(
+            "Optional instruction output. Leave empty for planning only. "
+            "Output alone does not prove that a device is controlled."
+        )
+    if name.endswith("device_measurement_entity_ids"):
+        return tr(
+            "Assign device measurement keys to HA sensors. Check the expected unit; "
+            "a battery SOC factor uses 0 to 1, not 0 to 100."
+        )
+    suffix = name.rsplit(".", 1)[-1]
+    meter_keys = {
+        "load_emr_entity_ids": "load_emr_keys",
+        "grid_import_emr_entity_ids": "grid_import_emr_keys",
+        "grid_export_emr_entity_ids": "grid_export_emr_keys",
+        "pv_production_emr_entity_ids": "pv_production_emr_keys",
+    }
+    if suffix in meter_keys:
+        if value:
+            return tr(
+                "Direct meter import configured. Use cumulative kWh meters, not W power sensors."
+            )
+        keys = json.loads(
+            config_details.get("measurement." + meter_keys[suffix], {}).get("value", "null")
+        )
+        if keys:
+            return tr(
+                "No direct HA meter import selected. Measurement channels are already assigned: "
+                "{keys}. They may receive data through another route. Check incoming measurements; "
+                "this assignment does not prove that data is arriving. Do not add a duplicate import.",
+                keys=", ".join(str(key) for key in keys),
+            )
+        return tr(
+            "No meter source assigned here. Choose cumulative kWh meters if you want to use "
+            "this import, or configure another measurement route. A forecast is not a meter reading."
+        )
+    if provider == "NodeRED":
+        return tr(
+            "Node-RED is selected. Address and port must point to your Node-RED service. "
+            "127.0.0.1 means the EOS environment itself; a default address is not proof of a connection."
+        )
+    return None
 
 
 def config_card(config: dict[str, Any], config_details: dict[str, dict]) -> Optional[Card]:
@@ -574,6 +693,8 @@ def config_card(config: dict[str, Any], config_details: dict[str, dict]) -> Opti
         update_value,
         update_open,
         update_form_factory,
+        display_name=tr(FRIENDLY_NAMES.get(config["name"], config["name"])),
+        summary_note=adapter_field_note(config, config_details),
     )
 
 
@@ -619,7 +740,7 @@ def Configuration(
 
     SearchBar = Card(
         Input(
-            placeholder="Search configuration… (name, description, type)",
+            placeholder=tr("Search configuration… (name, description, type)"),
             name="search",
             value=search_value,
             hx_get=request_url_for("/eosdash/configuration"),
@@ -637,7 +758,7 @@ def Configuration(
         Grid(
             *[
                 LabelCheckboxX(
-                    label=config_visible[renderer]["label"],
+                    label=tr(config_visible[renderer]["label"]),
                     id=f"{renderer}-visible",
                     name=f"{renderer}-visible",
                     value="true",
@@ -656,9 +777,9 @@ def Configuration(
                 )
                 for renderer in list(config_visible.keys())
             ],
-            cols=4,
+            cols=1,
         ),
-        header=CardTitle("Choose What's Shown"),
+        header=CardTitle(tr("Choose What's Shown")),
     )
 
     # find some special configuration values
@@ -730,6 +851,8 @@ def Configuration(
     section_components = []
 
     for category in sorted(sections.keys()):
+        if not sections[category]:
+            continue
         # Open if searching OR if last update touched this category — including
         # updates on deeply nested sub-fields (e.g. pvforecast.planes.2.module_model)
         # whose full dotted name never appears as a key in the outer config_details
@@ -746,14 +869,59 @@ def Configuration(
             )
 
         cards: list[Card] = []
+        inactive_cards: dict[str, list[Any]] = {}
+        active_adapters = (
+            json.loads(config_details.get("adapter.provider", {}).get("value", "[]")) or []
+        )
         for name, card in sections[category].items():
+            inactive_provider = (
+                next(
+                    (
+                        provider
+                        for prefix, provider in [
+                            ("adapter.nodered.", "NodeRED"),
+                            ("adapter.homeassistant.", "HomeAssistant"),
+                        ]
+                        if name.startswith(prefix) and provider not in active_adapters
+                    ),
+                    None,
+                )
+                if "adapter.provider" in config_details
+                else None
+            )
+            if inactive_provider:
+                inactive_cards.setdefault(inactive_provider, []).append(card)
+                continue
             if name.rsplit(".", 1)[-1] == "provider":
                 # Make provider the first config item in category
                 cards.insert(0, card)
             else:
                 cards.append(card)
 
-        section_components.append(ConfigSection(category, *cards, open=open_section))
+        for provider, entries in inactive_cards.items():
+            prefix = "adapter.nodered." if provider == "NodeRED" else "adapter.homeassistant."
+            show = bool(search_value) or any(
+                key.startswith(prefix) and info.get("open")
+                for key, info in config_update_latest.items()
+            )
+            cards.append(
+                ConfigSection(
+                    tr(
+                        "Inactive connection: {provider}",
+                        provider="Node-RED" if provider == "NodeRED" else "Home Assistant",
+                    ),
+                    *entries,
+                    open=show,
+                )
+            )
+        section_components.append(
+            ConfigSection(
+                tr("Connections") if category == "adapter" else category, *cards, open=open_section
+            )
+        )
+
+    if search_value and not section_components:
+        section_components.append(Card(tr("No matching settings. Try another search term.")))
 
     return Div(
         Grid(

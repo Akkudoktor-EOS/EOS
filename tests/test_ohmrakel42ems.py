@@ -13,10 +13,7 @@ from test_planningrequestdevices import MANY_DEVICES
 from test_planningrequestthermal import DEVICES as THERMAL_DEVICES
 from test_planningrequestthermal import NOW as THERMAL_NOW
 from test_planningrequestthermal import thermal_world_fixture  # noqa: F401
-from test_planningrequestthermal import (
-    THERMAL,
-    stale_power,
-)
+from test_planningrequestthermal import THERMAL, stale_power
 from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture registers the fixture)
     BATTERY,
     DISHWASHER,
@@ -308,7 +305,9 @@ async def test_the_endpoints_deliver_the_types(
     # Errors answer with the cause: an unknown device, a query override.
     unknown = client.post("/v1/energy-management/run", json={**body, "changed_devices": ["ghost"]})
     assert unknown.status_code == 422 and "Unknown devices" in unknown.text
-    assert client.post("/v1/energy-management/run?algorithm=DEVICEWISE", json=body).status_code == 422
+    assert (
+        client.post("/v1/energy-management/run?algorithm=DEVICEWISE", json=body).status_code == 422
+    )
 
 
 @pytest.mark.asyncio
@@ -523,8 +522,7 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
         assert problem["title"] == title
         message = problem["detail"]
     assert message == (
-        "Battery 'bat1': the SoC range is empty: "
-        "min_soc_percentage is above max_soc_percentage."
+        "Battery 'bat1': the SoC range is empty: min_soc_percentage is above max_soc_percentage."
     )
     assert all(now is then for now, then in zip(published(), before))
     # Clients tell an old result from a new one by its time stamp: it stays.
@@ -542,3 +540,50 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
     assert all(now is not then for now, then in zip(published(), before))
     for name, answer in answers().items():
         assert answer["generated_at"] != answered[name]["generated_at"], name
+
+
+class TestPredictionRefresh:
+    """One successful refresh per EMS run, with standalone and failure recovery intact."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first_update_fails", [False, True])
+    async def test_refresh_and_standalone_resolution(
+        self,
+        ems_world: EnergyManagement,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        first_update_fails: bool,
+    ) -> None:
+        configure(config_eos, {"inverters": {"pv": {"battery_id": None}}}, horizon=2)
+        update = AsyncMock(
+            side_effect=[RuntimeError("provider unavailable"), None] if first_update_fails else None
+        )
+        prediction = Mock(update_data=update)
+        monkeypatch.setattr(EnergyManagement, "prediction", prediction)
+        monkeypatch.setattr(PlanningRequest, "prediction", prediction)
+        values = {
+            "pvforecast_ac_power": 0.0,
+            "loadforecast_power_w": 100.0,
+            "elecprice_marketprice_wh": 0.0003,
+            "feed_in_tariff_wh": 0.0,
+        }
+
+        async def read(_prediction: Any, *, key: str, **kwargs: Any) -> np.ndarray:
+            return np.full(48, values[key])
+
+        monkeypatch.setattr(grid_module, "bounded_forecast_array", read)
+        result = await ems_world.run(start_datetime=START, mode=EnergyManagementMode.OPTIMIZATION)
+        assert isinstance(result, Ohmrakel42Solution)
+        assert update.await_count == (2 if first_update_fails else 1)
+        published = ems_world.optimization_solution()
+        assert published is not None
+        assert published.total_costs_amt == pytest.approx(0.06)
+
+        # A standalone request still refreshes; a reused request never remembers old freshness.
+        update.side_effect = None
+        update.reset_mock()
+        request = PlanningRequest()
+        for _ in range(2):
+            task = await request.resolve()
+            assert task.problem is not None
+        assert update.await_count == 2

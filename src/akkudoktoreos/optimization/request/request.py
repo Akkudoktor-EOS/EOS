@@ -117,8 +117,12 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         ),
     )
 
-    async def resolve(self) -> PlanningTask:
+    async def resolve(self, *, predictions_updated: bool = False) -> PlanningTask:
         """Resolve the planning task inside the EMS lock, after its slot start has been set.
+
+        Args:
+            predictions_updated: The EMS has already refreshed predictions successfully in
+                this locked run. Standalone callers leave this false to refresh providers.
 
         Raises:
             ValueError: For incomplete or inconsistent configuration, devices, forecasts or
@@ -138,7 +142,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             start=ems.start_datetime,
             observation=ems.observation_datetime,
         )
-        forecasts = await self._forecasts(grid)
+        forecasts = await self._forecasts(grid, predictions_updated=predictions_updated)
         devices = await DeviceResolver(
             grid,
             dict(self.soc),
@@ -180,10 +184,10 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             warnings=tuple(devices.warnings) + tuple(warnings),
         )
 
-    async def _forecasts(self, grid: TimeGrid) -> Forecasts:
+    async def _forecasts(self, grid: TimeGrid, *, predictions_updated: bool = False) -> Forecasts:
         """Read or take the four forecast series and cut them to the grid."""
         supplied = self.forecasts
-        updated = [False]
+        updated = [predictions_updated]
 
         async def series(
             given: Optional[list[float]], key: str, energy: bool = False

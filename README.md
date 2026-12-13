@@ -1,3 +1,5 @@
+**English** | [Deutsch](README.de.md)
+
 ![AkkudoktorEOS](./docs/_static/logo.png#gh-light-mode-only)
 ![AkkudoktorEOS](./docs/_static/logo_dark.png#gh-dark-mode-only)
 
@@ -259,3 +261,11 @@ We welcome contributions! See [CONTRIBUTING](CONTRIBUTING.md) for guidelines.
 ## License
 
 This project is licensed under the Apache License 2.0 - see the LICENSE file for details.
+
+## Dashboard setup and Home Assistant overview
+
+See [EOSdash usability, setup semantics and verification](docs/development/eos-ux-test.md)
+for the recommendation-first overview, German/English UI, reviewed setup drafts
+and mobile layout. The independent [EOS Overview Card](https://github.com/Wiesel1885/eos-overview-card)
+is a read-only HACS custom-repository frontend with optional measurement metrics;
+it does not install EOS or enable device control.

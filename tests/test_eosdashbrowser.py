@@ -76,7 +76,7 @@ class DashPage:
         paths: list[str] = self.page.eval_on_selector_all(
             "button[hx-get^='/eosdash/']", "buttons => buttons.map(b => b.getAttribute('hx-get'))"
         )
-        return paths
+        return list(dict.fromkeys(paths))
 
     def page_content(self) -> str:
         """Return the HTML of the page content area."""
@@ -102,11 +102,14 @@ class DashPage:
         from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
         self.page.eval_on_selector(PAGE_CONTENT_SELECTOR, "element => element.replaceChildren()")
+        button = self.page.locator(f"button[hx-get='{path}']").first
+        if not button.is_visible():
+            button.locator("xpath=ancestor::details[not(@open)]/summary").first.click()
         # The tabs add query values (e.g. dark=true): compare the path only.
         with self.page.expect_response(
             lambda response: urlsplit(response.url).path == path
         ) as response_info:
-            self.page.click(f"button[hx-get='{path}']")
+            button.click()
         response = response_info.value
         if response.ok:
             try:
@@ -176,18 +179,17 @@ class TestEOSdashInBrowser:
         assert dash.errors == []
 
     def test_setup_wizard_stays_on_step_after_config_update(self, dash: DashPage) -> None:
-        """A configuration card in the setup wizard updates the value and returns to the wizard."""
+        """A simple field stages its value without leaving the wizard or writing EOS."""
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.click("#wizard-next")
         dash.page.wait_for_selector("#wizard-back")
 
-        dash.page.click("#wizard summary:has-text('general.latitude')")
-        value_input = "#general-latitude-update-form input[type='text']"
+        value_input = "#simple-general-latitude"
         dash.page.fill(value_input, "48.137")
         with dash.page.expect_response(
             lambda response: (
-                urlsplit(response.url).path == "/eosdash/configuration"
-                and response.request.method == "PUT"
+                urlsplit(response.url).path == "/eosdash/wizard"
+                and response.request.method == "POST"
             )
         ) as response_info:
             dash.page.press(value_input, "Enter")
@@ -200,17 +202,23 @@ class TestEOSdashInBrowser:
         # Still the location step of the wizard, not the Config page
         assert dash.page.locator("#wizard").count() == 1
         assert "Step 2 of" in dash.page_content()
+        assert "EOS has not been changed" in dash.page_content()
+        config = requests.get(
+            dash.base_url.replace(":8504", ":8503") + "/v1/config", timeout=10
+        ).json()
+        assert config["general"]["latitude"] != 48.137
         assert dash.errors == []
 
     def test_setup_wizard_shows_provider_settings(self, dash: DashPage) -> None:
         """Selecting a provider in the setup wizard shows its settings, which work in the wizard."""
         assert dash.open_tab("/eosdash/wizard") == 200
+        dash.page.click("#wizard summary:has-text('All setup steps')")
         dash.page.click("#wizard-step-pv")
         dash.page.wait_for_selector("#wizard[hx-vals*='\"pv\"']")
 
-        dash.page.click("#wizard summary:has-text('pvforecast.provider')")
-        dash.page.select_option("#pvforecast-provider-value-select", "PVForecastAkkudoktor")
-        dash.page.click("#pvforecast-provider-update-value-form button")
+        provider = dash.page.locator("#simple-pvforecast-provider")
+        provider.select_option('"PVForecastAkkudoktor"')
+        provider.locator("xpath=ancestor::form").locator("button").click()
         planes = "#wizard summary:has-text('pvforecast.planes')"
         dash.page.wait_for_selector(planes)
 
@@ -219,3 +227,73 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_selector(f"{planes} >> text=1 item")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
         assert dash.errors == []
+
+    def test_language_switch_persists_and_translates_fragments(self, dash: DashPage) -> None:
+        """Explicit selection survives reload and applies to subsequent HTMX requests."""
+        for language, heading in [("de", "Sprache"), ("en", "Language")]:
+            dash.page.select_option("#dashboard-language", language)
+            with dash.page.expect_navigation(wait_until="networkidle"):
+                dash.page.locator("form[action='eosdash/language'] button").click()
+            assert dash.page.locator("html").get_attribute("lang") == language
+            assert dash.page.locator("label[for='dashboard-language']").inner_text() == heading
+            assert dash.open_tab("/eosdash/wizard") == 200
+            assert ("Schritt 1 von" if language == "de" else "Step 1 of") in dash.page_content()
+            dash.page.reload(wait_until="networkidle")
+            assert dash.page.input_value("#dashboard-language") == language
+            assert dash.page.locator("html").get_attribute("lang") == language
+        assert dash.errors == []
+
+
+class TestResponsiveDashboard:
+    """Wide charts must not widen the surrounding dashboard on a phone."""
+
+    @pytest.mark.parametrize("width,scheme", [(390, "light"), (1366, "dark")])
+    def test_wide_chart_keeps_summary_and_navigation_in_view(
+        self, chromium: Browser, width: int, scheme: Literal["light", "dark"]
+    ) -> None:
+        from fasthtml.common import Div
+        from monsterui.core import FastHTML, Theme
+        from starlette.testclient import TestClient
+
+        from akkudoktoreos.server.dash.components import Page as DashboardPage
+
+        app = FastHTML(hdrs=Theme.green.headers())
+
+        @app.get("/")
+        def preview() -> Any:
+            return DashboardPage(
+                None,
+                {"Plan": "/plan", "Prediction": "/prediction", "Config": "/config"},
+                Div(
+                    Div(
+                        Div("Wide chart", style="width:640px;height:300px"),
+                        cls="overflow-x-auto",
+                        id="wide-chart",
+                    ),
+                    Div("Summary remains in view", id="summary"),
+                ),
+                "Status",
+                "/footer",
+            )
+
+        with TestClient(app) as client:
+            markup = client.get("/").text
+        context = chromium.new_context(
+            viewport={"width": width, "height": 900}, color_scheme=scheme
+        )
+        try:
+            page = context.new_page()
+            page.set_content(markup, wait_until="networkidle")
+            summary = page.locator("#summary").bounding_box()
+            assert summary is not None
+            assert summary["x"] >= 0
+            assert summary["x"] + summary["width"] <= width
+            page.locator("summary:has-text('Expert tools')").click()
+            for button in page.locator("button[hx-get]").all():
+                box = button.bounding_box()
+                assert box is not None
+                assert box["x"] + box["width"] <= width
+            if width < 640:
+                assert page.locator("#wide-chart").evaluate("e => e.scrollWidth > e.clientWidth")
+        finally:
+            context.close()

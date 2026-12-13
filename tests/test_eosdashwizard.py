@@ -337,10 +337,9 @@ class TestWizardChecks:
         set_value(config_details, measurements, None)
         set_value(config_details, instructions, None)
         todo = check_homeassistant(config_details)
-        assert len(todo) == 3
+        assert len(todo) == 2
         assert "battery1-soc-factor" in todo[0]
         assert "ev1-soc-factor" in todo[1]
-        assert instructions in todo[2]
 
         set_value(config_details, measurements, {"battery1-soc-factor": "sensor.battery_soc"})
         set_value(config_details, instructions, ["sensor.eos_battery1"])
@@ -496,3 +495,204 @@ class TestWizardPage:
         assert "<pre" in html
         assert "sensor.eos_battery1" in html
         assert "add-on" in html
+
+
+class TestOptionalInstructionOutput:
+    def test_absent_mapping_is_information_not_a_missing_planning_input(
+        self, config_details, monkeypatch
+    ):
+        from akkudoktoreos.server.dash.translation import LANGUAGE
+
+        monkeypatch.setattr(wizard, "is_home_assistant_addon", lambda: True)
+        set_value(config_details, "adapter.provider", ["HomeAssistant"])
+        set_value(config_details, "devices.batteries", {})
+        set_value(config_details, "devices.electric_vehicles", {})
+        set_value(config_details, "adapter.homeassistant.device_instruction_entity_ids", None)
+        assert check_homeassistant(config_details) == []
+        token = LANGUAGE.set("de")
+        try:
+            html = to_xml(wizard._homeassistant_note(wizard_step("homeassistant"), config_details))
+        finally:
+            LANGUAGE.reset(token)
+        assert 'role="status"' in html
+        assert "EOS kann trotzdem Pläne berechnen" in html
+        assert "device_instruction_entity_ids" not in html
+        set_value(
+            config_details,
+            "adapter.homeassistant.device_instruction_entity_ids",
+            ["sensor.eos_battery1"],
+        )
+        assert wizard._homeassistant_note(wizard_step("homeassistant"), config_details) is None
+
+
+class TestSimpleSetup:
+    @pytest.fixture
+    def draft(self):
+        return {"server": "http://localhost:8503", "changes": {}, "before": {}, "touched": 1}
+
+    def test_comma_decimal_is_staged_without_touching_live(self, draft, config):
+        from akkudoktoreos.server.dash.setupguide import stage_simple
+
+        before = config["general"]["latitude"]
+        stage_simple(
+            draft, config, {"action": "simple_field", "key": "general.latitude", "value": "53,55"}
+        )
+        assert draft["changes"]["general.latitude"] == 53.55
+        assert config["general"]["latitude"] == before
+
+    @pytest.mark.parametrize("value", ["nan", "inf", "1,234.56", "91"])
+    def test_invalid_coordinates_keep_existing_draft(self, draft, config, value):
+        import copy
+
+        from akkudoktoreos.server.dash.setupguide import stage_simple
+
+        draft["changes"]["general.longitude"] = 13.405
+        draft["before"]["general.longitude"] = config["general"]["longitude"]
+        before = copy.deepcopy(draft)
+        with pytest.raises(ValueError):
+            stage_simple(
+                draft, config, {"action": "simple_field", "key": "general.latitude", "value": value}
+            )
+        assert draft == before
+
+    @pytest.mark.parametrize(
+        "key,value",
+        [("server.port", "8503"), ("load.provider", '"NotAProvider"'), ("ems.mode", '"RUN"')],
+    )
+    def test_simple_field_rejects_unoffered_values(self, draft, config, key, value):
+        from akkudoktoreos.server.dash.setupguide import stage_simple
+
+        with pytest.raises(ValueError):
+            stage_simple(draft, config, {"action": "simple_field", "key": key, "value": value})
+        assert draft["changes"] == {}
+
+    def test_fixed_price_normalized_for_readback_and_feed_in_preserved(self, draft, config):
+        import copy
+
+        from akkudoktoreos.config.config import SettingsEOS
+        from akkudoktoreos.server.dash.configdraft import draft_config
+        from akkudoktoreos.server.dash.setupguide import PRICE_KEY, stage_simple
+
+        config["elecfee"]["provider"] = "ElecFeeFixed"
+        config["elecfee"]["elecfeefixed"]["feedin_amt_kwh"]["windows"] = [
+            {"start_time": "00:00:00", "duration": "1 day", "value": 0.02}
+        ]
+        feedin = copy.deepcopy(config["feedintariff"])
+        stage_simple(
+            draft, config, {"action": "fixed_price", "price": "0,3266", "confirm_fixed": "yes"}
+        )
+        candidate = draft_config(draft, config)
+        assert candidate["elecprice"]["provider"] == "ElecPriceFixed"
+        assert candidate["elecfee"]["provider"] == "ElecFeeFixed"
+        assert (
+            candidate["elecfee"]["elecfeefixed"]["feedin_amt_kwh"]
+            == config["elecfee"]["elecfeefixed"]["feedin_amt_kwh"]
+        )
+        assert candidate["feedintariff"] == feedin
+        normalized = SettingsEOS.model_validate(candidate).model_dump(mode="json")
+        assert (
+            draft["changes"][PRICE_KEY]
+            == normalized["elecprice"]["elecpricefixed"]["elecprice_marketprice_amt_kwh"]["windows"]
+        )
+        assert draft["changes"][PRICE_KEY][0]["value"] == 0.3266
+
+    def test_fixed_price_removes_only_purchase_fee_provider_when_no_feed_in_fee(
+        self, draft, config
+    ):
+        from akkudoktoreos.server.dash.configdraft import draft_config
+        from akkudoktoreos.server.dash.setupguide import stage_simple
+
+        config["elecfee"]["provider"] = "ElecFeeFixed"
+        stage_simple(
+            draft, config, {"action": "fixed_price", "price": "0.32", "confirm_fixed": "yes"}
+        )
+        assert draft_config(draft, config)["elecfee"]["provider"] is None
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {"action": "fixed_price", "price": "0.32"},
+            {"action": "fixed_price", "price": "invalid", "confirm_fixed": "yes"},
+        ],
+    )
+    def test_fixed_price_invalid_input_is_atomic(self, draft, config, data):
+        from akkudoktoreos.server.dash.setupguide import stage_simple
+
+        with pytest.raises(ValueError):
+            stage_simple(draft, config, data)
+        assert draft["changes"] == {} and draft["before"] == {}
+
+    def test_external_fees_are_not_silently_disabled(self, draft, config):
+        from akkudoktoreos.server.dash.setupguide import stage_simple
+
+        config["elecfee"]["provider"] = "ElecFeeImport"
+        with pytest.raises(ValueError):
+            stage_simple(
+                draft, config, {"action": "fixed_price", "price": "0.32", "confirm_fixed": "yes"}
+            )
+        assert draft["changes"] == {}
+
+    def test_controls_render_as_submitting_forms(self, config):
+        from bs4 import BeautifulSoup
+
+        from akkudoktoreos.server.dash.setupguide import simple_fields
+
+        cards, handled = simple_fields("location", config)
+        soup = BeautifulSoup("".join(to_xml(card) for card in cards), "html.parser")
+        assert handled == {"general.latitude", "general.longitude"}
+        assert len(soup.select('form button[type="submit"]')) == 2
+        for label in soup.find_all("label"):
+            assert soup.find(id=label["for"]) is not None
+
+    def test_wizard_invalid_input_preserves_visible_pending_values(self, config, monkeypatch):
+        from akkudoktoreos.server.dash.configdraft import DRAFTS
+
+        monkeypatch.setattr(wizard, "get_config", lambda *a: config)
+        session: dict[str, Any] = {}
+        Wizard(
+            "localhost",
+            8503,
+            {
+                "wizard_step": "location",
+                "action": "simple_field",
+                "key": "general.latitude",
+                "value": "53,55",
+            },
+            session=session,
+        )
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "action": "simple_field",
+                    "key": "general.longitude",
+                    "value": "bad",
+                },
+                session=session,
+            )
+        )
+        assert 'value="53.55"' in html
+        assert "could not be validated" in html
+        assert DRAFTS[session["setup_draft"]]["changes"] == {"general.latitude": 53.55}
+
+    def test_start_links_to_unfinished_topics_and_finish_blocks_save_with_draft(
+        self, config, monkeypatch
+    ):
+        from bs4 import BeautifulSoup
+
+        monkeypatch.setattr(wizard, "get_config", lambda *a: config)
+        session: dict[str, Any] = {}
+        html = to_xml(Wizard("localhost", 8503, session=session))
+        assert "Your next step" in html and "Check this topic" in html
+        Wizard(
+            "localhost",
+            8503,
+            {"action": "simple_field", "key": "general.latitude", "value": "53.55"},
+            session=session,
+        )
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "finish"}, session=session))
+        save_button = BeautifulSoup(html, "html.parser").find(id="wizard-save")
+        assert save_button is not None and save_button.has_attr("disabled")
+        assert "Open energy overview" in html and "Check forecasts" in html

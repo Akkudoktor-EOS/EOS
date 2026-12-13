@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from loguru import logger
 
-import akkudoktoreos.server.retentionmanager
-from akkudoktoreos.server.retentionmanager import JobState, RetentionManager
+from akkudoktoreos.server.retentionmanager import RetentionManager
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -53,6 +52,14 @@ class TestRetentionManager:
     # ------------------------------------------------------------------
     # Initialisation
     # ------------------------------------------------------------------
+
+    @pytest.mark.parametrize("interval", [3600.0, None])
+    def test_first_run_on_recently_booted_host(self, interval: float | None) -> None:
+        """Enabled jobs run at startup even when host uptime is below their interval."""
+        manager = RetentionManager(lambda key: interval)
+        manager.register("planning", MagicMock(), interval_attr="ems/interval")
+        with patch("akkudoktoreos.server.retentionmanager.time.monotonic", return_value=60.0):
+            assert manager._jobs["planning"].is_due() is (interval is not None)
 
     def test_init_stores_config_getter(self) -> None:
         """The config getter passed to __init__ is stored and forwarded to jobs."""
@@ -210,8 +217,14 @@ class TestRetentionManager:
         manager.register("job1", MagicMock(), interval_attr="k")
         summary = manager._jobs["job1"].summary()
         assert set(summary.keys()) == {
-            "name", "interval_attr", "interval_s", "last_run_at",
-            "last_duration_s", "last_error", "run_count", "is_running",
+            "name",
+            "interval_attr",
+            "interval_s",
+            "last_run_at",
+            "last_duration_s",
+            "last_error",
+            "run_count",
+            "is_running",
         }
 
     def test_summary_interval_s_reflects_config(self) -> None:
@@ -439,10 +452,10 @@ class TestRetentionManager:
         await manager.tick()
         await asyncio.sleep(0)  # yield so ensure_future tasks are scheduled
         await asyncio.sleep(0)  # second yield ensures tasks have started
-        assert finished == []        # job still blocked
+        assert finished == []  # job still blocked
         barrier.set()
         await manager.shutdown()
-        assert finished == [True]    # job completed before shutdown returned
+        assert finished == [True]  # job completed before shutdown returned
 
     @pytest.mark.asyncio
     async def test_shutdown_waits_for_multiple_in_flight_tasks(self) -> None:

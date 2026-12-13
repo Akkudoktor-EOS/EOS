@@ -313,11 +313,13 @@ class EnergyManagement(
             EnergyManagement._stage = EnergyManagementStage.FORECAST_RETRIEVAL
 
             # Update the predictions
+            predictions_updated = False
             logger.info("Starting energy management prediction update.")
             try:
                 await self.prediction.update_data(
                     force_enable=force_enable, force_update=force_update
                 )
+                predictions_updated = True
             except Exception as e:
                 trace = "".join(traceback.TracebackException.from_exception(e).format())
                 error_msg = (
@@ -344,7 +346,7 @@ class EnergyManagement(
                 request = (
                     ohmrakel42_request if ohmrakel42_request is not None else PlanningRequest()
                 )
-                task = await request.resolve()
+                task = await request.resolve(predictions_updated=predictions_updated)
                 if binary_discharge:
                     task = replace(
                         task,

@@ -1,0 +1,40 @@
+# Replace YOUR_EOS_HOST with your server/add-on hostname before enabling.
+# Read-only: never configures EOS or controls devices.
+rest_command:
+  eos_card_config_read:
+    url: http://YOUR_EOS_HOST:8503/v1/config
+    method: GET
+    timeout: 5
+  eos_card_plan_read:
+    url: http://YOUR_EOS_HOST:8503/v1/energy-management/plan
+    method: GET
+    timeout: 5
+template:
+- triggers:
+  - trigger: time_pattern
+    minutes: /1
+  - trigger: event
+    event_type: eos_card_refresh
+  - trigger: homeassistant
+    event: start
+  actions:
+  - action: rest_command.eos_card_config_read
+    response_variable: cfg
+    continue_on_error: true
+  - action: rest_command.eos_card_plan_read
+    response_variable: plan
+    continue_on_error: true
+  sensor:
+  - name: EOS Card Status
+    unique_id: eos_card_status
+    state: '{{ ''online'' if cfg is defined and cfg.status == 200 and cfg.content
+      is mapping else ''offline'' }}'
+    attributes:
+      checked_at: '{{ now().isoformat() }}'
+      ems_mode: '{{ cfg.content.ems.mode if cfg is defined and cfg.status == 200 and
+        cfg.content is mapping else ''UNKNOWN'' }}'
+      plan: '{{ plan.content if plan is defined and plan.status == 200 and plan.content
+        is mapping else none }}'
+      plan_http_status: '{{ plan.status if plan is defined else 0 }}'
+      measurement_freshness: unknown
+      execution_verified: false

@@ -87,7 +87,7 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
             ),
         )
 
-    async def resolve(self) -> PlanningTask:
+    async def resolve(self, *, predictions_updated: bool = False) -> PlanningTask:
         """Check the configured devices before planning or dispatching a compatibility run.
 
         The response has no warnings, so a home appliance or a cycle that does not fit is an
@@ -96,6 +96,9 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
         start (0.4.0rc3 has no check for it), and an appliance with a run in progress, which
         0.4.0rc3 does not know. Its further cycles that do not fit must not keep the battery
         and the vehicle without a plan; ``appliance_starts`` then holds fewer starts.
+
+        Args:
+            predictions_updated: Reuse the successful prediction refresh of this EMS run.
 
         Raises:
             ValueError: For more than one device of a kind, a home appliance or cycle that does
@@ -109,7 +112,7 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
                     f"/v1/optimize supports at most one device in devices.{group}. "
                     "Use /v1/energy-management/run for multiple devices."
                 )
-        task = await super().resolve()
+        task = await super().resolve(predictions_updated=predictions_updated)
         for warning in task.warnings:
             if warning.code == APPLIANCE_COUNT_INVALID:
                 raise ValueError(warning.message)  # as in 0.4.0rc3
