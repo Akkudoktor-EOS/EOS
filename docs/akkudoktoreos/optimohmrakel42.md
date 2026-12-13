@@ -94,7 +94,7 @@ drops it if the whole house gets more expensive.
 <!-- pyml disable line-length -->
 | Device | Control value per time slot |
 | --- | --- |
-| Battery | Discharge ceiling on levels (`discharge_rates`), grid charge level (`charge_rates`), PV charging on or off, export level (direct marketing only) |
+| Battery | Discharge ceiling on levels (`discharge_rates`), grid charge level (`charge_rates`), PV charging on or off, PV charge limit (with `adapter_supports_pv_charge_limit` and an export limit), export level (direct marketing only) |
 | Electric vehicle | Charge level (`charge_rates`); a vehicle can be plugged in only part of the time (`vehicle_available`) and charge only from `charge_start_datetime` on |
 | Household appliance | Start slot of every cycle, out of the slots its windows, deadline, cycles per day and gap allow |
 | Heat pump | Heat power per slot, continuous from 0 to the maximum of the slot (the run share; below the first operating point the heat pump time-shares) |
@@ -102,8 +102,48 @@ drops it if the whole house gets more expensive.
 
 A discharge level is an **upper limit**: the battery covers at most this share of its rated
 discharge power, never more than the load that is left. `discharge_rates: []` or `[1.0]` gives
-plain on/off discharging. Charging from PV surplus is always on unless `pv_charge_switchable` is
-set for the battery.
+plain on/off discharging. Charging from PV surplus is always on unless `pv_charge_switchable` or
+`adapter_supports_pv_charge_limit` is set for the battery.
+
+### PV charging under an export limit
+
+Without a PV charge limit a battery that charges takes the whole PV surplus. Under
+`devices.grid_connection.export_limit_w` the feed-in then drops below the limit while the battery
+charges, and the battery is full before the PV peak is over. With
+`devices.batteries.<id>.adapter_supports_pv_charge_limit` the plan also sets the **power** the
+battery takes from PV surplus per time slot. The search can then feed PV in up to the export
+limit first and store only what would be curtailed.
+
+For 10 kWp on a clear day, an export limit of 6 kW, a 10 kWh battery with 5 kW at 10 % and
+500 W of load, quarter-hour slots and a fixed feed-in tariff:
+
+| Plan | Curtailed |
+| --- | --- |
+| PV charging always on (default) | 14.6 kWh |
+| `pv_charge_switchable` | 8.5 kWh |
+| `adapter_supports_pv_charge_limit` | 5.7 kWh |
+| Least possible with this battery | 5.7 kWh |
+
+The limit is sent in watts as `pv_charge_limit_w`, in every instruction of the battery and in the
+solution column `<id>_pv_charge_limit_w`. The rated charge power stands for "no limit", so a
+controller can apply the value of each instruction as it is:
+
+- The battery charges from PV surplus with at most this power and the rest is fed in. The
+  inverter must be able to limit PV charging while discharging for the load stays possible
+  (`SELF_CONSUMPTION` with a limit of 0 W covers the load and feeds all surplus in).
+- The value comes from the PV and load forecast. If more PV arrives, it is curtailed at the export
+  limit until the next planning run raises the value.
+- Remove the limit when no current plan is available, e.g. after a lost connection to EOS.
+
+If less PV arrives than forecast, the battery still charges with up to this power, also while the
+feed-in is below the export limit. It may still end the day with less energy than a battery that
+charges from sunrise on. The next planning run corrects the plan with the new forecast, and a
+battery reserve (`reserve_soc_percentage`) keeps energy from planned discharge. Limits that do not
+bind are lifted: a battery that is planned full, but had to discharge unexpectedly, charges again.
+
+If the battery cannot store the whole excess of the following day, energy sold before the peak
+makes room for it. This needs no further setting: with direct marketing enabled the search sells
+stored energy whenever the cost balance improves, also at a fixed tariff.
 
 With direct marketing enabled, each battery can sell stored energy at the power levels in
 its `grid_export_rates`. An empty list disables sales from that battery. PV surplus can still
@@ -130,6 +170,7 @@ and can report a target and lower limit below protection.
 | --- | --- |
 | `devices.batteries.<id>.discharge_rates` | Available discharge levels with a capable adapter, default 0.1 … 1.0 |
 | `devices.batteries.<id>.pv_charge_switchable` | PV charging may be switched off per slot, default off |
+| `devices.batteries.<id>.adapter_supports_pv_charge_limit` | PV charge power limited per slot, default off |
 | `devices.batteries.<id>.reserve_soc_percentage` | Reserve for unplanned consumption, default off |
 | `devices.batteries.<id>.reserve_soc_time_windows` | Active windows, see [Automatic Optimization](optimauto.md) |
 | `optimization.penalties.battery_reserve_miss` | Price per percent point below the reserve and hour, default 10 |
@@ -300,8 +341,12 @@ The existing operation modes carry the control values, with the factor as given:
 | `GRID_SUPPORT_EXPORT` | export level, PV charging off, full discharge (PV surplus and battery feed in side by side) | level |
 <!-- pyml enable line-length -->
 
-An appliance is `RUN` or `OFF`. Discharging without export and grid charging always come with PV
-charging on; export comes with PV charging off and the full discharge ceiling, independent of
+A battery with `adapter_supports_pv_charge_limit` gets the PV charge limit next to the mode, as
+`pv_charge_limit_w`. `SELF_CONSUMPTION` then carries any limit from 0 W on and `NON_EXPORT` any
+limit above 0 W; 0 W without discharging is `IDLE`.
+
+An appliance is `RUN` or `OFF`. Otherwise discharging without export and grid charging always come
+with PV charging on; export comes with PV charging off and the full discharge ceiling, independent of
 `pv_charge_switchable`, which only allows switching PV charging off without export (`IDLE`). The
 search chooses no other combination, because no mode carries it; if
 a plan with one ever reaches the solution, building it is an error. The columns `<id>_<mode>_op_mode` and
@@ -332,6 +377,9 @@ its last setpoint needs a local fallback if communication fails.
   is reported in `run_started_at`. A cycle that does not fit from the observation time on can
   start only on a future slot boundary. An already running cycle keeps its measured start and
   remaining load.
+- The PV charge limit is planned within the control horizon. The forecast tail, which values the
+  energy left at its end, does not know it: PV charging is always on there, or on and off with
+  `pv_charge_switchable` on every battery.
 - Windows and deadlines use the duration of the load profile. For a cycle lasting 20 minutes
   on a 15-minute grid, the last five minutes of energy belong to the second slot. Both slot
   rows show that the appliance runs during part of the interval. Use the timed instructions to

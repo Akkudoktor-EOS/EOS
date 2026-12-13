@@ -149,6 +149,9 @@ genome fields that have no OHMRAKEL42 equivalent are null where the response all
   before planning began, the numeric array contains zero and `missing_forecast_slots`
   lists the affected midnight-based index for that series. Those past slots have no
   effect on the plan. A zero outside the listed indices is the reported forecast value.
+- With an adapter that supports a PV charge limit and a configured export limit, `dc_charge`
+  contains values between 0 and 1: the limit as a share of the rated charge power. Otherwise it
+  is 0 or 1. GENETIC0 cannot express a limit that changes within an hour and then returns an error.
 - With a configured import limit and an adapter that supports battery peak shaving,
   the GENETIC and GENETIC0 responses also include `peak_shaving_threshold_w` in watts.
   The binary discharge array describes normal discharge. To implement peak shaving,

@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Planning and control
 
+- **PV charge limit under an export limit.** With `adapter_supports_pv_charge_limit` the plan sets
+  the power a battery takes from PV surplus per time slot (`pv_charge_limit_w` of the instructions).
+  PV is fed in up to `export_limit_w` first and the battery stores the rest. Off by default.
+  [OHMRAKEL42 documentation](docs/akkudoktoreos/optimohmrakel42.md),
+  [#1636](https://github.com/Akkudoktor-EOS/EOS/issues/1636)
 - A battery that holds a completed full charge at 100 % keeps its hold when the search improves
   the rest of the plan. Such a run failed with "full charge hold not kept".
 

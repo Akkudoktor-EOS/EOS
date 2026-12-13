@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.0.dev2612121932233840"
+    "version": "v0.4.0.dev2612132398870575"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -4337,6 +4337,19 @@
               "OHMRAKEL42"
             ]
           },
+          "adapter_supports_pv_charge_limit": {
+            "type": "boolean",
+            "title": "Adapter Supports Pv Charge Limit",
+            "description": "Enable only if the adapter or flow controlling this battery applies pv_charge_limit_w of its instructions as the highest power the battery takes from PV surplus. With a grid export limit, the plan may then feed PV in up to the limit first and charge only the rest, per time step. Without an export limit it does not change the plan. Stationary batteries only.",
+            "default": false,
+            "examples": [
+              false,
+              true
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
           "discharge_rates": {
             "anyOf": [
               {
@@ -4860,6 +4873,19 @@
             "type": "boolean",
             "title": "Adapter Supports Peak Shaving",
             "description": "Enable only if the adapter or flow controlling this battery applies peak_shaving_threshold_w of its instructions. With a grid import limit, the plan then expects that the battery, where the operation mode holds it, still covers the import above the limit, and that its grid charging is reduced to stay within the limit. Without a limit it changes nothing. Stationary batteries only.",
+            "default": false,
+            "examples": [
+              false,
+              true
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "adapter_supports_pv_charge_limit": {
+            "type": "boolean",
+            "title": "Adapter Supports Pv Charge Limit",
+            "description": "Enable only if the adapter or flow controlling this battery applies pv_charge_limit_w of its instructions as the highest power the battery takes from PV surplus. With a grid export limit, the plan may then feed PV in up to the limit first and charge only the rest, per time step. Without an export limit it does not change the plan. Stationary batteries only.",
             "default": false,
             "examples": [
               false,
@@ -9541,6 +9567,23 @@
             "examples": [
               null,
               8000
+            ]
+          },
+          "pv_charge_limit_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pv Charge Limit W",
+            "description": "Power [W] the battery charges with from PV surplus at most while this instruction is active; the rest of the surplus is fed in. The rated charge power means no limit. None means that the adapter of the battery applies no limit.",
+            "examples": [
+              null,
+              2500
             ]
           },
           "resource_id": {

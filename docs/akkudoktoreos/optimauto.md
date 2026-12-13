@@ -22,7 +22,9 @@ Stationary batteries can charge from PV, charge from the grid, discharge to cove
 or export under direct marketing. Each instruction carries a mode and its factor.
 For SELF_CONSUMPTION, the factor caps discharge as a share of rated maximum
 discharge power. EOS plans binary discharge unless the battery's adapter supports
-the discharge ceiling and is configured accordingly.
+the discharge ceiling and is configured accordingly. With an export limit and a battery adapter
+that applies `pv_charge_limit_w`, EOS also limits the PV charge power; see
+[PV charging under an export limit](optimohmrakel42.md).
 
 ### Electric Vehicle Instructions
 
