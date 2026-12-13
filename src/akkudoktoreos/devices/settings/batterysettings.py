@@ -37,7 +37,7 @@ Configuration fields are inputs, in three groups:
   (``full_charge_soc_percentage``, ``full_charge_allow_grid``,
   ``full_charge_completion`` with its counter, hold estimate and hold limit) and
   the reserve for unplanned consumption (``reserve_soc_percentage``,
-  ``reserve_soc_time_windows``).
+  ``reserve_soc_time_windows``, ``reserve_mode``).
 - Runtime state: ``capacity_estimation`` / ``capacity_estimate``.
 
 Computed fields are outputs, all named ``effective_*``. They are evaluated on
@@ -1299,6 +1299,24 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     ]
                 },
             ],
+        },
+    )
+
+    reserve_mode: Literal["window", "planning_floor"] = Field(
+        default="window",
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "How the reserve is kept. 'window': a target, the plan reaches the reserve by "
+                "each window start and planned discharge stops at it inside the window. "
+                "'planning_floor': a soft floor, the lowest planned state of charge of each "
+                "window occurrence should stay at or above the reserve; a shortfall costs "
+                "'optimization.penalties.battery_reserve_value' per kWh once per occurrence. The "
+                "plan refills the reserve only where that is cheaper (cheap slots, PV surplus). A "
+                "reserve that unplanned consumption has used is not held for the rest of the "
+                "running occurrence; the next occurrence uses the full reserve again."
+            ),
+            "examples": ["window", "planning_floor"],
         },
     )
 

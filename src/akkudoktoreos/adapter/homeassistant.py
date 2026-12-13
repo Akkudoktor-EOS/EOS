@@ -647,19 +647,22 @@ class HomeAssistantAdapter(AdapterProvider):
             # Currently active optimization solution
             optimization_solution = self.ems.optimization_solution()
             entity_ids = self.config.adapter.homeassistant.solution_entity_ids
-            if optimization_solution and entity_ids:
+            # Row of the current slot, also read for the battery instructions below.
+            row: Optional[pd.Series] = None
+            if optimization_solution:
                 df = optimization_solution.solution.to_dataframe()
                 now = pd.Timestamp.now(tz=df.index.tz)
                 rows = df.loc[:now]
                 end = optimization_solution.valid_until
                 if not rows.empty and (end is None or now.timestamp() < end.timestamp()):
                     row = rows.iloc[-1]
-                    for entity_id in entity_ids:
-                        solution_key = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
-                        try:
-                            self.set_entity_state(entity_id, row[solution_key])
-                        except Exception as e:
-                            logger.error(f"{e}")
+            if row is not None and entity_ids:
+                for entity_id in entity_ids:
+                    solution_key = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
+                    try:
+                        self.set_entity_state(entity_id, row[solution_key])
+                    except Exception as e:
+                        logger.error(f"{e}")
             # Currently active instructions
             instructions = self.ems.plan().get_active_instructions()
             entity_ids = self.config.adapter.homeassistant.device_instruction_entity_ids
@@ -679,6 +682,12 @@ class HomeAssistantAdapter(AdapterProvider):
                                 attributes["peak_shaving_threshold_w"] = (
                                     instruction.peak_shaving_threshold_w
                                 )
+                            # A battery with a reserve: whether it may discharge for
+                            # consumption the plan does not contain, also in a slot the plan
+                            # holds (NON_EXPORT / IDLE) only for the reserve.
+                            allowed_key = f"{instruction.resource_id}_discharge_allowed"
+                            if row is not None and allowed_key in row.index:
+                                attributes["discharge_allowed"] = bool(row[allowed_key] > 0.5)
                             try:
                                 self.set_entity_state(entity_id, state, attributes)
                             except Exception as e:

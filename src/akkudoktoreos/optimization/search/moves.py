@@ -37,6 +37,42 @@ G_PENALTY = 4
 G_VEHICLE = 5
 
 
+def planning_floor_requirement(
+    floor_wh: np.ndarray, period: np.ndarray, soc_wh: np.ndarray, final_soc_wh: float
+) -> np.ndarray:
+    """Return one requirement per window occurrence of a soft reserve for the planners [Wh].
+
+    The objective charges the largest shortfall below the floor per occurrence. Around the
+    current plan this is the shortfall at the boundary where the plan comes closest to the floor
+    (or lies furthest below it): that boundary gets the floor as requirement, less the shortfall
+    already measured at boundary 0, which no plan can change. All other boundaries get none.
+
+    Args:
+        floor_wh: Floor at every slot boundary [Wh] (``slots + 1``).
+        period: Window occurrence of every boundary, -1 for none.
+        soc_wh: State of charge of the current plan at every slot start [Wh].
+        final_soc_wh: State of charge after the last slot [Wh].
+
+    Returns:
+        The requirement per boundary (``slots + 1``), 0 for none.
+    """
+    boundaries = floor_wh.shape[0]
+    soc = np.append(np.asarray(soc_wh, dtype=float)[: boundaries - 1], final_soc_wh)
+    required = np.zeros(boundaries)
+    for occurrence in range(int(period.max(initial=-1)) + 1):
+        members = np.flatnonzero(period == occurrence)
+        measured = 0.0
+        if len(members) and members[0] == 0:
+            measured = max(floor_wh[0] - soc[0], 0.0)
+            members = members[1:]
+        if not len(members):
+            continue
+        gaps = floor_wh[members] - soc[members]
+        closest = int(members[int(np.argmax(gaps))])
+        required[closest] = max(floor_wh[closest] - measured, 0.0)
+    return required
+
+
 class MoveContext:
     """The constant data of the compiled planners, prepared once per problem."""
 
@@ -141,13 +177,29 @@ class MoveContext:
         per_wh = miss.vehicle_miss_eur_per_pct * 100.0 / capacity
         return deadline, target[0] / 100.0 * capacity, per_wh
 
-    def reserve(self, storage: int) -> tuple[np.ndarray, float]:
+    def reserve(
+        self, storage: int, sim: Optional[SimulationResult] = None
+    ) -> tuple[np.ndarray, float]:
         """Return the reserve of a storage per slot start and at the end [Wh] and its price.
 
         The price is the penalty of a missing Wh at one slot start [EUR]. Empty for a vehicle
         or where no battery of the problem has a reserve.
+
+        A soft reserve (``reserve_mode = "planning_floor"``) counts only the largest shortfall
+        of each window occurrence, which a dynamic program over the state of charge cannot
+        express. In its place each occurrence gets one requirement, at the boundary where the
+        current plan ``sim`` comes closest to (or furthest below) the floor, less the shortfall
+        already measured at the start of the run. The exact objective then judges the candidate.
         """
-        if storage >= self.batteries or not self.objective.has_reserve:
+        if storage >= self.batteries:
+            return np.zeros(0), 0.0
+        if sim is not None:
+            soft = self.objective.planning_floor(storage)
+            if soft is not None:
+                return planning_floor_requirement(
+                    *soft[:2], sim.soc_wh[storage], float(sim.final_soc_wh[storage])
+                ), soft[2]
+        if not self.objective.has_reserve:
             return np.zeros(0), 0.0
         return (
             np.ascontiguousarray(self.objective.reserve_wh(storage)),
@@ -206,7 +258,7 @@ class MoveContext:
         if flag_target_wh > 0.0 and low < flag_target_wh < high:
             nodes = np.unique(np.append(nodes, flag_target_wh))
         # The penalty of the reserve changes its slope at the reserve: its levels are nodes.
-        reserve_wh, reserve_per_wh = self.reserve(storage)
+        reserve_wh, reserve_per_wh = self.reserve(storage, sim)
         if len(reserve_wh):
             levels = np.unique(reserve_wh[(reserve_wh > low) & (reserve_wh < high)])
             nodes = np.unique(np.append(nodes, levels))
@@ -364,7 +416,7 @@ class MoveContext:
         final_penalty = [False, False]  # the vehicle's target is checked after the last slot
         final_value = [False, False]  # the vehicle's value counts after the last slot
         values = [self.vehicle_value(storage) for storage in members]
-        reserves = [self.reserve(storage) for storage in members]
+        reserves = [self.reserve(storage, sim) for storage in members]
         reserve_wh = np.zeros((2, slots + 1 if any(len(wh) for wh, _ in reserves) else 0))
         if reserve_wh.shape[1]:
             for row, (wh, _) in enumerate(reserves):

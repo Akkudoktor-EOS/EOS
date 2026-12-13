@@ -4706,6 +4706,23 @@
             "x-scope": [
               "OHMRAKEL42"
             ]
+          },
+          "reserve_mode": {
+            "type": "string",
+            "enum": [
+              "window",
+              "planning_floor"
+            ],
+            "title": "Reserve Mode",
+            "description": "How the reserve is kept. 'window': a target, the plan reaches the reserve by each window start and planned discharge stops at it inside the window. 'planning_floor': a soft floor, the lowest planned state of charge of each window occurrence should stay at or above the reserve; a shortfall costs 'optimization.penalties.battery_reserve_value' per kWh once per occurrence. The plan refills the reserve only where that is cheaper (cheap slots, PV surplus). A reserve that unplanned consumption has used is not held for the rest of the running occurrence; the next occurrence uses the full reserve again.",
+            "default": "window",
+            "examples": [
+              "window",
+              "planning_floor"
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
           }
         },
         "type": "object",
@@ -5234,6 +5251,23 @@
                   }
                 ]
               }
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "reserve_mode": {
+            "type": "string",
+            "enum": [
+              "window",
+              "planning_floor"
+            ],
+            "title": "Reserve Mode",
+            "description": "How the reserve is kept. 'window': a target, the plan reaches the reserve by each window start and planned discharge stops at it inside the window. 'planning_floor': a soft floor, the lowest planned state of charge of each window occurrence should stay at or above the reserve; a shortfall costs 'optimization.penalties.battery_reserve_value' per kWh once per occurrence. The plan refills the reserve only where that is cheaper (cheap slots, PV surplus). A reserve that unplanned consumption has used is not held for the rest of the running occurrence; the next occurrence uses the full reserve again.",
+            "default": "window",
+            "examples": [
+              "window",
+              "planning_floor"
             ],
             "x-scope": [
               "OHMRAKEL42"

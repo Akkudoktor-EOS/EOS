@@ -454,6 +454,68 @@ A reserve by season needs one window per month. Here the reserve is 40 % in Dece
 }
 ```
 
+###### Soft reserve (planning floor)
+
+With `reserve_mode` `"planning_floor"` (default `"window"`, the reserve described above) the
+reserve is a price instead of a target. It answers "how much buffer do I want at the lowest point
+of the day, after all planned consumption, and what is one kWh of it worth to me":
+
+- Each occurrence of a reserve window (for example 06:00-22:00 of one day) is one period. The plan
+  should keep its lowest planned state of charge in that period at or above the reserve. A
+  shortfall costs `optimization.penalties.battery_reserve_value` (default `0.2`, in EUR per kWh)
+  times the largest shortfall of the period, once per period and not per slot.
+- Planned discharge is not limited, so no slot is held at the reserve by the battery itself. The
+  plan refills the reserve where that is cheaper than the value: in cheap slots (counting the
+  round-trip losses) or from PV surplus that arrives before the lowest point of the period. It does
+  not refill it at a price above the value, and before a sunny day it leaves room for the PV
+  instead of charging from the grid.
+- A reserve that consumption the plan did not contain has used up is not held. For the window
+  occurrence that is already running when the plan starts, the reserve drops to the lowest state of
+  charge the battery reaches in the rest of that occurrence if it keeps covering the forecast load
+  (PV charging on, no grid charging). So the battery keeps covering the load and is not refilled at
+  the expensive price on the same day; the next occurrence uses the full reserve again and is
+  refilled at the next cheap price. If everything went as planned, that lowest state of charge is
+  the reserve itself and nothing changes. The calculation counts the forecast load and appliance
+  runs in progress, not appliance cycles or vehicle charging the plan has yet to place.
+
+Choose the value between the cheap and the expensive import price (each divided by the round-trip
+efficiency of the battery): above the cheap price, so the reserve is refilled in the cheap slots,
+and below the expensive price, so it is never refilled there. With 16.5 ct at night and 26.5 ct
+during the day, 0.20 EUR per kWh refills the reserve at night only. The window decides where the
+lowest point is looked for: a window that starts after the cheap night (for example 05:00 for 19
+hours) checks the day after the night charge. A window that would start at midnight would count
+the hours before the night charge as well.
+
+Every battery with a reserve (either mode) gets the solution column `<id>_discharge_allowed` (1.0 or
+0.0 per slot), and the Home Assistant battery instruction entity gets the attribute
+`discharge_allowed`. It is true where the plan lets the battery discharge, and also where the plan
+holds it (`NON_EXPORT` or `IDLE`) only for its reserve, i.e. where discharging in that slot alone
+would cost less without the reserve. An executor that follows only the operation mode blocks
+discharge in such a slot; one that reads the flag lets the battery cover unplanned consumption.
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_mode": "planning_floor",
+                "reserve_soc_percentage": 50,
+                "reserve_soc_time_windows": {
+                    "windows": [
+                        {"start_time": "05:00", "duration": "19 hours"}
+                    ]
+                }
+            }
+        }
+    },
+    "optimization": {
+        "penalties": {"battery_reserve_value": 0.2}
+    }
+}
+```
+
 #### Home appliance simulation configuration
 
 **Example:**

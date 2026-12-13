@@ -36,6 +36,7 @@ from akkudoktoreos.optimization.search import (
     check_plan,
     shift_plan,
 )
+from akkudoktoreos.optimization.search.actions import reserve_discharge_allowed
 from akkudoktoreos.optimization.solution import (
     PlanningOutcome,
     build_outcome,
@@ -334,6 +335,7 @@ def _plan(
         statistics,
         warm_started=start is not None,
         plan_ttl_seconds=plan_ttl_seconds,
+        discharge_allowed=reserve_discharge_allowed(problem, objective, found.plan, task.search),
         terminal_value=terminal_value_of(
             task,
             found.objective,

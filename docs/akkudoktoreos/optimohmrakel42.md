@@ -133,6 +133,8 @@ and can report a target and lower limit below protection.
 | `devices.batteries.<id>.reserve_soc_percentage` | Reserve for unplanned consumption, default off |
 | `devices.batteries.<id>.reserve_soc_time_windows` | Active windows, see [Automatic Optimization](optimauto.md) |
 | `optimization.penalties.battery_reserve_miss` | Price per percent point below the reserve and hour, default 10 |
+| `devices.batteries.<id>.reserve_mode` | `window` (target, default) or `planning_floor` (soft reserve at the lowest point) |
+| `optimization.penalties.battery_reserve_value` | Planning floor: price per kWh of the largest shortfall per window, default 0.2 |
 | `devices.grid_connection.import_limit_w`, `export_limit_w` | Limits at the grid connection point |
 | `devices.grid_connection.import_limit_penalty_eur_per_kwh` | Price of exceeding the import limit, default 10 |
 | `devices.heat_sources.<id>.comfort_penalty_eur_per_kh`, `protection_penalty_eur_per_kh` | Default 100 and 1000 |

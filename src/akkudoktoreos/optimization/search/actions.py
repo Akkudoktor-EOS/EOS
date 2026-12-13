@@ -332,6 +332,79 @@ def release_reserve(
     return candidate
 
 
+def reserve_discharge_allowed(
+    problem: PlanningProblem,
+    objective: Objective,
+    plan: Plan,
+    settings: SearchSettings,
+    min_saving_eur: float = 1e-6,
+) -> dict[int, np.ndarray]:
+    """Return per slot whether a battery with a reserve may discharge for unplanned consumption.
+
+    True where the plan lets the battery discharge (a discharge ceiling above 0), and where the
+    plan holds the battery (no grid charging, no discharging, no export) only for its reserve:
+    discharging in that slot alone would lower the objective without its reserve part. An
+    executor that only sees the operation mode (``NON_EXPORT`` / ``IDLE``) would block discharge
+    there and import at the full price while the reserve waits for consumption the forecast does
+    not contain; this flag tells it otherwise. Holds that keep energy for a more expensive later
+    slot stay False.
+
+    Args:
+        problem: The planning task.
+        objective: Its objective.
+        plan: The plan to judge.
+        settings: Control levels (the largest discharge ceiling is tried).
+        min_saving_eur: Saving below which a hold does not count as one for the reserve [EUR].
+
+    Returns:
+        One flag array per battery index with a reserve (either reserve mode); no entry for the
+        other batteries.
+    """
+    reserved = [
+        battery
+        for battery in range(len(problem.batteries))
+        if (
+            battery < len(objective.settings.reserve_targets)
+            and objective.settings.reserve_targets[battery] is not None
+        )
+        or (
+            battery < len(objective.settings.planning_floors)
+            and objective.settings.planning_floors[battery] is not None
+        )
+    ]
+    flags: dict[int, np.ndarray] = {}
+    trials: list[Plan] = []
+    tried: list[tuple[int, int]] = []
+    for battery in reserved:
+        allowed = plan.battery_discharge_limit[battery] > 0.0
+        flags[battery] = allowed.copy()
+        levels = settings.discharge_levels_of(battery)
+        unit = problem.batteries[battery]
+        if not levels or unit.max_discharge_power_w <= 0.0:
+            continue
+        held = (
+            (plan.battery_discharge_limit[battery] == 0.0)
+            & (plan.battery_grid_charge[battery] == 0.0)
+            & (plan.battery_export[battery] == 0.0)
+        )
+        for slot in np.flatnonzero(held):
+            trial = plan.copy()
+            trial.battery_discharge_limit[battery, slot] = levels[-1]
+            trial.battery_pv_charge[battery, slot] = 1.0
+            trials.append(trial)
+            tried.append((battery, int(slot)))
+    if not trials:
+        return flags
+    base = objective.evaluate_batch([plan])
+    base_total = float(base.total_eur[0] - base.reserve_penalty_eur[0])
+    batch = objective.evaluate_batch(trials)
+    totals = batch.total_eur - batch.reserve_penalty_eur
+    for (battery, index), total in zip(tried, totals):
+        if float(total) < base_total - min_saving_eur:
+            flags[battery][index] = True
+    return flags
+
+
 def battery_actions(
     problem: PlanningProblem,
     objective: Objective,

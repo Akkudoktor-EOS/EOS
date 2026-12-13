@@ -299,13 +299,18 @@ def appliance_energy(task: PlanningTask, plan: Plan, index: int) -> np.ndarray:
 
 
 def solution_frames(
-    task: PlanningTask, plan: Plan, result: SimulationResult
+    task: PlanningTask,
+    plan: Plan,
+    result: SimulationResult,
+    discharge_allowed: Optional[dict[int, np.ndarray]] = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the solution frame and the prediction frame of a plan, one row per slot.
 
     The solution frame holds the figures of the house, per device the state of charge, the
     operation modes (``<id>_<mode>_op_mode`` and ``_op_factor`` like the former optimizer) and
-    the appliance energy. The prediction frame holds the forecasts and, per heat source, the
+    the appliance energy. A battery with a reserve also gets ``<id>_discharge_allowed`` (1.0
+    where it may discharge for unplanned consumption, see
+    ``search.actions.reserve_discharge_allowed``). The prediction frame holds the forecasts and, per heat source, the
     planned heat, electric power, room temperature and the presence weight where applicable.
     """
     grid = task.grid
@@ -322,6 +327,10 @@ def solution_frames(
     for number, device in enumerate(task.battery_ids):
         frame[f"{device}_soc_factor"] = (result.soc_pct[number] / 100.0).tolist()
         _mode_columns(frame, device, battery_modes(task, plan, number), BatteryOperationMode)
+        if discharge_allowed is not None and number in discharge_allowed:
+            frame[f"{device}_discharge_allowed"] = np.asarray(
+                discharge_allowed[number], dtype=float
+            ).tolist()
     for number, device in enumerate(task.vehicle_ids):
         frame[f"{device}_soc_factor"] = (result.vehicle_soc_pct[number] / 100.0).tolist()
         frame[f"{device}_energy_wh"] = result.charge_raw_wh[len(task.battery_ids) + number].tolist()
@@ -394,10 +403,14 @@ def solution_frames(
 
 
 def optimization_solution_of(
-    task: PlanningTask, plan: Plan, result: SimulationResult, breakdown: ObjectiveBreakdown
+    task: PlanningTask,
+    plan: Plan,
+    result: SimulationResult,
+    breakdown: ObjectiveBreakdown,
+    discharge_allowed: Optional[dict[int, np.ndarray]] = None,
 ) -> OptimizationSolution:
     """Return the plan as the general optimization solution."""
-    solution, prediction = solution_frames(task, plan, result)
+    solution, prediction = solution_frames(task, plan, result, discharge_allowed)
     end = task.grid.slot_start(task.problem.slots)
     return OptimizationSolution(
         id=f"optimization-ohmrakel42@{to_datetime(as_string=True)}",
@@ -842,6 +855,7 @@ def build_outcome(
     warm_started: bool,
     terminal_value: Optional[TerminalValueReport] = None,
     plan_ttl_seconds: int = 1800,
+    discharge_allowed: Optional[dict[int, np.ndarray]] = None,
 ) -> PlanningOutcome:
     """Build the solution, the series, the instructions and the thermal plans of a plan.
 
@@ -861,10 +875,14 @@ def build_outcome(
         "heat_terminal_eur": breakdown.heat_terminal_eur,
         "total_eur": breakdown.total_eur,
     }
-    if any(target is not None for target in task.objective.reserve_targets):
+    if any(target is not None for target in task.objective.reserve_targets) or any(
+        floor is not None for floor in task.objective.planning_floors
+    ):
         # Only with a reserve, so the objective of other plans stays as it was.
         parts["reserve_penalty_eur"] = breakdown.reserve_penalty_eur
-    optimization_solution = optimization_solution_of(task, plan, result, breakdown)
+    optimization_solution = optimization_solution_of(
+        task, plan, result, breakdown, discharge_allowed
+    )
     instructions = energy_management_plan_of(task, plan)
     thermal = thermal_plans_of(task, plan, result, plan_ttl_seconds)
     grid_charge_limit = {

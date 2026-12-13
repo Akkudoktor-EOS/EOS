@@ -44,8 +44,10 @@ from akkudoktoreos.optimization.fullcharge import (
 from akkudoktoreos.optimization.objective import FullChargeTarget, VehicleTarget
 from akkudoktoreos.optimization.request.grid import TimeGrid
 from akkudoktoreos.optimization.reserve import (
+    PlanningFloor,
     ReserveTargets,
     default_reserve_time_windows,
+    planning_floor,
     reserve_targets,
     reserve_window_percent,
 )
@@ -89,7 +91,10 @@ class ElectricDevices:
         vehicle_targets: Charge target per vehicle (None where none is active).
         full_charge_targets: Periodic full charge per battery (None where not due).
         reserve_targets: Reserve for unplanned consumption per battery (None where it has none
-            or no reserve window lies in the control horizon).
+            or no reserve window lies in the control horizon). Only for ``reserve_mode =
+            "window"``.
+        planning_floors: Soft reserve per battery with ``reserve_mode = "planning_floor"``
+            (None where it has none or no reserve window lies in the control horizon).
         battery_settings: Settings behind the batteries (for the search levels).
         vehicle_settings: Settings behind the vehicles.
         charge_rates: Positive grid charge levels of all batteries, ascending.
@@ -108,6 +113,7 @@ class ElectricDevices:
     vehicle_targets: list[Optional[VehicleTarget]] = field(default_factory=list)
     full_charge_targets: list[Optional[FullChargeTarget]] = field(default_factory=list)
     reserve_targets: list[Optional[ReserveTargets]] = field(default_factory=list)
+    planning_floors: list[Optional[PlanningFloor]] = field(default_factory=list)
     battery_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     vehicle_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     charge_rates: tuple[float, ...] = (1.0,)
@@ -405,6 +411,41 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             hold_until = limit
         return hold_until, remaining
 
+    def _planning_floor(
+        self, device: BatteriesCommonSettings, unit: StorageParams
+    ) -> Optional[PlanningFloor]:
+        """Return the soft reserve of a battery with ``reserve_mode = "planning_floor"``.
+
+        The windows and values are those of the window reserve; each window occurrence is one
+        period whose lowest planned state of charge counts. The floor is kept within the state
+        of charge range of the resolved battery. None without a reserve or without a reserve
+        window in the control horizon.
+        """
+        windows = device.reserve_soc_time_windows
+        reserve = device.reserve_soc_percentage
+        if reserve is None and (
+            windows is None or all(window.value is None for window in windows.windows)
+        ):
+            return None
+        grid = self.grid
+        floor = planning_floor(
+            windows or default_reserve_time_windows(),
+            None if reserve is None else float(reserve),
+            grid.start,
+            grid.control_slots,
+            grid.interval_seconds,
+            low_percent=unit.min_soc_pct,
+            high_percent=unit.max_soc_pct,
+        )
+        if floor is not None:
+            logger.debug(
+                "Battery planning floor of {}: up to {}% in {} window occurrences.",
+                device.device_id,
+                max(floor.floor_percent),
+                floor.periods,
+            )
+        return floor
+
     def _reserve(
         self, device: BatteriesCommonSettings, unit: StorageParams
     ) -> Optional[ReserveTargets]:
@@ -610,7 +651,12 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                     full_charge_hold_slots=due[2],
                 )
                 target = due[1]
-            reserve = self._reserve(device, unit)
+            reserve: Optional[ReserveTargets] = None
+            floor: Optional[PlanningFloor] = None
+            if device.reserve_mode == "planning_floor":
+                floor = self._planning_floor(device, unit)
+            else:
+                reserve = self._reserve(device, unit)
             if reserve is not None:
                 # Planned discharge stops at the reserve (the battery itself does not).
                 unit = replace(unit, discharge_floor_pct=reserve.floor_percent)
@@ -619,6 +665,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             result.battery_settings.append(device)
             result.full_charge_targets.append(target)
             result.reserve_targets.append(reserve)
+            result.planning_floors.append(floor)
 
         for device in vehicles:
             # The minimum of a vehicle is its charge target, not a limit for discharging.
