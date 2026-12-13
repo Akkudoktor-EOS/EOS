@@ -17,6 +17,7 @@ home automation with Home Assistant or Node-RED does that.
 | Get short answers | [Frequently asked questions](https://tools.akkudoktor.net/eos/tutorial.html#haeufige-fragen) (German) |
 | Ask a question or discuss an idea | [Akkudoktor forum](https://www.akkudoktor.net/c/der-akkudoktor/eos) |
 | Report a bug or request a feature | [Issue tracker](https://github.com/Akkudoktor-EOS/EOS/issues) |
+| Upgrade an existing installation | [Upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md): back up your configuration and data first |
 | Develop EOS or look up the API | [Developer documentation](https://akkudoktor-eos.readthedocs.io/) |
 
 ## Start here
@@ -38,7 +39,6 @@ Which hardware you need: [What you need](https://tools.akkudoktor.net/eos/tutori
 - [Developer documentation](https://akkudoktor-eos.readthedocs.io/): configuration, REST API,
   architecture and [all install options](https://akkudoktor-eos.readthedocs.io/en/latest/develop/install.html)
 - [Contributing guide](CONTRIBUTING.md) and [changelog](CHANGELOG.md)
-- Upgrading? Read the [upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md) first.
 
 ## More
 
