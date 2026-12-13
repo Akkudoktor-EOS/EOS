@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Planning and control
+
+- A battery that holds a completed full charge at 100 % keeps its hold when the search improves
+  the rest of the plan. Such a run failed with "full charge hold not kept".
+
 ## 0.4.0
 
 **OHMRAKEL42 ran 37× and 7.7× faster in two planning benchmarks.**

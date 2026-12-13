@@ -34,7 +34,13 @@ from akkudoktoreos.optimization.request.devices import (
     INVERTER_NO_POWER,
     DeviceResolver,
 )
-from akkudoktoreos.optimization.search import DeviceSearch, check_plan, repair_plan
+from akkudoktoreos.optimization.search import (
+    DeviceSearch,
+    SearchSettings,
+    check_plan,
+    repair_plan,
+)
+from akkudoktoreos.optimization.search.moves import MoveContext
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
 NOW = to_datetime(START, in_timezone="Europe/Berlin")
@@ -529,6 +535,60 @@ def test_a_held_full_charge_keeps_charging_in_the_first_slots() -> None:
     free = held_problem(0)
     unheld = DeviceSearch(free, objective_with(free, FullChargeTarget(100.0, 24))).solve()
     assert unheld.plan.battery_discharge_limit[0, 0] > 0.0
+
+
+def test_the_hold_survives_an_improvement_of_the_later_slots() -> None:
+    """A battery at 100 % has no room to charge, but the held action stays its only one."""
+    problem = held_problem(3)
+    price = np.array(problem.import_price_per_wh)
+    price[5:8] *= 0.05  # a cheap hour after the hold: a better plan than the start exists
+    problem = dataclasses.replace(problem, import_price_per_wh=price)
+    objective = objective_with(problem, FullChargeTarget(100.0, 24))
+    result = DeviceSearch(problem, objective).solve()
+    assert result.violations == []
+    assert result.objective.total_eur < result.start_objective.total_eur
+    assert result.plan.battery_grid_charge[0, :3] == pytest.approx([1.0] * 3)
+    assert simulate(problem, result.plan).soc_pct[0, :4] == pytest.approx([100.0] * 4)
+
+
+def test_a_reserve_does_not_release_the_hold() -> None:
+    """Without grid charging and load the hold simulates like a discharge, but stays a hold."""
+    problem = held_problem(3)
+    problem = dataclasses.replace(
+        problem,
+        load_wh=np.concatenate([np.zeros(6), problem.load_wh[6:]]),
+        batteries=(dataclasses.replace(problem.batteries[0], discharge_floor_pct=(30.0,) * 24),),
+        inverters=(dataclasses.replace(problem.inverters[0], max_ac_charge_power_w=0.0),),
+    )
+    settings = SearchSettings(pv_charge_switchable=False)
+    objective = objective_with(problem, FullChargeTarget(100.0, 24))
+    result = DeviceSearch(problem, objective, settings=settings).solve()
+    assert result.violations == []
+    assert result.plan.battery_discharge_limit[0, :3] == pytest.approx([0.0] * 3)
+
+
+def test_the_pair_search_keeps_the_hold() -> None:
+    """Two storages planned together: the held one is full, the other may do anything."""
+    problem = held_problem(3)
+    free = dataclasses.replace(
+        problem.batteries[0], initial_soc_pct=50.0, full_charge_hold_slots=0
+    )
+    problem = dataclasses.replace(
+        problem,
+        batteries=(problem.batteries[0], free),
+        inverters=(
+            problem.inverters[0],
+            dataclasses.replace(problem.inverters[0], battery_index=1),
+        ),
+    )
+    targets = (FullChargeTarget(100.0, 24), None)
+    objective = Objective(problem, ObjectiveSettings(full_charge_targets=targets))
+    settings = SearchSettings()
+    start = repair_plan(problem, Plan.idle(problem))
+    moves = MoveContext(problem, objective, settings)
+    pair = moves.plan_pair(start, simulate(problem, start), 0, 1)
+    assert pair is not None
+    assert pair.battery_grid_charge[0, :3] == pytest.approx([1.0] * 3)
 
 
 def test_check_and_repair_keep_the_hold() -> None:

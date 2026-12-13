@@ -304,6 +304,7 @@ def release_reserve(
             & (plan.battery_grid_charge[battery] == 0.0)
             & (plan.battery_export[battery] == 0.0)
         )
+        held[: held_slots(problem, battery)] = False  # a held full charge keeps its own action
         if not held.any():
             continue
         if reference is None:

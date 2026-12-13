@@ -184,6 +184,19 @@ def _run_slot(
 
 
 @njit
+def _forced(valid: np.ndarray) -> bool:
+    """Return whether a slot leaves a single action, as a held full charge does.
+
+    It is taken in every state: skipping it as useless would leave the slot without an action.
+    """
+    count = 0
+    for action in range(valid.shape[0]):
+        if valid[action] != 0:
+            count += 1
+    return count == 1
+
+
+@njit
 def _usable(
     action: np.ndarray, state: float, low_wh: float, high_wh: float, is_vehicle: bool
 ) -> bool:
@@ -333,13 +346,16 @@ def solve_single(
                     value[slot + 1, i] + max(flag_target_wh - nodes[i], 0.0) * penalty_per_wh
                 )
         track = flagged and slot < flag_last
+        forced = _forced(valid[slot])
         for i in range(count):
             best = math.inf
             best_open = math.inf
             for action in range(actions):
                 if valid[slot, action] == 0:
                     continue
-                if not _usable(values[slot, action], nodes[i], low_wh, high_wh, is_vehicle):
+                if not forced and not _usable(
+                    values[slot, action], nodes[i], low_wh, high_wh, is_vehicle
+                ):
                     continue
                 for s in range(storages):
                     soc[s] = soc_path[s, slot]
@@ -403,10 +419,11 @@ def solve_single(
         best_action = 0
         best_state = state
         best_cost = 0.0
+        forced = _forced(valid[slot])
         for action in range(actions):
             if valid[slot, action] == 0:
                 continue
-            if not _usable(values[slot, action], state, low_wh, high_wh, is_vehicle):
+            if not forced and not _usable(values[slot, action], state, low_wh, high_wh, is_vehicle):
                 continue
             for s in range(storages):
                 soc[s] = soc_path[s, slot]
@@ -530,6 +547,8 @@ def solve_pair(
         else:
             next_a = soc_final[storage_a]
             next_b = soc_final[storage_b]
+        forced_a = _forced(valid_a[slot])
+        forced_b = _forced(valid_b[slot])
         for label in range(width * width):
             base_cost = label_cost[slot, label]
             if math.isinf(base_cost):
@@ -548,17 +567,23 @@ def solve_pair(
                 base_cost += max(reserve_wh[0, slot] - state_a, 0.0) * reserve_per_wh[0]
                 base_cost += max(reserve_wh[1, slot] - state_b, 0.0) * reserve_per_wh[1]
             for action_a in range(values_a.shape[1]):
-                if valid_a[slot, action_a] == 0 or not _usable(
-                    values_a[slot, action_a], state_a, geometry[0, 0], geometry[0, 2], vehicle_a
+                if valid_a[slot, action_a] == 0 or not (
+                    forced_a
+                    or _usable(
+                        values_a[slot, action_a], state_a, geometry[0, 0], geometry[0, 2], vehicle_a
+                    )
                 ):
                     continue
                 for action_b in range(values_b.shape[1]):
-                    if valid_b[slot, action_b] == 0 or not _usable(
-                        values_b[slot, action_b],
-                        state_b,
-                        geometry[1, 0],
-                        geometry[1, 2],
-                        vehicle_b,
+                    if valid_b[slot, action_b] == 0 or not (
+                        forced_b
+                        or _usable(
+                            values_b[slot, action_b],
+                            state_b,
+                            geometry[1, 0],
+                            geometry[1, 2],
+                            vehicle_b,
+                        )
                     ):
                         continue
                     for s in range(storages):
