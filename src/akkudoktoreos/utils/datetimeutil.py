@@ -1311,8 +1311,12 @@ def to_duration(
             # integers -- otherwise a run like "900.0 seconds" mismatches on the
             # "." after "900" and the regex instead matches only the trailing
             # "0 seconds", silently truncating the value.
-            matches = re.findall(r"(\d+(?:\.\d+)?)\s*(days?|hours?|minutes?|seconds?)", input_value)
-            if not matches:
+            duration_pattern = r"(\d+(?:\.\d+)?)\s*(days?|hours?|minutes?|seconds?)"
+            matches = re.findall(duration_pattern, input_value)
+            # Anything left besides separators was not understood, e.g. "min" in
+            # "1 hour 30 min"; reject it instead of dropping it silently.
+            unparsed = re.sub(duration_pattern, "", input_value).replace(",", " ").strip()
+            if not matches or unparsed:
                 error_msg = f"Invalid time string format '{input_value}'"
                 logger.error(error_msg)
                 raise ValueError(error_msg)

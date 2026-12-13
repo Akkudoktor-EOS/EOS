@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- A duration string with a part the parser does not understand, such as `"1 hour 30 min"`, is
+  rejected instead of being read as the parts it does understand (one hour). This applies to
+  `TimeWindow.duration` in the configuration and to the `interval` parameter of the REST API.
+
 ## 0.4.0
 
 **OHMRAKEL42 ran 37× and 7.7× faster in two planning benchmarks.**
