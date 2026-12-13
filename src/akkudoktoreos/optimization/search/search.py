@@ -21,9 +21,14 @@ from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulat
 from akkudoktoreos.optimization.objective import Objective, ObjectiveBreakdown
 from akkudoktoreos.optimization.search import appliances
 from akkudoktoreos.optimization.search.actions import (
+    ROUNDING_EUR,
     drop_cut_charge,
+    end_waiting,
+    feed_in_first,
     import_headroom,
     normalize_discharge,
+    pv_limit_possible,
+    release_pv_limit,
     release_reserve,
 )
 from akkudoktoreos.optimization.search.checks import Violation, check_plan, repair_plan
@@ -235,6 +240,7 @@ class DeviceSearch:
         orders = settings.start_orders
         starts: list[tuple[Plan, str, Sequence[DeviceRef]]] = []
         if warm is not None:
+            warm = end_waiting(self.problem, warm, settings)
             if settings.secure_targets:
                 warm = secure_full_charge(self.problem, self.objective, warm, self.space, settings)
             starts.append((warm, orders[0], affected))
@@ -245,6 +251,9 @@ class DeviceSearch:
             if settings.secure_targets:
                 plan = secure_full_charge(self.problem, self.objective, plan, self.space, settings)
             cold = [(plan, order, cold_affected) for order in orders]
+            waiting = feed_in_first(self.problem, plan, settings)
+            if waiting is not None:
+                cold += [(waiting, order, cold_affected) for order in orders]
             if settings.rule_starts:
                 rule = vehicle_rule_plan(self.problem, self.objective, self.space, settings)
                 if rule is not None and settings.secure_targets:
@@ -277,6 +286,12 @@ class DeviceSearch:
                     for search, (begin, order, ev) in zip(searches, starts)
                 ]
                 outcomes = [future.result() for future in futures]
+        limits_pv = any(
+            pv_limit_possible(self.problem, settings, battery)
+            for battery in range(len(self.problem.batteries))
+        )
+        if limits_pv:  # released ceilings lower the objective: compare what each plan becomes
+            outcomes = [self._finished(outcome, deadline) for outcome in outcomes]
         warm_outcome = outcomes[0] if warm is not None else None
         cold_outcomes = outcomes[1:] if warm is not None else outcomes
         # A candidate whose plan fails the check of the allowed values (the check the planner
@@ -299,6 +314,8 @@ class DeviceSearch:
                     for search, order in zip(refiners, orders)
                 ]
                 refined = [future.result() for future in futures]
+            if limits_pv:
+                refined = [self._finished(outcome, deadline) for outcome in refined]
             outcomes += refined
             best, best_valid = self._cheapest_valid(cold_outcomes + refined)
         winner = "cold"
@@ -318,6 +335,8 @@ class DeviceSearch:
                 # The warm start keeps the plan calm: it wins unless the best cold plan is
                 # cheaper by more than the margin (or fails the check).
                 best, winner = warm_outcome, "warm"
+        if not limits_pv:
+            best = self._finished(best, deadline)
         stats = SearchStats(stop=best.stats.stop, starts=len(outcomes), winner=winner)
         for outcome in outcomes:
             stats.passes += outcome.stats.passes
@@ -331,21 +350,6 @@ class DeviceSearch:
                     target[key] = target.get(key, 0) + value
             for key, value in outcome.stats.excess_max_eur.items():
                 stats.excess_max_eur[key] = max(stats.excess_max_eur.get(key, 0.0), value)
-        # Emit the largest equivalent discharge ceilings for the winning plan, and let the
-        # batteries cover unplanned consumption from a reserve they are only held at.
-        final = normalize_discharge(self.problem, best.plan, settings, best.sim)
-        final = drop_cut_charge(self.problem, final)
-        final = release_reserve(self.problem, final, settings)
-        if final is not best.plan:
-            sim = simulate(self.problem, final)
-            best = _Outcome(
-                final,
-                sim,
-                self.objective.evaluate(final, sim),
-                best.start,
-                best.trace,
-                best.stats,
-            )
         stats.seconds["total"] = time.perf_counter() - clock
         self._plan, self._sim, self._breakdown = best.plan, best.sim, best.breakdown
         self._trace, self._stats = best.trace, stats
@@ -357,6 +361,27 @@ class DeviceSearch:
             trace=list(best.trace),
             violations=check_plan(self.problem, best.plan, self.space, settings),
         )
+
+    def _finished(self, outcome: "_Outcome", deadline: Optional[float]) -> "_Outcome":
+        """Return an outcome with the plan as it is emitted.
+
+        The plan gets the largest equivalent discharge ceilings. The batteries cover unplanned
+        consumption from a reserve they are only held at, and charge unplanned PV where the plan
+        does not feed it in. With PV charge limits newly stored PV can lower the objective, so
+        the candidates are finished before they are compared.
+        """
+        final = normalize_discharge(self.problem, outcome.plan, self.settings, outcome.sim)
+        final = drop_cut_charge(self.problem, final)
+        kept = release_reserve(self.problem, final, self.settings)
+        final = release_pv_limit(self.problem, self.objective, kept, self.settings, deadline)
+        if final is outcome.plan:
+            return outcome
+        sim = simulate(self.problem, final)
+        breakdown = self.objective.evaluate(final, sim)
+        trace = list(outcome.trace)
+        if final is not kept and breakdown.total_eur < trace[-1] - ROUNDING_EUR:
+            trace.append(breakdown.total_eur)  # newly curtailed PV is stored
+        return _Outcome(final, sim, breakdown, outcome.start, trace, outcome.stats)
 
     def _passes_check(self, outcome: "_Outcome") -> bool:
         """Return whether the plan of an outcome has no violation of the allowed values."""

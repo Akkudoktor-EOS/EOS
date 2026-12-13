@@ -679,6 +679,11 @@ class HomeAssistantAdapter(AdapterProvider):
                                 attributes["peak_shaving_threshold_w"] = (
                                     instruction.peak_shaving_threshold_w
                                 )
+                            if (
+                                isinstance(instruction, FRBCInstruction)
+                                and instruction.pv_charge_limit_w is not None
+                            ):
+                                attributes["pv_charge_limit_w"] = instruction.pv_charge_limit_w
                             try:
                                 self.set_entity_state(entity_id, state, attributes)
                             except Exception as e:

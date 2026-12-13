@@ -97,6 +97,11 @@ class NodeREDAdapter(AdapterProvider):
                     data[f"{resource_id}_peak_shaving_threshold_w"] = (
                         instruction.peak_shaving_threshold_w
                     )
+                if (
+                    isinstance(instruction, FRBCInstruction)
+                    and instruction.pv_charge_limit_w is not None
+                ):
+                    data[f"{resource_id}_pv_charge_limit_w"] = instruction.pv_charge_limit_w
         elif stage == EnergyManagementStage.DATA_ACQUISITION:
             data = {}
 

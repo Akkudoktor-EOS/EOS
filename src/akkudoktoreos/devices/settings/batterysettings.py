@@ -382,6 +382,20 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "examples": [False, True],
         },
     )
+    adapter_supports_pv_charge_limit: bool = Field(
+        default=False,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "Enable only if the adapter or flow controlling this battery applies "
+                "pv_charge_limit_w of its instructions as the highest power the battery takes "
+                "from PV surplus. With a grid export limit, the plan may then feed PV in up to "
+                "the limit first and charge only the rest, per time step. Without an export "
+                "limit it does not change the plan. Stationary batteries only."
+            ),
+            "examples": [False, True],
+        },
+    )
     discharge_rates: Optional[list[float]] = Field(
         default_factory=lambda: list(BATTERY_DEFAULT_DISCHARGE_RATES),
         json_schema_extra={

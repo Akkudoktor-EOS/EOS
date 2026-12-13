@@ -570,7 +570,7 @@ def currency_minor_unit(currency: Optional[str]) -> Optional[tuple[str, int]]:
 
 def column_axis(col: str) -> Optional[str]:
     """Value axis of a solution column, None for an unknown unit."""
-    if col.endswith("power_w"):
+    if col.endswith(("power_w", "limit_w")):
         return "power"
     if col.endswith("energy_wh"):
         return "energy"

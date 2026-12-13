@@ -223,7 +223,10 @@ class Plan:
             discharge power, shape ``(batteries, slots)``. The battery covers at most
             this share of the maximum power of the remaining load, never more than the load;
             0 forbids discharging into the house.
-        battery_pv_charge: 1 where the battery may charge from PV surplus, else 0.
+        battery_pv_charge: PV charge ceiling per battery as factor of its rated charge power,
+            shape ``(batteries, slots)``. 1 lets the battery take the whole PV surplus, 0 forbids
+            PV charging. Between them the battery takes at most this power and the rest of the
+            surplus is fed in.
         battery_export: Grid export level per battery, factor of its rated discharge power
             (direct marketing only; 0 = no export), shape ``(batteries, slots)``.
         vehicle_charge: Charge level per vehicle, factor of its rated charge power,

@@ -1887,12 +1887,27 @@ class FRBCInstruction(BaseInstruction):
         },
     )
 
-    @field_validator("peak_shaving_threshold_w", mode="before")
+    pv_charge_limit_w: Optional[float] = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "description": (
+                "Power [W] the battery charges with from PV surplus at most while this "
+                "instruction is active; the rest of the surplus is fed in. The rated charge "
+                "power means no limit. None means that the adapter of the battery applies no "
+                "limit."
+            ),
+            "examples": [None, 2500],
+        },
+    )
+
+    @field_validator("peak_shaving_threshold_w", "pv_charge_limit_w", mode="before")
     @classmethod
-    def _reject_bool_threshold(cls, value: Any) -> Any:
+    def _reject_bool_power(cls, value: Any) -> Any:
         """A boolean is no power: False would be read as a limit of 0 W."""
         if isinstance(value, bool):
-            raise ValueError("The peak shaving threshold is a power in watts, not a boolean.")
+            raise ValueError("The limit is a power in watts, not a boolean.")
         return value
 
     def duration(self) -> Optional[Duration]:

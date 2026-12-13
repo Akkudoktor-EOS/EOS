@@ -7,11 +7,12 @@ Allowed values
     Battery: in the slots of a held full charge only ``held_action``; else grid charge level 0
     or one of its ``planned_levels`` (only where the inverter can
     charge from the grid); discharge ceiling 0 or one of ``discharge_levels``; PV charging 0 or
-    1 (always 1 if it is not switchable, except with export); export 0 or one of
+    1 (always 1 if it is not switchable, except with export), or a ceiling between them where
+    the battery supports one and the feed-in is limited; export 0 or one of
     ``export_levels`` (direct marketing, positive tariff only), always with PV charging off and
     the discharge ceiling 1 (the operation mode GRID_SUPPORT_EXPORT: PV surplus and battery
     feed in side by side); otherwise PV charging off only without discharging and grid charging;
-    grid charging only with PV charging on and never together with discharging or export. The
+    grid charging only with unlimited PV charging and never together with discharging or export. The
     operation modes carry no other combination.
     Vehicle: charge level 0 or one of its ``planned_levels``, 0 while it is not plugged in, and
     no charging in a slot that starts with the battery full.
@@ -42,6 +43,7 @@ from akkudoktoreos.optimization.search.actions import (
     held_slots,
     normalize_discharge,
     planned_levels,
+    pv_limit_possible,
 )
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
 
@@ -140,6 +142,9 @@ def check_plan(
         if settings.pv_switchable_of(battery):
             pv_ok |= np.abs(pv) <= TOLERANCE
         pv_ok |= (export > 0.0) & (np.abs(pv) <= TOLERANCE)
+        limitable = pv_limit_possible(problem, settings, battery)
+        if limitable:
+            pv_ok |= (pv >= 0.0) & (pv < 1.0) & ((pv > 0.0) | (discharge > 0.0))
         export_ok = _on_levels(export, export_levels) & ((export <= 0.0) | (tariff > 0.0))
         checks = (
             ("grid charge level not allowed", ~_on_levels(grid, grid_levels)),
@@ -151,12 +156,12 @@ def check_plan(
             ("export level not allowed", ~export_ok),
             ("grid charging together with discharging", (grid > 0.0) & (discharge > 0.0)),
             ("grid charging together with export", (grid > 0.0) & (export > 0.0)),
-            ("grid charging without PV charging", (grid > 0.0) & (pv <= 0.5)),
+            ("grid charging without PV charging", (grid > 0.0) & (pv < 1.0 - TOLERANCE)),
             (
                 "PV charging off together with discharging",
-                (pv <= 0.5) & (discharge > 0.0) & ~(export > 0.0),
+                (pv <= TOLERANCE) & (discharge > 0.0) & ~(export > 0.0) & (not limitable),
             ),
-            ("export with PV charging on", (export > 0.0) & (pv > 0.5)),
+            ("export with PV charging on", (export > 0.0) & (pv > TOLERANCE)),
             (
                 "export with a discharge ceiling below 1",
                 (export > 0.0) & (np.abs(discharge - 1.0) > TOLERANCE),
@@ -277,13 +282,20 @@ def repair_plan(
         export = _snap(repaired.battery_export[battery], export_levels)
         export = np.where(tariff > 0.0, export, 0.0)
         pv = np.where(repaired.battery_pv_charge[battery] > 0.5, 1.0, 0.0)
+        limitable = pv_limit_possible(problem, settings, battery)
+        if limitable:
+            ceiling = repaired.battery_pv_charge[battery]
+            # A missing value leaves the battery free where it discharges, as without a limit.
+            missing = np.where(discharge > 0.0, 1.0, pv)
+            pv = np.where(np.isnan(ceiling), missing, np.clip(ceiling, 0.0, 1.0))
         if not settings.pv_switchable_of(battery):
-            pv = np.ones_like(pv)
+            pv = np.where((pv > 0.0) | (limitable & (discharge > 0.0)), pv, 1.0)
         charging = grid > 0.0
         # Export goes with the full discharge ceiling and PV charging off, discharging without
         # export with PV charging on: the operation modes carry no other combination.
         discharge = np.where(export > 0.0, 1.0, discharge)
-        pv = np.where(discharge > 0.0, 1.0, pv)
+        if not limitable:
+            pv = np.where(discharge > 0.0, 1.0, pv)
         pv = np.where(export > 0.0, 0.0, pv)
         repaired.battery_grid_charge[battery] = grid
         repaired.battery_discharge_limit[battery] = np.where(charging, 0.0, discharge)
