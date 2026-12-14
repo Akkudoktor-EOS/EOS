@@ -55,6 +55,16 @@ Runtime settings are kept until they are reset by `POST /v1/config/reset`. All o
 re-evaluated on every configuration change, which keeps environment variable changes effective for
 all configuration keys that were not set during runtime.
 
+Setting a whole group, e.g. `PUT /v1/config/devices/home_appliances`, replaces it. Members that the
+new value does not contain, e.g. devices, stay removed until the reset, even if the configuration
+file or an environment variable still defines them. Once the configuration is saved, they are no
+longer in the file either. EOS refuses to remove a thermal zone, presence
+zone or measurement channel that a heat source, thermal zone or presence forecast needs.
+
+The former `max_grid_import_power_w` of an inverter limits the whole grid connection. If the
+inverter is replaced or removed, the limit stays as `devices.grid_connection.import_limit_w` until
+another limit is set there. Clearing it does not lift the former limit.
+
 ### Runtime Config Updates
 
 The EOS configuration can be updated at runtime.

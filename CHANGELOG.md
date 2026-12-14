@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+- **Removed devices stay removed.** Devices left out of a group set with
+  `PUT /v1/config/devices/<group>` no longer come back with the next configuration update. The same
+  applies to other groups, e.g. `thermal/zones`, `measurement/channels` and
+  `optimization/penalties`. EOS refuses to remove a zone or channel that other settings need.
+  A former `max_grid_import_power_w` of a removed or replaced inverter stays as
+  `devices.grid_connection.import_limit_w`.
+
 ## 0.4.0
 
 **OHMRAKEL42 ran 37× and 7.7× faster in two planning benchmarks.**
