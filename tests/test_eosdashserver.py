@@ -92,6 +92,8 @@ def collect_testable_routes(app):
             continue
         if path.endswith(".js") or path.endswith(".css"):
             continue
+        if "{" in path:  # needs parameters, e.g. the name of an asset
+            continue
 
         urls.append(path)
     return sorted(set(urls))
