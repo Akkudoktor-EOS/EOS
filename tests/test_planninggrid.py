@@ -303,6 +303,28 @@ class TestFirstSlot:
             appliance_starts_from_periods(task, 0, [(begin, begin + stop_minutes * 60)])
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("run_minutes", [61, 120])
+    async def test_a_run_that_does_not_fit_the_horizon_is_an_error(
+        self, config_eos: ConfigEOS, fake_measurement: Any, run_minutes: int
+    ) -> None:
+        """Only a late start in slot 0 may be cut at the end of the horizon."""
+        washer = {
+            "load_profile_power_w": [600.0] * run_minutes,
+            "load_profile_interval_seconds": 60,
+        }
+        task = await resolve_task(
+            config_eos,
+            {**house(), "home_appliances": {"washer": washer}},
+            {"bat1": 50},
+            horizon=3,
+            forecasts=flat_forecasts(24, 400.0, 0.0003),
+            start="2026-09-16T10:00:30+02:00",
+        )
+        last = task.grid.slot_start(2).timestamp()
+        with pytest.raises(ValueError, match="washer is no whole number of runs"):
+            appliance_starts_from_periods(task, 0, [(last, last + 3600)])
+
+    @pytest.mark.asyncio
     async def test_cycles_do_not_overlap_after_an_immediate_start(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:

@@ -86,6 +86,7 @@ from akkudoktoreos.optimization.optimization import (
     client_optimization_settings,
     former_planning_values,
     ignore_former_search_setting,
+    normalize_optimization_settings,
     planning_setting_path,
 )
 from akkudoktoreos.prediction.elecfee import ElecFeeCommonSettings
@@ -265,6 +266,38 @@ def _with_former_planning(settings: dict[str, Any], section: str) -> dict[str, A
         moved = former_planning_values(section, former)
         return {**settings, "optimization": {**moved, **optimization}}
     return settings
+
+
+def _file_planning(file: dict[str, Any], higher: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the planning settings that only apply because of the configuration file.
+
+    Former fields also imply values, e.g. GENETIC0 a measurement age, and which source counts
+    is only known for the merged settings. So the sources are compared with and without the file.
+
+    Args:
+        file (dict[str, Any]): Settings of the configuration file.
+        higher (list[dict[str, Any]]): Settings with priority over the file, highest first.
+    """
+
+    def effective(sources: list[dict[str, Any]]) -> dict[str, Any]:
+        merged: dict[str, Any] = {}
+        for settings in reversed(sources):
+            if isinstance(optimization := settings.get("optimization"), dict):
+                merged = _merge_settings(merged, optimization)
+        return normalize_optimization_settings(merged)
+
+    def added(values: dict[str, Any], others: dict[str, Any]) -> dict[str, Any]:
+        result = {}
+        for key, value in values.items():
+            other = others.get(key)
+            if isinstance(value, dict) and isinstance(other, dict):
+                if member := added(value, other):
+                    result[key] = member
+            elif key not in others or value != other:
+                result[key] = value
+        return result
+
+    return added(effective([*higher, file]), effective(higher))
 
 
 def _without_overridden(settings: dict[str, Any], higher: dict[str, Any]) -> dict[str, Any]:
@@ -1791,9 +1824,13 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             exclude_none=True, exclude_defaults=True, exclude_computed_fields=True
         )
         _add_named_values(settings, backup_settings, backup_data)
-        effective = self._current_file_settings(config_file_path)
-        for name in ("env", "dotenv"):
-            effective = _without_overridden(effective, ConfigEOS._source_settings.get(name, {}))
+        file_settings = self._current_file_settings(config_file_path)
+        higher = [ConfigEOS._source_settings.get(name, {}) for name in ("env", "dotenv")]
+        effective = file_settings
+        for source in higher:
+            effective = _without_overridden(effective, source)
+        if "optimization" in file_settings:
+            effective["optimization"] = _file_planning(file_settings, higher)
         groups = _add_named_values(settings, backup_settings, effective)
         if _INVERTERS in groups and _has_import_limit(settings):
             groups.add(_IMPORT_LIMIT)  # Not the one of the inverters of the config file

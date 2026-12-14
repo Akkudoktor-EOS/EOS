@@ -140,6 +140,19 @@ class TestNaiveTimes:
         assert self.instants(client.delete("/v1/prediction/range", params=period)) == {}
 
 
+    def test_a_location_without_time_zone_means_utc(
+        self, client: TestClient, config_eos: ConfigEOS
+    ) -> None:
+        config_eos.merge_settings_from_dict({"general": {"latitude": None, "longitude": None}})
+        assert config_eos.general.timezone is None
+        assert self.put(client, "2026-07-01T08:00:00", 1) == {"01 08:00": 1}
+        body = {"data": {"2026-07-01T09:00:00": 2.0}}
+        response = client.put("/v1/measurement/series", params={"key": KEY}, json=body)
+        assert response.status_code == 200, response.text
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == {"01 08:00": 1, "01 09:00": 2}
+
+
 class TestPredictionUpdate:
     """Only the requested providers are updated, and a failure is reported."""
 
@@ -435,6 +448,23 @@ class TestStrompreisFees:
         prices = client.get("/strompreis").json()
 
         assert prices == pytest.approx(([0.0002] + [0.0001] * 23) * 2)
+
+    def test_a_window_without_a_value_keeps_the_former_fee(
+        self, client: TestClient, config_eos: ConfigEOS
+    ) -> None:
+        windows = [
+            {"start_time": "00:00", "duration": "1 hour", "value": None},
+            {"start_time": "01:00", "duration": "23 hours", "value": 0.2},
+        ]
+        fees = {"consumption_amt_kwh": {"windows": windows}}
+        config_eos.merge_settings_from_dict(
+            {"elecfee": {"provider": "ElecFeeFixed", "elecfeefixed": fees}}
+        )
+
+        response = client.get("/strompreis")
+
+        assert response.status_code == 200
+        assert response.json() == pytest.approx([0.0001] + [0.0003] * 47)
 
     def test_fixed_fees_do_not_need_the_update(
         self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch

@@ -622,44 +622,48 @@ async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_dev
         )
 
 
-def test_blocks_without_a_site_are_utc(
-    config_eos: ConfigEOS, set_other_timezone: Callable[[str], str]
-) -> None:
-    """A location without coordinates has no time zone; the one of the host never counts."""
-    from akkudoktoreos.optimization.request import BlockedInterval
+class TestHeatSourceBlocks:
+    """The times of blocked heat sources in a request."""
 
-    set_other_timezone("Asia/Tokyo")
-    config_eos.merge_settings_from_dict(
-        {"general": {"latitude": None, "longitude": None}, **THERMAL, "devices": DEVICES}
-    )
-    block = BlockedInterval.model_validate({"start": "2026-09-16T07:30:00", "end": NOW})
-    grid = build_time_grid(
-        interval_seconds=3600,
-        horizon_hours=24,
-        tail_horizon_hours=0,
-        prediction_hours=48,
-        start=NOW,
-        observation=NOW,
-    )
-    ((start, _),) = ThermalResolver(grid, {"hp1": [block]}).blocks["hp1"]
-    assert start == to_datetime("2026-09-16T07:30:00Z")
+    def test_blocks_without_a_site_are_utc(
+        self,
+        config_eos: ConfigEOS, set_other_timezone: Callable[[str], str]
+    ) -> None:
+        """A location without coordinates has no time zone; the one of the host never counts."""
+        from akkudoktoreos.optimization.request import BlockedInterval
 
-
-@pytest.mark.asyncio
-async def test_a_block_that_ends_before_it_starts_is_reported(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any]
-) -> None:
-    from akkudoktoreos.optimization.request import BlockedInterval
-
-    block = BlockedInterval(start=NOW.add(hours=3), end=NOW.add(hours=2))
-    with pytest.raises(ValueError, match="hp1"):
-        await resolve_task(
-            config_eos,
-            DEVICES,
-            {"bat1": 50},
-            extra=THERMAL,
-            request_extra={"heat_source_blocks": {"hp1": [block]}},
+        set_other_timezone("Asia/Tokyo")
+        config_eos.merge_settings_from_dict(
+            {"general": {"latitude": None, "longitude": None}, **THERMAL, "devices": DEVICES}
         )
+        block = BlockedInterval.model_validate({"start": "2026-09-16T07:30:00", "end": NOW})
+        grid = build_time_grid(
+            interval_seconds=3600,
+            horizon_hours=24,
+            tail_horizon_hours=0,
+            prediction_hours=48,
+            start=NOW,
+            observation=NOW,
+        )
+        ((start, _),) = ThermalResolver(grid, {"hp1": [block]}).blocks["hp1"]
+        assert start == to_datetime("2026-09-16T07:30:00Z")
+
+    @pytest.mark.asyncio
+    async def test_a_block_that_ends_before_it_starts_is_reported(
+        self,
+        config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    ) -> None:
+        from akkudoktoreos.optimization.request import BlockedInterval
+
+        block = BlockedInterval(start=NOW.add(hours=3), end=NOW.add(hours=2))
+        with pytest.raises(ValueError, match="hp1"):
+            await resolve_task(
+                config_eos,
+                DEVICES,
+                {"bat1": 50},
+                extra=THERMAL,
+                request_extra={"heat_source_blocks": {"hp1": [block]}},
+            )
 
 
 @pytest.mark.asyncio

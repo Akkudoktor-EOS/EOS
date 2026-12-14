@@ -865,6 +865,81 @@ class TestConfigEOS:
         battery = config_eos_file.devices.batteries["bat1"]
         assert battery.profile_adjustment.nominal_capacity_wh == 7000
 
+    @pytest.mark.parametrize(
+        "optimization", [{"algorithm": "GENETIC0"}, {"hours": 30}, {"penalty": 7}]
+    )
+    def test_revert_settings_resets_what_former_fields_imply(self, config_eos_file, optimization):
+        """E.g. GENETIC0 in the config file implies a longer measurement age."""
+        default = config_eos_file.optimization.model_dump()
+        write_config_file(config_eos_file, {"optimization": optimization})
+        assert config_eos_file.optimization.model_dump() != default
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.model_dump() == default
+
+    def test_revert_settings_keeps_former_fields_of_the_environment(
+        self, config_eos_file, monkeypatch
+    ):
+        monkeypatch.setenv("EOS_OPTIMIZATION__HOURS", "36")
+        write_config_file(config_eos_file, {"optimization": {"hours": 30}})
+        assert config_eos_file.optimization.horizon_hours == 36
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.horizon_hours == 36
+
+    def test_revert_settings_with_a_value_the_environment_only_implies(
+        self, config_eos_file, monkeypatch
+    ):
+        """GENETIC0 implies a measurement age, but the one of the config file counts."""
+        default = config_eos_file.optimization.measurement_max_age_seconds
+        monkeypatch.setenv("EOS_OPTIMIZATION__ALGORITHM", "GENETIC0")
+        write_config_file(config_eos_file, {"optimization": {"measurement_max_age_seconds": 120}})
+        assert config_eos_file.optimization.measurement_max_age_seconds == 120
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.measurement_max_age_seconds == default
+
+    def test_revert_settings_from_a_file_with_invalid_planning(self, config_eos_file):
+        """A backup replaces a planning value that was edited to an invalid one."""
+        write_config_file(config_eos_file, {"optimization": {"horizon_hours": 30}})
+        self.write_backup(config_eos_file, {"optimization": {"horizon_hours": 20}})
+        config_eos_file.general.config_file_path.write_text(
+            json.dumps(
+                {
+                    "general": {"version": __version__},
+                    "optimization": {"horizon_hours": 0},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.horizon_hours == 20
+
+    def test_revert_settings_with_an_invalid_former_field(self, config_eos_file, monkeypatch):
+        """A value the environment replaces does not hide the other settings of the file."""
+        monkeypatch.setenv("EOS_OPTIMIZATION__GENETIC__WORKERS", "2")
+        write_config_file(
+            config_eos_file,
+            {
+                "optimization": {"genetic": {"workers": 0}},
+                "devices": {"batteries": {"old": {}}},
+            },
+        )
+        assert "old" in config_eos_file.devices.batteries
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert not config_eos_file.devices.batteries
+
     def test_revert_settings_migrates_a_former_config_file(self, config_eos_file):
         """A config file of a former version that was put in place counts as it will be loaded."""
         config_eos_file.reset_settings()

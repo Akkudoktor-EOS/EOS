@@ -292,8 +292,8 @@ class TestDataContainer:
     async def test_key_delete_by_datetime(self, populated, position: int) -> None:
         """The order of the providers does not matter, one of them must have the key."""
         populated.providers.insert(position, OtherDataProvider())
-        start = to_datetime(datetime(2024, 1, 1, 1))
-        end = to_datetime(datetime(2024, 1, 1, 2))
+        start = to_datetime("2024-01-01T01:00:00Z")
+        end = to_datetime("2024-01-01T02:00:00Z")
 
         await populated.key_delete_by_datetime(
             "data_value", start_datetime=start, end_datetime=end

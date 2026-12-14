@@ -338,9 +338,14 @@ register_problem_handlers(app)
 # ----------------------
 
 
+def _location_timezone() -> str:
+    """Return the time zone of the location, UTC if it has none, never the one of the host."""
+    return get_config().general.timezone or "UTC"
+
+
 def _location_datetime(value: str) -> DateTime:
     """Return the date time of a request. Without an offset it is a local time of the location."""
-    return to_datetime(value, in_timezone=get_config().general.timezone)
+    return to_datetime(value, in_timezone=_location_timezone())
 
 
 async def _naive_times_of_location() -> None:
@@ -348,7 +353,7 @@ async def _naive_times_of_location() -> None:
 
     An asynchronous dependency runs before the body is validated, in the context of the request.
     """
-    naive_input_timezone.set(get_config().general.timezone)
+    naive_input_timezone.set(_location_timezone())
 
 
 class SeriesProcessing(str, Enum):
@@ -1629,7 +1634,7 @@ async def fastapi_prediction_dataframe_get(
             status_code=400, detail=f"Error on prediction dataframe for '{key}': {e}"
         )
 
-    return PydanticDateTimeDataFrame.from_dataframe(prediction_df, tz=get_config().general.timezone)
+    return PydanticDateTimeDataFrame.from_dataframe(prediction_df, tz=_location_timezone())
 
 
 @app.get("/v1/prediction/list", tags=["prediction"])
@@ -1852,7 +1857,7 @@ async def fastapi_prediction_import_provider(
             detail=f"Provider '{provider_id}' does not support data imports.",
         )
     await provider.import_from_json(json_str=json_str)
-    provider.update_datetime = to_datetime(in_timezone=get_config().general.timezone)
+    provider.update_datetime = to_datetime(in_timezone=_location_timezone())
 
     return Response()
 
@@ -2204,7 +2209,7 @@ def _today_and_tomorrow() -> tuple[DateTime, DateTime]:
 
     They are 48 hours also if the clock is changed, when two days have 47 or 49 hours.
     """
-    start_datetime = to_datetime(in_timezone=get_config().general.timezone).start_of("day")
+    start_datetime = to_datetime(in_timezone=_location_timezone()).start_of("day")
     return start_datetime, start_datetime.add(hours=48)
 
 
@@ -2240,12 +2245,16 @@ async def _prices_with_fixed_fees(
     )
     schedule = get_config().elecfee.elecfeefixed
     grid = (start_datetime, end_datetime, interval)
+    amounts = schedule.consumption_amt_kwh.to_array(*grid, dropna=False) / 1000
+    percentages = schedule.consumption_percent_amt.to_array(*grid, dropna=False)
     fees = pd.DataFrame(
         {
-            "elecfee_consumption_amt_wh": schedule.consumption_amt_kwh.to_array(*grid) / 1000,
-            "elecfee_consumption_percent_amt": schedule.consumption_percent_amt.to_array(*grid),
+            "elecfee_consumption_amt_wh": amounts,
+            "elecfee_consumption_percent_amt": percentages,
         }
     )
+    # Like in the predictions, the former fee stays in a window without a value.
+    fees = fees.ffill().fillna(0.0)
     gross = provider._compute_gross(prices, fees)
     return gross.groupby(gross.index // 4).mean().tolist()
 
@@ -2361,7 +2370,7 @@ async def fastapi_gesamtlast(request: GesamtlastRequest) -> list[float]:
         request.year_energy,
         start_datetime,
         end_datetime,
-        to_datetime(in_timezone=get_config().general.timezone),
+        to_datetime(in_timezone=_location_timezone()),
         hourly_energy_kwh,
     )
 
@@ -2391,7 +2400,7 @@ async def fastapi_gesamtlast_simple(year_energy: float) -> list[float]:
         year_energy / 1000,  # Convert to kWh
         start_datetime,
         end_datetime,
-        to_datetime(in_timezone=get_config().general.timezone),
+        to_datetime(in_timezone=_location_timezone()),
     )
 
 
@@ -2538,7 +2547,7 @@ async def fastapi_optimize(
     """
     from akkudoktoreos.server.rest.optimizecompat import optimize_hourly
 
-    now = to_datetime(in_timezone=get_config().general.timezone)
+    now = to_datetime(in_timezone=_location_timezone())
     start = now.start_of("hour")
     if start_hour is not None:
         start = start.set(hour=start_hour)

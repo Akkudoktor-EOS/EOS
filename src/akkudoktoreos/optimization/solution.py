@@ -46,6 +46,7 @@ from akkudoktoreos.core.emplan import (
     FRBCInstruction,
 )
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
+from akkudoktoreos.devices.appliancescheduling import START_GRACE_SECONDS
 from akkudoktoreos.devices.devicesabc import (
     ApplianceOperationMode,
     BatteryOperationMode,
@@ -248,10 +249,11 @@ def appliance_starts_from_periods(
         periods: Time stamps of the start and end of each period.
 
     Raises:
-        ValueError: If a period is no whole number of runs. The last run may be cut at the end of
-            the horizon, which a start shortly after the start of slot 0 can exceed.
+        ValueError: If a period is no whole number of runs. At the end of the horizon, a run may
+            be cut by the grace for a start shortly after the start of slot 0.
     """
     grid = task.grid
+    zone = grid.start.timezone_name or "UTC"
     horizon_end = grid.slot_start(task.problem.slots).timestamp()
     model = task.appliance_inputs[index].model
     in_progress = _period_in_progress(task, index)
@@ -264,10 +266,18 @@ def appliance_starts_from_periods(
             slot = int((moment - grid.start.timestamp() + 1e-3) // grid.interval_seconds)
             starts.append(slot)
             run_end = model.run_end_datetime(slot, grid.start).timestamp()
+            # A start in slot 0 within the grace counts as one at the start of the slot.
+            nominal_end = grid.start.timestamp() + model.run_duration_seconds
+            cut_by_horizon = (
+                slot == 0
+                and nominal_end <= horizon_end + 1e-3 <= end + 2e-3
+                and run_end - nominal_end <= START_GRACE_SECONDS
+            )
             # A run shorter than a slot cannot be followed by another one in the same slot.
-            if run_end <= moment + 1e-3 or min(run_end, horizon_end) > end + 1.0:
+            if run_end <= moment + 1e-3 or (run_end > end + 1.0 and not cut_by_horizon):
                 raise ValueError(
-                    f"The time {to_datetime(begin)} to {to_datetime(end)} of appliance "
+                    f"The time {to_datetime(begin, in_timezone=zone)} to "
+                    f"{to_datetime(end, in_timezone=zone)} of appliance "
                     f"{task.appliance_ids[index]} is no whole number of runs of "
                     f"{model.run_duration_seconds:g} s."
                 )

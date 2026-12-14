@@ -18,7 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
   frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
   ceiling is used, and a battery below its minimum no longer lowers the value of the others. The
-  mandatory hold of a full charge no longer stops the planning.
+  mandatory hold of a full charge no longer stops the planning. The planning
+  respects what a battery profile says about values outside its range and about interpolation.
 - **Forecast tail.** The import limit, charge levels and discharge ceilings also apply after the
   control horizon. The tail ends before negative PV or load forecasts.
 - **Appliances and vehicles.** The OFF instruction is sent at the actual end of a run, and the gap
@@ -54,10 +55,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   failed save keeps the old file.
 - Reverting to a backup also restores default values and removes devices the backup does not hold,
   also after the configuration file was saved or edited.
-- **Local times.** Times without a UTC offset in REST requests and in vehicle, appliance and heat
-  source settings are local times of the configured location, not of the host. When a backup or an
+- **Local times.** Times without a UTC offset in REST requests for measurements, predictions and
+  heat source blocks and in vehicle, appliance and heat source settings are local times of the configured location, not of the host. When a backup or an
   older configuration file is loaded, its own location counts. Without a time zone for the
   location, they are UTC. A heat source block must end after its start.
+- **Durations.** A text that is not understood completely, e.g. `1 hour foo`, is refused instead of
+  shortened, and `1 hour 30 min` is 90 minutes. Such a value in a configuration has to be corrected.
+- A latitude or longitude of 0 is a valid location.
 - `ems.startup_delay` is respected.
 
 ### REST API and EOSdash
