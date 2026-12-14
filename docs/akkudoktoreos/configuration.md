@@ -101,7 +101,8 @@ EOS searches for the configuration file in the following order:
 The first configuration file available in these directories is loaded. If no configuration file is
 found, a default configuration file is created, and the default settings are written to it. The
 location of the created configuration file follows the same order in which EOS searches for
-configuration files, and it depends on whether the relevant environment variables are set.
+configuration files, and it depends on whether the relevant environment variables are set. If
+`EOS_CONFIG_DIR` is an absolute path to a directory that does not exist, EOS creates it.
 
 A configuration file of an older EOS version is migrated to the current version. The old file is
 kept as a backup next to it (`EOS.config.<timestamp>`). If the migration fails, the file is left
