@@ -206,8 +206,8 @@ def check_pv(config_details: dict[str, dict]) -> list[str]:
     provider = config_value(config_details, "pvforecast.provider")
     if not provider:
         return [
-            "No PV forecast provider is selected, so EOS plans without PV yield. "
-            "Leave it like this only if you have no PV system."
+            "No PV forecast provider is selected, but EOS can not plan without a PV forecast. "
+            "If you have no PV system, select PVForecastImport and import a forecast of zeros."
         ]
     if provider in PV_PLANES_PROVIDERS:
         planes = config_value(config_details, "pvforecast.planes") or []
@@ -479,7 +479,10 @@ The most important settings of a plane:
 - `surface_tilt` - tilt from the horizontal in degrees: 0 is flat, 90 is vertical.
 - `inverter_paco` - AC power rating of the inverter in W.
 
-Skip this step if you have no PV system.
+If you have no PV system, EOS needs a forecast of zeros: select `PVForecastImport` and set
+`pvforecast.pvforecastimport.import_json` to `{"pvforecast_ac_power": [0, 0, 0]}`, with a zero
+for every hour of `prediction.hours`. EOS also needs an inverter in the step **Devices** to plan
+the energy flows of the grid.
 """,
         example="""
 A south-facing roof with 8 kWp, 30° tilt and an 8 kW inverter: select
@@ -848,8 +851,18 @@ In EOS set:
 - `load_emr_entity_ids` = `["sensor.house_consumption_total_kwh"]`
 - `device_instruction_entity_ids` = `["sensor.eos_battery1"]`
 
-Then let Home Assistant follow the instruction, e.g. charge the battery from the grid while
-EOS asks for it (replace the actions with the ones of your inverter integration):
+Then let Home Assistant follow the instruction. The state is the operation mode, the attribute
+`operation_mode_factor` is the share of the rated power:
+
+- `self_consumption` - the battery supplies the house with at most the factor of its power.
+- `forced_charge` - charge from the grid with the factor of the charging power.
+- `grid_support_export` - feed the battery into the grid with the factor of its power.
+- `non_export` - charge from PV, but do **not** discharge.
+- `idle` - neither charge nor discharge.
+
+An automation must handle every mode: a battery that discharges while EOS asks for `idle` or
+`non_export` is empty when EOS has planned to use it. Replace the actions with the ones of your
+inverter integration, and `5000` with the power of your battery in W:
 
 ```yaml
 automation:
@@ -859,20 +872,66 @@ automation:
         entity_id: sensor.eos_battery1
     actions:
       - choose:
-          - conditions: "{{ is_state('sensor.eos_battery1', 'forced_charge') }}"
+          - conditions: "{{ trigger.to_state.state == 'forced_charge' }}"
             sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.inverter_grid_charge_power
+                data:
+                  value: "{{ 5000 * trigger.to_state.attributes.operation_mode_factor }}"
               - action: select.select_option
                 target:
                   entity_id: select.inverter_battery_mode
                 data:
                   option: "Charge from grid"
+          - conditions: "{{ trigger.to_state.state == 'self_consumption' }}"
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.inverter_discharge_power
+                data:
+                  value: "{{ 5000 * trigger.to_state.attributes.operation_mode_factor }}"
+              - action: select.select_option
+                target:
+                  entity_id: select.inverter_battery_mode
+                data:
+                  option: "Self consumption"
+          - conditions: "{{ trigger.to_state.state == 'grid_support_export' }}"
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.inverter_discharge_power
+                data:
+                  value: "{{ 5000 * trigger.to_state.attributes.operation_mode_factor }}"
+              - action: select.select_option
+                target:
+                  entity_id: select.inverter_battery_mode
+                data:
+                  option: "Feed into grid"
+          - conditions: "{{ trigger.to_state.state == 'non_export' }}"
+            sequence:
+              - action: select.select_option
+                target:
+                  entity_id: select.inverter_battery_mode
+                data:
+                  option: "Charge from PV only"
+          - conditions: "{{ trigger.to_state.state == 'idle' }}"
+            sequence:
+              - action: select.select_option
+                target:
+                  entity_id: select.inverter_battery_mode
+                data:
+                  option: "Stop"
         default:
-          - action: select.select_option
-            target:
-              entity_id: select.inverter_battery_mode
+          # The entity is unavailable or has a mode that you have not set up
+          - action: persistent_notification.create
             data:
-              option: "Self consumption"
+              title: "EOS battery1"
+              message: "No action for the state {{ trigger.to_state.state }}"
 ```
+
+This is only the basis of a control: also decide what your inverter shall do when EOS does not
+send new instructions, e.g. because it is stopped.
 """,
         config_names=(
             "adapter.homeassistant.device_measurement_entity_ids",

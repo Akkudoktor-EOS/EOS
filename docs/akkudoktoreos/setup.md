@@ -64,8 +64,9 @@ save the configuration in the last step of the assistant. See the
     and an automation as example. See the [Home Assistant adapter](#adapter-homeassistant-page).
 11. **Finish** shows the status of all steps and a button to save the configuration.
 
-You do not need every step. Skip the **PV system** step if you have no PV system, the **Home
-Assistant** step if you do not use Home Assistant, and set up only the devices you have.
+You do not need every step. Skip the **Home Assistant** step if you do not use Home Assistant, and
+set up only the devices you have. EOS needs a PV forecast and an inverter also if you have no PV
+system, the **PV system** step explains how to provide a forecast of zeros.
 
 ## Things to Know
 

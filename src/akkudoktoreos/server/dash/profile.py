@@ -42,7 +42,7 @@ and clamped at their ends, which the dashed parts show.
 """
 
 import json
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 from urllib.parse import quote, urlencode
 
 import numpy as np
@@ -1235,6 +1235,30 @@ def _apply_action(
     return None, name or None, None
 
 
+def _document_view(
+    view: Callable[..., Any], document: dict[str, Any], *args: Any, **kwargs: Any
+) -> Any:
+    """Render a part of the page from a document that may be an invalid preview.
+
+    The views report what is missing or wrong in a curve or map. A value of a wrong type is
+    reported here, it must not prevent the page with the editor and the edited text.
+
+    Args:
+        view: The view of the document.
+        document: The profile document.
+        *args: Further arguments of the view.
+        **kwargs: Further arguments of the view.
+
+    Returns:
+        The rendered view, or an error.
+    """
+    try:
+        return view(document, *args, **kwargs)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+        logger.debug(f"Can not render {view.__name__}: {exc}")
+        return Error("This part of the profile can not be shown, the document is invalid.")
+
+
 def Profile(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> Div:
     """Generate the device profile page.
 
@@ -1356,19 +1380,24 @@ def Profile(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = Non
         content.append(P(f"No {label.lower()} profiles available."))
     else:
         summary = InverterSummary if kind == "inverter" else ProfileSummary
-        content.append(summary(document) if document else None)
+        content.append(_document_view(summary, document) if document else None)
         if editing:
             content.append(ProfileEditor(kind, selected, entry, document_text))
         if document:
             efficiency_open = section_open(data, SECTION_EFFICIENCY)
             if kind == "inverter":
-                content.append(InverterEfficiencyPlot(document, dark, open=efficiency_open))
-                content.append(
-                    DeratingPlot(document, dark, open=section_open(data, SECTION_DERATING))
-                )
+                plots = [
+                    (InverterEfficiencyPlot, efficiency_open),
+                    (DeratingPlot, section_open(data, SECTION_DERATING)),
+                ]
             else:
-                content.append(LimitMaps(document, dark, open=section_open(data, SECTION_LIMITS)))
-                content.append(EfficiencyPlot(document, dark, open=efficiency_open))
+                plots = [
+                    (LimitMaps, section_open(data, SECTION_LIMITS)),
+                    (EfficiencyPlot, efficiency_open),
+                ]
+            content.extend(
+                _document_view(plot, document, dark, open=open_) for plot, open_ in plots
+            )
             content.append(
                 ProfileJson(selected, document, preview, open=section_open(data, SECTION_JSON))
             )
