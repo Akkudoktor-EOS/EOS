@@ -71,6 +71,36 @@ from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 LEVEL_TOLERANCE = 1e-9
 
+# Columns of the solution and the prediction frame that belong to no device.
+HOUSE_COLUMNS = (
+    "load_energy_wh",
+    "grid_feedin_energy_wh",
+    "grid_consumption_energy_wh",
+    "costs_amt",
+    "revenue_amt",
+    "losses_energy_wh",
+    "genetic_ac_charge_factor",
+    "genetic_dc_charge_factor",
+    "genetic_discharge_allowed_factor",
+    "genetic_battery_grid_export_allowed_factor",
+    "genetic_ev_charge_factor",
+)
+FORECAST_COLUMNS = (
+    "pvforecast_ac_energy_wh",
+    "loadforecast_energy_wh",
+    "elec_price_amt_kwh",
+    "feed_in_tariff_amt_kwh",
+    "weather_air_temp_celcius",
+)
+# Columns of the prediction frame per heat source.
+HEAT_SOURCE_COLUMNS = (
+    "planned_heat_w",
+    "presence_probability",
+    "presence_comfort_weight",
+    "planned_electric_w",
+    "room_temperature_c",
+)
+
 # Code of the warning for a vehicle whose charge target the plan does not reach.
 VEHICLE_TARGET_UNREACHABLE = "vehicle_target_unreachable"
 # Shortfall of a vehicle target below which it counts as reached [percentage points].
@@ -283,6 +313,60 @@ def controls_of(task: PlanningTask, plan: Plan) -> dict[str, list[float]]:
     for index, info in enumerate(task.thermal):
         controls[f"{info.source_id}_heat_w"] = plan.thermal_heat_w[index].tolist()
     return controls
+
+
+def output_names(task: PlanningTask) -> dict[str, list[tuple[str, str]]]:
+    """Return the names the results are published under, each with the device it belongs to.
+
+    Returns:
+        Per table (``controls``, ``solution``, ``prediction``) the pairs ``(device id, name)``,
+        with an empty id for the figures of the house.
+    """
+
+    def modes(device: str, all_modes: Any) -> list[tuple[str, str]]:
+        return [
+            (device, f"{device}_{mode.lower()}_{part}")
+            for mode in all_modes
+            for part in ("op_mode", "op_factor")
+        ]
+
+    controls: list[tuple[str, str]] = []
+    solution = [("", name) for name in ("date_time", *HOUSE_COLUMNS)]
+    prediction = [("", name) for name in ("date_time", *FORECAST_COLUMNS)]
+    for device in task.battery_ids:
+        parts = ("grid_charge", "discharge_limit", "pv_charge", "export")
+        controls += [(device, f"{device}_{part}") for part in parts]
+        solution += [(device, f"{device}_soc_factor"), *modes(device, BatteryOperationMode)]
+    for device in task.vehicle_ids:
+        controls.append((device, f"{device}_charge"))
+        solution += [(device, f"{device}_{part}") for part in ("soc_factor", "energy_wh")]
+        solution += modes(device, BatteryOperationMode)
+    for device in task.appliance_ids:
+        controls.append((device, f"{device}_starts"))
+        solution += [(device, f"{device}_energy_wh"), *modes(device, ApplianceOperationMode)]
+    for device in (info.source_id for info in task.thermal):
+        controls.append((device, f"{device}_heat_w"))
+        prediction += [(device, f"{device}_{part}") for part in HEAT_SOURCE_COLUMNS]
+    return {"controls": controls, "solution": solution, "prediction": prediction}
+
+
+def check_output_names(task: PlanningTask) -> None:
+    """Check that no device overwrites the results of another one or of the house.
+
+    Raises:
+        ValueError: If two names are equal, e.g. the grid charging of battery ``bat`` and the
+            charging of vehicle ``bat_grid``.
+    """
+    for names in output_names(task).values():
+        owners: dict[str, str] = {}
+        for device, name in names:
+            if name in owners:
+                ids = " and ".join(repr(d) for d in (owners[name], device) if d)
+                raise ValueError(
+                    f"The results of the device {ids} would overwrite others: the name {name!r} "
+                    "is not unique. Change a device id."
+                )
+            owners[name] = device
 
 
 @dataclass(frozen=True, eq=False)

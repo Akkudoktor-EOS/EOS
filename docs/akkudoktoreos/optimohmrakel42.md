@@ -350,4 +350,7 @@ its last setpoint needs a local fallback if communication fails.
   Controllers that need each individual start can read `<device-id>_starts` in the native controls.
 - For two cycles with overlapping windows the planner can try both orders. For more cycles
   it tries earliest openings and earliest closings. Some feasible orders may be missed.
+- The results are published in columns that start with the device id. Ids that would overwrite each
+  other or a column of the house stop the planning with an error, for example the battery `bat`
+  next to the vehicle `bat_grid` (`bat_grid_charge`), or a vehicle named `grid_consumption`.
 - Timing and quality were measured on generated days only, not yet on real ones.
