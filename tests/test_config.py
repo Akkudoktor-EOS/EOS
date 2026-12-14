@@ -244,6 +244,39 @@ class TestConfigEOS:
                 False,
             )
 
+    @patch("akkudoktoreos.config.config.user_config_dir")
+    def test_missing_eos_config_dir_is_created(
+        self, user_config_dir_patch, config_eos, monkeypatch, tmp_path
+    ):
+        """A new config file goes to EOS_CONFIG_DIR, also if the directory is still missing."""
+        eos_dir = tmp_path / "eos"
+        eos_dir.mkdir()
+        config_dir = tmp_path / "data" / "config"
+        user_config_dir_patch.return_value = str(tmp_path / "user")
+        monkeypatch.chdir(eos_dir)
+        monkeypatch.setenv("EOS_DIR", str(eos_dir))
+        monkeypatch.setenv("EOS_CONFIG_DIR", str(config_dir))
+        expected = config_dir.resolve() / ConfigEOS.CONFIG_FILE_NAME
+
+        assert config_eos._get_config_file_path() == (expected, False)
+
+        config_eos.update()
+        assert expected.exists()
+        assert not (eos_dir / ConfigEOS.CONFIG_FILE_NAME).exists()
+
+    @patch("akkudoktoreos.config.config.user_config_dir")
+    def test_missing_eos_config_dir_keeps_existing_config_file(
+        self, user_config_dir_patch, config_eos, monkeypatch, tmp_path
+    ):
+        """An existing config file is still found if EOS_CONFIG_DIR is missing."""
+        user_config_dir_patch.return_value = str(tmp_path / "user")
+        existing = tmp_path.resolve() / ConfigEOS.CONFIG_FILE_NAME
+        existing.write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("EOS_DIR", str(tmp_path))
+        monkeypatch.setenv("EOS_CONFIG_DIR", str(tmp_path / "missing"))
+
+        assert config_eos._get_config_file_path() == (existing, True)
+
     def test_config_copy(self, config_eos, monkeypatch):
         """Test if the config is copied to the provided path."""
         with tempfile.TemporaryDirectory() as temp_dir:

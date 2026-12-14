@@ -63,6 +63,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   shortened, and `1 hour 30 min` is 90 minutes. Such a value in a configuration has to be corrected.
 - A latitude or longitude of 0 is a valid location.
 - `ems.startup_delay` is respected.
+- A directory in `EOS_CONFIG_DIR` that does not exist is created for a new configuration file, if
+  the path is absolute.
 
 ### REST API and EOSdash
 
@@ -80,6 +82,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   for minutes; use `contains` ([#1602](https://github.com/Akkudoktor-EOS/EOS/issues/1602)).
 - `GET /v1/health` reports no last run (`null`) before the first one, instead of the current time.
 - `GET /v1/prediction/dataframe` answers 400 for an invalid time or interval.
+- `GET /v1/logging/log` answers 404 if the log file is missing.
 - The search of the EOSdash configuration page works.
 - The Home Assistant templates for the state of charge become unavailable without a reading,
   instead of reporting 0% or 100%.

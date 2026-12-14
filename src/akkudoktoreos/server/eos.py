@@ -861,6 +861,12 @@ def fastapi_logging_get_log(
             timezone=get_config().general.timezone,
         )
         return JSONResponse(content=logs)
+    except FileNotFoundError as e:
+        raise EOSProblem(
+            status=404,
+            title="Log file not found",
+            detail=str(e),
+        ) from e
     except ValueError as e:
         raise EOSProblem(
             status=400,

@@ -1932,6 +1932,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             2. user configuration directory
             3. current working directory
 
+        If there is no configuration file yet, the directory given by EOS_CONFIG_DIR is used for
+        the new one, even if it does not exist. The caller has to create it.
+
         If running as Home Assistat add-on returns /data/config/EOS.config.json.
 
         Returns:
@@ -1944,16 +1947,21 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             return cfile, cfile.exists()
 
         config_dirs = []
+        # Directory explicitly set by EOS_CONFIG_DIR that has yet to be created
+        missing_config_dir: Optional[Path] = None
 
         # 1. Directory specified by EOS_CONFIG_DIR
         config_dir: Optional[Union[Path, str]] = os.getenv(cls.EOS_CONFIG_DIR)
         if config_dir:
             logger.debug(f"Environment EOS_CONFIG_DIR: '{config_dir}'")
+            is_absolute = Path(config_dir).is_absolute()
             config_dir = Path(config_dir).resolve()
             if config_dir.exists():
                 config_dirs.append(config_dir)
             else:
                 logger.info(f"Environment EOS_CONFIG_DIR: '{config_dir}' does not exist.")
+                if is_absolute:
+                    missing_config_dir = config_dir
 
         # 2. Directory specified by EOS_DIR / EOS_CONFIG_DIR
         eos_dir = os.getenv(cls.EOS_DIR)
@@ -2008,7 +2016,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 return cfile, True
 
         # Return highest priority directory with standard file name appended
-        default_config_file = config_dirs[0].joinpath(cls.CONFIG_FILE_NAME)
+        default_config_dir = missing_config_dir or config_dirs[0]
+        default_config_file = default_config_dir.joinpath(cls.CONFIG_FILE_NAME)
         logger.debug(f"No config file found. Defaulting to: '{default_config_file}'")
         return default_config_file, False
 
