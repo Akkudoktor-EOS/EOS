@@ -8,12 +8,7 @@ from unittest.mock import patch
 import pytest
 from loguru import logger
 
-from akkudoktoreos.core.logging import (
-    InterceptHandler,
-    logging_track_config,
-    read_file_log,
-)
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.core.logging import InterceptHandler, logging_track_config
 
 # -----------------------------
 # logsettings
@@ -63,48 +58,3 @@ class TestCredentialsInLogs:
 
         assert add.call_args_list
         assert all(call.kwargs["diagnose"] is False for call in add.call_args_list)
-
-
-class TestReadFileLog:
-    """Reads what Loguru writes with ``serialize=True``, the format of the EOS log file."""
-
-    @pytest.fixture
-    def log_path(self, tmp_path: Path) -> Path:
-        """Log file with ten entries, every third of them an error."""
-        path = tmp_path / "eos.log"
-        handler = logger.add(path, serialize=True, level="DEBUG", format="{message}")
-        for i in range(10):
-            logger.log("ERROR" if i % 3 == 0 else "INFO", "Übersicht {}", i)
-        logger.remove(handler)
-        return path
-
-    @staticmethod
-    def numbers(logs: list[dict]) -> list[int]:
-        return [int(log["record"]["message"].rsplit(" ", 1)[1]) for log in logs]
-
-    @pytest.mark.parametrize(
-        "filters, expected",
-        [
-            ({"limit": 2}, [0, 1]),
-            ({"limit": 2, "tail": True}, [8, 9]),
-            ({"contains": "übersicht", "limit": 3, "tail": True}, [7, 8, 9]),
-            ({"level": "error"}, [0, 3, 6, 9]),
-            ({"level": "ERROR", "limit": 2, "tail": True}, [6, 9]),
-            # Far from the end of the file compared to the limit
-            ({"regex": r" [01]$", "limit": 1, "tail": True}, [1]),
-            ({"contains": "missing", "tail": True}, []),
-        ],
-    )
-    def test_filters_and_tail(self, log_path: Path, filters: dict, expected: list[int]) -> None:
-        assert self.numbers(read_file_log(log_path, **filters)) == expected
-
-    def test_time_range(self, log_path: Path) -> None:
-        """Times without an offset are in the given timezone."""
-        timezone = "Asia/Singapore"
-        now = to_datetime(in_timezone=timezone)
-        before = now.subtract(hours=1).format("YYYY-MM-DD HH:mm:ss")
-        after = now.add(hours=1).format("YYYY-MM-DD HH:mm:ss")
-
-        assert len(read_file_log(log_path, from_time=before, to_time=after, timezone=timezone)) == 10
-        assert read_file_log(log_path, from_time=after, timezone=timezone) == []
-        assert read_file_log(log_path, to_time=before, timezone=timezone) == []

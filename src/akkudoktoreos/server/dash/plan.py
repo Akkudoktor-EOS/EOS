@@ -914,10 +914,10 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     source = ColumnDataSource(df)
     validate_source(source)
 
-    last_run_datetime = None
     if eosstatus.eos_health is not None:
         last_run_datetime = eosstatus.eos_health["energy-management"]["last_run_datetime"]
-    last_run_datetime = last_run_datetime or "unknown"
+    else:
+        last_run_datetime = "unknown"
 
     # Step of the solution, bars cover the interval that starts at date_time
     step = df["date_time_local"].diff().median()

@@ -2083,7 +2083,8 @@ class DataImportMixin(StartMixin):
         valid_columns = [
             col
             for col in df.columns
-            if col.startswith(key_prefix) and col in self.record_keys_writable
+            if col.startswith(key_prefix)
+            and col in self.record_keys_writable
             # The index of a dataframe may come as a column, too.
             and col != "date_time"
         ]

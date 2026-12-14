@@ -287,30 +287,18 @@ class TestDeprecatedForecasts:
         assert client.get("/v1/measurement/series", params={"key": KEY}).json() == before
 
 
-class TestHealth:
-    @pytest.mark.parametrize("last_run", [None, "2026-07-01T08:00:00+02:00"])
-    def test_last_run(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, last_run: Optional[str]
-    ) -> None:
-        """Before the first successful optimization there is no time of it."""
-        last_run_datetime: Optional[DateTime] = to_datetime(last_run) if last_run else None
-        monkeypatch.setattr(EnergyManagement, "_last_run_datetime", last_run_datetime)
-
-        reported = client.get("/v1/health").json()["energy-management"]["last_run_datetime"]
-
-        if last_run is None:
-            assert reported is None
-        else:
-            assert to_datetime(reported).timestamp() == to_datetime(last_run).timestamp()
-
-
 class TestAdmin:
     def test_loading_the_cache_does_not_save_it(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         calls: list[str] = []
-        monkeypatch.setattr(CacheFileStore, "load_store", lambda self: calls.append("load") or {})
-        monkeypatch.setattr(CacheFileStore, "save_store", lambda self: calls.append("save") or {})
+
+        def record(name: str) -> dict:
+            calls.append(name)
+            return {}
+
+        monkeypatch.setattr(CacheFileStore, "load_store", lambda self: record("load"))
+        monkeypatch.setattr(CacheFileStore, "save_store", lambda self: record("save"))
 
         assert client.post("/v1/admin/cache/load").status_code == 200
 

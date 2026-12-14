@@ -70,8 +70,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configured measurement key.
 - `POST /v1/admin/cache/load` loads the cache instead of saving it, and
   `POST /v1/admin/database/save` reports measurements that could not be saved.
-- `last_run_datetime` of the health check is null before the first optimization, and the filters
-  and `tail` of `/v1/logging/log` work.
 - The EOSdash plan shows both hours when daylight saving time ends and works without presence
   history.
 

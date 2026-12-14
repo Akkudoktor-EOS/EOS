@@ -573,11 +573,7 @@ SERVER_STARTED_AT = to_datetime(as_string=True)
 
 @app.get("/v1/health", tags=["health"])
 def fastapi_health_get():  # type: ignore
-    """Health check endpoint to verify that the EOS server is alive.
-
-    `last_run_datetime` is the time of the last successful optimization, null before the first.
-    """
-    last_run_datetime = get_ems().last_run_datetime
+    """Health check endpoint to verify that the EOS server is alive."""
     return JSONResponse(
         {
             "status": "alive",
@@ -586,11 +582,7 @@ def fastapi_health_get():  # type: ignore
             "version": __version__,
             "energy-management": {
                 "start_datetime": to_datetime(get_ems().start_datetime, as_string=True),
-                "last_run_datetime": (
-                    None
-                    if last_run_datetime is None
-                    else to_datetime(last_run_datetime, as_string=True)
-                ),
+                "last_run_datetime": to_datetime(get_ems().last_run_datetime, as_string=True),
             },
         }
     )
@@ -835,9 +827,7 @@ async def fastapi_logging_get_log(
     try:
         if log_path is None:
             raise ValueError("Log file path is not configured")
-        # Filtering may read the whole file.
-        logs = await asyncio.to_thread(
-            read_file_log,
+        logs = read_file_log(
             log_path=log_path,
             limit=limit,
             level=level,
@@ -846,7 +836,6 @@ async def fastapi_logging_get_log(
             from_time=from_time,
             to_time=to_time,
             tail=tail,
-            timezone=get_config().general.timezone,
         )
         return JSONResponse(content=logs)
     except ValueError as e:

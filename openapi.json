@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.0.dev2612121932233840"
+    "version": "v0.4.0.dev2612142138498925"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -1251,7 +1251,7 @@
           "health"
         ],
         "summary": "Fastapi Health Get",
-        "description": "Health check endpoint to verify that the EOS server is alive.\n\n`last_run_datetime` is the time of the last successful optimization, null before the first.",
+        "description": "Health check endpoint to verify that the EOS server is alive.",
         "operationId": "fastapi_health_get_v1_health_get",
         "responses": {
           "200": {
