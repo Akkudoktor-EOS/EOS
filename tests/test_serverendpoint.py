@@ -6,8 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
+from akkudoktoreos.measurement.measurement import Measurement
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.server.eos import app
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
@@ -300,3 +302,26 @@ class TestHealth:
             assert reported is None
         else:
             assert to_datetime(reported).timestamp() == to_datetime(last_run).timestamp()
+
+
+class TestAdmin:
+    def test_loading_the_cache_does_not_save_it(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[str] = []
+        monkeypatch.setattr(CacheFileStore, "load_store", lambda self: calls.append("load") or {})
+        monkeypatch.setattr(CacheFileStore, "save_store", lambda self: calls.append("save") or {})
+
+        assert client.post("/v1/admin/cache/load").status_code == 200
+
+        assert calls == ["load"]
+
+    def test_measurements_that_are_not_saved_are_reported(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def save(self: Measurement) -> bool:
+            return False
+
+        monkeypatch.setattr(Measurement, "save", save)
+
+        assert client.post("/v1/admin/database/save").status_code == 400

@@ -1384,8 +1384,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._initialized = True
         # Lazy: rendering the configuration evaluates all computed fields, e.g.
         # the battery profile lookups. Only do it if trace logging is enabled.
-        logger.opt(lazy=True).trace("Config setup:\n{config}", config=lambda: str(self))
+        logger.opt(lazy=True).trace("Config setup:\n{config}", config=self._settings_for_log)
         self._log_device_profile_problems()
+
+    def _settings_for_log(self) -> str:
+        """Return the settings as JSON, without the values of credentials."""
+        from akkudoktoreos.server.rest.secrets import redact
+
+        return json.dumps(redact(self.model_dump(mode="json")), indent=2, default=str)
 
     def _log_device_profile_problems(self) -> None:
         """Log devices that cannot be resolved from their device profile.

@@ -409,7 +409,7 @@ def fastapi_admin_cache_load_post() -> dict:
         data (dict): The management data that was loaded.
     """
     try:
-        data = cache_save()
+        data = cache_load()
     except Exception as e:
         raise EOSProblem(status=400, title="Error on cache load", detail=str(e), cause=e) from e
     return data
@@ -459,7 +459,8 @@ async def fastapi_admin_database_save_post() -> dict:
     """
     data = {}
     try:
-        await get_measurement().save()
+        if not await get_measurement().save():
+            raise RuntimeError("The measurements could not be saved, see the log.")
         await get_prediction().save()
         # Get the stats
         data[get_measurement().db_namespace()] = await get_measurement().db_get_stats()

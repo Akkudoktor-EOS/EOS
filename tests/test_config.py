@@ -830,6 +830,16 @@ class TestConfigEOS:
         assert ConfigEOS().server.port == 8553
 
 
+def test_credentials_are_not_logged(config_eos):
+    """The trace log shows the settings, but no credentials."""
+    config_eos.merge_settings_from_dict({"adapter": {"homeassistant": {"access_token": "geheim"}}})
+
+    logged = config_eos._settings_for_log()
+
+    assert "access_token" in logged
+    assert "geheim" not in logged
+
+
 class TestConfigEOSToConfigFile:
 
     def test_to_config_file_writes_file(self, config_eos):
@@ -1539,7 +1549,7 @@ class TestConfigSetup:
         assert "battery1" in config.devices.batteries
         setup_messages = [m for m in messages if m.startswith("Config setup:")]
         assert len(setup_messages) == 1
-        assert "effective_nominal_capacity_wh=10240" in setup_messages[0]
+        assert '"effective_nominal_capacity_wh": 10240' in setup_messages[0]
 
     def test_access_before_settings_are_loaded_raises(self, uncreated_config, monkeypatch):
         """During creation the configuration is usable only once its settings are loaded."""
