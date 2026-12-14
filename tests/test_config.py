@@ -967,6 +967,39 @@ class TestConfigEOS:
 
         assert config_eos_file.optimization.horizon_hours == default
 
+    def test_revert_settings_keeps_the_environment_beside_an_invalid_section(
+        self, config_eos_file, monkeypatch
+    ):
+        monkeypatch.setenv("EOS_OPTIMIZATION__GENETIC__PENALTIES", "not-json")
+        monkeypatch.setenv("EOS_OPTIMIZATION__HOURS", "36")
+        write_config_file(config_eos_file, {"optimization": {"algorithm": "GENETIC0"}})
+        assert config_eos_file.optimization.horizon_hours == 36
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.horizon_hours == 36
+
+    def test_revert_settings_after_the_file_selected_another_section(
+        self, config_eos_file, monkeypatch
+    ):
+        """The GENETIC0 penalties of the environment only count because of the file."""
+        monkeypatch.setenv("EOS_OPTIMIZATION__GENETIC0__PENALTIES", '{"ev_soc_miss": 42}')
+        write_config_file(config_eos_file, {})
+        default = config_eos_file.optimization.penalties["ev_soc_miss"]
+        assert default != 42
+        self.write_backup(config_eos_file, {})
+        config_eos_file.general.config_file_path.write_text(
+            json.dumps(
+                {"general": {"version": __version__}, "optimization": {"algorithm": "GENETIC0"}}
+            ),
+            encoding="utf-8",
+        )
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.penalties["ev_soc_miss"] == default
+
     def test_revert_settings_from_a_file_with_invalid_planning(self, config_eos_file):
         """A backup replaces a planning value that was edited to an invalid one."""
         write_config_file(config_eos_file, {"optimization": {"horizon_hours": 30}})
@@ -1213,7 +1246,7 @@ class TestConfigEOSToConfigFile:
         content = json.loads(config_file_path.read_text(encoding="utf-8"))
 
         # Assert 'version' is included even if default
-        assert content["general"]["version"] == config_eos.general.version
+        assert content["general"]["version"] == __version__
 
     def test_to_config_file_roundtrip(self, config_eos):
         config_eos.merge_settings_from_dict(

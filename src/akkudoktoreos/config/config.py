@@ -278,20 +278,26 @@ def _file_planning(file: dict[str, Any], higher: list[dict[str, Any]]) -> dict[s
         file (dict[str, Any]): Settings of the configuration file.
         higher (list[dict[str, Any]]): Settings with priority over the file, highest first.
     """
-    section = _former_section([*higher, file])  # Can differ from the one of the last setup
 
-    def effective(sources: list[dict[str, Any]]) -> dict[str, Any]:
-        merged: dict[str, Any] = {}
+    def merged(sources: list[dict[str, Any]], section: str) -> dict[str, Any]:
+        result: dict[str, Any] = {}
         for settings in reversed(sources):
             settings = _with_former_planning(settings, section)
             if isinstance(optimization := settings.get("optimization"), dict):
-                merged = _merge_settings(merged, optimization)
+                result = _merge_settings(result, optimization)
+        return result
+
+    def effective(sources: list[dict[str, Any]]) -> dict[str, Any]:
         try:
-            return normalize_optimization_settings(merged)
+            # The section can differ from the one of the last setup.
+            return normalize_optimization_settings(merged(sources, _former_section(sources)))
         except (TypeError, ValueError) as ex:
-            # Without the file another former section can count. The next setup checks the rest.
+            # Without the file another former section can count. The next setup checks it.
             logger.debug(f"Former planning settings can not be converted: {ex}")
-            return merged
+            planning = merged(sources, section="")
+            for section in ("genetic", "genetic0"):
+                planning.pop(section, None)
+            return normalize_optimization_settings(planning)
 
     def added(values: dict[str, Any], others: dict[str, Any]) -> dict[str, Any]:
         result = {}
