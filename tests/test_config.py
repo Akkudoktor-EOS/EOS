@@ -796,6 +796,36 @@ class TestConfigEOS:
         assert config_eos_file.ems.mode == "DISABLED"
         assert config_eos_file.elecprice.provider is None
 
+    @pytest.mark.parametrize("edited_by_hand", [False, True])
+    def test_revert_settings_after_a_change_of_the_file(self, config_eos_file, edited_by_hand):
+        """The file counts as it is now, not as it was when it was loaded."""
+        config_eos_file.reset_settings()
+        self.write_backup(config_eos_file, {})
+        changed = {"ems": {"mode": "OPTIMIZATION"}, "devices": {"batteries": {"new": {}}}}
+        if edited_by_hand:
+            config_file_path = config_eos_file.general.config_file_path
+            config_file_path.write_text(
+                json.dumps({"general": {"version": __version__}, **changed}), encoding="utf-8"
+            )
+        else:
+            config_eos_file.merge_settings_from_dict(changed)
+            config_eos_file.to_config_file()
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.ems.mode == "DISABLED"
+        assert not config_eos_file.devices.batteries
+
+    def test_revert_settings_replaces_an_empty_value_of_the_file(self, config_eos_file):
+        """A value the config file sets to null gets the default value the backup leaves out."""
+        write_config_file(config_eos_file, {"general": {"version": __version__, "latitude": None}})
+        assert config_eos_file.general.latitude is None
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.general.latitude == 52.52
+
     def test_revert_settings_removes_devices(self, config_eos_file):
         """Devices that only the config file holds are removed, also after a change at runtime."""
         write_config_file(config_eos_file, {"devices": {"batteries": {"old": {}, "new": {}}}})

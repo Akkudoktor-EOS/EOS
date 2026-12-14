@@ -939,8 +939,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     _runtime_groups: ClassVar[set[SettingPath]] = set()
     # Counts the setups and nested value changes, see `settings_generation()`.
     _settings_generation: ClassVar[int] = 0
-    # Settings of the configuration file by the last setup, also those replaced at runtime.
-    _file_settings: ClassVar[dict[str, Any]] = {}
     # Settings of the settings sources by the last setup, by source name (see
     # settings_customise_sources()), and the settings data built from them (see _setup()).
     _source_settings: ClassVar[dict[str, dict[str, Any]]] = {}
@@ -1290,8 +1288,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 # Each source on its own: its former fields take precedence like the new ones.
                 settings = convert_former_source(source())
                 cls._source_settings[name] = deepcopy(settings)
-                if name == "file":
-                    cls._file_settings = deepcopy(settings)
                 if isinstance(devices := settings.get("devices"), dict):
                     # Where the import limit applies, so it is not saved by to_config_json()
                     try:
@@ -1783,13 +1779,41 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             exclude_none=True, exclude_defaults=True, exclude_computed_fields=True
         )
         _add_named_values(settings, backup_settings, backup_data)
-        effective = ConfigEOS._file_settings
+        effective = self._current_file_settings(config_file_path)
         for name in ("env", "dotenv"):
             effective = _without_overridden(effective, ConfigEOS._source_settings.get(name, {}))
         groups = _add_named_values(settings, backup_settings, effective)
         if _INVERTERS in groups and _has_import_limit(settings):
             groups.add(_IMPORT_LIMIT)  # Not the one of the inverters of the config file
         self._replace_runtime_settings(settings, groups)
+
+    @staticmethod
+    def _current_file_settings(config_file: Path) -> dict[str, Any]:
+        """Return the settings the configuration file names now.
+
+        The file can have been saved or edited since the last setup. Migrated names are added to
+        those of the file, as the migration leaves out empty values, which a setup does load.
+
+        Args:
+            config_file (Path): The configuration file.
+
+        Returns:
+            dict[str, Any]: The settings, empty if the file is not used or can not be read.
+        """
+        if not ConfigEOS._init_config_eos.get("with_file_settings", True):
+            return {}
+        try:
+            settings = json.loads(config_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as ex:
+            logger.debug(f"Configuration file '{config_file}' can not be read: {ex}")
+            return {}
+        if not isinstance(settings, dict):
+            return {}
+        try:
+            return _merge_settings(settings, migrate_file_data(deepcopy(settings)))
+        except Exception as ex:
+            logger.debug(f"Configuration file '{config_file}' can not be migrated: {ex}")
+            return settings
 
     def list_backups(self) -> dict[str, dict[str, Any]]:
         """List available configuration backup files and extract metadata.
