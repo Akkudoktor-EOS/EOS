@@ -34,9 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Prices.** Quarter-hour fees apply to hourly market prices, so hourly sources now give four
   values per hour for `elecprice_marketprice_wh` and `feed_in_tariff_wh`. Forecasts start directly
   after the last published price. Prices of a former bidding zone or SMARD series are dropped,
-  and `FeedInTariffSMARD` uses the SMARD settings of its zone. Mirrored
-  feed-in prices follow a change of the bidding zone. Intervals without a price at dvhub.online,
-  also withdrawn ones, stay missing, and hourly Tibber feed-in prices are rejected.
+  and `FeedInTariffSMARD` uses the SMARD settings of its zone. Mirrored feed-in prices and
+  dvhub.online follow a change of the bidding zone at once. Intervals without a price at
+  dvhub.online, also withdrawn ones, stay missing, and hourly Tibber feed-in prices are rejected.
 - **Weather and PV.** The units of the Open-Meteo pressure and wind speed and of the PVLib wind
   speed are correct. A changed resolution replaces the former PV values, also for
   `PVForecastHomeAssistant`. A forced update of a single PV provider also works if another provider
@@ -56,8 +56,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   also after the configuration file was saved or edited.
 - **Local times.** Times without a UTC offset in REST requests and in vehicle, appliance and heat
   source settings are local times of the configured location, not of the host. When a backup or an
-  older configuration file is loaded, its own location counts. A heat source block must end after
-  its start.
+  older configuration file is loaded, its own location counts. Without a time zone for the
+  location, they are UTC. A heat source block must end after its start.
 - `ems.startup_delay` is respected.
 
 ### REST API and EOSdash
@@ -66,7 +66,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   longer updates the others and the adapters.
 - `/strompreis`, `/pvforecast`, `/gesamtlast` and `/gesamtlast_simple` no longer change the
   configuration and always return 48 hourly values, also when the clock is changed. `/strompreis`
-  includes the configured fees. `/gesamtlast` stores measurements only if `gesamtlast_emr` is a
+  includes the configured fees, a fixed schedule for all 48 hours. `/gesamtlast` stores measurements only if `gesamtlast_emr` is a
   configured measurement key.
 - `POST /v1/admin/cache/load` loads the cache instead of saving it, and
   `POST /v1/admin/database/save` reports measurements that could not be saved.
