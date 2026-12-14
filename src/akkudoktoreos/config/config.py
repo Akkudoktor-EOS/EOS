@@ -245,6 +245,28 @@ def _replaced_groups(value: Any, path: SettingPath) -> set[SettingPath]:
     return groups
 
 
+def _former_section(sources: list[dict[str, Any]]) -> str:
+    """Return the former section of the optimizer that the settings sources name.
+
+    Args:
+        sources (list[dict[str, Any]]): Settings of the sources, highest priority first.
+    """
+    for settings in sources:
+        optimization = settings.get("optimization")
+        if isinstance(optimization, dict) and "algorithm" in optimization:
+            return "genetic0" if optimization["algorithm"] == "GENETIC0" else "genetic"
+    return "genetic"
+
+
+def _with_former_planning(settings: dict[str, Any], section: str) -> dict[str, Any]:
+    """Return the settings of a source with the planning fields of a former section moved."""
+    optimization = settings.get("optimization")
+    if isinstance(optimization, dict) and isinstance(former := optimization.get(section), dict):
+        moved = former_planning_values(section, former)
+        return {**settings, "optimization": {**moved, **optimization}}
+    return settings
+
+
 def _without_overridden(settings: dict[str, Any], higher: dict[str, Any]) -> dict[str, Any]:
     """Return the settings of a source without those that another source overrides."""
     remaining = {}
@@ -1254,11 +1276,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         @functools.cache
         def former_section() -> str:
             """Former section of the optimizer that the source with the highest priority names."""
-            for settings in loaded_settings():
-                optimization = settings.get("optimization")
-                if isinstance(optimization, dict) and "algorithm" in optimization:
-                    return "genetic0" if optimization["algorithm"] == "GENETIC0" else "genetic"
-            return "genetic"
+            return _former_section(loaded_settings())
 
         def loaded(position: int) -> Callable[[], dict]:
             """Return the settings of the source at a position of `sources`.
@@ -1269,15 +1287,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             @functools.wraps(sources[position])
             def loaded_source() -> dict:
-                settings = loaded_settings()[position]
-                optimization = settings.get("optimization")
-                if isinstance(optimization, dict):
-                    section = former_section()
-                    former = optimization.get(section)
-                    if isinstance(former, dict):
-                        moved = former_planning_values(section, former)
-                        settings = {**settings, "optimization": {**moved, **optimization}}
-                return settings
+                return _with_former_planning(loaded_settings()[position], former_section())
 
             return loaded_source
 
@@ -1791,31 +1801,32 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
     @staticmethod
     def _current_file_settings(config_file: Path) -> dict[str, Any]:
-        """Return the settings the configuration file names now.
+        """Return what a setup loads from the configuration file as it is now.
 
-        The file can have been saved or edited since the last setup. Migrated names are added to
-        those of the file, as the migration leaves out empty values, which a setup does load.
+        The file can have been saved or edited since the last setup. Like in a setup, only a file
+        of another version is migrated: the migration adds fields that the file does not name.
 
         Args:
             config_file (Path): The configuration file.
 
         Returns:
-            dict[str, Any]: The settings, empty if the file is not used or can not be read.
+            dict[str, Any]: The settings, empty if the setup falls back to the defaults.
         """
         if not ConfigEOS._init_config_eos.get("with_file_settings", True):
             return {}
         try:
             settings = json.loads(config_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as ex:
-            logger.debug(f"Configuration file '{config_file}' can not be read: {ex}")
-            return {}
-        if not isinstance(settings, dict):
-            return {}
-        try:
-            return _merge_settings(settings, migrate_file_data(deepcopy(settings)))
+            higher = [ConfigEOS._source_settings.get(name, {}) for name in ("env", "dotenv")]
+            match settings:
+                case {"general": {"version": version}} if version == __version__:
+                    pass
+                case _:
+                    settings = migrate_file_data(settings, higher)
+            section = _former_section([*higher, settings])
+            return convert_former_source(_with_former_planning(settings, section))
         except Exception as ex:
-            logger.debug(f"Configuration file '{config_file}' can not be migrated: {ex}")
-            return settings
+            logger.debug(f"No settings of the configuration file '{config_file}': {ex}")
+            return {}
 
     def list_backups(self) -> dict[str, dict[str, Any]]:
         """List available configuration backup files and extract metadata.

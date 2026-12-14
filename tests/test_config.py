@@ -827,6 +827,57 @@ class TestConfigEOS:
 
         assert config_eos_file.general.latitude == 52.52
 
+    def test_revert_settings_keeps_a_device_of_the_environment(self, config_eos_file, monkeypatch):
+        """A device of which the config file names only overridden values stays."""
+        monkeypatch.setenv("EOS_DEVICES__BATTERIES__bat1__MIN_SOC_PERCENTAGE", "40")
+        config_file_path = config_eos_file.general.config_file_path
+        devices = {"batteries": {"bat1": {"min_soc_percentage": 20}}}
+        config_file_path.write_text(
+            json.dumps({"general": {"version": __version__}, "devices": devices}), encoding="utf-8"
+        )
+        config_eos_file.reset_settings()
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.devices.batteries["bat1"].min_soc_percentage == 40
+
+    def test_revert_settings_compares_former_fields(self, config_eos_file, monkeypatch):
+        """Former fields of the current config file count as the fields they were replaced by."""
+        monkeypatch.setenv("EOS_OPTIMIZATION__HORIZON_HOURS", "30")
+        monkeypatch.setenv(
+            "EOS_DEVICES__BATTERIES__bat1__PROFILE_ADJUSTMENT__NOMINAL_CAPACITY_WH", "7000"
+        )
+        config_file_path = config_eos_file.general.config_file_path
+        settings = {
+            "optimization": {"genetic": {"horizon_hours": 20}},
+            "devices": {"batteries": {"bat1": {"capacity_wh": 5000}}},
+        }
+        config_file_path.write_text(
+            json.dumps({"general": {"version": __version__}, **settings}), encoding="utf-8"
+        )
+        config_eos_file.reset_settings()
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.horizon_hours == 30
+        battery = config_eos_file.devices.batteries["bat1"]
+        assert battery.profile_adjustment.nominal_capacity_wh == 7000
+
+    def test_revert_settings_migrates_a_former_config_file(self, config_eos_file):
+        """A config file of a former version that was put in place counts as it will be loaded."""
+        config_eos_file.reset_settings()
+        self.write_backup(config_eos_file, {})
+        config_eos_file.general.config_file_path.write_text(
+            json.dumps({"general": {"version": "0.0.1"}, "ems": {"mode": "OPTIMIZATION"}}),
+            encoding="utf-8",
+        )
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.ems.mode == "DISABLED"
+
     def test_revert_settings_removes_devices(self, config_eos_file):
         """Devices that only the config file holds are removed, also after a change at runtime."""
         write_config_file(config_eos_file, {"devices": {"batteries": {"old": {}, "new": {}}}})
