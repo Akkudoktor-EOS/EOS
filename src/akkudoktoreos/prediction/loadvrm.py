@@ -95,7 +95,7 @@ class LoadVrm(LoadProvider):
         end_ts = int(end_date.timestamp())
 
         logger.info(f"Updating Load forecast from VRM: {start_date} to {end_date}")
-        vrm_forecast_data = self._request_forecast(start_ts, end_ts)
+        vrm_forecast_data = await self._run_request(self._request_forecast, start_ts, end_ts)
 
         loadforecast_power_w_data = []
         for timestamp, value in vrm_forecast_data.records.vrm_consumption_fc:

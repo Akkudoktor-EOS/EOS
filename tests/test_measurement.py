@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from threading import Event, get_ident
 from unittest.mock import AsyncMock
 
@@ -19,6 +20,7 @@ from akkudoktoreos.core.databaseabc import DatabaseTimestamp
 from akkudoktoreos.core.pydantic import PydanticDateTimeSeries
 from akkudoktoreos.measurement.energy import hourly_energy_to_meter_readings
 from akkudoktoreos.measurement.measurement import (
+    Measurement,
     MeasurementChannelSettings,
     MeasurementCommonSettings,
     MeasurementDataRecord,
@@ -746,6 +748,38 @@ class TestMeasurementFileRestore:
         assert await measurement.load()
 
     @pytest.mark.asyncio
+    async def test_failed_write_reports_failure_and_keeps_the_file(
+        self, file_measurements, monkeypatch
+    ):
+        measurement = file_measurements
+        await measurement.update_value("2026-09-16T08:00:00Z", "meter", 123.5)
+        assert await measurement.save()
+        path = measurement._measurement_file_path()
+        before = path.read_text(encoding="utf-8")
+
+        def write_partly(self, data, **kwargs):
+            with self.open("w", encoding="utf-8") as file:
+                file.write(data[:10])
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "write_text", write_partly)
+            assert await measurement.save() is False
+
+        assert path.read_text(encoding="utf-8") == before
+        assert list(path.parent.glob("measurement*")) == [path]
+
+    @pytest.mark.asyncio
+    async def test_database_without_changes_writes_no_json(self, file_measurements, monkeypatch):
+        """An idle save must not leave a snapshot that restores deleted measurements later."""
+        measurement = file_measurements
+        monkeypatch.setattr(Measurement, "db_enabled", True)
+
+        assert await measurement.save()
+
+        assert not measurement._measurement_file_path().exists()
+
+    @pytest.mark.asyncio
     async def test_missing_json_reports_not_loaded(self, file_measurements):
         assert await file_measurements.load() is False
 
@@ -892,6 +926,25 @@ class TestMeasurementChannels:
             await measurement.get_samples("presence", start, start.add(minutes=3), max_samples=1)
         with pytest.raises(ValueError, match="90 days"):
             await measurement.get_samples("presence", start, start.add(days=91))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("delete", [True, False])
+    async def test_new_value_does_not_inherit_the_old_quality(self, nonenergy_measurement, delete):
+        measurement = nonenergy_measurement
+        when = to_datetime("2026-09-10T18:00:00Z")
+        invalid = SampleQuality(status="invalid")
+        await measurement.import_samples(
+            [MeasurementSample(date_time=when, key=key, value=20, quality=invalid)
+             for key in ("room", "power")]
+        )
+        if delete:
+            await measurement.key_delete_by_datetime("room")
+
+        await measurement.update_value(when, "room", 21.0)
+
+        record = measurement.records[0]
+        assert "room" not in record.sample_quality
+        assert record.sample_quality["power"].status == "invalid"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("value", [-1, 0.5, 2])

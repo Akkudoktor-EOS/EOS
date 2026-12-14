@@ -123,7 +123,7 @@ class PVForecastHomeAssistant(PVForecastProvider):
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the PVForecastDataRecord format."""
         settings = self.config.pvforecast.homeassistant
-        data = self._request_entity_state()
+        data = await self._run_request(self._request_entity_state)
         attributes = data.get("attributes", {})
         forecast = attributes.get(settings.attribute)
         if not forecast:
@@ -166,6 +166,7 @@ class PVForecastHomeAssistant(PVForecastProvider):
         end_date = self.end_datetime
         if start_date is None or end_date is None:
             raise RuntimeError("Cannot update PV forecast without a valid prediction window")
+        await self._drop_off_grid_records([dt for dt, _ in parsed])
         await self.key_delete_by_datetime(
             "pvforecast_ac_power", start_datetime=start_date, end_datetime=end_date
         )

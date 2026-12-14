@@ -10,7 +10,7 @@ configuration there is no thermal device.
 
 import re
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 import pandas as pd
@@ -26,6 +26,7 @@ from akkudoktoreos.measurement.quality import MeasurementSample
 from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.request import PlanningRequest
 from akkudoktoreos.optimization.request.devices import DeviceResolver
+from akkudoktoreos.optimization.request.grid import build_time_grid
 from akkudoktoreos.optimization.request.thermal import ThermalResolver
 from akkudoktoreos.optimization.solution import solution_frames, thermal_plans_of
 from akkudoktoreos.prediction.presence import PresenceEstimate
@@ -584,16 +585,21 @@ async def test_unsupported_sources_are_left_out_with_a_message(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_offset", [True, False])
 async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_device(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    config_eos: ConfigEOS, thermal_world: dict[str, Any], with_offset: bool
 ) -> None:
+    """Block times without timezone are local time at the site, not on the host."""
     from akkudoktoreos.optimization.request import BlockedInterval
     from akkudoktoreos.prediction.presence import PresenceAbsence
 
-    block = BlockedInterval(start=NOW.add(hours=3), end=NOW.add(hours=5))
+    times = [to_datetime(NOW.add(hours=h), in_timezone="Asia/Tokyo") for h in (3, 5)]
+    start, end = times if with_offset else [moment.naive() for moment in times]
+    block = BlockedInterval(start=start, end=end)
     absence = PresenceAbsence(start=NOW.add(hours=1), end=NOW.add(hours=9))
     FakePresence.received = []
     config_eos.merge_settings_from_dict(THERMAL)
+    config_eos.merge_settings_from_dict({"general": {"timezone_override": "Asia/Tokyo"}})
     task = await resolve_task(
         config_eos,
         DEVICES,
@@ -614,6 +620,82 @@ async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_dev
             extra=THERMAL,
             request_extra={"heat_source_blocks": {"ghost": [block]}},
         )
+
+
+class TestHeatSourceBlocks:
+    """The times of blocked heat sources in a request."""
+
+    def test_blocks_without_a_site_are_utc(
+        self,
+        config_eos: ConfigEOS, set_other_timezone: Callable[[str], str]
+    ) -> None:
+        """A location without coordinates has no time zone; the one of the host never counts."""
+        from akkudoktoreos.optimization.request import BlockedInterval
+
+        set_other_timezone("Asia/Tokyo")
+        config_eos.merge_settings_from_dict(
+            {"general": {"latitude": None, "longitude": None}, **THERMAL, "devices": DEVICES}
+        )
+        block = BlockedInterval.model_validate({"start": "2026-09-16T07:30:00", "end": NOW})
+        grid = build_time_grid(
+            interval_seconds=3600,
+            horizon_hours=24,
+            tail_horizon_hours=0,
+            prediction_hours=48,
+            start=NOW,
+            observation=NOW,
+        )
+        ((start, _),) = ThermalResolver(grid, {"hp1": [block]}).blocks["hp1"]
+        assert start == to_datetime("2026-09-16T07:30:00Z")
+
+    @pytest.mark.asyncio
+    async def test_a_block_that_ends_before_it_starts_is_reported(
+        self,
+        config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    ) -> None:
+        from akkudoktoreos.optimization.request import BlockedInterval
+
+        block = BlockedInterval(start=NOW.add(hours=3), end=NOW.add(hours=2))
+        with pytest.raises(ValueError, match="hp1"):
+            await resolve_task(
+                config_eos,
+                DEVICES,
+                {"bat1": 50},
+                extra=THERMAL,
+                request_extra={"heat_source_blocks": {"hp1": [block]}},
+            )
+
+
+@pytest.mark.asyncio
+async def test_the_first_shortfall_tiers_keep_the_price_of_their_own_source(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+) -> None:
+    """A second source with a higher comfort price raises only the third tier."""
+    prices = {
+        "shortfall_price_first_eur_per_kh": 0.5,
+        "shortfall_price_second_eur_per_kh": 2.0,
+        "comfort_penalty_eur_per_kh": 10.0,
+    }
+    zones = {name: {**THERMAL["thermal"]["zones"]["living"]} for name in ("living", "office")}
+    sources = {
+        "hp1": {**SOURCE, **prices},
+        "hp2": {**SOURCE, "zone_ids": ["office"], "comfort_penalty_eur_per_kh": 100.0},
+    }
+    task = await resolve_task(
+        config_eos,
+        {**DEVICES, "heat_sources": sources},
+        {"bat1": 50},
+        extra={**THERMAL, "thermal": {**THERMAL["thermal"], "zones": zones}},
+    )
+    assert [info.source_id for info in task.thermal] == ["hp1", "hp2"]
+    shared = task.objective.thermal.comfort_eur_per_kh
+    assert shared == 100.0
+    info = task.thermal[0]
+    assert info.params.under_weight is not None and info.presence_comfort_weight is not None
+    effective = info.params.under_weight * shared
+    np.testing.assert_allclose(
+        effective, np.asarray(info.presence_comfort_weight)[:, None] * [0.5, 2.0, 100.0]
+    )
 
 
 @pytest.mark.asyncio

@@ -35,7 +35,7 @@ def joint_rows(schedule: ApplianceSchedule, cycles: int) -> list[np.ndarray]:
             return
         options = windows[cycle]
         if previous is not None:
-            options = options[options >= previous + schedule.min_gap_slots]
+            options = options[options >= schedule.next_start(previous)]
         for start in options:
             extend(prefix + [int(start)], int(start))
 
@@ -50,9 +50,9 @@ def cycle_rows(schedule: ApplianceSchedule, current: np.ndarray, cycle: int) -> 
         return []
     options = windows[cycle]
     if cycle > 0:
-        options = options[options >= int(current[cycle - 1]) + schedule.min_gap_slots]
+        options = options[options >= schedule.next_start(int(current[cycle - 1]))]
     if cycle + 1 < count:
-        options = options[options <= int(current[cycle + 1]) - schedule.min_gap_slots]
+        options = schedule.starts_before(options, int(current[cycle + 1]))
     rows = []
     for start in options:
         if int(start) != int(current[cycle]):

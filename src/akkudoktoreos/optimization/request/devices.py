@@ -9,7 +9,7 @@ device starts at 0 % and a warning says so (as the former optimizer did).
 import itertools
 import math
 from dataclasses import dataclass, field, replace
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Optional, Sequence
 
 import pandas as pd
 from loguru import logger
@@ -92,7 +92,8 @@ class ElectricDevices:
             or no reserve window lies in the control horizon).
         battery_settings: Settings behind the batteries (for the search levels).
         vehicle_settings: Settings behind the vehicles.
-        charge_rates: Positive grid charge levels of all batteries, ascending.
+        charge_rates: Positive grid charge levels of the batteries together, ascending, see
+            ``pooled_charge_rates``.
         warnings: Notes on inputs that were replaced or adjusted while resolving.
     """
 
@@ -112,6 +113,29 @@ class ElectricDevices:
     vehicle_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     charge_rates: tuple[float, ...] = (1.0,)
     warnings: list[PlanningWarning] = field(default_factory=list)
+
+
+def pooled_charge_rates(batteries: Sequence[StorageParams]) -> tuple[float, ...]:
+    """Return the positive grid charge levels of all batteries together, ascending.
+
+    Batteries with the same levels give these. Otherwise each battery takes its highest level up
+    to the common one, so the batteries together never charge at a power that one of them may not
+    have. Empty if no battery may charge from the grid.
+    """
+    own = [sorted({r for r in unit.charge_rates if r > 0.0}) for unit in batteries]
+    common = sorted({rate for rates in own for rate in rates})
+    power_w = sum(unit.max_charge_power_w for unit in batteries)
+    if power_w <= 0.0 or all(rates == common for rates in own):
+        return tuple(common)
+    pooled = {
+        sum(
+            unit.max_charge_power_w * max((r for r in rates if r <= level), default=0.0)
+            for unit, rates in zip(batteries, own, strict=True)
+        )
+        / power_w
+        for level in common
+    }
+    return tuple(sorted(rate for rate in pooled if rate > 0.0))
 
 
 def configured_devices(config: Any) -> dict[str, list[Any]]:
@@ -554,9 +578,10 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                     f"its deadline ({device.min_soc_max_duration_h} h) is shorter than one slot "
                     f"({grid.interval_seconds} s)",
                 )
-            candidates.append(
-                math.floor(device.min_soc_max_duration_h * 3600 / grid.interval_seconds + 1e-9)
-            )
+            # From now on, not from the start of slot 0: the slots count from there.
+            elapsed = grid.observation.timestamp() - grid.start.timestamp()
+            end = elapsed + device.min_soc_max_duration_h * 3600
+            candidates.append(math.floor(end / grid.interval_seconds + 1e-9))
         if not candidates:
             return None
         slot = max(min(candidates), 1)
@@ -726,10 +751,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                 )
             )
 
-        rates: set[float] = set()
-        for unit in result.batteries:
-            rates.update(r for r in unit.charge_rates if r > 0.0)
-        result.charge_rates = tuple(sorted(rates)) or (1.0,)
+        result.charge_rates = pooled_charge_rates(result.batteries)
         result.warnings = list(self.warnings)
         return result
 

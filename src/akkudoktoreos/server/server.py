@@ -307,6 +307,27 @@ def drop_root_privileges(run_as_user: Optional[str] = None) -> bool:
     return True
 
 
+def switch_user(run_as_user: Optional[str] = None) -> None:
+    """Switch to a less privileged user. Refuse to go on as root if that fails.
+
+    A process that is not root can not switch the user, e.g. in a container that is started with
+    another user. It goes on, as it has no privileges to drop.
+
+    Args:
+        run_as_user (Optional[str]): The name of the user, None to keep the current one.
+
+    Raises:
+        RuntimeError: If the process still runs as root although another user is required.
+    """
+    if drop_root_privileges(run_as_user=run_as_user):
+        return
+    if hasattr(os, "geteuid") and (os.geteuid() == 0 or os.getuid() == 0):
+        raise RuntimeError(
+            f"Could not switch to user '{run_as_user}', see the log. The server does not start as "
+            "root instead. Set the user to 'root' to run it as root on purpose."
+        )
+
+
 def fix_data_directories_permissions(run_as_user: Optional[str] = None) -> None:
     """Ensure correct ownership for data directories.
 
@@ -315,6 +336,8 @@ def fix_data_directories_permissions(run_as_user: Optional[str] = None) -> None:
 
     The function may require root privileges to change file ownership. It logs an error message
     if a path ownership can not be updated.
+
+    Symbolic links below a data directory are not followed: they can point anywhere.
 
     Args:
         run_as_user (Optional[str]): The user who should own the data directories and files.
@@ -363,7 +386,7 @@ def fix_data_directories_permissions(run_as_user: Optional[str] = None) -> None:
             for name in dirs + files:
                 path = os.path.join(root, name)
                 try:
-                    os.chown(path, uid, gid)
+                    os.chown(path, uid, gid, follow_symlinks=False)
                 except PermissionError as e:
                     error_msg = f"Permission denied while updating ownership of '{path}' to user '{run_as_user}'"
                     logger.error(error_msg)
@@ -377,11 +400,12 @@ def fix_data_directories_permissions(run_as_user: Optional[str] = None) -> None:
             os.chown(base_dir, uid, gid)
         except PermissionError as e:
             error_msg = (
-                f"Permission denied while updating ownership of '{path}' to user '{run_as_user}'"
+                f"Permission denied while updating ownership of '{base_dir}' "
+                f"to user '{run_as_user}'"
             )
             logger.error(error_msg)
         except Exception as e:
-            error_msg = f"Updating ownership failed of '{path}' to user '{run_as_user}': {e}"
+            error_msg = f"Updating ownership failed of '{base_dir}' to user '{run_as_user}': {e}"
             logger.error(error_msg)
 
     if error_msg is None:

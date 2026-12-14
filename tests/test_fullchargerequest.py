@@ -7,7 +7,7 @@ derated to zero at its temperature must not cancel the request.
 """
 
 import dataclasses
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import numpy as np
 import pytest
@@ -28,6 +28,7 @@ from akkudoktoreos.optimization.objective import (
     FullChargeTarget,
     Objective,
     ObjectiveSettings,
+    TerminalValueSettings,
     held_full_charge_soc,
 )
 from akkudoktoreos.optimization.request.devices import (
@@ -356,7 +357,10 @@ COUNTER_KEY = "storage-full-charge-completed"
 def counter_history(increase_days_ago: Optional[float]) -> list[tuple[DateTime, float]]:
     """Daily counter readings over 30 days, increased once ``increase_days_ago``."""
     return [
-        (NOW.subtract(days=day), 1 if increase_days_ago is not None and day <= increase_days_ago else 0)
+        (
+            NOW.subtract(days=day),
+            1 if increase_days_ago is not None and day <= increase_days_ago else 0,
+        )
         for day in range(30, -1, -1)
     ]
 
@@ -529,6 +533,33 @@ def test_a_held_full_charge_keeps_charging_in_the_first_slots() -> None:
     free = held_problem(0)
     unheld = DeviceSearch(free, objective_with(free, FullChargeTarget(100.0, 24))).solve()
     assert unheld.plan.battery_discharge_limit[0, 0] > 0.0
+
+
+@pytest.mark.parametrize("mode", ["FIXED", "AUTO"])
+def test_the_hold_of_a_full_battery_does_not_cancel_the_planning(
+    mode: Literal["FIXED", "AUTO"],
+) -> None:
+    """Grid charging changes nothing in a full battery, but the hold still asks for it.
+
+    The charging penalty makes every plan without the hold look cheaper.
+    """
+    problem = expensive_problem(
+        24,
+        load_wh=[800.0] * 24,
+        initial_soc_pct=100.0,
+        full_charge_hold_slots=1,
+        charging_efficiency=0.9,
+        discharging_efficiency=0.9,
+    )
+    objective = Objective(
+        problem,
+        ObjectiveSettings(terminal_value=TerminalValueSettings(mode=mode, window_slots=24)),
+    )
+    assert objective.break_even_cost_per_level(0)[0] > 0.0
+    result = DeviceSearch(problem, objective).solve()
+    assert result.violations == []
+    assert result.plan.battery_grid_charge[0, 0] == 1.0
+    assert result.plan.battery_discharge_limit[0, 0] == 0.0
 
 
 def test_check_and_repair_keep_the_hold() -> None:

@@ -224,6 +224,12 @@ def test_plan_does_not_rewrite_configured_zone_or_plan_identifiers():
     assert value.plan_id == " original-id "
 
 
+def test_a_plan_is_as_long_as_the_control_horizon():
+    """97 hours of quarter hours; the horizon of the optimization has no upper limit."""
+    rows = [interval(start=START + timedelta(minutes=15 * k)) for k in range(97 * 4)]
+    assert len(plan(intervals=rows).intervals) == 388
+
+
 def test_long_horizon_is_independent_of_execution_lease():
     rows = [interval(start=START + timedelta(minutes=15 * k)) for k in range(288)]
     value = plan(intervals=rows, valid_until=START + timedelta(minutes=30))

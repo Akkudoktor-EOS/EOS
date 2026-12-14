@@ -429,6 +429,20 @@ class TestDeviceMigration:
         assert settings.effective_max_discharge_power_w is not None
         assert settings.effective_max_discharge_power_w <= 3000
 
+    def test_migration_logs_no_credentials(self):
+        """The values of migrated settings stay out of the log, they may be credentials."""
+        from loguru import logger
+
+        messages: list[str] = []
+        sink_id = logger.add(lambda message: messages.append(message.record["message"]), level=0)
+        try:
+            migrate_config_data({"load": {"loadvrm": {"load_vrm_token": "key-12345"}}})
+        finally:
+            logger.remove(sink_id)
+
+        assert any("Migrated mapped" in message for message in messages)
+        assert "key-12345" not in "".join(messages)
+
     def test_migration_logs_dropped_efficiencies(self):
         """Efficiencies are no setting anymore; dropping them is logged as error."""
         from loguru import logger

@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.0.dev2612121932233840`
+**Version**: `v0.4.0.dev2612142138498925`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -41,6 +41,9 @@ Endpoint to handle total load prediction adjusted by latest measured data.
 Total load prediction starts at 00.00.00 today and is provided for 48 hours
 in 1-hour intervals. If no prediction values are available the missing ones
 at the start of the series are filled with the first available prediction value.
+
+The forecast is calculated from the request alone. It does not change the configuration or
+the load forecast EOS plans with. `hours` is accepted, but not used.
 
 Note:
     Use '/v1/prediction/list?key=loadforecast_power_w' instead.
@@ -2102,6 +2105,8 @@ Args:
         Defaults to False.
     force_enable: Update data even if provider is disabled.
         Defaults to False.
+
+All providers are updated. The status is 503 if an enabled one failed.
 """
 ```
 <!-- pyml enable line-length -->
@@ -2139,6 +2144,8 @@ Args:
         Defaults to False.
     force_enable: Update data even if provider is disabled.
         Defaults to False.
+
+Other providers and the adapters are not updated. The status is 503 if the provider failed.
 """
 ```
 <!-- pyml enable line-length -->

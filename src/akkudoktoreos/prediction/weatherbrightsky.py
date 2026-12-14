@@ -168,7 +168,7 @@ class WeatherBrightSky(WeatherProvider):
         import pvlib
 
         # Get BrightSky weather data for the given coordinates
-        brightsky_data = self._request_forecast(force_update=force_update)  # type: ignore
+        brightsky_data = await self._run_request(self._request_forecast, force_update=force_update)
 
         # Get key mapping from description
         brightsky_key_mapping: Dict[str, Tuple[Optional[str], Optional[Union[str, float]]]] = {}

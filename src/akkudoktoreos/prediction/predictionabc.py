@@ -10,6 +10,9 @@ and manipulation of configuration and prediction data in a clear, scalable, and 
 
 import hashlib
 import json
+from asyncio import CancelledError, get_running_loop, shield
+from contextvars import copy_context
+from functools import partial
 from typing import Any, Callable, Generic, List, Optional, TypeVar
 
 from loguru import logger
@@ -28,6 +31,8 @@ from akkudoktoreos.core.dataabc import (
     DataSequence,
 )
 from akkudoktoreos.utils.datetimeutil import DateTime, Duration, to_duration
+
+T = TypeVar("T")
 
 # Default for how long a provider response stays cached, and the shortest time between
 # two requests caused by settings changes (see `cache_request`).
@@ -80,6 +85,8 @@ def cache_request(
     from the configuration, not from their arguments. The values at ``config_paths`` are
     part of the cache key, so a change of them requests new data instead of reusing the
     response for the previous settings. Other settings changes leave the cache alone.
+    The provider itself is not part of the key: it holds the forecast records, which change
+    with every update.
 
     To protect the provider rate limits, settings changes lead to at most one extra request
     per ``with_ttl``: a further change within that time keeps the cached response until
@@ -110,10 +117,12 @@ def cache_request(
     if with_ttl is None:
         with_ttl = REQUEST_CACHE_TTL
     key_context_hold = cache_kwargs.pop("key_context_hold", with_ttl)
+    ignore_params = ["self", *(cache_kwargs.pop("ignore_params", None) or [])]
     return cache_in_file(
         with_ttl=with_ttl,
         key_context=request_config_context(*config_paths),
         key_context_hold=key_context_hold,
+        ignore_params=ignore_params,
         **cache_kwargs,
     )
 
@@ -293,6 +302,38 @@ class PredictionProvider(
     Note:
         Derived classes have to provide their own records field with correct record type set.
     """
+
+    async def _run_request(self, request: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Run a blocking provider request in a worker thread.
+
+        Keeps the event loop, and with it the REST server, responsive while the provider
+        waits for the network. The request must not access the records. On cancellation
+        the caller is released only after the request has finished: the thread cannot be
+        interrupted and still writes the cache and the provider metadata.
+
+        Args:
+            request: Blocking function, usually ``self._request_forecast``.
+            *args: Positional arguments of the function.
+            **kwargs: Keyword arguments of the function.
+
+        Returns:
+            The result of the function.
+        """
+        call = partial(request, *args, **kwargs)
+        worker = get_running_loop().run_in_executor(None, copy_context().run, call)
+        try:
+            return await shield(worker)
+        except CancelledError:
+            while not worker.done():
+                try:
+                    await shield(worker)
+                except CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not worker.cancelled():
+                worker.exception()
+            raise
 
     def db_keep_datetime(self) -> Optional[DateTime]:
         """Earliest datetime from which database records should be retained.

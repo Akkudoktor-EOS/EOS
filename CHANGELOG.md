@@ -6,6 +6,96 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+- **Removed devices stay removed.** Devices left out of a group set with
+  `PUT /v1/config/devices/<group>` no longer come back with the next configuration update. The same
+  applies to other groups, e.g. `thermal/zones`, `measurement/channels` and
+  `optimization/penalties`. EOS refuses to remove a zone or channel that other settings need.
+  A former `max_grid_import_power_w` of a removed or replaced inverter stays as
+  `devices.grid_connection.import_limit_w`.
+
+### Planning and control
+
+- **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
+  frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
+  ceiling is used, and a battery below its minimum no longer lowers the value of the others. The
+  mandatory hold of a full charge no longer stops the planning. The planning
+  respects what a battery profile says about values outside its range and about interpolation.
+- **Forecast tail.** The import limit, charge levels and discharge ceilings also apply after the
+  control horizon. The tail ends before negative PV or load forecasts.
+- **Appliances and vehicles.** The OFF instruction is sent at the actual end of a run, and the gap
+  to the next cycle counts from there. `min_soc_max_duration_h` counts from the planning time.
+  Cycles whose numbers have a gap keep their windows.
+- **Heat.** Heat pumps without a minimum modulation map heat. Each source keeps its own shortfall
+  prices, and thermal plans can have more than 384 slots.
+- **Device ids.** Ids containing `@` keep their own Node-RED values. EOS stops the planning if the
+  results of two devices would have the same name.
+
+### Forecasts and measurements
+
+- **Prices.** Quarter-hour fees apply to hourly market prices, so hourly sources now give four
+  values per hour for `elecprice_marketprice_wh` and `feed_in_tariff_wh`. Forecasts start directly
+  after the last published price. Prices of a former bidding zone or SMARD series are dropped,
+  and `FeedInTariffSMARD` uses the SMARD settings of its zone. Mirrored feed-in prices and
+  dvhub.online follow a change of the bidding zone at once. Intervals without a price at
+  dvhub.online, also withdrawn ones, stay missing, and hourly Tibber feed-in prices are rejected.
+- **Weather and PV.** The units of the Open-Meteo pressure and wind speed and of the PVLib wind
+  speed are correct. A changed resolution replaces the former PV values, also for
+  `PVForecastHomeAssistant`. A forced update of a single PV provider also works if another provider
+  is configured.
+- **Import.** `FeedInTariffImport` reads its import file. Clearing a fixed schedule ends the
+  former price, tariff or fee.
+- **Measurements and database.** Invalid device readings are ignored, and valid ones count for a
+  full hour. The database keeps the whole retention period and values written during a vacuum.
+  Failed saves are reported and keep the previous file. `date_time` cannot be deleted as a value.
+- Provider requests no longer block the server and are cached independently of stored forecasts.
+
+### Configuration
+
+- Empty time windows, database jobs switched off with `null` and long durations survive saving. A
+  failed save keeps the old file.
+- Reverting to a backup also restores default values and removes devices the backup does not hold,
+  also after the configuration file was saved or edited.
+- **Local times.** Times without a UTC offset in REST requests for measurements, predictions and
+  heat source blocks and in vehicle, appliance and heat source settings are local times of the configured location, not of the host. When a backup or an
+  older configuration file is loaded, its own location counts. Without a time zone for the
+  location, they are UTC. A heat source block must end after its start.
+- **Durations.** A text that is not understood completely, e.g. `1 hour foo`, is refused instead of
+  shortened, and `1 hour 30 min` is 90 minutes. Such a value in a configuration has to be corrected.
+- A latitude or longitude of 0 is a valid location.
+- `ems.startup_delay` is respected.
+- A directory in `EOS_CONFIG_DIR` that does not exist is created for a new configuration file, if
+  the path is absolute.
+
+### REST API and EOSdash
+
+- `POST /v1/prediction/update` answers with 503 if a provider fails. Updating one provider no
+  longer updates the others and the adapters.
+- `/strompreis`, `/pvforecast`, `/gesamtlast` and `/gesamtlast_simple` no longer change the
+  configuration and always return 48 hourly values, also when the clock is changed. `/strompreis`
+  includes the configured fees, a fixed schedule for all 48 hours. `/gesamtlast` stores measurements only if `gesamtlast_emr` is a
+  configured measurement key.
+- `POST /v1/admin/cache/load` loads the cache instead of saving it, and
+  `POST /v1/admin/database/save` reports measurements that could not be saved.
+- `GET /v1/logging/log` filters by `level`, `contains`, `from_time` and `to_time` instead of
+  returning nothing, and `tail=true` returns the newest matching entries. The `regex` filter is
+  removed: it never returned entries, and a user-supplied pattern could keep a server thread busy
+  for minutes; use `contains` ([#1602](https://github.com/Akkudoktor-EOS/EOS/issues/1602)).
+- `GET /v1/health` reports no last run (`null`) before the first one, instead of the current time.
+- `GET /v1/prediction/dataframe` answers 400 for an invalid time or interval.
+- `GET /v1/logging/log` answers 404 if the log file is missing.
+- The search of the EOSdash configuration page works.
+- The Home Assistant templates for the state of charge become unavailable without a reading,
+  instead of reporting 0% or 100%.
+- The EOSdash plan shows both hours when daylight saving time ends and works without presence
+  history.
+
+### Security
+
+- Logs and error messages no longer contain provider credentials.
+- EOSdash no longer shows submitted secrets to other visitors, runs no actions for links, keeps
+  ingress paths per visitor and exports only into its export directory.
+- EOS and EOSdash do not start as root if they cannot switch to the configured user.
+
 ## 0.4.0
 
 **OHMRAKEL42 ran 37× and 7.7× faster in two planning benchmarks.**
@@ -444,10 +534,6 @@ completed plan. See the [upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md
   not exist ([#913](https://github.com/Akkudoktor-EOS/EOS/issues/913)).
 - Configuration migration keeps map entries with `/` in their keys; prediction providers are
   validated before the prediction exists.
-- `GET /v1/logging/log` filters by `level`, `contains`, `from_time` and `to_time` instead of
-  returning nothing, and `tail=true` returns the newest matching entries. The `regex` filter is
-  removed: it never returned entries, and a user-supplied pattern could keep a server thread busy
-  for minutes; use `contains` ([#1602](https://github.com/Akkudoktor-EOS/EOS/issues/1602)).
 - Planning: the AC setpoint caps the total charge where the inverter does; EVs can finish
   charging within the final slot; full SoC targets are accepted; energy below the minimum state
   of charge is preserved. The battery's discharge power limit is applied in each slot.

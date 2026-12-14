@@ -18,6 +18,7 @@ import inspect
 import json
 import uuid
 import weakref
+from contextvars import ContextVar
 from copy import deepcopy
 from typing import (
     Annotated,
@@ -1005,7 +1006,9 @@ class PydanticDateTimeData(RootModel):
 
         # Validate special keys
         if "start_datetime" in value.keys():
-            value["start_datetime"] = to_datetime(value["start_datetime"])
+            value["start_datetime"] = to_datetime(
+                value["start_datetime"], in_timezone=naive_input_timezone.get()
+            )
         if "interval" in value.keys():
             value["interval"] = to_duration(value["interval"])
 
@@ -1049,13 +1052,18 @@ def _datetime_index_key(index: Any, tz: Optional[str]) -> str:
     return to_datetime(index, as_string=True, in_timezone=tz or "UTC")
 
 
+# Timezone of naive times in validated input, None for the one of the host. The REST interface sets
+# the one of the location for a request, see the endpoints that receive these models.
+naive_input_timezone: ContextVar[Optional[str]] = ContextVar("naive_input_timezone", default=None)
+
+
 def _input_datetime_index_key(index: Any, tz: Optional[str]) -> str:
     """Render a datetime index key of validated input or of a row access in ``tz``.
 
-    A naive ``index`` is a local time of the host, whatever ``tz`` is. So the same input always
-    is the same row.
+    A naive ``index`` is a local time in ``naive_input_timezone``, by default of the host,
+    whatever ``tz`` is. So the same input always is the same row.
     """
-    return _datetime_index_key(to_datetime(index), tz)
+    return _datetime_index_key(to_datetime(index, in_timezone=naive_input_timezone.get()), tz)
 
 
 def _render_index_in_tz(data: Dict[str, Any], tz: Optional[str]) -> None:
@@ -1153,7 +1161,8 @@ class PydanticDateTimeDataFrame(PydanticBaseModel):
                 for column_name, column_value in value.items():
                     if column_name in datetime_cols and column_value is not None:
                         v[dt_str][column_name] = to_datetime(
-                            column_value, in_timezone=info.data.get("tz")
+                            column_value,
+                            in_timezone=info.data.get("tz") or naive_input_timezone.get(),
                         )
         except (ValueError, TypeError) as e:
             raise ValueError(f"Invalid datetime value in column: {e}")

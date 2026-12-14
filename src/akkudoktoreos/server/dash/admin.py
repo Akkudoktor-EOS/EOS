@@ -5,6 +5,7 @@ for the EOS dashboard.
 """
 
 import json
+import re
 from typing import Any, Optional, Union
 
 import requests
@@ -29,6 +30,9 @@ from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
 from akkudoktoreos.server.dash.configuration import get_nested_value
 from akkudoktoreos.server.dash.context import export_import_directory, request_url_for
 from akkudoktoreos.utils.datetimeutil import to_datetime
+
+# Tag in the name of an exported configuration file, it must not lead to another directory
+EXPORT_FILE_TAG = re.compile(r"[\w .-]+")
 
 
 def AdminCache(
@@ -221,13 +225,20 @@ def AdminConfig(
                 )
         elif data["action"] == "export_to_file":
             # Export current configuration to file
-            export_to_file_tag = data.get("export_to_file_tag", export_to_file_next_tag)
+            export_to_file_tag = data.get("export_to_file_tag") or export_to_file_next_tag
             export_to_file_path = export_import_directory.joinpath(
                 f"eos_config_{export_to_file_tag}.json"
             )
             try:
                 if not config:
                     raise ValueError(f"No config from '{eos_hostname}'")
+                if not EXPORT_FILE_TAG.fullmatch(export_to_file_tag):
+                    raise ValueError(
+                        "Only letters, digits, spaces and the characters _ . - are allowed "
+                        "in the file name"
+                    )
+                if export_to_file_path.is_symlink():
+                    raise ValueError("The file is a symbolic link")
                 export_to_file_path.parent.mkdir(parents=True, exist_ok=True)
                 with export_to_file_path.open("w", encoding="utf-8", newline="\n") as fd:
                     json.dump(config, fd, indent=4, sort_keys=True)

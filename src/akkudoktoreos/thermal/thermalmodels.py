@@ -190,7 +190,7 @@ class ThermalPlan(ThermalModel):
     basis_control_revision: NonnegativeRevision
     issued_at: UTCDatetime
     valid_until: UTCDatetime
-    intervals: tuple[TemperatureInterval, ...] = Field(min_length=1, max_length=384)
+    intervals: tuple[TemperatureInterval, ...] = Field(min_length=1)
     defrost_flags: tuple[str, ...] = ()
 
     @model_validator(mode="after")

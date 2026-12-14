@@ -1,6 +1,7 @@
 import html
 import json
 import re
+from dataclasses import dataclass
 from typing import Any, Optional, Union
 
 import pandas as pd
@@ -11,12 +12,14 @@ from bokeh.core.properties import value as bokeh_value
 from bokeh.models import (
     ColumnDataSource,
     CustomJS,
+    CustomJSTickFormatter,
     FactorRange,
     HoverTool,
     LinearAxis,
     Range1d,
 )
 from bokeh.models.renderers import GlyphRenderer
+from bokeh.plotting import figure
 from fasthtml.common import Button as FhButton
 from fasthtml.common import Form, Input, Script, Style
 from loguru import logger
@@ -679,6 +682,61 @@ PLAN_LABEL_CHAR_PX = 6.5
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
+@dataclass(frozen=True)
+class ChartTimeAxis:
+    """Local time on the time axis of the charts, also over a change of the clock.
+
+    Bokeh has no time zones, it draws naive times. The axis shows the local time of its first
+    step and goes on from there without a jump, so that every instant has its own place, also
+    the hour that is repeated in autumn. After a change of the clock the labels are corrected.
+    """
+
+    timezone: str
+    offset: pd.Timedelta  # UTC offset at the start of the axis
+    change: Optional[pd.Timestamp]  # place of the change of the clock on the axis
+    shift: pd.Timedelta  # change of the UTC offset
+
+    @classmethod
+    def from_times(cls, times: pd.Series, timezone: str) -> "ChartTimeAxis":
+        """Create the axis for the times of the solution, given with any UTC offset."""
+        local = pd.to_datetime(times, utc=True).dt.tz_convert(timezone)
+        offsets = local.map(lambda time: pd.Timedelta(time.utcoffset()))
+        offset = offsets.iloc[0]
+        changed = offsets != offset
+        if not changed.any():
+            return cls(timezone, offset, None, pd.Timedelta(0))
+        change = local[changed].iloc[0].tz_convert("UTC").tz_localize(None) + offset
+        return cls(timezone, offset, change, offsets[changed].iloc[0] - offset)
+
+    def place(self, time: pd.Timestamp) -> pd.Timestamp:
+        """Place of an instant on the axis."""
+        return time.tz_convert("UTC").tz_localize(None) + self.offset
+
+    def label(self, place: pd.Timestamp) -> str:
+        """Local time at a place on the axis, with the UTC offset if the clock is changed."""
+        time = (place - self.offset).tz_localize("UTC").tz_convert(self.timezone)
+        label = f"{time:%d.%m. %H:%M}"
+        return label if self.change is None else f"{label} {time.isoformat()[-6:]}"
+
+    def apply(self, plot: figure) -> None:
+        """Let the ticks of the plot show the local time after a change of the clock, too."""
+        if self.change is None:
+            return
+        plot.xaxis.formatter = CustomJSTickFormatter(
+            args={
+                "change": self.change.timestamp() * 1000,
+                "shift": self.shift.total_seconds() * 1000,
+            },
+            code="""
+                const local = (t) => new Date(t >= change ? t + shift : t).toISOString();
+                const time = local(tick);
+                const is_new_day = index > 0 && local(ticks[index - 1]).slice(0, 10) != time.slice(0, 10);
+                const day = is_new_day ? time.slice(5, 10).replace("-", "/") + " " : "";
+                return day + time.slice(11, 16);
+            """,
+        )
+
+
 def validate_source(source: ColumnDataSource, x_col: str = "date_time") -> None:
     data = source.data
 
@@ -791,6 +849,15 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         prediction_columns_to_join = prediction_df.columns.difference(df.columns)
         df = df.join(prediction_df[prediction_columns_to_join], how="inner")
 
+    # Optional values EOS does not know, e.g. a presence probability without enough history
+    value_columns = [c for c in df.columns if c != "date_time"]
+    df[value_columns] = df[value_columns].apply(pd.to_numeric, errors="coerce")
+    unknown_columns = [c for c in value_columns if df[c].isna().all()]
+    df = df.drop(columns=unknown_columns)
+    solution_columns = [c for c in solution_columns if c not in unknown_columns]
+    instruction_columns = [c for c in instruction_columns if c not in unknown_columns]
+    prediction_columns = [c for c in prediction_columns if c not in unknown_columns]
+
     # Show energy flowing out of the house below the zero axis
     for col in solution_negative_columns:
         if col in df.columns:
@@ -810,10 +877,8 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         date_time_tz = "Europe/Berlin"
     else:
         date_time_tz = config.general.timezone
-    # Ensure original date_time is parsed as UTC and convert to local time
-    df["date_time_local"] = (
-        pd.to_datetime(df["date_time"], utc=True).dt.tz_convert(date_time_tz).dt.tz_localize(None)
-    )
+    time_axis = ChartTimeAxis.from_times(df["date_time"], date_time_tz)
+    df["date_time_local"] = pd.to_datetime(df["date_time"], utc=True).map(time_axis.place)
 
     # Units chosen in the gear menu of the chart
     energy_kwh = plan_option("energy_kwh")
@@ -948,6 +1013,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         )
 
     plot.toolbar.autohide = True
+    time_axis.apply(plot)
 
     # Zoom and pan also move the plan timeline
     sync_range = CustomJS(code="if (window.eosdashSyncRange) window.eosdashSyncRange(cb_obj);")
@@ -1010,6 +1076,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     visible_columns = [col for col, r in renderers.items() if r is not None]
     if visible_columns:
         source.data["hover_y"] = [0.0] * len(df)
+        source.data["time_label"] = [time_axis.label(time) for time in df["date_time_local"]]
         hover_renderer = plot.line(
             x="date_time_local",
             y="hover_y",
@@ -1024,7 +1091,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         # Labels in the color of their graph, devices by alias, values with unit
         tooltips = (
             f'<div style="{CHART_TOOLTIP_STYLE} line-height: 1.5;">'
-            '<div style="opacity: 0.7;">@date_time_local{%d.%m. %H:%M}</div>'
+            '<div style="opacity: 0.7;">@time_label</div>'
             + "".join(
                 f'<div><span style="color: {renderer_colors[col]};">'
                 f"{tooltip_text(column_label(col, device_ids))}</span>: "
@@ -1038,7 +1105,6 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
                 renderers=[hover_renderer],
                 mode="vline",
                 tooltips=tooltips,
-                formatters={"@date_time_local": "datetime"},
                 callback=tooltip_callback(dark),
             )
         )
@@ -1093,7 +1159,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     period_start = df["date_time_local"].min()
     period_end = df["date_time_local"].max() + pd.Timedelta(milliseconds=step_ms)
     totals_view = SolutionTotals(
-        total_rows, f"{period_start:%d.%m. %H:%M} - {period_end:%d.%m. %H:%M}", dark
+        total_rows, f"{time_axis.label(period_start)} - {time_axis.label(period_end)}", dark
     )
 
     def amount(value: Any, scale: float = 1.0) -> str:
@@ -1214,6 +1280,9 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
             Div(chart_options, style="position: absolute; top: 21px; right: 48px; z-index: 20;"),
             cls="relative",
         ),
+        P(f"Not known: {', '.join(unknown_columns)}", cls="text-xs opacity-70")
+        if unknown_columns
+        else None,
         Div(
             *[
                 ConfigSection(
@@ -1549,8 +1618,10 @@ def PlanChartCard(
     else:
         date_time_tz = config.general.timezone
 
-    def to_local(dt: Any) -> pd.Timestamp:
-        return pd.Timestamp(to_datetime(dt)).tz_convert(date_time_tz).tz_localize(None)
+    # The timeline shows the time range of the solution chart, so both time axes align
+    solution_date_times = solution.solution.to_dataframe()["date_time"]
+    time_axis = ChartTimeAxis.from_times(solution_date_times, date_time_tz)
+    solution_times = pd.to_datetime(solution_date_times, utc=True).map(time_axis.place)
 
     # Collect the instructions per resource, the latest instruction wins on equal times
     resource_steps: dict[str, dict[pd.Timestamp, EnergyManagementInstruction]] = {}
@@ -1558,15 +1629,11 @@ def PlanChartCard(
         if instruction.id is None:
             continue
         resource_id = instruction.resource_id
-        resource_steps.setdefault(resource_id, {})[to_local(instruction.execution_time)] = (
-            instruction
-        )
+        start = time_axis.place(pd.Timestamp(to_datetime(instruction.execution_time)))
+        resource_steps.setdefault(resource_id, {})[start] = instruction
     if not resource_steps:
         raise ValueError("Plan has no instructions.")
 
-    # The timeline shows the time range of the solution chart, so both time axes align
-    solution_times = pd.to_datetime(solution.solution.to_dataframe()["date_time"], utc=True)
-    solution_times = solution_times.dt.tz_convert(date_time_tz).dt.tz_localize(None)
     step = solution_times.diff().median()
     if pd.isna(step):
         step = pd.Timedelta(hours=1)
@@ -1588,7 +1655,18 @@ def PlanChartCard(
 
     total_ms = (plan_end - plan_start).total_seconds() * 1000
     bars: dict[str, list] = {
-        k: [] for k in ("resource", "start", "end", "mode", "mode_label", "text", "color", "factor")
+        k: []
+        for k in (
+            "resource",
+            "start",
+            "end",
+            "period",
+            "mode",
+            "mode_label",
+            "text",
+            "color",
+            "factor",
+        )
     }
     for resource_id in resources:
         steps = sorted(resource_steps[resource_id].items())
@@ -1610,6 +1688,7 @@ def PlanChartCard(
             bars["resource"].append(resource_labels[resource_id])
             bars["start"].append(start)
             bars["end"].append(end)
+            bars["period"].append(f"{time_axis.label(start)} - {time_axis.label(end)}")
             bars["mode"].append(mode)
             bars["mode_label"].append(mode_label)
             bars["text"].append(text)
@@ -1657,13 +1736,13 @@ def PlanChartCard(
                 f'<div style="{CHART_TOOLTIP_STYLE} line-height: 1.5;">'
                 '<div style="font-weight: bold;">@resource</div>'
                 '<div><span style="color: @color;">&#9632; @mode_label</span> @factor</div>'
-                '<div style="opacity: 0.7;">@start{%d.%m. %H:%M} - @end{%d.%m. %H:%M}</div>'
+                '<div style="opacity: 0.7;">@period</div>'
                 "</div>"
             ),
-            formatters={"@start": "datetime", "@end": "datetime"},
             callback=tooltip_callback(dark),
         )
     )
+    time_axis.apply(plot)
     plot.ygrid.grid_line_color = None
     plot.yaxis.axis_line_color = None
     plot.yaxis.major_tick_line_color = None
@@ -1778,8 +1857,7 @@ def InstructionCard(
     """
     if instruction.id is None:
         return Error("Instruction without id encountered. Can not handle")
-    idx = instruction.id.find("@")
-    resource_id = instruction.id[:idx] if idx != -1 else instruction.id
+    resource_id = instruction.resource_id
     execution_time = to_datetime(instruction.execution_time, as_string=True)
     description = instruction.type
     summary = None

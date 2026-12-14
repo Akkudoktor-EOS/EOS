@@ -46,6 +46,7 @@ from akkudoktoreos.core.emplan import (
     FRBCInstruction,
 )
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
+from akkudoktoreos.devices.appliancescheduling import START_GRACE_SECONDS
 from akkudoktoreos.devices.devicesabc import (
     ApplianceOperationMode,
     BatteryOperationMode,
@@ -70,6 +71,36 @@ from akkudoktoreos.thermal.thermalmodels import TemperatureInterval, ThermalPlan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 LEVEL_TOLERANCE = 1e-9
+
+# Columns of the solution and the prediction frame that belong to no device.
+HOUSE_COLUMNS = (
+    "load_energy_wh",
+    "grid_feedin_energy_wh",
+    "grid_consumption_energy_wh",
+    "costs_amt",
+    "revenue_amt",
+    "losses_energy_wh",
+    "genetic_ac_charge_factor",
+    "genetic_dc_charge_factor",
+    "genetic_discharge_allowed_factor",
+    "genetic_battery_grid_export_allowed_factor",
+    "genetic_ev_charge_factor",
+)
+FORECAST_COLUMNS = (
+    "pvforecast_ac_energy_wh",
+    "loadforecast_energy_wh",
+    "elec_price_amt_kwh",
+    "feed_in_tariff_amt_kwh",
+    "weather_air_temp_celcius",
+)
+# Columns of the prediction frame per heat source.
+HEAT_SOURCE_COLUMNS = (
+    "planned_heat_w",
+    "presence_probability",
+    "presence_comfort_weight",
+    "planned_electric_w",
+    "room_temperature_c",
+)
 
 # Code of the warning for a vehicle whose charge target the plan does not reach.
 VEHICLE_TARGET_UNREACHABLE = "vehicle_target_unreachable"
@@ -168,6 +199,92 @@ def appliance_running(task: PlanningTask, plan: Plan, index: int) -> np.ndarray:
     return running
 
 
+def _period_in_progress(task: PlanningTask, index: int) -> Optional[tuple[DateTime, DateTime]]:
+    """Return the rest of the run in progress of an appliance, from the start of slot 0 on.
+
+    It lasts to its expected end; past it, through slot 0, as the device still reports it.
+    """
+    model = task.appliance_inputs[index].model
+    end = model.pinned_end_datetime
+    if end is None:
+        return None
+    if end.timestamp() <= task.grid.observation.timestamp():
+        end = task.grid.slot_start(model.pinned_end_slot)
+    return task.grid.start, end
+
+
+def appliance_periods(
+    task: PlanningTask, plan: Plan, index: int
+) -> list[tuple[DateTime, DateTime]]:
+    """Return the actual start and end of the times an appliance runs, in order.
+
+    A cycle in slot 0 starts at the time of the planning and not with the slot, so its end lies
+    within a slot. Cycles that touch or overlap are one period.
+    """
+    in_progress = _period_in_progress(task, index)
+    runs = [] if in_progress is None else [in_progress]
+    for slot in (int(s) for s in plan.appliance_starts[index] if s >= 0):
+        now = slot == 0 and task.grid.first_slot_fraction < 1.0
+        begin = task.grid.observation if now else task.grid.slot_start(slot)
+        end = task.appliance_inputs[index].model.run_end_datetime(slot, task.grid.start)
+        runs.append((begin, end))
+    periods: list[tuple[DateTime, DateTime]] = []
+    for begin, end in runs:
+        if periods and begin.timestamp() <= periods[-1][1].timestamp():
+            if end.timestamp() > periods[-1][1].timestamp():
+                periods[-1] = (periods[-1][0], end)
+        else:
+            periods.append((begin, end))
+    return periods
+
+
+def appliance_starts_from_periods(
+    task: PlanningTask, index: int, periods: list[tuple[float, float]]
+) -> list[int]:
+    """Return the cycle starts that give periods (the inverse of ``appliance_periods``).
+
+    Args:
+        task: The planning task, with its appliance inputs.
+        index: Index of the appliance.
+        periods: Time stamps of the start and end of each period.
+
+    Raises:
+        ValueError: If a period is no whole number of runs. At the end of the horizon, a run may
+            be cut by the grace for a start shortly after the start of slot 0.
+    """
+    grid = task.grid
+    zone = grid.start.timezone_name or "UTC"
+    horizon_end = grid.slot_start(task.problem.slots).timestamp()
+    model = task.appliance_inputs[index].model
+    in_progress = _period_in_progress(task, index)
+    starts: list[int] = []
+    for begin, end in periods:
+        moment = begin
+        if in_progress is not None and begin <= grid.start.timestamp():
+            moment = in_progress[1].timestamp()  # cycles of the plan may follow without a break
+        while moment < end - 1e-3:
+            slot = int((moment - grid.start.timestamp() + 1e-3) // grid.interval_seconds)
+            starts.append(slot)
+            run_end = model.run_end_datetime(slot, grid.start).timestamp()
+            # A start in slot 0 within the grace counts as one at the start of the slot.
+            nominal_end = grid.start.timestamp() + model.run_duration_seconds
+            cut_by_horizon = (
+                slot == 0
+                and nominal_end <= horizon_end + 1e-3 <= end + 2e-3
+                and run_end - nominal_end <= START_GRACE_SECONDS
+            )
+            # A run shorter than a slot cannot be followed by another one in the same slot.
+            if run_end <= moment + 1e-3 or (run_end > end + 1.0 and not cut_by_horizon):
+                raise ValueError(
+                    f"The time {to_datetime(begin, in_timezone=zone)} to "
+                    f"{to_datetime(end, in_timezone=zone)} of appliance "
+                    f"{task.appliance_ids[index]} is no whole number of runs of "
+                    f"{model.run_duration_seconds:g} s."
+                )
+            moment = run_end
+    return starts
+
+
 def appliance_starts_from_running(task: PlanningTask, index: int, running: np.ndarray) -> list[int]:
     """Return the cycle starts that give a running mask (the inverse of ``appliance_running``).
 
@@ -219,6 +336,60 @@ def controls_of(task: PlanningTask, plan: Plan) -> dict[str, list[float]]:
     for index, info in enumerate(task.thermal):
         controls[f"{info.source_id}_heat_w"] = plan.thermal_heat_w[index].tolist()
     return controls
+
+
+def output_names(task: PlanningTask) -> dict[str, list[tuple[str, str]]]:
+    """Return the names the results are published under, each with the device it belongs to.
+
+    Returns:
+        Per table (``controls``, ``solution``, ``prediction``) the pairs ``(device id, name)``,
+        with an empty id for the figures of the house.
+    """
+
+    def modes(device: str, all_modes: Any) -> list[tuple[str, str]]:
+        return [
+            (device, f"{device}_{mode.lower()}_{part}")
+            for mode in all_modes
+            for part in ("op_mode", "op_factor")
+        ]
+
+    controls: list[tuple[str, str]] = []
+    solution = [("", name) for name in ("date_time", *HOUSE_COLUMNS)]
+    prediction = [("", name) for name in ("date_time", *FORECAST_COLUMNS)]
+    for device in task.battery_ids:
+        parts = ("grid_charge", "discharge_limit", "pv_charge", "export")
+        controls += [(device, f"{device}_{part}") for part in parts]
+        solution += [(device, f"{device}_soc_factor"), *modes(device, BatteryOperationMode)]
+    for device in task.vehicle_ids:
+        controls.append((device, f"{device}_charge"))
+        solution += [(device, f"{device}_{part}") for part in ("soc_factor", "energy_wh")]
+        solution += modes(device, BatteryOperationMode)
+    for device in task.appliance_ids:
+        controls.append((device, f"{device}_starts"))
+        solution += [(device, f"{device}_energy_wh"), *modes(device, ApplianceOperationMode)]
+    for device in (info.source_id for info in task.thermal):
+        controls.append((device, f"{device}_heat_w"))
+        prediction += [(device, f"{device}_{part}") for part in HEAT_SOURCE_COLUMNS]
+    return {"controls": controls, "solution": solution, "prediction": prediction}
+
+
+def check_output_names(task: PlanningTask) -> None:
+    """Check that no device overwrites the results of another one or of the house.
+
+    Raises:
+        ValueError: If two names are equal, e.g. the grid charging of battery ``bat`` and the
+            charging of vehicle ``bat_grid``.
+    """
+    for names in output_names(task).values():
+        owners: dict[str, str] = {}
+        for device, name in names:
+            if name in owners:
+                ids = " and ".join(repr(d) for d in (owners[name], device) if d)
+                raise ValueError(
+                    f"The results of the device {ids} would overwrite others: the name {name!r} "
+                    "is not unique. Change a device id."
+                )
+            owners[name] = device
 
 
 @dataclass(frozen=True, eq=False)
@@ -429,35 +600,33 @@ def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagemen
         comment="OHMRAKEL42 energy management plan.",
     )
 
-    def add(
+    def emit(
         resource: str,
-        modes: list[tuple[str, float]],
         kind: type,
-        first_execution: Optional[DateTime] = None,
-        stops: Optional[dict[int, DateTime]] = None,
+        moment: DateTime,
+        mode: str,
+        factor: float,
         **fields: Optional[float],
     ) -> None:
-        def emit(moment: DateTime, mode: str, factor: float) -> None:
-            result.add_instruction(
-                kind(
-                    resource_id=resource,
-                    execution_time=moment,
-                    actuator_id=resource,
-                    operation_mode_id=mode,
-                    operation_mode_factor=factor,
-                    **fields,
-                )
+        result.add_instruction(
+            kind(
+                resource_id=resource,
+                execution_time=moment,
+                actuator_id=resource,
+                operation_mode_id=mode,
+                operation_mode_factor=factor,
+                **fields,
             )
+        )
 
+    def add(
+        resource: str, modes: list[tuple[str, float]], kind: type, **fields: Optional[float]
+    ) -> None:
         last: Optional[tuple[str, float]] = None
         for slot, (mode, factor) in enumerate(modes):
             if (mode, factor) != last:
                 last = (mode, factor)
-                moment = first_execution if slot == 0 else None
-                emit(moment or start.add(seconds=interval * slot), mode, factor)
-            if stops and slot in stops:
-                last = (ApplianceOperationMode.OFF, 1.0)
-                emit(stops[slot], *last)
+                emit(resource, kind, start.add(seconds=interval * slot), mode, factor, **fields)
 
     for number, device in enumerate(task.battery_ids):
         shaves = task.problem.batteries[number].peak_shaving
@@ -467,26 +636,21 @@ def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagemen
     for number, device in enumerate(task.vehicle_ids):
         add(device, vehicle_modes(plan, number), FRBCInstruction)
     for number, device in enumerate(task.appliance_ids):
-        running = appliance_running(task, plan, number)
-        modes = [
-            (ApplianceOperationMode.RUN if run else ApplianceOperationMode.OFF, 1.0)
-            for run in running
-        ]
-        first = None
-        stops = {}
-        if task.appliance_inputs:
-            model = task.appliance_inputs[number].model
-            for planned in plan.appliance_starts[number]:
-                if planned < 0:
-                    continue
-                slot = int(planned)
-                if slot == 0 and task.grid.first_slot_fraction < 1:
-                    first = task.grid.observation
-                end = model.run_end_datetime(slot, start)
-                last_slot = slot + model.run_slots - 1
-                if end.timestamp() < task.grid.slot_start(last_slot + 1).timestamp():
-                    stops[last_slot] = end
-        add(device, modes, DDBCInstruction, first_execution=first, stops=stops)
+        if not task.appliance_inputs:
+            running = appliance_running(task, plan, number)
+            modes = [
+                (ApplianceOperationMode.RUN if run else ApplianceOperationMode.OFF, 1.0)
+                for run in running
+            ]
+            add(device, modes, DDBCInstruction)
+            continue
+        periods = appliance_periods(task, plan, number)
+        if not periods or periods[0][0].timestamp() > task.grid.observation.timestamp():
+            emit(device, DDBCInstruction, start, ApplianceOperationMode.OFF, 1.0)
+        for begin, end in periods:
+            emit(device, DDBCInstruction, begin, ApplianceOperationMode.RUN, 1.0)
+            if end.timestamp() < task.grid.slot_start(task.problem.slots).timestamp():
+                emit(device, DDBCInstruction, end, ApplianceOperationMode.OFF, 1.0)
     if not result.instructions:
         result.valid_from = start
     # Mode instructions last until superseded, within the horizon of this plan.
@@ -596,7 +760,7 @@ def _plan_from_modes(
     task: PlanningTask,
     battery_modes_by_id: dict[str, list[tuple[str, float]]],
     vehicle_modes_by_id: dict[str, list[tuple[str, float]]],
-    running_by_id: dict[str, np.ndarray],
+    starts_by_id: dict[str, list[int]],
     heat_by_id: dict[str, np.ndarray],
 ) -> Plan:
     plan = Plan.idle(task.problem)
@@ -611,7 +775,7 @@ def _plan_from_modes(
         for slot, (mode, factor) in enumerate(vehicle_modes_by_id[device]):
             plan.vehicle_charge[number, slot] = vehicle_level(mode, factor)
     for number, device in enumerate(task.appliance_ids):
-        starts = appliance_starts_from_running(task, number, running_by_id[device])
+        starts = starts_by_id[device]
         plan.appliance_starts[number, :] = -1
         if len(starts) > plan.appliance_starts.shape[1]:
             raise ValueError(f"Appliance {device} has more runs than planned cycles.")
@@ -642,8 +806,11 @@ def plan_from_frames(
             modes.append(active[0])
         return modes
 
-    running = {
-        device: solution[f"{device}_run_op_mode"].to_numpy() == 1.0 for device in task.appliance_ids
+    starts_by_id = {
+        device: appliance_starts_from_running(
+            task, number, solution[f"{device}_run_op_mode"].to_numpy() == 1.0
+        )
+        for number, device in enumerate(task.appliance_ids)
     }
     heat: dict[str, np.ndarray] = {}
     for info in task.thermal:
@@ -654,7 +821,7 @@ def plan_from_frames(
         task,
         {d: modes_of(d, BatteryOperationMode) for d in task.battery_ids},
         {d: modes_of(d, BatteryOperationMode) for d in task.vehicle_ids},
-        running,
+        starts_by_id,
         heat,
     )
 
@@ -670,11 +837,14 @@ def plan_from_instructions(
     if starts and task.grid.first_slot_fraction < 1.0:
         starts[0] = task.grid.observation.timestamp()
 
-    def per_slot(device: str) -> list[tuple[str, float]]:
-        own = sorted(
+    def own_instructions(device: str) -> list[Any]:
+        return sorted(
             (i for i in instructions.instructions if i.resource_id == device),
             key=lambda i: i.execution_time.timestamp(),
         )
+
+    def per_slot(device: str) -> list[tuple[str, float]]:
+        own = own_instructions(device)
         if not own:
             raise ValueError(f"The plan has no instruction for {device}.")
         modes: list[tuple[str, float]] = []
@@ -688,10 +858,20 @@ def plan_from_instructions(
             modes.append((str(chosen.operation_mode_id), float(chosen.operation_mode_factor)))
         return modes
 
-    running = {
-        device: np.array([mode == ApplianceOperationMode.RUN for mode, _ in per_slot(device)])
-        for device in task.appliance_ids
-    }
+    def cycle_starts(number: int, device: str) -> list[int]:
+        if not task.appliance_inputs:
+            running = [mode == ApplianceOperationMode.RUN for mode, _ in per_slot(device)]
+            return appliance_starts_from_running(task, number, np.array(running))
+        own = own_instructions(device)
+        ends = [i.execution_time.timestamp() for i in own[1:]]
+        ends.append(task.grid.slot_start(slots).timestamp())
+        periods = [
+            (i.execution_time.timestamp(), end)
+            for i, end in zip(own, ends, strict=True)
+            if i.operation_mode_id == ApplianceOperationMode.RUN
+        ]
+        return appliance_starts_from_periods(task, number, periods)
+
     heat_by_id = {
         info.source_id: np.asarray((heat or {}).get(info.source_id, np.zeros(slots)), dtype=float)
         for info in task.thermal
@@ -700,7 +880,7 @@ def plan_from_instructions(
         task,
         {d: per_slot(d) for d in task.battery_ids},
         {d: per_slot(d) for d in task.vehicle_ids},
-        running,
+        {device: cycle_starts(n, device) for n, device in enumerate(task.appliance_ids)},
         heat_by_id,
     )
 

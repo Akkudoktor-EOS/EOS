@@ -187,8 +187,9 @@ class PlanningProblem:
                 nan if self.grid.export_limit_w is None else self.grid.export_limit_w,
             ]
         )
+        # Not cut at the ceiling: a battery above it, e.g. after a periodic full charge, holds the
+        # energy. The ceiling only bars further charging.
         initial_soc = fields[:, 5] / 100 * fields[:, 0]
-        max_soc = fields[:, 7] / 100 * fields[:, 0]
         cache = {
             "constants": constants,
             "storage_fields": fields,
@@ -205,7 +206,7 @@ class PlanningProblem:
             "load_axis": axis,
             "load_levels": levels,
             "load_values": values,
-            "initial_soc_wh": np.minimum(initial_soc, max_soc),
+            "initial_soc_wh": initial_soc,
         }
         object.__setattr__(self, "_kernel_cache", cache)
         return cache

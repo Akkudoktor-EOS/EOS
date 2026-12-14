@@ -60,6 +60,12 @@ Creates a dictionary like this:
 }
 ```
 
+### Time zone
+
+A time without a UTC offset, in the data as well as in the query parameters, is local time at the
+configured location (`general.latitude`, `general.longitude`). The time zone of the computer or the
+container that runs EOS does not matter. Add the offset to be independent of the location.
+
 ## Load Measurement
 
 The EOS measurement store provides for storing energy meter readings of loads.

@@ -24,6 +24,7 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 
 import akkudoktoreos
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.profile.batteryprofile import BatteryProfileSettings
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
 from akkudoktoreos.devices.settings.batteryresolution import BatterySocRangeError
@@ -32,6 +33,7 @@ from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.objective import Objective
 from akkudoktoreos.optimization.planner import run_planning, warm_start_of
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
+from akkudoktoreos.optimization.request.devices import pooled_charge_rates
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan
 from akkudoktoreos.server.rest.optimizecompat import (
     ConfiguredCompatibilityPlanningRequest,
@@ -483,6 +485,31 @@ async def test_model_limits_identify_the_reference_for_control_factors(
     assert limits["ev1"].max_charge_power_w == task.problem.vehicles[0].max_charge_power_w
     assert limits["bat1"].max_discharge_power_w == task.problem.batteries[0].max_discharge_power_w
     assert limits["bat1"].min_soc_percentage == task.problem.batteries[0].min_soc_pct
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("start", "duration_h", "expected"),
+    [
+        ("2026-09-16T10:45:00+02:00", 1.5, 2),  # 12:15
+        ("2026-09-16T10:45:00+02:00", 1.25, 2),  # 12:00
+        ("2026-09-16T10:45:00+02:00", 1.0, 1),  # 11:45
+        ("2026-09-16T10:00:00+02:00", 1.5, 1),  # 11:30
+    ],
+)
+async def test_a_duration_until_departure_counts_from_the_planning_time(
+    config_eos: ConfigEOS, fake_measurement: Any, start: str, duration_h: float, expected: int
+) -> None:
+    devices = {
+        "batteries": {"bat1": BATTERY},
+        "electric_vehicles": {"ev1": {**VEHICLE, "min_soc_max_duration_h": duration_h}},
+        "inverters": {
+            "inv1": {"battery_id": "bat1", "profile_adjustment": {"nominal_power_w": 8000}}
+        },
+    }
+    task = await resolve_task(config_eos, devices, {"bat1": 50, "ev1": 30}, start=start)
+    target = task.objective.vehicle_targets[0]
+    assert target is not None and target.deadline_slot == expected
 
 
 @pytest.mark.asyncio
@@ -1057,3 +1084,30 @@ async def test_the_empty_range_of_a_vehicle_does_not_cancel_the_run(
     )
     assert task.objective.vehicle_targets[0].target_soc_pct == 10.0
     assert task.problem.vehicles[0].max_soc_pct == 95.0
+
+
+class TestPooledChargeRates:
+    """The grid charge levels of the tail, where the batteries are one."""
+
+    @staticmethod
+    def unit(power_w: float, *rates: float) -> StorageParams:
+        """Return a battery with a charge power and its levels."""
+        return StorageParams(capacity_wh=1000.0, max_charge_power_w=power_w, charge_rates=rates)
+
+    @pytest.mark.parametrize(
+        ("units", "expected"),
+        [
+            ([(1000.0, 0.0, 0.5, 1.0), (3000.0, 0.0, 0.5, 1.0)], (0.5, 1.0)),
+            # The larger battery may not charge from the grid: 1 of 4 kW.
+            ([(1000.0, 0.0, 1.0), (3000.0, 0.0)], (0.25,)),
+            # At 0.5 only the first, at 1.0 the first with 0.5 and the second with 1.0.
+            ([(1000.0, 0.0, 0.5), (3000.0, 0.0, 1.0)], (0.125, 0.875)),
+            ([(1000.0, 0.0), (3000.0, 0.0)], ()),
+            ([], ()),
+        ],
+    )
+    def test_no_battery_charges_above_its_own_levels(
+        self, units: list[tuple[float, ...]], expected: tuple[float, ...]
+    ) -> None:
+        pooled = pooled_charge_rates([self.unit(*values) for values in units])
+        assert pooled == pytest.approx(expected)

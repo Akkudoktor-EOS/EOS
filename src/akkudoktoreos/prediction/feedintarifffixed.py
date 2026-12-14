@@ -76,16 +76,9 @@ class FeedInTariffFixed(FeedInTariffProvider):
         if time_windows_seq is None or not time_windows_seq.windows:
             warning_msg = f"No time windows configured for `{raw_prediction_key}`, defaulting to 0."
             logger.warning(warning_msg)
-            # Store two values to have a default interval to be used by _apply_fees
-            end_datetime = start_datetime + interval
-            await self.update_value(start_datetime, raw_prediction_key, 0.0)
-            await self.update_value(end_datetime, raw_prediction_key, 0.0)
-            self.highest_orig_datetime = end_datetime
-            await self._store_gross_series(
-                start_datetime=start_datetime,
-                end_datetime=end_datetime + to_duration("1 second"),
-            )
-            return
+            # An empty sequence gives 0 for the whole horizon, so no tariff of an earlier
+            # schedule stays.
+            time_windows_seq = ValueTimeWindowSequence()
 
         logger.debug(
             f"Generating {prediction_key} for {total_hours} hours starting at {start_datetime}"

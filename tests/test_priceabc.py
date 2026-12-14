@@ -314,3 +314,56 @@ class TestPricePredictionProviderBaseStoreGrossSeries:
         mock_key_to_raw_series.assert_awaited_once_with(
             key="test_price_raw_wh", start_datetime=None, end_datetime=None
         )
+
+
+class TestPricePredictionProviderBaseFeeGrid:
+    """Coarse raw prices get the fees of every quarter-hour."""
+
+    @staticmethod
+    def quarter_hour_fees(start, hours: int) -> pd.DataFrame:
+        index = pd.date_range(start, periods=hours * 4, freq="15min")
+        return pd.DataFrame(
+            {
+                "test_fee_amt_wh": [0.1, 0.2, 0.3, 0.4] * hours,
+                "test_fee_percent_amt": 0.0,
+            },
+            index=index,
+        )
+
+    @pytest.mark.asyncio
+    async def test_hourly_prices_keep_quarter_hour_fees(self, monkeypatch, provider):
+        start = to_datetime("2024-01-01 00:00:00", in_timezone="Europe/Berlin")
+        mock = _patch_keys_to_dataframe(monkeypatch, provider, self.quarter_hour_fees(start, 2))
+        raw = pd.Series([1.0, 2.0], index=pd.date_range(start, periods=2, freq="1h"))
+
+        gross = await provider._apply_fees(raw)
+
+        # Including the whole last hour.
+        assert gross.tolist() == pytest.approx([1.1, 1.2, 1.3, 1.4, 2.1, 2.2, 2.3, 2.4])
+        assert mock.call_args.kwargs["fill_method"] == "ffill"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("fills_gaps", [True, False])
+    async def test_missing_slot(self, monkeypatch, provider, fills_gaps):
+        """A provider of published prices only must not get a price for a missing slot."""
+        start = to_datetime("2024-01-01 00:00:00", in_timezone="Europe/Berlin")
+        _patch_keys_to_dataframe(monkeypatch, provider, self.quarter_hour_fees(start, 1) * 0.0)
+        monkeypatch.setattr(_PriceProviderForTest, "_fills_gaps", fills_gaps)
+        index = pd.date_range(start, periods=4, freq="15min").delete(1)
+
+        gross = await provider._apply_fees(pd.Series([1.0, 3.0, 4.0], index=index))
+
+        missing = 1.0 if fills_gaps else float("nan")
+        assert gross.tolist() == pytest.approx([1.0, missing, 3.0, 4.0], nan_ok=True)
+
+    @pytest.mark.asyncio
+    async def test_published_prices_with_gaps_only(self, monkeypatch, provider):
+        """The spacing of incomplete prices is not the slot length of the source."""
+        start = to_datetime("2024-01-01 00:00:00", in_timezone="Europe/Berlin")
+        _patch_keys_to_dataframe(monkeypatch, provider, self.quarter_hour_fees(start, 1) * 0.0)
+        monkeypatch.setattr(_PriceProviderForTest, "_fills_gaps", False)
+        index = pd.date_range(start, periods=2, freq="30min")
+
+        gross = await provider._apply_fees(pd.Series([1.0, 3.0], index=index))
+
+        assert gross.tolist() == pytest.approx([1.0, float("nan"), 3.0], nan_ok=True)

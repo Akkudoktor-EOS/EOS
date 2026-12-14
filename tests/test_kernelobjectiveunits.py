@@ -5,7 +5,7 @@ excess energy, and batches and partial runs give the same objective as the singl
 """
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -400,9 +400,9 @@ def test_batch_matches_single_runs(break_even_problem: bool) -> None:
     for index, plan in enumerate(plans):
         single = objective.evaluate(plan, simulate(problem, plan))
         for name in PARTS:
-            assert getattr(batch, name)[index] == pytest.approx(
-                getattr(single, name), abs=1e-12
-            ), name
+            assert getattr(batch, name)[index] == pytest.approx(getattr(single, name), abs=1e-12), (
+                name
+            )
     totals = batch.total_eur
     assert np.all(np.isfinite(totals)) and np.ptp(totals) > 0.0
     assert batch.vehicle_target_penalty_eur.max() > 0.0
@@ -620,12 +620,39 @@ def test_batch_and_partial_runs_give_the_same_value() -> None:
         result = simulate(problem, plan)
         single = objective.evaluate(plan, result)
         for name in PARTS:
-            assert getattr(batch, name)[index] == pytest.approx(
-                getattr(single, name), abs=1e-12
-            ), name
+            assert getattr(batch, name)[index] == pytest.approx(getattr(single, name), abs=1e-12), (
+                name
+            )
         for start in (1, 30, 60):
             partial = objective.evaluate(
                 plan, simulate(problem, plan, start, result.soc_wh[:, start])
             )
             assert partial.vehicle_value_eur == pytest.approx(single.vehicle_value_eur, abs=1e-12)
     assert np.ptp(batch.vehicle_value_eur) > 0.0
+
+
+@pytest.mark.parametrize("mode", ["FIXED", "AUTO"])
+def test_a_battery_below_its_minimum_takes_nothing_from_the_value_of_the_others(
+    mode: Literal["FIXED", "AUTO"],
+) -> None:
+    """A battery with unknown state of charge counts as 0 %, i.e. below its minimum."""
+    settings = ObjectiveSettings(
+        terminal_value=TerminalValueSettings(mode=mode, fixed_price_per_wh=3e-4, window_slots=48)
+    )
+    credits = []
+    for soc in (10.0, 0.0):  # at the minimum and below it
+        problem = make_problem((battery(soc=60.0), battery(soc=soc)))
+        objective = Objective(problem, settings)
+        final = np.array([4_800.0, soc / 100 * 8_000.0])
+        energy = objective.terminal_energy_wh(final)
+        assert energy == pytest.approx(objective.terminal_energy_wh(np.array([4_800.0, 800.0])))
+        credit = objective.terminal_credit(final)
+        assert objective.terminal_credit_many(final[None, :])[0] == pytest.approx(credit)
+        # The objective itself: a plan without any flow leaves the states as they are.
+        still = replace(problem, pv_wh=np.zeros(SLOTS), load_wh=np.zeros(SLOTS))
+        plan = Plan.idle(still)
+        breakdown = objective.evaluate(plan, simulate(still, plan))
+        assert breakdown.terminal_value_eur == pytest.approx(credit)
+        credits.append(credit)
+    assert credits[0] > 0.0
+    assert credits[1] == pytest.approx(credits[0])

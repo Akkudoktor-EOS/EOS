@@ -238,6 +238,22 @@ class MeasurementDataRecord(DataRecord):
         """Only the typed sample path writes quality, never numeric import paths."""
         return [key for key in super().record_keys_writable() if key != "sample_quality"]
 
+    def __setattr__(self, key: str, value: Any) -> None:
+        """Set a field or channel value.
+
+        The quality describes the replaced reading: a new channel value has none until it is
+        given, see `Measurement.import_samples`.
+        """
+        super().__setattr__(key, value)
+        if key not in type(self).model_fields:
+            self.sample_quality.pop(key, None)
+
+    def __delattr__(self, key: str) -> None:
+        """Delete a field or channel value together with its quality."""
+        super().__delattr__(key)
+        if key not in type(self).model_fields:
+            self.sample_quality.pop(key, None)
+
     @classmethod
     def configured_data_keys(cls) -> Optional[list[str]]:
         """Return the keys for the configured field like data."""
@@ -633,6 +649,37 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             is not None
         ]
 
+    async def latest_reading(
+        self, key: str, target_datetime: DateTime, max_age: Duration
+    ) -> Optional[float]:
+        """Latest valid reading of a channel at or before a datetime.
+
+        Readings that are not finite numbers or are marked invalid or unavailable are
+        skipped (`valid_reading`), so an older valid reading within ``max_age`` counts.
+
+        Args:
+            key: Measurement key.
+            target_datetime: Datetime the reading is looked up for.
+            max_age: Oldest age of the reading relative to ``target_datetime`` (inclusive).
+
+        Returns:
+            The reading, or None if there is no valid one in the period.
+
+        Raises:
+            KeyError: If ``key`` is not a measurement key.
+        """
+        self._validate_key(key)
+        target = to_datetime(target_datetime)
+        latest: Optional[float] = None
+        async for record in self.db_iterate_records(
+            DatabaseTimestamp.from_datetime(target - max_age),
+            self._db_timestamp_after(DatabaseTimestamp.from_datetime(target)),
+        ):
+            value = valid_reading(record.configured_data.get(key), record.sample_quality.get(key))
+            if value is not None:
+                latest = value
+        return latest
+
     async def keys_valid_datetimes(
         self, keys: list[str], start_datetime: DateTime, end_datetime: DateTime
     ) -> dict[str, list[DateTime]]:
@@ -962,18 +1009,26 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         """
         # Use db storage if available
         saved_to_db = await DataSequence.save(self)
-        if not saved_to_db:
-            measurement_file_path = self._measurement_file_path()
-            if measurement_file_path is None:
-                return False
-            try:
-                measurement_file_path.write_text(
-                    self.model_dump_json(indent=4),
-                    encoding="utf-8",
-                    newline="\n",
-                )
-            except Exception as e:
-                logger.exception("Cannot save measurements")
+        if saved_to_db or self.db_enabled:
+            # Nothing to write is no failure. A file besides the database would become outdated
+            # and restore deleted measurements when the database is empty.
+            return True
+        measurement_file_path = self._measurement_file_path()
+        if measurement_file_path is None:
+            return False
+        # Write a new file first: a failed write must not damage the previous snapshot.
+        temporary_path = measurement_file_path.with_suffix(".json.tmp")
+        try:
+            temporary_path.write_text(
+                self.model_dump_json(indent=4),
+                encoding="utf-8",
+                newline="\n",
+            )
+            temporary_path.replace(measurement_file_path)
+        except Exception:
+            logger.exception("Cannot save measurements")
+            temporary_path.unlink(missing_ok=True)
+            return False
         return True
 
     async def load(self) -> bool:

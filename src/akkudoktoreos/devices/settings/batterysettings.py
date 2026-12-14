@@ -93,6 +93,7 @@ from akkudoktoreos.config.configabc import (
     ConfigScope,
     SettingsBaseModel,
     ValueTimeWindowSequence,
+    to_site_datetime,
 )
 from akkudoktoreos.devices.devicesabc import validate_soc_value_steps
 from akkudoktoreos.devices.settings import batterymeasurement
@@ -126,7 +127,7 @@ from akkudoktoreos.measurement.batterycapacity import (
     BatteryCapacityEstimate,
     BatteryCapacityEstimationSettings,
 )
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime
 
 if TYPE_CHECKING:
     from akkudoktoreos.devices.models.storage import StorageParams
@@ -328,7 +329,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         default=50,
         gt=0,
         json_schema_extra={
-            "description": "Minimum charging power [W].",
+            "description": (
+                "Minimum charging power [W]. Charge rates below it at the highest charging "
+                "power are not planned."
+            ),
             "examples": [50],
         },
     )
@@ -479,7 +483,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     def resolve_power_curves(
         self, operating_parameters: BatteryOperatingParameters
-    ) -> Optional[BatteryPowerCurves]:
+    ) -> BatteryPowerCurves:
         """Evaluate the battery profile over the whole SoC range.
 
         The profile is evaluated at the temperature of the operating parameters,
@@ -491,8 +495,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 capacity.
 
         Returns:
-            The power curves, or None if the profile allows no charging at any
-            SoC at this temperature.
+            The power curves. A direction the profile inhibits at this
+            temperature has 0 W at every SoC.
 
         Raises:
             BatteryResolutionError: If the profile cannot be loaded or its
@@ -502,7 +506,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     def _power_curves(
         self, operating_parameters: BatteryOperatingParameters, profile: "BatteryProfile"
-    ) -> Optional[BatteryPowerCurves]:
+    ) -> BatteryPowerCurves:
         """Evaluate a loaded profile like ``resolve_power_curves``."""
         try:
             return resolve_battery_power_curves(
@@ -552,8 +556,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         With power curves from the profile, the rated powers are the highest
         powers over SoC; the per-SoC tables limit them in the simulation.
-        Without (no profile, or the profile allows no charging at this
-        temperature), the powers resolved at the operating point apply.
+        Without (no profile, or its limits cannot be converted to power), the
+        powers resolved at the operating point apply.
         """
         curves = None
         if profile is not None:
@@ -1087,7 +1091,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "description": (
                 "Absolute moment by which 'min_soc_percentage' has to be "
                 "reached (departure time). A date time without timezone is read "
-                "as local time. None means end of the optimization horizon."
+                "as local time of the configured location ('general.timezone'). None means end of the optimization horizon."
             ),
             "examples": [None, "2026-07-16T07:00:00+02:00"],
         },
@@ -1119,7 +1123,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "reached is no limit. 'min_soc_deadline_datetime' only sets when the target "
                 "has to be reached. If the deadline is not after this moment, the target "
                 "applies at the end of the optimization horizon, with a warning. A date time "
-                "without timezone is read as local time. None means the vehicle can charge "
+                "without timezone is read as local time of the configured location "
+                "('general.timezone'). None means the vehicle can charge "
                 "from the start of the optimization."
             ),
             "examples": [None, "2026-07-15T20:00:00+02:00"],
@@ -1146,10 +1151,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     @field_validator("min_soc_deadline_datetime", "charge_start_datetime", mode="before")
     @classmethod
     def transform_deadline_to_datetime(cls, value: Any) -> Optional[DateTime]:
-        """Accept the usual date time representations, naive input is local time."""
+        """Accept the usual date time representations, naive input is local time at the site."""
         if value is None:
             return None
-        return to_datetime(value)
+        return to_site_datetime(value)
 
     # ------------------------------------------------------------------
     # Periodic full charge (stationary batteries)
@@ -1379,6 +1384,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             if self.charge_rates is not None and len(self.charge_rates)
             else DEFAULT_CHARGE_RATES
         )
+        # Levels the device cannot run are no choice of the plan (0 = no charging stays).
+        least_w = self.min_charge_power_w or 0.0
+        rates = tuple(
+            r for r in rates if r == 0.0 or (max_charge > 0.0 and r * max_charge >= least_w - 1e-6)
+        ) or (0.0,)
         return StorageParams(
             capacity_wh=float(p.capacity_wh),
             initial_soc_pct=float(initial_soc_percentage),

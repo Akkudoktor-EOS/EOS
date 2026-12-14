@@ -75,7 +75,10 @@ class RuntimeForecasts(PydanticBaseModel):
 
 
 class BlockedInterval(PydanticBaseModel):
-    """A period in which a heat source must not run (a block by the user or the grid operator)."""
+    """A period in which a heat source must not run (a block by the user or the grid operator).
+
+    A time without timezone is local time of the configured location (``general.timezone``).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -161,7 +164,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                     ApplianceSchedule(
                         tuple(np.asarray(run.allowed_starts, dtype=np.int64) for run in item.runs)
                         or (np.zeros(0, dtype=np.int64),),
-                        item.min_gap_slots,
+                        item.separation.slots,
+                        item.separation.after_now,
                     )
                     for item in devices.appliance_inputs
                 )
@@ -272,12 +276,19 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             for index in range(len(problem.batteries))
         ]
         shared_export_levels = set.intersection(*export_levels) if export_levels else set()
+        # Local discharge of the pool: each battery at its own highest ceiling.
+        discharge_w = sum(unit.max_discharge_power_w for unit in problem.batteries)
+        ceiling_w = sum(
+            unit.max_discharge_power_w * max(search.discharge_levels_of(index), default=0.0)
+            for index, unit in enumerate(problem.batteries)
+        )
         terminal = TerminalValueSettings(
             mode="AUTO" if auto else "FIXED",
             fixed_price_per_wh=settings.terminal_value_euro_per_kwh / 1000,
             lookahead=grid.requested_tail_slots > 0,
             window_slots=window_slots,
             tail_charge_rates=devices.charge_rates,
+            tail_discharge_limit=ceiling_w / discharge_w if discharge_w > 0.0 else 1.0,
             tail_export_rates=tuple(sorted(shared_export_levels, reverse=True)),
             tail_pv_charge_switchable=all(
                 search.pv_switchable_of(index) for index in range(len(problem.batteries))

@@ -48,6 +48,9 @@ def test_hourly_legacy_request_only_uses_body(ems_world, config_eos, monkeypatch
     assert result["eautocharge_hours_float"] == result["ev_charge_hours_float"]
     assert result["eauto_obj"] == result["ev_obj"]
     assert "max_discharge_power_w" not in result["ev_obj"]
+    # The state of charge at the end, not the one at the start of the simulation
+    last_slot_wh = result["result"]["ev_soc_per_hour"][-1] / 100 * result["ev_obj"]["capacity_wh"]
+    assert result["ev_obj"]["soc_wh"] >= last_slot_wh - 1.0
     expected_soc = raw.get("pv_akku", raw.get("pv_battery"))["initial_soc_percentage"]
     assert result["result"]["battery_soc_per_hour"][0] == expected_soc
     assert result["result"]["Electricity_price"] == raw["ems"]["strompreis_euro_pro_wh"][10:]

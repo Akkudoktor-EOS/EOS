@@ -133,7 +133,7 @@ class ElecPriceAkkudoktor(ElecPriceProvider):
         if not self.ems_start_datetime:
             raise ValueError(f"Start DateTime not set: {self.ems_start_datetime}")
 
-        akkudoktor_data = self._request_forecast(force_update=force_update)  # type: ignore
+        akkudoktor_data = await self._run_request(self._request_forecast, force_update=force_update)
 
         # Assumption that all lists are the same length and are ordered chronologically
         # in ascending order and have the same timestamps.
@@ -175,7 +175,8 @@ class ElecPriceAkkudoktor(ElecPriceProvider):
         # wholesale-price signal, never on fee-inclusive values.
         history = await self.key_to_array(
             key="elecprice_marketprice_raw_wh",
-            end_datetime=highest_orig_datetime,
+            # The end is exclusive: include the last published slot.
+            end_datetime=highest_orig_datetime.add(hours=1),
             fill_method="linear",
         )
 
