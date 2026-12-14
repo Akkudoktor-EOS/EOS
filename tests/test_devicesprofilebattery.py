@@ -27,6 +27,9 @@ from akkudoktoreos.devices.profile.batteryprofile import (
     PrecomputedEfficiencyCurve,
     Units,
 )
+from akkudoktoreos.devices.profile.batteryprofileruntime import (
+    reference_max_charge_crate,
+)
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
 
 # --- helpers -------------------------------------------------------------
@@ -1465,3 +1468,36 @@ class TestStrictProfile:
         assert profile.units.limit == "C-rate"
         assert profile.technical_min_soc_percent == 0.0
         assert profile.technical_max_soc_percent == 100.0
+
+
+class TestCompiledMatchesReference:
+    """The compiled limit maps keep the semantics of the document."""
+
+    @pytest.mark.parametrize(
+        ("interpolation", "out_of_range"),
+        [
+            (Interpolation.BILINEAR, OutOfRangeBehavior.CLAMP_TO_NEAREST),
+            (Interpolation.BILINEAR, OutOfRangeBehavior.REJECT),
+            (Interpolation.NONE, OutOfRangeBehavior.CLAMP_TO_NEAREST),
+        ],
+    )
+    def test_boundaries_and_points_between(self, interpolation, out_of_range):
+        document = make_limits(
+            charge_values=[[0.2, 0.6], [0.4, 1.0]],
+            discharge_values=make_grid(2, 2, 0.5),
+            axes=Axes(temperature_degC=[0.5, 25.5], soc_percent=[10, 90]),
+            interpolation=interpolation,
+            out_of_range_behavior=out_of_range,
+        )
+        charge_map, _ = document.precompute_charge_discharge_limit_map()
+        points = [(t, s) for t in (0.5, 12.5, 25.5) for s in (0.0, 10.0, 50.0, 90.0, 100.0)]
+        points += [(25.4, 90.0)] if interpolation is Interpolation.NONE else []
+
+        expected = [reference_max_charge_crate(document, t, s) for t, s in points]
+        single = [charge_map.lookup(t, s) for t, s in points]
+        many = charge_map.lookup_many(*np.array(points).T)
+
+        assert [value is None for value in single] == [value is None for value in expected]
+        reference = np.array(expected, dtype=float)
+        np.testing.assert_allclose(np.array(single, dtype=float), reference, atol=0.02)
+        np.testing.assert_allclose(many, reference, atol=0.02)
