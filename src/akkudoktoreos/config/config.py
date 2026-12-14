@@ -297,6 +297,7 @@ def _file_planning(file: dict[str, Any], higher: list[dict[str, Any]]) -> dict[s
             planning = merged(sources, section="")
             for section in ("genetic", "genetic0"):
                 planning.pop(section, None)
+            planning.setdefault("algorithm", "GENETIC")  # Not the defaults without a section
             return normalize_optimization_settings(planning)
 
     def added(values: dict[str, Any], others: dict[str, Any]) -> dict[str, Any]:

@@ -980,6 +980,31 @@ class TestConfigEOS:
 
         assert config_eos_file.optimization.horizon_hours == 36
 
+    def test_revert_settings_drops_file_values_beside_an_invalid_section(
+        self, config_eos_file, monkeypatch
+    ):
+        """The former hours of the environment do not stand for other planning values."""
+        default = config_eos_file.optimization.model_copy()
+        monkeypatch.setenv("EOS_OPTIMIZATION__GENETIC__PENALTIES", "not-json")
+        monkeypatch.setenv("EOS_OPTIMIZATION__HOURS", "36")
+        write_config_file(
+            config_eos_file,
+            {
+                "optimization": {
+                    "algorithm": "GENETIC0",
+                    "tail_horizon_hours": 0,
+                    "terminal_value_mode": "FIXED",
+                }
+            },
+        )
+        assert config_eos_file.optimization.tail_horizon_hours == 0
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.tail_horizon_hours == default.tail_horizon_hours
+        assert config_eos_file.optimization.terminal_value_mode == default.terminal_value_mode
+
     def test_revert_settings_after_the_file_selected_another_section(
         self, config_eos_file, monkeypatch
     ):

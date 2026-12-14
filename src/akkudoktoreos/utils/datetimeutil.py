@@ -1323,7 +1323,7 @@ def to_duration(
                 # It's a DateTime, calculate duration from start of day
                 parsed_datetime = cast(pendulum.DateTime, parsed)
                 duration = parsed_datetime - parsed_datetime.start_of("day")
-        except pendulum.parsing.exceptions.ParserError as e:
+        except (pendulum.parsing.exceptions.ParserError, ArithmeticError) as e:
             logger.trace(f"Invalid Pendulum time string format '{input_value}': {e}")
 
             # Mitigate ReDoS vulnerability (#494) by checking input string length.
@@ -1350,18 +1350,18 @@ def to_duration(
                 word for word in re.findall(r"[\d.]+|[^\W\d]+|[^\s,]", input_value) if word != "and"
             ]
             try:
-                if not words:
+                # A dot at the edge of a number is a separator that is not understood.
+                if not words or any(word[0] == "." or word[-1] == "." for word in words):
                     raise ValueError("No duration")
                 total_seconds = sum(
                     float(value) * time_units[unit]
                     for value, unit in zip(words[::2], words[1::2], strict=True)
                 )
-            except (KeyError, ValueError) as ex:
+                duration = pendulum.duration(seconds=total_seconds)
+            except (KeyError, OverflowError, ValueError) as ex:  # Overflow: "inf hours"
                 error_msg = f"Invalid time string format '{input_value}'"
                 logger.error(error_msg)
                 raise ValueError(error_msg) from ex
-
-            duration = pendulum.duration(seconds=total_seconds)
 
     else:
         error_msg = f"Unsupported input type: {type(input_value)}"
