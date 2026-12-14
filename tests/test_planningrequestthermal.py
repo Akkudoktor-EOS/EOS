@@ -10,7 +10,7 @@ configuration there is no thermal device.
 
 import re
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 import pandas as pd
@@ -26,6 +26,7 @@ from akkudoktoreos.measurement.quality import MeasurementSample
 from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.request import PlanningRequest
 from akkudoktoreos.optimization.request.devices import DeviceResolver
+from akkudoktoreos.optimization.request.grid import build_time_grid
 from akkudoktoreos.optimization.request.thermal import ThermalResolver
 from akkudoktoreos.optimization.solution import solution_frames, thermal_plans_of
 from akkudoktoreos.prediction.presence import PresenceEstimate
@@ -619,6 +620,29 @@ async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_dev
             extra=THERMAL,
             request_extra={"heat_source_blocks": {"ghost": [block]}},
         )
+
+
+def test_blocks_without_a_site_are_utc(
+    config_eos: ConfigEOS, set_other_timezone: Callable[[str], str]
+) -> None:
+    """A location without coordinates has no time zone; the one of the host never counts."""
+    from akkudoktoreos.optimization.request import BlockedInterval
+
+    set_other_timezone("Asia/Tokyo")
+    config_eos.merge_settings_from_dict(
+        {"general": {"latitude": None, "longitude": None}, **THERMAL, "devices": DEVICES}
+    )
+    block = BlockedInterval.model_validate({"start": "2026-09-16T07:30:00", "end": NOW})
+    grid = build_time_grid(
+        interval_seconds=3600,
+        horizon_hours=24,
+        tail_horizon_hours=0,
+        prediction_hours=48,
+        start=NOW,
+        observation=NOW,
+    )
+    ((start, _),) = ThermalResolver(grid, {"hp1": [block]}).blocks["hp1"]
+    assert start == to_datetime("2026-09-16T07:30:00Z")
 
 
 @pytest.mark.asyncio

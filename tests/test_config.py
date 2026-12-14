@@ -952,6 +952,28 @@ class TestConfigEOS:
         assert config_eos_file.general.version == __version__
         assert self.device_times(config_eos_file) == [expected] * 2
 
+    @pytest.mark.parametrize("host_timezone", ["UTC", "Asia/Tokyo"])
+    @pytest.mark.parametrize("source", ["file", "backup", "update"])
+    def test_device_times_without_a_site_are_utc(
+        self, config_eos_file, set_other_timezone, host_timezone, source
+    ):
+        """A location without coordinates has no time zone; the one of the host never counts."""
+        set_other_timezone(host_timezone)
+        site = {"latitude": None, "longitude": None}
+        if source == "update":
+            config_eos_file.merge_settings_from_dict(
+                {"general": site, "devices": self.DEVICE_TIMES}
+            )
+        else:
+            settings = {"general": {"version": "0.2.0", **site}, "devices": self.DEVICE_TIMES}
+            if source == "file":
+                write_config_file(config_eos_file, settings)
+            else:
+                self.write_backup(config_eos_file, settings)
+                config_eos_file.revert_settings("backup")
+
+        assert self.device_times(config_eos_file) == ["16 07:30"] * 2
+
     def test_revert_settings_keeps_environment_values(self, config_eos_file, monkeypatch):
         """A value of the environment stays, also if the config file holds one below it."""
         monkeypatch.setenv("EOS_OPTIMIZATION__HORIZON_HOURS", "30")

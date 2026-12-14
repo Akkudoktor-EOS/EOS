@@ -106,7 +106,8 @@ def to_site_datetime(value: Any) -> DateTime:
     """Convert a date input of the settings; without timezone it is local time at the site.
 
     The site is the configured location (``general.timezone``), not the host, which often runs
-    in UTC. Without a configuration, the time zone of the host applies.
+    in UTC. A location without time zone (no coordinates) means UTC. Only without any
+    configuration, the time zone of the host applies.
 
     Args:
         value: The date input, see ``to_datetime``. An explicit offset keeps its instant.
@@ -117,7 +118,8 @@ def to_site_datetime(value: Any) -> DateTime:
     general = _validated_general.get()
     if general is None:
         general = getattr(SettingsBaseModel.config, "general", None)
-    return to_wall_datetime(value, in_timezone=getattr(general, "timezone", None))
+    timezone = None if general is None else general.timezone or "UTC"
+    return to_wall_datetime(value, in_timezone=timezone)
 
 
 class TimeWindow(SettingsBaseModel):

@@ -177,7 +177,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             absences: Reported absences of this run, for the presence forecast.
         """
         self.grid = grid
-        zone = self.config.general.timezone
+        zone = self.config.general.timezone or "UTC"
         self.blocks = {
             source_id: [
                 (to_wall_datetime(p.start, zone), to_wall_datetime(p.end, zone)) for p in periods
