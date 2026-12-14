@@ -148,7 +148,8 @@ fallback values:
   capacity of its own, so the adjustment has to provide it.
 - **Power limits**: the profile limit maps give the maximum charge and discharge rate per
   temperature and SoC. The power limits of the adjustment can only lower them. At temperatures
-  outside the hard cutoffs of the profile charging or discharging is inhibited.
+  outside the hard cutoffs of the profile charging or discharging is inhibited. If only charging is
+  inhibited, e.g. in frost, OHMRAKEL42 still plans the discharge with its own limits.
 - **Efficiencies**: the profile efficiency curves at the charge and discharge power.
 
 OHMRAKEL42 evaluates the profile at the measured battery temperature, or at 25 °C if

@@ -672,12 +672,14 @@ def resolve_battery_power_curves(
     profile: "BatteryProfile",
     capacity_wh: int,
     temperature_degC: float,
-) -> Optional[BatteryPowerCurves]:
+) -> BatteryPowerCurves:
     """Evaluate the profile over the whole SoC range at one temperature.
 
     The power limits are capped by the model power limits of the profile and
     by the power limits of the profile adjustment, like the parameters resolved
-    by ``resolve_battery_parameters``.
+    by ``resolve_battery_parameters``. A direction the profile inhibits at this
+    temperature has a table of zeros and no efficiency curve; the limits of the
+    other direction still apply.
 
     Args:
         settings: Battery device settings.
@@ -686,8 +688,7 @@ def resolve_battery_power_curves(
         temperature_degC: Battery temperature to evaluate the profile at.
 
     Returns:
-        The power curves, or None if the profile allows no charging at any SoC
-        at this temperature.
+        The power curves.
 
     Raises:
         ValueError: If the profile limits cannot be converted to power (see
@@ -708,8 +709,6 @@ def resolve_battery_power_curves(
         ),
     )
     max_charge_power_w = max(charge_table)
-    if max_charge_power_w <= 0:
-        return None
     discharge_table = _power_limit_table_w(
         profile.max_discharge_crate,
         temperature_degC,

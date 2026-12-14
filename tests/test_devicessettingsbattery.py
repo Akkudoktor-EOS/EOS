@@ -1707,15 +1707,47 @@ class TestStoragePowerCurves:
         assert parameters.discharging_efficiency_curve is not None
         assert {e for _, e in parameters.charging_efficiency_curve} == {PROFILE_EFFICIENCY}
 
-    def test_no_tables_if_charging_is_inhibited_at_every_soc(self, make_profiled_settings):
-        profile = make_profile(hard_cutoffs=charge_inhibited_below_30())
+    def test_inhibited_charging_keeps_the_discharge_table(self, make_profiled_settings):
+        """A battery too cold to charge still has its discharge limits per SoC."""
+        discharge = [[0.0, 0.1, 0.2] + [0.4] * 7 for _ in range(10)]
+        profile = make_profile(discharge=discharge, hard_cutoffs=charge_inhibited_below_30())
         settings = make_profiled_settings(profile, capacity_wh=10000)
-        snapshot = self.snapshot(temperature_degC=20.0)
-        assert settings.resolve_power_curves(snapshot) is None
 
-        parameters = storage_params(settings, snapshot)
-        assert parameters.charge_power_limit_w_by_soc is None
-        assert parameters.max_charge_power_w == pytest.approx(snapshot.max_charge_power_w)
+        parameters = storage_params(settings)
+        assert parameters.max_charge_power_w == 0.0
+        assert set(parameters.charge_power_limit_w_by_soc) == {0.0}
+        assert parameters.charging_efficiency_curve is None
+        assert parameters.max_discharge_power_w == pytest.approx(4000.0)
+        assert [parameters.discharge_power_limit_w_by_soc[soc] for soc in (0, 5, 10, 50)] == (
+            pytest.approx([0.0, 1000.0, 2000.0, 4000.0])
+        )
+        assert parameters.discharging_efficiency_curve is not None
+
+    @pytest.mark.parametrize(
+        "least_w, expected",
+        [
+            (None, (0.0, 0.1, 0.5, 1.0)),
+            (300.0, (0.0, 0.1, 0.5, 1.0)),
+            (1400.0, (0.0, 0.5, 1.0)),
+            (3000.0, (0.0, 1.0)),
+        ],
+    )
+    def test_levels_below_the_minimum_charge_power_are_not_planned(self, least_w, expected):
+        settings = make_settings(
+            capacity_wh=10000,
+            charge_limit_w=3000.0,
+            charge_rates=[0.0, 0.1, 0.5, 1.0],
+            min_charge_power_w=least_w,
+        )
+        parameters = storage_params(settings)
+        assert parameters.max_charge_power_w == pytest.approx(3000.0)
+        assert parameters.charge_rates == expected
+
+    def test_no_charge_level_reaches_the_minimum_charge_power(self):
+        settings = make_settings(
+            capacity_wh=10000, charge_limit_w=3000.0, charge_rates=[0.1], min_charge_power_w=1400.0
+        )
+        assert storage_params(settings).charge_rates == (0.0,)
 
     def test_snapshot_without_profile_converts_without_tables(self, broken_profile_loader):
         """A snapshot resolved without profile is converted as is: no load, no abort."""

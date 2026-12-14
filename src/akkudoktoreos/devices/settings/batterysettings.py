@@ -328,7 +328,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         default=50,
         gt=0,
         json_schema_extra={
-            "description": "Minimum charging power [W].",
+            "description": (
+                "Minimum charging power [W]. Charge rates below it at the highest charging "
+                "power are not planned."
+            ),
             "examples": [50],
         },
     )
@@ -479,7 +482,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     def resolve_power_curves(
         self, operating_parameters: BatteryOperatingParameters
-    ) -> Optional[BatteryPowerCurves]:
+    ) -> BatteryPowerCurves:
         """Evaluate the battery profile over the whole SoC range.
 
         The profile is evaluated at the temperature of the operating parameters,
@@ -491,8 +494,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 capacity.
 
         Returns:
-            The power curves, or None if the profile allows no charging at any
-            SoC at this temperature.
+            The power curves. A direction the profile inhibits at this
+            temperature has 0 W at every SoC.
 
         Raises:
             BatteryResolutionError: If the profile cannot be loaded or its
@@ -502,7 +505,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     def _power_curves(
         self, operating_parameters: BatteryOperatingParameters, profile: "BatteryProfile"
-    ) -> Optional[BatteryPowerCurves]:
+    ) -> BatteryPowerCurves:
         """Evaluate a loaded profile like ``resolve_power_curves``."""
         try:
             return resolve_battery_power_curves(
@@ -552,8 +555,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         With power curves from the profile, the rated powers are the highest
         powers over SoC; the per-SoC tables limit them in the simulation.
-        Without (no profile, or the profile allows no charging at this
-        temperature), the powers resolved at the operating point apply.
+        Without (no profile, or its limits cannot be converted to power), the
+        powers resolved at the operating point apply.
         """
         curves = None
         if profile is not None:
@@ -1379,6 +1382,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             if self.charge_rates is not None and len(self.charge_rates)
             else DEFAULT_CHARGE_RATES
         )
+        # Levels the device cannot run are no choice of the plan (0 = no charging stays).
+        least_w = self.min_charge_power_w or 0.0
+        rates = tuple(
+            r for r in rates if r == 0.0 or (max_charge > 0.0 and r * max_charge >= least_w - 1e-6)
+        ) or (0.0,)
         return StorageParams(
             capacity_wh=float(p.capacity_wh),
             initial_soc_pct=float(initial_soc_percentage),
