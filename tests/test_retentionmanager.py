@@ -699,3 +699,42 @@ class TestRetentionManager:
         manager.register("job1", MagicMock(), interval_attr="k", on_exception=handler)
         await manager._run_job(manager._jobs["job1"])
         handler.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_run_keeps_waiting_when_activation_condition_raises_first(self) -> None:
+        """A condition that raises on its first call is retried, not fatal."""
+        manager = make_manager()
+        calls = 0
+
+        def condition() -> bool:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("not reachable yet")
+            return True
+
+        ticked = asyncio.Event()
+
+        async def tick() -> None:
+            ticked.set()
+
+        with patch.object(manager, "tick", side_effect=tick):
+            task = asyncio.create_task(
+                manager.run(
+                    tick_interval=60.0,
+                    activation_condition=condition,
+                    activation_check_interval=0.001,
+                )
+            )
+            waiter = asyncio.create_task(ticked.wait())
+            try:
+                await asyncio.wait({task, waiter}, timeout=5.0, return_when=asyncio.FIRST_COMPLETED)
+                if task.done():
+                    task.result()  # surface the exception that ended run()
+                assert ticked.is_set(), "tick loop never started"
+            finally:
+                waiter.cancel()
+                task.cancel()
+                await asyncio.gather(task, waiter, return_exceptions=True)
+
+        assert calls == 2

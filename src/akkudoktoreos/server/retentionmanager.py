@@ -346,6 +346,8 @@ class RetentionManager:
                     logger.exception(
                         "RetentionManager: startup condition raised exception: {}", exc
                     )
+                    # Not ready, and `ready` may be unbound if this was the first call.
+                    ready = False
 
                 if ready:
                     break
