@@ -256,7 +256,7 @@ class WeatherOpenMeteo(WeatherProvider):
         import pvlib
 
         # Retrieve Open-Meteo weather data for the given coordinates
-        openmeteo_data = self._request_forecast(force_update=force_update)  # type: ignore
+        openmeteo_data = await self._run_request(self._request_forecast, force_update=force_update)
 
         # Create key mapping from the description
         openmeteo_key_mapping: Dict[str, Tuple[Optional[str], Optional[Union[str, float]]]] = {}

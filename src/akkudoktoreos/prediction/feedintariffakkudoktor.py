@@ -101,7 +101,7 @@ class FeedInTariffAkkudoktor(FeedInTariffProvider):
 
         gross_start_datetime = self.ems_start_datetime
         try:
-            data = self._request_forecast(force_update=force_update)  # type: ignore[call-arg]
+            data = await self._run_request(self._request_forecast, force_update=force_update)
             series = self._parse_data(data)
             if series.empty:
                 raise ValueError("No Akkudoktor feed-in tariff data available")

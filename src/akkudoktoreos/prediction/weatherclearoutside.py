@@ -138,7 +138,7 @@ class WeatherClearOutside(WeatherProvider):
 
         """
         # Get ClearOutside web content - either from site or cached
-        response = self._request_forecast(force_update=force_update)  # type: ignore
+        response = await self._run_request(self._request_forecast, force_update=force_update)
 
         # Scrape the data (bs4/lxml are only needed by this provider)
         from bs4 import BeautifulSoup

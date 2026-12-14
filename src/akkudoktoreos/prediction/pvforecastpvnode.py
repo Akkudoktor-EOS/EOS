@@ -228,7 +228,7 @@ class PVForecastPVNode(PVForecastProvider):
             logger.info("PVForecastPVNode is disabled, skipping update.")
             return
 
-        body = self._request_forecast(force_update=force_update)  # type: ignore[call-arg]
+        body = await self._run_request(self._request_forecast, force_update=force_update)
         rows = self._extract_values(body)
 
         for date, power_w in rows:

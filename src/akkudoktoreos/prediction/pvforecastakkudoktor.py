@@ -387,7 +387,7 @@ class PVForecastAkkudoktor(PVForecastAkkudoktorLocal[PVForecastAkkudoktorDataRec
             await self._update_local_data(force_update=force_update)
             return
 
-        akkudoktor_data = self._request_forecast(force_update=force_update)  # type: ignore
+        akkudoktor_data = await self._run_request(self._request_forecast, force_update=force_update)
 
         # Timezone of the PV system
         if self.config.general.timezone != akkudoktor_data.meta.timezone:

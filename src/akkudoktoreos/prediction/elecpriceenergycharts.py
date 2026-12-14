@@ -7,10 +7,8 @@ format, enabling consistent access to forecasted and historical electricity pric
 """
 
 import time
-from asyncio import CancelledError, get_running_loop, shield, to_thread
-from contextvars import copy_context
+from asyncio import to_thread
 from enum import StrEnum
-from functools import partial
 from typing import Any, Callable, List, Optional, Union
 
 import pandas as pd
@@ -257,25 +255,9 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
     async def _fetch_forecast(
         self, start_date: str, force_update: Optional[bool]
     ) -> EnergyChartsElecPrice:
-        """Fetch prices off the loop and finish any cache write before releasing the caller."""
+        """Fetch prices without blocking the event loop."""
         request: Callable[..., EnergyChartsElecPrice] = self._request_forecast
-        fetch = partial(request, start_date=start_date, force_update=force_update)
-        worker = get_running_loop().run_in_executor(None, copy_context().run, fetch)
-        try:
-            return await shield(worker)
-        except CancelledError:
-            # A running thread cannot be interrupted. Keep the caller's update lock until
-            # the cached fetch has finished touching the cache and provider metadata.
-            while not worker.done():
-                try:
-                    await shield(worker)
-                except CancelledError:
-                    continue
-                except Exception:
-                    break
-            if not worker.cancelled():
-                worker.exception()
-            raise
+        return await self._run_request(request, start_date=start_date, force_update=force_update)
 
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the ElecPriceDataRecord format.

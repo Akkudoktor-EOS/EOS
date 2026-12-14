@@ -133,7 +133,7 @@ class ElecPriceAkkudoktor(ElecPriceProvider):
         if not self.ems_start_datetime:
             raise ValueError(f"Start DateTime not set: {self.ems_start_datetime}")
 
-        akkudoktor_data = self._request_forecast(force_update=force_update)  # type: ignore
+        akkudoktor_data = await self._run_request(self._request_forecast, force_update=force_update)
 
         # Assumption that all lists are the same length and are ordered chronologically
         # in ascending order and have the same timestamps.

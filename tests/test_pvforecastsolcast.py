@@ -4,6 +4,7 @@ import pendulum
 import pytest
 import requests
 
+from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.prediction.pvforecastsolcast import PVForecastSolcast
 
 
@@ -95,3 +96,21 @@ def test_request_forecast_raises_on_http_error(pvforecast_instance):
         with pytest.raises(RuntimeError) as exc_info:
             pvforecast_instance._request_forecast(force_update=True)
         assert "Failed to fetch pvforecast from Solcast" in str(exc_info.value)
+
+
+class TestRequestCache:
+    """The stored records are no part of the cache key."""
+
+    @pytest.mark.asyncio
+    async def test_updates_within_the_ttl_request_once(self, pvforecast_instance):
+        CacheFileStore().clear(clear_all=True)
+        pvforecast_instance._db_reset_state()
+        forecasts = [
+            {"pv_estimate": 1.2, "period_end": "2025-01-01T12:30:00.0000000Z", "period": "PT30M"}
+        ]
+        with patch("requests.get", return_value=_http(forecasts)) as mock_get:
+            for _ in range(3):
+                await pvforecast_instance._update_data()
+
+        assert len(pvforecast_instance.records) == 1
+        assert mock_get.call_count == 1

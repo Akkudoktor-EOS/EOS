@@ -123,9 +123,12 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
         )
         end_date = to_datetime(self.end_datetime, as_string="YYYY-MM-DD")
 
-        dvhub_data = self._request_forecast(
-            start_date=start_date, end_date=end_date, force_update=force_update
-        )  # type: ignore[call-arg]
+        dvhub_data = await self._run_request(
+            self._request_forecast,
+            start_date=start_date,
+            end_date=end_date,
+            force_update=force_update,
+        )
         series_data = self._parse_data(dvhub_data)
         if series_data.empty:
             raise ValueError("No dvhub.online feed-in tariff data available")

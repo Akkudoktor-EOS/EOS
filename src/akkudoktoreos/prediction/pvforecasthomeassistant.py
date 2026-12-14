@@ -123,7 +123,7 @@ class PVForecastHomeAssistant(PVForecastProvider):
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the PVForecastDataRecord format."""
         settings = self.config.pvforecast.homeassistant
-        data = self._request_entity_state()
+        data = await self._run_request(self._request_entity_state)
         attributes = data.get("attributes", {})
         forecast = attributes.get(settings.attribute)
         if not forecast:

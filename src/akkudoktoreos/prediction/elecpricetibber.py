@@ -378,7 +378,7 @@ class ElecPriceTibber(ElecPriceProvider):
 
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update Tibber price data and extrapolate missing future prices."""
-        tibber_data = self._request_forecast(force_update=force_update)  # type: ignore
+        tibber_data = await self._run_request(self._request_forecast, force_update=force_update)
         if not self.ems_start_datetime:
             raise ValueError(f"Start DateTime not set: {self.ems_start_datetime}")
 

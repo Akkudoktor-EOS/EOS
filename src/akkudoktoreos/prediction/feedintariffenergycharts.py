@@ -356,10 +356,11 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
             )
             # Get Energy-Charts electricity price data
             try:
-                energy_charts_data = self._request_forecast(
+                energy_charts_data = await self._run_request(
+                    self._request_forecast,
                     start_date=to_datetime(start_datetime, as_string="YYYY-MM-DD"),
                     force_update=force_update,
-                )  # type: ignore
+                )
 
                 # Parse and store data
                 series_data = self._parse_data(energy_charts_data)

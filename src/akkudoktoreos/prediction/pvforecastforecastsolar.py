@@ -204,7 +204,7 @@ class PVForecastForecastSolar(PVForecastProvider):
             logger.info("PVForecastForecastSolar is disabled, skipping update.")
             return
 
-        body = self._request_forecast(force_update=force_update)  # type: ignore[call-arg]
+        body = await self._run_request(self._request_forecast, force_update=force_update)
         timezone = body.get("timezone")
         watts = body.get("watts", {})
 
