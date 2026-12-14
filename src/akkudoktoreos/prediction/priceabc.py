@@ -32,7 +32,8 @@ class PricePredictionProviderBase(
         """Whether the gross series carries the last raw price across missing raw slots.
 
         Providers that only serve published prices return False: a missing slot then has
-        no gross price either, and the planning sees the gap.
+        no gross price either, and the planning sees the gap. Their prices are published in
+        `FEE_INTERVAL` slots, a longer spacing is always a gap.
         """
         return True
 
@@ -57,6 +58,11 @@ class PricePredictionProviderBase(
 
     # --- market identity --------------------------------------------------
 
+    def _holds_other_market(self, market: str) -> bool:
+        """Whether the stored prices are known to belong to another market."""
+        held = getattr(self, "_held_market", None)
+        return held is not None and held != market
+
     async def _drop_other_market(self, market: str) -> bool:
         """Drop the prices of the previous market after a change of the settings.
 
@@ -71,19 +77,18 @@ class PricePredictionProviderBase(
             with ``force_update``, as the request cache keeps the response for the previous
             settings for a while. `_market_updated` ends this state.
         """
-        held = getattr(self, "_held_market", None)
-        if held is None or held == market:
+        if not self._holds_other_market(market):
             return False
-        # Declared by the providers with a retained history only.
+        logger.info(
+            "{}: market changed from {} to {}, dropping the retained prices",
+            self.provider_id(),
+            getattr(self, "_held_market", None),
+            market,
+        )
+        for key in (self._raw_key, self._gross_key):
+            await self.key_delete_by_datetime(key)
+        # Declared by the providers with a retained history only. Mirrored prices do not set it.
         if getattr(self, "highest_orig_datetime", None) is not None:
-            logger.info(
-                "{}: market changed from {} to {}, dropping the retained prices",
-                self.provider_id(),
-                held,
-                market,
-            )
-            for key in (self._raw_key, self._gross_key):
-                await self.key_delete_by_datetime(key)
             setattr(self, "highest_orig_datetime", None)
         return True
 
@@ -250,13 +255,13 @@ class PricePredictionProviderBase(
 
         Raises:
             ValueError: If `raw_price_amt_wh` is empty, or has fewer than two
-                entries (so no interval can be derived).
+                entries (so no interval can be derived) and `_fills_gaps`.
             TypeError: If `raw_price_amt_wh` is not indexed by a DatetimeIndex,
                 or if the derived interval is not a `pd.Timedelta`.
         """
         if raw_price_amt_wh.empty:
             raise ValueError("raw_price_amt_wh must not be empty.")
-        if len(raw_price_amt_wh.index) < 2:
+        if self._fills_gaps and len(raw_price_amt_wh.index) < 2:
             raise ValueError(
                 "raw_price_amt_wh must have at least two entries to derive the interval."
             )
@@ -286,10 +291,14 @@ class PricePredictionProviderBase(
                     + ("with forward filling gaps" if self._fills_gaps else "keeping gaps")
                 )
             diff0 = FEE_INTERVAL
-            # One of the last two spacings may span a missing slot.
-            last_slot = min(
-                index.to_series().diff().dropna().iloc[-2:].min(), pd.Timedelta(hours=1)
-            )
+            if self._fills_gaps:
+                # One of the last two spacings may span a missing slot.
+                last_slot = min(
+                    index.to_series().diff().dropna().iloc[-2:].min(), pd.Timedelta(hours=1)
+                )
+            else:
+                # The observed spacings may all span missing slots.
+                last_slot = FEE_INTERVAL
             uniform_index = pd.date_range(
                 start=index[0],
                 end=index[-1] + last_slot,
@@ -297,12 +306,10 @@ class PricePredictionProviderBase(
                 inclusive="left",
                 tz=index.tz,
             )
-            # A spacing longer than the shortest one is a gap.
-            raw_slot = index.to_series().diff().dropna().min()
             raw_price_amt_wh = raw_price_amt_wh.reindex(
                 uniform_index,
                 method="ffill",
-                tolerance=None if self._fills_gaps else raw_slot - pd.Timedelta(seconds=1),
+                tolerance=None if self._fills_gaps else FEE_INTERVAL - pd.Timedelta(seconds=1),
             )
             index = uniform_index
         else:

@@ -95,6 +95,36 @@ class TestFeedInTariffDvhubOnline:
         assert (stored.dropna().to_numpy() * 1_000_000).tolist() == pytest.approx([10, 11, 13, 14])
 
     @pytest.mark.asyncio
+    async def test_update_drops_withdrawn_prices(self, provider, monkeypatch):
+        """Slots a later response omits lose the raw and the gross price."""
+        start = to_datetime("2026-07-19T12:00:00+00:00")
+        slots = [
+            {"ts": start.add(minutes=15 * i).isoformat(), "price": 10.0 + i} for i in range(6)
+        ]
+        # Withdrawn within and at the end of the period.
+        for response in (slots, [slots[0], slots[1], slots[3], slots[4]]):
+            monkeypatch.setattr(
+                provider, "_request_forecast", lambda response=response, **_: {"data": response}
+            )
+            await provider._update_data(force_update=True)
+
+        for key in ("feed_in_tariff_raw_wh", "feed_in_tariff_wh"):
+            stored = (await provider.key_to_raw_series(key=key)).dropna()
+            assert (stored.to_numpy() * 1_000_000).tolist() == pytest.approx([10, 11, 13, 14])
+
+    @pytest.mark.asyncio
+    async def test_update_accepts_a_single_published_price(self, provider, monkeypatch):
+        """The slot length of dvhub is known without a second price."""
+        monkeypatch.setattr(
+            provider, "_request_forecast", lambda **_: {"data": SAMPLE["data"][:1]}
+        )
+
+        await provider._update_data(force_update=True)
+
+        stored = await provider.key_to_raw_series(key="feed_in_tariff_wh")
+        assert stored.tolist() == pytest.approx([42.5 / 1_000_000])
+
+    @pytest.mark.asyncio
     async def test_update_deducts_feedin_fees_only_on_published_slots(
         self, provider, monkeypatch, fixed_elecfee
     ):

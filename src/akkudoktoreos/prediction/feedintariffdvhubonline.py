@@ -137,6 +137,12 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
         series_data = self._parse_data(dvhub_data)
         if series_data.empty:
             raise ValueError("No dvhub.online feed-in tariff data available")
+        # The response replaces the stored prices, slots it omits are withdrawn.
+        for key in (self._raw_key, self._gross_key):
+            await self.key_delete_by_datetime(
+                key,
+                start_datetime=to_datetime(start_date, in_timezone=self.config.general.timezone),
+            )
         await self.key_from_series("feed_in_tariff_raw_wh", series_data)
         await self._store_gross_series(
             start_datetime=series_data.index.min(),

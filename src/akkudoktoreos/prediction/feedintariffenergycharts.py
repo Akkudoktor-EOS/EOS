@@ -234,7 +234,8 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
 
         Returns:
             True if the series was mirrored, False if the regular own fetch and extrapolation has to run (direct
-            marketing disabled, other electricity price provider, or no series covering the horizon).
+            marketing disabled, other electricity price provider, prices of another market, or no series covering
+            the horizon).
         """
         if not self.config.feedintariff.direct_marketing_enabled:
             return False
@@ -252,6 +253,17 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
                     elec_zone,
                     self._bidding_zone(),
                 )
+            return False
+        elec_provider = self.prediction.provider_by_id(self.config.elecprice.provider)
+        if isinstance(elec_provider, ElecPriceEnergyCharts) and elec_provider._holds_other_market(
+            elec_provider._market()
+        ):
+            logger.warning(
+                "FeedInTariffEnergyCharts: the {} prices are not updated for bidding zone {} yet; "
+                "using the own market price series",
+                self.config.elecprice.provider,
+                elec_zone,
+            )
             return False
         start = self.ems_start_datetime - to_duration(f"{MIRROR_HISTORY_HOURS} hours")
         end = self.ems_start_datetime + to_duration(f"{self.config.prediction.hours} hours")
@@ -300,12 +312,13 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
         if not self.ems_start_datetime:
             raise ValueError(f"Start DateTime not set: {self.ems_start_datetime}")
 
-        if await self._mirror_elecprice_raw():
-            return
-
         market = self._bidding_zone()
         if await self._drop_other_market(market):
             force_update = True
+
+        if await self._mirror_elecprice_raw():
+            self._market_updated(market)
+            return
 
         # Lower bound for the gross-series recompute at the end of this method:
         # defaults to "from now", widened to the fetched window's start if a

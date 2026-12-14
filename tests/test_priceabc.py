@@ -355,3 +355,15 @@ class TestPricePredictionProviderBaseFeeGrid:
 
         missing = 1.0 if fills_gaps else float("nan")
         assert gross.tolist() == pytest.approx([1.0, missing, 3.0, 4.0], nan_ok=True)
+
+    @pytest.mark.asyncio
+    async def test_published_prices_with_gaps_only(self, monkeypatch, provider):
+        """The spacing of incomplete prices is not the slot length of the source."""
+        start = to_datetime("2024-01-01 00:00:00", in_timezone="Europe/Berlin")
+        _patch_keys_to_dataframe(monkeypatch, provider, self.quarter_hour_fees(start, 1) * 0.0)
+        monkeypatch.setattr(_PriceProviderForTest, "_fills_gaps", False)
+        index = pd.date_range(start, periods=2, freq="30min")
+
+        gross = await provider._apply_fees(pd.Series([1.0, 3.0], index=index))
+
+        assert gross.tolist() == pytest.approx([1.0, float("nan"), 3.0], nan_ok=True)
