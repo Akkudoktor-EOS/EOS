@@ -201,7 +201,9 @@ old plan as a fresh one:
   home appliances have no duration, so the last one has no end. Do not rely on `valid_until`
   alone.
 - `last_run_datetime` under `energy-management` in `GET /v1/health` is the time of the last
-  successful optimization. A failed run does not change it.
+  successful optimization. A failed run does not change it. It is `null` from the start of EOS
+  until the first successful run, also after a restart. A client that reads it as a time must
+  accept `null`.
 
 A profile that inhibits charging at the measured battery temperature is not a configuration
 error; the optimization reports it as error.

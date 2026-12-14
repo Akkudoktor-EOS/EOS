@@ -555,6 +555,7 @@ SERVER_STARTED_AT = to_datetime(as_string=True)
 @app.get("/v1/health", tags=["health"])
 def fastapi_health_get():  # type: ignore
     """Health check endpoint to verify that the EOS server is alive."""
+    last_run_datetime = get_ems().last_run_datetime
     return JSONResponse(
         {
             "status": "alive",
@@ -563,7 +564,11 @@ def fastapi_health_get():  # type: ignore
             "version": __version__,
             "energy-management": {
                 "start_datetime": to_datetime(get_ems().start_datetime, as_string=True),
-                "last_run_datetime": to_datetime(get_ems().last_run_datetime, as_string=True),
+                "last_run_datetime": (
+                    to_datetime(last_run_datetime, as_string=True)
+                    if last_run_datetime is not None
+                    else None
+                ),
             },
         }
     )
@@ -775,17 +780,24 @@ def fastapi_config_get_key(
         ) from e
 
 
+# Synchronous on purpose: FastAPI runs it in a worker thread, so reading a large log file does
+# not block the event loop.
 @app.get("/v1/logging/log", tags=["logging"])
-async def fastapi_logging_get_log(
+def fastapi_logging_get_log(
     limit: int = Query(100, description="Maximum number of log entries to return."),
     level: Optional[str] = Query(None, description="Filter by log level (e.g., INFO, ERROR)."),
     contains: Optional[str] = Query(None, description="Filter logs containing this substring."),
-    regex: Optional[str] = Query(None, description="Filter logs by matching regex in message."),
     from_time: Optional[str] = Query(
-        None, description="Start time (ISO format) for filtering logs."
+        None,
+        description="Start time (ISO 8601). Without UTC offset: location's time zone.",
     ),
-    to_time: Optional[str] = Query(None, description="End time (ISO format) for filtering logs."),
-    tail: bool = Query(False, description="If True, returns the most recent lines (tail mode)."),
+    to_time: Optional[str] = Query(
+        None,
+        description="End time (ISO 8601). Without UTC offset: location's time zone.",
+    ),
+    tail: bool = Query(
+        False, description="If True, returns the most recent matching entries (tail mode)."
+    ),
 ) -> JSONResponse:
     """Get structured log entries from the EOS log file.
 
@@ -796,10 +808,11 @@ async def fastapi_logging_get_log(
         limit (int): Maximum number of entries to return.
         level (Optional[str]): Filter logs by severity level (e.g., DEBUG, INFO).
         contains (Optional[str]): Return only logs that include this string in the message.
-        regex (Optional[str]): Return logs that match this regular expression in the message.
         from_time (Optional[str]): ISO 8601 timestamp to filter logs not older than this.
+            Without a UTC offset, the time is in the location's time zone (UTC without location).
         to_time (Optional[str]): ISO 8601 timestamp to filter logs not newer than this.
-        tail (bool): If True, fetch the most recent log entries (like `tail`).
+            Without a UTC offset, the time is in the location's time zone (UTC without location).
+        tail (bool): If True, fetch the most recent matching entries (like `tail`).
 
     Returns:
         JSONResponse: A JSON list of log entries.
@@ -813,10 +826,10 @@ async def fastapi_logging_get_log(
             limit=limit,
             level=level,
             contains=contains,
-            regex=regex,
             from_time=from_time,
             to_time=to_time,
             tail=tail,
+            timezone=get_config().general.timezone,
         )
         return JSONResponse(content=logs)
     except FileNotFoundError as e:
@@ -830,7 +843,6 @@ async def fastapi_logging_get_log(
             status=400,
             title="Error on log retrieval",
             detail=str(e),
-            cause=e,
         ) from e
 
 
@@ -1566,24 +1578,56 @@ async def fastapi_prediction_dataframe_get(
     """
     resolved_end_datetime: DateTime | None
     resolved_start_datetime: DateTime | None
+    resolved_interval: Duration | None = None
     for key in keys:
         if key not in get_prediction().record_keys:
-            raise HTTPException(status_code=404, detail=f"Key '{key}' is not available.")
+            raise EOSProblem(
+                status=404,
+                title="Prediction dataframe retrieval failed",
+                detail=f"Key '{key}' is not available.",
+            )
     if start_datetime is None:
         resolved_start_datetime = get_prediction().ems_start_datetime
     else:
-        resolved_start_datetime = to_datetime(start_datetime)
+        try:
+            resolved_start_datetime = to_datetime(start_datetime)
+        except Exception as e:
+            raise EOSProblem(
+                status=400,
+                title="Prediction dataframe retrieval failed",
+                detail=f"Invalid start datetime '{start_datetime}'",
+                cause=e,
+            ) from e
     if end_datetime is None:
         resolved_end_datetime = get_prediction().end_datetime
     else:
-        resolved_end_datetime = to_datetime(end_datetime)
+        try:
+            resolved_end_datetime = to_datetime(end_datetime)
+        except Exception as e:
+            raise EOSProblem(
+                status=400,
+                title="Prediction dataframe retrieval failed",
+                detail=f"Invalid end datetime '{end_datetime}'",
+                cause=e,
+            ) from e
+
+    if interval is not None:
+        try:
+            resolved_interval = to_duration(interval)
+        except Exception as e:
+            raise EOSProblem(
+                status=400,
+                title="Prediction dataframe retrieval failed",
+                detail=f"Invalid interval '{interval}'",
+                cause=e,
+            ) from e
 
     try:
         prediction_df = await get_prediction().keys_to_dataframe(
             keys=keys,
             start_datetime=resolved_start_datetime,
             end_datetime=resolved_end_datetime,
-            interval=to_duration(interval) if interval is not None else None,
+            interval=resolved_interval,
             fill_method=fill_method,
             resample_method=resample_method,
             dropna=dropna,
@@ -1591,9 +1635,12 @@ async def fastapi_prediction_dataframe_get(
             align_to_interval=align_to_interval,
         )
     except Exception as e:
-        raise HTTPException(
-            status_code=400, detail=f"Error on prediction dataframe for '{key}': {e}"
-        )
+        raise EOSProblem(
+            status=400,
+            title="Prediction dataframe retrieval failed",
+            detail=f"Error on prediction dataframe: {e}",
+            cause=e,
+        ) from e
 
     return PydanticDateTimeDataFrame.from_dataframe(prediction_df, tz=get_config().general.timezone)
 

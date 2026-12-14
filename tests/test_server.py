@@ -9,6 +9,7 @@ import sys
 import time
 from http import HTTPStatus
 from pathlib import Path
+from typing import Union
 
 import psutil
 import pytest
@@ -68,6 +69,17 @@ class TestServer:
         assert is_in_test_dir(config_file_path, eos_dir)
         assert is_in_test_dir(data_folder_path, eos_dir)
         assert is_in_test_dir(data_ouput_path, eos_dir)
+
+    def test_health_has_no_last_run_datetime_before_the_first_run(
+        self, server_setup_for_class: dict[str, Union[str, int]]
+    ) -> None:
+        """A server that started without an energy management run answers no last run time."""
+        server = server_setup_for_class["server"]
+
+        result = requests.get(f"{server}/v1/health", timeout=2)
+        assert result.status_code == HTTPStatus.OK
+        health = result.json()
+        assert health["energy-management"]["last_run_datetime"] is None
 
 
 class TestServerSettingsValidation:
@@ -513,6 +525,8 @@ class TestServerStartStop:
         assert result.json()["status"] == "alive"
         pid = result.json()["pid"]
         assert pid == new_pid
+        # No run happened since the start of the new EOS.
+        assert result.json()["energy-management"]["last_run_datetime"] is None
 
         result = requests.get(f"{server}/v1/admin/cache")
         assert result.status_code == HTTPStatus.OK

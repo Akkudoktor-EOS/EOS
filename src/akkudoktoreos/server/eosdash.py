@@ -9,6 +9,7 @@ import uvicorn
 from fasthtml.common import Base, FileResponse, JSONResponse, Script
 from loguru import logger
 from monsterui.core import FastHTML, Theme
+from monsterui.franken import Div
 from starlette.middleware import Middleware
 from starlette.requests import Request
 
@@ -377,16 +378,21 @@ def get_eosdash_configuration_options(  # type: ignore
 
 
 @app.get("/eosdash/configuration")
-def get_eosdash_configuration(request: Request):  # type: ignore
-    """Serve the EOSdash Configuration page.
+def get_eosdash_configuration(request: Request, search: str = "", dark: str = "") -> Div:
+    """Serve the EOSdash Config page.
+
+    The route gives only the search text and the dark mode to the page.
+    Then a GET request cannot change a configuration value.
 
     Args:
         request (Request): The incoming FastHTML request.
+        search (str): The text of the search box. An empty text shows all cards.
+        dark (str): "true" when the browser is in dark mode.
 
     Returns:
-        Configuration: The Configuration page component.
+        Div: The Config page component.
     """
-    return Configuration(*eos_server())
+    return Configuration(*eos_server(), {"search": search, "dark": dark})
 
 
 @app.put("/eosdash/configuration")
