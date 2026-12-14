@@ -246,6 +246,9 @@ def appliance_starts_from_periods(
         task: The planning task, with its appliance inputs.
         index: Index of the appliance.
         periods: Time stamps of the start and end of each period.
+
+    Raises:
+        ValueError: If a period is no whole number of runs.
     """
     grid = task.grid
     model = task.appliance_inputs[index].model
@@ -258,7 +261,15 @@ def appliance_starts_from_periods(
         while moment < end - 1e-3:
             slot = int((moment - grid.start.timestamp() + 1e-3) // grid.interval_seconds)
             starts.append(slot)
-            moment = model.run_end_datetime(slot, grid.start).timestamp()
+            run_end = model.run_end_datetime(slot, grid.start).timestamp()
+            # A run shorter than a slot cannot be followed by another one in the same slot.
+            if run_end <= moment + 1e-3 or run_end > end + 1.0:
+                raise ValueError(
+                    f"The time {to_datetime(begin)} to {to_datetime(end)} of appliance "
+                    f"{task.appliance_ids[index]} is no whole number of runs of "
+                    f"{model.run_duration_seconds:g} s."
+                )
+            moment = run_end
     return starts
 
 

@@ -41,6 +41,7 @@ from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.request.task import PlanningTask
 from akkudoktoreos.optimization.search import check_plan
 from akkudoktoreos.optimization.solution import (
+    appliance_starts_from_periods,
     energy_management_plan_of,
     plan_from_instructions,
 )
@@ -244,6 +245,40 @@ class TestFirstSlot:
         ] == expected
         restored = plan_from_instructions(task, instructions)
         np.testing.assert_array_equal(restored.appliance_starts, plan.appliance_starts)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("run_minutes", "stop_minutes"),
+        [
+            (5, 15),  # 5 minutes are over, but the next cycle only starts with the next slot
+            (20, 45),
+            (20, 10),
+        ],
+    )
+    async def test_a_run_that_is_no_whole_number_of_cycles_is_an_error(
+        self,
+        config_eos: ConfigEOS,
+        fake_measurement: Any,
+        run_minutes: int,
+        stop_minutes: int,
+    ) -> None:
+        washer = {
+            "load_profile_power_w": [600.0] * (run_minutes // 5),
+            "load_profile_interval_seconds": 300,
+        }
+        task = await resolve_task(
+            config_eos,
+            {**house(), "home_appliances": {"washer": washer}},
+            {"bat1": 50},
+            interval=900,
+            horizon=2,
+            forecasts=flat_forecasts(48, 0.0, 0.0003),
+            start="2026-09-16T10:00:00+02:00",
+        )
+        begin = task.grid.start.timestamp()
+        assert appliance_starts_from_periods(task, 0, [(begin, begin + run_minutes * 60)]) == [0]
+        with pytest.raises(ValueError, match="washer is no whole number of runs"):
+            appliance_starts_from_periods(task, 0, [(begin, begin + stop_minutes * 60)])
 
     @pytest.mark.asyncio
     async def test_cycles_do_not_overlap_after_an_immediate_start(
