@@ -30,8 +30,13 @@ Gerät gehört, legt das Backend fest. Ein Klick auf PV öffnet die Auswertung
 die Verbrauchsauswertung, auf das Auto die Fahrzeugseite und auf das EOS-Symbol
 in der Mitte die Gesamtbilanz. Der
 Link **Leistungsverlauf** unter dem Diagramm öffnet alle Leistungskurven.
-Darunter steht in voller Breite der EOS-Plan der nächsten 12 Stunden als bedienbarer
-Zeitstrahl und die einklappbare Liste **Was als Nächstes passiert** (mit Anzahl der
+Darunter steht in voller Breite **Was passiert wann?**: für jedes Gerät (Speicher, jedes
+Fahrzeug, jedes [Haushaltsgerät](#haushaltsgeräte-anlegen-und-einplanen)) ein Band auf einer
+gemeinsamen Zeitachse, von drei Stunden vor bis 24 Stunden nach „Jetzt“; Zeiten ohne
+Messwert oder Plan sind als „Keine Daten“ umrandet. Grau bedeutet Normalbetrieb oder aus, schraffiert hält der Speicher seinen Ladestand,
+farbig sind Laden, Einspeisen und laufende Geräte. Ein Name steht nur dort, wo er ganz
+hineinpasst; ein angetippter Abschnitt nennt Gerät, Zeitraum und EOS-Modus. Es folgt die
+einklappbare Liste **Was als Nächstes passiert** (mit Anzahl der
 Einträge; der Browser merkt sich, ob sie auf- oder zugeklappt ist): geplante Moduswechsel von
 Speicher und Fahrzeugen, der erwartete Zeitpunkt für einen vollen Speicher und
 für das Erreichen des Ladeziels, jeweils mit dem Netzstrompreis zu diesem
@@ -1159,6 +1164,54 @@ Es erfolgen dann keine Fahrzeugplanung, Fahrzeugabgleiche oder SoC-Veröffentlic
 PV, Hausverbrauch, Speicher und eine konfigurierte Wärmepumpe arbeiten unabhängig
 weiter. Sobald ein Fahrzeug konfiguriert wird, benötigt es eine gültige, eigene
 EOS-Ressource; Fahrzeug- und Speicherressource müssen unterschiedlich sein.
+
+### Haushaltsgeräte anlegen und einplanen
+
+Unter **Geräte** im Panel werden Geschirrspüler, Waschmaschine, Trockner, Warmwasser, Pumpen und
+andere Geräte mit festem Programm angelegt. EOS sucht für jeden Lauf den günstigsten Zeitpunkt im
+erlaubten Zeitfenster und berücksichtigt ihn bei Speicher und Fahrzeugen. Nötig ist EOS 0.4.0 oder
+neuer; in EOS selbst ist nichts einzurichten.
+
+| Angabe | Bedeutung |
+|---|---|
+| Verbrauch je Lauf, Laufzeit | Energie eines Programms und seine Dauer in Schritten von 15 Minuten, höchstens 23 Stunden |
+| Darf laufen ab / Fertig bis | Erlaubtes Zeitfenster, auch über Mitternacht; gleiche Zeiten bedeuten ganztägig |
+| Wann einplanen? | **nur auf Wunsch**: ein Lauf je Klick auf **Einplanen**; **jeden Tag**: ein Lauf je Zeitfenster |
+| Schalter oder Start-Taste | Zugeordnete Entität: `switch`/`input_boolean` (z. B. Steckdose) oder `button`/`input_button`. Leer: EOS plant nur, gestartet wird von Hand |
+| Leistungssensor | Optional: Eine Steckdose wird nach Ablauf der Laufzeit erst abgeschaltet, wenn das Gerät fünf Minuten lang unter 5 W braucht |
+| Zur geplanten Zeit automatisch starten | Ausdrückliche Freigabe je Gerät, anfangs aus |
+
+Möglich sind acht Geräte. Nach einer Änderung erscheint der Termin mit dem nächsten EOS-Lauf.
+
+- **Freigabe:** Der automatische Start gilt je Gerät und unabhängig davon, ob Speicher und Wallbox
+  gesteuert werden. Wird die Steuerung insgesamt ausgeschaltet, endet auch der automatische Start
+  aller Geräte; er ist danach je Gerät neu einzuschalten. Ein laufendes Gerät wird nicht unterbrochen,
+  ein noch nicht bestätigter Start dagegen zurückgenommen. Im Notstrombetrieb startet kein Gerät von
+  selbst.
+- **Start:** Geschaltet wird nur nach einem höchstens eine Stunde alten EOS-Plan für genau diesen
+  Lauf und nur, wenn die zugeordnete Entität verfügbar ist. Als laufend gilt ein Gerät erst, wenn sein
+  Schalter „ein“ meldet; bis dahin wird der Befehl fünf Minuten lang wiederholt. Eine Taste gilt als
+  gedrückt, wenn Home Assistant innerhalb einer Minute ihren neuen Druckzeitpunkt zeigt. Sie wird nie
+  von selbst ein zweites Mal gedrückt; das Panel bittet stattdessen um Prüfung am Gerät.
+- **Ende:** Nach der Laufzeit wird der Schalter ausgeschaltet, bis er „aus“ meldet. Mit Leistungssensor
+  darf der Lauf bis zur doppelten Laufzeit dauern, auch wenn der Sensor ausfällt oder länger als zehn
+  Minuten nichts meldet. Ein Sensor, der nur Änderungen meldet, verlängert die Schaltzeit dadurch
+  eventuell; das Gerät selbst ist dann längst fertig. Wer das Gerät von Hand ausschaltet, beendet den Lauf.
+- **Von Hand:** **Jetzt starten** innerhalb des Zeitfensters zählt als der geplante Lauf, außerhalb als
+  zusätzlicher; der nächste tägliche Lauf bleibt dann bestehen.
+- **Verpasst:** Ist der letzte passende Startzeitpunkt mehr als fünf Minuten vorbei, startet nichts mehr.
+  Ein in dieser Zeit begonnener Lauf endet entsprechend später als „Fertig bis“.
+- **Neustart:** Läuft Home Assistant nicht, schaltet niemand aus. Nach dem Start wird ein laufendes Gerät
+  weiter überwacht. Vor dem Deaktivieren oder Entfernen der Integration laufende Geräte beenden.
+- **Nicht wählbar** sind Schalter der Energiezentrale selbst und Schalter einer eingerichteten Wallbox.
+- **Steckdose:** Das Gerät muss nach dem Einschalten des Stroms von selbst weiterlaufen. Am besten das
+  Programm starten und die Steckdose danach ausschalten.
+
+Die Integration legt in EOS je Lauf ein eigenes Gerät an (`<gerät>_<zeitstempel>`) und entfernt es
+danach wieder. In EOS von Hand angelegte Haushaltsgeräte bleiben unverändert. Reicht
+`devices/max_home_appliances` in EOS nicht aus, wird der Wert angehoben, weil EOS sonst den gesamten
+Plan ablehnt. Wärmepumpen mit Heizkurve kann EOS ebenfalls planen; die Energiezentrale legt sie noch
+nicht an.
 
 ### Mehrere Fahrzeuge und Wallboxen
 

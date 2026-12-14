@@ -158,6 +158,11 @@ def mode_timeline(data, rows, now):
         result[key] += with_battery_effects(planned, data.get('forecast')) if key == 'battery' else planned
         if end < now+timedelta(days=1):
             result[key] += intervals([], max(now,end), now+timedelta(days=1), None, 'plan')
+    if data.get('live', {}).get('car_connected') is False:
+        # EOS gets no plan for a car that is not plugged in; that is a state, not missing data.
+        for row in result['car']:
+            if row['kind'] == 'plan' and row['mode'] is None:
+                row['mode'] = 'DISCONNECTED'
     return result
 
 

@@ -46,4 +46,5 @@ export interface StatusSnapshot {
   readonly settings?: Readonly<Record<string, unknown>>
   readonly features?: Readonly<Record<string, boolean>>
   readonly zone?: string
+  readonly appliances?: readonly { readonly auto: boolean }[]
 }

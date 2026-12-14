@@ -19,6 +19,7 @@ import type { OverviewSnapshot } from '@/types/overview'
 import type { StatusSnapshot } from '@/types/status'
 import type { Report } from '@/types/usage'
 import { buildVersion } from '@/utils/reload'
+import AppliancesView from '@/views/AppliancesView.vue'
 import DevicePageView from '@/views/DevicePageView.vue'
 import NoticesView from '@/views/NoticesView.vue'
 import OverviewView from '@/views/OverviewView.vue'
@@ -125,6 +126,9 @@ onBeforeUnmount(() => {
         <UsageView v-else-if="page.name === 'usage'" :key="page.report" :report-key="page.report" :tick="now" />
         <section v-else-if="page.name === 'notices'" id="notices">
           <div id="notices-view"><NoticesView /></div>
+        </section>
+        <section v-else-if="page.name === 'appliances'" id="appliances">
+          <AppliancesView :snapshot="snapshot as unknown as DeviceSnapshot" :toast="app.toast" />
         </section>
         <SettingsView v-else-if="page.name === 'settings'" :snapshot="snapshot" :history-status="(history as { status?: string }).status" />
       </template>

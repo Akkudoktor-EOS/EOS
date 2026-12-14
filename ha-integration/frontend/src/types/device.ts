@@ -36,6 +36,35 @@ export interface ModeInterval {
   readonly effect?: BatteryEffect
 }
 
+/** What an appliance run does at the moment (control/appliances.py). */
+export type ApplianceState = 'off' | 'waiting' | 'planned' | 'due' | 'starting' | 'running' | 'stopping' | 'failed' | 'missed'
+
+/** Configuration of a household appliance as the backend stores and validates it. */
+export interface ApplianceConfig {
+  readonly id: string
+  readonly name: string
+  readonly kind: string
+  readonly entity: string
+  readonly power_entity: string
+  readonly energy_wh: number
+  readonly duration_min: number
+  readonly window_start: string
+  readonly window_end: string
+  readonly repeat: 'request' | 'daily'
+  readonly auto: boolean
+}
+
+export interface Appliance extends ApplianceConfig {
+  readonly state: ApplianceState
+  readonly start?: string | null
+  readonly end?: string | null
+  readonly earliest?: string | null
+  readonly deadline?: string | null
+  /** The last command to the assigned entity failed. */
+  readonly error?: boolean
+  readonly mode_timeline?: readonly ModeInterval[]
+}
+
 export type BatteryEffect = 'charge_pv' | 'charge_grid' | 'discharge' | 'hold'
 
 export interface PvForecastTotal {
@@ -56,4 +85,6 @@ export interface DeviceSnapshot extends Omit<CarSnapshot, 'live' | 'display' | '
   readonly pv_forecast_totals?: readonly PvForecastTotal[]
   readonly features?: Readonly<Record<string, boolean>>
   readonly vehicle_forecast_source?: string | null
+  readonly appliances?: readonly Appliance[]
+  readonly appliances_status?: 'unreadable' | 'unsupported' | 'unconfirmed' | null
 }

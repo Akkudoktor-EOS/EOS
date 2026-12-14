@@ -145,6 +145,7 @@ def request(url, *, method="GET", payload=None, headers=None, timeout=None):
         headers["Content-Type"] = "application/json"
     operation = {'/v1/config':'eos_config', '/v1/config/devices/batteries':'eos_battery_config',
         '/v1/config/devices/electric_vehicles':'eos_vehicle_config', '/v1/energy-management/plan':'eos_plan',
+        '/v1/config/devices/home_appliances':'eos_appliance_config', '/v1/config/devices/max_home_appliances':'eos_appliance_config',
         '/v1/energy-management/optimization/solution/OHMRAKEL42':'eos_solution_native',
         '/v1/energy-management/optimization/solution':'eos_solution_curves',
         '/v1/energy-management/optimization/solution/GENETIC':'eos_solution', '/v1/health':'eos_health',

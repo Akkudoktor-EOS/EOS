@@ -414,7 +414,7 @@ describe('overview figures and EOS plan', () => {
     for (let index = 0; index < 48; index++) timeline.push({ start: NOW + index * 15 * 60_000, end: NOW + (index + 1) * 15 * 60_000, mode: index % 2 ? 'NON_EXPORT' : 'FORCED_CHARGE', kind: 'plan' })
     open(base({ mode_timeline: { battery: timeline } }))
     await flush()
-    const span = 15 * HOUR
+    const span = 27 * HOUR
     const segments = [...root.querySelectorAll<HTMLElement>('.plan-track .mode-segment')].map(item => [Number(item.style.getPropertyValue('--start')), Number(item.style.getPropertyValue('--duration'))])
     expect(segments).toHaveLength(49)
     expect(segments[0]).toEqual([0, 3 * HOUR / span])
@@ -422,7 +422,7 @@ describe('overview figures and EOS plan', () => {
       expect(Math.abs(start! - (3 * HOUR + index * 15 * 60_000) / span)).toBeLessThan(1e-12)
       expect(Math.abs(duration! - 15 * 60_000 / span)).toBeLessThan(1e-12)
     })
-    expect(parseFloat(root.querySelector<HTMLElement>('.plan-now')?.style.left ?? '')).toBe(20)
+    expect(parseFloat(root.querySelector<HTMLElement>('.plan-now')?.style.left ?? '')).toBeCloseTo(300 / 27, 1)
     root.querySelectorAll<HTMLButtonElement>('.plan-track .mode-segment')[0]?.click()
     await flush()
     expect(root.querySelector('#plan-panel .mode-detail')?.textContent).toMatch(/Eigenverbrauch$/)
@@ -437,12 +437,76 @@ describe('overview figures and EOS plan', () => {
     ] } }))
     await flush()
     const labels = [...root.querySelectorAll('.plan-track .mode-segment')].map(item => item.textContent?.trim())
-    expect(labels).toEqual(['Eigenverbrauch', 'Hält Ladestand', 'Netzladen'])
-    // The legend still explains the colours, i.e. the EOS modes.
-    expect([...root.querySelectorAll('#plan-panel .mode-legend span')].map(item => item.textContent)).toEqual(['Eigenverbrauch', 'PV-Laden', 'Netzladen'])
+    // A name is only written where it fits completely; the legend names the others.
+    expect(labels).toEqual(['', 'Hält Ladestand', ''])
+    // The legend names the same states, each with its look in the band.
+    expect([...root.querySelectorAll('#plan-panel .mode-legend span')].map(item => [item.textContent, item.querySelector<HTMLElement>('i')?.dataset['tone']]))
+      .toEqual([['Normalbetrieb oder aus', 'normal'], ['Hält Ladestand', 'hold'], ['Netzladen', 'grid']])
     root.querySelectorAll<HTMLButtonElement>('.plan-track .mode-segment')[1]?.click()
     await flush()
-    expect(root.querySelector('#plan-panel .mode-detail')?.textContent).toMatch(/^Plan · .* · Speicher hält seinen Ladestand \(EOS-Modus: PV-Laden\)$/)
+    expect(root.querySelector('#plan-panel .mode-detail')?.textContent).toMatch(/^Hausspeicher · Plan · .* · Speicher hält seinen Ladestand \(EOS-Modus: PV-Laden\)$/)
+  })
+
+  it('shows one band per device, with every car and appliance on the same time axis', async () => {
+    const interval = (from: number, to: number, mode: string | null, kind = 'plan') => ({ start: NOW + from * HOUR, end: NOW + to * HOUR, mode, kind })
+    const appliances = backend<{ id: string }[]>('appliances', [
+      { config: { name: 'Geschirrspüler', kind: 'dishwasher', energy_wh: 1200, duration_min: 180 }, action: 'schedule' },
+      { config: { name: 'Poolpumpe', kind: 'pump', energy_wh: 2000, duration_min: 240 } },
+    ], { now: NOW, planned: [[4, 7]] })
+    open(base({
+      appliances,
+      mode_timeline: { battery: [interval(-3, 0, 'SELF_CONSUMPTION', 'history'), interval(0, 24, 'SELF_CONSUMPTION')] },
+      vehicles: [
+        car('a', 50, 0, { mode_timeline: { car: [interval(-3, 0, 'IDLE', 'history'), interval(0, 10, 'IDLE'), interval(10, 14, 'GRID_SUPPORT_IMPORT'), interval(14, 24, 'IDLE')] } }),
+        // Unplugged: the backend names this state, EOS has no plan for this car.
+        car('b', 50, 0, { live: { car_connected: false }, mode_timeline: { car: [interval(-3, 0, 'DISCONNECTED', 'history'), interval(0, 24, 'DISCONNECTED')] } }),
+      ],
+    }))
+    await flush()
+    const bands = [...root.querySelectorAll<HTMLElement>('.band')].map(band => [
+      band.querySelector('.band-name span')?.textContent, [...band.querySelectorAll<HTMLElement>('.mode-segment')].map(item => item.dataset['tone'])])
+    expect(bands).toEqual([
+      // The same state before and after "now" is one section.
+      ['Hausspeicher', ['normal']],
+      ['Auto a', ['normal', 'car', 'normal']],
+      ['Auto b', ['normal']],
+      ['Geschirrspüler', ['normal', 'run', 'normal']],
+      ['Poolpumpe', ['normal']],
+    ])
+    const run = root.querySelector<HTMLElement>('[data-band="appliance/geschirrspuler"] [data-tone="run"]')
+    expect(Number(run?.style.getPropertyValue('--start'))).toBeCloseTo(7 / 27, 6)
+    expect(run?.textContent?.trim()).toBe('Läuft')
+    expect(root.querySelector('[data-band="car/b"] .band-name')?.getAttribute('href')).toBe('#car/b')
+    expect([...root.querySelectorAll('.band-dayname')].map(item => item.textContent)).toEqual(['Heute', 'Morgen'])
+    expect([...root.querySelectorAll('.plan-axis > span')].map(item => item.textContent)).toContain('16 Uhr')
+    expect(root.querySelectorAll('.band-lines .plan-now')).toHaveLength(1)
+  })
+
+  it('names every EOS mode behind a section that looks the same', async () => {
+    const hold = (from: number, to: number, mode: string) => ({ start: NOW + from * HOUR, end: NOW + to * HOUR, mode, kind: 'plan', effect: 'hold' })
+    open(base({ mode_timeline: { battery: [hold(0, 4, 'IDLE'), hold(4, 24, 'NON_EXPORT')] } }))
+    await flush()
+    root.querySelector<HTMLButtonElement>('.plan-track .mode-segment')?.click()
+    await flush()
+    expect(root.querySelectorAll('.plan-track .mode-segment')).toHaveLength(1)
+    expect(root.querySelector('#plan-panel .mode-detail')?.textContent?.match(/EOS-Modus/g)).toHaveLength(2)
+  })
+
+  it('marks local full hours in a zone that is half an hour off UTC', async () => {
+    const interval = (from: number, to: number) => ({ start: NOW + from * HOUR, end: NOW + to * HOUR, mode: 'SELF_CONSUMPTION', kind: 'plan' })
+    open(base({ zone: 'Asia/Kolkata', mode_timeline: { battery: [interval(0, 24)] } }))
+    await flush()
+    const midnight = root.querySelectorAll<HTMLElement>('.band-dayname')[1]?.style.left ?? ''
+    const stamp = NOW - 3 * HOUR + parseFloat(midnight) / 100 * 27 * HOUR
+    const local = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    expect(['23:59', '00:00']).toContain(local.format(stamp + 1000))
+  })
+
+  it('keeps showing appliances and says so when EOS has no valid plan', async () => {
+    const { text, messages } = open(base({ appliances: backend('appliances', [{ config: { name: 'Trockner', kind: 'dryer', energy_wh: 2000, duration_min: 120 } }], { now: NOW }) }))
+    await flush()
+    expect(root.querySelectorAll('.band')).toHaveLength(1)
+    expect(text('#plan-panel > .footnote')).toBe(messages['plan.no_valid'])
   })
 
   it('reads upcoming battery and car changes as everyday sentences with time and price', async () => {

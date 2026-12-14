@@ -118,7 +118,8 @@ Referenzen: [Dependabot-Konfiguration](https://docs.github.com/en/code-security/
   prüft die Importregeln und wird nicht abgeschwächt, sondern die Abhängigkeit
   korrigiert.
   Der HA-Adapter führt synchrone Arbeit im Executor aus; Polling,
-  Steuerbefehle, Einstellungen und Stoppen bleiben serialisiert. Kein
+  Steuerbefehle, Einstellungen und Stoppen bleiben serialisiert (Ausnahme:
+  Haushaltsgeräte, siehe `CONTRIBUTING.md`, Architektur). Kein
   blockierender HTTP-, Datei- oder SQLite-Zugriff im HA-Eventloop.
 - Gerätebefehle brauchen Bestätigungen. Ausschalten und Fehler verhindern neue
   Regelbefehle; fehlende oder veraltete Messwerte dürfen nicht als gültige

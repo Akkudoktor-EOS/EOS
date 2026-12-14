@@ -113,6 +113,18 @@ describe('status band', () => {
     expect($('.status-confirm')).toBeNull()
   })
 
+  it('never claims that nothing is switched while appliances start automatically', async () => {
+    const { text, messages } = open({ control_status: 'read_only', armed: false, settings, appliances: [{ auto: false }, { auto: true }] })
+    await flush()
+    expect(text('#status-band .status-text p')).toBe(messages['status_band.read_only_appliances'])
+    reset()
+    const active = open({ control_status: 'active', armed: true, settings, appliances: [{ auto: true }] })
+    await flush()
+    active.$<HTMLButtonElement>('#status-band .status-actions .btn')?.click()
+    await flush()
+    expect(active.text('.status-confirm')).toContain(messages['control.release_appliances'])
+  })
+
   it('names only the controlled devices on release and can be cancelled', async () => {
     const areas = (battery: object, vehicle: object) => ({ battery: { available: true, enabled: false, release_pending: false, ...battery }, vehicle: { available: true, enabled: false, release_pending: false, ...vehicle } })
     const { $, text, request, messages } = open({ control_status: 'active', armed: true, settings, control: areas({ enabled: true }, {}) })

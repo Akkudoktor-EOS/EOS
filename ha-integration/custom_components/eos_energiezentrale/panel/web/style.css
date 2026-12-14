@@ -374,6 +374,52 @@
 #eos-energy-design .plan-axis span {position:absolute;top:0;white-space:nowrap;transform:translateX(-50%);}
 #eos-energy-design .plan-axis span:first-child {transform:none;}
 #eos-energy-design .plan-axis span:last-child {transform:translateX(-100%);}
+/* "What happens when?": one band per device on a common time axis. */
+#eos-energy-design .bands {--names:152px;position:relative;margin-top:14px;display:grid;gap:6px;}
+#eos-energy-design .band {display:grid;grid-template-columns:var(--names) minmax(0,1fr);align-items:center;}
+#eos-energy-design .band-name {display:flex;align-items:center;gap:7px;min-width:0;padding-right:10px;min-height:28px;color:var(--ink);font-size:13px;text-decoration:none;}
+#eos-energy-design .band-name span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#eos-energy-design .device-icon {width:20px;height:20px;flex:none;fill:none;stroke:var(--dim);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
+#eos-energy-design .bands .plan-track {height:28px;border-radius:0;overflow:visible;}
+#eos-energy-design .bands .plan-track .mode-segment {border:1px solid var(--surface);border-width:0 1px;border-radius:6px;font-size:11px;font-weight:600;text-align:left;padding:0 0 0 8px;overflow:hidden;white-space:nowrap;}
+#eos-energy-design .bands .plan-track .mode-segment[aria-pressed="true"] {outline:2px solid var(--ink);outline-offset:-2px;}
+#eos-energy-design .plan-panel .band-tone {--quiet:color-mix(in srgb,var(--dim) 20%,var(--surface));background:var(--quiet);color:var(--ink);}
+#eos-energy-design .plan-panel .band-tone[data-tone="hold"] {background:repeating-linear-gradient(135deg,var(--quiet) 0 4px,color-mix(in srgb,var(--dim) 46%,var(--surface)) 4px 6px);}
+#eos-energy-design .plan-panel .band-tone[data-tone="hold"] span {background:color-mix(in srgb,var(--surface) 82%,transparent);border-radius:4px;padding:1px 4px;margin-left:-4px;}
+#eos-energy-design .plan-panel .band-tone[data-tone="pv"] {background:var(--solar);color:var(--surface);}
+#eos-energy-design .plan-panel .band-tone[data-tone="grid"] {background:var(--accent);color:var(--on-accent);}
+#eos-energy-design .plan-panel .band-tone[data-tone="out"] {background:var(--heat);color:var(--surface);}
+#eos-energy-design .plan-panel .band-tone[data-tone="car"] {background:var(--car);color:var(--surface);}
+#eos-energy-design .plan-panel .band-tone[data-tone="run"] {background:var(--battery);color:var(--surface);}
+#eos-energy-design .plan-panel .band-tone[data-tone="none"] {background:transparent;color:var(--dim);box-shadow:inset 0 0 0 1px var(--edge);}
+#eos-energy-design .plan-panel .mode-legend {margin-top:0;color:var(--dim);}
+#eos-energy-design .band-lines {position:absolute;left:var(--names);right:0;top:0;bottom:0;pointer-events:none;}
+#eos-energy-design .band-day {position:absolute;top:-4px;bottom:0;border-left:1px solid var(--dim);opacity:.6;}
+#eos-energy-design .bands .plan-now {position:absolute;top:-4px;bottom:34px;border-left:2px solid var(--accent);}
+#eos-energy-design .bands .plan-axis {position:relative;height:36px;margin-left:var(--names);font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums;}
+#eos-energy-design .bands .plan-axis > * {position:absolute;top:0;white-space:nowrap;transform:translateX(-50%);}
+#eos-energy-design .bands .plan-axis .band-now {color:var(--accent);}
+#eos-energy-design .bands .plan-axis .band-dayname {top:18px;transform:none;padding-left:5px;color:var(--ink);font-weight:600;}
+#eos-energy-design .plan-links {display:flex;flex-wrap:wrap;gap:0 18px;}
+@media(max-width:640px){#eos-energy-design .bands {--names:28px;} #eos-energy-design .band-name span {display:none;} #eos-energy-design .band-name {padding-right:0;}}
+@media(max-width:360px){#eos-energy-design header nav a {padding:4px;font-size:10.5px;}}
+/* Household appliances (#appliances). */
+#eos-energy-design .appliance-form {display:grid;gap:12px;margin:14px 0;}
+#eos-energy-design .appliance-form h3 {margin:4px 0 0;font-size:14px;}
+#eos-energy-design .appliance-form .fields {margin:0;align-items:start;}
+#eos-energy-design .appliance-form .fields label {align-content:start;}
+#eos-energy-design .field-error {color:var(--crit);font-size:12.5px;}
+#eos-energy-design .appliance-alert {margin-top:12px;padding:10px 12px;border:1px solid var(--warn);border-radius:10px;}
+#eos-energy-design .appliance-empty {margin-top:16px;padding:22px;border:1px dashed var(--edge);border-radius:12px;color:var(--dim);text-align:center;}
+#eos-energy-design .appliance-list {display:grid;gap:10px;margin-top:14px;}
+#eos-energy-design .appliance-card {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px 14px;align-items:center;padding:14px 16px;background:var(--surface);border:1px solid var(--edge);border-radius:12px;}
+#eos-energy-design .appliance-card .device-icon {width:32px;height:32px;}
+#eos-energy-design .appliance-card[data-state="running"] .device-icon {stroke:var(--battery);}
+#eos-energy-design .appliance-text {min-width:0;overflow-wrap:anywhere;}
+#eos-energy-design .appliance-text small {display:block;margin-top:2px;}
+#eos-energy-design .appliance-state {margin:2px 0;font-weight:600;font-size:14px;}
+#eos-energy-design .appliance-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;max-width:380px;}
+@media(max-width:760px){#eos-energy-design .appliance-card {grid-template-columns:auto minmax(0,1fr);} #eos-energy-design .appliance-actions {grid-column:1/-1;justify-content:flex-start;max-width:none;}}
 #eos-energy-design .list-title {font-size:14px;margin:14px 0 2px;}
 #eos-energy-design .next-details > summary {cursor:pointer;display:flex;align-items:center;gap:8px;min-height:44px;font-weight:700;list-style:none;}
 #eos-energy-design .next-details > summary::-webkit-details-marker {display:none;}

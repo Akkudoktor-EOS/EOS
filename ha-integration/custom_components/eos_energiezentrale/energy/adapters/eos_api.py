@@ -27,6 +27,19 @@ def configured_vehicles(configuration):
     return devices.get('electric_vehicles') if isinstance(devices, dict) else None
 
 
+# Computed by EOS in its answers, not accepted as configuration.
+APPLIANCE_OUTPUTS = frozenset({'measurement_keys', 'effective_num_cycles'})
+
+
+def appliances_match(current, owned, desired):
+    """EOS holds exactly the desired runs of this integration."""
+    def same(actual, wanted, key):
+        return instant(actual) == instant(wanted) if key.endswith('_datetime') else actual == wanted
+    return (not (set(owned) - desired.keys()) & current.keys()
+            and all(name in current and all(same(current[name].get(key), value, key) for key, value in row.items())
+                    for name, row in desired.items()))
+
+
 # EOS answers late while it optimizes, especially on a busy Home Assistant host.
 EOS_TIMEOUT_S = 10
 EOS_TIMEOUT_RANGE_S = (3, 60)
@@ -368,6 +381,35 @@ class EOS:
             request(self.url + '/v1/config/devices/electric_vehicles',method='PUT',payload=updated)
             returned = request(self.url + '/v1/config').get('devices',{}).get('electric_vehicles',{}).get(resource)
             confirmed(returned,desired)
+
+    def set_home_appliances(self, owned, desired):
+        """Write the appliance runs of this integration and remove its finished ones.
+
+        ``owned`` are the device ids this integration created; appliances configured in EOS by
+        others stay untouched. Schema: devices/settings/homeappliancesettings.py in Akkudoktor-EOS/EOS.
+        """
+        with self._configuration_lock:
+            devices = request(self.url + '/v1/config').get('devices')
+            if not isinstance(devices, dict) or 'home_appliances' not in devices:
+                raise BackendError('EOS without home appliances', reason='appliances_unsupported')
+            current = devices['home_appliances'] or {}
+            if not isinstance(current, dict) or not all(isinstance(row, dict) for row in current.values()):
+                raise ValueError('Invalid EOS appliance collection')
+            foreign = {name: {key: value for key, value in row.items() if key not in APPLIANCE_OUTPUTS}
+                       for name, row in current.items() if name not in owned and name not in desired}
+            updated, limit = {**foreign, **desired}, devices.get('max_home_appliances')
+            raise_limit = bool(desired) and type(limit) is int and limit < len(updated)
+            if appliances_match(current, owned, desired) and not raise_limit:
+                return
+            if raise_limit:
+                # With more appliances than this limit EOS refuses the whole plan, also for the storage.
+                request(self.url + '/v1/config/devices/max_home_appliances', method='PUT', payload=len(updated))
+            request(self.url + '/v1/config/devices/home_appliances', method='PUT', payload=updated)
+            returned = request(self.url + '/v1/config').get('devices', {})
+            limit = returned.get('max_home_appliances')
+            if (not appliances_match(returned.get('home_appliances') or {}, owned, desired)
+                    or desired and type(limit) is int and limit < len(updated)):
+                raise BackendError('EOS did not confirm the appliances', reason='settings_unconfirmed')
 
     def set_vehicle_goal(self, resource, target, departure):
         with self._configuration_lock:

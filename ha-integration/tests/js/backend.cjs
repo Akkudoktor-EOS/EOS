@@ -31,6 +31,26 @@ elif op=='overviewValues':
     from custom_components.eos_energiezentrale.energy.views.overview_layout import live_values,tile_values,validate_layout
     layout=validate_layout(args['data']);local=now.astimezone(ZoneInfo(args.get('zone','Europe/Berlin')))
     result={**live_values(layout,args.get('snapshot',{}),now),**tile_values(layout,args.get('reports',{}),args.get('previous'),local)}
+elif op=='appliances':
+    import tempfile
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+    from custom_components.eos_energiezentrale.energy.control.appliances import Appliances
+    class Home:
+        def state(self,_): return {'state':'on'}
+    with tempfile.TemporaryDirectory() as directory:
+        appliances=Appliances(Path(directory),ZoneInfo('Europe/Berlin'));appliances.load()
+        for row in args['data']:
+            identity=appliances.configure(row['config'],now);action=row.get('action')
+            if action: appliances.schedule(identity,now)
+            if action=='start': appliances.start(identity,Home(),now);appliances.tick(Home(),None,now)
+        def rows(name,hours):
+            from datetime import timedelta
+            return [{'type':'DDBCInstruction','resource_id':name,'execution_time':(now+timedelta(hours=at)).isoformat(),'operation_mode_id':mode,
+                     'operation_mode_factor':1} for at,mode in ((-.1,'OFF'),(hours[0],'RUN'),(hours[1],'OFF'))]
+        names=list(appliances.devices())
+        plan={'generated_at':now.isoformat(),'instructions':[item for index,name in enumerate(names) if args.get('planned',[])[index:index+1] for item in rows(name,args['planned'][index])]}
+        result=appliances.view(plan,now)
 elif op=='balancedDiagnostics':
     from custom_components.eos_energiezentrale.energy.measurements.consumption import ConsumptionBalance,apply_balance
     data=args['data'];data['live']=apply_balance(dict(data['live']),ConsumptionBalance().update(data['live'],now))

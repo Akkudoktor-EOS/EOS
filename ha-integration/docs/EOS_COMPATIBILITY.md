@@ -127,6 +127,23 @@ Anonymisierte Antworten eines echten Laufs mit zwei Speichern und zwei Fahrzeuge
 in `tests/fixtures/eos/` (`solution_OHMRAKEL42.json`, `solution.json`,
 `plan_OHMRAKEL42.json`, `prediction_outlook.json`).
 
+## Haushaltsgeräte (ab EOS 0.4.0)
+
+Jeder Lauf wird als eigenes Gerät unter `devices/home_appliances` geschrieben: `schedule_mode` `ONCE`,
+Lastprofil in 15-Minuten-Schritten, `earliest_start_datetime` und `deadline_datetime` mit
+`deadline_policy` `STRICT`. EOS zählt einen gemeldeten Lauf für den ganzen Tag; mit einer festen
+Gerätekennung würde ein zweiter Lauf am selben Tag nicht mehr geplant. Die eigene Kennung je Lauf
+verhindert außerdem, dass eine Anweisung aus einem älteren Plan einen neuen Lauf startet. Der Start wird
+als Messwert `<gerät>.run_started_at` gemeldet, sobald das Gerät ihn bestätigt hat; EOS hält den Lauf dann im Plan und verschiebt ihn nicht.
+
+EOS holt aus `devices/home_appliances` entfernte Geräte zurück, wenn danach die gesamte Konfiguration über
+`PUT /v1/config` geschrieben wird (geprüft mit 0.4.0.dev). Die Integration merkt sich ihre Kennungen deshalb
+90 Tage lang und entfernt zurückgekehrte Läufe bei der nächsten Prüfung, spätestens nach etwa fünf Minuten.
+
+Liegt `devices/max_home_appliances` unter der Zahl der Geräte, lehnt EOS die gesamte Planung ab
+(HTTP 422), auch für den Speicher. Die Integration hebt den Wert deshalb vor dem Schreiben an und
+prüft ihn danach regelmäßig, auch wenn er später gesenkt wird.
+
 ## Prognose aus der GENETIC-Lösung
 
 Kennt EOS den nativen Endpunkt nicht (HTTP 404 oder 422), liest die Energiezentrale die

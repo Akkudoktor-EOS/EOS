@@ -19,6 +19,7 @@ import NavBadge from '@/components/status/NavBadge.vue'
 import StatusArea from '@/components/status/StatusArea.vue'
 import DevicePageView from '@/views/DevicePageView.vue'
 import NoticesView from '@/views/NoticesView.vue'
+import AppliancesView from '@/views/AppliancesView.vue'
 import OverviewView from '@/views/OverviewView.vue'
 import PvWeatherView from '@/views/PvWeatherView.vue'
 import SettingsView from '@/views/SettingsView.vue'
@@ -191,4 +192,12 @@ export function mountSettings(context: TestContext, id: string, options: { histo
     },
     unmount: () => app.unmount(),
   }
+}
+
+/** Appliance page; a refresh requested by the page reads the context's snapshot again. */
+export function mountAppliances(context: TestContext, id: string, toast: (message: string) => void) {
+  const host = hostOf(context)
+  const snapshot = shallowRef(context.getSnapshot() as unknown as DeviceSnapshot)
+  const refreshing = { ...host, refresh: async () => { snapshot.value = context.getSnapshot() as unknown as DeviceSnapshot } }
+  createApp({ render: () => h(AppliancesView, { snapshot: snapshot.value, toast }) }).provide(HOST, refreshing).mount(target(id))
 }

@@ -70,6 +70,19 @@ Die Anordnung der Übersicht verwendet die Kennung `api/overview` für Anfragen,
 gespeichert ist) und `overview` für nicht verfügbare Monats- oder Jahresauswertungen
 (`report_unavailable`). Inhalte der Anordnung und Messwerte werden nicht protokolliert.
 
+Haushaltsgeräte verwenden `api/appliances` für Anfragen des Panels, `appliances` für unlesbare
+gespeicherte Geräte (`appliances_unreadable`; die Datei `appliances.json` bleibt unverändert, die übrige
+Regelung läuft weiter) und `appliances_eos`, wenn EOS die Läufe nicht übernimmt
+(`appliances_unconfirmed`; Grund `appliances_unsupported` bei einem EOS ohne Haushaltsgeräte). Starts,
+Enden und verpasste Zeitfenster erscheinen als `Appliance run started/finished/missed its window:
+appliance=<kennung>`. Ein fehlgeschlagener oder unbestätigter Schaltbefehl erscheint als `appliance_command`
+mit der Kennung `appliance/<kennung>` und dem Grund (`entity_unavailable`, `settings_unconfirmed`,
+`entity_in_use`), solange er besteht, und danach als behoben. `appliances_unsaved` steht an,
+solange eine bereits geltende Entscheidung (Ausschalten, Entzug des automatischen Starts) nicht gespeichert
+werden konnte. Befehle an Geräte laufen außerhalb des
+Regeltakts; ein hängendes Gerät verzögert Speicher und Wallbox nicht.
+Die Kennung entsteht aus dem Gerätenamen; Entitäten und Messwerte werden nicht protokolliert.
+
 Bestätigter Notstrombetrieb erscheint als normale Information (`INFO`)
 `backup_power_active`, ein nicht
 bestätigter zuvor unterstützter oder konfigurierter Status als

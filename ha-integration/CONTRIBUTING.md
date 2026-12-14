@@ -99,8 +99,8 @@ Struktur (`frontend/src`):
 ```text
 App.vue         Titelleiste, Statusband und die Seite der Adresse; stellt alle Stores bereit
 main.ts         Einstieg des Bundles; hängt die App in #app ein
-router/         Hash-Routen (#overview, #battery, #car/<id>, #usage/<bericht>, #settings, …)
-views/          Seiten, je eine pro Route (Overview, Device/Car, PvWeather, Usage, Notices, Settings)
+router/         Hash-Routen (#overview, #battery, #car/<id>, #appliances, #usage/<bericht>, #settings, …)
+views/          Seiten, je eine pro Route (Overview, Device/Car, Appliances, PvWeather, Usage, Notices, Settings)
   __tests__/    Komponententests der Seiten (Vitest)
 components/     UI-Bausteine, nach Bereich gruppiert (app/, car/, device/, overview/, settings/, status/, usage/, weather/)
 composables/    Wiederverwendbare Composition-API-Logik (useGoalDraft, usePvForecast, useViewport, …)
@@ -143,6 +143,9 @@ oder die beiden Requirements-Dateien in eine kompatible Umgebung installieren.
 modellierte Regelungslogik, Treiberverträge, EOS-/Influx-Clients und den Verlauf.
 `bridge/adapter.py` verbindet synchrone Treiber aus einem Executor mit dem HA-Eventloop.
 Der Coordinator serialisiert Polling, Steuerbefehle, Einstellungen und Stoppen.
+Ausnahme: Schaltbefehle für Haushaltsgeräte laufen bewusst außerhalb der Arbeitssperre, damit ein hängendes
+Gerät Speicher und Wallbox nicht aufhält; ihr Ergebnis wird unter der Sperre übernommen
+(`bridge/appliances.py`).
 Blockierende HTTP-, Datei- und SQLite-Zugriffe dürfen nicht in den Eventloop.
 
 Fachliche Berechnungen, Statusbewertungen und Warnungsentscheidungen gehören ins
@@ -208,7 +211,8 @@ custom_components/eos_energiezentrale/
 ├── const.py, coordinator.py, entity.py                                   HA-Konvention
 ├── bridge/       HA-Seite des Kerns: Zustands-/Dienstzugriff für Treiber, Wettervorhersage und
 │                 die Dienste des Coordinators: EOS-Abgleich (eos_sync), Inbetriebnahme
-│                 (commissioning), Energiebilanz (accounting), Startseite (overview), Verlauf (history)
+│                 (commissioning), Energiebilanz (accounting), Startseite (overview), Verlauf (history),
+│                 Haushaltsgeräte (appliances)
 ├── flow/         Hilfsmodule des Config-Flows: Formulare, Menüs, Übersetzungen,
 │                 Validierung, Protokollierung von Konfigurationsfehlern
 ├── panel/        Panel: Registrierung in HA, authentifizierte Websocket-API (frontend.py)
@@ -216,7 +220,8 @@ custom_components/eos_energiezentrale/
 └── energy/       HA-freier Kern (Ports & Adapters); im Wurzelordner nur Pakete
     ├── sdk/          öffentliche Plugin-API: Verträge, Fehler, Prüfungen, HTTP, Zustände, Werte
     ├── model/        reine Fachentscheidungen ohne Ein-/Ausgabe
-    ├── control/      Controller, Flotte, Geräte, Plugin-Registry, Einstellungen, Ladeziele
+    ├── control/      Controller, Flotte, Geräte, Plugin-Registry, Einstellungen, Ladeziele,
+    │                 Haushaltsgeräte
     ├── vehicles/     Zuordnung, Ladegrenzen, Leerlaufhinweise, SoC-Projektion
     ├── measurements/ Messquellen, Schätzungen, Verbrauch
     ├── eos/          EOS-Preise, -Messwerte, -Status, -Inbetriebnahme, Geräteprofile

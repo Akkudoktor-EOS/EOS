@@ -22,6 +22,10 @@ export function createFormat(host: Host, zone: () => string | undefined) {
     date,
     dayKey,
     clock,
+    /** Local minute of the hour (0–59). */
+    minute: (stamp: number) => Number(new Intl.DateTimeFormat('en-GB', options({ minute: '2-digit' })).format(stamp)),
+    /** Local hour of the day (0–23). */
+    hour: (stamp: number) => Number(new Intl.DateTimeFormat('en-GB', options({ hour: '2-digit', hourCycle: 'h23' })).format(stamp)),
     /** Time of day today, weekday and time on other days. */
     when(stamp: string | null | undefined): string {
       const value = Date.parse(stamp ?? '')

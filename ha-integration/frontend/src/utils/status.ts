@@ -77,8 +77,10 @@ export function createStatusTexts(host: Host, format: Format, states: StateLabel
       const cached = info.state === 'cached_eos'
       const shown = cached ? 'active' : info.state
       const areas = controlAreas(snapshot, car)
+      // Appliances start on their own permission, also while storage and wallbox are not controlled.
+      const automatic = (snapshot.appliances ?? []).filter(item => item.auto).length
       const only = areas.enabled?.length === 1 ? areas.enabled[0] : null
-      let text = t(info.releasing ? 'status_band.release_pending' : `status_band.${shown}${shown === 'active' && only ? `_${only}` : ''}`)
+      let text = t(info.releasing ? 'status_band.release_pending' : shown === 'read_only' && automatic ? 'status_band.read_only_appliances' : `status_band.${shown}${shown === 'active' && only ? `_${only}` : ''}`)
       const next = snapshot.next_mode?.battery
       if (shown === 'active' && !info.releasing && only !== 'vehicle' && next?.time) {
         text += ` ${t('status_band.next_change', { time: format.whenDated(next.time), mode: states.mode(next.mode) })}`
@@ -97,7 +99,7 @@ export function createStatusTexts(host: Host, format: Format, states: StateLabel
         confirm: confirming && {
           title: t(`control.${confirming}_title`),
           items: (confirming === 'release'
-            ? [...areas.held.map(key => (key === 'vehicle' ? 'control.release_wallbox' : 'control.release_battery')), 'control.release_persist']
+            ? [...areas.held.map(key => (key === 'vehicle' ? 'control.release_wallbox' : 'control.release_battery')), ...(automatic ? ['control.release_appliances'] : []), 'control.release_persist']
             : [take, 'control.take_start', 'control.take_persist']).map(key => t(key)),
           label: t(`control.${confirming}_confirm`),
           danger: confirming === 'release',

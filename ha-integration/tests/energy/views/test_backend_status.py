@@ -131,6 +131,14 @@ def test_mode_history_and_plan_gap_policy_is_computed_in_backend():
     assert bands[-2]['mode'] == 'FORCED_CHARGE'
 
 
+def test_a_car_that_is_not_plugged_in_has_no_gap_in_its_plan():
+    """EOS plans no unplugged car; unknown connections stay missing data."""
+    for connected, mode in ((False, 'DISCONNECTED'), (None, None)):
+        bands = mode_timeline({'live':{'car_connected':connected}, 'plan':{}}, [], NOW)['car']
+        assert [row['mode'] for row in bands if row['kind'] == 'plan'] == [mode]
+        assert [row['mode'] for row in bands if row['kind'] == 'history'] == [None]
+
+
 def test_departure_form_input_uses_installation_timezone_and_rejects_nonexistent_dst_time():
     from zoneinfo import ZoneInfo
     zone = ZoneInfo('Europe/Berlin')

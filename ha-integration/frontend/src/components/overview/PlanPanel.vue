@@ -1,17 +1,36 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import DeviceIcon from '@/components/overview/DeviceIcon.vue'
 import { useOverviewStore } from '@/stores/overview'
 import { consumerEnabled } from '@/utils/devicePage'
+import type { BandSegment } from '@/utils/planOverview'
 
-/** EOS battery plan of the last 3 and next 12 hours, and the collapsible list of what happens next. */
+/**
+ * "What happens when?": one band per device (storage, vehicles, appliances) on a common time axis,
+ * and the collapsible list of what happens next.
+ */
 const { host, snapshot, now, plan } = useOverviewStore()
 const { t } = host
 
-const track = computed(() => plan.track(snapshot.value, now.value))
+// The width decides which labels fit; without layout (tests) a common desktop width applies.
+const area = useTemplateRef<HTMLElement>('area')
+const width = ref(900)
+let observer: ResizeObserver | null = null
+watch(area, element => {
+  observer?.disconnect()
+  if (!element || typeof ResizeObserver !== 'function') return
+  observer = new ResizeObserver(() => { if (element.clientWidth) width.value = element.clientWidth })
+  observer.observe(element)
+})
+onBeforeUnmount(() => observer?.disconnect())
+
+const view = computed(() => plan.bands(snapshot.value, now.value, width.value))
 const events = computed(() => plan.events(snapshot.value))
 const selected = ref<string | null>(null)
-const detail = computed(() => track.value?.segments.find(item => item.id === selected.value)?.info ?? t('plan.track_hint'))
+const detail = computed(() => view.value?.bands.flatMap(band => band.segments).find(item => item.id === selected.value)?.info ?? t('plan.track_hint'))
 const car = computed(() => consumerEnabled(snapshot.value, 'car'))
+// About 6.6 px per character and the padding; a cut-off label would be worse than none.
+const fits = (segment: BandSegment) => segment.label.length * 6.6 + 14 <= segment.share * width.value
 
 // Opened or closed is a per-viewer convenience; blocked storage keeps the list open.
 const STORAGE = 'eos-energiezentrale.next-events-open'
@@ -35,30 +54,40 @@ const toggled = (event: Event) => { open.value = (event.target as HTMLDetailsEle
 
 <template>
   <section id="plan-panel" class="plan-panel">
-    <div class="panel-heading"><h2>{{ t('plan.next_title') }}</h2><span class="tag">{{ t('device.battery') }}</span></div>
-    <template v-if="track">
-      <div class="plan-track-wrap">
-        <div class="plan-track" role="group" :aria-label="t('timeline.aria')">
+    <div class="panel-heading">
+      <h2>{{ t('plan.next_title') }}</h2>
+      <div v-if="view" class="mode-legend"><span v-for="item in view.legend" :key="`${item.tone}:${item.label}`"><i class="band-tone" :data-tone="item.tone" />{{ item.label }}</span></div>
+    </div>
+    <div v-if="view" class="bands">
+      <div v-for="band in view.bands" :key="band.id" class="band" :data-band="band.id">
+        <a class="band-name" :href="band.href" :title="band.name" :aria-label="band.name"><DeviceIcon :kind="band.icon" /><span>{{ band.name }}</span></a>
+        <div class="plan-track" role="group" :aria-label="`${band.name} · ${t('timeline.aria')}`">
           <button
-            v-for="segment in track.segments"
+            v-for="segment in band.segments"
             :key="segment.id"
             type="button"
-            class="mode-segment"
-            :class="{ future: segment.future }"
+            class="mode-segment band-tone"
+            :data-tone="segment.tone"
             :style="segment.style"
             :aria-label="segment.info"
             :aria-pressed="selected === segment.id"
             @click="selected = segment.id"
           >
-            <span v-if="segment.label">{{ segment.label }}</span>
+            <span v-if="fits(segment)">{{ segment.label }}</span>
           </button>
         </div>
-        <span class="plan-now" :style="{ left: track.now }" aria-hidden="true" />
       </div>
-      <div class="plan-axis" aria-hidden="true"><span v-for="tick in track.axis" :key="tick.left" :style="{ left: tick.left }">{{ tick.label }}</span></div>
-      <div class="mode-legend"><span v-for="[label, color] in track.legend" :key="label"><i :style="{ '--mode': `var(--${color})` }" />{{ label }}</span></div>
-    </template>
-    <p v-else class="footnote">{{ t('plan.no_valid') }}</p>
+      <div ref="area" class="band-lines" aria-hidden="true">
+        <span v-for="day in view.axis.days.filter(item => !item.first)" :key="day.left" class="band-day" :style="{ left: day.left }" />
+        <span class="plan-now" :style="{ left: view.axis.now }" />
+      </div>
+      <div class="plan-axis" aria-hidden="true">
+        <span v-for="tick in view.axis.ticks" :key="tick.left" :style="{ left: tick.left }">{{ tick.label }}</span>
+        <b class="band-now" :style="{ left: view.axis.now }">{{ t('chart.now') }}</b>
+        <b v-for="day in view.axis.days" :key="day.left" class="band-dayname" :style="{ left: day.left }">{{ day.label }}</b>
+      </div>
+    </div>
+    <p v-if="!view?.valid" class="footnote">{{ t('plan.no_valid') }}</p>
     <p class="mode-detail" aria-live="polite">{{ detail }}</p>
     <details class="next-details" :open="open" @toggle="toggled">
       <summary class="list-title"><span>{{ t('plan.what_next') }}</span><span v-if="events.length" class="tag">{{ events.length }}</span></summary>
@@ -70,6 +99,9 @@ const toggled = (event: Event) => { open.value = (event.target as HTMLDetailsEle
         <p v-if="!events.length" class="footnote">{{ t('status.no_next_mode') }}</p>
       </div>
     </details>
-    <a v-if="car" class="plan-link" href="#car">{{ t('plan.car_link') }}</a>
+    <div class="plan-links">
+      <a v-if="car" class="plan-link" href="#car">{{ t('plan.car_link') }}</a>
+      <a class="plan-link" href="#appliances">{{ t('plan.appliances_link') }}</a>
+    </div>
   </section>
 </template>
