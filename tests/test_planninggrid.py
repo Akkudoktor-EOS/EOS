@@ -247,6 +247,28 @@ class TestFirstSlot:
         np.testing.assert_array_equal(restored.appliance_starts, plan.appliance_starts)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("horizon", "starts"), [(1, [0]), (2, [0, 1])])
+    async def test_a_run_within_the_start_grace_may_end_after_the_horizon(
+        self, config_eos: ConfigEOS, fake_measurement: Any, horizon: int, starts: list[int]
+    ) -> None:
+        """A start at 10:00:30 counts as one at 10:00, so the hour fits; the OFF is left out."""
+        washer = {"consumption_wh": 1000, "duration_h": 1, "num_cycles": len(starts)}
+        task = await resolve_task(
+            config_eos,
+            {**house(), "home_appliances": {"washer": washer}},
+            {"bat1": 50},
+            horizon=horizon,
+            forecasts=flat_forecasts(24, 400.0, 0.0003),
+            start="2026-09-16T10:00:30+02:00",
+        )
+        plan = Plan.idle(task.problem)
+        plan.appliance_starts[0] = starts
+        assert check_plan(task.problem, plan, task.space) == []
+        instructions = energy_management_plan_of(task, plan)
+        restored = plan_from_instructions(task, instructions)
+        np.testing.assert_array_equal(restored.appliance_starts, plan.appliance_starts)
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("run_minutes", "stop_minutes"),
         [

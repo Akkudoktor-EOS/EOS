@@ -248,9 +248,11 @@ def appliance_starts_from_periods(
         periods: Time stamps of the start and end of each period.
 
     Raises:
-        ValueError: If a period is no whole number of runs.
+        ValueError: If a period is no whole number of runs. The last run may be cut at the end of
+            the horizon, which a start shortly after the start of slot 0 can exceed.
     """
     grid = task.grid
+    horizon_end = grid.slot_start(task.problem.slots).timestamp()
     model = task.appliance_inputs[index].model
     in_progress = _period_in_progress(task, index)
     starts: list[int] = []
@@ -263,7 +265,7 @@ def appliance_starts_from_periods(
             starts.append(slot)
             run_end = model.run_end_datetime(slot, grid.start).timestamp()
             # A run shorter than a slot cannot be followed by another one in the same slot.
-            if run_end <= moment + 1e-3 or run_end > end + 1.0:
+            if run_end <= moment + 1e-3 or min(run_end, horizon_end) > end + 1.0:
                 raise ValueError(
                     f"The time {to_datetime(begin)} to {to_datetime(end)} of appliance "
                     f"{task.appliance_ids[index]} is no whole number of runs of "
