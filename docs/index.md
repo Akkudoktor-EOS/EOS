@@ -9,9 +9,9 @@
 This is the documentation for developers and for looking things up: configuration, REST API and
 architecture.
 
-**New to EOS?** The [step-by-step guides](https://tools.akkudoktor.net/eos/tutorial.html) take you from the first plan
+**New to EOS?** The [step-by-step guides](https://eos.akkudoktor.net/anleitungen.html) take you from the first plan
 to a battery that follows it (in German). Questions go to the
-[Akkudoktor forum](https://www.akkudoktor.net/c/der-akkudoktor/eos).
+[Akkudoktor forum](https://akkudoktor.net/c/akkudoktor-eos/fragen-und-hilfe/85).
 
 ```{toctree}
 :maxdepth: 2

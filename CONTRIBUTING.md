@@ -14,7 +14,8 @@ Please report flaws or vulnerabilities in the [GitHub Issue Tracker](https://git
 
 ## Ideas & Features
 
-Discuss questions and ideas in the [EOS category of the Akkudoktor forum](https://akkudoktor.net/c/der-akkudoktor/eos/85).
+Ask questions in [Fragen und Hilfe](https://akkudoktor.net/c/akkudoktor-eos/fragen-und-hilfe/85) and discuss ideas in
+[Weiterentwicklung](https://akkudoktor.net/c/akkudoktor-eos/weiterentwicklung/132), both in the Akkudoktor forum.
 Once an idea is concrete, open a feature request in the
 [GitHub Issue Tracker](https://github.com/Akkudoktor-EOS/EOS/issues).
 
