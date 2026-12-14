@@ -26,6 +26,7 @@ from typing import (
 
 from loguru import logger
 
+from akkudoktoreos.config.configabc import validating_with
 from akkudoktoreos.core.pydantic import BaseModel
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.settings.formersettings import (
@@ -600,12 +601,66 @@ auto_count: int = 0
 skipped_paths: List[str] = []
 
 
-def migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
+def _site_settings(
+    config_data: Dict[str, Any], overrides: Optional[List[Dict[str, Any]]] = None
+) -> Any:
+    """Return general settings with the site (time zone) that applies to the migrated data.
+
+    Args:
+        config_data: The configuration data to migrate.
+        overrides: Settings with priority over the data, highest first, see
+            ``migrate_config_data``.
+    """
+    from akkudoktoreos.config.config import (
+        _ZONE_FIELDS,
+        ConfigEOS,
+        SettingsEOSDefaults,
+    )
+
+    if overrides is None:
+        in_use = ConfigEOS._source_settings
+        sources = [config_data, in_use.get("env", {}), in_use.get("dotenv", {})]
+    else:
+        sources = [*overrides, config_data]
+    site: Dict[str, Any] = {}
+    for source in reversed(sources):
+        general = source.get("general")
+        if isinstance(general, dict):
+            site |= general
+    settings = SettingsEOSDefaults().general
+    for name in _ZONE_FIELDS:
+        if name in site:
+            try:
+                setattr(settings, name, site[name])
+            except ValueError as e:
+                # The migration skips such a value as well: the default applies.
+                logger.warning(f"Invalid value of 'general/{name}' ignored: {e}")
+    return settings
+
+
+def migrate_config_data(
+    config_data: Dict[str, Any], overrides: Optional[List[Dict[str, Any]]] = None
+) -> "SettingsEOSDefaults":
     """Migrate configuration data to the current version settings.
+
+    Device times without timezone are local time at the site of the migrated settings, not of the
+    configuration in use.
+
+    Args:
+        config_data: The configuration data to migrate.
+        overrides: Settings that override the data when it is loaded (environment, dotenv),
+            highest priority first; they may name another site. None if the data overrides the
+            environment, as a backup does: the environment then only supplies a missing site.
 
     Returns:
         SettingsEOSDefaults: The migrated settings.
     """
+    with validating_with(_site_settings(config_data, overrides)):
+        return _migrate_config_data(config_data)
+
+
+def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
+    """Migrate configuration data within the context of its site, see ``migrate_config_data``."""
     global migrated_source_paths, mapped_count, auto_count, skipped_paths
 
     # Reset globals at the start of each migration
@@ -904,23 +959,38 @@ def write_config_file(config_file: Path, content: str) -> None:
         _replace_config_file(config_file, content, backup_file)
 
 
-def migrate_file_data(config_data: Dict[str, Any]) -> Dict[str, Any]:
+def migrate_file_data(
+    config_data: Dict[str, Any], overrides: Optional[List[Dict[str, Any]]] = None
+) -> Dict[str, Any]:
     """Return the content of a configuration file, migrated to the current version.
+
+    Args:
+        config_data: The content of the file.
+        overrides: Settings that override the file, see ``migrate_config_data``.
 
     Raises:
         Exception: If the content can not be migrated.
     """
     from akkudoktoreos.config.config import SettingsEOSDefaults
 
-    new_config = migrate_config_data(_strip_computed_fields(config_data, SettingsEOSDefaults))
+    new_config = migrate_config_data(
+        _strip_computed_fields(config_data, SettingsEOSDefaults), overrides or []
+    )
     return remove_empty(settings_file_data(new_config))
 
 
-def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
+def migrate_config_file(
+    config_file: Path, backup_file: Path, overrides: Optional[List[Dict[str, Any]]] = None
+) -> bool:
     """Migrate configuration file to the current version.
 
     Only a successful migration replaces the file; the old file is copied to the backup file
     right before. A failed migration leaves the file untouched and makes no backup.
+
+    Args:
+        config_file: The configuration file.
+        backup_file: Where the old file is copied to.
+        overrides: Settings that override the file, see ``migrate_config_data``.
 
     Returns:
         bool: True if up-to-date or successfully migrated, False on failure.
@@ -951,7 +1021,9 @@ def migrate_config_file(config_file: Path, backup_file: Path) -> bool:
             )
 
     try:
-        json_str = json.dumps(migrate_file_data(config_data), indent=4, ensure_ascii=False)
+        json_str = json.dumps(
+            migrate_file_data(config_data, overrides), indent=4, ensure_ascii=False
+        )
 
         # Backup existing file - we already know it is existing. Copy it: the file stays in
         # place until the migrated configuration replaces it.

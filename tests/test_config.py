@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from akkudoktoreos.config.config import ConfigEOS, GeneralSettings, SettingsEOS
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DevicesCommonSettings
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
 def assert_values_equal(actual, expected):
@@ -839,6 +840,66 @@ class TestConfigEOS:
         assert config_eos_file.devices.batteries is not None
         assert list(config_eos_file.devices.batteries) == ["old"]
         assert config_eos_file.devices.batteries["old"].min_soc_percentage == 11
+
+    DEVICE_TIMES = {
+        "electric_vehicles": {"car": {"min_soc_deadline_datetime": "2026-09-16T07:30:00"}},
+        "home_appliances": {"washer": {"deadline_datetime": "2026-09-16T07:30:00"}},
+    }
+
+    @staticmethod
+    def device_times(config: ConfigEOS) -> list[str]:
+        """Return the times of ``DEVICE_TIMES`` in UTC."""
+        vehicles, appliances = config.devices.electric_vehicles, config.devices.home_appliances
+        assert vehicles and appliances
+        moments = (
+            vehicles["car"].min_soc_deadline_datetime,
+            appliances["washer"].deadline_datetime,
+        )
+        return [to_datetime(m, in_timezone="UTC").format("DD HH:mm") for m in moments]
+
+    @pytest.mark.parametrize(
+        ("environment", "general", "expected"),
+        [
+            (None, {"timezone_override": "Asia/Tokyo"}, "15 22:30"),
+            (None, {"latitude": 35.68, "longitude": 139.69}, "15 22:30"),
+            (None, {}, "16 05:30"),  # the default location
+            ("America/New_York", {}, "16 11:30"),
+            # The backup supersedes the environment.
+            ("America/New_York", {"timezone_override": "Asia/Tokyo"}, "15 22:30"),
+        ],
+    )
+    def test_revert_reads_device_times_at_the_site_of_the_backup(
+        self, config_eos_file, monkeypatch, environment, general, expected
+    ):
+        """Neither the location in use nor the host counts for times without timezone."""
+        if environment:
+            monkeypatch.setenv("EOS_GENERAL__TIMEZONE_OVERRIDE", environment)
+        write_config_file(config_eos_file, {"general": {"latitude": 28.61, "longitude": 77.21}})
+        version = {"version": config_eos_file.general.version}
+        self.write_backup(
+            config_eos_file, {"general": {**version, **general}, "devices": self.DEVICE_TIMES}
+        )
+
+        config_eos_file.revert_settings("backup")
+
+        assert self.device_times(config_eos_file) == [expected] * 2
+
+    @pytest.mark.parametrize(
+        ("environment", "expected"), [(None, "15 22:30"), ("America/New_York", "16 11:30")]
+    )
+    def test_migration_of_the_file_reads_device_times_at_its_site(
+        self, config_eos_file, monkeypatch, set_other_timezone, environment, expected
+    ):
+        """The environment overrides the file, so it does for the times in it as well."""
+        set_other_timezone("UTC")
+        if environment:
+            monkeypatch.setenv("EOS_GENERAL__TIMEZONE_OVERRIDE", environment)
+        general = {"version": "0.2.0", "timezone_override": "Asia/Tokyo"}
+
+        write_config_file(config_eos_file, {"general": general, "devices": self.DEVICE_TIMES})
+
+        assert config_eos_file.general.version == __version__
+        assert self.device_times(config_eos_file) == [expected] * 2
 
     def test_revert_settings_keeps_environment_values(self, config_eos_file, monkeypatch):
         """A value of the environment stays, also if the config file holds one below it."""

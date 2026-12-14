@@ -1199,8 +1199,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             settings = {}
             try:
+                # They may name another site, which the device times in the file refer to.
+                overrides = [lazy_env_settings(), lazy_dotenv_settings()]
                 backup_file = config_file.with_suffix(f".{to_datetime(as_string='YYYYMMDDHHmmss')}")
-                if migrate_config_file(config_file, backup_file):
+                if migrate_config_file(config_file, backup_file, overrides):
                     # If the config file does have the correct version add it as settings source
                     settings = pydantic_settings.JsonConfigSettingsSource(
                         settings_cls, json_file=config_file
@@ -1214,7 +1216,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                         "The configuration file could not be migrated, see the log. EOS does "
                         "not plan and keeps the file. Correct the file and restart EOS."
                     )
-                    settings = migrate_file_data(config_data)
+                    settings = migrate_file_data(config_data, overrides)
                     cls._planning_block = None  # Only the migrated file could not be written
             except Exception as ex:
                 cls._config_file_load_error = str(ex)
