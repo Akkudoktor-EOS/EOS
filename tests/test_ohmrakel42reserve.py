@@ -42,7 +42,7 @@ from akkudoktoreos.optimization.reserve import (
     reserve_window_mask,
     reserve_window_percent,
 )
-from akkudoktoreos.optimization.search import DeviceSearch, check_plan
+from akkudoktoreos.optimization.search import DeviceSearch, check_plan, repair_plan
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 # A fixed winter day without a daylight saving change.
@@ -814,3 +814,22 @@ def test_release_allows_discharging_only_where_the_plan_holds_at_the_floor() -> 
     assert released.battery_pv_charge[0].tolist() == [0.0, 0.0, 0.0, 1.0]
     assert np.array_equal(before.soc_wh, after.soc_wh)
     assert np.array_equal(before.grid_import_wh, after.grid_import_wh)
+
+
+def test_release_keeps_the_mandatory_hold_of_a_full_charge() -> None:
+    """Without grid charging the hold only bars discharging, like a hold at the reserve."""
+    from akkudoktoreos.optimization.search.actions import release_reserve
+    from akkudoktoreos.optimization.search.settings import SearchSettings
+
+    problem = _problem(
+        3,
+        (40.0, 40.0, 40.0),
+        load_wh=0.0,
+        battery={"initial_soc_pct": 100.0, "full_charge_hold_slots": 1},
+        inverters=(InverterParams(10_000.0, 0, max_ac_charge_power_w=0.0),),
+    )
+    plan = repair_plan(problem, Plan.idle(problem))
+    plan.battery_discharge_limit[0] = 0.0
+    released = release_reserve(problem, plan, SearchSettings(discharge_levels=(1.0,)))
+    assert released.battery_discharge_limit[0].tolist() == [0.0, 1.0, 1.0]
+    assert check_plan(problem, released) == []

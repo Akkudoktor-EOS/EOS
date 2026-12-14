@@ -32,7 +32,12 @@ from akkudoktoreos.optimization.kernel import (
     SimulationResult,
     simulate,
 )
-from akkudoktoreos.optimization.search import check_plan, repair_plan
+from akkudoktoreos.optimization.objective import (
+    Objective,
+    ObjectiveSettings,
+    TerminalValueSettings,
+)
+from akkudoktoreos.optimization.search import DeviceSearch, check_plan, repair_plan
 from akkudoktoreos.server.rest.optimizecompat import hourly_task
 from akkudoktoreos.server.rest.optimizecompatmodels import (
     HourlyBattery,
@@ -838,3 +843,51 @@ class TestSettings:
         wanted = task.objective.vehicle_targets[0]
         assert wanted is not None and wanted.target_soc_pct == target
         assert task.problem.vehicles[0].max_soc_pct == target
+
+
+class TestStartAboveTheCeiling:
+    """A battery above ``max_soc_pct``, e.g. after a periodic full charge, keeps its energy."""
+
+    @staticmethod
+    def problem(load_wh: list[float], price_eur_per_kwh: list[float]) -> PlanningProblem:
+        """Return a full lossless 10 kWh battery with a ceiling of 80 % and no PV."""
+        slots = len(load_wh)
+        return PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(slots),
+            load_wh=np.array(load_wh),
+            import_price_per_wh=np.array(price_eur_per_kwh) / 1000,
+            feed_in_tariff_per_wh=np.zeros(slots),
+            batteries=(battery(initial_soc_pct=100.0, max_soc_pct=80.0),),
+            inverters=(InverterParams(10_000.0, 0, max_ac_charge_power_w=10_000.0),),
+        )
+
+    def test_the_energy_above_the_ceiling_covers_the_load(self) -> None:
+        problem = self.problem([1_000.0, 1_000.0, 1_000.0], [0.3] * 3)
+        plan = Plan.idle(problem)
+        plan.battery_grid_charge[0, 1] = 1.0
+        plan.battery_discharge_limit[0, 1] = 0.0
+        result = simulate(problem, plan)
+        # No charging above the ceiling, no loss of energy either.
+        assert result.soc_pct[0] == pytest.approx([100.0, 90.0, 90.0])
+        assert result.final_soc_wh[0] == pytest.approx(8_000.0)
+        assert np.max(np.abs(result.energy_balance_residual_wh)) <= 1e-9
+
+    def test_the_search_uses_the_energy_above_the_ceiling(self) -> None:
+        """10 kWh cover both expensive hours if nothing is spent in the cheap one before."""
+        problem = self.problem([1_000.0, 5_000.0, 5_000.0], [0.1, 0.4, 0.4])
+        settings = ObjectiveSettings()
+        found = DeviceSearch(problem, Objective(problem, settings)).solve()
+        assert found.violations == []
+        result = simulate(problem, found.plan)
+        assert result.grid_import_wh == pytest.approx([1_000.0, 0.0, 0.0], abs=1e-6)
+        assert result.final_soc_wh[0] == pytest.approx(0.0, abs=1e-6)
+
+    def test_the_energy_above_the_ceiling_has_a_value_at_the_end(self) -> None:
+        problem = self.problem([10_000.0], [0.4])
+        settings = ObjectiveSettings(
+            terminal_value=TerminalValueSettings(mode="AUTO", window_slots=1)
+        )
+        assert Objective(problem, settings).terminal_credit(np.array([10_000.0])) == pytest.approx(
+            4.0
+        )

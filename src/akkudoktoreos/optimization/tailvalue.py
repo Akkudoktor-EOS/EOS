@@ -27,10 +27,14 @@ from akkudoktoreos.devices.models.storage import StorageParams, pack_storages
 from akkudoktoreos.optimization.kernel import core
 from akkudoktoreos.optimization.kernel.selfconsumption import load_table
 from akkudoktoreos.optimization.solutionmodel import TailDiagnostics, TailPlanSlot
-from akkudoktoreos.optimization.terminalvalue import ValueCurve, interpolate
+from akkudoktoreos.optimization.terminalvalue import (
+    ValueCurve,
+    highest_soc_wh,
+    interpolate,
+)
 
-# A tail action: (PV charging allowed, local discharge allowed, grid charge level, export level).
-TailAction = tuple[int, int, float, float]
+# A tail action: (PV charging allowed, discharge ceiling, grid charge level, export level).
+TailAction = tuple[int, float, float, float]
 
 
 def tail_actions(
@@ -38,13 +42,19 @@ def tail_actions(
     export_rates: list[float],
     direct_marketing: bool,
     pv_charge_switchable: bool = True,
+    discharge_limit: float = 1.0,
 ) -> list[TailAction]:
     """Return the actions the lookahead chooses from in every slot.
+
+    Local discharge takes the highest ceiling the battery may have (``discharge_limit``, 0 for
+    none).
 
     Local discharge and grid charging allow PV charging. A switchable battery may idle
     with PV charging disabled. Direct battery sales always disable PV charging.
     """
-    actions: list[TailAction] = [(1, 0, 0.0, 0.0), (1, 1, 0.0, 0.0)]
+    actions: list[TailAction] = [(1, 0, 0.0, 0.0)]
+    if discharge_limit > 0.0:
+        actions.append((1, discharge_limit, 0.0, 0.0))
     actions += [(1, 0, rate, 0.0) for rate in charge_rates if rate > 0]
     if pv_charge_switchable:
         actions.append((0, 0, 0.0, 0.0))
@@ -205,6 +215,7 @@ def solve_tail(
     operating_out: np.ndarray,
     continuation_out: np.ndarray,
     value_table: np.ndarray,
+    import_excess_eur_per_wh: float,
 ) -> None:
     """Solve the tail backwards; write values, operating and continuation part per state.
 
@@ -212,6 +223,7 @@ def solve_tail(
     results hold the situation at the start of the tail (the end of the horizon).
     ``value_table`` (slots + 1 rows) keeps the value per state at the start of every slot, the
     last row being the continuation; ``replay_tail`` walks the tail forwards with it.
+    ``import_excess_eur_per_wh`` prices import above the limit, as in the control horizon.
     """
     slots = prices.shape[0]
     count = states.shape[0]
@@ -254,7 +266,11 @@ def solve_tail(
                     curve_x,
                     curve_y,
                 )
-                rewards[i] = totals[core.TO_REVENUE] - totals[core.TO_COST]
+                rewards[i] = (
+                    totals[core.TO_REVENUE]
+                    - totals[core.TO_COST]
+                    - totals[core.TO_IMPORT_EXCESS] * import_excess_eur_per_wh
+                )
             for i in range(count):
                 candidate_operating = rewards[i] + interpolate(
                     states, operating, next_states[i], False
@@ -311,6 +327,7 @@ def replay_tail(
     start_state_wh: float,
     trace: np.ndarray,
     candidates: np.ndarray,
+    import_excess_eur_per_wh: float,
 ) -> None:
     """Walk the tail forwards from one state, choosing the action the recursion chose.
 
@@ -350,7 +367,11 @@ def replay_tail(
                 curve_x,
                 curve_y,
             )
-            reward = totals[core.TO_REVENUE] - totals[core.TO_COST]
+            reward = (
+                totals[core.TO_REVENUE]
+                - totals[core.TO_COST]
+                - totals[core.TO_IMPORT_EXCESS] * import_excess_eur_per_wh
+            )
             remaining = interpolate(states, value_table[slot + 1], next_state, False)
             candidate = reward + remaining
             candidates[slot, action] = candidate
@@ -385,6 +406,9 @@ def build_tail_value_curve(
     grid_export_limit_w: float | None = None,
     export_capacity_by_rate_wh: dict[float, float] | None = None,
     pv_charge_switchable: bool = True,
+    discharge_limit: float = 1.0,
+    grid_import_limit_w: float | None = None,
+    import_excess_eur_per_wh: float = 0.0,
 ) -> ValueCurve:
     """Solve the finite tail once, backwards in time.
 
@@ -405,6 +429,10 @@ def build_tail_value_curve(
         export_capacity_by_rate_wh: Combined AC energy available for battery sale at each
             export level [Wh/slot], accounting for each battery's own inverter.
         pv_charge_switchable: Whether all pooled batteries permit switching off PV charging.
+        discharge_limit: Highest ceiling of the local discharge, as factor of the rated power.
+        grid_import_limit_w: Grid import power limit [W]; None means unlimited. A battery that
+            shaves peaks keeps to it as in the control horizon.
+        import_excess_eur_per_wh: Price of import above that limit [EUR/Wh].
 
     Returns:
         The tail value curve over usable AC energy, with operating and continuation parts.
@@ -424,14 +452,15 @@ def build_tail_value_curve(
     axis, levels, values = load_table()
     capacity = battery.capacity_wh
     min_soc_wh = battery.min_soc_pct / 100 * capacity
-    max_soc_wh = battery.max_soc_pct / 100 * capacity
-    states = np.linspace(min_soc_wh, max_soc_wh, grid_points)
+    states = np.linspace(min_soc_wh, highest_soc_wh(battery), grid_points)
     reference = reference_dc_to_ac_efficiency(inverter, slot_duration_h)
     usable = (states - min_soc_wh) * battery.discharging_efficiency * reference
     continuation_values = np.array([continuation.value(e) for e in usable])
     if grid_export_limit_w is not None and grid_export_limit_w <= 0.0:
         export_rates = []
-    rows = tail_actions(charge_rates, export_rates, direct_marketing, pv_charge_switchable)
+    rows = tail_actions(
+        charge_rates, export_rates, direct_marketing, pv_charge_switchable, discharge_limit
+    )
     actions = np.array(rows, dtype=float)
     if export_capacity_by_rate_wh is not None:
         limits = [export_capacity_by_rate_wh.get(rate, 0.0) for _, _, _, rate in rows]
@@ -441,7 +470,7 @@ def build_tail_value_curve(
             slot_duration_h,
             1.0,
             1.0 if direct_marketing else 0.0,
-            np.nan,
+            np.nan if grid_import_limit_w is None else grid_import_limit_w,
             np.nan if grid_export_limit_w is None else grid_export_limit_w,
         ]
     )
@@ -476,6 +505,7 @@ def build_tail_value_curve(
             result_operating,
             result_continuation,
             value_table,
+            import_excess_eur_per_wh,
         )
         trace = TailTrace(
             arrays=(arrays[0], arrays[1], arrays[2], arrays[3]),
@@ -488,6 +518,7 @@ def build_tail_value_curve(
             min_soc_wh=min_soc_wh,
             conversion=battery.discharging_efficiency * reference,
             slot_duration_h=slot_duration_h,
+            import_excess_eur_per_wh=import_excess_eur_per_wh,
         )
     return ValueCurve(
         energy_wh=usable,
@@ -514,6 +545,7 @@ class TailTrace:
         min_soc_wh: Lower stored-energy limit [Wh].
         conversion: Usable AC energy per Wh stored above the limit.
         slot_duration_h: Slot duration [h].
+        import_excess_eur_per_wh: Price of import above the limit [EUR/Wh].
     """
 
     arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
@@ -526,6 +558,7 @@ class TailTrace:
     min_soc_wh: float
     conversion: float
     slot_duration_h: float
+    import_excess_eur_per_wh: float = 0.0
 
 
 def action_name(action: TailAction) -> str:
@@ -590,9 +623,10 @@ def tail_plan(
         start,
         steps,
         candidates,
+        trace.import_excess_eur_per_wh,
     )
     table: list[TailAction] = [
-        (int(a[0]), int(a[1]), float(a[2]), float(a[3])) for a in trace.actions
+        (int(a[0]), float(a[1]), float(a[2]), float(a[3])) for a in trace.actions
     ]
     names = [action_name(action) for action in table]
     plan: list[TailPlanSlot] = []
@@ -628,7 +662,7 @@ def tail_plan(
                 remaining_value_euro=row[RP_REMAINING],
                 ac_charge_factor=ac_rate,
                 dc_charge_allowed=dc,
-                discharge_allowed=discharge,
+                discharge_allowed=int(discharge > 0.0),
                 battery_grid_export_factor=export_rate,
             )
         )

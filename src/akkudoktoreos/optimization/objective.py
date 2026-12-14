@@ -60,6 +60,7 @@ from akkudoktoreos.optimization.terminalvalue import (
     ValueCurve,
     build_continuation_curve,
     combine_batteries,
+    highest_soc_wh,
     interpolate,
     trailing_window,
 )
@@ -108,7 +109,9 @@ class TerminalValueSettings:
             no tail data the result is the concave curve on the state grid, valued without the
             zero clamp and without the break-even penalty, as the former optimizer did.
         window_slots: Length of the trailing window of the concave curve.
-        tail_charge_rates: Grid charge levels the lookahead may choose.
+        tail_charge_rates: Grid charge levels the lookahead may choose; empty for no grid charging.
+        tail_discharge_limit: Ceiling of the local discharge in the lookahead, as factor of the
+            rated discharge power.
         tail_export_rates: Battery export levels the lookahead may choose; empty disables sales
             of stored energy in the lookahead and in the continuation after it.
         appliance_estimate_window_wh: Expected recurring appliance load aligned with the
@@ -122,6 +125,7 @@ class TerminalValueSettings:
     lookahead: bool = False
     window_slots: int = 96
     tail_charge_rates: tuple[float, ...] = (1.0,)
+    tail_discharge_limit: float = 1.0
     tail_export_rates: tuple[float, ...] = (1.0,)
     appliance_estimate_window_wh: Optional[np.ndarray] = field(default=None, compare=False)
     appliance_estimate_tail_wh: Optional[np.ndarray] = field(default=None, compare=False)
@@ -606,8 +610,9 @@ def objective_parts(
     if batteries > 0:
         energy = 0.0
         for battery in range(batteries):
+            # A battery below its minimum has nothing to give, but takes nothing from the others.
             energy += (
-                (final_soc_wh[battery] - battery_columns[battery, B_MIN_SOC_WH])
+                max(final_soc_wh[battery] - battery_columns[battery, B_MIN_SOC_WH], 0.0)
                 * battery_columns[battery, B_DISCHARGING_EFFICIENCY]
                 * battery_columns[battery, B_REFERENCE_EFFICIENCY]
             )
@@ -990,8 +995,7 @@ class Objective:
         end_slot = problem.slots + tail_slots
         max_energy_wh = (
             max(
-                battery.max_soc_pct / 100 * battery.capacity_wh
-                - battery.min_soc_pct / 100 * battery.capacity_wh,
+                highest_soc_wh(battery) - battery.min_soc_pct / 100 * battery.capacity_wh,
                 0.0,
             )
             * battery.discharging_efficiency
@@ -1030,6 +1034,9 @@ class Objective:
                 feed_in_per_wh=problem.tail_feed_in_tariff_per_wh,
                 continuation=continuation,
                 charge_rates=list(terminal.tail_charge_rates),
+                discharge_limit=terminal.tail_discharge_limit,
+                grid_import_limit_w=problem.grid.import_limit_w,
+                import_excess_eur_per_wh=self.settings.import_limit_eur_per_kwh / 1000.0,
                 export_rates=[rate for rate, capacity in export_bounds.items() if capacity > 0.0],
                 direct_marketing=problem.direct_marketing,
                 grid_export_limit_w=problem.grid.export_limit_w,
@@ -1052,7 +1059,7 @@ class Objective:
         energy = 0.0
         for battery in range(batteries):
             energy += (
-                (final_soc_wh[battery] - columns[battery, B_MIN_SOC_WH])
+                max(final_soc_wh[battery] - columns[battery, B_MIN_SOC_WH], 0.0)
                 * columns[battery, B_DISCHARGING_EFFICIENCY]
                 * columns[battery, B_REFERENCE_EFFICIENCY]
             )
@@ -1084,7 +1091,7 @@ class Objective:
         if batteries == 0:
             return np.zeros(shape)
         energy = (
-            (final_soc_wh[..., :batteries] - columns[:, B_MIN_SOC_WH])
+            np.maximum(final_soc_wh[..., :batteries] - columns[:, B_MIN_SOC_WH], 0.0)
             * columns[:, B_DISCHARGING_EFFICIENCY]
             * columns[:, B_REFERENCE_EFFICIENCY]
         ).sum(axis=-1)

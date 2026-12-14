@@ -31,7 +31,9 @@ device by device:
 The objective is the cost balance (import cost, storage cost, minus feed-in revenue) minus the
 value of the energy left in the batteries, plus penalties: missed vehicle charge target, missed
 periodic full charge, a battery below its reserve for unplanned consumption, import above the grid
-connection limit, and leaving the comfort band of a heat pump zone. The search is deterministic:
+connection limit, and leaving the comfort band of a heat pump zone. The forecast tail that values
+the stored energy uses the same import limit and price, and the levels the batteries may have. It
+ends before the first slot with a missing value or with negative PV or load energy. The search is deterministic:
 the same input gives the same plan.
 
 ```mermaid
