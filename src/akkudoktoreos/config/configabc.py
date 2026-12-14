@@ -1145,7 +1145,18 @@ class CycleTimeWindowSequence(ValueTimeWindowSequence):
     for the first cycle, ``value=1`` for the second, and so on.  Multiple
     windows may share the same cycle index (their allowed regions are unioned).
     Windows with ``value=None`` are silently ignored by all cycle-aware methods.
+
+    The indices name the cycles in order. They need not be consecutive: the cycle with the
+    lowest index runs first, see ``cycle_indices()``.
     """
+
+    def cycle_indices(self) -> list[int]:
+        """Return the distinct cycle indices defined in the sequence, in order.
+
+        Returns:
+            list[int]: The index of the first cycle, of the second cycle, and so on.
+        """
+        return sorted({int(window.value) for window in self.windows if window.value is not None})
 
     def num_cycles(self) -> int:
         """Return the number of distinct cycles defined in the sequence.
@@ -1156,8 +1167,25 @@ class CycleTimeWindowSequence(ValueTimeWindowSequence):
         Returns:
             int: Number of unique cycles.
         """
-        cycles = {int(window.value) for window in self.windows if window.value is not None}
-        return len(cycles)
+        return len(self.cycle_indices())
+
+    def cycle_windows(self, position: int) -> list[ValueTimeWindow]:
+        """Return the windows of a cycle by its position, 0 for the first cycle.
+
+        Args:
+            position (int): The position of the cycle in ``cycle_indices()``.
+
+        Returns:
+            list[ValueTimeWindow]: The windows, empty if there is no cycle at the position.
+        """
+        indices = self.cycle_indices()
+        if not 0 <= position < len(indices):
+            return []
+        return [
+            window
+            for window in self.windows
+            if window.value is not None and int(window.value) == indices[position]
+        ]
 
     def cycle_to_array(
         self,

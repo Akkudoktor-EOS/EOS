@@ -1417,6 +1417,10 @@ class TestToDuration:
                 pendulum.duration(days=1, hours=2, minutes=30, seconds=15),
             ),
             ("3 days 4 hours", pendulum.duration(days=3, hours=4)),
+            ("1 week", pendulum.duration(days=7)),
+            ("1 week 1 day", pendulum.duration(days=8)),
+            ("2 days, 3 hours and 4 minutes", pendulum.duration(days=2, hours=3, minutes=4)),
+            ("1 hour 30 min", pendulum.duration(minutes=90)),
 
             # Integer / Float
             (3600, pendulum.duration(seconds=3600)),
@@ -1497,6 +1501,8 @@ class TestToDuration:
         [
             "not a duration",
             "5 lightyears",
+            "1 month 2 days",      # a part that is not understood
+            "2 hours or so",
             (1, 2, 3),             # wrong tuple size
             {"a": 1},              # unsupported type
             None,

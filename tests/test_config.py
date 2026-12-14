@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,6 +261,8 @@ class TestConfigEOS:
             (40.7128, -74.0060, "America/New_York"),  # Valid latitude/longitude
             (None, None, None),  # No location
             (51.5074, -0.1278, "Europe/London"),  # Another valid location
+            (51.48, 0.0, "Europe/London"),  # On the prime meridian
+            (0.0, 32.45, "Africa/Kampala"),  # On the equator
         ],
     )
     def test_config_common_settings_valid(self, latitude, longitude, expected_timezone):
@@ -765,6 +769,57 @@ class TestConfigEOS:
 
         assert config_eos_file.optimization.measurement_max_age_seconds == 500
 
+    @staticmethod
+    def write_backup(config: ConfigEOS, settings: dict[str, Any]) -> None:
+        """Write settings of the current version as the backup `backup`."""
+        config_file_path = config.general.config_file_path
+        assert config_file_path is not None
+        config_file_path.with_suffix(".backup").write_text(
+            json.dumps({"general": {"version": __version__}, **settings}), encoding="utf-8"
+        )
+
+    @pytest.mark.parametrize("backup", [{"ems": {"mode": "DISABLED"}}, {}])
+    def test_revert_settings_restores_defaults(self, config_eos_file, backup):
+        """Default values of the backup supersede the config file, also if they are left out."""
+        write_config_file(
+            config_eos_file, {"ems": {"mode": "OPTIMIZATION"}, "elecprice": {"provider": "ElecPriceFixed"}}
+        )
+        assert config_eos_file.ems.mode == "OPTIMIZATION"
+        self.write_backup(config_eos_file, backup)
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.ems.mode == "DISABLED"
+        assert config_eos_file.elecprice.provider is None
+        config_eos_file.to_config_file()
+        config_eos_file.reset_settings()
+        assert config_eos_file.ems.mode == "DISABLED"
+        assert config_eos_file.elecprice.provider is None
+
+    def test_revert_settings_removes_devices(self, config_eos_file):
+        """Devices that only the config file holds are removed, also after a change at runtime."""
+        write_config_file(config_eos_file, {"devices": {"batteries": {"old": {}, "new": {}}}})
+        config_eos_file.set_nested_value("devices/batteries", {"other": {}})
+        self.write_backup(
+            config_eos_file, {"devices": {"batteries": {"old": {"min_soc_percentage": 11}}}}
+        )
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.devices.batteries is not None
+        assert list(config_eos_file.devices.batteries) == ["old"]
+        assert config_eos_file.devices.batteries["old"].min_soc_percentage == 11
+
+    def test_revert_settings_keeps_environment_values(self, config_eos_file, monkeypatch):
+        """A value of the environment stays, also if the config file holds one below it."""
+        monkeypatch.setenv("EOS_OPTIMIZATION__HORIZON_HOURS", "30")
+        write_config_file(config_eos_file, {"optimization": {"horizon_hours": 20}})
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.horizon_hours == 30
+
     def test_config_from_env_on_first_init(self, config_eos, config_default_dirs, monkeypatch):
         """Environment variables are applied on the first configuration build."""
         config_eos.reset_instance()
@@ -865,6 +920,117 @@ class TestConfigEOSToConfigFile:
 
         assert reloaded.general.latitude == 48.0
         assert reloaded.server.port == 9000
+
+
+class TestMeaningfulEmptySettings:
+    """Empty settings that differ from missing ones survive saving and migration."""
+
+    @pytest.fixture(autouse=True)
+    def config_mixin(self):
+        """Prevent the shared ConfigMixin fixture from loading sources before each test."""
+
+    APPLIANCES: dict[str, Any] = {
+        "never": {"time_windows": {"windows": []}, "cycle_time_windows": {"windows": []}},
+        "any": {},
+    }
+    NULLS = {
+        "database": {"autosave_interval_sec": None, "compaction_interval_sec": None},
+        "measurement": {"emr_max_gap_seconds": None},
+        "thermal": {"electric_power_block_seconds": None},
+    }
+
+    @staticmethod
+    def check(config: ConfigEOS) -> None:
+        never = config.devices.home_appliances["never"]
+        assert never.time_windows is not None
+        assert never.time_windows.windows == []
+        assert never.cycle_time_windows is not None
+        assert config.devices.home_appliances["any"].time_windows is None
+        assert config.database.autosave_interval_sec is None
+        assert config.database.compaction_interval_sec is None
+        assert config.measurement.emr_max_gap_seconds is None
+        assert config.thermal.electric_power_block_seconds is None
+
+    def test_saved_and_loaded(self, config_eos_file: ConfigEOS) -> None:
+        config_eos_file.merge_settings_from_dict(
+            {"devices": {"home_appliances": self.APPLIANCES}, **self.NULLS}
+        )
+        self.check(config_eos_file)
+
+        config_eos_file.to_config_file()
+        config_eos_file.reset_settings()
+
+        self.check(config_eos_file)
+
+    def test_migrated(self, config_eos_file: ConfigEOS) -> None:
+        write_config_file(
+            config_eos_file,
+            {
+                "general": {"version": "0.4.0rc5"},
+                "devices": {"home_appliances": self.APPLIANCES},
+                **self.NULLS,
+            },
+        )
+
+        self.check(config_eos_file)
+
+    def test_other_nulls_are_not_saved(self, config_eos_file: ConfigEOS) -> None:
+        config_eos_file.set_nested_value("general/latitude", None)
+
+        assert "latitude" not in json.loads(config_eos_file.to_config_json())["general"]
+
+
+class TestSaveFailure:
+    """A failed save keeps the last valid configuration file."""
+
+    @pytest.fixture(autouse=True)
+    def config_mixin(self):
+        """Prevent the shared ConfigMixin fixture from loading sources before each test."""
+
+    @pytest.fixture
+    def saved(self, config_eos_file: ConfigEOS) -> tuple[ConfigEOS, Path, bytes]:
+        """Configuration with an unsaved change, its file and the content of the file."""
+        write_config_file(config_eos_file, {"optimization": {"horizon_hours": 20}})
+        path = config_eos_file.general.config_file_path
+        assert path is not None
+        config_eos_file.set_nested_value("optimization/horizon_hours", 30)
+        return config_eos_file, path, path.read_bytes()
+
+    def test_failure_while_writing(self, saved, monkeypatch) -> None:
+        config, path, content = saved
+        monkeypatch.setattr(os, "fsync", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
+
+        with pytest.raises(OSError, match="disk full"):
+            config.to_config_file()
+
+        assert path.read_bytes() == content
+        assert not list(path.parent.glob("*.tmp"))
+
+    @pytest.mark.parametrize("failing", ["os.replace", "tempfile.mkstemp"])
+    def test_file_that_can_not_be_replaced_is_written_in_place(
+        self, saved, monkeypatch, failing
+    ) -> None:
+        """A single-file bind mount or a file in a read-only folder is saved as before."""
+        config, path, content = saved
+        monkeypatch.setattr(failing, Mock(side_effect=OSError(errno.EROFS, "read-only")))
+
+        config.to_config_file()
+
+        assert json.loads(path.read_text(encoding="utf-8"))["optimization"]["horizon_hours"] == 30
+
+    @pytest.mark.skipif(os.name == "nt", reason="Symbolic links and modes of POSIX systems")
+    def test_link_and_permissions_are_kept(self, saved) -> None:
+        config, path, _ = saved
+        target = path.with_name("target.json")
+        path.rename(target)
+        target.chmod(0o640)
+        path.symlink_to(target)
+
+        config.to_config_file()
+
+        assert path.is_symlink()
+        assert target.stat().st_mode & 0o777 == 0o640
+        assert json.loads(target.read_text(encoding="utf-8"))["optimization"]["horizon_hours"] == 30
 
 
 class TestUnreadableConfigFile:

@@ -1306,32 +1306,40 @@ def to_duration(
                 logger.error(error_msg)
                 raise ValueError(error_msg)
 
-            # Handle strings like "2 days 5 hours 30 minutes" or "900.0 seconds".
+            # Handle strings like "2 days 5 hours 30 minutes" or "900.0 seconds", and the ones
+            # Pendulum writes (`in_words()`), e.g. "1 week 1 day".
             # NOTE: the numeric group must match decimals (e.g. "900.0"), not just
             # integers -- otherwise a run like "900.0 seconds" mismatches on the
             # "." after "900" and the regex instead matches only the trailing
             # "0 seconds", silently truncating the value.
-            matches = re.findall(r"(\d+(?:\.\d+)?)\s*(days?|hours?|minutes?|seconds?)", input_value)
-            if not matches:
+            # The whole string must match: a part that is left out would change the duration.
+            # The short units were ignored before, next to a long one ("1 hour 30 min").
+            part = (
+                r"(\d+(?:\.\d+)?)\s*"
+                r"(weeks?|days?|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s)\b"
+            )
+            matches = re.findall(part, input_value)
+            rest = re.sub(part, "", input_value)
+            if not matches or re.sub(r"[\s,]|\band\b", "", rest):
                 error_msg = f"Invalid time string format '{input_value}'"
                 logger.error(error_msg)
                 raise ValueError(error_msg)
 
             total_seconds = 0.0
             time_units = {
+                "week": 604800,
                 "day": 86400,
                 "hour": 3600,
+                "hr": 3600,
+                "h": 3600,
                 "minute": 60,
+                "min": 60,
                 "second": 1,
+                "sec": 1,
+                "": 1,  # "s"
             }
             for value, unit in matches:
-                unit = unit.lower().rstrip("s")  # Normalize unit
-                if unit in time_units:
-                    total_seconds += float(value) * time_units[unit]
-                else:
-                    error_msg = f"Unsupported time unit: {unit}"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
+                total_seconds += float(value) * time_units[unit.rstrip("s")]
 
             duration = pendulum.duration(seconds=total_seconds)
 

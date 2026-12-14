@@ -233,6 +233,17 @@ class TestWindowsAndDeadlines:
         # Completed cycles do not shift the cycle numbers of the next day.
         assert allowed(times, 192, earliest_slot=96, cycle_index=1) == [170, 171, 172]
 
+    def test_cycle_numbers_with_a_gap_keep_their_windows(self) -> None:
+        """The cycles are planned in the order of their numbers, which need not start at 0."""
+        times = washer(
+            96, cycle_time_windows=cycle_windows(("18:00", "1 hour", 5), ("06:00", "1 hour", 1))
+        )
+        assert times.num_cycles == 2
+        assert allowed(times, 96, cycle_index=0) == [24, 25, 26]
+        assert allowed(times, 96, cycle_index=1) == [72, 73, 74]
+        assert times.order_mask(MIDNIGHT.add(hours=6), whole_run=True) == 0b01
+        assert times.order_mask(MIDNIGHT.add(hours=18), whole_run=True) == 0b10
+
     def test_touching_windows_of_a_cycle_are_one_window(self) -> None:
         """The run of two slots needs both windows of 15 minutes."""
         times = washer(
