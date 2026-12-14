@@ -253,6 +253,42 @@ async def test_hourly_forecast_replaces_a_quarter_hour_forecast(pvforecast_insta
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("former_minutes", [15, 60], ids=["former finer", "same resolution"])
+async def test_measured_values_survive_and_are_no_forecast_slots(
+    pvforecast_instance, former_minutes
+):
+    """Measurements between the slots stay, the planning still sees an hourly forecast."""
+    key = "pvforecastakkudoktor_ac_power_measured"
+    measured = {
+        START.subtract(hours=5).add(minutes=15): 700.0,  # retained history
+        START.add(hours=1, minutes=7): 800.0,  # never a forecast slot
+        START.add(hours=2, minutes=15): 900.0,  # slot of a quarter-hour forecast
+    }
+    for minutes in (former_minutes, 60):
+        pvforecast_instance.config.pvforecast.akkudoktor.resolution_minutes = minutes
+        with patch.object(
+            PVForecastAkkudoktorLocal,
+            "_request_local_forecast",
+            return_value=synthetic_openmeteo(minutes),
+        ):
+            await pvforecast_instance._update_data(force_update=True)
+        if minutes == former_minutes:
+            for date_time, value in measured.items():
+                await pvforecast_instance.update_value(date_time, key, value)
+
+    stored = await pvforecast_instance.key_to_raw_series(key)
+    assert stored.tolist() == list(measured.values())
+    planned = await bounded_forecast_array(
+        pvforecast_instance,
+        key="pvforecast_ac_power",
+        start_datetime=START,
+        end_datetime=START.add(days=2),
+        interval=to_duration("1 hour"),
+    )
+    assert np.isfinite(planned).all()
+
+
+@pytest.mark.asyncio
 async def test_refresh_with_the_same_resolution_keeps_the_history(pvforecast_instance):
     """Only another time grid removes earlier records."""
     await pvforecast_instance.update_value(

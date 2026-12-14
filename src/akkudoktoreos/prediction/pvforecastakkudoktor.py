@@ -210,6 +210,11 @@ class PVForecastAkkudoktor(PVForecastAkkudoktorLocal[PVForecastAkkudoktorDataRec
         """Return the unique identifier for the Akkudoktor provider."""
         return "PVForecastAkkudoktor"
 
+    @property
+    def _measured_key(self) -> Optional[str]:
+        """Record key of the measured AC power."""
+        return "pvforecastakkudoktor_ac_power_measured"
+
     @classmethod
     def _validate_data(cls, json_str: Union[bytes, Any]) -> AkkudoktorForecast:
         """Validate Akkudoktor PV forecast data."""
