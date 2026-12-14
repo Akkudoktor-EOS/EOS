@@ -622,6 +622,55 @@ async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_dev
 
 
 @pytest.mark.asyncio
+async def test_a_block_that_ends_before_it_starts_is_reported(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+) -> None:
+    from akkudoktoreos.optimization.request import BlockedInterval
+
+    block = BlockedInterval(start=NOW.add(hours=3), end=NOW.add(hours=2))
+    with pytest.raises(ValueError, match="hp1"):
+        await resolve_task(
+            config_eos,
+            DEVICES,
+            {"bat1": 50},
+            extra=THERMAL,
+            request_extra={"heat_source_blocks": {"hp1": [block]}},
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_first_shortfall_tiers_keep_the_price_of_their_own_source(
+    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+) -> None:
+    """A second source with a higher comfort price raises only the third tier."""
+    prices = {
+        "shortfall_price_first_eur_per_kh": 0.5,
+        "shortfall_price_second_eur_per_kh": 2.0,
+        "comfort_penalty_eur_per_kh": 10.0,
+    }
+    zones = {name: {**THERMAL["thermal"]["zones"]["living"]} for name in ("living", "office")}
+    sources = {
+        "hp1": {**SOURCE, **prices},
+        "hp2": {**SOURCE, "zone_ids": ["office"], "comfort_penalty_eur_per_kh": 100.0},
+    }
+    task = await resolve_task(
+        config_eos,
+        {**DEVICES, "heat_sources": sources},
+        {"bat1": 50},
+        extra={**THERMAL, "thermal": {**THERMAL["thermal"], "zones": zones}},
+    )
+    assert [info.source_id for info in task.thermal] == ["hp1", "hp2"]
+    shared = task.objective.thermal.comfort_eur_per_kh
+    assert shared == 100.0
+    info = task.thermal[0]
+    assert info.params.under_weight is not None and info.presence_comfort_weight is not None
+    effective = info.params.under_weight * shared
+    np.testing.assert_allclose(
+        effective, np.asarray(info.presence_comfort_weight)[:, None] * [0.5, 2.0, 100.0]
+    )
+
+
+@pytest.mark.asyncio
 async def test_the_planned_heat_never_draws_more_than_the_source_limit(
     config_eos: ConfigEOS, thermal_world: dict[str, Any]
 ) -> None:

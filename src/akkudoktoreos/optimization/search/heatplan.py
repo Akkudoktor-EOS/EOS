@@ -19,7 +19,9 @@ guard of the search decides on the exact objective. The program has
   concave in ``Q``, the exact ramp would need a yes/no variable per slot; ``Q / Q_first`` is the
   convex bound, so a slot above the first point counts as more than one start (a run that
   modulates up is priced as extra starts). The auxiliaries use ``Q / Q_first`` as well. The
-  program proposes, the exact objective of the guard decides,
+  program proposes, the exact objective of the guard decides. ``Q_first`` is the first point with
+  heat: without a minimum modulation map the table starts at 0 W, and a ramp relative to that
+  point would count any heat as thousands of starts,
 - the temperatures of all states (2 or 3) from the exact discretised dynamics,
 - slacks for the room temperature below the comfort minimum or above the comfort maximum
   (comfort price per Kelvin hour), below the protection minimum (protection price) and for the
@@ -91,6 +93,22 @@ def heat_levels(unit: ThermalParams) -> tuple[np.ndarray, np.ndarray]:
         levels[slot, : row.size] = row
         levels[slot, row.size :] = row[-1]
     return levels, counts
+
+
+def first_heat_w(unit: ThermalParams) -> np.ndarray:
+    """Return the heat of the first operating point with heat of every slot [W].
+
+    Without a minimum modulation map the table of a slot starts at 0 W. The scale of the run
+    time in the program is then the next point. A slot without any heat gets the tolerance
+    ``RUN_TOLERANCE_W``.
+    """
+    first = np.full(unit.slots, RUN_TOLERANCE_W)
+    for slot in range(unit.slots):
+        points = unit.operating_heat_w[slot, : int(unit.operating_count[slot])]
+        points = points[points > RUN_TOLERANCE_W]
+        if points.size:
+            first[slot] = points[0]
+    return first
 
 
 def lower_hull(x: np.ndarray, y: np.ndarray) -> list[tuple[float, float]]:
@@ -206,7 +224,7 @@ def plan_heat(
     equality = _Rows()
     start_w = np.zeros(slots)
     scalars = unit.running_auxiliary_power_w
-    first = np.maximum(unit.operating_heat_w[:, 0], RUN_TOLERANCE_W)
+    first = first_heat_w(unit)
     for slot in range(slots):
         n_levels = int(counts[slot])
         slot_levels = levels[slot, :n_levels]

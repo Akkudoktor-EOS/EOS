@@ -18,7 +18,7 @@ Whatever is missing is an error that names it; nothing is assumed.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Optional
 
@@ -139,6 +139,25 @@ def _quarter_start(moment: datetime) -> datetime:
     return to_datetime(math.floor(moment.timestamp() / 900) * 900, in_timezone="UTC")
 
 
+def at_shared_comfort_price(devices: list[ThermalDeviceInfo]) -> list[ThermalDeviceInfo]:
+    """Return the devices with the first two shortfall tiers relative to the shared price.
+
+    The objective multiplies the tier weights of all heat sources by the highest comfort price.
+    The prices of the first two tiers belong to their source and must not rise with it. The third
+    tier is the comfort price itself.
+    """
+    shared = max((info.comfort_eur_per_kh for info in devices), default=0.0)
+    result = []
+    for info in devices:
+        weight = info.params.under_weight
+        presence = info.presence_comfort_weight is not None  # only then there are tiers
+        if presence and weight is not None and info.comfort_eur_per_kh < shared:
+            scale = np.array([info.comfort_eur_per_kh / shared] * 2 + [1.0])
+            info = replace(info, params=replace(info.params, under_weight=weight * scale))
+        result.append(info)
+    return result
+
+
 class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
     """Resolve the thermal devices of one planning from configuration, measurements, forecasts."""
 
@@ -210,7 +229,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         result = []
         for source in sources:
             result.append(await self._device(source))
-        return result
+        return at_shared_comfort_price(result)
 
     async def resolve_available(self) -> tuple[list[ThermalDeviceInfo], list[PlanningWarning]]:
         """Return the thermal devices that can be set up and a warning for each that cannot.
@@ -250,7 +269,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
                         devices=[source.device_id],
                     )
                 )
-        return devices, warnings
+        return at_shared_comfort_price(devices), warnings
 
     @staticmethod
     def _heat_pump(source: HeatSourceSettings) -> HeatPumpConfiguration:

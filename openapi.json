@@ -19453,7 +19453,6 @@
               "$ref": "#/components/schemas/TemperatureInterval"
             },
             "type": "array",
-            "maxItems": 384,
             "minItems": 1,
             "title": "Intervals"
           },

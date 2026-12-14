@@ -181,14 +181,20 @@ use full weight. Manual away or a reported absence uses zero weight. Provisional
 full weight unless `allow_provisional_setback` is enabled. The shortfall below the occupied
 comfort minimum is priced by expected cost: three tiers (0 to 0.5 K, 0.5 to 1.5 K, beyond) with rising prices, the
 first two `shortfall_price_first_eur_per_kh` (0.5) and `shortfall_price_second_eur_per_kh` (2.0) of
-the heat source and the third its comfort price, each weighted with the
-presence probability of the slot; the thermal plan then follows the planned room temperature instead of lifting
+the heat source and the third the comfort price, each weighted with the presence probability of the
+slot. With several heat sources the highest comfort price counts for all of them, the prices of the
+first two tiers stay those of each source. The thermal plan then follows the planned room
+temperature instead of lifting
 its target to the minimum. The plan keeps to `max_electric_power_w`: the heat of a slot is limited
 to what stays within it together with standby, circulation and auxiliaries, and a slot in which not
 even the lowest operating point fits is barred. The energy of a start is continuous: it is the rise
-of the run share (heat over the highest heat of the slot) from one slot to the next times the energy
-of one start, and it counts against the limit on top of the slot's own electricity, in the planning
-and in the check of the plan alike. A heat source whose device
+of the run share (heat over the heat of the lowest operating point, at most 1) from one slot to the
+next times the energy of one start. Example: a heat pump that modulates between 1 kW and 4 kW runs
+the whole slot at 1 kW already. From a standstill, 1 kW and 4 kW both cost one full start, 0.5 kW
+costs half of one, and modulating up from 1 kW to 4 kW costs none. Without a minimum heat in the
+profile any heat counts as running the whole slot. The start energy counts against the limit on top
+of the slot's own electricity, in the planning and in the check of the plan alike. A heat source
+whose device
 cannot be set up (stale or missing measurement, no outdoor forecast, incomplete configuration) is
 left out: the batteries,
 vehicles and appliances are planned anyway, the log carries a warning, and the solution carries a
@@ -322,7 +328,8 @@ its last setpoint needs a local fallback if communication fails.
 - The heat pump is planned in time steps of the grid (900 or 3600 s), the comfort band is checked
   at the start of a step.
 - Households with several heat sources plan each source with its own zone.
-- Paired moves of two devices are off by default; they brought no gain in the measurements.
+- Paired moves of a vehicle and a battery run after a pass of single devices found no better plan.
+  Those of two batteries or two vehicles are off; they brought no gain in the measurements.
 - When planning begins inside the first slot, a new appliance cycle can start immediately
   if its windows, earliest start, deadline (subject to the deadline policy) and the horizon allow
   the full run from the observation time on. Its `RUN` begins at the observation time, its `OFF`
