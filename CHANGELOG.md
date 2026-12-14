@@ -13,6 +13,75 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   A former `max_grid_import_power_w` of a removed or replaced inverter stays as
   `devices.grid_connection.import_limit_w`.
 
+### Planning and control
+
+- **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
+  frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
+  ceiling is used, and a battery below its minimum no longer lowers the value of the others. The
+  mandatory hold of a full charge no longer stops the planning.
+- **Forecast tail.** The import limit, charge levels and discharge ceilings also apply after the
+  control horizon. The tail ends before negative PV or load forecasts.
+- **Appliances and vehicles.** The OFF instruction is sent at the actual end of a run, and the gap
+  to the next cycle counts from there. `min_soc_max_duration_h` counts from the planning time.
+  Cycles whose numbers have a gap keep their windows.
+- **Heat.** Heat pumps without a minimum modulation map heat. Each source keeps its own shortfall
+  prices, and thermal plans can have more than 384 slots.
+- **Device ids.** Ids containing `@` keep their own Node-RED values. EOS stops the planning if the
+  results of two devices would have the same name.
+
+### Forecasts and measurements
+
+- **Prices.** Quarter-hour fees apply to hourly market prices, so hourly sources now give four
+  values per hour for `elecprice_marketprice_wh` and `feed_in_tariff_wh`. Forecasts start directly
+  after the last published price. Prices of a former bidding zone or SMARD series are dropped,
+  and `FeedInTariffSMARD` uses the SMARD settings of its zone. Mirrored
+  feed-in prices follow a change of the bidding zone. Intervals without a price at dvhub.online,
+  also withdrawn ones, stay missing, and hourly Tibber feed-in prices are rejected.
+- **Weather and PV.** The units of the Open-Meteo pressure and wind speed and of the PVLib wind
+  speed are correct. A changed resolution replaces the former PV values, also for
+  `PVForecastHomeAssistant`. A forced update of a single PV provider also works if another provider
+  is configured.
+- **Import.** `FeedInTariffImport` reads its import file. Clearing a fixed schedule ends the
+  former price, tariff or fee.
+- **Measurements and database.** Invalid device readings are ignored, and valid ones count for a
+  full hour. The database keeps the whole retention period and values written during a vacuum.
+  Failed saves are reported and keep the previous file. `date_time` cannot be deleted as a value.
+- Provider requests no longer block the server and are cached independently of stored forecasts.
+
+### Configuration
+
+- Empty time windows, database jobs switched off with `null` and long durations survive saving. A
+  failed save keeps the old file.
+- Reverting to a backup also restores default values and removes devices the backup does not hold,
+  also after the configuration file was saved or edited.
+- **Local times.** Times without a UTC offset in REST requests and in vehicle, appliance and heat
+  source settings are local times of the configured location, not of the host. When a backup or an
+  older configuration file is loaded, its own location counts. A heat source block must end after
+  its start.
+- `ems.startup_delay` is respected.
+
+### REST API and EOSdash
+
+- `POST /v1/prediction/update` answers with 503 if a provider fails. Updating one provider no
+  longer updates the others and the adapters.
+- `/strompreis`, `/pvforecast`, `/gesamtlast` and `/gesamtlast_simple` no longer change the
+  configuration and always return 48 hourly values, also when the clock is changed. `/strompreis`
+  includes the configured fees. `/gesamtlast` stores measurements only if `gesamtlast_emr` is a
+  configured measurement key.
+- `POST /v1/admin/cache/load` loads the cache instead of saving it, and
+  `POST /v1/admin/database/save` reports measurements that could not be saved.
+- `last_run_datetime` of the health check is null before the first optimization, and the filters
+  and `tail` of `/v1/logging/log` work.
+- The EOSdash plan shows both hours when daylight saving time ends and works without presence
+  history.
+
+### Security
+
+- Logs and error messages no longer contain provider credentials.
+- EOSdash no longer shows submitted secrets to other visitors, runs no actions for links, keeps
+  ingress paths per visitor and exports only into its export directory.
+- EOS and EOSdash do not start as root if they cannot switch to the configured user.
+
 ## 0.4.0
 
 **OHMRAKEL42 ran 37× and 7.7× faster in two planning benchmarks.**
