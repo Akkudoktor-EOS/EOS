@@ -93,6 +93,7 @@ from akkudoktoreos.config.configabc import (
     ConfigScope,
     SettingsBaseModel,
     ValueTimeWindowSequence,
+    to_site_datetime,
 )
 from akkudoktoreos.devices.devicesabc import validate_soc_value_steps
 from akkudoktoreos.devices.settings import batterymeasurement
@@ -126,7 +127,7 @@ from akkudoktoreos.measurement.batterycapacity import (
     BatteryCapacityEstimate,
     BatteryCapacityEstimationSettings,
 )
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime
 
 if TYPE_CHECKING:
     from akkudoktoreos.devices.models.storage import StorageParams
@@ -1090,7 +1091,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "description": (
                 "Absolute moment by which 'min_soc_percentage' has to be "
                 "reached (departure time). A date time without timezone is read "
-                "as local time. None means end of the optimization horizon."
+                "as local time of the configured location ('general.timezone'). None means end of the optimization horizon."
             ),
             "examples": [None, "2026-07-16T07:00:00+02:00"],
         },
@@ -1122,7 +1123,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "reached is no limit. 'min_soc_deadline_datetime' only sets when the target "
                 "has to be reached. If the deadline is not after this moment, the target "
                 "applies at the end of the optimization horizon, with a warning. A date time "
-                "without timezone is read as local time. None means the vehicle can charge "
+                "without timezone is read as local time of the configured location "
+                "('general.timezone'). None means the vehicle can charge "
                 "from the start of the optimization."
             ),
             "examples": [None, "2026-07-15T20:00:00+02:00"],
@@ -1149,10 +1151,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     @field_validator("min_soc_deadline_datetime", "charge_start_datetime", mode="before")
     @classmethod
     def transform_deadline_to_datetime(cls, value: Any) -> Optional[DateTime]:
-        """Accept the usual date time representations, naive input is local time."""
+        """Accept the usual date time representations, naive input is local time at the site."""
         if value is None:
             return None
-        return to_datetime(value)
+        return to_site_datetime(value)
 
     # ------------------------------------------------------------------
     # Periodic full charge (stationary batteries)

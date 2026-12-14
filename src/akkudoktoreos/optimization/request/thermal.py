@@ -61,7 +61,12 @@ from akkudoktoreos.thermal.thermalmodels import (
     ThermalComfortBand,
 )
 from akkudoktoreos.thermal.thermalsettings import ThermalZoneSettings
-from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    compare_datetimes,
+    to_datetime,
+    to_duration,
+    to_wall_datetime,
+)
 
 # Rated power above which a heat source counts as running: its standby power plus the larger of
 # half its configured minimum electric power and this floor [W].
@@ -148,11 +153,25 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         Args:
             grid: Time grid of the planning.
             blocks: Per heat source id the periods (objects with ``start`` and ``end``) in
-                which it must not run.
+                which it must not run. Times without timezone are local time of the configured
+                location.
             absences: Reported absences of this run, for the presence forecast.
         """
         self.grid = grid
-        self.blocks = blocks or {}
+        zone = self.config.general.timezone
+        self.blocks = {
+            source_id: [
+                (to_wall_datetime(p.start, zone), to_wall_datetime(p.end, zone)) for p in periods
+            ]
+            for source_id, periods in (blocks or {}).items()
+        }
+        for source_id, intervals in self.blocks.items():
+            for start, end in intervals:
+                if compare_datetimes(end, start).le:
+                    raise ValueError(
+                        f"A block of heat source {source_id} must end after its start: "
+                        f"{start} to {end}."
+                    )
         self.absences = absences or []
         self._forecast: dict[str, tuple[list[PresenceEstimate], int]] = {}
         unknown = set(self.blocks) - {
@@ -174,7 +193,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             begin = grid.slot_start(slot).timestamp()
             end = begin + grid.interval_seconds
             mask[slot] = any(
-                p.start.timestamp() < end and p.end.timestamp() > begin for p in periods
+                first.timestamp() < end and last.timestamp() > begin for first, last in periods
             )
         return mask
 

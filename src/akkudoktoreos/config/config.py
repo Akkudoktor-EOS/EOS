@@ -28,6 +28,8 @@ from pydantic import (
     BaseModel,
     Field,
     ValidationError,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
     computed_field,
     field_validator,
     model_validator,
@@ -39,6 +41,7 @@ from akkudoktoreos.config.configabc import (
     ConfigSaveMode,
     SettingsBaseModel,
     is_home_assistant_addon,
+    validating_with,
 )
 from akkudoktoreos.config.configmigrate import (
     migrate_config_data,
@@ -601,6 +604,10 @@ class GeneralSettings(SettingsBaseModel):
         return value
 
 
+# The general settings that ``GeneralSettings.timezone`` is derived from.
+_ZONE_FIELDS = ("timezone_override", "latitude", "longitude")
+
+
 class SettingsEOS(pydantic_settings.BaseSettings, PydanticModelNestedValueMixin):
     """Settings for all EOS.
 
@@ -681,6 +688,28 @@ class SettingsEOS(pydantic_settings.BaseSettings, PydanticModelNestedValueMixin)
         env_prefix="EOS_",
         ignored_types=(classproperty,),
     )
+
+    @field_validator("devices", mode="wrap")
+    @classmethod
+    def validate_devices_at_site(
+        cls, value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> Any:
+        """Read device times without timezone in the zone of the general settings given with them.
+
+        A partial update may hold only some of the general settings or none. The ones it does
+        not set are those of the configuration in use.
+        """
+        general = info.data.get("general")
+        in_use = getattr(SettingsBaseModel.config, "general", None)
+        if not issubclass(cls, SettingsEOSDefaults) and in_use is not None:
+            given = {
+                name: getattr(general, name)
+                for name in _ZONE_FIELDS
+                if general is not None and name in general.model_fields_set
+            }
+            general = in_use.model_copy(update=given)
+        with validating_with(general):
+            return handler(value)
 
     @classmethod
     def settings_customise_sources(

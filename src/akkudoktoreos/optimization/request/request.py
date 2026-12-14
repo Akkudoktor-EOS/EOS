@@ -75,7 +75,10 @@ class RuntimeForecasts(PydanticBaseModel):
 
 
 class BlockedInterval(PydanticBaseModel):
-    """A period in which a heat source must not run (a block by the user or the grid operator)."""
+    """A period in which a heat source must not run (a block by the user or the grid operator).
+
+    A time without timezone is local time of the configured location (``general.timezone``).
+    """
 
     model_config = ConfigDict(extra="forbid")
 

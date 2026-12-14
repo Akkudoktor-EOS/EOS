@@ -4453,7 +4453,7 @@
               }
             ],
             "title": "Min Soc Deadline Datetime",
-            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time. None means end of the optimization horizon.",
+            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time of the configured location ('general.timezone'). None means end of the optimization horizon.",
             "examples": [
               null,
               "2026-07-16T07:00:00+02:00"
@@ -4493,7 +4493,7 @@
               }
             ],
             "title": "Charge Start Datetime",
-            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time. None means the vehicle can charge from the start of the optimization.",
+            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time of the configured location ('general.timezone'). None means the vehicle can charge from the start of the optimization.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -4985,7 +4985,7 @@
               }
             ],
             "title": "Min Soc Deadline Datetime",
-            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time. None means end of the optimization horizon.",
+            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time of the configured location ('general.timezone'). None means end of the optimization horizon.",
             "examples": [
               null,
               "2026-07-16T07:00:00+02:00"
@@ -5025,7 +5025,7 @@
               }
             ],
             "title": "Charge Start Datetime",
-            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time. None means the vehicle can charge from the start of the optimization.",
+            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time of the configured location ('general.timezone'). None means the vehicle can charge from the start of the optimization.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -5812,7 +5812,7 @@
           "end"
         ],
         "title": "BlockedInterval",
-        "description": "A period in which a heat source must not run (a block by the user or the grid operator)."
+        "description": "A period in which a heat source must not run (a block by the user or the grid operator).\n\nA time without timezone is local time of the configured location (``general.timezone``)."
       },
       "CacheCommonSettings": {
         "properties": {
@@ -11512,7 +11512,7 @@
               }
             ],
             "title": "Earliest Start Datetime",
-            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time. This bound is never relaxed.",
+            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time of the configured location ('general.timezone'). This bound is never relaxed.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -11532,7 +11532,7 @@
               }
             ],
             "title": "Deadline Datetime",
-            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time. See 'deadline_policy' for what happens when no start can meet it.",
+            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time of the configured location ('general.timezone'). See 'deadline_policy' for what happens when no start can meet it.",
             "examples": [
               null,
               "2026-07-16T03:00:00+02:00"
@@ -11801,7 +11801,7 @@
               }
             ],
             "title": "Earliest Start Datetime",
-            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time. This bound is never relaxed.",
+            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time of the configured location ('general.timezone'). This bound is never relaxed.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -11821,7 +11821,7 @@
               }
             ],
             "title": "Deadline Datetime",
-            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time. See 'deadline_policy' for what happens when no start can meet it.",
+            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time of the configured location ('general.timezone'). See 'deadline_policy' for what happens when no start can meet it.",
             "examples": [
               null,
               "2026-07-16T03:00:00+02:00"

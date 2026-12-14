@@ -584,16 +584,21 @@ async def test_unsupported_sources_are_left_out_with_a_message(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_offset", [True, False])
 async def test_blocks_and_reported_absences_of_the_request_reach_the_thermal_device(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    config_eos: ConfigEOS, thermal_world: dict[str, Any], with_offset: bool
 ) -> None:
+    """Block times without timezone are local time at the site, not on the host."""
     from akkudoktoreos.optimization.request import BlockedInterval
     from akkudoktoreos.prediction.presence import PresenceAbsence
 
-    block = BlockedInterval(start=NOW.add(hours=3), end=NOW.add(hours=5))
+    times = [to_datetime(NOW.add(hours=h), in_timezone="Asia/Tokyo") for h in (3, 5)]
+    start, end = times if with_offset else [moment.naive() for moment in times]
+    block = BlockedInterval(start=start, end=end)
     absence = PresenceAbsence(start=NOW.add(hours=1), end=NOW.add(hours=9))
     FakePresence.received = []
     config_eos.merge_settings_from_dict(THERMAL)
+    config_eos.merge_settings_from_dict({"general": {"timezone_override": "Asia/Tokyo"}})
     task = await resolve_task(
         config_eos,
         DEVICES,

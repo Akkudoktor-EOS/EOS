@@ -24,6 +24,7 @@ Functions:
 ----------
 - `to_time`: Convert diverse time inputs into a `Time` or formatted string.
 - `to_datetime`: Convert diverse date/time inputs into a `DateTime` or formatted string.
+- `to_wall_datetime`: Like `to_datetime`, with datetime objects without timezone as wall time.
 - `to_duration`: Convert strings or numerics into a `Duration`.
 - `to_timezone`: Convert a UTC offset or geographic coordinate into a `Timezone` or its name.
 
@@ -1124,6 +1125,33 @@ def to_datetime(
         return dt.to_iso8601_string()
 
     return dt
+
+
+def to_wall_datetime(value: Any, in_timezone: Optional[Union[str, Timezone]] = None) -> DateTime:
+    """Convert a date input whose wall-clock time without timezone applies in ``in_timezone``.
+
+    Like `to_datetime`, but a datetime object without timezone is read as wall-clock time in
+    `in_timezone` as well, like a string without timezone, and not as UTC. An explicit offset
+    or timezone keeps its instant.
+
+    Args:
+        value (Any): The date input, see `to_datetime`.
+        in_timezone (Optional[Union[str, Timezone]]): The timezone of an input without timezone
+            and of the result. Defaults to the local timezone.
+
+    Returns:
+        DateTime: The timezone-aware moment.
+
+    Raises:
+        ValueError: If `value` is not a valid or supported date input.
+
+    Example:
+        >>> to_wall_datetime(datetime.datetime(2026, 1, 15, 7), in_timezone="Europe/Berlin")
+        DateTime(2026, 1, 15, 7, 0, 0, tzinfo=Timezone('Europe/Berlin'))
+    """
+    if isinstance(value, datetime.datetime) and value.tzinfo is None:
+        value = value.isoformat()
+    return to_datetime(value, in_timezone=in_timezone)
 
 
 def to_iso_date(value: datetime.date | str) -> Date:

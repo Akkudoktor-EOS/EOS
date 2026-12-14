@@ -6,6 +6,7 @@ slot 0 shrink to it, all other slots are complete.
 """
 
 from dataclasses import replace
+from datetime import datetime
 from typing import Any, Callable
 from unittest.mock import MagicMock, patch
 
@@ -21,7 +22,7 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 
 from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
 from akkudoktoreos.adapter.nodered import NodeREDAdapter
-from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.config.config import ConfigEOS, SettingsEOS
 from akkudoktoreos.core.emplan import (
     DDBCInstruction,
     EnergyManagementPlan,
@@ -481,6 +482,45 @@ class TestDeadlineSettings:
                     "min_soc_max_duration_h": duration,
                 }
             )
+
+    @pytest.mark.parametrize(
+        "value", ["2026-09-16T07:30:00", "2026-09-16 07:30", datetime(2026, 9, 16, 7, 30)]
+    )
+    def test_a_moment_without_timezone_is_local_time_at_the_site(
+        self, config_eos: ConfigEOS, set_other_timezone: Callable[[str], str], value: Any
+    ) -> None:
+        """The zone of the settings given together applies, else the one in use, never the host."""
+        set_other_timezone("America/New_York")
+        assert config_eos.general.timezone == BERLIN
+        battery = {"profile_adjustment": {"nominal_capacity_wh": 10000}}
+        car = {**battery, "min_soc_deadline_datetime": value, "charge_start_datetime": value}
+        washer = {"consumption_wh": 1000, "duration_h": 1, "num_cycles": 1}
+        devices = {
+            "electric_vehicles": {"car": car},
+            "home_appliances": {"washer": {**washer, "deadline_datetime": value}},
+        }
+        berlin = to_datetime("2026-09-16T07:30:00+02:00")
+        tokyo = to_datetime("2026-09-16T07:30:00+09:00")
+
+        def moments(settings: Any) -> set[Any]:
+            vehicle = settings.devices.electric_vehicles["car"]
+            appliance = settings.devices.home_appliances["washer"]
+            return {
+                vehicle.min_soc_deadline_datetime,
+                vehicle.charge_start_datetime,
+                appliance.deadline_datetime,
+            }
+
+        assert moments(SettingsEOS.model_validate({"devices": devices})) == {berlin}
+        general = {"timezone_override": "Asia/Tokyo"}
+        given = SettingsEOS.model_validate({"general": general, "devices": devices})
+        assert moments(given) == {tokyo}
+        config_eos.merge_settings_from_dict({"general": general, "devices": devices})
+        assert moments(config_eos) == {tokyo}
+        path = "devices/home_appliances/washer/earliest_start_datetime"
+        config_eos.set_nested_value(path, "2026-09-16T01:00:00")
+        appliance = config_eos.devices.home_appliances["washer"]
+        assert appliance.earliest_start_datetime == to_datetime("2026-09-16T01:00:00+09:00")
 
     @pytest.mark.parametrize("host_timezone", [BERLIN, "America/New_York"])
     @pytest.mark.parametrize(
