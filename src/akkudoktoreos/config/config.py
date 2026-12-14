@@ -279,12 +279,20 @@ def _file_planning(file: dict[str, Any], higher: list[dict[str, Any]]) -> dict[s
         higher (list[dict[str, Any]]): Settings with priority over the file, highest first.
     """
 
+    section = _former_section([*higher, file])  # Can differ from the one of the last setup
+
     def effective(sources: list[dict[str, Any]]) -> dict[str, Any]:
         merged: dict[str, Any] = {}
         for settings in reversed(sources):
+            settings = _with_former_planning(settings, section)
             if isinstance(optimization := settings.get("optimization"), dict):
                 merged = _merge_settings(merged, optimization)
-        return normalize_optimization_settings(merged)
+        try:
+            return normalize_optimization_settings(merged)
+        except (TypeError, ValueError) as ex:
+            # Without the file another former section can count. The next setup checks the rest.
+            logger.debug(f"Former planning settings can not be converted: {ex}")
+            return merged
 
     def added(values: dict[str, Any], others: dict[str, Any]) -> dict[str, Any]:
         result = {}

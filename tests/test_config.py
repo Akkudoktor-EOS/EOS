@@ -905,6 +905,35 @@ class TestConfigEOS:
 
         assert config_eos_file.optimization.measurement_max_age_seconds == default
 
+    def test_revert_settings_after_the_former_section_changed(self, config_eos_file, monkeypatch):
+        """Saving drops GENETIC0, so the GENETIC horizon of the environment counts from then on."""
+        monkeypatch.setenv("EOS_OPTIMIZATION__GENETIC__HORIZON_HOURS", "36")
+        write_config_file(
+            config_eos_file, {"optimization": {"algorithm": "GENETIC0", "horizon_hours": 30}}
+        )
+        config_eos_file.to_config_file()
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+        reverted = config_eos_file.optimization.horizon_hours
+
+        # The environment alone, as after a restart without the configuration file.
+        write_config_file(config_eos_file, {})
+        assert reverted == config_eos_file.optimization.horizon_hours == 36
+
+    def test_revert_settings_with_an_unused_invalid_section(self, config_eos_file, monkeypatch):
+        """GENETIC does not count because of the file, so its value must not stop the revert."""
+        monkeypatch.setenv("EOS_OPTIMIZATION__GENETIC__PENALTIES", "not-json")
+        write_config_file(
+            config_eos_file, {"optimization": {"algorithm": "GENETIC0", "horizon_hours": 30}}
+        )
+        default = type(config_eos_file.optimization)().horizon_hours
+        self.write_backup(config_eos_file, {})
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.optimization.horizon_hours == default
+
     def test_revert_settings_from_a_file_with_invalid_planning(self, config_eos_file):
         """A backup replaces a planning value that was edited to an invalid one."""
         write_config_file(config_eos_file, {"optimization": {"horizon_hours": 30}})
@@ -913,7 +942,7 @@ class TestConfigEOS:
             json.dumps(
                 {
                     "general": {"version": __version__},
-                    "optimization": {"horizon_hours": 0},
+                    "optimization": {"horizon_hours": -1},
                 }
             ),
             encoding="utf-8",
