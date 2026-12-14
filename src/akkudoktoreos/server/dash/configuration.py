@@ -360,16 +360,27 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
     return config
 
 
-def config_matches_search(config: dict, search: str) -> bool:
-    if not search:
+def config_matches_search(config: dict[str, Any], search: str) -> bool:
+    """Tell whether a configuration card matches the text of the search box.
+
+    The text matches when it is part of the name, description, type or value of the card.
+    Capital letters and spaces around the text do not matter.
+    An empty text matches every card.
+
+    Args:
+        config (dict[str, Any]): Configuration details of the value that
+            ``create_config_details`` creates.
+        search (str): The text of the search box that a person typed.
+
+    Returns:
+        bool: True when the card matches the search text.
+    """
+    term = search.strip().lower()
+    if not term:
         return True
 
-    return (
-        search in config["name"].lower()
-        or search in config["description"].lower()
-        or search in config["type"].lower()
-        or search in config["value"].lower()
-    )
+    texts = (config["name"], config["description"], config["type"], config["value"])
+    return any(term in text.lower() for text in texts)
 
 
 # ---------------------
@@ -619,10 +630,11 @@ def Configuration(
     Args:
         eos_host (str): The hostname of the EOS server.
         eos_port (Union[str, int]): The port of the EOS server.
-        data (Optional[dict], optional): Incoming data to trigger config actions. Defaults to None.
+        data (Optional[dict], optional): The search text in ``search``, and the data of a
+            config action (``visible`` or ``update``). Defaults to None.
 
     Returns:
-        rows:  Rows of configuration details.
+        Div: The Config page with its sections and cards.
     """
     global config_visible
     dark = False
@@ -647,13 +659,13 @@ def Configuration(
     config_details = create_config_details(ConfigEOS, config)
 
     # Configuration search
-    search_value = (data.get("search", "") if data else "").strip().lower()
+    search_text = str(data.get("search") or "") if data else ""
 
     SearchBar = Card(
         Input(
             placeholder="Search configuration… (name, description, type)",
             name="search",
-            value=search_value,
+            value=search_text,
             hx_get=request_url_for("/eosdash/configuration"),
             hx_push_url="true",
             hx_trigger="keyup changed delay:250ms",
@@ -740,7 +752,6 @@ def Configuration(
     for config_key in sorted(config_details.keys()):
         config = config_details[config_key]
         category = config["name"].split(".")[0]
-        sections.setdefault(category, {})
 
         if (
             # Do not display read only values
@@ -749,15 +760,14 @@ def Configuration(
         ):
             continue
 
-        if not config_matches_search(config, search_value):
-            # Search value given but does not match
+        if not config_matches_search(config, search_text):
             continue
 
         card = config_card(config, config_details)
         if card is None:
             continue
 
-        sections[category][config["name"]] = card
+        sections.setdefault(category, {})[config["name"]] = card
 
     section_components = []
 
@@ -768,7 +778,7 @@ def Configuration(
         # dict, since that dict only holds top-level model fields. ConfigItemsCard
         # resolves per-item sub-fields internally via its own create_config_details
         # call, so we must match against config_update_latest's own keys instead.
-        open_section = bool(search_value)
+        open_section = bool(search_text.strip())
 
         if not open_section:
             open_section = any(

@@ -119,6 +119,18 @@ class TestWizardSteps:
         names = step_config_names(wizard_step("homeassistant"), config_details)
         assert sorted(names) == sorted(adapter_names)
 
+    def test_homeassistant_soc_template_requires_valid_percentage(self) -> None:
+        """The wizard must not turn a missing battery reading into an empty battery."""
+        example = wizard_step("homeassistant").example
+        block = example.split("```yaml", 1)[1].split("```", 1)[0]
+        sensor = yaml.safe_load(block)["template"][0]["sensor"][0]
+
+        assert sensor["availability"] == (
+            "{{ states('sensor.battery_soc') | is_number and "
+            "0 <= (states('sensor.battery_soc') | float(-1)) <= 100 }}"
+        )
+        assert sensor["state"] == "{{ (states('sensor.battery_soc') | float / 100) | round(3) }}"
+
     def test_horizon_step_exposes_the_planning_horizon(self, config_details):
         names = step_config_names(wizard_step("horizon"), config_details)
         assert "optimization.horizon_hours" in names

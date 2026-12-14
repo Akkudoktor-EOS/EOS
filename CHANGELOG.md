@@ -74,6 +74,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configured measurement key.
 - `POST /v1/admin/cache/load` loads the cache instead of saving it, and
   `POST /v1/admin/database/save` reports measurements that could not be saved.
+- `GET /v1/logging/log` filters by `level`, `contains`, `from_time` and `to_time` instead of
+  returning nothing, and `tail=true` returns the newest matching entries. The `regex` filter is
+  removed: it never returned entries, and a user-supplied pattern could keep a server thread busy
+  for minutes; use `contains` ([#1602](https://github.com/Akkudoktor-EOS/EOS/issues/1602)).
+- `GET /v1/health` reports no last run (`null`) before the first one, instead of the current time.
+- `GET /v1/prediction/dataframe` answers 400 for an invalid time or interval.
+- The search of the EOSdash configuration page works.
+- The Home Assistant templates for the state of charge become unavailable without a reading,
+  instead of reporting 0% or 100%.
 - The EOSdash plan shows both hours when daylight saving time ends and works without presence
   history.
 
