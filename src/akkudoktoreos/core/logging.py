@@ -42,6 +42,10 @@ class InterceptHandler(pylogging.Handler):
         Args:
             record (logging.LogRecord): A record object containing log message and metadata.
         """
+        # Skip DEBUG logs from urllib3: they contain the request URL, some with a credential
+        if record.name.startswith("urllib3") and record.levelno <= pylogging.DEBUG:
+            return
+
         # Skip DEBUG logs from matplotlib - very noisy
         if record.name.startswith("matplotlib") and record.levelno <= pylogging.DEBUG:
             return
@@ -105,6 +109,7 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
         sys.stderr,
         enqueue=True,
         backtrace=True,
+        diagnose=False,  # Tracebacks must not show variable values, e.g. credentials
         level=config_eos.logging.console_level,
         # format=_console_format
     )
@@ -123,6 +128,7 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
             retention="3 days",
             enqueue=True,
             backtrace=True,
+            diagnose=False,
             level=config_eos.logging.file_level,
             serialize=True,  # JSON dict formatting
             # format=_file_format
