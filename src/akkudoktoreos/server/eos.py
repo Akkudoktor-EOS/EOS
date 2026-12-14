@@ -555,6 +555,7 @@ SERVER_STARTED_AT = to_datetime(as_string=True)
 @app.get("/v1/health", tags=["health"])
 def fastapi_health_get():  # type: ignore
     """Health check endpoint to verify that the EOS server is alive."""
+    last_run_datetime = get_ems().last_run_datetime
     return JSONResponse(
         {
             "status": "alive",
@@ -563,7 +564,11 @@ def fastapi_health_get():  # type: ignore
             "version": __version__,
             "energy-management": {
                 "start_datetime": to_datetime(get_ems().start_datetime, as_string=True),
-                "last_run_datetime": to_datetime(get_ems().last_run_datetime, as_string=True),
+                "last_run_datetime": (
+                    to_datetime(last_run_datetime, as_string=True)
+                    if last_run_datetime is not None
+                    else None
+                ),
             },
         }
     )
