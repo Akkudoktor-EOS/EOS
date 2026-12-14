@@ -1347,9 +1347,7 @@ def to_duration(
                 **dict.fromkeys(("second", "seconds", "sec", "secs", "s"), 1),
             }
             words = [
-                word
-                for word in re.findall(r"[\d.]+|[^\W\d]+|[^\s,]", input_value)
-                if word != "and"
+                word for word in re.findall(r"[\d.]+|[^\W\d]+|[^\s,]", input_value) if word != "and"
             ]
             try:
                 if not words:
