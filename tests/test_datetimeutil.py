@@ -1421,6 +1421,8 @@ class TestToDuration:
             ("1 week 1 day", pendulum.duration(days=8)),
             ("2 days, 3 hours and 4 minutes", pendulum.duration(days=2, hours=3, minutes=4)),
             ("1 hour 30 min", pendulum.duration(minutes=90)),
+            ("900.0 seconds", pendulum.duration(minutes=15)),
+            ("1.5 hours", pendulum.duration(minutes=90)),
 
             # Integer / Float
             (3600, pendulum.duration(seconds=3600)),
