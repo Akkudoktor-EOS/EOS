@@ -18,9 +18,11 @@ from typing import (
     List,
     Optional,
     Union,
+    cast,
 )
 from urllib.parse import quote, urlsplit
 
+import pandas as pd
 import psutil
 import uvicorn
 from fastapi import Body, Depends, FastAPI
@@ -84,6 +86,8 @@ from akkudoktoreos.optimization.optimization import (
 from akkudoktoreos.optimization.request import EnergyManagementRunRequest
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.prediction.elecfeeabc import ElecFeeProvider
+from akkudoktoreos.prediction.elecfeefixed import ElecFeeFixed
+from akkudoktoreos.prediction.elecpriceabc import ElecPriceProvider
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
@@ -2204,6 +2208,48 @@ def _today_and_tomorrow() -> tuple[DateTime, DateTime]:
     return start_datetime, start_datetime.add(hours=48)
 
 
+async def _prices_with_fixed_fees(
+    provider: ElecPriceProvider, start_datetime: DateTime, end_datetime: DateTime
+) -> list[float]:
+    """Return hourly electricity prices with the fees of the configured schedule.
+
+    The stored fees, and the stored prices that include them, only cover the prediction horizon.
+    The schedule also gives the fees before and after it.
+
+    Args:
+        provider (ElecPriceProvider): The provider of the prices.
+        start_datetime (DateTime): Start of the first hour.
+        end_datetime (DateTime): End of the last hour.
+
+    Returns:
+        list[float]: The prices [amount/Wh].
+
+    Raises:
+        KeyError: If there are no prices.
+    """
+    interval = to_duration("15 minutes")  # Fees may change within an hour
+    prices = pd.Series(
+        await provider.key_to_array(
+            key="elecprice_marketprice_raw_wh",
+            start_datetime=start_datetime,
+            end_datetime=end_datetime,
+            interval=interval,
+            fill_method="ffill",
+            resample_method="interval_mean",
+        )
+    )
+    schedule = get_config().elecfee.elecfeefixed
+    grid = (start_datetime, end_datetime, interval)
+    fees = pd.DataFrame(
+        {
+            "elecfee_consumption_amt_wh": schedule.consumption_amt_kwh.to_array(*grid) / 1000,
+            "elecfee_consumption_percent_amt": schedule.consumption_percent_amt.to_array(*grid),
+        }
+    )
+    gross = provider._compute_gross(prices, fees)
+    return gross.groupby(gross.index // 4).mean().tolist()
+
+
 @app.get("/strompreis", tags=["prediction"], deprecated=True)
 async def fastapi_strompreis() -> list[float]:
     """Deprecated: Electricity Market Price Prediction per Wh [amount/Wh].
@@ -2226,10 +2272,12 @@ async def fastapi_strompreis() -> list[float]:
     for fee_provider in get_prediction().enabled_providers:
         if isinstance(fee_provider, ElecFeeProvider):
             await _updated_provider(fee_provider.provider_id())
-    provider = await _updated_provider("ElecPriceAkkudoktor")
+    provider = cast(ElecPriceProvider, await _updated_provider("ElecPriceAkkudoktor"))
 
     start_datetime, end_datetime = _today_and_tomorrow()
     try:
+        if get_config().elecfee.provider == ElecFeeFixed.provider_id():
+            return await _prices_with_fixed_fees(provider, start_datetime, end_datetime)
         elecprice_array = await provider.key_to_array(
             key="elecprice_marketprice_wh",
             start_datetime=start_datetime,
