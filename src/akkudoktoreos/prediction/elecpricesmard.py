@@ -75,6 +75,11 @@ class ElecPriceSMARD(ElecPriceEnergyCharts):
         """Return the unique identifier for the direct SMARD provider."""
         return "ElecPriceSMARD"
 
+    def _market(self) -> str:
+        """Identity of the SMARD series the prices are requested from."""
+        settings = self.config.elecprice.smard
+        return f"{settings.filter_id}/{settings.region}"
+
     @classmethod
     def _validate_index(cls, json_data: bytes) -> SmardIndex:
         """Validate a SMARD chunk index response."""

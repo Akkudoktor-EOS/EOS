@@ -79,6 +79,22 @@ class TestFeedInTariffDvhubOnline:
         assert provider.highest_orig_datetime == to_datetime(SAMPLE["data"][1]["ts"])
 
     @pytest.mark.asyncio
+    async def test_update_invents_no_price_for_a_missing_interval(self, provider, monkeypatch):
+        """A slot dvhub does not publish has no price, also if it had one before."""
+        start = to_datetime("2026-07-19T12:00:00+00:00")
+        slots = [
+            {"ts": start.add(minutes=15 * i).isoformat(), "price": 10.0 + i} for i in range(5)
+        ]
+        monkeypatch.setattr(provider, "_request_forecast", lambda **_: {"data": slots})
+        await provider.update_value(start.add(minutes=30), "feed_in_tariff_wh", 1.0)
+        del slots[2]
+
+        await provider._update_data(force_update=True)
+
+        stored = await provider.key_to_raw_series(key="feed_in_tariff_wh", dropna=True)
+        assert (stored.dropna().to_numpy() * 1_000_000).tolist() == pytest.approx([10, 11, 13, 14])
+
+    @pytest.mark.asyncio
     async def test_update_deducts_feedin_fees_only_on_published_slots(
         self, provider, monkeypatch, fixed_elecfee
     ):

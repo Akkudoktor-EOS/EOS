@@ -172,6 +172,10 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
             return bidding_zone.value
         return str(bidding_zone)
 
+    def _market(self) -> str:
+        """Identity of the market the prices are requested for."""
+        return self._bidding_zone()
+
     @cache_request("elecprice/energycharts", "prediction/hours")
     def _request_forecast(self, start_date: Optional[str] = None) -> EnergyChartsElecPrice:
         """Fetch electricity price forecast data from Energy-Charts API.
@@ -273,6 +277,10 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
         if not self.ems_start_datetime:
             raise ValueError(f"Start DateTime not set: {self.ems_start_datetime}")
 
+        market = self._market()
+        if await self._drop_other_market(market):
+            force_update = True
+
         # Lower bound for the gross-series recompute below: defaults to "from
         # now", i.e. only the still-relevant forward-looking window, unless a
         # fresh fetch widens it to cover newly-arrived historic data too.
@@ -348,6 +356,7 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
                     raise ValueError("No Energy-Charts electricity price data available")
                 self.highest_orig_datetime = to_datetime(series_data.index.max())
                 await self.key_from_series("elecprice_marketprice_raw_wh", series_data)
+                self._market_updated(market)
                 # Reload after a successful fetch so prediction sees the new source data.
                 raw_series = None
                 # Newly fetched data widens the window that needs its gross
@@ -386,7 +395,8 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
         # above, so ETS/median always trains on the true wholesale-price signal.
         history = await self.key_to_array(
             key="elecprice_marketprice_raw_wh",
-            end_datetime=self.highest_orig_datetime,
+            # The end is exclusive: include the last published slot.
+            end_datetime=to_datetime(self.highest_orig_datetime).add(seconds=resolution_seconds),
             interval=to_duration(f"{resolution_seconds} seconds"),
             fill_method="linear",
         )

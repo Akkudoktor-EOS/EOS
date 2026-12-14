@@ -72,11 +72,11 @@ class FeedInTariffImport(FeedInTariffProvider, PredictionImportProvider):
             return
         if self.config.feedintariff.feedintariffimport.import_file_path:
             await self._import_from_file(
-                self.config.feedintariffimport.import_file_path,
-                key_prefix="feedintariff",
+                self.config.feedintariff.feedintariffimport.import_file_path,
+                key_prefix="feed_in_tariff",
             )
         if self.config.feedintariff.feedintariffimport.import_json:
             await self._import_from_json(
                 self.config.feedintariff.feedintariffimport.import_json,
-                key_prefix="feedintariff",
+                key_prefix="feed_in_tariff",
             )

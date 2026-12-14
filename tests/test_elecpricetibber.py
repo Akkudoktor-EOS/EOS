@@ -454,5 +454,6 @@ class TestElecPriceTibber:
         gross = await tibber_provider.key_to_raw_series("elecprice_marketprice_wh", **window)
         assert len(raw) == 6
         assert raw.iloc[:3].tolist() == pytest.approx([0.0003, 0.00042, 0.00036])
-        assert gross.index.equals(raw.index)
-        assert gross.to_numpy() == pytest.approx(raw.to_numpy() + consumption_amt_kwh / 1000)
+        # Hourly prices get the fees of every quarter-hour.
+        hourly = raw.to_numpy().repeat(4)
+        assert gross.to_numpy() == pytest.approx(hourly + consumption_amt_kwh / 1000)

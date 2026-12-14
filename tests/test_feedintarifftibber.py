@@ -1,6 +1,7 @@
 """Tests for the native quarter-hour Tibber feed-in tariff provider."""
 
 import json
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -121,6 +122,21 @@ class TestFeedInTariffTibber:
             _point("2026-07-15T01:00:00+02:00", 0.11),
         ]
         response = TibberGraphQLResponse.model_validate(_payload(hourly))
+        monkeypatch.setattr(provider, "_request_forecast", lambda **_: response)
+
+        with pytest.raises(ValueError, match="requires native 15-minute prices"):
+            await provider._update_data(force_update=True)
+
+    @pytest.mark.asyncio
+    async def test_quarter_hour_history_does_not_hide_hourly_prices(
+        self, provider, quarter_hour_points, monkeypatch
+    ):
+        payload: dict[str, Any] = _payload(quarter_hour_points)
+        subscription = payload["data"]["viewer"]["homes"][0]["currentSubscription"]
+        subscription["priceInfo"]["tomorrow"] = [
+            _point(f"2026-07-16T{hour:02d}:00:00+02:00", 0.10) for hour in range(3)
+        ]
+        response = TibberGraphQLResponse.model_validate(payload)
         monkeypatch.setattr(provider, "_request_forecast", lambda **_: response)
 
         with pytest.raises(ValueError, match="requires native 15-minute prices"):

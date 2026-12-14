@@ -56,6 +56,11 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
         """Return the unique identifier for the dvhub.online feed-in tariff provider."""
         return "FeedInTariffDvhubOnline"
 
+    @property
+    def _fills_gaps(self) -> bool:
+        """Only published prices count: a missing slot must not get an invented price."""
+        return False
+
     def _provider_settings(self) -> FeedInTariffDvhubOnlineCommonSettings:
         settings = self.config.feedintariff.dvhubonline
         if settings is None:

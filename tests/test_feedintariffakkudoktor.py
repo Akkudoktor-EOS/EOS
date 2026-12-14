@@ -116,5 +116,5 @@ class TestFeedInTariffAkkudokor:
         raw = await provider.key_to_raw_series("feed_in_tariff_raw_wh", **window)
         gross = await provider.key_to_raw_series("feed_in_tariff_wh", **window)
         assert raw.tolist() == pytest.approx([0.0001, 0.0002])
-        assert gross.index.equals(raw.index)
-        assert gross.to_numpy() == pytest.approx(raw.to_numpy() * 0.9 - 0.01 / 1000)
+        # Hourly prices get the fees of every quarter-hour.
+        assert gross.to_numpy() == pytest.approx(raw.to_numpy().repeat(4) * 0.9 - 0.01 / 1000)

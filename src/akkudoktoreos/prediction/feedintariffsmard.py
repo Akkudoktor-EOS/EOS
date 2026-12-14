@@ -20,6 +20,10 @@ class FeedInTariffSMARD(FeedInTariffEnergyCharts):
         """Return the unique identifier for the direct SMARD feed-in provider."""
         return "FeedInTariffSMARD"
 
+    def _bidding_zone(self) -> str:
+        """Bidding zone of the SMARD prices, not of the Energy-Charts settings."""
+        return self._smard_zone()
+
     def _request_forecast(
         self, start_date: Optional[str] = None, force_update: Optional[bool] = False
     ) -> EnergyChartsElecPrice:

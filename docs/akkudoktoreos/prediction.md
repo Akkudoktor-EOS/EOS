@@ -176,6 +176,10 @@ Configuration options:
 The `ElecFeeFixed` provider calculates the electricity fees from the configuration
 of electricity fee time windows set up by the user.
 
+Fees may change every quarter-hour. Hourly market prices are therefore split into quarter-hours
+before the fees are applied, so `elecprice_marketprice_wh` and `feed_in_tariff_wh` have four
+values per hour. The raw prices keep the resolution of their source.
+
 ### ElecFeeImport Provider
 
 The `ElecFeeImport` provider is designed to import electricity prices from:
@@ -464,7 +468,8 @@ endpoint for the configured bidding zone. It stores the published 15-minute slot
 as `feed_in_tariff_raw_wh` in EUR/Wh, converted from the API's EUR/MWh prices.
 Fees are applied if given by the `ElecFee` prediction.
 
-Only published prices are stored. If the data does not cover the configured
+Only published prices are stored. An interval missing within the published data has no price
+either. If the data does not cover the configured
 OHMRAKEL42 control horizon, automatic optimization cancels with a
 missing tariff error instead of extending the final known price. Request, response, and storage
 errors also fail the update, including when older prices are already stored.

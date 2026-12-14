@@ -74,6 +74,33 @@ class FeedInTariffTibber(FeedInTariffProvider):
         self.update_datetime = to_datetime(in_timezone=self.config.general.timezone)
         return tibber_data
 
+    def _check_resolution(self, response: TibberGraphQLResponse) -> None:
+        """Reject a response whose current prices are not native quarter-hour prices.
+
+        Each published day is checked on its own: the history has many more points and may
+        have another resolution.
+
+        Args:
+            response: Validated Tibber response.
+
+        Raises:
+            ValueError: If a published day has another spacing than 15 minutes.
+        """
+        tibber = ElecPriceTibber()
+        subscription = tibber._select_home(response).currentSubscription
+        if subscription is None or subscription.priceInfo is None:
+            return
+        for points in (subscription.priceInfo.today, subscription.priceInfo.tomorrow):
+            if len(points) < 2:
+                continue
+            index = [to_datetime(point.startsAt, in_timezone="UTC") for point in points]
+            resolution_seconds = self._resolution_seconds(pd.Series(0.0, index=index))
+            if resolution_seconds != 900:
+                raise ValueError(
+                    "FeedInTariffTibber requires native 15-minute prices; "
+                    f"received {resolution_seconds}-second intervals"
+                )
+
     def _price_points(self, response: TibberGraphQLResponse) -> list[TibberPricePoint]:
         """Collect historical, today, and tomorrow price points."""
         tibber = ElecPriceTibber()
@@ -113,6 +140,7 @@ class FeedInTariffTibber(FeedInTariffProvider):
         gross_start_datetime = self.ems_start_datetime
         try:
             data = await self._run_request(self._request_forecast, force_update=force_update)
+            self._check_resolution(data)
             series = self._parse_data(data)
             resolution_seconds = ElecPriceTibber()._resolution_seconds(series)
             if resolution_seconds != 900:
@@ -140,7 +168,8 @@ class FeedInTariffTibber(FeedInTariffProvider):
         history = np.asarray(
             await self.key_to_array(
                 key="feed_in_tariff_raw_wh",
-                end_datetime=to_datetime(self.highest_orig_datetime),
+                # The end is exclusive: include the last published slot.
+                end_datetime=to_datetime(self.highest_orig_datetime).add(seconds=interval_seconds),
                 interval=to_duration(f"{interval_seconds} seconds"),
                 fill_method="linear",
             ),

@@ -271,3 +271,21 @@ class TestElecPriceFixedIntegration:
 
         with FILE_TESTDATA_ELECPRICEFIXED_CONFIG_JSON.open("w", encoding="utf-8") as f:
             json.dump(config_data, f, indent=4)
+
+
+class TestElecPriceFixedCleared:
+    """Removing the price windows has to end the earlier price."""
+
+    @pytest.mark.asyncio
+    async def test_cleared_schedule_replaces_earlier_prices(self, provider, config_eos):
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 48}})
+        start = to_datetime("2024-01-01 00:00:00", in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(start)
+        await provider._update_data(force_update=True)
+        config_eos.elecprice.elecpricefixed = ElecPriceFixedCommonSettings()
+
+        await provider._update_data(force_update=True)
+
+        prices = await provider.key_to_raw_series("elecprice_marketprice_wh")
+        assert len(prices) == 48 * 4
+        assert prices.abs().max() == 0.0

@@ -175,7 +175,8 @@ class ElecPriceAkkudoktor(ElecPriceProvider):
         # wholesale-price signal, never on fee-inclusive values.
         history = await self.key_to_array(
             key="elecprice_marketprice_raw_wh",
-            end_datetime=highest_orig_datetime,
+            # The end is exclusive: include the last published slot.
+            end_datetime=highest_orig_datetime.add(hours=1),
             fill_method="linear",
         )
 

@@ -124,7 +124,8 @@ class FeedInTariffAkkudoktor(FeedInTariffProvider):
         history = np.asarray(
             await self.key_to_array(
                 key="feed_in_tariff_raw_wh",
-                end_datetime=to_datetime(self.highest_orig_datetime),
+                # The end is exclusive: include the last published slot.
+                end_datetime=to_datetime(self.highest_orig_datetime).add(hours=1),
                 fill_method="linear",
             ),
             dtype=np.float64,

@@ -398,7 +398,8 @@ class ElecPriceTibber(ElecPriceProvider):
 
         history = await self.key_to_array(
             key="elecprice_marketprice_raw_wh",
-            end_datetime=highest_orig_datetime,
+            # The end is exclusive: include the last published slot.
+            end_datetime=highest_orig_datetime.add(seconds=resolution_seconds),
             interval=to_duration(f"{resolution_seconds} seconds"),
             fill_method="linear",
         )
