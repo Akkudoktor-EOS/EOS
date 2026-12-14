@@ -7,6 +7,7 @@ so a power in W and an energy in Wh have the same value. All expected values are
 hand, not taken from a simulation.
 """
 
+from dataclasses import replace
 from typing import Any, Optional
 
 import numpy as np
@@ -891,3 +892,28 @@ class TestStartAboveTheCeiling:
         assert Objective(problem, settings).terminal_credit(np.array([10_000.0])) == pytest.approx(
             4.0
         )
+
+    @pytest.mark.parametrize("tail_slots", [0, 1])
+    def test_each_battery_of_a_pool_keeps_its_own_energy_above_the_ceiling(
+        self, tail_slots: int
+    ) -> None:
+        """10 kWh stay in the first battery, the second can reach its ceiling of 8 kWh."""
+        problem = replace(
+            self.problem([20_000.0], [0.4]),
+            batteries=tuple(
+                battery(initial_soc_pct=soc, max_soc_pct=80.0, max_discharge_power_w=20_000.0)
+                for soc in (100.0, 50.0)
+            ),
+            inverters=tuple(InverterParams(20_000.0, index) for index in range(2)),
+            tail_pv_wh=np.zeros(tail_slots),
+            tail_load_wh=np.full(tail_slots, 20_000.0),
+            tail_import_price_per_wh=np.full(tail_slots, 4e-4),
+            tail_feed_in_tariff_per_wh=np.zeros(tail_slots),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", window_slots=1, lookahead=tail_slots > 0)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
+        assert objective.curve.energy_wh[-1] == pytest.approx(18_000.0)
+        credit = [
+            objective.terminal_credit(np.array([10_000.0, second])) for second in (6_000.0, 8_000.0)
+        ]
+        assert credit[1] - credit[0] == pytest.approx(0.8)

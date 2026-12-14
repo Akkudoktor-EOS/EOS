@@ -409,6 +409,7 @@ def build_tail_value_curve(
     discharge_limit: float = 1.0,
     grid_import_limit_w: float | None = None,
     import_excess_eur_per_wh: float = 0.0,
+    highest_wh: float | None = None,
 ) -> ValueCurve:
     """Solve the finite tail once, backwards in time.
 
@@ -433,6 +434,8 @@ def build_tail_value_curve(
         grid_import_limit_w: Grid import power limit [W]; None means unlimited. A battery that
             shaves peaks keeps to it as in the control horizon.
         import_excess_eur_per_wh: Price of import above that limit [EUR/Wh].
+        highest_wh: Most energy the battery can hold at the start of the tail [Wh], None for the
+            operating ceiling or the higher initial state of ``battery``.
 
     Returns:
         The tail value curve over usable AC energy, with operating and continuation parts.
@@ -452,7 +455,9 @@ def build_tail_value_curve(
     axis, levels, values = load_table()
     capacity = battery.capacity_wh
     min_soc_wh = battery.min_soc_pct / 100 * capacity
-    states = np.linspace(min_soc_wh, highest_soc_wh(battery), grid_points)
+    if highest_wh is None:
+        highest_wh = highest_soc_wh(battery, storage)
+    states = np.linspace(min_soc_wh, highest_wh, grid_points)
     reference = reference_dc_to_ac_efficiency(inverter, slot_duration_h)
     usable = (states - min_soc_wh) * battery.discharging_efficiency * reference
     continuation_values = np.array([continuation.value(e) for e in usable])

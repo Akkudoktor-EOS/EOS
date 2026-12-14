@@ -993,9 +993,10 @@ class Objective:
             [problem.feed_in_tariff_per_wh, problem.tail_feed_in_tariff_per_wh]
         )
         end_slot = problem.slots + tail_slots
+        highest_wh = highest_soc_wh(battery, problem.batteries)
         max_energy_wh = (
             max(
-                highest_soc_wh(battery) - battery.min_soc_pct / 100 * battery.capacity_wh,
+                highest_wh - battery.min_soc_pct / 100 * battery.capacity_wh,
                 0.0,
             )
             * battery.discharging_efficiency
@@ -1035,6 +1036,7 @@ class Objective:
                 continuation=continuation,
                 charge_rates=list(terminal.tail_charge_rates),
                 discharge_limit=terminal.tail_discharge_limit,
+                highest_wh=highest_wh,
                 grid_import_limit_w=problem.grid.import_limit_w,
                 import_excess_eur_per_wh=self.settings.import_limit_eur_per_kwh / 1000.0,
                 export_rates=[rate for rate, capacity in export_bounds.items() if capacity > 0.0],

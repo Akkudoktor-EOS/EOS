@@ -180,12 +180,19 @@ def build_continuation_curve(
     )
 
 
-def highest_soc_wh(battery: StorageParams) -> float:
-    """Return the most energy a battery can hold at the end of the control horizon [Wh].
+def highest_soc_wh(pool: StorageParams, batteries: tuple[StorageParams, ...]) -> float:
+    """Return the most energy batteries can hold at the end of the control horizon [Wh].
 
-    That is its operating ceiling, or its initial state if that is above it.
+    That is their operating ceiling plus what each of them holds above its own at the start.
+
+    Args:
+        pool: The combined battery, see ``combine_batteries``.
+        batteries: The batteries it consists of.
     """
-    return max(battery.max_soc_pct, battery.initial_soc_pct) / 100 * battery.capacity_wh
+    above_wh = sum(
+        max(b.initial_soc_pct - b.max_soc_pct, 0.0) / 100 * b.capacity_wh for b in batteries
+    )
+    return pool.max_soc_pct / 100 * pool.capacity_wh + above_wh
 
 
 def combine_batteries(
