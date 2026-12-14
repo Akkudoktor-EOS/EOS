@@ -8,11 +8,12 @@ import pytest
 import requests
 
 from akkudoktoreos.core.coreabc import get_ems
+from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.prediction.feedintariffdvhubonline import (
     FeedInTariffDvhubOnline,
     FeedInTariffDvhubOnlineCommonSettings,
 )
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 SAMPLE: dict[str, list[dict[str, Any]]] = {
     "data": [
@@ -32,6 +33,8 @@ def provider(config_eos):
     get_ems().set_start_datetime(to_datetime("2026-07-19T12:00:00+00:00"))
     provider = FeedInTariffDvhubOnline()
     provider.highest_orig_datetime = None
+    object.__setattr__(provider, "_held_market", None)
+    object.__setattr__(provider, "_requested_market", None)
     assert provider.enabled()
     provider._db_reset_state()
     return provider
@@ -123,6 +126,32 @@ class TestFeedInTariffDvhubOnline:
 
         stored = await provider.key_to_raw_series(key="feed_in_tariff_wh")
         assert stored.tolist() == pytest.approx([42.5 / 1_000_000])
+        # It is no hourly price: the planning misses the other slots.
+        start = to_datetime("2026-07-19T12:00:00+00:00")
+        planned = await bounded_forecast_array(
+            provider,
+            key="feed_in_tariff_wh",
+            start_datetime=start,
+            end_datetime=start.add(hours=1),
+            interval=to_duration("15 minutes"),
+        )
+        assert planned.tolist() == pytest.approx([42.5 / 1_000_000] + 3 * [float("nan")], nan_ok=True)
+
+    @pytest.mark.asyncio
+    async def test_zone_change_bypasses_the_request_cache(self, provider, config_eos, monkeypatch):
+        """The request cache still serves the former zone for a while."""
+        forced = []
+
+        def request(force_update=None, **_):
+            forced.append(bool(force_update))
+            return SAMPLE
+
+        monkeypatch.setattr(provider, "_request_forecast", request)
+        for zone in ("DE-LU", "AT", "AT"):
+            config_eos.merge_settings_from_dict({"feedintariff": {"dvhubonline": {"zone": zone}}})
+            await provider._update_data()
+
+        assert forced == [False, True, False]
 
     @pytest.mark.asyncio
     async def test_update_deducts_feedin_fees_only_on_published_slots(

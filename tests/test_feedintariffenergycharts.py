@@ -674,10 +674,12 @@ class TestMirrorMarketChange:
         for provider in providers:
             provider.highest_orig_datetime = None
             object.__setattr__(provider, "_held_market", None)
+            object.__setattr__(provider, "_requested_market", None)
             provider._db_reset_state()
         yield providers
         for provider in providers:
             object.__setattr__(provider, "_held_market", None)
+            object.__setattr__(provider, "_requested_market", None)
 
     async def change_zone(self, providers, config_eos) -> None:
         """Mirror German prices, then configure the French zone."""
@@ -719,3 +721,34 @@ class TestMirrorMarketChange:
         request.assert_not_called()
         raw = await feedin.key_to_raw_series("feed_in_tariff_raw_wh", dropna=True)
         assert raw.to_numpy() == pytest.approx(40.0 / 1_000_000)
+
+    @pytest.mark.asyncio
+    async def test_own_request_after_a_mirror_bypasses_the_former_zone_in_the_cache(
+        self, providers, config_eos
+    ):
+        """The mirror says nothing about the request cache of the feed-in provider."""
+        elecprice, feedin = providers
+        config_eos.feedintariff.direct_marketing_enabled = False
+        with patch.object(feedin, "_request_forecast", return_value=self.prices(100.0)):
+            await feedin._update_data()
+        config_eos.feedintariff.direct_marketing_enabled = True
+        await self.change_zone(providers, config_eos)
+        with patch.object(elecprice, "_request_forecast", return_value=self.prices(40.0)):
+            await elecprice._update_data()
+        with patch.object(feedin, "_request_forecast") as request:
+            await feedin._update_data()
+        request.assert_not_called()
+
+        config_eos.feedintariff.direct_marketing_enabled = False
+        forced = []
+        for _ in range(2):
+            # Incomplete prices, so that the next update requests them again.
+            with patch.object(
+                feedin, "_request_forecast", return_value=self.prices(40.0)
+            ) as request:
+                await feedin._update_data()
+            forced.append(bool(request.call_args.kwargs["force_update"]))
+            feedin.highest_orig_datetime = None
+
+        # Until the own request succeeded.
+        assert forced == [True, False]

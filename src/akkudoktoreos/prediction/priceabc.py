@@ -73,12 +73,13 @@ class PricePredictionProviderBase(
             market: Identity of the configured market, e.g. the bidding zone.
 
         Returns:
-            True if prices of another market are or were held. They have to be requested again
-            with ``force_update``, as the request cache keeps the response for the previous
-            settings for a while. `_market_updated` ends this state.
+            True if prices of another market are or were held, or were the last ones requested.
+            They have to be requested again with ``force_update``, as the request cache keeps
+            the response for the previous settings for a while. `_market_updated` ends this
+            state.
         """
         if not self._holds_other_market(market):
-            return False
+            return getattr(self, "_requested_market", None) not in (None, market)
         logger.info(
             "{}: market changed from {} to {}, dropping the retained prices",
             self.provider_id(),
@@ -92,9 +93,17 @@ class PricePredictionProviderBase(
             setattr(self, "highest_orig_datetime", None)
         return True
 
-    def _market_updated(self, market: str) -> None:
-        """Remember the market of the stored prices."""
+    def _market_updated(self, market: str, requested: bool = True) -> None:
+        """Remember the market of the stored prices.
+
+        Args:
+            market: Identity of the market.
+            requested: Whether the provider requested the prices itself. Otherwise its request
+                cache may still hold the prices of another market.
+        """
         object.__setattr__(self, "_held_market", market)
+        if requested:
+            object.__setattr__(self, "_requested_market", market)
 
     # --- forecasting helpers (verbatim, shared) --------------------------
 

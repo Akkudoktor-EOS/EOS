@@ -12,6 +12,7 @@ from pydantic import Field
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.prediction.feedintariffabc import FeedInTariffProvider
 from akkudoktoreos.prediction.predictionabc import cache_request
+from akkudoktoreos.prediction.priceabc import FEE_INTERVAL
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 
@@ -128,6 +129,10 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
         )
         end_date = to_datetime(self.end_datetime, as_string="YYYY-MM-DD")
 
+        market = self._provider_settings().zone
+        if await self._drop_other_market(market):
+            force_update = True
+
         dvhub_data = await self._run_request(
             self._request_forecast,
             start_date=start_date,
@@ -148,4 +153,11 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
             start_datetime=series_data.index.min(),
             end_datetime=series_data.index.max() + to_duration("1 second"),
         )
+        if len(series_data) == 1:
+            # Without a second timestamp the planning takes the price for an hourly one.
+            await self.key_from_series(
+                self._gross_key,
+                pd.Series([float("nan")], index=series_data.index + FEE_INTERVAL),
+            )
+        self._market_updated(market)
         self.highest_orig_datetime = series_data.index.max()

@@ -317,7 +317,7 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
             force_update = True
 
         if await self._mirror_elecprice_raw():
-            self._market_updated(market)
+            self._market_updated(market, requested=False)
             return
 
         # Lower bound for the gross-series recompute at the end of this method:
