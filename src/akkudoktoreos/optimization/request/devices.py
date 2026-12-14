@@ -554,9 +554,10 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                     f"its deadline ({device.min_soc_max_duration_h} h) is shorter than one slot "
                     f"({grid.interval_seconds} s)",
                 )
-            candidates.append(
-                math.floor(device.min_soc_max_duration_h * 3600 / grid.interval_seconds + 1e-9)
-            )
+            # From now on, not from the start of slot 0: the slots count from there.
+            elapsed = grid.observation.timestamp() - grid.start.timestamp()
+            end = elapsed + device.min_soc_max_duration_h * 3600
+            candidates.append(math.floor(end / grid.interval_seconds + 1e-9))
         if not candidates:
             return None
         slot = max(min(candidates), 1)

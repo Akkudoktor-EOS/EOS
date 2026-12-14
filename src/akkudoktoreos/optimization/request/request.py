@@ -164,7 +164,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                     ApplianceSchedule(
                         tuple(np.asarray(run.allowed_starts, dtype=np.int64) for run in item.runs)
                         or (np.zeros(0, dtype=np.int64),),
-                        item.min_gap_slots,
+                        item.separation.slots,
+                        item.separation.after_now,
                     )
                     for item in devices.appliance_inputs
                 )

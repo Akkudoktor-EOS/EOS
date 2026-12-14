@@ -121,7 +121,8 @@ def searched_starts(times: ApplianceTimes, planned: AppliancePlanInput) -> list[
         (
             ApplianceSchedule(
                 tuple(np.asarray(run.allowed_starts, dtype=np.int64) for run in planned.runs),
-                planned.min_gap_slots,
+                planned.separation.slots,
+                planned.separation.after_now,
             ),
         )
     )
@@ -197,7 +198,7 @@ class TestRunEnergy:
         before = restored.model_dump()
         planned = plan_appliance(times, MIDNIGHT)
         # 20 minutes occupy two slots, then four slots of minimum gap.
-        assert planned.min_gap_slots == 6
+        assert planned.separation.slots == 6
         assert times.schedule_mode == ConsumerScheduleMode.DAILY
         np.testing.assert_allclose(times.run_energy_wh, [250.0, 50.0])
         # From 07:00 (slot 28) on; the last run ends at 19:00 (slot 76).
@@ -565,7 +566,7 @@ class TestCycles:
         planned = plan_appliance(times, MIDNIGHT)
         assert planned.runs[0].allowed_starts == tuple(range(191))
         problem = planning_problem(times, 1)
-        space = SearchSpace((ApplianceSchedule((np.arange(191),), planned.min_gap_slots),))
+        space = SearchSpace((ApplianceSchedule((np.arange(191),), planned.separation.slots),))
         plan = Plan.idle(problem)
         plan.appliance_starts[0, 0] = 190
         assert check_plan(problem, plan, space) == []

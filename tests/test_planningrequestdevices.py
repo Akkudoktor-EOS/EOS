@@ -487,6 +487,31 @@ async def test_model_limits_identify_the_reference_for_control_factors(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("start", "duration_h", "expected"),
+    [
+        ("2026-09-16T10:45:00+02:00", 1.5, 2),  # 12:15
+        ("2026-09-16T10:45:00+02:00", 1.25, 2),  # 12:00
+        ("2026-09-16T10:45:00+02:00", 1.0, 1),  # 11:45
+        ("2026-09-16T10:00:00+02:00", 1.5, 1),  # 11:30
+    ],
+)
+async def test_a_duration_until_departure_counts_from_the_planning_time(
+    config_eos: ConfigEOS, fake_measurement: Any, start: str, duration_h: float, expected: int
+) -> None:
+    devices = {
+        "batteries": {"bat1": BATTERY},
+        "electric_vehicles": {"ev1": {**VEHICLE, "min_soc_max_duration_h": duration_h}},
+        "inverters": {
+            "inv1": {"battery_id": "bat1", "profile_adjustment": {"nominal_power_w": 8000}}
+        },
+    }
+    task = await resolve_task(config_eos, devices, {"bat1": 50, "ev1": 30}, start=start)
+    target = task.objective.vehicle_targets[0]
+    assert target is not None and target.deadline_slot == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("deadline", "expected", "warned"),
     [
         ({"min_soc_deadline_datetime": "2026-09-16T10:20:00+02:00"}, 1, False),  # in slot 0

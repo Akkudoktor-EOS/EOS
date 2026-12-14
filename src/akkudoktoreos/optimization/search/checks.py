@@ -238,7 +238,7 @@ def check_plan(
                 continue
             options = windows[cycle]
             if previous is not None:
-                options = options[options >= previous + schedule.min_gap_slots]
+                options = options[options >= schedule.next_start(previous)]
             if start not in options:
                 found.append(Violation("appliance", index, cycle, "start slot not allowed"))
             previous = start
@@ -319,7 +319,7 @@ def repair_plan(
                 continue
             options = windows[cycle]
             if previous is not None:
-                options = options[options >= previous + schedule.min_gap_slots]
+                options = options[options >= schedule.next_start(previous)]
             wanted = int(repaired.appliance_starts[index, cycle])
             if wanted < 0:
                 wanted = int(options[0])

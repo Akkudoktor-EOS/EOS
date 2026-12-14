@@ -322,8 +322,9 @@ its last setpoint needs a local fallback if communication fails.
 - Households with several heat sources plan each source with its own zone.
 - Paired moves of two devices are off by default; they brought no gain in the measurements.
 - When planning begins inside the first slot, a new appliance cycle can start immediately
-  if its windows, earliest start and deadline (subject to the deadline policy) allow the full
-  run from the observation time on. Its `RUN` begins at the observation time. The built-in
+  if its windows, earliest start, deadline (subject to the deadline policy) and the horizon allow
+  the full run from the observation time on. Its `RUN` begins at the observation time, its `OFF`
+  follows one full run later, and the next cycle keeps its minimum gap from that end. The built-in
   adapters dispatch a plan once, at the end of its run, so this start is how they start a
   cycle that the previous plan placed in the slot that has just begun. A start within the
   first two minutes of the slot counts as a start at the slot start: the windows, the earliest
