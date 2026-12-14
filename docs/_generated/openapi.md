@@ -42,6 +42,9 @@ Total load prediction starts at 00.00.00 today and is provided for 48 hours
 in 1-hour intervals. If no prediction values are available the missing ones
 at the start of the series are filled with the first available prediction value.
 
+The forecast is calculated from the request alone. It does not change the configuration or
+the load forecast EOS plans with. `hours` is accepted, but not used.
+
 Note:
     Use '/v1/prediction/list?key=loadforecast_power_w' instead.
     Load energy meter readings to be added to EOS measurement by:
@@ -932,6 +935,8 @@ Fastapi Health Get
 ```python
 """
 Health check endpoint to verify that the EOS server is alive.
+
+`last_run_datetime` is the time of the last successful optimization, null before the first.
 """
 ```
 <!-- pyml enable line-length -->
@@ -2103,6 +2108,8 @@ Args:
         Defaults to False.
     force_enable: Update data even if provider is disabled.
         Defaults to False.
+
+All providers are updated. The status is 503 if an enabled one failed.
 """
 ```
 <!-- pyml enable line-length -->
@@ -2140,6 +2147,8 @@ Args:
         Defaults to False.
     force_enable: Update data even if provider is disabled.
         Defaults to False.
+
+Other providers and the adapters are not updated. The status is 503 if the provider failed.
 """
 ```
 <!-- pyml enable line-length -->

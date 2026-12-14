@@ -424,7 +424,7 @@ class HourlySimulationResult(PydanticBaseModel):
     )
     total_balance: float = Field(
         validation_alias=AliasChoices("total_balance", "Gesamtbilanz_Euro"),
-        json_schema_extra={"description": "The total balance of revenues minus costs."},
+        json_schema_extra={"description": "The total balance: costs minus revenues."},
     )
     total_revenue: float = Field(
         validation_alias=AliasChoices("total_revenue", "Gesamteinnahmen_Euro"),
@@ -570,7 +570,7 @@ class CompatibilityVehicleResult(PydanticBaseModel):
     )
     soc_wh: float = Field(
         json_schema_extra={
-            "description": "State of charge of the battery in watt-hours at the start of the simulation."
+            "description": "State of charge of the battery in watt-hours at the end of the simulation."
         }
     )
     initial_soc_percentage: int = Field(

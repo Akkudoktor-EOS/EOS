@@ -192,6 +192,26 @@ class TestRetentionManager:
         assert job.last_run_at == 0.0
         assert job.is_due() is False
 
+    def test_startup_delay_concerns_only_the_first_run(self, monkeypatch) -> None:
+        """The first run is due after the delay, the next ones after the interval."""
+        now = 5000.0
+        clock = akkudoktoreos.server.retentionmanager.time
+        monkeypatch.setattr(clock, "monotonic", lambda: now)
+        settings = {"interval": 300.0, "delay": 20.0}
+        manager = RetentionManager(settings.__getitem__)
+        manager.register("job1", MagicMock(), interval_attr="interval", startup_delay_attr="delay")
+        job = manager._jobs["job1"]
+        job.started_at = now
+        now += 19.0
+        assert not job.is_due()
+        now += 1.0
+        assert job.is_due()
+        job.last_run_at = now
+        now += 299.0
+        assert not job.is_due()
+        now += 1.0
+        assert job.is_due()
+
     def test_job_is_never_due_when_disabled_regardless_of_last_run(self) -> None:
         """is_due() stays False for a disabled job even long after its last run."""
         manager = make_manager_none()
