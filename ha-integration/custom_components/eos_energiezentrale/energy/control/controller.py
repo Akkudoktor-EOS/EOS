@@ -17,7 +17,8 @@ from ..model.domain import (
 )
 from ..sdk.values import instant
 from .charge_plans import next_departure
-from ..adapters.history import History, forecast_rows, forecast_vehicle_resource, vehicle_forecast
+from ..adapters.history import History, forecast_rows, forecast_vehicle_resource, other_vehicles, vehicle_forecast
+from ..adapters.native_forecast import planned_discharge_w
 from ..views.display import DisplayValues
 from ..views.presentation import daily_pv_forecast, heat_utilization, power_references, weather_display
 from .plugin_registry import describe
@@ -174,6 +175,7 @@ class Controller:
         self.car_trace = PowerTrace()
         # Time of the running cycle and the monotonic clock at its start, see command_time.
         self.cycle_at = self.cycle_started = None
+        self.eos_discharge_w = None
         self.forecast_vehicle_resource = None
         self.forecast_failure_since = None
         self.forecast_failure = None
@@ -975,8 +977,10 @@ class Controller:
         try:
             if error is not None:
                 raise error
-            self.forecast = forecast_rows(solution, now)
+            self.forecast = forecast_rows(solution, now, self.config.options.get("battery_resource"))
             self.forecast_vehicle_resource = forecast_vehicle_resource(solution)
+            # Kept while the solution cannot be read: the plan and its shares stay in force.
+            self.eos_discharge_w = planned_discharge_w(solution, self.config.options.get("battery_resource"))
             self.forecast_failure_since = None
             self.forecast_failure = None
             self.errors.pop("forecast", None)
@@ -1689,7 +1693,8 @@ class Controller:
             self.error_details[VEHICLE_IDLE] = {'reason': reason}
         increase = self.vehicle_increase(box, now) if car_enabled else 0
         command = battery_command(battery_order, battery.soc,
-                                  {**opts, "battery_min_soc": daily["battery_min_soc"],
+                                  {**opts, "eos_discharge_w": self.eos_discharge_w,
+                                   "battery_min_soc": daily["battery_min_soc"],
                                    "battery_max_soc": daily["battery_max_soc"]},
                                   daily["battery_pv_support"] and box.charging and self.pv_session,
                                   live["grid"], *self.metered_storage(battery.discharge, battery.charge, live["grid"]))
@@ -2160,7 +2165,7 @@ class Controller:
                 maximum = self.vehicle_profile[0] if self.vehicle_profile else (
                     self.config.options.get('max_current_a', 0) * 230 * phases if phases in (1, 3) else 0)
                 minimum = self.vehicle_profile[1] if self.vehicle_profile else 6 * 230 * (1 if auto else phases or 0)
-                forecast, projection = projected_vehicle_soc(forecast, self.forecast, now, self.live.get('car_soc'),
+                forecast, projection = projected_vehicle_soc(forecast, other_vehicles(self.forecast, vehicle_resource), now, self.live.get('car_soc'),
                     {**self.config.options, **self.config.daily}, connected=self.vehicle_connected,
                     maximum_w=maximum or 0, minimum_w=minimum or 0, pv_share=pv_share,
                     foreign_vehicle=self.forecast_vehicle_resource != vehicle_resource,

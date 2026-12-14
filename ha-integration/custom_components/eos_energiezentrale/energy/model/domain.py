@@ -31,11 +31,19 @@ class Instruction:
     when: datetime
     mode: str
     factor: float
+    # Share of the discharge power EOS allows in SELF_CONSUMPTION (OHMRAKEL42 plans only).
+    discharge_ceiling: float = 1.0
+
+
+# Plan ids of EOS 0.4.0rc4 and newer. Older optimizers used the SELF_CONSUMPTION factor for
+# charging from PV; only OHMRAKEL42 means the discharge limit with it.
+OHMRAKEL42_PLAN = "plan-ohmrakel42@"
 
 
 def plan_series(plan, resource):
     if not isinstance(plan, dict) or not isinstance(plan.get("instructions"), list):
         return []
+    native = isinstance(plan.get("id"), str) and plan["id"].startswith(OHMRAKEL42_PLAN)
     result = []
     for item in plan["instructions"]:
         if not isinstance(item, dict):
@@ -49,7 +57,8 @@ def plan_series(plan, resource):
         mode = item.get("operation_mode_id")
         if (when and factor is not None and 0 <= factor <= 1 and isinstance(mode, str)
                 and item.get("type") in {"FRBCInstruction", "DDBCInstruction"}):
-            result.append(Instruction(when, mode.strip().upper(), factor))
+            mode = mode.strip().upper()
+            result.append(Instruction(when, mode, factor, factor if native and mode == "SELF_CONSUMPTION" else 1.0))
     return sorted(result, key=lambda item: item.when)
 
 
@@ -144,6 +153,10 @@ def battery_command(order, soc, settings, pv_car, grid, discharge, charge):
             return BatteryCommand("limits", pv_limit, discharging)
         return BatteryCommand("block_discharge" if mode == "NON_EXPORT" else "limits", pv_limit)
     if mode == "SELF_CONSUMPTION":
+        if order.discharge_ceiling < 1:
+            # The share refers to the discharge power EOS planned with, not to the local setting.
+            planned = settings.get("eos_discharge_w") or settings["battery_discharge_w"]
+            discharging = min(discharging, planned * order.discharge_ceiling)
         return BatteryCommand("limits", charging, discharging)
     if mode == "PEAK_SHAVING":
         if any(value is None for value in (grid, discharge, charge)):

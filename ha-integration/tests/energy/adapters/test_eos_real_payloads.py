@@ -8,9 +8,11 @@ variant is derived from the same answer. Values are rounded or replaced; structu
 original.
 """
 from datetime import datetime, timedelta, timezone
+from email.message import Message
 import json
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import pytest
 
@@ -36,6 +38,8 @@ def fetch(health, timezone_name='Europe/Madrid'):
                'v1/config': {'general': {'timezone': timezone_name}} if timezone_name else {}}
 
     def answer(url, **_):
+        if url.endswith('/OHMRAKEL42'):
+            raise HTTPError(url, 404, 'unknown', Message(), None)  # Only the GENETIC format is recorded.
         return answers[url.split('://', 1)[1].split('/', 1)[1]]
 
     with patch(REQUEST, side_effect=answer):

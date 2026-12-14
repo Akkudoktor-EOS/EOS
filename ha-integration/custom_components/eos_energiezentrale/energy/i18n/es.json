@@ -39,7 +39,7 @@
     "wizard.bounds": "Límites de batería de Ajustes: {min}–{max}%.",
     "wizard.prices_note": "Estos valores se aplican a la planificación de EOS. La contabilidad se configura por separado en Costes. Para precios dinámicos, introduce la tarifa antes de impuestos; EOS calcula (precio de mercado + tarifa) × (1 + impuesto / 100). Un precio fijo ya incluye impuestos. El consumo anual incluye bombas de calor pero excluye la carga de vehículos optimizada por separado.",
     "wizard.fixed_feedin": "Tarifa fija de inyección",
-    "wizard.planning_note": "EOS genera planes GENETIC automáticamente. Las horas de previsión deben cubrir el plan y cualquier horizonte de cola configurado. Los adaptadores de dispositivos EOS están desactivados: la Central Energética proporciona mediciones y controla los dispositivos. Habilita el control de dispositivos por separado después de una verificación exitosa.",
+    "wizard.planning_note": "EOS genera los planes automáticamente. Las horas de previsión deben cubrir el plan y cualquier horizonte de cola configurado. Los adaptadores de dispositivos EOS están desactivados: la Central Energética proporciona mediciones y controla los dispositivos. Habilita el control de dispositivos por separado después de una verificación exitosa.",
     "wizard.review_note": "Estos cambios se aplicarán y guardarán de forma persistente en EOS. Los ajustes no listados y las credenciales se mantienen. Si la configuración cambia mientras tanto, genera una nueva vista previa.",
     "wizard.setting": "Ajuste",
     "wizard.before": "Antes",

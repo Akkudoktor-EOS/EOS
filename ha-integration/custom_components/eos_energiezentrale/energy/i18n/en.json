@@ -39,7 +39,7 @@
     "wizard.bounds": "Battery limits from Settings: {min}–{max}%.",
     "wizard.prices_note": "These values apply to EOS planning. Accounting remains configured separately under Costs. For dynamic prices enter the fee before VAT; EOS calculates (market price + fee) × (1 + tax / 100). A fixed price already includes tax. Annual consumption includes heat pumps but excludes separately optimized vehicle charging.",
     "wizard.fixed_feedin": "Fixed feed-in tariff",
-    "wizard.planning_note": "EOS generates GENETIC plans automatically. Forecast hours must cover the plan and any configured tail horizon. EOS device adapters are disabled: Energiezentrale supplies measurements and controls devices. Enable device control separately after successful verification.",
+    "wizard.planning_note": "EOS generates the plans automatically. Forecast hours must cover the plan and any configured tail horizon. EOS device adapters are disabled: Energiezentrale supplies measurements and controls devices. Enable device control separately after successful verification.",
     "wizard.review_note": "These changes will be applied and saved persistently in EOS. Unlisted settings and credentials are retained. If configuration changes in the meantime, generate a new preview.",
     "wizard.setting": "Setting",
     "wizard.before": "Before",

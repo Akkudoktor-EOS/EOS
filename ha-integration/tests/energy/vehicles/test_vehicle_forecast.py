@@ -189,3 +189,64 @@ def test_eos_idle_zero_curve_does_not_replace_measured_vehicle_soc(make_fleet):
     assert {row['car_soc'] for row in vehicle['forecast'] if 'car_soc' in row}=={40}
     assert app.soc==40
     assert all(row['car_soc']==0 for row in app.forecast[:4])  # Raw EOS data remains unchanged.
+
+
+def native_solution(curves, pv=1000):
+    """An OHMRAKEL42 answer with hourly slots and the curves ``{resource: (SoC factors, Wh)}``."""
+    stamps=[(NOW+timedelta(hours=index)).isoformat() for index in range(4)]
+    return {'algorithm':'OHMRAKEL42','native':{'generated_at':NOW.isoformat(),'start_datetime':NOW.isoformat(),
+            'interval_seconds':3600,'first_slot_fraction':1,'vehicle_ids':list(curves),'storage_limits':{}},
+        'solution':{'data':{stamp:{f'{name}_{key}':values[index] for name,(soc,energy) in curves.items()
+                                   for key,values in (('soc_factor',soc),('energy_wh',energy))}
+                            for index,stamp in enumerate(stamps)}},
+        'prediction':{'data':{stamp:{'pvforecast_ac_energy_wh':pv,'loadforecast_energy_wh':250} for stamp in stamps}},
+        'outlook':{}}
+
+
+def test_the_native_solution_gives_every_vehicle_its_curve_and_the_fleet_their_sum(make_fleet):
+    app,_=make_fleet()
+    app.config.eos.solution.return_value=native_solution({
+        'ev1':([.2,.3,.3,.3],[4000,0,0,0]),'ev2':([.5,.6,.7,.7],[3000,3000,0,0])})
+    app.tick(NOW,0)
+    result=app.snapshot(NOW)
+    vehicles={row['id']:row for row in result['vehicles']}
+    assert {row['vehicle_forecast_source'] for row in vehicles.values()}=={'eos'}
+    assert [row['car'] for row in vehicles['first']['forecast']]==[4000,0,0,0]
+    assert [round(row['car_soc']) for row in vehicles['second']['forecast']]==[50,60,70,70]
+    assert [row['car'] for row in result['forecast']]==[7000,3000,0,0]
+    assert all('vehicles' not in row for row in result['forecast'])
+
+
+def test_the_pv_estimate_leaves_the_surplus_eos_planned_for_another_vehicle(make_fleet):
+    app,_=make_fleet(definitions()[:1])
+    app.config.daily['pv']=True
+
+    def estimated(curves,clock):
+        now=NOW+timedelta(seconds=clock)
+        app.config.eos.solution.return_value=native_solution(curves,pv=8000)
+        app.tick(now,clock)
+        vehicle=app.snapshot(now)['vehicles'][0]
+        return vehicle['vehicle_forecast_source'],max(row.get('car') or 0 for row in vehicle['forecast'])
+
+    app.set_armed(True)
+    alone,shared=estimated({},0),estimated({'other':([.2]*4,[7900]*4)},60)
+    assert alone[0]=='pv_estimate' and alone[1]>0
+    assert shared==('constant',0)
+
+
+@pytest.mark.parametrize('count',[1,2])
+def test_the_planned_discharge_share_reaches_the_storage_in_watts_of_eos(make_fleet,count):
+    app,_=make_fleet(definitions()[:count])
+    plan=app.config.eos.plan.return_value
+    plan['id']='plan-ohmrakel42@'+NOW.isoformat()
+    plan['instructions'][0]=instruction(NOW,'SELF_CONSUMPTION',.5)
+    answer=native_solution({})
+    answer['native']['storage_limits']={app.config.options['battery_resource']:{'max_discharge_power_w':4000}}
+    app.config.eos.solution.return_value=answer
+    app.set_armed(True)
+    app.tick(NOW,0)
+    assert app.battery_driver.apply.call_args.args[0].discharge_w==2000
+    # The figure stays in force while the solution cannot be read.
+    app.config.eos.solution.side_effect=TimeoutError('busy')
+    app.tick(NOW+timedelta(seconds=60),60)
+    assert app.battery_driver.apply.call_args.args[0].discharge_w==2000

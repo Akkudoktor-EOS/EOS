@@ -1,0 +1,182 @@
+{
+ "id": "plan-ohmrakel42@2026-12-14T16:59:44.736935+01:00",
+ "generated_at": "2026-12-14T16:59:44.736948+01:00",
+ "valid_from": "2026-12-14T16:00:00+01:00",
+ "valid_until": "2026-12-15T16:00:00+01:00",
+ "instructions": [
+  {
+   "id": "battery1@1a9ed341-9a10-4772-81fc-2b1fb1b47b07",
+   "execution_time": "2026-12-14T16:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "battery1",
+   "operation_mode_id": "SELF_CONSUMPTION",
+   "operation_mode_factor": 0.5,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "battery1"
+  },
+  {
+   "id": "battery2@177db9d3-459d-45a3-b651-fb2d0d6353db",
+   "execution_time": "2026-12-14T16:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "battery2",
+   "operation_mode_id": "SELF_CONSUMPTION",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "battery2"
+  },
+  {
+   "id": "ev1@b04ac7e6-1bd0-43ae-b414-c27e131fa0ad",
+   "execution_time": "2026-12-14T16:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "ev1",
+   "operation_mode_id": "IDLE",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "ev1"
+  },
+  {
+   "id": "ev2@9bd4aaa1-2f1f-4ead-b0de-ce00ff7c4dbb",
+   "execution_time": "2026-12-14T16:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "ev2",
+   "operation_mode_id": "GRID_SUPPORT_IMPORT",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "ev2"
+  },
+  {
+   "id": "washer@e631e03b-412a-422a-8c37-88fa4d83251b",
+   "execution_time": "2026-12-14T16:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "DDBCInstruction",
+   "actuator_id": "washer",
+   "operation_mode_id": "OFF",
+   "operation_mode_factor": 1.0,
+   "resource_id": "washer"
+  },
+  {
+   "id": "battery2@8fa2ba90-ec93-4f2f-8f2a-f7ed2336abb0",
+   "execution_time": "2026-12-14T18:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "battery2",
+   "operation_mode_id": "NON_EXPORT",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "battery2"
+  },
+  {
+   "id": "ev2@18172003-8dc1-4d9a-a823-8ea361ebc32d",
+   "execution_time": "2026-12-14T18:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "ev2",
+   "operation_mode_id": "IDLE",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "ev2"
+  },
+  {
+   "id": "battery1@6fbead70-f902-489a-af94-e929c602b965",
+   "execution_time": "2026-12-14T20:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "battery1",
+   "operation_mode_id": "NON_EXPORT",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "battery1"
+  },
+  {
+   "id": "battery1@fb545d20-756b-4c11-8cc3-b60f2254423c",
+   "execution_time": "2026-12-15T00:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "battery1",
+   "operation_mode_id": "SELF_CONSUMPTION",
+   "operation_mode_factor": 0.5,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "battery1"
+  },
+  {
+   "id": "battery1@4baa532f-c589-4d8a-bc11-ead4d29b3e81",
+   "execution_time": "2026-12-15T01:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "battery1",
+   "operation_mode_id": "NON_EXPORT",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "battery1"
+  },
+  {
+   "id": "battery1@f8db5bed-8c14-4246-83dd-8abec5515187",
+   "execution_time": "2026-12-15T02:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "battery1",
+   "operation_mode_id": "SELF_CONSUMPTION",
+   "operation_mode_factor": 0.5,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "battery1"
+  },
+  {
+   "id": "washer@c5d9f58c-82f8-476c-a1e3-0df9009b98b8",
+   "execution_time": "2026-12-15T02:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "DDBCInstruction",
+   "actuator_id": "washer",
+   "operation_mode_id": "RUN",
+   "operation_mode_factor": 1.0,
+   "resource_id": "washer"
+  },
+  {
+   "id": "ev1@93b48f57-2af5-4b02-8e69-da3621824719",
+   "execution_time": "2026-12-15T03:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "ev1",
+   "operation_mode_id": "GRID_SUPPORT_IMPORT",
+   "operation_mode_factor": 0.5,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "ev1"
+  },
+  {
+   "id": "washer@0526f936-0957-4897-9303-7b0a6891bf87",
+   "execution_time": "2026-12-15T03:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "DDBCInstruction",
+   "actuator_id": "washer",
+   "operation_mode_id": "OFF",
+   "operation_mode_factor": 1.0,
+   "resource_id": "washer"
+  },
+  {
+   "id": "ev1@ed218d9b-ff70-4ac9-8149-5a8f5a8ccad2",
+   "execution_time": "2026-12-15T06:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "ev1",
+   "operation_mode_id": "GRID_SUPPORT_IMPORT",
+   "operation_mode_factor": 0.375,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "ev1"
+  },
+  {
+   "id": "ev1@1cc81bce-cb47-41c7-874a-72b046081976",
+   "execution_time": "2026-12-15T07:00:00+01:00",
+   "abnormal_condition": false,
+   "type": "FRBCInstruction",
+   "actuator_id": "ev1",
+   "operation_mode_id": "IDLE",
+   "operation_mode_factor": 1.0,
+   "peak_shaving_threshold_w": null,
+   "resource_id": "ev1"
+  }
+ ],
+ "comment": "OHMRAKEL42 energy management plan."
+}

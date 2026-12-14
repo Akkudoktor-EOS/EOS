@@ -439,7 +439,7 @@ class FleetController(Controller):
             return
         order=self.order_for(opts["battery_resource"],now)
         pending=sum(app.vehicle_increase(boxes[key],now) for key,app,_ in self.controllers)
-        command=battery_command(order,battery.soc,{**opts,"battery_min_soc":self.config.daily["battery_min_soc"],
+        command=battery_command(order,battery.soc,{**opts,"eos_discharge_w":self.eos_discharge_w,"battery_min_soc":self.config.daily["battery_min_soc"],
             "battery_max_soc":self.config.daily["battery_max_soc"]},self.config.daily["battery_pv_support"] and
             any(app.pv_session and app.read_control_input(app.config.wallbox,rows,now,'wallbox_read').charging
                 for _,app,_ in self.controllers),

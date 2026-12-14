@@ -39,7 +39,7 @@
     "wizard.bounds": "Speichergrenzen aus Einstellungen: {min}–{max} %.",
     "wizard.prices_note": "Diese Werte gelten für die EOS-Planung. Die Kostenbilanz bleibt unter „Kosten“ separat konfiguriert. Bei dynamischen Preisen: Aufschlag ohne Umsatzsteuer angeben; EOS rechnet (Marktpreis + Aufschlag) × (1 + Steuer / 100). Ein Festpreis ist bereits brutto. Jahresverbrauch einschließlich Wärmepumpe, ohne separat optimierte Fahrzeugladung.",
     "wizard.fixed_feedin": "Feste Einspeisevergütung",
-    "wizard.planning_note": "EOS erstellt automatisch GENETIC-Pläne. Der Prognosezeitraum muss Planung plus einen eventuell vorhandenen Nachlauf abdecken. EOS-Geräteadapter werden ausgeschaltet: Messwerte und Gerätesteuerung übernimmt die Energiezentrale. Die Gerätesteuerung nach erfolgreicher Prüfung separat freigeben.",
+    "wizard.planning_note": "EOS erstellt die Pläne automatisch. Der Prognosezeitraum muss Planung plus einen eventuell vorhandenen Nachlauf abdecken. EOS-Geräteadapter werden ausgeschaltet: Messwerte und Gerätesteuerung übernimmt die Energiezentrale. Die Gerätesteuerung nach erfolgreicher Prüfung separat freigeben.",
     "wizard.review_note": "Diese Änderungen werden in EOS übernommen und dauerhaft gespeichert. Nicht aufgeführte Einstellungen und Zugangsdaten bleiben erhalten. Bei zwischenzeitlichen Änderungen muss die Vorschau neu erstellt werden.",
     "wizard.setting": "Einstellung",
     "wizard.before": "Bisher",

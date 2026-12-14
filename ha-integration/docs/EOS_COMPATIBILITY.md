@@ -90,12 +90,48 @@ Vertragsgrundlage:
 Die Regressionstests verwenden einen lokalen API-Vertrag mit alten und neuen
 Antworten; ein Test gegen die konkrete laufende Kundeninstallation steht aus.
 
-## Prognose für die Diagramme (EOS 0.4.0rc4)
+## Optimierer OHMRAKEL42 (ab EOS 0.4.0rc4)
 
-Die Diagramme lesen die Prognose aus der GENETIC-Lösung
-(`/v1/energy-management/optimization/solution/GENETIC`). Ab EOS 0.4.0rc4 rechnet
-der Optimierer OHMRAKEL42; der GENETIC-Endpunkt bleibt als Kompatibilitätsformat
-erhalten, aber mit drei Unterschieden:
+Die Diagramme lesen die nativen Antworten des Optimierers:
+
+- `/v1/energy-management/optimization/solution/OHMRAKEL42` (jede Minute): Lauf, Start,
+  Slotlänge, geplanter Anteil des ersten Slots, Speicherdaten.
+- `/v1/energy-management/optimization/solution` (nur nach einem neuen Lauf): Verläufe je
+  Slot für Netz, Last, PV, Preis und **jeden** Speicher und **jedes** Fahrzeug. Beide
+  Antworten müssen zum selben Lauf gehören (`optimization_solution_id`); sonst wird einmal
+  neu gelesen und danach `start_unknown` gemeldet.
+- `/v1/prediction/series` (nur nach einem neuen Lauf): PV, Last und Preis nach dem Ende des
+  Plans als Rohwerte. Aufbereitete Reihen wiederholen hinter der letzten Prognose endlos den
+  letzten Wert und werden deshalb nicht verwendet. Jeder Slot zeigt den Mittelwert
+  und fehlt, wenn EOS ihn nicht ganz kennt. Sind die Rohwerte nicht lesbar, bleibt
+  der geplante Zeitraum sichtbar.
+
+Damit erscheinen Prognosen auch dort, wo EOS das GENETIC-Format mit HTTP 409 ablehnt:
+bei mehreren Speichern, Wechselrichtern oder Fahrzeugen und bei Plänen mit anteiliger
+Entladegrenze. Als Speicherverlauf gilt der Speicher mit der eingestellten EOS-Ressource.
+Die geplante Ladeleistung des Speichers ist die Leistung an den Zellen ohne Ladeverluste,
+weil die native Antwort keinen Ladewirkungsgrad enthält. Sie liegt deshalb um diese Verluste
+unter der aufgenommenen Leistung; auch die lokale PV-Schätzung für Fahrzeuge rechnet damit.
+
+**Entladegrenze:** Bei OHMRAKEL42-Plänen (`id` beginnt mit `plan-ohmrakel42@`) ist
+`operation_mode_factor` im Modus `SELF_CONSUMPTION` der erlaubte Anteil der
+Entladeleistung, mit der EOS geplant hat (`storage_limits.<Ressource>.max_discharge_power_w`).
+Die Energiezentrale begrenzt den Speicher auf diese Leistung, höchstens auf
+`battery_discharge_w`. Ist die Angabe von EOS noch nicht gelesen, gilt der Anteil von
+`battery_discharge_w`. Frühere Optimierer
+meinten mit demselben Faktor das Laden aus PV; dort begrenzt er die Entladung nicht.
+Während der ausdrücklich erlaubten PV-Unterstützung des Fahrzeugs gilt weiter die
+eingestellte Entladeleistung.
+
+Anonymisierte Antworten eines echten Laufs mit zwei Speichern und zwei Fahrzeugen liegen
+in `tests/fixtures/eos/` (`solution_OHMRAKEL42.json`, `solution.json`,
+`plan_OHMRAKEL42.json`, `prediction_outlook.json`).
+
+## Prognose aus der GENETIC-Lösung
+
+Kennt EOS den nativen Endpunkt nicht (HTTP 404 oder 422), liest die Energiezentrale die
+GENETIC-Lösung (`/v1/energy-management/optimization/solution/GENETIC`). Antworten im
+Kompatibilitätsformat von EOS 0.4.0 haben drei Unterschiede zu älteren Versionen:
 
 - `start_solution_datetime` ist leer. Die Startzeit von Slot 0 kommt dann aus
   `/v1/health` (`energy-management.start_datetime`). `start_hour` ist die Stunde in
@@ -166,10 +202,26 @@ A valid cached plan can be used for at most
 five minutes. Missing/stale PV readings remain visible and are never replaced
 with zero.
 
-### Chart forecast (EOS 0.4.0rc4)
+### Optimizer OHMRAKEL42 (EOS 0.4.0rc4 and newer)
 
-The charts read the GENETIC solution. EOS 0.4.0rc4 (optimizer OHMRAKEL42) still
-serves it as a compatibility format, but without `start_solution_datetime`, with
+The charts read the native answers: `/solution/OHMRAKEL42` every minute, and for each new run
+`/solution` with the curves of every storage and vehicle plus the raw PV, load and price
+predictions after the planned slots. Both solution answers must belong to the same run
+(`optimization_solution_id`). Plans that EOS refuses to express as GENETIC (HTTP 409: several
+storages, inverters or vehicles, or a partial discharge limit) are therefore shown as well. The
+planned charging power of the storage is the power at the cells, without charging losses. The slots after the plan
+show the mean of the raw predictions and are left out when EOS does not know all of them.
+
+In OHMRAKEL42 plans (`id` starts with `plan-ohmrakel42@`) the factor of `SELF_CONSUMPTION` is the
+permitted share of the discharge power EOS planned with (`max_discharge_power_w`), and the storage is
+limited to it, except while the opt-in PV support of a vehicle is active. Until that figure has been
+read, the share applies to `battery_discharge_w`. Earlier optimizers used
+that factor for charging from PV; there it never limits the discharge.
+
+### Chart forecast from the GENETIC solution
+
+An EOS without the native endpoint (HTTP 404 or 422) is read in the GENETIC format. EOS 0.4.0rc4 serves
+it as a compatibility format, but without `start_solution_datetime`, with
 `parameters.ems` indexed from midnight of the EOS timezone and with a first result slot covering
 only `first_slot_fraction` of its interval. The start of slot 0 is then read from
 `/v1/health` (`energy-management.start_datetime`) and must match `start_hour`; the

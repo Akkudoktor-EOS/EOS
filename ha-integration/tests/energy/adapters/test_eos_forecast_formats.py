@@ -5,7 +5,9 @@ from local midnight and lets the first result slot cover only ``first_slot_fract
 """
 from datetime import datetime, timedelta, timezone
 from time import monotonic
+from email.message import Message
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import pytest
 
@@ -63,6 +65,8 @@ class FakeEOS:
 
     def __call__(self, url, **_):
         path = url.split('://', 1)[1].split('/', 1)[1]
+        if path == 'v1/energy-management/optimization/solution/OHMRAKEL42':
+            raise HTTPError(url, 404, 'unknown', Message(), None)  # These versions are read as GENETIC.
         self.paths.append(path)
         if path == 'v1/energy-management/optimization/solution/GENETIC':
             return self.solution

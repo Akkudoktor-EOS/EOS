@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from ..model.domain import house_only
 from ..sdk.values import instant, number
+from .native_forecast import is_native, native_rows
 
 
 def forecast_vehicle_resource(solution):
@@ -25,9 +26,22 @@ def forecast_vehicle_resource(solution):
 
 
 def vehicle_forecast(rows,owner,resource):
-    """Never expose a shared/foreign EV curve as this vehicle's prediction."""
+    """Never expose a shared/foreign EV curve as this vehicle's prediction.
+
+    The native solution has one curve per EOS resource (``vehicles``), GENETIC a single one."""
     include=bool(owner) and owner==resource
-    return [{key:value for key,value in row.items() if include or key not in {'car','car_soc'}} for row in rows]
+    return [{**{key:value for key,value in row.items() if key!='vehicles' and (include or key not in {'car','car_soc'})},
+             **row.get('vehicles',{}).get(resource,{})} for row in rows]
+
+
+def other_vehicles(rows,resource):
+    """Forecast rows whose ``car`` is the planned power of all other vehicles (native solution only)."""
+    result=[]
+    for row in rows:
+        if 'vehicles' in row:
+            row={**row,'car':sum(number(curve.get('car')) or 0 for key,curve in row['vehicles'].items() if key!=resource)}
+        result.append(row)
+    return result
 
 
 def forecast_offset(solution, ems, result, start, step):
@@ -53,9 +67,12 @@ def forecast_offset(solution, ems, result, start, step):
     return wall
 
 
-def forecast_rows(solution, now):
+def forecast_rows(solution, now, battery=None):
+    """Chart rows from the current interval on; ``battery`` is the EOS resource of the storage."""
     if not isinstance(solution, dict):
         return []
+    if is_native(solution):
+        return native_rows(solution, now, battery)
     start = instant(solution.get("start_solution_datetime"))
     step = number(solution.get("interval_seconds"))
     if not start or not step or not 60 <= step <= 3600 or not 0 <= (now - start).total_seconds() < 3600:

@@ -868,6 +868,10 @@ Der Schalter **Energiesteuerung** schaltet alle steuerbaren Bereiche gemeinsam; 
 Schalter **Speichersteuerung** und **E-Auto-Ladesteuerung** schalten je einen Bereich
 und werden nur bei passendem Gerät angelegt.
 
+Plant EOS ab 0.4.0rc4 (OHMRAKEL42) im Eigenverbrauch nur einen Teil der
+Entladeleistung, entlädt der Speicher höchstens mit diesem Teil. Einzelheiten stehen in
+[`docs/EOS_COMPATIBILITY.md`](docs/EOS_COMPATIBILITY.md).
+
 ## Steuerfreigabe über Neustarts erhalten
 
 Im Panel steht der Steuerzustand auf jeder Seite im Statusband oben, zusammen
@@ -1172,8 +1176,9 @@ Die Konfiguration erstellt oder überschreibt keine EOS-Gerätedefinitionen.
 SoC- und Ladeleistungsprognosen werden im Backend anhand der `device_id` in den
 EOS-Optimierungsparametern (`parameters.ev`) beziehungsweise im Ergebnis
 (`ev_obj`) der passenden EOS-`resource` zugeordnet. Das gilt auch für eine Liste
-mit nur einem Fahrzeug. Die GENETIC-Lösung liefert eine EV-Kurve pro Lauf;
-sie erscheint nur bei ihrem Fahrzeug. Fehlende, widersprüchliche oder fremde
+mit nur einem Fahrzeug. Ab EOS 0.4.0rc4 (OHMRAKEL42) liefert EOS für jedes geplante
+Fahrzeug eine eigene Kurve. Die GENETIC-Lösung älterer Versionen enthält nur eine
+EV-Kurve pro Lauf; sie erscheint nur bei ihrem Fahrzeug. Fehlende, widersprüchliche oder fremde
 IDs werden nicht durch die Listenposition oder das erste Auto ersetzt. Für
 andere Fahrzeuge bleiben fehlende Prognosen leer. Ungültige SoC-Werte bleiben
 Lücken; die Ladeleistung benötigt zusätzlich gültige Kapazität und Ladeeffizienz.
