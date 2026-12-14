@@ -839,8 +839,12 @@ template:
   - sensor:
       - name: "Battery1 SoC Factor"
         unique_id: "battery1_soc_factor"
-        state: "{{ states('sensor.battery_soc') | float(0) / 100 }}"
+        availability: "{{ states('sensor.battery_soc') | is_number and 0 <= (states('sensor.battery_soc') | float(-1)) <= 100 }}"
+        state: "{{ (states('sensor.battery_soc') | float / 100) | round(3) }}"
 ```
+
+The template sensor becomes unavailable if the reading is missing or outside the 0% to 100% range.
+EOS skips the measurement and reports `battery_soc_missing` if it has no other valid SoC.
 
 In EOS set:
 
