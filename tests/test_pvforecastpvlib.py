@@ -1163,7 +1163,8 @@ class TestProvider:
         assert "relative_humidity" in dataframe.columns
         assert "precipitable_water" in dataframe.columns
         assert "cloud_cover" in dataframe.columns
-        assert "wind_speed" in dataframe.columns
+        # km/h in the weather records, m/s in PVLib
+        assert dataframe["wind_speed"].tolist() == pytest.approx([4 / 3.6])
         assert "ghi" in dataframe.columns
         assert "dhi" in dataframe.columns
         assert "dni" in dataframe.columns

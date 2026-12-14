@@ -398,15 +398,20 @@ def test_openmeteo_unit_conversions(provider):
     """Test that unit conversions are correctly applied."""
     from akkudoktoreos.prediction.weatheropenmeteo import WeatherDataOpenMeteoMapping
 
-    # Check wind speed conversion (m/s to km/h)
+    # Open-Meteo already reports km/h
     wind_speed_mapping = next(item for item in WeatherDataOpenMeteoMapping
                              if item[0] == 'wind_speed_10m')
-    assert wind_speed_mapping[2] == 3.6  # Conversion factor
+    assert wind_speed_mapping[2] == 1
 
-    # Check pressure conversion (Pa to hPa)
+    # A gust is not the mean wind speed.
+    gust_mapping = next(item for item in WeatherDataOpenMeteoMapping
+                        if item[0] == 'wind_gusts_10m')
+    assert gust_mapping[1] is None
+
+    # Open-Meteo already reports hPa, the same as mb
     pressure_mapping = next(item for item in WeatherDataOpenMeteoMapping
                            if item[0] == 'pressure_msl')
-    assert pressure_mapping[2] == 0.01  # Conversion factor
+    assert pressure_mapping[2] == 1
 
 
 @pytest.mark.parametrize(

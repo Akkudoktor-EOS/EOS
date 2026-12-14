@@ -89,7 +89,11 @@ from akkudoktoreos.prediction.predictionabc import cache_request
 from akkudoktoreos.prediction.pvforecast import PVForecastPlaneSetting
 from akkudoktoreos.prediction.pvforecastabc import PVForecastDataRecord
 from akkudoktoreos.prediction.pvforecastakkudoktorlocal import PVForecastAkkudoktorLocal
-from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    compare_datetimes,
+    to_datetime,
+)
 
 
 class AkkudoktorForecastHorizon(PydanticBaseModel):
@@ -429,6 +433,7 @@ class PVForecastAkkudoktor(PVForecastAkkudoktorLocal[PVForecastAkkudoktorDataRec
             raise ValueError(f"Start DateTime not set: {self.ems_start_datetime}")
 
         # Iterate over forecast data points
+        values: list[tuple[DateTime, dict[str, Any]]] = []
         for forecast_values in zip(*akkudoktor_data.values):
             original_datetime = forecast_values[0].datetime
             dt = to_datetime(original_datetime, in_timezone=self.config.general.timezone)
@@ -437,8 +442,8 @@ class PVForecastAkkudoktor(PVForecastAkkudoktorLocal[PVForecastAkkudoktorDataRec
             if compare_datetimes(dt, self.ems_start_datetime.start_of("day")).lt:
                 continue
 
-            sum_dc_power = sum(values.dcPower for values in forecast_values)
-            sum_ac_power = sum(values.power for values in forecast_values)
+            sum_dc_power = sum(value.dcPower for value in forecast_values)
+            sum_ac_power = sum(value.power for value in forecast_values)
 
             data = {
                 "pvforecast_dc_power": sum_dc_power,
@@ -447,7 +452,8 @@ class PVForecastAkkudoktor(PVForecastAkkudoktorLocal[PVForecastAkkudoktorDataRec
                 "pvforecastakkudoktor_temp_air": forecast_values[0].temperature,
             }
 
-            await self.update_value(dt, data)
+            values.append((dt, data))
+        await self._replace_forecast(values)
 
         if len(self) < self.config.prediction.hours:
             raise ValueError(

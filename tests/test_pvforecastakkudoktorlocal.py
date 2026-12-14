@@ -215,6 +215,23 @@ async def test_update_data_writes_records(pvforecast_instance):
     assert all(value is not None for value in dc_values)
 
 
+@pytest.mark.asyncio
+async def test_hourly_forecast_replaces_a_quarter_hour_forecast(pvforecast_instance):
+    """No value of the finer forecast may remain between the new ones."""
+    for minutes in (15, 60):
+        pvforecast_instance.config.pvforecast.akkudoktor.resolution_minutes = minutes
+        with patch.object(
+            PVForecastAkkudoktorLocal,
+            "_request_local_forecast",
+            return_value=synthetic_openmeteo(minutes),
+        ):
+            await pvforecast_instance._update_data(force_update=True)
+
+    power = await pvforecast_instance.key_to_raw_series("pvforecast_ac_power", dropna=True)
+    spacing = power.index.to_series().diff().dropna().unique()
+    assert spacing.tolist() == [pd.Timedelta("1h")]
+
+
 async def _feed_measurements(
     instance: PVForecastAkkudoktorLocal, frame: pd.DataFrame, bias: float, key: str
 ) -> None:

@@ -1968,6 +1968,26 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             for date, value in zip(dates, values)
         )
 
+    async def _replace_forecast(self, values: list[tuple[DateTime, dict[str, Any]]]) -> None:
+        """Replace the stored forecast within the period of a new one.
+
+        Values of an earlier forecast with a finer resolution must not remain between the
+        new ones.
+
+        Args:
+            values: Date-time and record values of the new forecast, oldest first. All
+                entries have the same keys.
+        """
+        if not values:
+            return
+        start = values[0][0]
+        last = values[-1][0]
+        slot = last - values[-2][0] if len(values) > 1 else to_duration("1 hour")
+        for key in values[0][1]:
+            await self.key_delete_by_datetime(key, start_datetime=start, end_datetime=last + slot)
+        for date_time, data in values:
+            await self.update_value(date_time, data)
+
     async def _update_local_data(self, force_update: Optional[bool] = False) -> None:
         """Compute the PV forecast and store it as PVForecastDataRecord entries."""
         if not self.enabled():
@@ -2003,14 +2023,18 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             logger.warning("Open-Meteo returned no weather rows for local pvforecast.")
             return
 
-        for timestamp, row in frame.iterrows():
-            await self.update_value(
-                to_datetime(pd.Timestamp(str(timestamp)).to_pydatetime()),
-                {
-                    "pvforecast_dc_power": round(float(row["dc_power"]), 1),
-                    "pvforecast_ac_power": round(float(row["ac_power"]), 1),
-                },
-            )
+        await self._replace_forecast(
+            [
+                (
+                    to_datetime(pd.Timestamp(str(timestamp)).to_pydatetime()),
+                    {
+                        "pvforecast_dc_power": round(float(row["dc_power"]), 1),
+                        "pvforecast_ac_power": round(float(row["ac_power"]), 1),
+                    },
+                )
+                for timestamp, row in frame.iterrows()
+            ]
+        )
 
         logger.debug(
             f"Updated local pvforecast: {len(frame)} records at "
