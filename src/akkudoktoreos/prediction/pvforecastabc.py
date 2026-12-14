@@ -5,12 +5,14 @@ Notes:
 """
 
 from abc import abstractmethod
+from itertools import pairwise
 from typing import Generic, List, Optional, TypeVar
 
 from loguru import logger
 from pydantic import Field
 
 from akkudoktoreos.prediction.predictionabc import PredictionProvider, PredictionRecord
+from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 
 class PVForecastDataRecord(PredictionRecord):
@@ -63,3 +65,27 @@ class PVForecastProvider(PredictionProvider[PVForecastDataRecordT], Generic[PVFo
             f"PVForecastProvider ID {self.provider_id()} vs. config {self.config.pvforecast.provider}"
         )
         return self.provider_id() == self.config.pvforecast.provider
+
+    async def _drop_off_grid_records(self, date_times: list[DateTime]) -> None:
+        """Remove the stored records that a new forecast with another time grid makes obsolete.
+
+        The planning infers the slot length from all stored timestamps, also from those
+        without a value. Records of an earlier forecast between the slots of the new one
+        would make it look incomplete.
+
+        Args:
+            date_times: Date-times of the new forecast.
+        """
+        new = sorted({int(date_time.timestamp()) for date_time in date_times})
+        if len(new) < 2:
+            return
+        stored = await self.key_to_raw_series("pvforecast_ac_power", dropna=False)
+        old = {int(stamp.timestamp()) for stamp in stored.index}
+        slot = min([3600, *(right - left for left, right in pairwise(new))])
+        stamps = sorted(old.union(new))
+        if all(right - left >= slot for left, right in pairwise(stamps)):
+            return
+        for stamp in sorted(old.difference(new)):
+            if (stamp - new[0]) % slot:
+                start = to_datetime(stamp, in_timezone="UTC")
+                await self.delete_by_datetime(start, start + to_duration("1 second"))

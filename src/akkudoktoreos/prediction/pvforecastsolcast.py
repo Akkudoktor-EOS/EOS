@@ -101,10 +101,6 @@ class PVForecastSolcast(PVForecastProvider):
 
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the PVForecastDataRecord format."""
-        if not self.enabled():
-            logger.info("PVForecastSolcast is disabled, skipping update.")
-            return
-
         body = await self._run_request(self._request_forecast, force_update=force_update)
         forecasts = body.get("forecasts", []) if isinstance(body, dict) else []
 

@@ -1983,6 +1983,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         start = values[0][0]
         last = values[-1][0]
         slot = last - values[-2][0] if len(values) > 1 else to_duration("1 hour")
+        await self._drop_off_grid_records([date_time for date_time, _ in values])
         for key in values[0][1]:
             await self.key_delete_by_datetime(key, start_datetime=start, end_datetime=last + slot)
         for date_time, data in values:
@@ -1990,10 +1991,6 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
     async def _update_local_data(self, force_update: Optional[bool] = False) -> None:
         """Compute the PV forecast and store it as PVForecastDataRecord entries."""
-        if not self.enabled():
-            logger.info("PVForecastAkkudoktorLocal is disabled, skipping update.")
-            return
-
         if not self.config.pvforecast.planes:
             error_msg = "Requested PV forecast, but no planes configured."
             logger.error(f"Configuration error: {error_msg}")

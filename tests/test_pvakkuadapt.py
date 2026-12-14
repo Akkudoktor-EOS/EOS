@@ -833,3 +833,14 @@ def test_candidate_version_is_preserved_in_immutable_archive(tmp_path):
     rows = store.long_rows("a", issue, target + pd.Timedelta(hours=1))
     assert len(rows) == 1
     assert rows[0]["response_version"] == 2
+
+
+@pytest.mark.asyncio
+async def test_forced_update_of_the_disabled_provider_is_not_skipped(provider, config_eos):
+    """The forced update reports unusable settings instead of doing nothing."""
+    config_eos.pvforecast.provider = "PVForecastAkkudoktor"
+    config_eos.pvforecast.planes = []
+
+    await provider.update_data()
+    with pytest.raises(ValueError, match="distinct measurement keys"):
+        await provider.update_data(force_enable=True)

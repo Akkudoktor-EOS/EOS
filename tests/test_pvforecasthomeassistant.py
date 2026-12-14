@@ -1,10 +1,14 @@
 from unittest.mock import MagicMock, call, patch
 
+import numpy as np
 import pendulum
 import pytest
 import requests
 
+from akkudoktoreos.core.coreabc import get_ems
+from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.prediction.pvforecasthomeassistant import PVForecastHomeAssistant
+from akkudoktoreos.utils.datetimeutil import to_duration
 
 # Fixed "current" EMS time so tests can assert on the [ems_start_datetime, end_datetime)
 # window that _update_data clears before writing, independent of wall-clock time.
@@ -224,3 +228,29 @@ def test_request_entity_state_raises_without_token(pvforecast_instance):
     with pytest.raises(RuntimeError) as exc_info:
         pvforecast_instance._request_entity_state()
     assert "No Home Assistant access token available" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_coarser_entity_forecast_leaves_no_finer_timestamps(pvforecast_instance):
+    """The planning accepts an hourly forecast after a quarter-hour one."""
+    get_ems().set_start_datetime(FIXED_EMS_START)
+    await pvforecast_instance.delete_by_datetime()
+    # The quarter-hour forecast started before the current run and is partly history.
+    for first, minutes in ((FIXED_EMS_START.subtract(hours=3), 15), (FIXED_EMS_START, 60)):
+        forecast = [
+            {"datetime": first.add(minutes=minutes * i).isoformat(), "watts": 100.0}
+            for i in range(12 * 60 // minutes)
+        ]
+        state = {"entity_id": "sensor.pv1_power_now", "attributes": {"forecast": forecast}}
+        with patch("requests.get", return_value=mock_response(state)):
+            await pvforecast_instance._update_data()
+
+    planned = await bounded_forecast_array(
+        pvforecast_instance,
+        key="pvforecast_ac_power",
+        start_datetime=FIXED_EMS_START,
+        end_datetime=FIXED_EMS_START.add(hours=12),
+        interval=to_duration("1 hour"),
+    )
+    await pvforecast_instance.delete_by_datetime()
+    assert planned == pytest.approx(np.full(12, 100.0))

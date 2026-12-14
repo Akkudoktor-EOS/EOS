@@ -1100,8 +1100,6 @@ class PVForecastAdaptiveAkkudoktor(
 
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Fetch outside the event loop; apply cached daily learning and safe fallback."""
-        if not self.enabled():
-            return
         planes = self.config.pvforecast.planes or []
         keys = self._plane_keys()
         if (

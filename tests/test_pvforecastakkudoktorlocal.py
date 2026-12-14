@@ -13,6 +13,7 @@ import requests
 
 from akkudoktoreos.core.coreabc import get_ems, get_measurement, get_prediction
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
+from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
 from akkudoktoreos.prediction.pvforecastakkudoktorlocal import (
     PVForecastAkkudoktorLocal,
@@ -21,7 +22,12 @@ from akkudoktoreos.prediction.pvforecastakkudoktorlocal import (
     _slot_window,
     _utc_timestamp,
 )
-from akkudoktoreos.utils.datetimeutil import DateTime, compare_datetimes, to_datetime
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    compare_datetimes,
+    to_datetime,
+    to_duration,
+)
 
 LATITUDE = 52.52
 LONGITUDE = 13.405
@@ -217,7 +223,13 @@ async def test_update_data_writes_records(pvforecast_instance):
 
 @pytest.mark.asyncio
 async def test_hourly_forecast_replaces_a_quarter_hour_forecast(pvforecast_instance):
-    """No value of the finer forecast may remain between the new ones."""
+    """No timestamp of the finer forecast may remain, the planning infers the slot length."""
+    # The finer forecast also covers the retained history before the new one.
+    for hour in range(-24, 0):
+        for minute in (0, 15, 30, 45):
+            await pvforecast_instance.update_value(
+                START.add(hours=hour, minutes=minute), "pvforecast_ac_power", 1.0
+            )
     for minutes in (15, 60):
         pvforecast_instance.config.pvforecast.akkudoktor.resolution_minutes = minutes
         with patch.object(
@@ -227,9 +239,50 @@ async def test_hourly_forecast_replaces_a_quarter_hour_forecast(pvforecast_insta
         ):
             await pvforecast_instance._update_data(force_update=True)
 
-    power = await pvforecast_instance.key_to_raw_series("pvforecast_ac_power", dropna=True)
+    power = await pvforecast_instance.key_to_raw_series("pvforecast_ac_power", dropna=False)
     spacing = power.index.to_series().diff().dropna().unique()
     assert spacing.tolist() == [pd.Timedelta("1h")]
+    planned = await bounded_forecast_array(
+        pvforecast_instance,
+        key="pvforecast_ac_power",
+        start_datetime=START,
+        end_datetime=START.add(days=2),
+        interval=to_duration("1 hour"),
+    )
+    assert np.isfinite(planned).all()
+
+
+@pytest.mark.asyncio
+async def test_refresh_with_the_same_resolution_keeps_the_history(pvforecast_instance):
+    """Only another time grid removes earlier records."""
+    await pvforecast_instance.update_value(
+        START.subtract(minutes=15), "pvforecast_ac_power", 1.0
+    )
+    with patch.object(
+        PVForecastAkkudoktorLocal, "_request_local_forecast", return_value=synthetic_openmeteo(15)
+    ):
+        await pvforecast_instance._update_data(force_update=True)
+
+    history = await pvforecast_instance.key_to_raw_series(
+        "pvforecast_ac_power", start_datetime=START.subtract(minutes=15), end_datetime=START
+    )
+    assert len(history) == 1
+
+
+@pytest.mark.asyncio
+async def test_forced_update_of_the_disabled_provider(pvforecast_instance, config_eos):
+    """The legacy endpoint updates the provider while another one is configured."""
+    config_eos.pvforecast.provider = "PVForecastForecastSolar"
+    with patch.object(
+        PVForecastAkkudoktorLocal, "_request_local_forecast", return_value=synthetic_openmeteo(15)
+    ) as request:
+        await pvforecast_instance.update_data()
+        assert not request.called
+        await pvforecast_instance.update_data(force_enable=True)
+
+    assert request.called
+    power = await pvforecast_instance.key_to_raw_series("pvforecast_ac_power", start_datetime=START)
+    assert not power.empty
 
 
 async def _feed_measurements(

@@ -166,6 +166,7 @@ class PVForecastHomeAssistant(PVForecastProvider):
         end_date = self.end_datetime
         if start_date is None or end_date is None:
             raise RuntimeError("Cannot update PV forecast without a valid prediction window")
+        await self._drop_off_grid_records([dt for dt, _ in parsed])
         await self.key_delete_by_datetime(
             "pvforecast_ac_power", start_datetime=start_date, end_datetime=end_date
         )

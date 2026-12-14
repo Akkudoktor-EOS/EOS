@@ -88,13 +88,15 @@ async def test_update_data_sets_ac_and_dc_power(pvforecast_instance):
 
 
 @pytest.mark.asyncio
-async def test_update_data_skips_when_disabled(pvforecast_instance, config_eos):
+@pytest.mark.parametrize("force_enable", [False, True])
+async def test_update_data_of_disabled_provider(pvforecast_instance, config_eos, force_enable):
+    """A disabled provider requests data only if the update is forced."""
     config_eos.merge_settings_from_dict({"pvforecast": {"provider": "PVForecastAkkudoktor"}})
-    with patch.object(pvforecast_instance, "_request_forecast") as mock_req, \
-         patch.object(PVForecastPVNode, "update_value") as mock_update:
-        await pvforecast_instance._update_data()
-        mock_req.assert_not_called()
-        mock_update.assert_not_called()
+    with patch.object(
+        pvforecast_instance, "_request_forecast", return_value={"values": []}
+    ) as mock_req:
+        await pvforecast_instance.update_data(force_enable=force_enable)
+    assert mock_req.called is force_enable
 
 
 @pytest.mark.asyncio
