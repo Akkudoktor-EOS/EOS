@@ -131,6 +131,7 @@ line-length = 100
 exclude = [
     "tests",
     "scripts",
+    "ha-integration",  # own code style and checks
 ]
 output-format = "full"
 

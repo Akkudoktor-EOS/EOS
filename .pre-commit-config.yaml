@@ -1,6 +1,7 @@
 default_stages: [pre-commit]
-# Exclude some file types from automatic code style
-exclude: \.(json|csv)$
+# Exclude some file types from automatic code style. ha-integration/ is the Home Assistant
+# integration with its own code style and checks, see ha-integration/ORIGIN.md.
+exclude: (\.(json|csv)$|^ha-integration/)
 repos:
   # --- Basic sanity checks ---
   - repo: https://github.com/pre-commit/pre-commit-hooks
