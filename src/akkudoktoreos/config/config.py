@@ -278,7 +278,6 @@ def _file_planning(file: dict[str, Any], higher: list[dict[str, Any]]) -> dict[s
         file (dict[str, Any]): Settings of the configuration file.
         higher (list[dict[str, Any]]): Settings with priority over the file, highest first.
     """
-
     section = _former_section([*higher, file])  # Can differ from the one of the last setup
 
     def effective(sources: list[dict[str, Any]]) -> dict[str, Any]:
