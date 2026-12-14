@@ -83,6 +83,7 @@ from akkudoktoreos.optimization.optimization import (
 )
 from akkudoktoreos.optimization.request import EnergyManagementRunRequest
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
+from akkudoktoreos.prediction.elecfeeabc import ElecFeeProvider
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
@@ -2195,9 +2196,12 @@ async def _updated_provider(provider_id: str) -> PredictionProvider:
 
 
 def _today_and_tomorrow() -> tuple[DateTime, DateTime]:
-    """Return the start and the end of the 48 hours the deprecated endpoints provide."""
+    """Return the start and the end of the 48 hours the deprecated endpoints provide.
+
+    They are 48 hours also if the clock is changed, when two days have 47 or 49 hours.
+    """
     start_datetime = to_datetime(in_timezone=get_config().general.timezone).start_of("day")
-    return start_datetime, start_datetime.add(days=2)
+    return start_datetime, start_datetime.add(hours=48)
 
 
 @app.get("/strompreis", tags=["prediction"], deprecated=True)
@@ -2218,6 +2222,10 @@ async def fastapi_strompreis() -> list[float]:
         '/v1/prediction/list?key=elecprice_marketprice_wh' or
         '/v1/prediction/list?key=elecprice_marketprice_kwh' instead.
     """
+    # The provider adds the stored fees to the prices, so the configured ones are needed first.
+    for fee_provider in get_prediction().enabled_providers:
+        if isinstance(fee_provider, ElecFeeProvider):
+            await _updated_provider(fee_provider.provider_id())
     provider = await _updated_provider("ElecPriceAkkudoktor")
 
     start_datetime, end_datetime = _today_and_tomorrow()

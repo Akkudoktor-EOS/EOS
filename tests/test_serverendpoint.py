@@ -10,7 +10,14 @@ from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.measurement.measurement import Measurement
+from akkudoktoreos.prediction.elecpriceakkudoktor import (
+    AkkudoktorElecPrice,
+    AkkudoktorElecPriceMeta,
+    AkkudoktorElecPriceValue,
+    ElecPriceAkkudoktor,
+)
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
+from akkudoktoreos.server import eos
 from akkudoktoreos.server.eos import app
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
@@ -229,6 +236,35 @@ class TestDeprecatedForecasts:
         assert 10_000 < sum(one) < 40_000
         assert two == pytest.approx([2 * value for value in one])
 
+    @pytest.mark.parametrize("day", ["2026-03-28", "2026-03-29", "2026-10-24", "2026-10-25"])
+    @pytest.mark.asyncio
+    async def test_48_hours_over_a_change_of_the_clock(
+        self, client: TestClient, updates: list[str], monkeypatch: pytest.MonkeyPatch, day: str
+    ) -> None:
+        """Every endpoint answers with the 48 hours from midnight, not with two days."""
+        now = to_datetime(f"{day}T12:00:00", in_timezone=BERLIN)
+        midnight = now.start_of("day")
+        monkeypatch.setattr(
+            eos, "to_datetime", lambda *args, **kwargs: to_datetime(*(args or (now,)), **kwargs)
+        )
+        hours = [float(hour) for hour in range(48)]
+        for provider_id, keys in (
+            ("ElecPriceAkkudoktor", ["elecprice_marketprice_wh"]),
+            ("PVForecastAkkudoktor", ["pvforecast_ac_power", "pvforecastakkudoktor_temp_air"]),
+        ):
+            provider = get_prediction().provider_by_id(provider_id)
+            await provider.delete_by_datetime()
+            for hour in range(60):
+                values = dict.fromkeys(keys, float(hour))
+                await provider.update_value(midnight.add(hours=hour), values)
+
+        assert client.get("/strompreis").json() == hours
+        assert client.get("/pvforecast").json() == {"temperature": hours, "pvpower": hours}
+        simple = client.get("/gesamtlast_simple", params={"year_energy": 3_650_000}).json()
+        body = {"year_energy": 3650.0, "measured_data": [], "hours": 48}
+        assert client.post("/gesamtlast", json=body).json() == simple
+        assert len(simple) == 48
+
     def test_gesamtlast_is_adjusted_by_the_measurements(self, client: TestClient) -> None:
         now = to_datetime(in_timezone=BERLIN).start_of("hour")
         measured = [
@@ -285,6 +321,50 @@ class TestDeprecatedForecasts:
         assert client.post("/gesamtlast", json=body).status_code in (400, 404)
 
         assert client.get("/v1/measurement/series", params={"key": KEY}).json() == before
+
+
+class TestStrompreisFees:
+    def test_configured_fees_are_included(
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without a former prediction run, and right after a change of the fees."""
+        now = to_datetime(in_timezone=BERLIN).start_of("hour")
+        prices = AkkudoktorElecPrice(
+            meta=AkkudoktorElecPriceMeta(start_timestamp="", end_timestamp="", start="", end=""),
+            values=[
+                AkkudoktorElecPriceValue(
+                    start_timestamp=0,
+                    end_timestamp=0,
+                    start=now.start_of("day").add(hours=hour).to_iso8601_string(),
+                    end="",
+                    marketprice=100.0,
+                    unit="Eur/MWh",
+                    marketpriceEurocentPerKWh=10.0,
+                )
+                for hour in range(24 * 4)
+            ],
+        )
+        monkeypatch.setattr(ElecPriceAkkudoktor, "_request_forecast", lambda self, **kwargs: prices)
+
+        for fee_amt_kwh in (0.1, 0.2):
+            windows = [{"start_time": "00:00", "duration": "24 hours", "value": fee_amt_kwh}]
+            fees = {"consumption_amt_kwh": {"windows": windows}}
+            config_eos.merge_settings_from_dict(
+                {
+                    "elecfee": {"provider": "ElecFeeFixed", "elecfeefixed": fees},
+                    "elecprice": {"provider": "ElecPriceFixed"},
+                }
+            )
+            before = config_eos.to_config_json()
+
+            response = client.get("/strompreis")
+
+            assert response.status_code == 200
+            # The fees begin with the current hour
+            assert response.json()[now.hour + 1 :] == pytest.approx(
+                [(0.1 + fee_amt_kwh) / 1000] * (47 - now.hour)
+            )
+            assert config_eos.to_config_json() == before
 
 
 class TestAdmin:
