@@ -5,6 +5,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
+import requests
 from bokeh.models import CustomJSTickFormatter, DatetimeTickFormatter
 from fastapi.encoders import jsonable_encoder
 from fasthtml.common import to_xml
@@ -170,3 +171,67 @@ class TestSolutionCard:
             "25.10. 03:00 +01:00",
         ]
         assert pd.Series(data["date_time_local"]).is_unique
+
+
+class TestPlanTimezone:
+    @pytest.fixture
+    def config(self) -> SettingsEOS:
+        """Configuration without a location."""
+        config = SettingsEOS.model_validate(
+            {
+                "general": {"latitude": None, "longitude": None},
+                "eosdash": {"plan": {"visible": {"grid_energy_wh": True}}},
+            }
+        )
+        assert config.general is not None and config.general.timezone is None
+        return config
+
+    def test_without_a_location_the_plan_is_shown_in_utc_like_the_backend(
+        self, plots: list[Any], config: SettingsEOS
+    ) -> None:
+        start = to_datetime("2026-10-20T01:00:00+02:00", in_timezone=BERLIN)
+        solution = make_solution(start, {"grid_energy_wh": [1.0] * 2})
+
+        plan.SolutionCard(solution, config, None)
+        plan.PlanChartCard(make_plan((start, "IDLE")), solution, config, None)
+
+        assert plots[0].renderers[0].data_source.data["time_label"] == [
+            "19.10. 23:00",
+            "20.10. 00:00",
+        ]
+        assert TestPlanChartCard.bars(plots[1]) == [("IDLE", 2, "19.10. 23:00 - 20.10. 01:00")]
+
+
+class TestInstructionCard:
+    @pytest.mark.parametrize(
+        ("mode", "icon"),
+        [("FORCED_CHARGE", "battery-charging"), ("SELF_CONSUMPTION", "battery")],
+    )
+    def test_a_battery_shows_charging_while_it_charges_from_the_grid(
+        self, config_eos: Any, mode: str, icon: str
+    ) -> None:
+        config_eos.merge_settings_from_dict(
+            {"devices": {"batteries": {"battery1": {"device_id": "battery1"}}}}
+        )
+        instruction = make_plan((to_datetime("2026-10-20T01:00:00Z"), mode)).instructions[0]
+
+        card = to_xml(plan.InstructionCard(instruction, config_eos, None))
+
+        assert f'icon="{icon}"' in card
+
+
+def test_the_plan_page_does_not_print_its_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The page logs with the logger, not on standard output."""
+
+    def unreachable(*args: Any, **kwargs: Any) -> None:
+        raise requests.exceptions.ConnectionError("EOS not reachable")
+
+    monkeypatch.setattr(eosstatus, "eos_config", None)
+    monkeypatch.setattr(plan.requests, "get", unreachable)
+
+    with pytest.raises(requests.exceptions.ConnectionError):
+        plan.Plan("localhost", 8503, {"dark": "true"})
+
+    assert capsys.readouterr().out == ""

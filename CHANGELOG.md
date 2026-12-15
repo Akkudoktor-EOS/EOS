@@ -88,6 +88,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   instead of reporting 0% or 100%.
 - The EOSdash plan shows both hours when daylight saving time ends and works without presence
   history.
+- EOSdash shows the plan in UTC when no location is configured, like the backend, instead of
+  Europe/Berlin.
+- The EOSdash plan shows the charging icon for a battery that charges from the grid
+  (`FORCED_CHARGE`); it waited for a mode `CHARGE` the optimizer never sends.
+- The EOSdash plan page logs its requests at debug level instead of printing them to standard
+  output.
 
 ### Security
 
