@@ -302,7 +302,7 @@ async def test_remote_backend_warns_about_the_overloaded_service(
         await provider.update_data(force_enable=True, force_update=True)
 
     assert mock_get.called
-    assert "api.akkudoktor.net" in caplog.text
+    assert "is overloaded" in caplog.text
     assert "pvforecast.akkudoktor.backend" in caplog.text
 
 
