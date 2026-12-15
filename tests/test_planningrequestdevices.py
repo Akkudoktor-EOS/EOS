@@ -31,7 +31,7 @@ from akkudoktoreos.devices.settings.batteryresolution import BatterySocRangeErro
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.objective import Objective
-from akkudoktoreos.optimization.planner import run_planning, warm_start_of
+from akkudoktoreos.optimization.planner import WarmStart, run_planning, warm_start_of
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
 from akkudoktoreos.optimization.request.devices import pooled_charge_rates
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan
@@ -1111,3 +1111,32 @@ class TestPooledChargeRates:
     ) -> None:
         pooled = pooled_charge_rates([self.unit(*values) for values in units])
         assert pooled == pytest.approx(expected)
+
+
+@pytest.mark.asyncio
+async def test_the_slot_hold_reaches_the_search_only_within_the_same_slot(
+    config_eos: ConfigEOS, fake_measurement: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The configured hold reaches the search; it applies only to a start of the same slot."""
+    config_eos.merge_settings_from_dict({"optimization": {"search": {"active_slot_hold_eur": 0.05}}})
+    soc = {"bat1": 50, "ev1": 60}
+    task = await resolve_task(config_eos, vehicle_devices({**VEHICLE}), soc)
+    assert task.search.active_slot_hold_eur == 0.05
+    first = run_planning(task)
+    assert first.solution.statistics["held_active_slot"] is False
+    shifts: list[int] = []
+    solve = DeviceSearch.solve
+
+    def record(self: DeviceSearch, *args: Any, **kwargs: Any) -> Any:
+        shifts.append(kwargs.get("start_shift", 0))
+        return solve(self, *args, **kwargs)
+
+    monkeypatch.setattr(DeviceSearch, "solve", record)
+    same = warm_start_of(task, first.plan)
+    run_planning(task, same)
+    interval = task.grid.interval_seconds
+    earlier = WarmStart(
+        first.plan, task.grid.start.subtract(seconds=interval), interval, same.signature
+    )
+    run_planning(task, earlier)
+    assert shifts == [0, 1]

@@ -140,9 +140,30 @@ and can report a target and lower limit below protection.
 | `devices.heat_sources.<id>.comfort_penalty_eur_per_kh`, `protection_penalty_eur_per_kh` | Default 100 and 1000 |
 | `optimization.search.time_budget_seconds` | Stop starting new search moves after this time |
 | `optimization.search.effort` | `LOW`, `NORMAL` (default) or `HIGH` |
+| `optimization.search.active_slot_hold_eur` | Hold of the slot carried out now [EUR], default 0 (off) |
 
 After the time budget expires, the planner finishes a move in progress and may try a bounded
 heat fallback for sources with no heat scheduled.
+
+EOS plans every `ems.interval` (default 300 s), so several runs fall into one 15 minute slot.
+A small change between two runs, for example half a percent less state of charge or a price
+that moved by a percent, can change the mode or level of the slot carried out now and back
+again in the next run, and each change reaches the devices. With
+`optimization.search.active_slot_hold_eur` greater than 0 a run keeps the controls of the
+current slot from the last plan unless changing them saves more than that amount over the
+horizon. The later slots are planned as usual. A held slot never violates the allowed values,
+never misses more of a battery reserve and never imports more above the grid limit than the
+plan without the hold, and an event for a device (`changed_devices`) is never held back.
+The hold applies only between runs in the same slot: the first run of a new slot plans its
+slot freely, since the devices have not carried out a value for it yet. A run without
+`changed_devices`, or whose `changed_devices` name only devices the run does not plan (a heat
+source or appliance left out with a warning), counts as a normal run and is held. The planner
+statistics report a held slot as `held_active_slot`.
+
+Example: the last run charged the battery from the grid at level 0.5 in the current slot. Five
+minutes later the state of charge is one percent lower and the best plan charges at 0.6, which
+saves 2 ct. With `active_slot_hold_eur: 0.05` the level stays 0.5; with 0 (the default) it
+changes to 0.6 and may change back in the next run.
 
 All settings are listed in the [configuration reference](../_generated/config.md) with their
 scope label `OHMRAKEL42`.

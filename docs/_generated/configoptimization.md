@@ -42,7 +42,8 @@
            },
            "search": {
                "time_budget_seconds": 30.0,
-               "effort": "NORMAL"
+               "effort": "NORMAL",
+               "active_slot_hold_eur": 0.0
            },
            "self_consumption_interpolator": "scipy"
        }
@@ -70,7 +71,8 @@
            },
            "search": {
                "time_budget_seconds": 30.0,
-               "effort": "NORMAL"
+               "effort": "NORMAL",
+               "active_slot_hold_eur": 0.0
            },
            "self_consumption_interpolator": "scipy",
            "horizon": 24,
@@ -89,6 +91,7 @@
 
 | Name | Type | Read-Only | Default | Description |
 | ---- | ---- | --------- | ------- | ----------- |
+| active_slot_hold_eur | `float` | `rw` | `0.0` | Hold of the slot carried out now [EUR]. A run keeps the mode and level of the current slot from the last plan unless changing them saves more than this. Damps a battery mode or vehicle level that would flip from run to run on small changes of the state of charge or the prices. A held slot never violates the allowed values, never misses more of a battery reserve and never imports more above the grid limit. Applies only to runs in the same slot as the last plan and not to an event for a planned device. 0 turns the hold off. |
 | effort | `<enum 'SearchEffort'>` | `rw` | `NORMAL` | Search effort [LOW | NORMAL | HIGH]. Sets the resolution of the state grid and the number of passes over the devices. |
 | time_budget_seconds | `Optional[float]` | `rw` | `None` | Time after which the optimizer stops starting new search moves [s]. A move in progress finishes, and the planner may still try a bounded heat fallback for sources with no heat scheduled. The result is never worse than the start plan. None means no time limit. |
 :::
@@ -104,7 +107,8 @@
        "optimization": {
            "search": {
                "time_budget_seconds": null,
-               "effort": "NORMAL"
+               "effort": "NORMAL",
+               "active_slot_hold_eur": 0.0
            }
        }
    }

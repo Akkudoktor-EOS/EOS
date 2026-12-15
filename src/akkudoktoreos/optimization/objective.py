@@ -1244,6 +1244,31 @@ class Objective:
             settings.reserve_miss_eur_per_pct_h,
         )
 
+    def reserve_shortfall_pct(self, result: SimulationResult) -> np.ndarray:
+        """Return how far each battery lies below its reserve, independent of its price.
+
+        Args:
+            result: Simulation of a whole plan.
+
+        Returns:
+            Percent points below the reserve per battery at every slot start and after the
+            last slot, shape ``(batteries, slots + 1)``; 0 where no reserve applies. Without
+            any reserve the shape is ``(batteries, 0)``.
+        """
+        required = self._reserve_pct
+        batteries = len(self.problem.batteries)
+        if required.shape[1] == 0:
+            return np.zeros((batteries, 0))
+        slots = self.problem.slots
+        soc = np.zeros_like(required)
+        soc[:, :slots] = result.soc_pct[:batteries, :slots]
+        for index, battery in enumerate(self.problem.batteries):
+            capacity = battery.capacity_wh
+            soc[index, slots] = (
+                result.final_soc_wh[index] / capacity * 100.0 if capacity > 0.0 else 0.0
+            )
+        return np.where(required > 0.0, np.maximum(0.0, required - soc), 0.0)
+
     def evaluate(
         self, plan: Plan, result: SimulationResult, earlier_soc_pct: Optional[np.ndarray] = None
     ) -> ObjectiveBreakdown:
