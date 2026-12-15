@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.0.dev2612142138498925"
+    "version": "v0.4.0.dev2612151779244706"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -16437,11 +16437,11 @@
               "local"
             ],
             "title": "Backend",
-            "description": "Akkudoktor forecast backend: remote API or local Open-Meteo/pvlib model.",
-            "default": "remote",
+            "description": "Akkudoktor forecast backend. `local` (default) computes the forecast inside EOS from Open-Meteo weather with pvlib. `remote` uses the api.akkudoktor.net forecast service, which is overloaded and rejects some orientations; it is kept only for an explicit opt-in.",
+            "default": "local",
             "examples": [
-              "remote",
-              "local"
+              "local",
+              "remote"
             ]
           },
           "resolution_minutes": {

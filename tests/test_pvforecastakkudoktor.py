@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import pytest_asyncio
@@ -39,6 +39,8 @@ def sample_settings(config_eos):
         },
         "pvforecast": {
             "provider": "PVForecastAkkudoktor",
+            # The mocked forecasts below are those of the online service: opt in explicitly.
+            "akkudoktor": {"backend": "remote"},
             "planes": [
                 {
                     "peakpower": 5.0,
@@ -75,6 +77,7 @@ def sample_settings(config_eos):
     # Merge settings to config
     config_eos.merge_settings_from_dict(settings)
     assert config_eos.pvforecast.provider == "PVForecastAkkudoktor"
+    assert config_eos.pvforecast.akkudoktor.backend == "remote"
     return config_eos
 
 
@@ -281,6 +284,48 @@ async def test_pvforecast_akkudoktor_update_with_sample_forecast(
     await provider.update_data(force_enable=True, force_update=True)
     assert compare_datetimes(provider.ems_start_datetime, sample_forecast_start).equal
     assert compare_datetimes(provider.records[0].date_time, to_datetime(sample_forecast_start)).equal
+
+
+@pytest.mark.asyncio
+@patch("requests.get")
+async def test_remote_backend_warns_about_the_overloaded_service(
+    mock_get, sample_settings, sample_forecast_data_raw, sample_forecast_start, provider, caplog
+):
+    """An explicit opt-in to the online service is allowed, but it is logged as a warning."""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.content = sample_forecast_data_raw
+    mock_get.return_value = mock_response
+
+    get_ems().set_start_datetime(sample_forecast_start)
+    with caplog.at_level("WARNING"):
+        await provider.update_data(force_enable=True, force_update=True)
+
+    assert mock_get.called
+    assert "api.akkudoktor.net" in caplog.text
+    assert "pvforecast.akkudoktor.backend" in caplog.text
+
+
+@pytest.mark.asyncio
+@patch("requests.get")
+async def test_default_backend_does_not_call_the_online_service(
+    mock_get, config_eos, provider, caplog
+):
+    """Without an explicit opt-in the forecast is computed locally, no request goes to akkudoktor.net."""
+    config_eos.merge_settings_from_dict(sample_config_data)
+    assert config_eos.pvforecast.akkudoktor.backend == "local"
+
+    with (
+        patch.object(provider, "_update_local_data", new=AsyncMock()) as local,
+        patch.object(provider, "_request_forecast") as remote,
+        caplog.at_level("WARNING"),
+    ):
+        await provider._update_data(force_update=True)
+
+    local.assert_awaited_once()
+    remote.assert_not_called()
+    mock_get.assert_not_called()
+    assert "api.akkudoktor.net" not in caplog.text
 
 
 # Report Generation Test
