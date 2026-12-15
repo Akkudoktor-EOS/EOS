@@ -26,29 +26,33 @@ the discharge ceiling and is configured accordingly.
 
 ### Electric Vehicle Instructions
 
-The electric vehicle control instructions assume an idealized EV battery model. Under this model,
-the EV battery can be operated in two operation modes:
+An electric vehicle charges or stays idle. Its instructions use two operation modes:
 
-| **Operation Mode ID** | **Description**                                                                      |
-| --------------------- | ------------------------------------------------------------------------------------ |
-| **IDLE**              | Battery neither charges nor discharges; holds its state of charge.                   |
-| **CHARGE**            | Charge at a specified power rate up to the allowable maximum.                        |
+| **Operation Mode ID**   | **Description**                                                         |
+| ----------------------- | ----------------------------------------------------------------------- |
+| **GRID_SUPPORT_IMPORT** | Charge with the planned charge level, from PV, battery or grid.         |
+| **IDLE**                | Do not charge; the vehicle holds its state of charge.                   |
 
-The **operation mode factor** (0.0–1.0) specifies the normalized power rate relative to the
-battery's nominal maximum charge power. A value of 1.0 corresponds to full-rate charging, while 0.0
-indicates no power transfer. Intermediate values scale the power proportionally.
+Despite its name, **GRID_SUPPORT_IMPORT** does not mean that the vehicle charges from the grid
+only: the planning covers the charging like any other load, also with PV and the home battery.
+For **GRID_SUPPORT_IMPORT** the **operation mode factor** (0.0–1.0) is the planned charge level
+as a share of the vehicle's maximum charge power, one of its configured charge rates. For
+**IDLE** the factor is 1.0.
 
 ### Home Appliance Instructions
 
-The home appliance instructions assume an idealized home appliance model. Under this model,
-the home appliance can be operated in two operation modes:
+A home appliance runs its power sequence or stays off. Its instructions use two operation modes:
 
-| **Operation Mode ID** | **Description**                                                                      |
-| --------------------- | ------------------------------------------------------------------------------------ |
-| **RUN**               | The home appliance is started and runs until the end of it's power sequence.         |
-| **IDLE**              | The home appliance does not run.                                                     |
+| **Operation Mode ID** | **Description**                                                           |
+| --------------------- | ------------------------------------------------------------------------- |
+| **RUN**               | Start the appliance; it runs until the end of its power sequence.         |
+| **OFF**               | Stop or prevent any operation of the appliance.                           |
 
-The **operation mode factor** (0.0–1.0) is ignored.
+The **operation mode factor** is always 1.0 and carries no information. The plan contains **OFF**
+at the start when no run is planned then, and at the end of a period of runs. Consecutive or
+overlapping cycles form one period with a single **OFF** at its end, and a period that ends at
+the end of the planning horizon has no **OFF** in this plan. What an adapter sends is described
+in [timing of an energy management run](../develop/async.md#timing-of-an-energy-management-run).
 
 ## Configuration
 
@@ -58,8 +62,9 @@ The energy management is run on configured intervals with the interval configure
 
 :::{admonition} Note
 :class: note
-If no interval is configured (`None`, `null`) there will be only one energy management run at
-startup.
+`ems.interval` is a number of seconds, at least 60 (default 300). There is no setting for a
+single run at startup; to stop periodic runs, set `ems.mode` to `DISABLED`. A run can also be
+started with `POST /v1/energy-management/run`.
 :::
 
 The energy management can be run in three modes:
