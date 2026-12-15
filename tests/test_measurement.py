@@ -947,6 +947,21 @@ class TestMeasurementChannels:
         assert record.sample_quality["power"].status == "invalid"
 
     @pytest.mark.asyncio
+    async def test_a_sample_sets_its_value_and_quality_together(self, nonenergy_measurement):
+        measurement = nonenergy_measurement
+        when = to_datetime("2026-09-10T18:00:00Z")
+        await measurement.import_samples(
+            [MeasurementSample(date_time=when, key="room", value=20,
+                               quality=SampleQuality(status="invalid"))]
+        )
+        record = measurement.records[0]
+
+        record.set_sample("room", 22.0, SampleQuality(status="measured"))
+
+        assert record["room"] == 22.0
+        assert record.sample_quality["room"].status == "measured"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("value", [-1, 0.5, 2])
     async def test_invalid_presence_rejects_entire_batch(self, nonenergy_measurement, value):
         measurement = nonenergy_measurement

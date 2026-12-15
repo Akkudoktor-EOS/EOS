@@ -33,8 +33,8 @@ def provider(config_eos):
     get_ems().set_start_datetime(to_datetime("2026-07-19T12:00:00+00:00"))
     provider = FeedInTariffDvhubOnline()
     provider.highest_orig_datetime = None
-    object.__setattr__(provider, "_held_market", None)
-    object.__setattr__(provider, "_requested_market", None)
+    provider._held_market = None
+    provider._requested_market = None
     assert provider.enabled()
     provider._db_reset_state()
     return provider

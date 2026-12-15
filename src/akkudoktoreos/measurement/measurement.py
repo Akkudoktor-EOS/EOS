@@ -242,11 +242,20 @@ class MeasurementDataRecord(DataRecord):
         """Set a field or channel value.
 
         The quality describes the replaced reading: a new channel value has none until it is
-        given, see `Measurement.import_samples`.
+        given. Use `set_sample` to set a value with its quality.
         """
         super().__setattr__(key, value)
         if key not in type(self).model_fields:
             self.sample_quality.pop(key, None)
+
+    def set_sample(self, key: str, value: Any, quality: SampleQuality) -> None:
+        """Set a channel value together with the quality of this reading.
+
+        Setting the value alone drops the quality of the replaced reading (see
+        `__setattr__`); this sets both in one step.
+        """
+        setattr(self, key, value)
+        self.sample_quality[key] = quality
 
     def __delattr__(self, key: str) -> None:
         """Delete a field or channel value together with its quality."""
@@ -381,12 +390,14 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 raise ValueError("Presence samples require 0, 1 or null; unknown is not absence.")
         for sample in validated:
             dt = to_datetime(sample.date_time)
-            await self.update_value(dt, sample.key, sample.value)
-            record = await self.db_get_record(DatabaseTimestamp.from_datetime(dt))
-            if not isinstance(record, MeasurementDataRecord):
-                raise RuntimeError("Measurement sample was not stored.")
-            record.sample_quality[sample.key] = sample.quality.model_copy(deep=True)
-            await self.db_mark_dirty_record(record)
+            # Under one lock: no other writer interleaves between the value and its quality.
+            async with self._record_lock:
+                await self._update_value(dt, sample.key, sample.value)
+                record = await self.db_get_record(DatabaseTimestamp.from_datetime(dt))
+                if not isinstance(record, MeasurementDataRecord):
+                    raise RuntimeError("Measurement sample was not stored.")
+                record.set_sample(sample.key, sample.value, sample.quality.model_copy(deep=True))
+                await self.db_mark_dirty_record(record)
 
     async def get_samples(
         self,
