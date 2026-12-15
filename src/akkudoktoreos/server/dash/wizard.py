@@ -41,6 +41,7 @@ from akkudoktoreos.server.dash.components import (
 )
 from akkudoktoreos.server.dash.configuration import (
     config_card,
+    config_entry_change,
     config_update,
     create_config_details,
     get_config,
@@ -1085,7 +1086,8 @@ def Wizard(
         eos_host (str): The hostname of the EOS server.
         eos_port (Union[str, int]): The port of the EOS server.
         data (Optional[dict], optional): Request data: the step to show in ``wizard_step`` and
-            optionally an ``action`` (``update`` a configuration value, ``save_to_file``).
+            optionally an ``action`` (``update`` a configuration value, ``add_entry`` or
+            ``delete_entry`` of a group, ``save_to_file``).
 
     Returns:
         Div: The wizard page showing one step.
@@ -1100,6 +1102,8 @@ def Wizard(
     action = data.get("action")
     if action == "update":
         config_update(eos_host, eos_port, data)
+    elif action in ("add_entry", "delete_entry"):
+        config_entry_change(eos_host, eos_port, data)
     elif action == "save_to_file":
         save_status = save_config(eos_host, eos_port)
 

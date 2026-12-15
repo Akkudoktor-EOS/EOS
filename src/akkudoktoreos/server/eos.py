@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
 import asyncio
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -25,7 +27,7 @@ from urllib.parse import quote, urlsplit
 import pandas as pd
 import psutil
 import uvicorn
-from fastapi import Body, Depends, FastAPI
+from fastapi import Body, Depends, FastAPI, Header
 from fastapi import Path as FastapiPath
 from fastapi import Query, Request
 from fastapi.encoders import jsonable_encoder
@@ -40,7 +42,7 @@ from loguru import logger
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError
 
-from akkudoktoreos.config.config import ConfigEOS, SettingsEOS
+from akkudoktoreos.config.config import ConfigEOS, SettingsEOS, configuration_change
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
 from akkudoktoreos.core.coreabc import (
     config_initialized,
@@ -82,6 +84,7 @@ from akkudoktoreos.optimization.optimization import (
     OptimizationCommonSettings,
     OptimizationSolution,
     client_optimization_settings,
+    planning_setting_path,
 )
 from akkudoktoreos.optimization.request import EnergyManagementRunRequest
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
@@ -610,11 +613,63 @@ def _config_response() -> JSONResponse:
 
 def _config_value_response(path: str, value: Any) -> JSONResponse:
     """Value of a configuration path with all secrets masked."""
-    encoded = jsonable_encoder(value)
+    return _encoded_value_response(path, jsonable_encoder(value))
+
+
+def _encoded_value_response(path: str, encoded: Any) -> JSONResponse:
+    """Encoded value of a configuration path with all secrets masked."""
     key = path.strip("/").rsplit("/", 1)[-1]
     if is_secret_key(key) and not isinstance(encoded, (dict, list)):
         return JSONResponse(mask_value(key, encoded))
     return JSONResponse(redact(encoded))
+
+
+# Key of the entity tags of configuration values: a tag tells nothing about a secret in the
+# value, and it is valid only while this EOS runs.
+_ETAG_KEY = os.urandom(32)
+
+
+def _config_value_etag(path: str, encoded: Any) -> str:
+    """Entity tag of an encoded configuration value: it changes whenever the value does.
+
+    The value is the unmasked one, so a changed secret changes the tag, too. The path is part of
+    the tag: the same value at two paths has two tags, so comparing the tags of a guess and of a
+    masked secret tells nothing.
+
+    Args:
+        path (str): The nested path to the configuration value.
+        encoded (Any): The value, encoded by ``jsonable_encoder``.
+
+    Returns:
+        str: The quoted entity tag.
+    """
+    text = json.dumps(encoded, sort_keys=True, separators=(",", ":"), default=str)
+    tagged = planning_setting_path(path.strip("/")) + "\0" + text
+    return '"' + hmac.new(_ETAG_KEY, tagged.encode(), hashlib.sha256).hexdigest() + '"'
+
+
+def _check_config_precondition(path: str, if_match: str) -> None:
+    """Refuse a change of a configuration value that was changed since the client read it.
+
+    Args:
+        path (str): The nested path to the configuration value.
+        if_match (str): The ``If-Match`` header: entity tags from ``GET /v1/config/{path}``,
+            or ``*`` for any current value.
+
+    Raises:
+        EOSProblem: 412 if the value is not the one the client read.
+    """
+    tags = {tag.strip() for tag in if_match.split(",")}
+    try:
+        current = _config_value_etag(path, jsonable_encoder(get_config().get_nested_value(path)))
+    except (KeyError, IndexError, ValueError, AttributeError):
+        current = None  # No value there any more: it is not the one read
+    if current is None or not ({current, "*"} & tags):
+        raise EOSProblem(
+            status=412,
+            title="Configuration changed meanwhile",
+            detail=f"{path} was changed after it was read; read it again and repeat the change.",
+        )
 
 
 def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
@@ -742,7 +797,17 @@ def fastapi_config_put(
     return _config_response()
 
 
-@app.put("/v1/config/{path:path}", tags=["config"], response_model=ConfigEOS)
+@app.put(
+    "/v1/config/{path:path}",
+    tags=["config"],
+    response_model=ConfigEOS,
+    responses={
+        412: {
+            "description": "The value was changed since it was read: nothing was changed.",
+            "content": {"application/problem+json": {}},
+        }
+    },
+)
 def fastapi_config_put_key(
     path: str = FastapiPath(
         ..., description="The nested path to the configuration key (e.g., general/latitude)."
@@ -750,15 +815,38 @@ def fastapi_config_put_key(
     value: Optional[Any] = Body(
         None, description="The value to assign to the specified configuration path (can be None)."
     ),
+    if_match: Optional[str] = Header(
+        None,
+        description="ETag of GET /v1/config/{path}: 412 if the value changed since.",
+    ),
 ) -> JSONResponse:
     """Update a nested key or index in the config model.
 
     Args:
         path (str): The nested path to the key (e.g., "general/latitude" or "optimize/nested_list/0").
         value (Any): The new value to assign to the key or index at path.
+        if_match (Optional[str]): Entity tag of the value as read, see ``GET /v1/config/{path}``.
 
     Returns:
         configuration (ConfigEOS): The current configuration after the update.
+    """
+    # Check and change as one: no other request changes the value in between.
+    with configuration_change():
+        if if_match is not None:
+            _check_config_precondition(path, if_match)
+        _config_put_key(path, value)
+    return _config_response()
+
+
+def _config_put_key(path: str, value: Any) -> None:
+    """Set a nested configuration value, keeping masked secrets.
+
+    Args:
+        path (str): The nested path to the key.
+        value (Any): The new value.
+
+    Raises:
+        EOSProblem: 400 if the value is not valid.
     """
     try:
         config = get_config()
@@ -774,10 +862,22 @@ def fastapi_config_put_key(
             config.set_nested_value(path, value)
     except Exception as e:
         raise _config_update_error(e, path) from e
-    return _config_response()
 
 
-@app.get("/v1/config/{path:path}", tags=["config"])
+@app.get(
+    "/v1/config/{path:path}",
+    tags=["config"],
+    responses={
+        200: {
+            "headers": {
+                "ETag": {
+                    "description": "Tag of the value, for If-Match of PUT /v1/config/{path}.",
+                    "schema": {"type": "string"},
+                }
+            }
+        }
+    },
+)
 def fastapi_config_get_key(
     path: str = FastapiPath(
         ..., description="The nested path to the configuration key (e.g., general/latitude)."
@@ -789,10 +889,15 @@ def fastapi_config_get_key(
         path (str): The nested path to the key (e.g., "general/latitude" or "optimize/nested_list/0").
 
     Returns:
-        value (Any): The value of the selected nested key.
+        value (Any): The value of the selected nested key. Its ``ETag`` header is the precondition
+            for changing it only if nobody else did meanwhile, see ``PUT /v1/config/{path}``.
     """
     try:
-        return _config_value_response(path, get_config().get_nested_value(path))
+        # One encoding for the answer and its tag: a change meanwhile can not mix them up.
+        encoded = jsonable_encoder(get_config().get_nested_value(path))
+        response = _encoded_value_response(path, encoded)
+        response.headers["ETag"] = _config_value_etag(path, encoded)
+        return response
     except KeyError as e:
         raise EOSProblem(
             status=404,

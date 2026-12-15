@@ -661,7 +661,8 @@ Args:
     path (str): The nested path to the key (e.g., "general/latitude" or "optimize/nested_list/0").
 
 Returns:
-    value (Any): The value of the selected nested key.
+    value (Any): The value of the selected nested key. Its ``ETag`` header is the precondition
+        for changing it only if nobody else did meanwhile, see ``PUT /v1/config/{path}``.
 """
 ```
 <!-- pyml enable line-length -->
@@ -694,6 +695,7 @@ Update a nested key or index in the config model.
 Args:
     path (str): The nested path to the key (e.g., "general/latitude" or "optimize/nested_list/0").
     value (Any): The new value to assign to the key or index at path.
+    if_match (Optional[str]): Entity tag of the value as read, see ``GET /v1/config/{path}``.
 
 Returns:
     configuration (ConfigEOS): The current configuration after the update.
@@ -704,6 +706,8 @@ Returns:
 **Parameters**:
 
 - `path` (path, required): The nested path to the configuration key (e.g., general/latitude).
+
+- `if-match` (header, optional): ETag of GET /v1/config/{path}: 412 if the value changed since.
 
 **Request Body**:
 
@@ -721,6 +725,8 @@ Returns:
 **Responses**:
 
 - **200**: Successful Response
+
+- **412**: The value was changed since it was read: nothing was changed.
 
 - **422**: Validation Error
 
