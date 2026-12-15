@@ -68,6 +68,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### REST API and EOSdash
 
+- **Setup checks in the server.** `GET /v1/config/readiness` reports what EOS still needs before
+  it can predict and optimize, by area (location, horizons, PV, weather, prices, load, devices,
+  measurements, Home Assistant); `ready` is true when no area has anything left to do. Advice
+  for optional settings, such as a missing feed-in tariff, comes as `hints` and does not count
+  against `ready`. The setup wizard of EOSdash shows this result instead of checking
+  the configuration itself, so clients of the REST API and of the Home Assistant add-on get the
+  same checks. Whether EOS runs as a Home Assistant add-on is now decided by the server, not by
+  EOSdash.
 - `POST /v1/prediction/update` answers with 503 if a provider fails. Updating one provider no
   longer updates the others and the adapters.
 - `/strompreis`, `/pvforecast`, `/gesamtlast` and `/gesamtlast_simple` no longer change the

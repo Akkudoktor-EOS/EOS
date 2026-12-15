@@ -588,6 +588,35 @@ Returns:
 
 ---
 
+## GET /v1/config/readiness
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_readiness_get_v1_config_readiness_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_readiness_get_v1_config_readiness_get)
+<!-- pyml enable line-length -->
+
+Fastapi Config Readiness Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Report what EOS still needs before it can predict and optimize.
+
+The setup wizard of EOSdash shows the same result. Each area (location, horizon, pv,
+weather, prices, load, devices, measurements, homeassistant) lists what is still to do,
+one sentence each; an empty list means the area is done.
+
+Returns:
+    readiness (ConfigReadiness): What is still to do, by area.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
 ## POST /v1/config/reset
 
 <!-- pyml disable line-length -->
