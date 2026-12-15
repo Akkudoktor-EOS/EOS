@@ -90,6 +90,27 @@ class TestGetRequests:
 
         assert received == [shown, query]
 
+    def test_prediction_gets_only_the_dark_mode(
+        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A link gives the Prediction page only its dark mode.
+
+        The page reads no action, so the test has no POST control.
+        """
+        received: list[dict] = []
+
+        def render(host: str, port: int, data: dict) -> str:
+            """Stand-in for the page. It records the data that the route gives it."""
+            received.append(data)
+            return ""
+
+        monkeypatch.setattr(dash, "Prediction", render)
+        link = {"dark": "true", "action": "update", "key": "general.longitude", "value": "1.11"}
+
+        assert client.get("/eosdash/prediction", params=link).status_code == 200
+
+        assert received == [{"dark": "true"}]
+
 
 class TestAssets:
     def test_packaged_asset(self, client: TestClient) -> None:
