@@ -6,6 +6,7 @@ data records for measurements.
 The measurements can be added programmatically or imported from a file or JSON string.
 """
 
+import asyncio
 import json
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
@@ -42,6 +43,15 @@ from akkudoktoreos.utils.datetimeutil import (
 # Limits of one quality-aware energy query (`Measurement.energy_intervals`).
 ENERGY_QUERY_MAX_SECONDS = 31 * 86400
 ENERGY_QUERY_MAX_INTERVALS = 10000
+
+
+def _write_replacing(temporary_path: Path, path: Path, payload: str) -> None:
+    """Write ``payload`` to ``temporary_path``, then replace ``path`` with it.
+
+    The previous file stays intact until the new one is completely written.
+    """
+    temporary_path.write_text(payload, encoding="utf-8", newline="\n")
+    temporary_path.replace(path)
 
 
 @dataclass(frozen=True)
@@ -1016,20 +1026,44 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         measurement_file_path = self._measurement_file_path()
         if measurement_file_path is None:
             return False
-        # Write a new file first: a failed write must not damage the previous snapshot.
-        temporary_path = measurement_file_path.with_suffix(".json.tmp")
+        # One save at a time: two writers of the temporary file would damage each other's file,
+        # and an older snapshot could replace a newer one.
+        async with self._file_save_lock:
+            # Write a new file first: a failed write must not damage the previous snapshot.
+            temporary_path = measurement_file_path.with_suffix(".json.tmp")
+            try:
+                # Serialize on the event loop, where the records change; write in a worker
+                # thread, so a slow disk does not stop the REST API meanwhile.
+                payload = self.model_dump_json(indent=4)
+                write = asyncio.ensure_future(
+                    asyncio.to_thread(
+                        _write_replacing, temporary_path, measurement_file_path, payload
+                    )
+                )
+                try:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    # The thread cannot be stopped: hold the lock until it has written, so a
+                    # next save does not write the temporary file at the same time.
+                    await asyncio.wait({write})
+                    if not write.cancelled():
+                        write.exception()  # Retrieved: the cancellation is what is raised.
+                    raise
+            except Exception:
+                logger.exception("Cannot save measurements")
+                temporary_path.unlink(missing_ok=True)
+                return False
+            return True
+
+    @property
+    def _file_save_lock(self) -> asyncio.Lock:
+        """Lock of the measurement file save; created on first use."""
         try:
-            temporary_path.write_text(
-                self.model_dump_json(indent=4),
-                encoding="utf-8",
-                newline="\n",
-            )
-            temporary_path.replace(measurement_file_path)
-        except Exception:
-            logger.exception("Cannot save measurements")
-            temporary_path.unlink(missing_ok=True)
-            return False
-        return True
+            return object.__getattribute__(self, "_file_save_lock_instance")
+        except AttributeError:
+            lock = asyncio.Lock()
+            object.__setattr__(self, "_file_save_lock_instance", lock)
+            return lock
 
     async def load(self) -> bool:
         """Load measurements from persistent storage.

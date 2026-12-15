@@ -1,5 +1,6 @@
-"""Nod-RED adapter."""
+"""Node-RED adapter."""
 
+import asyncio
 from typing import Optional, Union
 
 import requests
@@ -104,12 +105,15 @@ class NodeREDAdapter(AdapterProvider):
 
         logger.info(f"NodeRED {str(stage).lower()} at {server}: {data}")
 
+        url = f"{server}/eos/{str(stage).lower()}"
         try:
             error_msg = None
+            # In a worker thread: the request waits up to its timeout, on the event loop it
+            # would stop the REST API and all other tasks meanwhile.
             if stage == EnergyManagementStage.CONTROL_DISPATCH:
-                response = requests.post(f"{server}/eos/{str(stage).lower()}", json=data, timeout=5)
-            elif stage == EnergyManagementStage.DATA_ACQUISITION:
-                response = requests.get(f"{server}/eos/{str(stage).lower()}", json=data, timeout=5)
+                response = await asyncio.to_thread(requests.post, url, json=data, timeout=5)
+            else:
+                response = await asyncio.to_thread(requests.get, url, json=data, timeout=5)
             response.raise_for_status()
         except requests.exceptions.HTTPError as e:
             try:
@@ -128,7 +132,7 @@ class NodeREDAdapter(AdapterProvider):
             raise RuntimeError(error_msg)
 
         if stage == EnergyManagementStage.DATA_ACQUISITION:
-            data = response.json()
-
-            # We got data - mark the update time
+            # The data acquisition only notifies Node-RED: EOS does not read measurements from
+            # its answer yet (see the Node-RED adapter documentation). Any answer, also one
+            # that is no JSON, is accepted.
             self.update_datetime = to_datetime()
