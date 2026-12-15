@@ -25,13 +25,14 @@ reserve of the former GENETIC optimizer (Akkudoktor-EOS pull request 1552).
 The second mode, ``reserve_mode = "planning_floor"`` (issue 1683), is a soft reserve instead: no
 discharge floor and no target at the window start, but a price for the lowest planned SoC of each
 window occurrence below the reserve (``PlanningFloor``, ``ObjectiveSettings.planning_floors``).
-The plan refills the reserve only where that is cheaper than the price (cheap slots, PV surplus)
-and keeps discharging where the import price is higher.
+The plan refills the reserve only where that is cheaper than the price (cheap slots, PV surplus).
+A reserve that consumption the previous plan did not expect has used is not held for the rest of
+the running occurrence (``ReserveMemory``, ``carried_floor``).
 """
 
 import math
-from dataclasses import dataclass
-from typing import Iterable, Optional, Sequence, Union
+from dataclasses import dataclass, field, replace
+from typing import Iterable, Mapping, Optional, Sequence, Union
 
 from akkudoktoreos.config.configabc import TimeWindow, TimeWindowSequence
 from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day
@@ -203,42 +204,82 @@ def reserve_targets(
 # ---------------------------------------------------------------------------------------
 # Planning floor (soft reserve, ``reserve_mode = "planning_floor"``)
 
+# A window occurrence: index of the window in its sequence and the start of the occurrence.
+OccurrenceKey = tuple[int, DateTime]
+
 
 @dataclass(frozen=True)
 class PlanningFloor:
     """Soft reserve of one run: the lowest planned SoC of each period should reach the floor.
 
     A period is one occurrence of a reserve window (for example 06:00-22:00 of one day). The
-    objective charges ``value`` once per period for the largest shortfall of the planned state of
-    charge below the floor at the slot boundaries of that period, not per slot. Planned
-    discharge is not limited: where the import price is higher than the value, the plan keeps
-    discharging below the floor.
+    objective charges the value once per period for the largest shortfall of the planned state of
+    charge below the floor at the slot boundaries of that period, not per slot.
+
+    The floor is a list of entries ``(boundary, period, percent)``, sorted by boundary: every slot
+    that starts inside an occurrence gives the boundary at its start, and the last slot of an
+    occurrence also the boundary at its end. A boundary can therefore belong to two periods, the
+    one that ends and the one that starts there (adjacent windows). Boundary 0 is the start of the
+    current slot, boundary ``slots`` the end of the run.
 
     Attributes:
-        floor_percent: Floor per slot boundary [%], index 0 is the start of the current slot and
-            the last one the end of the run; 0.0 where no period applies.
-        period: Period of each slot boundary, -1 where none applies. Boundary ``b`` belongs to
-            the period of slot ``b`` if that slot starts inside a window occurrence, else to the
-            period of slot ``b - 1`` (the end of a window occurrence still counts).
+        boundaries: Slot boundary of each entry.
+        periods: Period of each entry.
+        percents: Floor of each entry [%].
+        keys: Window occurrence of each period, see ``window_occurrence``.
+        value_eur_per_kwh: Price of one kWh of the largest shortfall of a period; None for the
+            value of the objective settings.
     """
 
-    floor_percent: tuple[float, ...]
-    period: tuple[int, ...]
+    boundaries: tuple[int, ...]
+    periods: tuple[int, ...]
+    percents: tuple[float, ...]
+    keys: tuple[OccurrenceKey, ...] = field(default=(), compare=False)
+    value_eur_per_kwh: Optional[float] = None
 
     @property
-    def periods(self) -> int:
+    def count(self) -> int:
         """Return the number of periods."""
-        return max(self.period, default=-1) + 1
+        return max(self.periods, default=-1) + 1
+
+    @property
+    def running_period(self) -> int:
+        """Return the period that contains the start of the run, -1 if none does."""
+        for boundary, period in zip(self.boundaries, self.periods):
+            if boundary == 0:
+                return period
+        return -1
+
+    def floor_at(self, boundary: int) -> float:
+        """Return the highest floor of a boundary [%], 0.0 where no period applies."""
+        return max(
+            (pct for b, pct in zip(self.boundaries, self.percents) if b == boundary), default=0.0
+        )
+
+    def boundaries_of(self, period: int) -> list[int]:
+        """Return the boundaries of a period, ascending."""
+        return [b for b, p in zip(self.boundaries, self.periods) if p == period]
+
+    def with_period_floor(self, period: int, percent: float) -> "PlanningFloor":
+        """Return the floor with the entries of one period capped at ``percent``."""
+        percents = tuple(
+            min(pct, percent) if p == period else pct for p, pct in zip(self.periods, self.percents)
+        )
+        return replace(self, percents=percents)
+
+    def period_floor(self, period: int) -> float:
+        """Return the lowest floor of a period's entries [%] (its floor as one number)."""
+        return min((pct for p, pct in zip(self.periods, self.percents) if p == period), default=0.0)
 
 
-def window_occurrence_start(windows: TimeWindowSequence, moment: DateTime) -> Optional[DateTime]:
-    """Return the start of the window occurrence that contains a moment, None outside.
+def window_occurrence(windows: TimeWindowSequence, moment: DateTime) -> Optional[OccurrenceKey]:
+    """Return the window occurrence that contains a moment, None outside of all windows.
 
     The first window of the sequence that contains the moment applies, as in
-    ``reserve_window_percent``. Two slots belong to the same occurrence if this start is the
-    same for both.
+    ``reserve_window_percent``. Two slots belong to the same occurrence if the key is equal, also
+    when other windows lie in between (overlapping windows).
     """
-    for window in windows.windows:
+    for index, window in enumerate(windows.windows):
         if not window.contains(moment):
             continue
         current_day = start_of_day(moment)
@@ -249,7 +290,7 @@ def window_occurrence_start(windows: TimeWindowSequence, moment: DateTime) -> Op
                 continue
             start, end = window._window_start_end(start_day)
             if (moment - start).total_seconds() >= 0 and (end - moment).total_seconds() > 0:
-                return start
+                return index, start
         return None  # pragma: no cover - contains() found it above
     return None
 
@@ -275,43 +316,39 @@ def planning_floor(
         high_percent: Highest floor (the maximum SoC of the battery) [%].
 
     Returns:
-        The floor and the period of every slot boundary.
+        The floor entries and the occurrence of every period.
     """
     per_slot = reserve_window_percent(
         windows, reserve_percent, slot0_datetime, 0, slots, slot_seconds
     )
     if all(value is None for value in per_slot):
         return None
-    keys: list[Optional[DateTime]] = [
-        window_occurrence_start(windows, slot0_datetime.add(seconds=slot * slot_seconds))
+    keys: list[Optional[OccurrenceKey]] = [
+        window_occurrence(windows, slot0_datetime.add(seconds=slot * slot_seconds))
         if value is not None
         else None
         for slot, value in enumerate(per_slot)
     ]
-    slot_period = [-1] * slots
-    count = 0
-    previous: Optional[DateTime] = None
+    ids: dict[OccurrenceKey, int] = {}
+    entries: list[tuple[int, int, float]] = []
     for slot in range(slots):
         key = keys[slot]
-        if key is None:
-            previous = None
-            continue
-        if previous is None or key != previous:
-            count += 1
-        slot_period[slot] = count - 1
-        previous = key
-    floor = [0.0] * (slots + 1)
-    period = [-1] * (slots + 1)
-    for boundary in range(slots + 1):
-        slot = boundary if boundary < slots and slot_period[boundary] >= 0 else boundary - 1
-        if slot < 0 or slot_period[slot] < 0:
-            continue
         value = per_slot[slot]
-        if value is None:  # pragma: no cover - a period has a value
+        if key is None or value is None:
             continue
-        floor[boundary] = min(max(float(value), low_percent), high_percent)
-        period[boundary] = slot_period[slot]
-    return PlanningFloor(floor_percent=tuple(floor), period=tuple(period))
+        period = ids.setdefault(key, len(ids))
+        percent = min(max(float(value), low_percent), high_percent)
+        entries.append((slot, period, percent))
+        # The end of the occurrence counts for it as well, also where another one starts.
+        if slot + 1 == slots or keys[slot + 1] != key:
+            entries.append((slot + 1, period, percent))
+    entries.sort(key=lambda entry: (entry[0], entry[1]))
+    return PlanningFloor(
+        boundaries=tuple(entry[0] for entry in entries),
+        periods=tuple(entry[1] for entry in entries),
+        percents=tuple(entry[2] for entry in entries),
+        keys=tuple(sorted(ids, key=lambda key: ids[key])),
+    )
 
 
 def planning_floor_shortfall(floor: PlanningFloor, soc_percent: Sequence[float]) -> list[float]:
@@ -321,49 +358,113 @@ def planning_floor_shortfall(floor: PlanningFloor, soc_percent: Sequence[float])
         floor: The soft reserve.
         soc_percent: State of charge at every slot boundary [%] (``slots + 1`` values).
     """
-    shortfall = [0.0] * floor.periods
-    for boundary, period in enumerate(floor.period):
-        if period < 0 or boundary >= len(soc_percent):
+    shortfall = [0.0] * floor.count
+    for boundary, period, percent in zip(floor.boundaries, floor.periods, floor.percents):
+        if boundary >= len(soc_percent):
             continue
-        missing = floor.floor_percent[boundary] - float(soc_percent[boundary])
+        missing = percent - float(soc_percent[boundary])
         if missing > shortfall[period]:
             shortfall[period] = missing
     return shortfall
 
 
-def relax_running_occurrence(
-    floor: PlanningFloor, free_soc_percent: Sequence[float]
-) -> PlanningFloor:
-    """Lower the floor of the window occurrence that is running at the start of the run.
+# ---------------------------------------------------------------------------------------
+# Used floor: carried from run to run
 
-    A floor that consumption the plan did not contain has used up is accepted for the rest of
-    that occurrence: its floor becomes ``min(floor, M)``, where ``M`` is the lowest state of
-    charge the battery reaches in the rest of the occurrence if it keeps covering the forecast
-    load with PV charging and without grid charging (``free_soc_percent``). Without that, going
-    below the floor would cost the value plus the refill in the next cheap slot, so the plan would
-    hold the battery and import at a higher price (issue 1683). If the plan as made is kept,
-    ``M`` is the floor and nothing changes; later occurrences keep the full floor.
+
+@dataclass(frozen=True)
+class ReserveMemory:
+    """What the last run planned for the soft reserve of one battery.
+
+    Attributes:
+        times: Moment of each slot boundary of the last run [s since the epoch]: the observation
+            the run started from, then the end of every slot.
+        soc_percent: Planned state of charge at these moments [%].
+        floors: Floor the last run used per window occurrence [%] (lowered where a used floor was
+            carried over).
+    """
+
+    times: tuple[float, ...]
+    soc_percent: tuple[float, ...]
+    floors: Mapping[OccurrenceKey, float]
+
+    def expected_percent(self, moment: float) -> Optional[float]:
+        """Return the planned state of charge at a moment [%], None outside the last run."""
+        times = self.times
+        if len(times) < 2 or moment < times[0] or moment > times[-1]:
+            return None
+        for index in range(1, len(times)):
+            if moment <= times[index]:
+                left, right = times[index - 1], times[index]
+                share = 0.0 if right <= left else (moment - left) / (right - left)
+                low, high = self.soc_percent[index - 1], self.soc_percent[index]
+                return float(low + (high - low) * share)
+        return None  # pragma: no cover - the range check above covers it
+
+
+def carried_floor(
+    memory: Optional[ReserveMemory],
+    key: OccurrenceKey,
+    moment: float,
+    measured_percent: float,
+    full_percent: float,
+    low_percent: float,
+) -> float:
+    """Return the floor of the running occurrence: lowered by the consumption the plan did not expect.
+
+    The floor drops by the difference between the state of charge the last run planned for now
+    and the measured one; it rises again (at most to ``full_percent``) where more is measured
+    than planned. The last run's floor of the occurrence is the starting point, so a used floor
+    stays used for the rest of the occurrence. A plan that is followed (including a refill it
+    planned inside the window) keeps the floor. Without a last run, or when it did not cover
+    now, the full floor applies.
 
     Args:
-        floor: The soft reserve of the run.
-        free_soc_percent: State of charge at every slot boundary [%] (``slots + 1`` values) of
-            the battery covering the load without grid charging.
-
-    Returns:
-        The floor with the running occurrence relaxed; ``floor`` itself if none is running.
+        memory: The last run, None for none.
+        key: The running window occurrence.
+        moment: Now (the observation of the run) [s since the epoch].
+        measured_percent: State of charge measured now [%].
+        full_percent: Floor of the occurrence from the configuration [%].
+        low_percent: Lowest floor (the minimum SoC of the battery) [%].
     """
-    running = floor.period[0] if floor.period else -1
-    if running < 0:
-        return floor
-    members = [
-        boundary
-        for boundary, period in enumerate(floor.period)
-        if period == running and boundary < len(free_soc_percent)
-    ]
-    if not members:
-        return floor
-    lowest = min(float(free_soc_percent[boundary]) for boundary in members)
-    values = list(floor.floor_percent)
-    for boundary in members:
-        values[boundary] = min(values[boundary], lowest)
-    return PlanningFloor(floor_percent=tuple(values), period=floor.period)
+    if memory is None:
+        return full_percent
+    expected = memory.expected_percent(moment)
+    if expected is None:
+        return full_percent
+    previous = min(memory.floors.get(key, full_percent), full_percent)
+    floor = previous - (expected - measured_percent)
+    return float(min(max(floor, low_percent), full_percent))
+
+
+def auto_reserve_value(
+    import_price_per_wh: Iterable[float],
+    feed_in_tariff_per_wh: Iterable[float],
+    round_trip_efficiency: float,
+    charging_efficiency: float,
+) -> float:
+    """Return the value of one kWh of soft reserve from the prices of the run [EUR/kWh].
+
+    Grid energy for the reserve has to cost less than the reserve is worth, energy used from it
+    saves the import price. With a spread that covers the battery losses the value lies halfway
+    between the cheapest refill (cheapest import price divided by the round-trip efficiency) and
+    the most expensive import price: refilled in the cheap slots, never at the expensive price.
+    Without such a spread a grid refill costs more than the consumption it covers would cost from
+    the grid later, so the value lies halfway between storing PV surplus (the feed-in tariff
+    divided by the charging efficiency) and that refill: only PV surplus refills the reserve. If
+    even that does not pay, the value is 0 and the reserve has no effect.
+    """
+    prices = [float(p) for p in import_price_per_wh if math.isfinite(float(p))]
+    if not prices:
+        return 0.0
+    round_trip = round_trip_efficiency if 0.0 < round_trip_efficiency <= 1.0 else 1.0
+    charging = charging_efficiency if 0.0 < charging_efficiency <= 1.0 else 1.0
+    refill = min(prices) / round_trip
+    expensive = max(prices)
+    if expensive > refill:
+        return (refill + expensive) / 2.0 * 1000.0
+    tariffs = [float(t) for t in feed_in_tariff_per_wh if math.isfinite(float(t))]
+    store = max(max(tariffs, default=0.0), 0.0) / charging
+    if store < refill:
+        return (store + refill) / 2.0 * 1000.0
+    return 0.0

@@ -441,8 +441,8 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             logger.debug(
                 "Battery planning floor of {}: up to {}% in {} window occurrences.",
                 device.device_id,
-                max(floor.floor_percent),
-                floor.periods,
+                max(floor.percents),
+                floor.count,
             )
         return floor
 

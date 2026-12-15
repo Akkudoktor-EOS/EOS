@@ -4,14 +4,16 @@ The window reserve (``test_ohmrakel42reserve.py``) is a target: reached by each 
 kept by a discharge floor. The planning floor is a price instead: per window occurrence the largest
 shortfall of the planned state of charge below the reserve costs ``battery_reserve_value`` per
 kWh, once. The plan refills the reserve where that is cheaper than the value, never at a higher
-price, and keeps discharging where the import price is higher than the value.
+price, and keeps discharging where the import price is higher than the value. Reserve used by
+consumption the last plan did not expect is carried from run to run.
 
 The planning tests follow the example of the issue: a 29.4 kWh battery with 10 % minimum, a floor
-of 50 % worth 0.20 EUR/kWh, a fixed tariff of 16.5 ct (00-05 h) and 26.5 ct (05-24 h) and about
-15 kWh of consumption per day.
+of 50 % (value "auto", or a fixed one), a fixed tariff of 16.5 ct (00-05 h) and 26.5 ct (05-24 h)
+and about 15 kWh of consumption per day.
 """
 
-from typing import Any, Optional
+import dataclasses
+from typing import Any, Callable, Optional
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -29,15 +31,23 @@ from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
-from akkudoktoreos.optimization.planner import run_planning
+from akkudoktoreos.optimization.optimization import OptimizationCommonSettings
+from akkudoktoreos.optimization.planner import (
+    carry_planning_floors,
+    run_planning,
+    warm_start_of,
+)
 from akkudoktoreos.optimization.reserve import (
     PlanningFloor,
+    ReserveMemory,
+    auto_reserve_value,
+    carried_floor,
     default_reserve_time_windows,
     planning_floor,
     planning_floor_shortfall,
-    relax_running_occurrence,
 )
-from akkudoktoreos.optimization.search import check_plan
+from akkudoktoreos.optimization.search import SearchSettings, check_plan
+from akkudoktoreos.optimization.search.actions import reserve_discharge_allowed
 from akkudoktoreos.optimization.search.moves import planning_floor_requirement
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
@@ -54,16 +64,30 @@ def _windows(*windows: dict[str, Any]) -> TimeWindowSequence:
 # ---------------------------------------------------------------------------
 
 
+def _members(floor: PlanningFloor, period: int) -> list[int]:
+    return floor.boundaries_of(period)
+
+
+def _floor(entries: list[tuple[int, int, float]]) -> PlanningFloor:
+    """A floor from ``(boundary, period, percent)`` entries."""
+    return PlanningFloor(
+        boundaries=tuple(entry[0] for entry in entries),
+        periods=tuple(entry[1] for entry in entries),
+        percents=tuple(entry[2] for entry in entries),
+    )
+
+
 def test_each_window_occurrence_is_one_period_with_its_end_boundary() -> None:
     slot0 = to_datetime(f"{DAY}T00:00:00", in_timezone=BERLIN)
     floor = planning_floor(default_reserve_time_windows(), 50.0, slot0, 48, 3600)
     assert floor is not None
-    assert floor.periods == 2
+    assert floor.count == 2
     # 06:00-22:00: slot starts 6 ... 21 and the end boundary 22.
-    assert [b for b, p in enumerate(floor.period) if p == 0] == list(range(6, 23))
-    assert [b for b, p in enumerate(floor.period) if p == 1] == list(range(30, 47))
-    assert floor.floor_percent[5] == 0.0 and floor.floor_percent[6] == 50.0
-    assert len(floor.floor_percent) == len(floor.period) == 49
+    assert _members(floor, 0) == list(range(6, 23))
+    assert _members(floor, 1) == list(range(30, 47))
+    assert floor.floor_at(5) == 0.0 and floor.floor_at(6) == 50.0
+    assert floor.running_period == -1
+    assert floor.keys[0][1] == to_datetime(f"{DAY}T06:00:00", in_timezone=BERLIN)
 
 
 def test_a_daily_24_hour_window_gives_one_period_per_day() -> None:
@@ -72,11 +96,12 @@ def test_a_daily_24_hour_window_gives_one_period_per_day() -> None:
     windows = _windows({"start_time": "05:00", "duration": "24 hours"})
     floor = planning_floor(windows, 50.0, slot0, 48, 3600)
     assert floor is not None
-    # 00:00-05:00 belongs to the occurrence of the day before, then one per day.
-    assert floor.period[0] == 0 and floor.period[4] == 0
-    assert floor.period[5] == 1 and floor.period[28] == 1
-    assert floor.period[29] == 2 and floor.period[48] == 2
-    assert floor.periods == 3
+    # 00:00-05:00 belongs to the occurrence of the day before, then one per day; the boundary
+    # where one ends and the next starts belongs to both.
+    assert _members(floor, 0) == list(range(0, 6))
+    assert _members(floor, 1) == list(range(5, 30))
+    assert _members(floor, 2) == list(range(29, 49))
+    assert floor.count == 3 and floor.running_period == 0
 
 
 def test_planning_floor_on_quarter_hours_and_window_values() -> None:
@@ -87,8 +112,8 @@ def test_planning_floor_on_quarter_hours_and_window_values() -> None:
     floor = planning_floor(windows, None, slot0, 12, 900, low_percent=10.0, high_percent=25.0)
     assert floor is not None
     # 05:00-06:00 are slots 4 ... 7, the end boundary is 8; the value is capped at 25 %.
-    assert [b for b, p in enumerate(floor.period) if p == 0] == [4, 5, 6, 7, 8]
-    assert floor.floor_percent[4] == 25.0
+    assert _members(floor, 0) == [4, 5, 6, 7, 8]
+    assert floor.floor_at(4) == 25.0
 
 
 def test_no_occurrence_in_the_run() -> None:
@@ -98,40 +123,140 @@ def test_no_occurrence_in_the_run() -> None:
     assert planning_floor(default_reserve_time_windows(), None, slot0, 24, 3600) is None
 
 
-def test_shortfall_is_the_largest_per_period() -> None:
-    floor = PlanningFloor(
-        floor_percent=(50.0, 50.0, 50.0, 0.0, 50.0, 50.0), period=(0, 0, 0, -1, 1, 1)
+def test_an_overlapping_window_does_not_split_the_longer_one() -> None:
+    """12-13 h at 70 % listed before 06-22 h at 50 %: two periods, each counted once."""
+    slot0 = to_datetime(f"{DAY}T00:00:00", in_timezone=BERLIN)
+    windows = ValueTimeWindowSequence.model_validate(
+        {
+            "windows": [
+                {"start_time": "12:00", "duration": "1 hour", "value": 70},
+                {"start_time": "06:00", "duration": "16 hours", "value": 50},
+            ]
+        }
     )
+    floor = planning_floor(windows, None, slot0, 24, 3600)
+    assert floor is not None and floor.count == 2
+    day = floor.periods[floor.boundaries.index(6)]
+    noon = 1 - day
+    # 06-22 h has every slot outside 12-13 h, the end boundaries of both pieces included.
+    assert _members(floor, day) == [*range(6, 13), *range(13, 23)]
+    assert _members(floor, noon) == [12, 13]
+    soc = [60.0] * 25
+    soc[10], soc[18] = 40.0, 45.0  # two dips in the 06-22 h window
+    shortfall = planning_floor_shortfall(floor, soc)
+    assert shortfall[day] == pytest.approx(10.0)  # the largest one, once
+    assert shortfall[noon] == pytest.approx(10.0)  # 70 - 60
+
+
+def test_the_end_of_a_window_counts_for_it_where_the_next_one_starts() -> None:
+    """06-07 h at 60 % then 07-08 h at 20 %: discharging to 20 % in the first hour costs."""
+    slot0 = to_datetime(f"{DAY}T06:00:00", in_timezone=BERLIN)
+    windows = ValueTimeWindowSequence.model_validate(
+        {
+            "windows": [
+                {"start_time": "06:00", "duration": "1 hour", "value": 60},
+                {"start_time": "07:00", "duration": "1 hour", "value": 20},
+            ]
+        }
+    )
+    floor = planning_floor(windows, None, slot0, 2, 3600)
+    assert floor is not None
+    assert _members(floor, 0) == [0, 1] and _members(floor, 1) == [1, 2]
+    assert floor.floor_at(1) == 60.0
+    assert planning_floor_shortfall(floor, [60.0, 20.0, 20.0]) == [40.0, 0.0]
+
+
+def test_shortfall_is_the_largest_per_period() -> None:
+    floor = _floor([(0, 0, 50.0), (1, 0, 50.0), (2, 0, 50.0), (4, 1, 50.0), (5, 1, 50.0)])
     assert planning_floor_shortfall(floor, [45.0, 30.0, 40.0, 5.0, 60.0, 55.0]) == [20.0, 0.0]
 
 
-def test_running_occurrence_is_relaxed_to_the_free_minimum() -> None:
-    floor = PlanningFloor(
-        floor_percent=(50.0, 50.0, 50.0, 0.0, 50.0, 50.0), period=(0, 0, 0, -1, 1, 1)
-    )
-    relaxed = relax_running_occurrence(floor, [57.0, 48.0, 40.0, 35.0, 30.0, 25.0])
-    # The running occurrence takes the lowest free SoC (40 %); the next one keeps 50 %.
-    assert relaxed.floor_percent == (40.0, 40.0, 40.0, 0.0, 50.0, 50.0)
-    assert relaxed.period == floor.period
-    # Free minimum above the floor: nothing changes.
-    assert relax_running_occurrence(floor, [80.0] * 6) == floor
-    # No occurrence running at the start: nothing changes.
-    later = PlanningFloor(floor_percent=(0.0, 50.0, 50.0), period=(-1, 0, 0))
-    assert relax_running_occurrence(later, [20.0, 20.0, 20.0]) is later
+# --- used floor: carried from run to run ---------------------------------------
+
+KEY = (0, to_datetime(f"{DAY}T05:00:00", in_timezone=BERLIN))
+
+
+def _memory(floor: float = 50.0) -> ReserveMemory:
+    """The last run planned 60 % now (t=100) and 55 % one hour later."""
+    return ReserveMemory(times=(100.0, 3700.0), soc_percent=(60.0, 55.0), floors={KEY: floor})
+
+
+def test_carried_floor_follows_the_deviation_from_the_last_plan() -> None:
+    memory = _memory()
+    # The plan was followed: the full floor, also where it planned a refill below it.
+    assert carried_floor(memory, KEY, 100.0, 60.0, 50.0, 10.0) == pytest.approx(50.0)
+    # 10 points less than planned: the floor drops by 10 points.
+    assert carried_floor(memory, KEY, 100.0, 50.0, 50.0, 10.0) == pytest.approx(40.0)
+    # Between two boundaries the expected SoC is interpolated (57.5 % half way).
+    assert carried_floor(memory, KEY, 1900.0, 52.5, 50.0, 10.0) == pytest.approx(45.0)
+    # A floor used in an earlier run stays used, and more than planned gives some back.
+    assert carried_floor(_memory(40.0), KEY, 100.0, 60.0, 50.0, 10.0) == pytest.approx(40.0)
+    assert carried_floor(_memory(40.0), KEY, 100.0, 65.0, 50.0, 10.0) == pytest.approx(45.0)
+    assert carried_floor(_memory(40.0), KEY, 100.0, 90.0, 50.0, 10.0) == pytest.approx(50.0)
+    # Not below the minimum SoC.
+    assert carried_floor(memory, KEY, 100.0, 5.0, 50.0, 10.0) == pytest.approx(10.0)
+
+
+def test_carried_floor_without_a_usable_last_plan_is_the_full_floor() -> None:
+    assert carried_floor(None, KEY, 100.0, 20.0, 50.0, 10.0) == 50.0
+    # The last plan does not cover now.
+    assert carried_floor(_memory(), KEY, 5000.0, 20.0, 50.0, 10.0) == 50.0
+    # Another occurrence: the floor of the last one does not carry over.
+    other = (0, to_datetime("2026-11-21T05:00:00", in_timezone=BERLIN))
+    assert carried_floor(_memory(30.0), other, 100.0, 60.0, 50.0, 10.0) == 50.0
+
+
+def test_auto_value_lies_between_the_cheap_refill_and_the_expensive_price() -> None:
+    # 16.5 / 26.5 ct, round trip 0.9: refill 18.33 ct, value halfway to 26.5 ct.
+    value = auto_reserve_value([CHEAP, EXPENSIVE], [7e-5], 0.9, 0.95)
+    assert value == pytest.approx((CHEAP / 0.9 + EXPENSIVE) / 2 * 1000)
+    assert CHEAP / 0.9 * 1000 < value < EXPENSIVE * 1000
+
+
+def test_auto_value_with_a_flat_price_only_pays_for_pv_surplus() -> None:
+    value = auto_reserve_value([1e-4] * 24, [7e-5] * 24, 0.9, 0.95)
+    assert 7e-5 / 0.95 * 1000 < value < 1e-4 / 0.9 * 1000
+    # A feed-in tariff above the refill: nothing pays, the reserve has no value.
+    assert auto_reserve_value([1e-4] * 24, [1.2e-4] * 24, 0.9, 0.95) == 0.0
+    assert auto_reserve_value([], [], 0.9, 0.95) == 0.0
+
+
+# --- the requirement of the planners ---------------------------------------------
 
 
 def test_planner_requirement_sits_where_the_plan_is_closest_to_the_floor() -> None:
-    floor_wh = np.array([0.0, 500.0, 500.0, 500.0, 0.0])
-    period = np.array([-1, 0, 0, 0, -1])
-    required = planning_floor_requirement(floor_wh, period, np.array([600.0, 700, 520, 650]), 600)
+    boundary = np.array([1, 2, 3])
+    period = np.array([0, 0, 0])
+    floor_wh = np.array([500.0, 500.0, 500.0])
+    required = planning_floor_requirement(
+        boundary, period, floor_wh, np.array([600.0, 700, 520, 650]), 600
+    )
     assert required.tolist() == [0.0, 0.0, 500.0, 0.0, 0.0]
+
+
+def test_planner_requirement_placements_where_the_plan_holds_its_minimum() -> None:
+    boundary = np.array([1, 2, 3, 4])
+    period = np.array([0, 0, 0, 0])
+    floor_wh = np.full(4, 500.0)
+    soc = np.array([600.0, 400, 300, 300])
+    first = planning_floor_requirement(boundary, period, floor_wh, soc, 300.0, "first")
+    last = planning_floor_requirement(boundary, period, floor_wh, soc, 300.0, "last")
+    tied = planning_floor_requirement(boundary, period, floor_wh, soc, 300.0, "all")
+    whole = planning_floor_requirement(boundary, period, floor_wh, soc, 300.0, "period")
+    assert first.tolist() == [0.0, 0.0, 500.0, 0.0, 0.0]
+    assert last.tolist() == [0.0, 0.0, 0.0, 0.0, 500.0]
+    assert tied.tolist() == [0.0, 0.0, 500.0, 500.0, 500.0]
+    assert whole.tolist() == [0.0, 500.0, 500.0, 500.0, 500.0]
 
 
 def test_planner_requirement_counts_the_measured_shortfall_once() -> None:
     """Started below the floor: only going lower than the start costs anything."""
-    floor_wh = np.array([500.0, 500.0, 500.0])
+    boundary = np.array([0, 1, 2])
     period = np.array([0, 0, 0])
-    required = planning_floor_requirement(floor_wh, period, np.array([400.0, 380.0]), 450.0)
+    floor_wh = np.array([500.0, 500.0, 500.0])
+    required = planning_floor_requirement(
+        boundary, period, floor_wh, np.array([400.0, 380.0]), 450.0
+    )
     # 100 Wh are missing at the start already; boundary 1 is the lowest after it.
     assert required.tolist() == [0.0, 400.0, 0.0]
 
@@ -150,6 +275,21 @@ def test_reserve_mode_defaults_to_window() -> None:
     assert _settings(reserve_mode="planning_floor").reserve_mode == "planning_floor"
     with pytest.raises(ValidationError):
         _settings(reserve_mode="floor")
+
+
+def test_reserve_value_defaults_to_auto() -> None:
+    assert OptimizationCommonSettings().penalties["battery_reserve_value"] == "auto"
+
+
+@pytest.mark.parametrize("value", ["auto", "AUTO", 0, 0.25, "0.3"])
+def test_reserve_value_accepts_auto_and_prices(value: Any) -> None:
+    OptimizationCommonSettings(penalties={"battery_reserve_value": value})
+
+
+@pytest.mark.parametrize("value", [-0.1, float("nan"), float("inf"), "cheap"])
+def test_reserve_value_rejects_negative_and_non_finite_values(value: Any) -> None:
+    with pytest.raises(ValidationError):
+        OptimizationCommonSettings(penalties={"battery_reserve_value": value})
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +330,7 @@ def test_the_penalty_counts_the_largest_shortfall_once_per_period() -> None:
     plan = _discharging(problem)
     result = simulate(problem, plan)
     soc = [*result.soc_pct[0].tolist(), result.final_soc_wh[0] / 100.0]
-    floor = PlanningFloor(floor_percent=(45.0,) * 5, period=(0, 0, 1, 1, 1))
+    floor = _floor([(0, 0, 45.0), (1, 0, 45.0), (2, 1, 45.0), (3, 1, 45.0), (4, 1, 45.0)])
     settings = ObjectiveSettings(planning_floors=(floor,), reserve_value_eur_per_kwh=0.2)
     breakdown = Objective(problem, settings).evaluate(plan, result)
     # Period 0: 45 - 50 < 0, none. Period 1: 45 - soc[4] percent points of 10 kWh at 0.2 EUR.
@@ -213,13 +353,48 @@ def test_partial_evaluation_counts_earlier_boundaries_of_the_period() -> None:
     full = simulate(problem, plan)
     soc = [*full.soc_pct[0].tolist(), full.final_soc_wh[0] / 100.0]
     assert soc[1] < min(soc[2:])  # the lowest point lies before slot 2
-    floor = PlanningFloor(floor_percent=(55.0,) * 5, period=(0, 0, 0, 0, 0))
+    floor = _floor([(boundary, 0, 55.0) for boundary in range(5)])
     objective = Objective(problem, ObjectiveSettings(planning_floors=(floor,)))
     whole = objective.evaluate(plan, full).reserve_penalty_eur
     assert whole == pytest.approx((55.0 - soc[1]) / 100.0 * 10.0 * 0.2)
     partial = simulate(problem, plan, 2, full.soc_wh[:, 2])
     tail = objective.evaluate(plan, partial, full.soc_pct[:, :2]).reserve_penalty_eur
     assert tail == pytest.approx(whole)
+
+
+def test_the_value_of_a_floor_takes_precedence_over_the_settings() -> None:
+    problem = _problem(60.0, 1000.0)
+    plan = _discharging(problem)
+    result = simulate(problem, plan)
+    floor = _floor([(boundary, 0, 45.0) for boundary in range(5)])
+    shared = Objective(problem, ObjectiveSettings(planning_floors=(floor,)))
+    own = PlanningFloor(floor.boundaries, floor.periods, floor.percents, value_eur_per_kwh=0.4)
+    doubled = Objective(problem, ObjectiveSettings(planning_floors=(own,)))
+    assert doubled.evaluate(plan, result).reserve_penalty_eur == pytest.approx(
+        2 * shared.evaluate(plan, result).reserve_penalty_eur
+    )
+    bad = PlanningFloor(floor.boundaries, floor.periods, floor.percents, value_eur_per_kwh=-1.0)
+    with pytest.raises(ValueError):
+        Objective(problem, ObjectiveSettings(planning_floors=(bad,)))
+
+
+def test_discharge_flag_stays_false_in_a_full_charge_hold() -> None:
+    """Held slots of a full charge are no holds for the reserve."""
+    base = _problem(60.0, 1000.0)
+    battery = dataclasses.replace(base.batteries[0], full_charge_hold_slots=2)
+    problem = dataclasses.replace(base, batteries=(battery,))
+    plan = Plan.idle(problem)
+    plan.battery_discharge_limit[0, :] = 0.0
+    floor = _floor([(boundary, 0, 55.0) for boundary in range(5)])
+    objective = Objective(problem, ObjectiveSettings(planning_floors=(floor,)))
+    flags = reserve_discharge_allowed(problem, objective, plan, SearchSettings())
+    assert not flags[0][:2].any()
+    # Without the hold the same slots are holds for the reserve.
+    free = dataclasses.replace(base, batteries=(dataclasses.replace(battery, full_charge_hold_slots=0),))
+    unheld = reserve_discharge_allowed(
+        free, Objective(free, ObjectiveSettings(planning_floors=(floor,))), plan, SearchSettings()
+    )
+    assert unheld[0][:2].all()
 
 
 def test_without_planning_floor_the_objective_is_unchanged() -> None:
@@ -256,31 +431,36 @@ FLOOR: dict[str, Any] = {
 }
 
 
-def _forecasts(pv_w: Optional[dict[int, float]] = None) -> dict[str, Any]:
+def _two_prices(hour: int) -> float:
+    return CHEAP if hour % 24 < 5 else EXPENSIVE
+
+
+def _forecasts(
+    pv_w: Optional[dict[int, float]] = None,
+    price: Callable[[int], float] = _two_prices,
+) -> dict[str, Any]:
     """Hourly series from local midnight of DAY (the request reads them from there)."""
     hours = 48
     return {
         "pv_forecast_wh": [(pv_w or {}).get(hour % 24, 0.0) for hour in range(hours)],
         "total_load": [LOAD_W] * hours,
-        "electricity_price_per_wh": [
-            CHEAP if hour % 24 < 5 else EXPENSIVE for hour in range(hours)
-        ],
+        "electricity_price_per_wh": [price(hour) for hour in range(hours)],
         "feed_in_tariff_per_wh": [0.00007] * hours,
     }
 
 
-async def _plan(
+async def _task(
     config_eos: ConfigEOS,
     soc: float,
     *,
     hour: int = 0,
     battery: Optional[dict[str, Any]] = None,
-    value: Optional[float] = None,
+    value: Any = "auto",
     pv_w: Optional[dict[int, float]] = None,
+    price: Callable[[int], float] = _two_prices,
 ) -> Any:
-    extra: dict[str, Any] = {}
-    if value is not None:
-        extra["optimization"] = {
+    extra: dict[str, Any] = {
+        "optimization": {
             "algorithm": "OHMRAKEL42",
             "genetic": {
                 "horizon_hours": 24,
@@ -290,7 +470,8 @@ async def _plan(
             },
             "penalties": {"battery_reserve_value": value},
         }
-    task = await resolve_task(
+    }
+    return await resolve_task(
         config_eos,
         {
             "batteries": {"storage": {**BATTERY, **(battery or {})}},
@@ -298,11 +479,15 @@ async def _plan(
         },
         {"storage": soc},
         horizon=24,
-        forecasts=_forecasts(pv_w),
+        forecasts=_forecasts(pv_w, price),
         start=f"{DAY}T{hour:02d}:00:00+01:00",
         extra=extra,
     )
-    return task, run_planning(task)
+
+
+async def _plan(config_eos: ConfigEOS, soc: float, previous: Any = None, **kwargs: Any) -> Any:
+    task = await _task(config_eos, soc, **kwargs)
+    return task, run_planning(task, previous)
 
 
 def _soc(outcome: Any) -> list[float]:
@@ -315,12 +500,17 @@ def _soc(outcome: Any) -> list[float]:
 async def test_planning_floor_reaches_the_task_without_a_discharge_floor(
     config_eos: ConfigEOS, fake_measurement: Any
 ) -> None:
-    task, _ = await _plan(config_eos, 30.0, battery=FLOOR)
+    task = await _task(config_eos, 30.0, battery=FLOOR)
     assert task.objective.reserve_targets == (None,)
     (floor,) = task.objective.planning_floors
-    assert floor is not None and floor.periods == 1
+    assert floor is not None and floor.count == 1
     assert task.problem.batteries[0].discharge_floor_pct is None
-    assert task.objective.reserve_value_eur_per_kwh == pytest.approx(0.2)
+    # "auto": between the cheap refill and the expensive price.
+    unit = task.problem.batteries[0]
+    refill = CHEAP / (unit.charging_efficiency * unit.discharging_efficiency) * 1000
+    assert floor.value_eur_per_kwh == pytest.approx((refill + EXPENSIVE * 1000) / 2)
+    fixed = await _task(config_eos, 30.0, battery=FLOOR, value=0.2)
+    assert fixed.objective.planning_floors[0].value_eur_per_kwh == pytest.approx(0.2)
 
 
 @pytest.mark.asyncio
@@ -369,51 +559,100 @@ async def test_night_charge_keeps_the_lowest_point_of_the_day_at_the_floor(
 
 
 @pytest.mark.asyncio
-async def test_running_occurrence_floor_is_relaxed_in_the_task(
+async def test_first_run_inside_the_window_uses_the_full_floor(
     config_eos: ConfigEOS, fake_measurement: Any
 ) -> None:
-    """At 16:00 with 57 % the battery covers the load down to about 40 % by midnight."""
-    task, _ = await _plan(config_eos, 57.0, hour=16, battery=FLOOR)
+    """Without a last plan nothing tells used reserve from planned discharge."""
+    task = await _task(config_eos, 57.0, hour=16, battery=FLOOR)
+    assert carry_planning_floors(task, None) is task
     (floor,) = task.objective.planning_floors
-    assert floor is not None and floor.periods == 2
-    # 16:00 ... 24:00 (boundaries 0 ... 8): the free minimum; from 05:00 (13) the full floor.
-    running = floor.floor_percent[:9]
-    assert len(set(running)) == 1 and 35.0 < running[0] < 45.0
-    assert floor.floor_percent[13:] == (50.0,) * (len(floor.floor_percent) - 13)
+    assert floor is not None and floor.count == 2 and floor.running_period == 0
+    assert set(floor.percents) == {50.0}
+
+
+async def _followed(config_eos: ConfigEOS, task: Any, outcome: Any, hour: int, **kwargs: Any) -> Any:
+    """The task one hour later, the plan followed exactly, with the warm start of the last run.
+
+    As in the energy management, the warm start comes from the outcome's task (with the floor
+    the run used).
+    """
+    capacity = task.problem.batteries[0].capacity_wh
+    soc = float(outcome.result.soc_wh[0, 1] / capacity * 100)
+    previous = warm_start_of(outcome.task, outcome.plan)
+    return soc, await _task(config_eos, soc, hour=hour, **kwargs), previous
+
+
+@pytest.mark.asyncio
+async def test_a_followed_plan_keeps_the_floor_with_a_refill_inside_the_window(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """Review point 1: a cheap slot inside the window refills; following the plan is no use.
+
+    10 ct 00-05 h, 13 ct 11-15 h, 30 ct otherwise. The battery dips below the floor before the
+    noon refill without anything unplanned happening: the floor of the running occurrence stays.
+    """
+
+    def price(hour: int) -> float:
+        hour %= 24
+        return 0.0001 if hour < 5 else 0.00013 if 11 <= hour < 15 else 0.0003
+
+    task, outcome = await _plan(config_eos, 30.0, hour=4, battery=FLOOR, price=price)
+    for hour in range(5, 9):
+        soc, task, previous = await _followed(
+            config_eos, task, outcome, hour, battery=FLOOR, price=price
+        )
+        carried = carry_planning_floors(task, previous)
+        (floor,) = carried.objective.planning_floors
+        assert floor is not None
+        assert floor.period_floor(floor.running_period) == pytest.approx(50.0, abs=0.01)
+        outcome = run_planning(task, previous)
 
 
 @pytest.mark.asyncio
 async def test_used_floor_is_not_held_nor_refilled_at_the_expensive_price(
     config_eos: ConfigEOS, fake_measurement: Any
 ) -> None:
-    """The example of the issue: a 3 kWh dryer at 15:00, the run at 16:00 starts at 57 %.
+    """The example of the issue: a 3 kWh dryer at 15:00 that the plan did not contain.
 
-    The battery keeps covering the load below the floor (no hold, no import at 26.5 ct to
-    refill) and is refilled in the next night for the next day.
+    The run at 16:00 measures 3 kWh (10.2 points) less than the 15:00 plan expected. The floor
+    of the day drops by that, so the battery keeps covering the load (no hold, no import at
+    26.5 ct to refill) and is refilled in the next night for the next day.
     """
-    task, outcome = await _plan(config_eos, 57.0, hour=16, battery=FLOOR)
+    task15, outcome15 = await _plan(config_eos, 75.0, hour=15, battery=FLOOR)
+    capacity = task15.problem.batteries[0].capacity_wh
+    expected = float(outcome15.result.soc_wh[0, 1] / capacity * 100)
+    measured = expected - 3000.0 / capacity * 100
+    previous = warm_start_of(outcome15.task, outcome15.plan)
+    task, outcome = await _plan(config_eos, measured, previous, hour=16, battery=FLOOR)
+    (floor,) = outcome.task.objective.planning_floors
+    assert floor is not None
+    assert floor.period_floor(0) == pytest.approx(50.0 - (expected - measured), abs=0.01)
+    assert floor.period_floor(1) == 50.0  # the next occurrence: the full floor
     soc = _soc(outcome)
     plan = outcome.plan
     # 16:00 ... 24:00 are slots 0 ... 7, the night 00:00-05:00 slots 8 ... 12.
     assert plan.battery_grid_charge[0, :8].sum() == 0.0
     assert (plan.battery_discharge_limit[0, :8] > 0.0).all()
-    assert 35.0 < soc[8] < 45.0
+    assert soc[8] < 45.0
     assert plan.battery_grid_charge[0, 8:13].sum() > 0.0
     assert min(soc[13:]) >= 50.0 - 2.5
     frame = outcome.optimization_solution.solution.to_dataframe()
     assert frame["storage_discharge_allowed"].iloc[:8].eq(1.0).all()
     assert check_plan(task.problem, plan, task.space, task.search) == []
+    # The used floor stays used in the following run of the same occurrence.
+    _, task17, previous17 = await _followed(config_eos, task, outcome, 17, battery=FLOOR)
+    (floor17,) = carry_planning_floors(task17, previous17).objective.planning_floors
+    assert floor17 is not None
+    assert floor17.period_floor(0) == pytest.approx(floor.period_floor(0), abs=0.01)
 
 
 @pytest.mark.asyncio
 async def test_kept_floor_is_held_when_going_below_costs_more(
     config_eos: ConfigEOS, fake_measurement: Any
 ) -> None:
-    """Started at the floor at 16:00 with no load left to cover: the floor stays."""
+    """Without a last plan the full floor applies: started at 50 % at 16:00 the plan holds it."""
     _, outcome = await _plan(config_eos, 50.0, hour=16, battery=FLOOR)
-    # The free minimum is below 50 % here too, so the running occurrence is relaxed ...
-    assert (outcome.plan.battery_discharge_limit[0, :8] > 0.0).all()
-    # ... but the next occurrence is refilled to the full floor.
+    assert min(_soc(outcome)[:9]) >= 50.0 - 2.5
     assert min(_soc(outcome)[13:]) >= 50.0 - 2.5
 
 
@@ -421,9 +660,9 @@ async def test_kept_floor_is_held_when_going_below_costs_more(
 async def test_a_value_below_the_refill_price_does_not_refill(
     config_eos: ConfigEOS, fake_measurement: Any
 ) -> None:
-    """The value decides: at 0.10 EUR/kWh a night refill at 16.5 ct / 0.9 does not pay."""
+    """The value decides: at 0.10 EUR/kWh a night refill at 16.5 ct does not pay."""
+    _, plain = await _plan(config_eos, 30.0)  # first: the settings of a run carry over
     _, cheap = await _plan(config_eos, 30.0, battery=FLOOR, value=0.10)
-    _, plain = await _plan(config_eos, 30.0)
     assert min(_soc(cheap)[5:]) < 20.0
     assert cheap.plan.battery_grid_charge.sum() == pytest.approx(
         plain.plan.battery_grid_charge.sum(), abs=0.5
@@ -471,6 +710,59 @@ async def test_slots_held_only_for_the_floor_allow_discharging(
     assert (allowed[:6][held[:6]] == 1.0).all()
     # The instructions keep the mode of the plan; only the flag tells the executor.
     assert frame["storage_non_export_op_mode"].to_numpy()[:6][held[:6]].max() == 1.0
+
+
+def _flat(hour: int) -> float:
+    return 0.0001
+
+
+@pytest.mark.asyncio
+async def test_a_fixed_value_above_a_flat_price_refills_the_floor(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """Review point 2: 10 ct all day, value 0.20 EUR/kWh, start at 30 %.
+
+    The plan sits at its lowest SoC at many boundaries; the search tries more than the first of
+    them and finds the refill that the objective prefers.
+    """
+    task, outcome = await _plan(config_eos, 30.0, battery=FLOOR, value=0.2, price=_flat)
+    assert outcome.plan.battery_grid_charge[0].sum() > 0.0
+    assert min(_soc(outcome)[5:]) >= 50.0 - 2.5
+    objective = Objective(task.problem, task.objective)
+    idle = Plan.idle(task.problem)
+    without_refill = objective.evaluate(idle, simulate(task.problem, idle)).total_eur
+    assert outcome.solution.objective["total_eur"] < without_refill
+
+
+@pytest.mark.asyncio
+async def test_the_auto_value_never_refills_from_the_grid_at_a_flat_price(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """A grid refill at a flat price costs more than the consumption it covers would later."""
+    _, outcome = await _plan(config_eos, 30.0, battery=FLOOR, price=_flat)
+    assert outcome.plan.battery_grid_charge.sum() == 0.0
+    # PV surplus still refills it.
+    sunny = {hour: 4000.0 for hour in range(10, 15)}
+    _, sun = await _plan(config_eos, 30.0, battery=FLOOR, price=_flat, pv_w=sunny)
+    assert sun.plan.battery_grid_charge.sum() == 0.0
+    assert max(_soc(sun)[10:16]) > 50.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("soc", [49.95, 50.0, 50.2])
+async def test_window_mode_flag_is_true_where_the_battery_is_held_for_the_reserve(
+    config_eos: ConfigEOS, fake_measurement: Any, soc: float
+) -> None:
+    """Review point 3: the trial runs without the discharge floor of the window reserve."""
+    window = {"reserve_soc_percentage": 50, "reserve_soc_time_windows": DAY_WINDOW}
+    _, outcome = await _plan(config_eos, soc, hour=8, battery=window)
+    plan = outcome.plan
+    frame = outcome.optimization_solution.solution.to_dataframe()
+    # 08:00 ... 24:00: held at the reserve or discharging, the battery may cover more load;
+    # slots that charge back to the reserve from the grid are no holds.
+    free = (plan.battery_grid_charge[0, :16] == 0.0) & (plan.battery_export[0, :16] == 0.0)
+    assert free.sum() >= 14
+    assert (frame["storage_discharge_allowed"].to_numpy()[:16][free] == 1.0).all()
 
 
 @pytest.mark.asyncio

@@ -7,10 +7,12 @@ would be read; everything else comes from the configuration.
 
 """
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Optional
 
 import numpy as np
+from loguru import logger
 from pydantic import ConfigDict, Field
 
 from akkudoktoreos.core.coreabc import (
@@ -21,12 +23,7 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
-from akkudoktoreos.optimization.kernel.problem import (
-    GridConnection,
-    Plan,
-    PlanningProblem,
-)
-from akkudoktoreos.optimization.kernel.simulate import simulate
+from akkudoktoreos.optimization.kernel.problem import GridConnection, PlanningProblem
 from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
     TerminalValueSettings,
@@ -45,7 +42,7 @@ from akkudoktoreos.optimization.request.thermal import (
     ThermalDeviceInfo,
     ThermalResolver,
 )
-from akkudoktoreos.optimization.reserve import PlanningFloor, relax_running_occurrence
+from akkudoktoreos.optimization.reserve import PlanningFloor, auto_reserve_value
 from akkudoktoreos.optimization.search.actions import export_possible
 from akkudoktoreos.optimization.search.settings import (
     ApplianceSchedule,
@@ -244,28 +241,37 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
     def _planning_floors(
         self, devices: ElectricDevices, problem: PlanningProblem
     ) -> tuple[Optional[PlanningFloor], ...]:
-        """Return the soft reserves with the running window occurrence relaxed.
+        """Return the soft reserves with the value of each battery.
 
-        The floor of the occurrence running at the start is lowered to the lowest state of
-        charge the battery reaches covering the forecast load without grid charging (see
-        ``relax_running_occurrence``). That trajectory is the simulation of the idle plan:
-        batteries discharge and charge from PV, appliance runs in progress count, cycles the
-        plan has yet to place, vehicles and heat do not.
+        ``optimization.penalties.battery_reserve_value`` is a price per kWh, or ``"auto"``
+        (default): the value is then derived from the prices of the run and the efficiency of the
+        battery (``auto_reserve_value``). The reserve already used in the running window is
+        carried by the planner (``carry_planning_floors``).
         """
         floors = tuple(devices.planning_floors)
-        if not any(floor is not None and floor.period and floor.period[0] >= 0 for floor in floors):
+        if not any(floor is not None for floor in floors):
             return floors
-        free = simulate(problem, Plan.idle(problem))
-        relaxed: list[Optional[PlanningFloor]] = []
+        setting = self.config.optimization.penalties.get("battery_reserve_value", "auto")
+        valued: list[Optional[PlanningFloor]] = []
         for index, floor in enumerate(floors):
             if floor is None:
-                relaxed.append(None)
+                valued.append(None)
                 continue
-            capacity = problem.batteries[index].capacity_wh
-            final = float(free.final_soc_wh[index] / capacity * 100) if capacity > 0 else 0.0
-            soc = [*np.asarray(free.soc_pct[index], dtype=float).tolist(), final]
-            relaxed.append(relax_running_occurrence(floor, soc))
-        return tuple(relaxed)
+            if str(setting).strip().lower() == "auto":
+                unit = problem.batteries[index]
+                value = auto_reserve_value(
+                    problem.import_price_per_wh,
+                    problem.feed_in_tariff_per_wh,
+                    unit.charging_efficiency * unit.discharging_efficiency,
+                    unit.charging_efficiency,
+                )
+                logger.debug(
+                    "Soft reserve value of battery {}: {:.4f} EUR/kWh (auto).", index, value
+                )
+            else:
+                value = float(setting)
+            valued.append(replace(floor, value_eur_per_kwh=value))
+        return tuple(valued)
 
     def _objective(
         self,
@@ -333,7 +339,6 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             full_charge_miss_eur_per_pct=float(penalties.get("battery_full_charge_miss", 10)),
             reserve_miss_eur_per_pct_h=float(penalties.get("battery_reserve_miss", 10)),
             planning_floors=self._planning_floors(devices, problem),
-            reserve_value_eur_per_kwh=float(penalties.get("battery_reserve_value", 0.2)),
             ac_break_even_factor=float(penalties.get("ac_charge_break_even", 1.0)),
             import_limit_eur_per_kwh=limits.import_limit_penalty_eur_per_kwh,
             thermal=thermal_prices,

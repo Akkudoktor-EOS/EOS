@@ -462,35 +462,42 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
 
 - Each occurrence of a reserve window (for example 06:00-22:00 of one day) is one period. The plan
   should keep its lowest planned state of charge in that period at or above the reserve. A
-  shortfall costs `optimization.penalties.battery_reserve_value` (default `0.2`, in EUR per kWh)
-  times the largest shortfall of the period, once per period and not per slot.
+  shortfall costs `optimization.penalties.battery_reserve_value` (EUR per kWh) times the largest
+  shortfall of the period, once per period and not per slot. Overlapping windows count once
+  where they overlap: the first window of the list that contains a time applies, as for the
+  window reserve.
 - Planned discharge is not limited, so no slot is held at the reserve by the battery itself. The
   plan refills the reserve where that is cheaper than the value: in cheap slots (counting the
   round-trip losses) or from PV surplus that arrives before the lowest point of the period. It does
   not refill it at a price above the value, and before a sunny day it leaves room for the PV
   instead of charging from the grid.
-- A reserve that consumption the plan did not contain has used up is not held. For the window
-  occurrence that is already running when the plan starts, the reserve drops to the lowest state of
-  charge the battery reaches in the rest of that occurrence if it keeps covering the forecast load
-  (PV charging on, no grid charging). So the battery keeps covering the load and is not refilled at
-  the expensive price on the same day; the next occurrence uses the full reserve again and is
-  refilled at the next cheap price. If everything went as planned, that lowest state of charge is
-  the reserve itself and nothing changes. The calculation counts the forecast load and appliance
-  runs in progress, not appliance cycles or vehicle charging the plan has yet to place.
+- Reserve that consumption the plan did not expect has used is not held. Each run compares the
+  measured state of charge with the one the last plan expected for now; the reserve of the window
+  occurrence that is running drops by the difference (and rises again, up to the full reserve,
+  where more is measured than expected). So the battery keeps covering the load and is not
+  refilled at the expensive price on the same day; the next occurrence uses the full reserve
+  again and is refilled at the next cheap price. A plan that is followed keeps the reserve,
+  including a refill it placed inside the window. Without a last plan (the first run after a
+  start) the full reserve applies.
 
-Choose the value between the cheap and the expensive import price (each divided by the round-trip
-efficiency of the battery): above the cheap price, so the reserve is refilled in the cheap slots,
-and below the expensive price, so it is never refilled there. With 16.5 ct at night and 26.5 ct
-during the day, 0.20 EUR per kWh refills the reserve at night only. The window decides where the
-lowest point is looked for: a window that starts after the cheap night (for example 05:00 for 19
-hours) checks the day after the night charge. A window that would start at midnight would count
-the hours before the night charge as well.
+`battery_reserve_value` is `"auto"` by default: the value follows the import prices of the run and
+the efficiency of the battery. Where the most expensive price is above the cheapest one divided by
+the round-trip efficiency, the value lies halfway between the two: the reserve is refilled in the
+cheap slots and never at the expensive price. With a flat price a grid refill costs more than the
+consumption it covers would cost from the grid later, so the value lies between the feed-in tariff
+(divided by the charging efficiency) and the price: only PV surplus refills the reserve. A number
+sets a fixed value instead; choose it between the cheap and the expensive import price (each
+divided by the round-trip efficiency of the battery). The window decides where the lowest point is
+looked for: a window that starts after the cheap night (for example 05:00 for 19 hours) checks the
+day after the night charge. A window that would start at midnight would count the hours before the
+night charge as well.
 
 Every battery with a reserve (either mode) gets the solution column `<id>_discharge_allowed` (1.0 or
 0.0 per slot), and the Home Assistant battery instruction entity gets the attribute
 `discharge_allowed`. It is true where the plan lets the battery discharge, and also where the plan
 holds it (`NON_EXPORT` or `IDLE`) only for its reserve, i.e. where discharging in that slot alone
-would cost less without the reserve. An executor that follows only the operation mode blocks
+would cost less without the reserve (the battery's discharge floor of the window reserve left out).
+It stays false in the slots of a full charge hold. An executor that follows only the operation mode blocks
 discharge in such a slot; one that reads the flag lets the battery cover unplanned consumption.
 
 ```json
@@ -511,7 +518,7 @@ discharge in such a slot; one that reads the flag lets the battery cover unplann
         }
     },
     "optimization": {
-        "penalties": {"battery_reserve_value": 0.2}
+        "penalties": {"battery_reserve_value": "auto"}
     }
 }
 ```

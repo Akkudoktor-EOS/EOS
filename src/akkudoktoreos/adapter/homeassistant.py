@@ -647,11 +647,14 @@ class HomeAssistantAdapter(AdapterProvider):
             # Currently active optimization solution
             optimization_solution = self.ems.optimization_solution()
             entity_ids = self.config.adapter.homeassistant.solution_entity_ids
-            # Row of the current slot, also read for the battery instructions below.
+            # Row of the current slot, also read for the battery instructions below; the row and
+            # the active instructions are read for the same moment.
+            moment = to_datetime()
             row: Optional[pd.Series] = None
             if optimization_solution:
                 df = optimization_solution.solution.to_dataframe()
                 now = pd.Timestamp.now(tz=df.index.tz)
+                moment = to_datetime(now.to_pydatetime())
                 rows = df.loc[:now]
                 end = optimization_solution.valid_until
                 if not rows.empty and (end is None or now.timestamp() < end.timestamp()):
@@ -664,7 +667,7 @@ class HomeAssistantAdapter(AdapterProvider):
                     except Exception as e:
                         logger.error(f"{e}")
             # Currently active instructions
-            instructions = self.ems.plan().get_active_instructions()
+            instructions = self.ems.plan().get_active_instructions(moment)
             entity_ids = self.config.adapter.homeassistant.device_instruction_entity_ids
             if instructions and entity_ids:
                 for instruction in instructions:

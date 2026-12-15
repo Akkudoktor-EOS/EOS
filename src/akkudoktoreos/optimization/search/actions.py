@@ -22,6 +22,7 @@ level. Finished plans also use the largest equivalent level, leaving room to cov
 actual demand while preserving deliberate limits on forecast discharge.
 """
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Optional
 
@@ -347,7 +348,11 @@ def reserve_discharge_allowed(
     executor that only sees the operation mode (``NON_EXPORT`` / ``IDLE``) would block discharge
     there and import at the full price while the reserve waits for consumption the forecast does
     not contain; this flag tells it otherwise. Holds that keep energy for a more expensive later
-    slot stay False.
+    slot stay False, and so do the slots of a full charge hold (``held_slots``).
+
+    The trials run without the discharge floor of a window reserve
+    (``StorageParams.discharge_floor_pct``): with it, discharging in a slot held at or near the
+    reserve would change nothing, so the hold could not be told from one for the reserve.
 
     Args:
         problem: The planning task.
@@ -373,6 +378,17 @@ def reserve_discharge_allowed(
         )
     ]
     flags: dict[int, np.ndarray] = {}
+    if not reserved:
+        return flags
+    # The real battery knows only its minimum SoC: judge the holds without a discharge floor.
+    if any(unit.discharge_floor_pct is not None for unit in problem.batteries):
+        problem = dataclasses.replace(
+            problem,
+            batteries=tuple(
+                dataclasses.replace(unit, discharge_floor_pct=None) for unit in problem.batteries
+            ),
+        )
+        objective = Objective(problem, objective.settings)
     trials: list[Plan] = []
     tried: list[tuple[int, int]] = []
     for battery in reserved:
@@ -387,6 +403,7 @@ def reserve_discharge_allowed(
             & (plan.battery_grid_charge[battery] == 0.0)
             & (plan.battery_export[battery] == 0.0)
         )
+        held[: held_slots(problem, battery)] = False  # a full charge hold must not discharge
         for slot in np.flatnonzero(held):
             trial = plan.copy()
             trial.battery_discharge_limit[battery, slot] = levels[-1]

@@ -1311,10 +1311,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "each window start and planned discharge stops at it inside the window. "
                 "'planning_floor': a soft floor, the lowest planned state of charge of each "
                 "window occurrence should stay at or above the reserve; a shortfall costs "
-                "'optimization.penalties.battery_reserve_value' per kWh once per occurrence. The "
-                "plan refills the reserve only where that is cheaper (cheap slots, PV surplus). A "
-                "reserve that unplanned consumption has used is not held for the rest of the "
-                "running occurrence; the next occurrence uses the full reserve again."
+                "'optimization.penalties.battery_reserve_value' per kWh once per occurrence "
+                "('auto': derived from the prices). The plan refills the reserve only where that "
+                "is cheaper (cheap slots, PV surplus). Reserve used by consumption the last plan "
+                "did not expect is not held for the rest of the running occurrence; the next "
+                "occurrence uses the full reserve again."
             ),
             "examples": ["window", "planning_floor"],
         },
