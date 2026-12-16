@@ -52,6 +52,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Measurements and database.** Invalid device readings are ignored, and valid ones count for a
   full hour. The database keeps the whole retention period and values written during a vacuum.
   Failed saves are reported and keep the previous file. `date_time` cannot be deleted as a value.
+- **Sensors of heat sources and zones.** The measurement keys of `devices.heat_sources` and
+  `thermal.zones` are listed by `GET /v1/measurement/keys`, and `PUT /v1/measurement/value` accepts
+  them instead of answering 404 ([#1690](https://github.com/Akkudoktor-EOS/EOS/issues/1690)).
 - Provider requests no longer block the server and are cached independently of stored forecasts.
 
 ### Configuration
