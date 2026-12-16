@@ -166,14 +166,16 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
     inside the window keep the floor. A new occurrence starts at the configured floor.
     """
     floors = task.objective.planning_floors
-    if not any(floor is not None and floor.running_period >= 0 for floor in floors):
+    if not any(
+        floor is not None and (floor.running_period >= 0 or floor.interrupted) for floor in floors
+    ):
         return task
     memories = {} if previous is None else previous.reserve
     moment = task.grid.observation.timestamp()
     carried_floors = []
     changed = False
     for index, floor in enumerate(floors):
-        if floor is None or floor.running_period < 0 or index >= len(task.battery_ids):
+        if floor is None or index >= len(task.battery_ids):
             carried_floors.append(floor)
             continue
         running = floor.running_period
@@ -190,6 +192,9 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
                     if key in interrupted:
                         floor = floor.with_period_floor(period, interrupted[key])
                 changed = True
+        if running < 0:
+            carried_floors.append(floor)
+            continue
         full = floor.period_floor(running)
         carried = carried_floor(
             memory,

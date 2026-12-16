@@ -315,16 +315,14 @@ def planning_floor(
     per_slot = reserve_window_percent(
         windows, reserve_percent, slot0_datetime, 0, slots, slot_seconds
     )
-    if all(value is None for value in per_slot):
-        return None
     keys: list[Optional[OccurrenceKey]] = [
         window_occurrence(windows, slot0_datetime.add(seconds=slot * slot_seconds))
-        if value is not None
+        if slot == 0 or value is not None
         else None
         for slot, value in enumerate(per_slot)
     ]
     interrupted: dict[OccurrenceKey, float] = {}
-    if keys[0] is not None:
+    if keys and keys[0] is not None:
         for index, window in enumerate(windows.windows):
             if index <= keys[0][0]:
                 continue
@@ -333,6 +331,8 @@ def planning_floor(
             target = reserve_percent if own is None else float(own)
             if start is not None and target is not None:
                 interrupted[index, start] = min(high_percent, max(low_percent, target))
+    if not interrupted and all(value is None for value in per_slot):
+        return None
     ids: dict[OccurrenceKey, int] = {}
     entries: list[tuple[int, int, float]] = []
     for slot in range(slots):
@@ -474,6 +474,7 @@ def auto_reserve_value(
     feed_in_tariff_per_wh: Iterable[float],
     round_trip_efficiency: float,
     charging_efficiency: float,
+    periods: int = 1,
 ) -> float:
     """Return the value of one kWh of soft reserve from the prices of the run [EUR/kWh].
 
@@ -485,6 +486,8 @@ def auto_reserve_value(
     the grid later, so the value lies halfway between storing PV surplus (the feed-in tariff
     divided by charging efficiency) and storing grid energy at the cheapest import price. If
     even that does not pay, the value is 0 and the reserve has no effect.
+    Without a profitable spread, share that value across the periods. One stored
+    kWh may prevent a shortfall in every window without ever being discharged.
     """
     prices = [float(p) for p in import_price_per_wh if math.isfinite(float(p))]
     if not prices:
@@ -501,5 +504,5 @@ def auto_reserve_value(
     # now, while discharge losses only matter when comparing import prices.
     grid_storage = min(prices) / charging
     if store < grid_storage:
-        return (store + grid_storage) / 2.0 * 1000.0
+        return (store + grid_storage) / 2.0 * 1000.0 / max(1, periods)
     return 0.0

@@ -378,7 +378,8 @@ def reserve_discharge_allowed(
         )
         or (
             battery < len(objective.settings.planning_floors)
-            and objective.settings.planning_floors[battery] is not None
+            and (floor := objective.settings.planning_floors[battery]) is not None
+            and floor.boundaries
         )
     ]
     flags: dict[int, np.ndarray] = {}

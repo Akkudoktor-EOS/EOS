@@ -497,7 +497,9 @@ uses the midpoint between the lowest import price divided by round-trip efficien
 highest import price. A negative midpoint gives a zero penalty. Without enough spread, EOS
 compares the cost of storing PV surplus (lost feed-in revenue) with the cost of storing grid
 energy. It divides both prices by charging efficiency and uses their midpoint if PV is cheaper.
-Otherwise the value is zero. A number sets a fixed value in EUR per stored kWh.
+For this case EOS divides the midpoint across the windows in the horizon. A single stored kWh
+can prevent a shortfall in all of them. If PV storage costs as much as grid storage or more, the
+value is zero. A number sets a fixed value in EUR per stored kWh for each window.
 
 The window decides where the lowest point is
 looked for: a window that starts after the cheap night (for example 05:00 for 19 hours) checks the

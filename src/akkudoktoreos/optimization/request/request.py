@@ -291,6 +291,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                     problem.feed_in_tariff_per_wh,
                     unit.charging_efficiency * unit.discharging_efficiency,
                     unit.charging_efficiency,
+                    periods=floor.count,
                 )
                 logger.debug(
                     "Soft reserve value of battery {}: {:.4f} EUR/kWh (auto).", index, value

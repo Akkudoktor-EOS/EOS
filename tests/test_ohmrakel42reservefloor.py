@@ -743,15 +743,18 @@ class TestReservePlanning:
         without_refill = objective.evaluate(idle, simulate(task.problem, idle)).total_eur
         assert outcome.solution.objective["total_eur"] < without_refill
 
+    @pytest.mark.parametrize("horizon", [24, 48])
     async def test_the_auto_value_never_refills_from_the_grid_at_a_flat_price(
-        self, config_eos: ConfigEOS, fake_measurement: Any
+        self, config_eos: ConfigEOS, fake_measurement: Any, horizon: int
     ) -> None:
         """A grid refill at a flat price costs more than the consumption it covers would later."""
-        _, outcome = await _plan(config_eos, 30.0, battery=FLOOR, price=_flat)
+        _, outcome = await _plan(config_eos, 30.0, battery=FLOOR, price=_flat, horizon=horizon)
         assert outcome.plan.battery_grid_charge.sum() == 0.0
         # PV surplus still refills it.
         sunny = {hour: 4000.0 for hour in range(10, 15)}
-        _, sun = await _plan(config_eos, 30.0, battery=FLOOR, price=_flat, pv_w=sunny)
+        _, sun = await _plan(
+            config_eos, 30.0, battery=FLOOR, price=_flat, pv_w=sunny, horizon=horizon
+        )
         assert sun.plan.battery_grid_charge.sum() == 0.0
         assert max(_soc(sun)[10:16]) > 50.0
 
@@ -908,28 +911,33 @@ class TestReserveReplanning:
         assert frame["storage_discharge_allowed"].iloc[:8].eq(1.0).all()
         assert not after.plan.battery_grid_charge[0, :8].any()
 
-    @pytest.mark.parametrize("horizon", [1, 24])
+    @pytest.mark.parametrize(("horizon", "priority"), [(1, 70), (24, 70), (1, None), (24, None)])
     async def test_interrupted_occurrence_keeps_its_own_floor(
-        self, config_eos: ConfigEOS, fake_measurement: Any, horizon: int
+        self, config_eos: ConfigEOS, fake_measurement: Any, horizon: int, priority: Optional[int]
     ) -> None:
         windows = {
             "windows": [
-                {"start_time": "12:00", "duration": "1 hour", "value": 70},
+                {"start_time": "12:00", "duration": "1 hour", "value": priority},
                 {"start_time": "06:00", "duration": "16 hours", "value": 50},
             ]
         }
-        battery = {**FLOOR, "reserve_soc_time_windows": windows}
+        battery = {"reserve_mode": "planning_floor", "reserve_soc_time_windows": windows}
         _, before = await _plan(config_eos, 40.0, hour=11, battery=battery)
         previous = warm_start_of(before.task, before.plan)
         _, noon = await _plan(config_eos, 35.0, previous, hour=12, battery=battery, horizon=horizon)
         floor = noon.task.objective.planning_floors[0]
-        assert floor.period_floor(0) == 70.0
+        if priority is not None:
+            assert floor.period_floor(0) == priority
         if horizon == 1:
-            assert floor.count == 1
+            assert floor.count == int(priority is not None)
+            if priority is None:
+                assert "reserve_penalty_eur" not in noon.solution.objective
+                frame = noon.optimization_solution.solution.to_dataframe()
+                assert "storage_discharge_allowed" not in frame.columns
         else:
-            assert floor.period_floor(1) == 40.0
+            assert floor.period_floor(int(priority is not None)) == 40.0
         previous = warm_start_of(noon.task, noon.plan)
-        task = await _task(config_eos, 28.0, hour=13, battery=battery)
+        task = await _task(config_eos, 55.0, hour=13, battery=battery)
         resumed = carry_planning_floors(task, previous)
         resumed_floor = resumed.objective.planning_floors[0]
         assert resumed_floor is not None and resumed_floor.period_floor(0) == 40.0

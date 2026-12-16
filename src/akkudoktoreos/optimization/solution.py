@@ -1058,7 +1058,7 @@ def build_outcome(
         "total_eur": breakdown.total_eur,
     }
     if any(target is not None for target in task.objective.reserve_targets) or any(
-        floor is not None for floor in task.objective.planning_floors
+        floor is not None and floor.boundaries for floor in task.objective.planning_floors
     ):
         # Only with a reserve, so the objective of other plans stays as it was.
         parts["reserve_penalty_eur"] = breakdown.reserve_penalty_eur

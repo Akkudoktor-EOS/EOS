@@ -461,7 +461,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             low_percent=unit.min_soc_pct,
             high_percent=unit.max_soc_pct,
         )
-        if floor is not None:
+        if floor is not None and floor.boundaries:
             logger.debug(
                 "Battery planning floor of {}: up to {}% in {} window occurrences.",
                 device.device_id,
