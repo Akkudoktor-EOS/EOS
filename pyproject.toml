@@ -62,7 +62,7 @@ dev = [
     "pre-commit==4.7.0",
     "mypy==2.4.1",
     "types-requests==2.33.0.20261030", # for mypy
-    "pandas-stubs==3.0.5.260914", # for mypy
+    "pandas-stubs==3.1.2.261202", # for mypy
     "tokenize-rt==6.2.0", # for mypy
     "types-docutils==0.23.1.20261212", # for mypy
     "types-PyYaml==6.0.12.20261103", # for mypy
