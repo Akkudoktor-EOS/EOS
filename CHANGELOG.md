@@ -84,6 +84,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /v1/prediction/dataframe` answers 400 for an invalid time or interval.
 - `GET /v1/logging/log` answers 404 if the log file is missing.
 - The search of the EOSdash configuration page works.
+- The cache actions **Clear all** and **Clear expired** on the EOSdash Admin page show their
+  result.
 - The Home Assistant templates for the state of charge become unavailable without a reading,
   instead of reporting 0% or 100%.
 - The EOSdash plan shows both hours when daylight saving time ends and works without presence
