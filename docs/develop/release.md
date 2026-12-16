@@ -125,6 +125,9 @@ See `CHANGELOG.md` for full details.
 - ✅ Version numbers are consistent
 - ✅ Changelog is complete and properly formatted
 - ✅ No unrelated changes are included
+- ✅ The **Cross-platform check** passed. It runs on the release pull request because it
+  changes `version.py`: it installs and runs EOS on Linux, macOS and Windows and runs the tests
+  on macOS and Windows (`.github/workflows/cross-platform.yml`)
 
 **Merge Strategy:**
 
