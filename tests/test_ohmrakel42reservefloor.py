@@ -170,6 +170,13 @@ class TestPlanningFloor:
         floor = _floor([(0, 0, 50.0), (1, 0, 50.0), (2, 0, 50.0), (4, 1, 50.0), (5, 1, 50.0)])
         assert planning_floor_shortfall(floor, [45.0, 30.0, 40.0, 5.0, 60.0, 55.0]) == [20.0, 0.0]
 
+    def test_the_objective_charges_the_floor_capped_at_the_reachable_charge(self) -> None:
+        floor = _floor([(0, 0, 50.0), (1, 0, 50.0), (2, 0, 50.0)])
+        assert floor.effective_percents == (50.0, 50.0, 50.0)
+        capped = dataclasses.replace(floor, caps=(30.0, 30.0, 80.0))
+        assert capped.effective_percents == (30.0, 30.0, 50.0)
+        assert capped.percents == floor.percents  # the carried floor is not changed
+
     def test_periods_without_a_refill_between_them_share_one_group(self) -> None:
         # Periods at boundaries 2-3, 5-6 and 10-11; a refill slot only at 8.
         floor = _floor([(2, 0, 50.0), (3, 0, 50.0), (5, 1, 50.0), (6, 1, 50.0)])
@@ -852,6 +859,60 @@ class TestReservePlanning:
         floor = outcome.task.objective.planning_floors[0]
         assert floor.count == len(windows)
         assert set(floor.groups) == {0}
+
+    async def test_a_window_after_expensive_hours_buys_nothing_expensive(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """06:00 at the minimum, 1 window 08-09 h, normal load, 26.5 ct until midnight.
+
+        Energy bought before the window and used after it costs only the battery losses, yet it
+        would earn the full value: the floor is capped at what holding and refill slots reach.
+        """
+        battery = {
+            "reserve_mode": "planning_floor",
+            "reserve_soc_percentage": 50,
+            "reserve_soc_time_windows": {"windows": [{"start_time": "08:00", "duration": "1 hour"}]},
+        }
+        _, outcome = await _plan(config_eos, 10.0, hour=6, battery=battery)
+        assert outcome.plan.battery_grid_charge[0, :18].sum() == 0.0
+        floor = outcome.task.objective.planning_floors[0]
+        assert max(floor.effective_percents) == pytest.approx(10.0, abs=0.5)
+        assert set(floor.percents) == {50.0}
+
+    async def test_a_missed_night_charge_waits_for_the_next_cheap_night(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """06:00 at 30 % inside the day window: no refill at 26.5 ct, the next night refills."""
+        _, outcome = await _plan(config_eos, 30.0, hour=6, battery=FLOOR)
+        plan = outcome.plan
+        # 06:00 ... 24:00 are slots 0 ... 17, the next night 00:00-05:00 slots 18 ... 22.
+        assert plan.battery_grid_charge[0, :18].sum() == 0.0
+        assert plan.battery_grid_charge[0, 18:23].sum() > 0.0
+        assert min(_soc(outcome)[23:]) >= 50.0 - 2.5
+
+    async def test_arbitrage_outside_the_refill_slots_is_kept(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """29 ct before a 40 ct peak pays without the reserve; the reserve adds nothing to it.
+
+        The auto value is about 31 ct (halfway from 20 ct / 0.9 to 40 ct), so 29 ct / 0.9 is no
+        refill slot. The cap of the floor must not take this charge away from the plan.
+        """
+
+        def price(hour: int) -> float:
+            hour %= 24
+            if hour < 5:
+                return 0.0002
+            if hour < 10:
+                return 0.00029
+            return 0.0004 if 17 <= hour < 21 else 0.0003
+
+        _, plain = await _plan(config_eos, 10.0, hour=6, price=price)
+        _, floor = await _plan(config_eos, 10.0, hour=6, battery=FLOOR, price=price)
+        assert plain.plan.battery_grid_charge[0, :4].sum() > 0.0
+        assert floor.plan.battery_grid_charge[0, :18].sum() == pytest.approx(
+            plain.plan.battery_grid_charge[0, :18].sum(), abs=0.5
+        )
 
     async def test_daily_windows_with_a_cheap_night_between_them_count_each(
         self, config_eos: ConfigEOS, fake_measurement: Any

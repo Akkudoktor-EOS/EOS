@@ -23,7 +23,12 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
-from akkudoktoreos.optimization.kernel.problem import GridConnection, PlanningProblem
+from akkudoktoreos.optimization.kernel.problem import (
+    GridConnection,
+    Plan,
+    PlanningProblem,
+)
+from akkudoktoreos.optimization.kernel.simulate import simulate
 from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
     TerminalValueSettings,
@@ -281,13 +286,16 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
 
         Window occurrences without a refill slot between them form one refill group
         (``refill_groups``): a slot whose import price, divided by the round-trip efficiency of
-        the battery, lies below the value, or a slot with PV surplus.
+        the battery, lies below the value, or a slot with PV surplus. The floor is capped at the
+        state of charge the battery can reach by holding, PV surplus and grid charging in the
+        refill slots (``PlanningFloor.effective_percents``).
         """
         floors = tuple(devices.planning_floors)
         if not any(floor is not None for floor in floors):
             return floors
         setting = self.config.optimization.penalties.get("battery_reserve_value", "auto")
         valued: list[Optional[PlanningFloor]] = []
+        refill_by_battery: dict[int, np.ndarray] = {}
         for index, floor in enumerate(floors):
             if floor is None:
                 valued.append(None)
@@ -314,7 +322,38 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             )
             groups = refill_groups(floor, (grid | surplus).tolist())
             valued.append(replace(floor, value_eur_per_kwh=value, groups=groups))
-        return tuple(valued)
+            refill_by_battery[index] = grid
+        return self._capped_floors(problem, valued, refill_by_battery)
+
+    @staticmethod
+    def _capped_floors(
+        problem: PlanningProblem,
+        floors: list[Optional[PlanningFloor]],
+        refill_by_battery: dict[int, np.ndarray],
+    ) -> tuple[Optional[PlanningFloor], ...]:
+        """Cap every soft reserve at the state of charge reachable without expensive refills.
+
+        One simulation of the plan that holds every battery (no discharge), charges it from PV
+        surplus and from the grid at its highest level in its refill slots only.
+        """
+        if not refill_by_battery:
+            return tuple(floors)
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[:, :] = 0.0
+        for index, grid in refill_by_battery.items():
+            top = max((float(rate) for rate in problem.batteries[index].charge_rates), default=0.0)
+            plan.battery_grid_charge[index, grid] = top
+        result = simulate(problem, plan)
+        capped: list[Optional[PlanningFloor]] = []
+        for index, floor in enumerate(floors):
+            capacity = problem.batteries[index].capacity_wh if floor is not None else 0.0
+            if floor is None or index not in refill_by_battery or capacity <= 0.0:
+                capped.append(floor)
+                continue
+            soc = np.append(result.soc_pct[index], result.final_soc_wh[index] / capacity * 100.0)
+            caps = tuple(float(soc[min(boundary, len(soc) - 1)]) for boundary in floor.boundaries)
+            capped.append(replace(floor, caps=caps))
+        return tuple(capped)
 
     def _objective(
         self,

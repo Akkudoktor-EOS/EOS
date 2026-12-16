@@ -235,6 +235,9 @@ class PlanningFloor:
             The periods of a group share the value.
         pending_percent: Deviation of the running occurrence not yet counted against its floor
             [percent points] (``carry_floor``).
+        caps: Highest state of charge the battery can reach at each entry's boundary without
+            grid energy bought outside the refill slots [%] (see ``effective_percents``); empty
+            for no cap.
     """
 
     boundaries: tuple[int, ...]
@@ -245,6 +248,22 @@ class PlanningFloor:
     interrupted: Mapping[OccurrenceKey, float] = field(default_factory=dict, compare=False)
     groups: tuple[int, ...] = field(default=(), compare=False)
     pending_percent: float = field(default=0.0, compare=False)
+    caps: tuple[float, ...] = field(default=(), compare=False)
+
+    @property
+    def effective_percents(self) -> tuple[float, ...]:
+        """Return the floor of every entry that the objective charges [%].
+
+        A grid refill outside the refill slots (``refill_groups``) costs about the price the
+        energy saves when it is used after the window, so its only cost is the battery losses,
+        while it would earn the full value of the reserve: the plan would buy expensive energy
+        just to hold it through the window. The floor is therefore capped at the state of
+        charge the battery reaches by holding, PV surplus and grid charging in refill slots
+        (``caps``). The plan itself is not restricted: arbitrage stays as it was.
+        """
+        if not self.caps:
+            return self.percents
+        return tuple(min(percent, cap) for percent, cap in zip(self.percents, self.caps))
 
     @property
     def count(self) -> int:

@@ -17,7 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Soft battery reserve.** Set `reserve_mode` to `"planning_floor"` to price the largest
   shortfall per reserve window; windows without a cheap slot or PV surplus between them share
-  the value. EOS accounts for unexpected consumption between runs, also where it is below
+  the value, and the reserve is only refilled where that is cheaper than its value (cheap slots,
+  PV surplus), never at the expensive price. EOS accounts for unexpected consumption between runs, also where it is below
   one percentage point per run. The solution and Home Assistant expose `discharge_allowed` for
   batteries with a reserve. Existing configurations keep `"window"` mode.
 

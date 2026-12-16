@@ -478,6 +478,13 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
   example 08:00-09:00 and 12:00-13:00) therefore do not buy energy at the expensive price that
   neither of them is worth alone. A window every day with a cheap night or PV in between keeps
   the full value each day.
+- The reserve is never bought outside those refill chances. Energy bought at the expensive price
+  before a window and used after it costs only the battery losses, so the value would make the
+  plan buy it just to hold it through the window. The reserve of each slot boundary is therefore
+  capped at the state of charge the battery reaches by holding what it has, PV surplus and grid
+  charging in the refill slots. A night charge that failed is refilled in the next cheap slot,
+  not at 06:00 at the day price. Grid charging that pays without the reserve (a cheaper slot
+  before a peak) is planned as before.
 - Planned discharge is not limited, so no slot is held at the reserve by the battery itself. The
   plan refills the reserve where that is cheaper than the value: in cheap slots (counting the
   round-trip losses) or from PV surplus that arrives before the lowest point of the period. It does

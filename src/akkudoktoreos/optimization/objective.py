@@ -992,7 +992,8 @@ class Objective:
                 count = len(floor.boundaries)
                 self._floor_boundary[index, :count] = floor.boundaries
                 self._floor_period[index, :count] = floor.periods
-                self._floor_pct[index, :count] = floor.percents
+                # Capped where only grid energy bought outside the refill slots could reach it.
+                self._floor_pct[index, :count] = floor.effective_percents
                 value = (
                     settings.reserve_value_eur_per_kwh
                     if floor.value_eur_per_kwh is None
