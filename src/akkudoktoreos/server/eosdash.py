@@ -512,17 +512,18 @@ def post_eosdash_plan(request: Request, data: dict):  # type: ignore
 
 
 @app.get("/eosdash/prediction")
-def get_eosdash_prediction(request: Request, data: dict):  # type: ignore
+def get_eosdash_prediction(request: Request, data: dict) -> str:
     """Serve the EOSdash Prediction page.
 
     Args:
         request (Request): The incoming FastHTML request.
-        data (dict): Optional query data.
+        data (dict): Optional query data, for example dark mode.
+            The route gives the page only the dark mode.
 
     Returns:
         Prediction: The Prediction page component.
     """
-    return Prediction(*eos_server(), data)
+    return Prediction(*eos_server(), display_parameters(data, "dark"))
 
 
 @app.get("/eosdash/health")
