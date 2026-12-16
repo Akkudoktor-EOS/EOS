@@ -111,7 +111,7 @@ requires-dist = [
     { name = "myst-parser", marker = "extra == 'dev'", specifier = "==5.2.0" },
     { name = "numba", specifier = "==0.68.1" },
     { name = "numpy", specifier = "==2.4.6" },
-    { name = "numpydantic", specifier = "==2.0.0" },
+    { name = "numpydantic", specifier = "==2.0.1" },
     { name = "pandas", specifier = "==3.1.1" },
     { name = "pandas-stubs", marker = "extra == 'dev'", specifier = "==3.0.5.260914" },
     { name = "pendulum", specifier = "==3.3.0" },
@@ -2093,15 +2093,15 @@ wheels = [
 
 [[package]]
 name = "numpydantic"
-version = "2.0.0"
+version = "2.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9e/58/2e793ce9251635a1bef0e710d6d4edc942e8a8fee87101efdc7bce2d2293/numpydantic-2.0.0.tar.gz", hash = "sha256:453f79b6baa99ee7da9c93e5ca8ae3d27ec50f047017cd55837f0756f512165e", size = 121478, upload-time = "2026-11-06T01:35:51.815Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/2f/9ffc1485b32f44d080e3d33a029fa050a42f6f160d9cc209ebe203c9ebb6/numpydantic-2.0.1.tar.gz", hash = "sha256:94dbfc95e13100fe7e57bf920ef8924265f0b1c133167c6993151ba2c9e6fdf7", size = 121486, upload-time = "2026-12-01T00:27:09.181Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/4f/d94494727776a175def405c558b6fbaa1d66f0628df88c4aadaa10abd35f/numpydantic-2.0.0-py3-none-any.whl", hash = "sha256:244453a66fd138e0cceaac123edb6041be6d3b6a50ddcdb3b7b87de333860b03", size = 89063, upload-time = "2026-11-06T01:35:50.473Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/d7/2ac8f3ddaffbf46cce587631b8c76115e385815154e028722456c3fd3018/numpydantic-2.0.1-py3-none-any.whl", hash = "sha256:12956f543bea6bc1017c03159486a7f0414c4491208c6c98d4c9ae48267b7893", size = 89064, upload-time = "2026-12-01T00:27:07.967Z" },
 ]
 
 [[package]]
