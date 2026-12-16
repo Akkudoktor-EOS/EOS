@@ -1,6 +1,7 @@
 """Small causal PV calibration model shared by the provider and offline backtest."""
 
 from dataclasses import dataclass, field
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -186,7 +187,7 @@ def apply_nowcast(
     available = pd.to_datetime(history["available_at"], utc=True, format="mixed")
     usable = history[
         (available <= cutoff)
-        & (history.index + pd.Timedelta(minutes=15) <= cutoff)
+        & (cast(pd.DatetimeIndex, history.index) + pd.Timedelta(minutes=15) <= cutoff)
         & (history.index >= cutoff - pd.Timedelta(hours=1))
     ]
     usable = usable[
@@ -245,7 +246,11 @@ def apply_local_nowcast(
     recent = (
         history[
             (available <= cutoff)
-            & (history.index + pd.Timedelta(minutes=reference_interval_minutes) <= cutoff)
+            & (
+                cast(pd.DatetimeIndex, history.index)
+                + pd.Timedelta(minutes=reference_interval_minutes)
+                <= cutoff
+            )
             & (history.index >= cutoff - pd.Timedelta(hours=1))
         ]
         .sort_index()
