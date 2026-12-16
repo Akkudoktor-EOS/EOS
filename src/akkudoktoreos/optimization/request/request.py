@@ -42,7 +42,11 @@ from akkudoktoreos.optimization.request.thermal import (
     ThermalDeviceInfo,
     ThermalResolver,
 )
-from akkudoktoreos.optimization.reserve import PlanningFloor, auto_reserve_value
+from akkudoktoreos.optimization.reserve import (
+    PlanningFloor,
+    auto_reserve_value,
+    refill_groups,
+)
 from akkudoktoreos.optimization.search.actions import export_possible
 from akkudoktoreos.optimization.search.settings import (
     ApplianceSchedule,
@@ -274,6 +278,10 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         (default): the value is then derived from the prices of the run and the efficiency of the
         battery (``auto_reserve_value``). The reserve already used in the running window is
         carried by the planner (``carry_planning_floors``).
+
+        Window occurrences without a refill slot between them form one refill group
+        (``refill_groups``): a slot whose import price, divided by the round-trip efficiency of
+        the battery, lies below the value, or a slot with PV surplus.
         """
         floors = tuple(devices.planning_floors)
         if not any(floor is not None for floor in floors):
@@ -284,21 +292,28 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             if floor is None:
                 valued.append(None)
                 continue
+            unit = problem.batteries[index]
             if str(setting).strip().lower() == "auto":
-                unit = problem.batteries[index]
                 value = auto_reserve_value(
                     problem.import_price_per_wh,
                     problem.feed_in_tariff_per_wh,
                     unit.charging_efficiency * unit.discharging_efficiency,
                     unit.charging_efficiency,
-                    periods=floor.count,
                 )
                 logger.debug(
                     "Soft reserve value of battery {}: {:.4f} EUR/kWh (auto).", index, value
                 )
             else:
                 value = float(setting)
-            valued.append(replace(floor, value_eur_per_kwh=value))
+            round_trip = unit.charging_efficiency * unit.discharging_efficiency
+            prices = np.asarray(problem.import_price_per_wh, dtype=float) * 1000.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                grid = np.isfinite(prices) & (round_trip > 0.0) & (prices / round_trip < value)
+            surplus = np.asarray(problem.pv_wh, dtype=float) > np.asarray(
+                problem.load_wh, dtype=float
+            )
+            groups = refill_groups(floor, (grid | surplus).tolist())
+            valued.append(replace(floor, value_eur_per_kwh=value, groups=groups))
         return tuple(valued)
 
     def _objective(

@@ -618,8 +618,9 @@ def objective_parts(
             boundary of each entry; ``(batteries, 0)`` without any (see ``PlanningFloor``).
         floor_period: Window occurrence of each entry, -1 for padding; same shape.
         floor_pct: Floor of each entry [%]; same shape.
-        floor_value: Price of one percent point of the largest shortfall per occurrence and
-            battery [EUR].
+        floor_value: Price of one percent point of the largest shortfall of the occurrence of
+            each entry [EUR] (the value of the battery divided among its refill group, see
+            ``refill_groups``); same shape.
         parts: Result array of ``N_PARTS`` entries.
     """
     length = slots - start_slot
@@ -730,9 +731,8 @@ def objective_parts(
     has_floor = floor_pct.shape[1] > 0
     if has_floor:
         shortfall = np.zeros(floor_pct.shape[1] + 1)
+        worth = np.zeros(floor_pct.shape[1] + 1)
         for battery in range(batteries):
-            if floor_value[battery] <= 0.0:
-                continue
             capacity = battery_columns[battery, B_CAPACITY_WH]
             periods = 0
             for entry in range(floor_pct.shape[1]):
@@ -742,7 +742,9 @@ def objective_parts(
                 if period + 1 > periods:
                     for clear in range(periods, period + 1):
                         shortfall[clear] = 0.0
+                        worth[clear] = 0.0
                     periods = period + 1
+                worth[period] = floor_value[battery, entry]
                 boundary = floor_boundary[battery, entry]
                 if boundary < start_slot:
                     if boundary >= earlier_soc_pct.shape[1]:
@@ -756,8 +758,8 @@ def objective_parts(
                 if missing > shortfall[period]:
                     shortfall[period] = missing
             for period in range(periods):
-                if shortfall[period] > 1e-9:
-                    reserve_penalty += shortfall[period] * floor_value[battery]
+                if shortfall[period] > 1e-9 and worth[period] > 0.0:
+                    reserve_penalty += shortfall[period] * worth[period]
 
     limit_penalty = import_excess_wh / 1000.0 * import_limit_eur_per_kwh
     parts[P_BALANCE] = balance
@@ -972,6 +974,7 @@ class Objective:
         self._floor_period: np.ndarray = np.zeros((batteries, 0), dtype=np.int64)
         self._floor_pct: np.ndarray = np.zeros((batteries, 0))
         self._floor_value: np.ndarray = np.zeros(batteries)
+        self._floor_entry_value: np.ndarray = np.zeros((batteries, 0))
         floors = [
             floor
             for floor in settings.planning_floors
@@ -982,6 +985,7 @@ class Objective:
             self._floor_boundary = np.zeros((batteries, entries), dtype=np.int64)
             self._floor_period = np.full((batteries, entries), -1, dtype=np.int64)
             self._floor_pct = np.zeros((batteries, entries))
+            self._floor_entry_value = np.zeros((batteries, entries))
             for index, floor in enumerate(settings.planning_floors):
                 if floor is None or not floor.boundaries:
                     continue
@@ -999,6 +1003,10 @@ class Objective:
                 capacity = problem.batteries[index].capacity_wh
                 # One percent point of the capacity in kWh, times the price per kWh.
                 self._floor_value[index] = value * capacity / 100.0 / 1000.0
+                # The occurrences of a refill group share the value (``refill_groups``).
+                self._floor_entry_value[index, :count] = self._floor_value[index] * np.asarray(
+                    floor.entry_weights
+                )
 
         vehicle_columns = np.zeros((vehicles, N_VEHICLE_COLUMNS))
         segments: list[np.ndarray] = []
@@ -1049,8 +1057,9 @@ class Objective:
 
         Energy charged for the floor of a later window occurrence is not used up within the
         horizon, so the best future price alone would call its charge pointless. It is worth
-        the value of the reserve per stored kWh to every slot before the last boundary with a
-        floor, which is a price it can earn back.
+        the value of the reserve per stored kWh (the share of its refill group, see
+        ``refill_groups``) to every slot before a boundary of the occurrence, which is a price
+        it can earn back.
         """
         for battery in range(len(self.problem.batteries)):
             if not self.has_planning_floor or self._floor_value[battery] <= 0.0:
@@ -1064,11 +1073,12 @@ class Objective:
             if delivery <= 0.0:
                 continue
             capacity = self.problem.batteries[battery].capacity_wh
-            # The value per kWh of the battery (its own one or the one of the settings).
-            worth = self._floor_value[battery] * 100.0 / capacity / delivery
-            last = min(int(boundaries[-1]), self.problem.slots)
             best = self._break_even_best[battery]
-            best[:last] = np.maximum(best[:last], worth)
+            for entry in np.flatnonzero(used):
+                # The value per kWh of the occurrence (its share of the battery's value).
+                worth = self._floor_entry_value[battery, entry] * 100.0 / capacity / delivery
+                last = min(int(self._floor_boundary[battery, entry]), self.problem.slots)
+                best[:last] = np.maximum(best[:last], worth)
 
     def _export_capacity_by_rate_wh(self, rates: tuple[float, ...]) -> dict[float, float]:
         """Bound sales at each shared level using the power of each physical inverter pair."""
@@ -1301,7 +1311,8 @@ class Objective:
         Returns:
             ``(boundary, period, floor_wh, value_per_wh)``: per entry the slot boundary, the window
             occurrence and the floor [Wh] (see ``PlanningFloor``), and the price of one Wh of the
-            largest shortfall of an occurrence [EUR].
+            largest shortfall of an occurrence [EUR] (the largest share of the value among the
+            occurrences, see ``refill_groups``).
         """
         if not self.has_planning_floor or self._floor_value[battery] <= 0.0:
             return None
@@ -1313,7 +1324,7 @@ class Objective:
             np.asarray(self._floor_boundary[battery][used]),
             np.asarray(self._floor_period[battery][used]),
             np.asarray(self._floor_pct[battery][used] / 100.0 * capacity),
-            float(self._floor_value[battery] * 100.0 / capacity),
+            float(np.max(self._floor_entry_value[battery][used]) * 100.0 / capacity),
         )
 
     @property
@@ -1394,7 +1405,7 @@ class Objective:
             self._floor_boundary,
             self._floor_period,
             self._floor_pct,
-            self._floor_value,
+            self._floor_entry_value,
         )
 
     def evaluate(

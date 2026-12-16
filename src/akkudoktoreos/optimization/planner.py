@@ -30,7 +30,7 @@ from akkudoktoreos.optimization.request.thermal import (
     THERMAL_NOT_PLANNED,
     THERMAL_PROTECTION_VIOLATED,
 )
-from akkudoktoreos.optimization.reserve import ReserveMemory, carried_floor
+from akkudoktoreos.optimization.reserve import ReserveMemory, carry_floor
 from akkudoktoreos.optimization.search import (
     DeviceRef,
     DeviceSearch,
@@ -146,6 +146,7 @@ def reserve_memory_of(
             kept,
             _soc_boundaries(allowed, index, capacity) if allowed is not None else (),
             interrupted=frozenset(floor.interrupted),
+            pending_percent=floor.pending_percent if running >= 0 else 0.0,
         )
     return memory
 
@@ -162,7 +163,8 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
 
     The reserve is used by the consumption the last plan did not expect: the floor of the
     running occurrence drops by the difference between the state of charge the last plan
-    expected for now and the measured one (``carried_floor``). Refills the last plan placed
+    expected for now and the measured one (``carry_floor``); a deviation below the tolerance is
+    kept in the floor (``PlanningFloor.pending_percent``) and added up by the next run. Refills the last plan placed
     inside the window keep the floor. A new occurrence starts at the configured floor.
     """
     floors = task.objective.planning_floors
@@ -200,7 +202,7 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
             carried_floors.append(floor)
             continue
         full = floor.period_floor(running)
-        carried = carried_floor(
+        carried, pending = carry_floor(
             memory,
             floor.keys[running],
             moment,
@@ -216,6 +218,9 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
                 full,
             )
             floor = floor.with_period_floor(running, carried)
+            changed = True
+        if pending != 0.0:
+            floor = replace(floor, pending_percent=pending)
             changed = True
         carried_floors.append(floor)
     if not changed:

@@ -13,6 +13,7 @@ and about 15 kWh of consumption per day.
 """
 
 import dataclasses
+import math
 from typing import Any, Callable, Optional
 from unittest.mock import MagicMock, patch
 
@@ -42,9 +43,11 @@ from akkudoktoreos.optimization.reserve import (
     ReserveMemory,
     auto_reserve_value,
     carried_floor,
+    carry_floor,
     default_reserve_time_windows,
     planning_floor,
     planning_floor_shortfall,
+    refill_groups,
 )
 from akkudoktoreos.optimization.search import SearchSettings, check_plan
 from akkudoktoreos.optimization.search.actions import reserve_discharge_allowed
@@ -167,6 +170,31 @@ class TestPlanningFloor:
         floor = _floor([(0, 0, 50.0), (1, 0, 50.0), (2, 0, 50.0), (4, 1, 50.0), (5, 1, 50.0)])
         assert planning_floor_shortfall(floor, [45.0, 30.0, 40.0, 5.0, 60.0, 55.0]) == [20.0, 0.0]
 
+    def test_periods_without_a_refill_between_them_share_one_group(self) -> None:
+        # Periods at boundaries 2-3, 5-6 and 10-11; a refill slot only at 8.
+        floor = _floor([(2, 0, 50.0), (3, 0, 50.0), (5, 1, 50.0), (6, 1, 50.0)])
+        floor = _floor([*zip(floor.boundaries, floor.periods, floor.percents), (10, 2, 50.0)])
+        refill = [False] * 12
+        assert refill_groups(floor, refill) == (0, 0, 0)
+        refill[8] = True
+        groups = refill_groups(floor, refill)
+        assert groups == (0, 0, 1)
+        grouped = dataclasses.replace(floor, groups=groups)
+        assert grouped.entry_weights == (0.5, 0.5, 0.5, 0.5, 1.0)
+        assert floor.entry_weights == (1.0,) * 5
+        # A refill slot inside a period or after the last one does not split.
+        refill = [False] * 12
+        refill[2] = refill[11] = True
+        assert refill_groups(floor, refill) == (0, 0, 0)
+        # A refill slot in the first gap only.
+        refill = [False] * 12
+        refill[4] = True
+        assert refill_groups(floor, refill) == (0, 1, 1)
+        # Overlapping and adjacent periods share their group, also with refill slots everywhere.
+        overlap = _floor([(0, 0, 50.0), (4, 0, 50.0), (2, 1, 70.0), (3, 1, 70.0), (4, 2, 20.0)])
+        assert refill_groups(overlap, [True] * 6) == (0, 0, 0)
+        assert refill_groups(_floor([]), []) == ()
+
 
 # --- used floor: carried from run to run ---------------------------------------
 
@@ -211,6 +239,41 @@ class TestCarriedFloor:
             floor = carried_floor(_memory(floor), KEY, 1900.0, 57.0, 50.0, 10.0)
         assert floor == 50.0
         assert carried_floor(_memory(40.0), KEY, 1900.0, 58.5, 50.0, 10.0) == 40.0
+
+    def test_small_deviations_add_up_across_runs(self) -> None:
+        """0.6 points of unexpected load per run: below the tolerance, but none of it is lost.
+
+        For example 29.4 kWh, an EMS interval of 5 minutes and 2.1 kW of load the forecast does
+        not contain.
+        """
+        floor, pending, soc = 50.0, 0.0, 70.0
+        for _ in range(12):
+            planned = soc - 0.5  # the last run's plan for now
+            memory = ReserveMemory(
+                (0.0, 300.0), (soc, planned), {KEY: floor}, pending_percent=pending
+            )
+            soc = planned - 0.6
+            floor, pending = carry_floor(memory, KEY, 300.0, soc, 50.0, 10.0)
+        assert floor + pending == pytest.approx(50.0 - 12 * 0.6)
+        assert floor < 50.0 - 6.0
+
+    def test_whole_percent_readings_do_not_lower_the_floor(self) -> None:
+        """The battery follows the plan; only the reading is rounded down to whole percent.
+
+        Each run plans from the rounded reading, so the rounding errors cancel out in the sum.
+        """
+        true_soc, floor, pending = 70.3, 50.0, 0.0
+        measured = float(math.floor(true_soc))
+        for _ in range(48):
+            planned = measured - 0.37
+            memory = ReserveMemory(
+                (0.0, 300.0), (measured, planned), {KEY: floor}, pending_percent=pending
+            )
+            true_soc -= 0.37
+            measured = float(math.floor(true_soc))
+            floor, pending = carry_floor(memory, KEY, 300.0, measured, 50.0, 10.0)
+            assert floor == 50.0
+            assert abs(pending) <= 1.0
 
     def test_unexpected_load_during_a_planned_shortfall(self) -> None:
         memory = ReserveMemory((100.0, 3700.0), (50.0, 47.8), {KEY: 50.0})
@@ -462,12 +525,13 @@ def _two_prices(hour: int) -> float:
 def _forecasts(
     pv_w: Optional[dict[int, float]] = None,
     price: Callable[[int], float] = _two_prices,
+    load_w: float = LOAD_W,
 ) -> dict[str, Any]:
     """Hourly series from local midnight of DAY (the request reads them from there)."""
     hours = 48
     return {
         "pv_forecast_wh": [(pv_w or {}).get(hour % 24, 0.0) for hour in range(hours)],
-        "total_load": [LOAD_W] * hours,
+        "total_load": [load_w] * hours,
         "electricity_price_per_wh": [price(hour) for hour in range(hours)],
         "feed_in_tariff_per_wh": [0.00007] * hours,
     }
@@ -483,6 +547,7 @@ async def _task(
     value: Any = "auto",
     pv_w: Optional[dict[int, float]] = None,
     price: Callable[[int], float] = _two_prices,
+    load_w: float = LOAD_W,
 ) -> Any:
     extra: dict[str, Any] = {
         "optimization": {
@@ -504,7 +569,7 @@ async def _task(
         },
         {"storage": soc},
         horizon=horizon,
-        forecasts=_forecasts(pv_w, price),
+        forecasts=_forecasts(pv_w, price, load_w),
         start=f"{DAY}T{hour:02d}:00:00+01:00",
         extra=extra,
     )
@@ -757,6 +822,48 @@ class TestReservePlanning:
         )
         assert sun.plan.battery_grid_charge.sum() == 0.0
         assert max(_soc(sun)[10:16]) > 50.0
+
+    @pytest.mark.parametrize(
+        "windows",
+        [
+            [{"start_time": "08:00", "duration": "1 hour"}],
+            [
+                {"start_time": "08:00", "duration": "1 hour"},
+                {"start_time": "12:00", "duration": "1 hour"},
+            ],
+        ],
+    )
+    async def test_two_windows_before_the_cheap_night_buy_nothing_expensive(
+        self, config_eos: ConfigEOS, fake_measurement: Any, windows: list[dict[str, Any]]
+    ) -> None:
+        """Start at 06:00 at the minimum, no load, 26.5 ct until midnight, windows 08-09 h (12-13 h).
+
+        One stored kWh covers both windows. With the value counted per window, the second window
+        made a grid charge at 26.5 ct pay; it is worth the value once.
+        """
+        battery = {
+            "reserve_mode": "planning_floor",
+            "reserve_soc_percentage": 50,
+            "reserve_soc_time_windows": {"windows": windows},
+        }
+        _, outcome = await _plan(config_eos, 10.0, hour=6, battery=battery, load_w=0.0)
+        # 06:00 ... 24:00 are slots 0 ... 17, all at 26.5 ct.
+        assert outcome.plan.battery_grid_charge[0, :18].sum() == 0.0
+        floor = outcome.task.objective.planning_floors[0]
+        assert floor.count == len(windows)
+        assert set(floor.groups) == {0}
+
+    async def test_daily_windows_with_a_cheap_night_between_them_count_each(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """A 48-hour run over two days: the night refill separates the occurrences."""
+        _, outcome = await _plan(config_eos, 30.0, battery=FLOOR, horizon=48)
+        floor = outcome.task.objective.planning_floors[0]
+        assert floor.count == 2 and floor.groups == (0, 1)
+        soc = _soc(outcome)
+        assert min(soc[5:24]) >= 50.0 - 2.5
+        assert min(soc[29:48]) >= 50.0 - 2.5
+        assert outcome.plan.battery_grid_charge[0, 24:29].sum() > 0.0
 
     @pytest.mark.parametrize("soc", [49.95, 50.0, 50.2])
     async def test_window_mode_flag_is_true_where_the_battery_is_held_for_the_reserve(
