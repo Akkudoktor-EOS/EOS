@@ -86,6 +86,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   removed: it never returned entries, and a user-supplied pattern could keep a server thread busy
   for minutes; use `contains` ([#1602](https://github.com/Akkudoktor-EOS/EOS/issues/1602)).
 - `GET /v1/health` reports no last run (`null`) before the first one, instead of the current time.
+- `GET /v1/energy-management/optimization/solution/GENETIC` and the answer of `POST /v1/optimize`
+  set `start_solution_datetime` to the start of the plan, with the offset of the configured time
+  zone. `start_hour` is the hour of that time, not of the UTC time stamps of `GET /v1/health`
+  ([#1691](https://github.com/Akkudoktor-EOS/EOS/issues/1691)).
 - `GET /v1/prediction/dataframe` answers 400 for an invalid time or interval.
 - `GET /v1/logging/log` answers 404 if the log file is missing.
 - The search of the EOSdash configuration page works.
