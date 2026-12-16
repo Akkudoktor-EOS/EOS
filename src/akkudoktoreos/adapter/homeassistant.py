@@ -649,12 +649,12 @@ class HomeAssistantAdapter(AdapterProvider):
             entity_ids = self.config.adapter.homeassistant.solution_entity_ids
             # Row of the current slot, also read for the battery instructions below; the row and
             # the active instructions are read for the same moment.
-            moment = to_datetime()
+            moment = to_datetime(in_timezone="UTC")
             row: Optional[pd.Series] = None
             if optimization_solution:
                 df = optimization_solution.solution.to_dataframe()
                 now = pd.Timestamp.now(tz=df.index.tz)
-                moment = to_datetime(now.to_pydatetime())
+                moment = to_datetime(now.to_pydatetime(), in_timezone="UTC")
                 rows = df.loc[:now]
                 end = optimization_solution.valid_until
                 if not rows.empty and (end is None or now.timestamp() < end.timestamp()):

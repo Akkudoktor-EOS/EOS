@@ -830,7 +830,7 @@ class TestReservePlanning:
             with patch.object(HomeAssistantAdapter, "set_entity_state") as state:
                 await adapter._update_data()
         fake_plan.get_active_instructions.assert_called_once_with(
-            to_datetime(moment.to_pydatetime())
+            to_datetime(moment.to_pydatetime(), in_timezone="UTC")
         )
         calls = [call for call in state.call_args_list if call.args[0] == entity]
         assert calls
@@ -908,8 +908,9 @@ class TestReserveReplanning:
         assert frame["storage_discharge_allowed"].iloc[:8].eq(1.0).all()
         assert not after.plan.battery_grid_charge[0, :8].any()
 
+    @pytest.mark.parametrize("horizon", [1, 24])
     async def test_interrupted_occurrence_keeps_its_own_floor(
-        self, config_eos: ConfigEOS, fake_measurement: Any
+        self, config_eos: ConfigEOS, fake_measurement: Any, horizon: int
     ) -> None:
         windows = {
             "windows": [
@@ -920,10 +921,13 @@ class TestReserveReplanning:
         battery = {**FLOOR, "reserve_soc_time_windows": windows}
         _, before = await _plan(config_eos, 40.0, hour=11, battery=battery)
         previous = warm_start_of(before.task, before.plan)
-        _, noon = await _plan(config_eos, 35.0, previous, hour=12, battery=battery)
+        _, noon = await _plan(config_eos, 35.0, previous, hour=12, battery=battery, horizon=horizon)
         floor = noon.task.objective.planning_floors[0]
         assert floor.period_floor(0) == 70.0
-        assert floor.period_floor(1) == 40.0
+        if horizon == 1:
+            assert floor.count == 1
+        else:
+            assert floor.period_floor(1) == 40.0
         previous = warm_start_of(noon.task, noon.plan)
         task = await _task(config_eos, 28.0, hour=13, battery=battery)
         resumed = carry_planning_floors(task, previous)

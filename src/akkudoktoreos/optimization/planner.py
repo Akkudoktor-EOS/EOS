@@ -136,17 +136,16 @@ def reserve_memory_of(
         if capacity <= 0.0:
             continue
         # A higher-priority window can temporarily interrupt a longer one.
-        kept = {
-            key: floor.period_floor(period)
-            for period, key in enumerate(floor.keys)
-            if key[1].timestamp() <= grid.start.timestamp()
-        }
+        kept = dict(floor.interrupted)
+        running = floor.running_period
+        if running >= 0:
+            kept[floor.keys[running]] = floor.period_floor(running)
         memory[task.battery_ids[index]] = ReserveMemory(
             times,
             _soc_boundaries(result, index, capacity),
             kept,
             _soc_boundaries(allowed, index, capacity) if allowed is not None else (),
-            interrupted=frozenset(key for key in kept if key != floor.keys[floor.running_period]),
+            interrupted=frozenset(floor.interrupted),
         )
     return memory
 
@@ -180,11 +179,17 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
         running = floor.running_period
         unit = task.problem.batteries[index]
         memory = memories.get(task.battery_ids[index])
-        if memory is not None:
-            for period, key in enumerate(floor.keys):
-                if period != running and key in memory.floors:
-                    floor = floor.with_period_floor(period, memory.floors[key])
-                    changed = True
+        if memory is not None and floor.interrupted:
+            interrupted = {
+                key: min(target, max(unit.min_soc_pct, memory.floors.get(key, target)))
+                for key, target in floor.interrupted.items()
+            }
+            if interrupted != floor.interrupted:
+                floor = replace(floor, interrupted=interrupted)
+                for period, key in enumerate(floor.keys):
+                    if key in interrupted:
+                        floor = floor.with_period_floor(period, interrupted[key])
+                changed = True
         full = floor.period_floor(running)
         carried = carried_floor(
             memory,

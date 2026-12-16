@@ -229,6 +229,8 @@ class PlanningFloor:
         keys: Window occurrence of each period, see ``window_occurrence``.
         value_eur_per_kwh: Price of one kWh of the largest shortfall of a period; None for the
             value of the objective settings.
+        interrupted: Remaining floors of lower-priority occurrences active at the
+            observation, even if they resume beyond the control horizon.
     """
 
     boundaries: tuple[int, ...]
@@ -236,6 +238,7 @@ class PlanningFloor:
     percents: tuple[float, ...]
     keys: tuple[OccurrenceKey, ...] = field(default=(), compare=False)
     value_eur_per_kwh: Optional[float] = None
+    interrupted: Mapping[OccurrenceKey, float] = field(default_factory=dict, compare=False)
 
     @property
     def count(self) -> int:
@@ -320,6 +323,16 @@ def planning_floor(
         else None
         for slot, value in enumerate(per_slot)
     ]
+    interrupted: dict[OccurrenceKey, float] = {}
+    if keys[0] is not None:
+        for index, window in enumerate(windows.windows):
+            if index <= keys[0][0]:
+                continue
+            start = window.occurrence_start(slot0_datetime)
+            own = getattr(window, "value", None)
+            target = reserve_percent if own is None else float(own)
+            if start is not None and target is not None:
+                interrupted[index, start] = min(high_percent, max(low_percent, target))
     ids: dict[OccurrenceKey, int] = {}
     entries: list[tuple[int, int, float]] = []
     for slot in range(slots):
@@ -339,6 +352,7 @@ def planning_floor(
         periods=tuple(entry[1] for entry in entries),
         percents=tuple(entry[2] for entry in entries),
         keys=tuple(sorted(ids, key=lambda key: ids[key])),
+        interrupted=interrupted,
     )
 
 
