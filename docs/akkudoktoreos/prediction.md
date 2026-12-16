@@ -109,6 +109,28 @@ optimization. Key considerations for updates include:
 - A provider that fails to update does not stop the update: the other providers are still
   updated, and the failure is reported after all providers were updated.
 
+### Cached provider requests
+
+Most online providers keep their responses in a cache (requests marked with `cache_request`),
+usually for one hour, some longer. A few providers request without this cache, e.g. `LoadVrm`
+and `PVForecastVrm`. The settings a request is built from, e.g. location, PV planes or a token, are part of
+the cache key. A change of these settings requests new data, but at most once per cache
+lifetime, to protect the rate limits of the providers. A further change within that time keeps
+the cached response until it expires.
+
+Example: at 10:00 the PV azimuth is changed from 180 to 170. The next update at 10:05 requests a
+new forecast for 170. At 10:15 the azimuth is corrected to 175. The updates until 11:05 keep the
+forecast for 170; the first update after that requests 175.
+
+To apply a change at once, force an update: `POST /v1/prediction/update?force_update=true` for
+all providers, or `POST /v1/prediction/update/<provider_id>?force_update=true` for one provider.
+Other settings changes do not touch the cache. A forced update only updates enabled providers. To update
+a provider that is not configured, use the single-provider endpoint with `force_enable=true`;
+on `POST /v1/prediction/update` the flag forces all providers and adapters, which sends requests
+to every online service. A change of the bidding zone
+refreshes the prices of `ElecPriceEnergyCharts`, `FeedInTariffEnergyCharts` and
+`FeedInTariffDvhubOnline` at once.
+
 ## Accessing Predictions
 
 Prediction data can be accessed using the EOS **REST API** via the `/v1/prediction/<...>` endpoints.
