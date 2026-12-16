@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## 0.4.1
+
 - **Removed devices stay removed.** Devices left out of a group set with
   `PUT /v1/config/devices/<group>` no longer come back with the next configuration update. The same
   applies to other groups, e.g. `thermal/zones`, `measurement/channels` and
