@@ -159,10 +159,15 @@ async def load_eos_state() -> None:
 
 
 def terminate_eos() -> None:
-    """Gracefully shut down the EOS server process."""
+    """Gracefully shut down the EOS server process.
+
+    Raises the stop signal in this process, so the handler of Uvicorn starts its normal
+    shutdown. On Windows that is ``SIGINT``: a ``CTRL_C_EVENT`` sent with ``os.kill`` to
+    the own process id is not delivered, because Windows only sends it to a whole console.
+    """
     pid = psutil.Process().pid
     if os.name == "nt":
-        os.kill(pid, signal.CTRL_C_EVENT)  # type: ignore[attr-defined,unused-ignore]
+        signal.raise_signal(signal.SIGINT)
     else:
         os.kill(pid, signal.SIGTERM)  # type: ignore[attr-defined,unused-ignore]
 
@@ -199,10 +204,13 @@ async def server_shutdown_task() -> None:
     3. Stops the EOSdash subprocess that EOS started.
     4. Gracefully shuts down the current process by sending the appropriate signal.
 
-    If running on Windows, the CTRL_C_EVENT signal is sent to terminate the process.
-    On other operating systems, the SIGTERM signal is used.
+    On Windows the process raises SIGINT in itself; on other operating systems it sends
+    itself SIGTERM.
 
     Finally, logs a message indicating that the EOS server has been terminated.
+
+    The task then returns: Uvicorn ends the process on the signal. Raising ``SystemExit`` here
+    would leave an exception in the task, logged as "Task exception was never retrieved".
     """
     await save_eos_state()
 
@@ -212,7 +220,17 @@ async def server_shutdown_task() -> None:
     await stop_eosdash()
     terminate_eos()
 
-    sys.exit(0)
+
+# The event loop holds tasks only weakly. The admin endpoints keep their shutdown task here
+# until it ends, so it is not garbage collected while it waits.
+background_shutdown_tasks: set[asyncio.Task[None]] = set()
+
+
+def start_server_shutdown() -> None:
+    """Start the shutdown of this process in the background and keep the task."""
+    task = asyncio.create_task(server_shutdown_task())
+    background_shutdown_tasks.add(task)
+    task.add_done_callback(background_shutdown_tasks.discard)
 
 
 def config_eos_ready() -> bool:
@@ -291,7 +309,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # On shutdown
     await save_eos_state()
-    # A stop by a signal ends here. The admin endpoints stop EOSdash in server_shutdown_task().
+    # Every stop ends here, also the one of the admin endpoints (after server_shutdown_task()).
     await stop_eosdash()
 
 
@@ -551,7 +569,7 @@ async def fastapi_admin_server_restart_post() -> dict:
     logger.info(f"🚀 EOS restarted, PID {new_process.pid}")
 
     # Gracefully shut down this process.
-    asyncio.create_task(server_shutdown_task())
+    start_server_shutdown()
 
     # Will be executed because shutdown is delegated to async coroutine
     return {
@@ -566,7 +584,7 @@ async def fastapi_admin_server_shutdown_post() -> dict:
     logger.info("🔄 Stopping EOS...")
 
     # Gracefully shut down this process.
-    asyncio.create_task(server_shutdown_task())
+    start_server_shutdown()
 
     # Will be executed because shutdown is delegated to async coroutine
     return {

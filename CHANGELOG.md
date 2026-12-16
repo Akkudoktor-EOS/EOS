@@ -86,6 +86,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The search of the EOSdash configuration page works.
 - The cache actions **Clear all** and **Clear expired** on the EOSdash Admin page show their
   result.
+- `POST /v1/admin/server/shutdown` and `/restart` no longer log "Task exception was never
+  retrieved" with a traceback. EOS now ends on its own signal like on `SIGTERM`, running its
+  normal shutdown. Started directly on Linux or macOS, the exit status is that of `SIGTERM`
+  (143) instead of 0; in the Docker image and on Windows it stays 0.
 - The Home Assistant templates for the state of charge become unavailable without a reading,
   instead of reporting 0% or 100%.
 - The EOSdash plan shows both hours when daylight saving time ends and works without presence
