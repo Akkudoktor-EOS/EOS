@@ -167,17 +167,26 @@ class MoveContext:
                     load = load + sim.thermal.electric_wh[device]
         return np.ascontiguousarray(load)
 
+    def full_wh(self, storage: int) -> float:
+        """Return the state of charge from which on a storage is not charged [Wh]."""
+        units = (*self.problem.batteries, *self.problem.vehicles)
+        return units[storage].max_soc_pct / 100.0 * units[storage].capacity_wh
+
     def storage_range(self, storage: int, sim: SimulationResult) -> Optional[tuple[float, float]]:
-        """Return the lowest and highest state of charge a storage can reach, None if it is fixed."""
+        """Return the lowest and highest state of charge a storage can reach, None if it is fixed.
+
+        A battery can start above its operating ceiling; its range then begins there.
+        """
         problem = self.problem
         if storage < self.batteries:
             unit = problem.batteries[storage]
             low = unit.min_soc_pct / 100.0 * unit.capacity_wh
             low = min(low, float(sim.soc_wh[storage, 0]))
+            high = max(self.full_wh(storage), float(sim.soc_wh[storage, 0]))
         else:
             unit = problem.vehicles[storage - self.batteries]
             low = float(sim.soc_wh[storage, 0])
-        high = unit.max_soc_pct / 100.0 * unit.capacity_wh
+            high = self.full_wh(storage)
         if unit.capacity_wh <= 0.0 or high - low < 1.0:
             return None
         return low, high
@@ -314,13 +323,16 @@ class MoveContext:
             flag_last = slots if deadline < 0 or deadline >= slots else deadline
             deadline, target_wh = -1, 0.0
         table = self.actions(plan, storage, thinned=False)
-        effort = settings.dp_transitions // max(int(table.valid.sum()), 1)
+        effort = settings.dp_transitions // max(int(np.count_nonzero(table.valid)), 1)
         count = int(min(max(effort, settings.soc_nodes), settings.soc_nodes_max))
         nodes = np.linspace(low, high, count)
         if deadline != -1 and low < target_wh < high:
             nodes = np.unique(np.append(nodes, target_wh))
         if flag_target_wh > 0.0 and low < flag_target_wh < high:
             nodes = np.unique(np.append(nodes, flag_target_wh))
+        full = self.full_wh(storage)
+        if low < full < high:
+            nodes = np.unique(np.append(nodes, full))
         # The penalty of the reserve changes its slope at the reserve: its levels are nodes.
         reserve_wh, reserve_per_wh = self.reserve(storage, sim, placement)
         if len(reserve_wh):
@@ -346,7 +358,7 @@ class MoveContext:
         dp_deadline = deadline if 0 < deadline < slots else -1
         grid, discharge, pv_charge, export, vehicle = self._plan_arrays(plan)
         chosen = np.zeros((slots, 4))
-        dpkernel.solve_single(
+        value = dpkernel.solve_single(
             self.kern,
             storage,
             self.batteries,
@@ -367,7 +379,7 @@ class MoveContext:
             table.valid,
             table.extra,
             low,
-            high,
+            full,
             dp_deadline,
             target_wh,
             per_wh,
@@ -380,6 +392,8 @@ class MoveContext:
             reserve_per_wh,
             chosen,
         )
+        if not np.isfinite(value):
+            return None
         return self._with_rows(plan, {storage: chosen})
 
     # ------------------------------------------------------------------ thermal device
@@ -491,7 +505,7 @@ class MoveContext:
             vehicle_values[row, : len(values[row])] = values[row]
             low, high = ranges[row]  # type: ignore[misc]
             geometry[row, G_LOW] = low
-            geometry[row, G_HIGH] = high
+            geometry[row, G_HIGH] = self.full_wh(storage)
             geometry[row, G_WIDTH] = (high - low) / settings.pair_cells
             if storage >= self.batteries:
                 deadline, target_wh, per_wh = self.target_penalty(storage)

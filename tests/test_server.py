@@ -1,4 +1,5 @@
 import asyncio
+import importlib
 import json
 import os
 import re
@@ -9,6 +10,8 @@ import sys
 import time
 from http import HTTPStatus
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Union
 
 import psutil
 import pytest
@@ -19,11 +22,14 @@ from pydantic import ValidationError
 
 from akkudoktoreos.config.configabc import is_home_assistant_addon
 from akkudoktoreos.core.version import __version__
+from akkudoktoreos.server import server as server_module
 from akkudoktoreos.server.server import (
     ServerCommonSettings,
+    fix_data_directories_permissions,
     get_default_host,
     get_default_port,
     get_host_ip,
+    switch_user,
     wait_for_port_free,
 )
 
@@ -69,6 +75,17 @@ class TestServer:
         assert is_in_test_dir(data_folder_path, eos_dir)
         assert is_in_test_dir(data_ouput_path, eos_dir)
 
+    def test_health_has_no_last_run_datetime_before_the_first_run(
+        self, server_setup_for_class: dict[str, Union[str, int]]
+    ) -> None:
+        """A server that started without an energy management run answers no last run time."""
+        server = server_setup_for_class["server"]
+
+        result = requests.get(f"{server}/v1/health", timeout=2)
+        assert result.status_code == HTTPStatus.OK
+        health = result.json()
+        assert health["energy-management"]["last_run_datetime"] is None
+
 
 class TestServerSettingsValidation:
     """Test the port restrictions in ServerCommonSettings when running as HA addon."""
@@ -106,6 +123,120 @@ class TestServerSettingsValidation:
         assert config_eos.server.eosdash_port == 9001
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Needs POSIX users")
+class TestSwitchUser:
+    """The servers do not go on as root if they shall run as another user."""
+
+    @pytest.fixture
+    def user(self) -> str:
+        """Name of an existing user, the one that runs the tests."""
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_name
+
+    @pytest.fixture
+    def as_root(self, monkeypatch, user):
+        """Let the process look like a process of root that may not switch the user."""
+        root = SimpleNamespace(pw_name="root")
+        account = SimpleNamespace(pw_name=user, pw_uid=12345, pw_gid=12345, pw_dir="/")
+
+        def denied(*args):
+            raise PermissionError("not permitted")
+
+        monkeypatch.setattr(server_module.os, "geteuid", lambda: 0)
+        monkeypatch.setattr(server_module.os, "getuid", lambda: 0)
+        for name in ("setgroups", "setgid", "setuid"):
+            monkeypatch.setattr(server_module.os, name, denied)
+        monkeypatch.setattr(
+            server_module,
+            "pwd",
+            SimpleNamespace(
+                getpwuid=lambda uid: root, getpwnam=lambda name: {user: account, "root": root}[name]
+            ),
+        )
+
+    def test_failure_as_root_stops_the_start(self, as_root, user):
+        with pytest.raises(RuntimeError, match="does not start as root"):
+            switch_user(user)
+        with pytest.raises(RuntimeError, match="does not start as root"):
+            switch_user("unknown")
+
+    def test_root_on_purpose(self, as_root):
+        switch_user(None)
+        switch_user("root")
+
+    def test_without_root_the_user_is_kept(self, user):
+        """A container that is started with another user can not switch, but is not root."""
+        if os.getuid() == 0:
+            pytest.skip("The tests run as root")
+        switch_user(user)
+        switch_user("unknown")
+
+    @pytest.mark.parametrize("module, run", [("eos", "run_eos"), ("eosdash", "run_eosdash")])
+    def test_servers_do_not_start(self, config_eos, monkeypatch, module, run):
+        """The failure reaches the start functions before they open a port."""
+        monkeypatch.setattr("sys.argv", [module])
+        server = importlib.import_module(f"akkudoktoreos.server.{module}")
+
+        def failed(run_as_user):
+            raise RuntimeError("switch failed")
+
+        monkeypatch.setattr(server, "switch_user", failed)
+        for name in ("wait_for_port_free", "get_config", "setup_eos_config"):
+            monkeypatch.setattr(server, name, lambda *args, **kwargs: config_eos, raising=False)
+        monkeypatch.setattr(
+            server, "fix_data_directories_permissions", lambda run_as_user: None, raising=False
+        )
+        monkeypatch.setattr(server.uvicorn, "run", lambda *args, **kwargs: pytest.fail("started"))
+        with pytest.raises(RuntimeError, match="switch failed"):
+            getattr(server, run)()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Needs POSIX users")
+class TestFixDataDirectoriesPermissions:
+    @pytest.fixture
+    def data(self, config_eos, monkeypatch, tmp_path):
+        """The only data directory."""
+        data = tmp_path / "owned"
+        data.mkdir()
+        folders = SimpleNamespace(
+            data_folder_path=data, data_output_path=None, config_folder_path=None
+        )
+        config = SimpleNamespace(general=folders, cache=SimpleNamespace(path=lambda: None))
+        monkeypatch.setattr(server_module, "get_config", lambda: config)
+        return data
+
+    def test_links_are_not_followed(self, data, tmp_path, monkeypatch):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "file").touch()
+        (data / "file").touch()
+        (data / "link").symlink_to(outside / "file")
+        (data / "directory").symlink_to(outside)
+        changed = {}
+
+        def chown(path, uid, gid, *, follow_symlinks=True):
+            changed[Path(path).relative_to(tmp_path).as_posix()] = follow_symlinks
+
+        monkeypatch.setattr(server_module.os, "chown", chown)
+
+        fix_data_directories_permissions()
+
+        assert changed.pop("owned")
+        assert changed == {"owned/file": False, "owned/link": False, "owned/directory": False}
+
+    @pytest.mark.parametrize("error", [PermissionError("denied"), OSError("read-only")])
+    def test_error_in_an_empty_directory_is_reported(self, data, monkeypatch, caplog, error):
+        def chown(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(server_module.os, "chown", chown)
+
+        fix_data_directories_permissions()
+
+        assert str(data) in caplog.text
+
+
 def wait_for_eosdash(eosdash_server: str, timeout: float) -> int:
     """Return the PID of the EOSdash that answers the health check."""
     deadline = time.monotonic() + timeout
@@ -121,6 +252,75 @@ def wait_for_eosdash(eosdash_server: str, timeout: float) -> int:
         if time.monotonic() >= deadline:
             pytest.fail(f"Connection to {eosdash_server}/eosdash/health failed: {error}")
         time.sleep(0.5)
+
+
+class TestShutdownTask:
+    """The shutdown that the admin endpoints start in the background."""
+
+    @pytest.mark.asyncio
+    async def test_it_ends_without_an_exception(self, monkeypatch):
+        """The task saves, stops EOSdash and signals the process, then simply returns.
+
+        An exception left in the task is logged as "Task exception was never retrieved".
+        """
+        from akkudoktoreos.server import eos
+
+        calls: list[str] = []
+
+        async def record(name: str) -> None:
+            calls.append(name)
+
+        async def no_wait(seconds: float) -> None:
+            calls.append(f"sleep {seconds}")
+
+        monkeypatch.setattr(eos, "save_eos_state", lambda: record("save"))
+        monkeypatch.setattr(eos, "stop_eosdash", lambda: record("stop eosdash"))
+        monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))
+        monkeypatch.setattr(eos.asyncio, "sleep", no_wait)
+
+        await eos.server_shutdown_task()
+
+        assert calls == ["save", "sleep 5", "stop eosdash", "terminate"]
+
+    @pytest.mark.parametrize(
+        ("os_name", "expected"),
+        [("nt", ("raise", signal.SIGINT)), ("posix", ("kill", signal.SIGTERM))],
+    )
+    def test_terminate_signals_the_own_process(self, monkeypatch, os_name, expected):
+        """On Windows EOS raises SIGINT in itself: a CTRL_C_EVENT for its pid is not delivered."""
+        from akkudoktoreos.server import eos
+
+        sent: list[tuple[str, int]] = []
+        monkeypatch.setattr(eos.os, "name", os_name)
+        monkeypatch.setattr(eos.signal, "raise_signal", lambda sig: sent.append(("raise", sig)))
+        monkeypatch.setattr(eos.os, "kill", lambda pid, sig: sent.append(("kill", sig)))
+
+        eos.terminate_eos()
+
+        assert sent == [expected]
+
+    @pytest.mark.asyncio
+    async def test_the_endpoint_keeps_the_task(self, monkeypatch):
+        """The event loop holds tasks only weakly; EOS keeps the shutdown task until it ends."""
+        from akkudoktoreos.server import eos
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def shutdown() -> None:
+            started.set()
+            await release.wait()
+
+        monkeypatch.setattr(eos, "server_shutdown_task", shutdown)
+
+        await eos.fastapi_admin_server_shutdown_post()
+        await started.wait()
+
+        assert len(eos.background_shutdown_tasks) == 1
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not eos.background_shutdown_tasks
 
 
 class TestServerStartStop:
@@ -184,6 +384,41 @@ class TestServerStartStop:
 
         assert msg.endswith("[TRUNCATED]"), "Expected truncation marker"
         assert len(msg) <= EOSDASH_LOG_MAX_LINE_BYTES + 20
+
+    @pytest.mark.asyncio
+    async def test_forward_stream_ends_at_eof(self, monkeypatch, tmp_path):
+        """The last line needs no newline, and only the rest of a too long line is dropped."""
+        monkeypatch.setenv("EOS_DIR", str(tmp_path))
+        monkeypatch.setenv("EOS_CONFIG_DIR", str(tmp_path))
+
+        from akkudoktoreos.server.rest import starteosdash
+
+        class Reader(asyncio.StreamReader):
+            """Fails instead of hanging if it is read again and again after its end."""
+
+            reads = 0
+
+            async def readuntil(self, separator=b"\n"):
+                self.reads += 1
+                assert self.reads < 100, "Endless loop"
+                return await super().readuntil(separator)
+
+        monkeypatch.setattr(starteosdash, "eosdash_log_queue", None)
+        monkeypatch.setattr(starteosdash, "EOSDASH_LOG_MAX_LINE_BYTES", 100)
+        reader = Reader(limit=64)
+        long_line = b"INFO | " + b"X" * 300
+        reader.feed_data(long_line + b"\nINFO | second\nINFO | last")
+        reader.feed_eof()
+        messages = []
+        logger_id = logger.add(lambda message: messages.append(message.record["message"]))
+        try:
+            await starteosdash.forward_stream(reader)
+        finally:
+            logger.remove(logger_id)
+
+        assert messages[0].startswith("XXX")
+        assert messages[0].endswith("[TRUNCATED]")
+        assert messages[1:] == ["second", "last"]
 
     @pytest.mark.asyncio
     async def test_forward_stream_drops_lines_when_queue_is_full(self, monkeypatch, tmp_path):
@@ -513,6 +748,8 @@ class TestServerStartStop:
         assert result.json()["status"] == "alive"
         pid = result.json()["pid"]
         assert pid == new_pid
+        # No run happened since the start of the new EOS.
+        assert result.json()["energy-management"]["last_run_datetime"] is None
 
         result = requests.get(f"{server}/v1/admin/cache")
         assert result.status_code == HTTPStatus.OK

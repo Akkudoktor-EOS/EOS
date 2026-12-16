@@ -148,7 +148,8 @@ fallback values:
   capacity of its own, so the adjustment has to provide it.
 - **Power limits**: the profile limit maps give the maximum charge and discharge rate per
   temperature and SoC. The power limits of the adjustment can only lower them. At temperatures
-  outside the hard cutoffs of the profile charging or discharging is inhibited.
+  outside the hard cutoffs of the profile charging or discharging is inhibited. If only charging is
+  inhibited, e.g. in frost, OHMRAKEL42 still plans the discharge with its own limits.
 - **Efficiencies**: the profile efficiency curves at the charge and discharge power.
 
 OHMRAKEL42 evaluates the profile at the measured battery temperature, or at 25 °C if
@@ -201,7 +202,9 @@ old plan as a fresh one:
   home appliances have no duration, so the last one has no end. Do not rely on `valid_until`
   alone.
 - `last_run_datetime` under `energy-management` in `GET /v1/health` is the time of the last
-  successful optimization. A failed run does not change it.
+  successful optimization. A failed run does not change it. It is `null` from the start of EOS
+  until the first successful run, also after a restart. A client that reads it as a time must
+  accept `null`.
 
 A profile that inhibits charging at the measured battery temperature is not a configuration
 error; the optimization reports it as error.

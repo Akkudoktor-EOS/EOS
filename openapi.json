@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.0.dev2612121932233840"
+    "version": "v0.4.0.dev2612151779244706"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -1551,7 +1551,7 @@
           "logging"
         ],
         "summary": "Fastapi Logging Get Log",
-        "description": "Get structured log entries from the EOS log file.\n\nFilters and returns log entries based on the specified query parameters. The log\nfile is expected to contain newline-delimited JSON entries.\n\nArgs:\n    limit (int): Maximum number of entries to return.\n    level (Optional[str]): Filter logs by severity level (e.g., DEBUG, INFO).\n    contains (Optional[str]): Return only logs that include this string in the message.\n    regex (Optional[str]): Return logs that match this regular expression in the message.\n    from_time (Optional[str]): ISO 8601 timestamp to filter logs not older than this.\n    to_time (Optional[str]): ISO 8601 timestamp to filter logs not newer than this.\n    tail (bool): If True, fetch the most recent log entries (like `tail`).\n\nReturns:\n    JSONResponse: A JSON list of log entries.",
+        "description": "Get structured log entries from the EOS log file.\n\nFilters and returns log entries based on the specified query parameters. The log\nfile is expected to contain newline-delimited JSON entries.\n\nArgs:\n    limit (int): Maximum number of entries to return.\n    level (Optional[str]): Filter logs by severity level (e.g., DEBUG, INFO).\n    contains (Optional[str]): Return only logs that include this string in the message.\n    from_time (Optional[str]): ISO 8601 timestamp to filter logs not older than this.\n        Without a UTC offset, the time is in the location's time zone (UTC without location).\n    to_time (Optional[str]): ISO 8601 timestamp to filter logs not newer than this.\n        Without a UTC offset, the time is in the location's time zone (UTC without location).\n    tail (bool): If True, fetch the most recent matching entries (like `tail`).\n\nReturns:\n    JSONResponse: A JSON list of log entries.",
         "operationId": "fastapi_logging_get_log_v1_logging_log_get",
         "parameters": [
           {
@@ -1603,24 +1603,6 @@
             "description": "Filter logs containing this substring."
           },
           {
-            "name": "regex",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter logs by matching regex in message.",
-              "title": "Regex"
-            },
-            "description": "Filter logs by matching regex in message."
-          },
-          {
             "name": "from_time",
             "in": "query",
             "required": false,
@@ -1633,10 +1615,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Start time (ISO format) for filtering logs.",
+              "description": "Start time (ISO 8601). Without UTC offset: location's time zone.",
               "title": "From Time"
             },
-            "description": "Start time (ISO format) for filtering logs."
+            "description": "Start time (ISO 8601). Without UTC offset: location's time zone."
           },
           {
             "name": "to_time",
@@ -1651,10 +1633,10 @@
                   "type": "null"
                 }
               ],
-              "description": "End time (ISO format) for filtering logs.",
+              "description": "End time (ISO 8601). Without UTC offset: location's time zone.",
               "title": "To Time"
             },
-            "description": "End time (ISO format) for filtering logs."
+            "description": "End time (ISO 8601). Without UTC offset: location's time zone."
           },
           {
             "name": "tail",
@@ -1662,11 +1644,11 @@
             "required": false,
             "schema": {
               "type": "boolean",
-              "description": "If True, returns the most recent lines (tail mode).",
+              "description": "If True, returns the most recent matching entries (tail mode).",
               "default": false,
               "title": "Tail"
             },
-            "description": "If True, returns the most recent lines (tail mode)."
+            "description": "If True, returns the most recent matching entries (tail mode)."
           }
         ],
         "responses": {
@@ -3183,7 +3165,7 @@
           "prediction"
         ],
         "summary": "Fastapi Prediction Update",
-        "description": "Update predictions for all providers.\n\nArgs:\n    force_update: Update data even if it is already cached.\n        Defaults to False.\n    force_enable: Update data even if provider is disabled.\n        Defaults to False.",
+        "description": "Update predictions for all providers.\n\nArgs:\n    force_update: Update data even if it is already cached.\n        Defaults to False.\n    force_enable: Update data even if provider is disabled.\n        Defaults to False.\n\nAll providers are updated. The status is 503 if an enabled one failed.",
         "operationId": "fastapi_prediction_update_v1_prediction_update_post",
         "parameters": [
           {
@@ -3249,7 +3231,7 @@
           "prediction"
         ],
         "summary": "Fastapi Prediction Update Provider",
-        "description": "Update predictions for given provider ID.\n\nArgs:\n    provider_id: ID of provider to update.\n    force_update: Update data even if it is already cached.\n        Defaults to False.\n    force_enable: Update data even if provider is disabled.\n        Defaults to False.",
+        "description": "Update predictions for given provider ID.\n\nArgs:\n    provider_id: ID of provider to update.\n    force_update: Update data even if it is already cached.\n        Defaults to False.\n    force_enable: Update data even if provider is disabled.\n        Defaults to False.\n\nOther providers and the adapters are not updated. The status is 503 if the provider failed.",
         "operationId": "fastapi_prediction_update_provider_v1_prediction_update__provider_id__post",
         "parameters": [
           {
@@ -3680,7 +3662,7 @@
           "prediction"
         ],
         "summary": "Fastapi Gesamtlast",
-        "description": "Deprecated: Total Load Prediction with adjustment.\n\nEndpoint to handle total load prediction adjusted by latest measured data.\n\nTotal load prediction starts at 00.00.00 today and is provided for 48 hours\nin 1-hour intervals. If no prediction values are available the missing ones\nat the start of the series are filled with the first available prediction value.\n\nNote:\n    Use '/v1/prediction/list?key=loadforecast_power_w' instead.\n    Load energy meter readings to be added to EOS measurement by:\n    '/v1/measurement/value' or\n    '/v1/measurement/series' or\n    '/v1/measurement/dataframe' or\n    '/v1/measurement/data'",
+        "description": "Deprecated: Total Load Prediction with adjustment.\n\nEndpoint to handle total load prediction adjusted by latest measured data.\n\nTotal load prediction starts at 00.00.00 today and is provided for 48 hours\nin 1-hour intervals. If no prediction values are available the missing ones\nat the start of the series are filled with the first available prediction value.\n\nThe forecast is calculated from the request alone. It does not change the configuration or\nthe load forecast EOS plans with. `hours` is accepted, but not used.\n\nNote:\n    Use '/v1/prediction/list?key=loadforecast_power_w' instead.\n    Load energy meter readings to be added to EOS measurement by:\n    '/v1/measurement/value' or\n    '/v1/measurement/series' or\n    '/v1/measurement/dataframe' or\n    '/v1/measurement/data'",
         "operationId": "fastapi_gesamtlast_gesamtlast_post",
         "requestBody": {
           "content": {
@@ -4254,7 +4236,7 @@
               }
             ],
             "title": "Min Charge Power W",
-            "description": "Minimum charging power [W].",
+            "description": "Minimum charging power [W]. Charge rates below it at the highest charging power are not planned.",
             "default": 50,
             "examples": [
               50
@@ -4453,7 +4435,7 @@
               }
             ],
             "title": "Min Soc Deadline Datetime",
-            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time. None means end of the optimization horizon.",
+            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time of the configured location ('general.timezone'). None means end of the optimization horizon.",
             "examples": [
               null,
               "2026-07-16T07:00:00+02:00"
@@ -4493,7 +4475,7 @@
               }
             ],
             "title": "Charge Start Datetime",
-            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time. None means the vehicle can charge from the start of the optimization.",
+            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time of the configured location ('general.timezone'). None means the vehicle can charge from the start of the optimization.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -4803,7 +4785,7 @@
               }
             ],
             "title": "Min Charge Power W",
-            "description": "Minimum charging power [W].",
+            "description": "Minimum charging power [W]. Charge rates below it at the highest charging power are not planned.",
             "default": 50,
             "examples": [
               50
@@ -5002,7 +4984,7 @@
               }
             ],
             "title": "Min Soc Deadline Datetime",
-            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time. None means end of the optimization horizon.",
+            "description": "Absolute moment by which 'min_soc_percentage' has to be reached (departure time). A date time without timezone is read as local time of the configured location ('general.timezone'). None means end of the optimization horizon.",
             "examples": [
               null,
               "2026-07-16T07:00:00+02:00"
@@ -5042,7 +5024,7 @@
               }
             ],
             "title": "Charge Start Datetime",
-            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time. None means the vehicle can charge from the start of the optimization.",
+            "description": "Earliest absolute moment from which the electric vehicle may charge (electric vehicles only; ignored for stationary batteries), e.g. the expected plug-in time of a vehicle that is not connected yet. A slot that begins before this moment is not used for charging; a moment already reached is no limit. 'min_soc_deadline_datetime' only sets when the target has to be reached. If the deadline is not after this moment, the target applies at the end of the optimization horizon, with a warning. A date time without timezone is read as local time of the configured location ('general.timezone'). None means the vehicle can charge from the start of the optimization.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -5846,7 +5828,7 @@
           "end"
         ],
         "title": "BlockedInterval",
-        "description": "A period in which a heat source must not run (a block by the user or the grid operator)."
+        "description": "A period in which a heat source must not run (a block by the user or the grid operator).\n\nA time without timezone is local time of the configured location (``general.timezone``)."
       },
       "CacheCommonSettings": {
         "properties": {
@@ -5948,7 +5930,7 @@
           "soc_wh": {
             "type": "number",
             "title": "Soc Wh",
-            "description": "State of charge of the battery in watt-hours at the start of the simulation."
+            "description": "State of charge of the battery in watt-hours at the end of the simulation."
           },
           "initial_soc_percentage": {
             "type": "integer",
@@ -6959,7 +6941,7 @@
           "total_balance": {
             "type": "number",
             "title": "Total Balance",
-            "description": "The total balance of revenues minus costs."
+            "description": "The total balance: costs minus revenues."
           },
           "total_revenue": {
             "type": "number",
@@ -7435,7 +7417,7 @@
         },
         "type": "object",
         "title": "CycleTimeWindowSequence",
-        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods."
+        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
       },
       "CycleTimeWindowSequence-Output": {
         "properties": {
@@ -7450,7 +7432,7 @@
         },
         "type": "object",
         "title": "CycleTimeWindowSequence",
-        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods."
+        "description": "Sequence of time windows associated to cycles.\n\nThis model specializes ``ValueTimeWindowSequence`` so that the ``value``\nfield of each ``ValueTimeWindow`` encodes the **cycle index** (0-based\ninteger) the window belongs to.\n\nTypical use: an appliance that must run ``n`` times per day, each run\nconstrained to a distinct time window.  Assign ``value=0`` to windows\nfor the first cycle, ``value=1`` for the second, and so on.  Multiple\nwindows may share the same cycle index (their allowed regions are unioned).\nWindows with ``value=None`` are silently ignored by all cycle-aware methods.\n\nThe indices name the cycles in order. They need not be consecutive: the cycle with the\nlowest index runs first, see ``cycle_indices()``."
       },
       "DDBCActuatorStatus": {
         "properties": {
@@ -8539,7 +8521,7 @@
           },
           "feedin_amt_kwh": {
             "$ref": "#/components/schemas/ValueTimeWindowSequence-Input",
-            "description": "Sequence of time windows defining the total deduction from feed-in energy per Wh [amount/Wh]. This is the accumulation of all fixed per-Wh charges deducted from feed-in energy - such as metering fees or grid-operator handling charges - into a single amount. Applied after the percentage-based deduction, i.e. it reduces the price by a flat amount per Wh rather than by a share of the raw price. If not provided, no fixed per-kWh feed-in fee is applied.",
+            "description": "Sequence of time windows defining the total deduction from feed-in energy per kWh [amount/kWh]. This is the accumulation of all fixed per-kWh charges deducted from feed-in energy - such as metering fees or grid-operator handling charges - into a single amount. Applied after the percentage-based deduction, i.e. it reduces the price by a flat amount per kWh rather than by a share of the raw price. If not provided, no fixed per-kWh feed-in fee is applied.",
             "examples": [
               {
                 "windows": [
@@ -8616,7 +8598,7 @@
           },
           "feedin_amt_kwh": {
             "$ref": "#/components/schemas/ValueTimeWindowSequence-Output",
-            "description": "Sequence of time windows defining the total deduction from feed-in energy per Wh [amount/Wh]. This is the accumulation of all fixed per-Wh charges deducted from feed-in energy - such as metering fees or grid-operator handling charges - into a single amount. Applied after the percentage-based deduction, i.e. it reduces the price by a flat amount per Wh rather than by a share of the raw price. If not provided, no fixed per-kWh feed-in fee is applied.",
+            "description": "Sequence of time windows defining the total deduction from feed-in energy per kWh [amount/kWh]. This is the accumulation of all fixed per-kWh charges deducted from feed-in energy - such as metering fees or grid-operator handling charges - into a single amount. Applied after the percentage-based deduction, i.e. it reduces the price by a flat amount per kWh rather than by a share of the raw price. If not provided, no fixed per-kWh feed-in fee is applied.",
             "examples": [
               {
                 "windows": [
@@ -11546,7 +11528,7 @@
               }
             ],
             "title": "Earliest Start Datetime",
-            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time. This bound is never relaxed.",
+            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time of the configured location ('general.timezone'). This bound is never relaxed.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -11566,7 +11548,7 @@
               }
             ],
             "title": "Deadline Datetime",
-            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time. See 'deadline_policy' for what happens when no start can meet it.",
+            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time of the configured location ('general.timezone'). See 'deadline_policy' for what happens when no start can meet it.",
             "examples": [
               null,
               "2026-07-16T03:00:00+02:00"
@@ -11835,7 +11817,7 @@
               }
             ],
             "title": "Earliest Start Datetime",
-            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time. This bound is never relaxed.",
+            "description": "Absolute earliest moment the run may start. Starts before it are dropped, in addition to 'time_windows' and the horizon. A date time without timezone is read as local time of the configured location ('general.timezone'). This bound is never relaxed.",
             "examples": [
               null,
               "2026-07-15T20:00:00+02:00"
@@ -11855,7 +11837,7 @@
               }
             ],
             "title": "Deadline Datetime",
-            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time. See 'deadline_policy' for what happens when no start can meet it.",
+            "description": "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time of the configured location ('general.timezone'). See 'deadline_policy' for what happens when no start can meet it.",
             "examples": [
               null,
               "2026-07-16T03:00:00+02:00"
@@ -13105,7 +13087,7 @@
           "total_balance": {
             "type": "number",
             "title": "Total Balance",
-            "description": "The total balance of revenues minus costs."
+            "description": "The total balance: costs minus revenues."
           },
           "total_revenue": {
             "type": "number",
@@ -16489,11 +16471,11 @@
               "local"
             ],
             "title": "Backend",
-            "description": "Akkudoktor forecast backend: remote API or local Open-Meteo/pvlib model.",
-            "default": "remote",
+            "description": "Akkudoktor forecast backend. `local` (default) computes the forecast inside EOS from Open-Meteo weather with pvlib. `remote` uses the api.akkudoktor.net forecast service, which is overloaded and rejects some orientations; it is kept only for an explicit opt-in.",
+            "default": "local",
             "examples": [
-              "remote",
-              "local"
+              "local",
+              "remote"
             ]
           },
           "resolution_minutes": {
@@ -17831,7 +17813,7 @@
           "message"
         ],
         "title": "PlanningWarning",
-        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon; an appliance whose cycles fail these checks is left out\nof the solution, a daily one without any start stays in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the\ncompleted cycles of the home appliance is invalid; a count above its cycles means that all\nare done, else the last valid count of the day is used, and without one only a run in\nprogress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or\nthere are too many home appliances, for the exact rule; a cycle that may already have been\nserved is not planned). The other devices are planned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power)."
+        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon; an appliance whose cycles fail these checks is left out\nof the solution, a daily one without any start stays in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the\ncompleted cycles of the home appliance is invalid; a count above its cycles means that all\nare done, else the last valid count of the day is used, and without one only a run in\nprogress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or\nthere are too many home appliances, for the exact rule; a cycle that may already have been\nserved is not planned). The other devices are planned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power);\n``prediction_update_failed`` (a prediction provider failed on update; the plan uses the\npredictions held from earlier updates, ``message`` names the cause)."
       },
       "PowerMeasurement": {
         "properties": {
@@ -19487,7 +19469,6 @@
               "$ref": "#/components/schemas/TemperatureInterval"
             },
             "type": "array",
-            "maxItems": 384,
             "minItems": 1,
             "title": "Intervals"
           },

@@ -157,6 +157,29 @@ class PVForecastForecastSolar(PVForecastProvider):
             base = f"{base}/{api_key}"
         return f"{base}/estimate/{latitude}/{longitude}/{float(tilt)}/{fs_az}/{float(peakpower)}"
 
+    @staticmethod
+    def _get(url: str) -> tuple[Optional[requests.Response], str]:
+        """Request an estimate without exposing its URL, which contains the API key.
+
+        The exceptions of ``requests`` carry the URL in their message. The failure is
+        returned as text instead, so the caller's exception has none of them in its chain.
+
+        Args:
+            url: Request URL.
+
+        Returns:
+            The response and an empty text, or None and the failure without the URL.
+        """
+        try:
+            response = requests.get(url, headers={"Accept": "application/json"}, timeout=30)
+            response.raise_for_status()
+        except requests.HTTPError as e:
+            status = e.response.status_code if e.response is not None else "unknown"
+            return None, f"HTTP status {status}"
+        except requests.RequestException as e:
+            return None, type(e).__name__
+        return response, ""
+
     @cache_request(
         "general/latitude",
         "general/longitude",
@@ -171,15 +194,12 @@ class PVForecastForecastSolar(PVForecastProvider):
             raise ValueError("PVForecastForecastSolar needs at least one pvforecast.planes entry")
 
         plane_power: list[dict[int, float]] = []
-        for plane in planes:
-            url = self._plane_url(plane)
-            logger.debug(f"Requesting Forecast.Solar estimate: {url}")
-            try:
-                response = requests.get(url, headers={"Accept": "application/json"}, timeout=30)
-                response.raise_for_status()
-            except requests.RequestException as e:
-                logger.error(f"Failed to fetch pvforecast from Forecast.Solar: {e}")
-                raise RuntimeError("Failed to fetch pvforecast from Forecast.Solar API") from e
+        for index, plane in enumerate(planes):
+            logger.debug(f"Requesting Forecast.Solar estimate for plane {index}")
+            response, failure = self._get(self._plane_url(plane))
+            if response is None:
+                logger.error(f"Failed to fetch pvforecast from Forecast.Solar: {failure}")
+                raise RuntimeError(f"Failed to fetch pvforecast from Forecast.Solar API: {failure}")
             data = response.json()
             timezone = (data.get("message", {}).get("info", {}) or {}).get("timezone")
             watts = (data.get("result", {}) or {}).get("watts", {}) or {}
@@ -200,11 +220,7 @@ class PVForecastForecastSolar(PVForecastProvider):
 
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the PVForecastDataRecord format."""
-        if not self.enabled():
-            logger.info("PVForecastForecastSolar is disabled, skipping update.")
-            return
-
-        body = self._request_forecast(force_update=force_update)  # type: ignore[call-arg]
+        body = await self._run_request(self._request_forecast, force_update=force_update)
         timezone = body.get("timezone")
         watts = body.get("watts", {})
 

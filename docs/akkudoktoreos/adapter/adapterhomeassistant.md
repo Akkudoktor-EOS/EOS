@@ -218,12 +218,14 @@ template:
   - sensor:
       - name: "Battery1 SoC Factor"
         unique_id: "battery1_soc_factor"
-        state: >
-          {% set bat_charge_soc = states('sensor.battery1_soc_percent') | float(100) -%}
-          {{ bat_charge_soc / 100.0 }}
+        availability: "{{ states('sensor.battery1_soc_percent') | is_number and 0 <= (states('sensor.battery1_soc_percent') | float(-1)) <= 100 }}"
+        state: "{{ (states('sensor.battery1_soc_percent') | float / 100) | round(3) }}"
         state_class: measurement
 ```
 <!-- pyml enable line-length -->
+
+The template sensor becomes unavailable if the reading is missing or outside the 0% to 100% range.
+EOS skips the measurement and reports `battery_soc_missing` if it has no other valid SoC.
 
 ## 5. Further processing of EOS data in Home Assistant
 

@@ -634,9 +634,64 @@ class TestDataSequenceDatabaseProtocol:
         keep_hours = 5 * 24  # keep last 5 days
         deleted = await sequence.db_vacuum(keep_hours=keep_hours)
 
-        assert deleted == 240 - keep_hours
+        # The record exactly keep_hours before the newest one is kept.
+        assert deleted == 240 - keep_hours - 1
         count = await sequence.db_count_records()
-        assert count == keep_hours
+        assert count == keep_hours + 1
+
+    async def test_db_vacuum_keeps_the_whole_retention_period(self, async_database_instance):
+        """One hour of quarter-hour records is kept with a retention of one hour."""
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        base_time = to_datetime("2024-01-01T10:00:00Z")
+        for i in range(5):
+            await sequence.db_insert_record(SampleDataRecord(date_time=base_time.add(minutes=15 * i)))
+
+        assert await sequence.db_vacuum(keep_hours=1) == 0
+
+    async def test_update_during_vacuum_stays_pending(
+        self, async_database_instance, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A value written while the database saves is saved by the next save."""
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        when = to_datetime("2024-01-01T10:00:00Z")
+        await sequence.update_value(when, "temperature", 5.0)
+        save_records = Database.save_records
+        writing, written = asyncio.Event(), asyncio.Event()
+
+        async def slow_save(self, *args, **kwargs):
+            result = await save_records(self, *args, **kwargs)
+            writing.set()
+            await written.wait()
+            return result
+
+        monkeypatch.setattr(Database, "save_records", slow_save)
+        vacuum = asyncio.create_task(sequence.db_vacuum(keep_hours=1))
+        await writing.wait()
+        update = asyncio.create_task(sequence.update_value(when, "temperature", 12.0))
+        await asyncio.sleep(0)
+        written.set()
+        await asyncio.gather(vacuum, update)
+
+        assert await sequence.db_save_records() == 1
+        await _reset_sequence_state(sequence)
+        await sequence.db_load_records()
+        assert [record.temperature for record in sequence.records] == [12.0]
+
+    async def test_failed_save_keeps_changes_pending(
+        self, async_database_instance, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed write is repeated by the next save."""
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        await sequence.update_value(to_datetime("2024-01-01T10:00:00Z"), "temperature", 5.0)
+        with monkeypatch.context() as patched:
+            patched.setattr(Database, "save_records", AsyncMock(side_effect=RuntimeError("full")))
+            with pytest.raises(RuntimeError, match="full"):
+                await sequence.save()
+
+        assert await sequence.save()
 
     async def test_db_vacuum_keep_timestamp(self, async_database_instance):
         """db_vacuum(keep_timestamp=T) deletes everything before T (exclusive)."""

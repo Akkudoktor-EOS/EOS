@@ -1,0 +1,206 @@
+"""Requests to the EOSdash application in this process, without servers."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fasthtml.common import to_xml
+from starlette.testclient import TestClient
+
+from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.server.dash import admin, configuration, context
+
+INGRESS = "/api/hassio_ingress/visitor"
+
+
+@pytest.fixture
+def dash(config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The EOSdash module."""
+    monkeypatch.setattr("sys.argv", ["eosdash"])
+    from akkudoktoreos.server import eosdash
+
+    return eosdash
+
+
+@pytest.fixture
+def client(dash: Any) -> TestClient:
+    return TestClient(dash.app)
+
+
+class TestIngress:
+    def test_path_is_kept_per_request(
+        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A visitor never gets links with the ingress path of another one."""
+        monkeypatch.setattr(dash, "About", lambda: context.request_url_for("footer"))
+
+        def link(**headers: str) -> str:
+            return client.get("/eosdash/about", headers=headers).text
+
+        assert f"{INGRESS}/eosdash/footer" in link(**{"X-Ingress-Path": INGRESS})
+        assert "hassio_ingress" not in link()
+        assert "evil" not in link(**{"X-Ingress-Path": "//evil.example/"})
+        assert context.request_url_for("footer") == "/eosdash/footer"
+
+
+class TestGetRequests:
+    """A link to a page displays something, it never executes an action."""
+
+    @pytest.mark.parametrize(
+        "page, query, shown",
+        [
+            (
+                "Profile",
+                {"action": "delete", "kind": "inverter", "profile_name": "mine", "dark": "true"},
+                {"kind": "inverter", "profile_name": "mine", "dark": "true"},
+            ),
+            (
+                "Wizard",
+                {"action": "update", "key": "ems.mode", "value": "x", "wizard_step": "pv"},
+                {"wizard_step": "pv"},
+            ),
+            (
+                "Plan",
+                {"category": "plan_option", "option": "energy_kwh", "dark": "false"},
+                {"dark": "false"},
+            ),
+        ],
+    )
+    def test_only_display_parameters(
+        self,
+        dash: Any,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        page: str,
+        query: dict[str, str],
+        shown: dict[str, str],
+    ) -> None:
+        received: list[dict] = []
+
+        def render(host: str, port: int, data: dict) -> str:
+            received.append(data)
+            return ""
+
+        monkeypatch.setattr(dash, page, render)
+        url = f"/eosdash/{page.lower()}"
+
+        assert client.get(url, params=query).status_code == 200
+        assert client.post(url, data=query).status_code == 200
+
+        assert received == [shown, query]
+
+    def test_prediction_gets_only_the_dark_mode(
+        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A link gives the Prediction page only its dark mode.
+
+        The page reads no action, so the test has no POST control.
+        """
+        received: list[dict] = []
+
+        def render(host: str, port: int, data: dict) -> str:
+            """Stand-in for the page. It records the data that the route gives it."""
+            received.append(data)
+            return ""
+
+        monkeypatch.setattr(dash, "Prediction", render)
+        link = {"dark": "true", "action": "update", "key": "general.longitude", "value": "1.11"}
+
+        assert client.get("/eosdash/prediction", params=link).status_code == 200
+
+        assert received == [{"dark": "true"}]
+
+
+class TestAssets:
+    def test_packaged_asset(self, client: TestClient) -> None:
+        response = client.get("/eosdash/assets/logo.png")
+        assert response.status_code == 200
+        assert response.content.startswith(b"\x89PNG")
+
+    @pytest.mark.parametrize(
+        "path, status", [("missing.png", 404), ("%2e%2e/plan.py", 403), ("%2Fetc/hosts", 403)]
+    )
+    def test_no_asset(self, client: TestClient, path: str, status: int) -> None:
+        assert client.get(f"/eosdash/assets/{path}").status_code == status
+
+
+class TestConfigExport:
+    @pytest.fixture(autouse=True)
+    def directory(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        directory = tmp_path / "exports"
+        directory.mkdir()
+        monkeypatch.setattr(admin, "export_import_directory", directory)
+        return directory
+
+    @staticmethod
+    def export(tag: str) -> str:
+        data = {"category": "configuration", "action": "export_to_file", "export_to_file_tag": tag}
+        _, cards = admin.AdminConfig("localhost", 8503, data, {"ems": {"interval": 300}}, {})
+        return "".join(to_xml(card) for card in cards)
+
+    def test_export(self, directory: Path) -> None:
+        assert "Exported to" in self.export("2026-07 winter.1")
+        exported = directory / "eos_config_2026-07 winter.1.json"
+        assert json.loads(exported.read_text()) == {"ems": {"interval": 300}}
+
+    @pytest.mark.parametrize("tag", ["x/../../other", "/../other", "a\\b", "a\n"])
+    def test_other_directories_are_refused(self, directory: Path, tag: str) -> None:
+        before = set(directory.parent.rglob("*"))
+        assert "Can not export" in self.export(tag)
+        assert set(directory.parent.rglob("*")) == before
+
+    def test_symbolic_links_are_refused(self, directory: Path) -> None:
+        target = directory.parent / "target.json"
+        target.write_text("{}")
+        (directory / "eos_config_link.json").symlink_to(target)
+        assert "Can not export" in self.export("link")
+        assert target.read_text() == "{}"
+
+
+class TestSubmittedSecrets:
+    """All visitors share the remembered updates, so there must not be a secret in them."""
+
+    SECRET = "dummy-credential"
+
+    @pytest.mark.parametrize("status", [200, 400])
+    @pytest.mark.parametrize(
+        "key, value, remembered",
+        [
+            ("elecprice.tibber.access_token", SECRET, "***"),
+            ("elecprice.tibber", json.dumps({"access_token": SECRET, "x": 1}), '"x": 1'),
+            ("elecprice.tibber", '{"access_token": "' + SECRET, ""),
+            ("measurement.load_emr_keys", '["meter"]', '["meter"]'),
+        ],
+    )
+    def test_not_remembered(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        status: int,
+        key: str,
+        value: str,
+        remembered: str,
+    ) -> None:
+        sent: list[Any] = []
+
+        def put(url: str, json: Any, timeout: float) -> Any:
+            sent.append(json)
+            response = configuration.requests.Response()
+            response.status_code = status
+            response._content = f'{{"detail": "Invalid {value!r}"}}'.encode()
+            monkeypatch.setattr(response, "json", lambda: {"detail": f"Invalid: {value}"})
+            return response
+
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(configuration, "config_update_latest", {})
+
+        configuration.config_update("localhost", 8503, {"key": key, "value": value})
+
+        latest = configuration.config_update_latest[key]
+        assert remembered in str(latest["value"])
+        assert (latest["error"] is None) == (status == 200)
+        if self.SECRET in value:
+            assert self.SECRET in str(sent)
+            assert self.SECRET not in f"{latest['value']} {latest['error']}"
+        elif status == 400:
+            assert value in str(latest["error"])

@@ -5,6 +5,7 @@ for the EOS dashboard.
 """
 
 import json
+import re
 from typing import Any, Optional, Union
 
 import requests
@@ -30,6 +31,9 @@ from akkudoktoreos.server.dash.configuration import get_nested_value
 from akkudoktoreos.server.dash.context import export_import_directory, request_url_for
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
+# Tag in the name of an exported configuration file, it must not lead to another directory
+EXPORT_FILE_TAG = re.compile(r"[\w .-]+")
+
 
 def AdminCache(
     eos_host: str, eos_port: Union[str, int], data: Optional[dict], config: Optional[dict[str, Any]]
@@ -50,6 +54,8 @@ def AdminCache(
 
     category = "cache"
 
+    status_clear = (None,)
+    status_clear_expired = (None,)
     if data and data.get("category", None) == category:
         # This data is for us
         if data["action"] == "clear":
@@ -57,25 +63,29 @@ def AdminCache(
             try:
                 result = requests.post(f"{server}/v1/admin/cache/clear", timeout=10)
                 result.raise_for_status()
-                status = Success(f"Cleared all cache files on '{eos_hostname}'")
+                status_clear = Success(f"Cleared all cache files on '{eos_hostname}'")
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
-                status = Error(f"Can not clear all cache files on '{eos_hostname}': {e}, {detail}")
+                status_clear = Error(
+                    f"Can not clear all cache files on '{eos_hostname}': {e}, {detail}"
+                )
             except Exception as e:
-                status = Error(f"Can not clear all cache files on '{eos_hostname}': {e}")
+                status_clear = Error(f"Can not clear all cache files on '{eos_hostname}': {e}")
         elif data["action"] == "clear-expired":
             # Clear expired cache files
             try:
                 result = requests.post(f"{server}/v1/admin/cache/clear-expired", timeout=10)
                 result.raise_for_status()
-                status = Success(f"Cleared expired cache files on '{eos_hostname}'")
+                status_clear_expired = Success(f"Cleared expired cache files on '{eos_hostname}'")
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
-                status = Error(
+                status_clear_expired = Error(
                     f"Can not clear expired cache files on '{eos_hostname}': {e}, {detail}"
                 )
             except Exception as e:
-                status = Error(f"Can not clear expired cache files on '{eos_hostname}': {e}")
+                status_clear_expired = Error(
+                    f"Can not clear expired cache files on '{eos_hostname}': {e}"
+                )
 
     return (
         category,
@@ -95,6 +105,7 @@ def AdminCache(
                                 ),
                                 P(f"cache files on '{eos_hostname}'"),
                             ),
+                            status_clear,
                         ),
                         cls="list-none",
                     ),
@@ -116,6 +127,7 @@ def AdminCache(
                                 ),
                                 P(f"cache files on '{eos_hostname}'"),
                             ),
+                            status_clear_expired,
                         ),
                         cls="list-none",
                     ),
@@ -221,13 +233,20 @@ def AdminConfig(
                 )
         elif data["action"] == "export_to_file":
             # Export current configuration to file
-            export_to_file_tag = data.get("export_to_file_tag", export_to_file_next_tag)
+            export_to_file_tag = data.get("export_to_file_tag") or export_to_file_next_tag
             export_to_file_path = export_import_directory.joinpath(
                 f"eos_config_{export_to_file_tag}.json"
             )
             try:
                 if not config:
                     raise ValueError(f"No config from '{eos_hostname}'")
+                if not EXPORT_FILE_TAG.fullmatch(export_to_file_tag):
+                    raise ValueError(
+                        "Only letters, digits, spaces and the characters _ . - are allowed "
+                        "in the file name"
+                    )
+                if export_to_file_path.is_symlink():
+                    raise ValueError("The file is a symbolic link")
                 export_to_file_path.parent.mkdir(parents=True, exist_ok=True)
                 with export_to_file_path.open("w", encoding="utf-8", newline="\n") as fd:
                     json.dump(config, fd, indent=4, sort_keys=True)

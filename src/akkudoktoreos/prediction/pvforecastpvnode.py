@@ -224,11 +224,7 @@ class PVForecastPVNode(PVForecastProvider):
 
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update forecast data in the PVForecastDataRecord format."""
-        if not self.enabled():
-            logger.info("PVForecastPVNode is disabled, skipping update.")
-            return
-
-        body = self._request_forecast(force_update=force_update)  # type: ignore[call-arg]
+        body = await self._run_request(self._request_forecast, force_update=force_update)
         rows = self._extract_values(body)
 
         for date, power_w in rows:

@@ -109,6 +109,28 @@ optimization. Key considerations for updates include:
 - A provider that fails to update does not stop the update: the other providers are still
   updated, and the failure is reported after all providers were updated.
 
+### Cached provider requests
+
+Most online providers keep their responses in a cache (requests marked with `cache_request`),
+usually for one hour, some longer. A few providers request without this cache, e.g. `LoadVrm`
+and `PVForecastVrm`. The settings a request is built from, e.g. location, PV planes or a token, are part of
+the cache key. A change of these settings requests new data, but at most once per cache
+lifetime, to protect the rate limits of the providers. A further change within that time keeps
+the cached response until it expires.
+
+Example: at 10:00 the PV azimuth is changed from 180 to 170. The next update at 10:05 requests a
+new forecast for 170. At 10:15 the azimuth is corrected to 175. The updates until 11:05 keep the
+forecast for 170; the first update after that requests 175.
+
+To apply a change at once, force an update: `POST /v1/prediction/update?force_update=true` for
+all providers, or `POST /v1/prediction/update/<provider_id>?force_update=true` for one provider.
+Other settings changes do not touch the cache. A forced update only updates enabled providers. To update
+a provider that is not configured, use the single-provider endpoint with `force_enable=true`;
+on `POST /v1/prediction/update` the flag forces all providers and adapters, which sends requests
+to every online service. A change of the bidding zone
+refreshes the prices of `ElecPriceEnergyCharts`, `FeedInTariffEnergyCharts` and
+`FeedInTariffDvhubOnline` at once.
+
 ## Accessing Predictions
 
 Prediction data can be accessed using the EOS **REST API** via the `/v1/prediction/<...>` endpoints.
@@ -175,6 +197,10 @@ Configuration options:
 
 The `ElecFeeFixed` provider calculates the electricity fees from the configuration
 of electricity fee time windows set up by the user.
+
+Fees may change every quarter-hour. Hourly market prices are therefore split into quarter-hours
+before the fees are applied, so `elecprice_marketprice_wh` and `feed_in_tariff_wh` have four
+values per hour. The raw prices keep the resolution of their source.
 
 ### ElecFeeImport Provider
 
@@ -464,7 +490,8 @@ endpoint for the configured bidding zone. It stores the published 15-minute slot
 as `feed_in_tariff_raw_wh` in EUR/Wh, converted from the API's EUR/MWh prices.
 Fees are applied if given by the `ElecFee` prediction.
 
-Only published prices are stored. If the data does not cover the configured
+Only published prices are stored. An interval missing within the published data has no price
+either. If the data does not cover the configured
 OHMRAKEL42 control horizon, automatic optimization cancels with a
 missing tariff error instead of extending the final known price. Request, response, and storage
 errors also fail the update, including when older prices are already stored.
@@ -711,7 +738,9 @@ Configuration options:
 
   - `provider`: PVForecast provider id of provider to be used.
 
-    - `PVForecastAkkudoktor`: Retrieves forcast from Akkudoktor.net.
+    - `PVForecastAkkudoktor`: Calculates the forecast inside EOS from Open-Meteo weather with
+      pvlib. The online forecast service of Akkudoktor.net is only used with the explicit
+      setting `akkudoktor.backend = "remote"`.
     - `PVForecastVrm`: Retrieves forecast from the Victron Remote Management (VRM) API.
     - `PVForecastPVNode`: Retrieves native 15-minute forecasts from the pvnode.com API.
     - `PVForecastForecastSolar`: Retrieves forecasts from the free Forecast.Solar API.
@@ -856,8 +885,10 @@ west=270). This is offset 180 degrees from the convention used by PVGIS.
 
 ### PVForecastAkkudoktor Provider
 
-The `PVForecastAkkudoktor` provider retrieves the PV power forecast data directly from
-**Akkudoktor.net**.
+The `PVForecastAkkudoktor` provider calculates the PV power forecast inside EOS from
+Open-Meteo weather with pvlib (see "Local Open-Meteo/pvlib backend" below). It does not need an
+account or an API key. The online forecast service of **Akkudoktor.net** is
+only used if `pvforecast.akkudoktor.backend` is set to `"remote"` explicitly.
 
 The following prediction configuration options of the PV system must be set:
 
@@ -919,8 +950,26 @@ Example:
 
 #### Local Open-Meteo/pvlib backend
 
-`PVForecastAkkudoktor` keeps the remote API as its default backend. To calculate
-PV output locally, keep the same public provider ID and set:
+`PVForecastAkkudoktor` calculates PV output locally by default
+(`akkudoktor.backend = "local"`). The online forecast service
+`https://api.akkudoktor.net/forecast` is overloaded and rejects some orientations, e.g. azimuth 0
+of a south roof. EOS no longer uses it unless you opt in with `akkudoktor.backend = "remote"`; it
+then logs a warning at every update. A configuration file saved by EOS holds no `backend` entry as
+long as the default applies, so existing installations switch to the local backend with an update.
+To use the remote service anyway, set:
+
+```json
+{
+  "pvforecast": {
+    "provider": "PVForecastAkkudoktor",
+    "akkudoktor": {
+      "backend": "remote"
+    }
+  }
+}
+```
+
+The local backend needs no extra settings. Its common options are:
 
 ```json
 {

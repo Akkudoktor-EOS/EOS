@@ -19,7 +19,8 @@ document module re-exports the enums.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, List, Optional
+from types import MappingProxyType
+from typing import TYPE_CHECKING, List, Mapping, Optional
 
 import numpy as np
 
@@ -111,6 +112,10 @@ class PrecomputedChargeDischargeLimitMap:
             query temperature, before rounding to a grid cell.
         allowed_max_degC: Highest temperature the direction is allowed at
             (hard cutoff, inclusive), None for no cutoff.
+        clamp: Move queries outside the grid to its nearest edge instead of
+            returning fill.
+        points: Limits by exact (temperature, SOC) breakpoint for a profile
+            without interpolation. None looks up the nearest grid cell.
     """
 
     grid: np.ndarray
@@ -123,6 +128,8 @@ class PrecomputedChargeDischargeLimitMap:
     fill: Optional[float] = None
     allowed_min_degC: Optional[float] = None
     allowed_max_degC: Optional[float] = None
+    clamp: bool = False
+    points: Optional[Mapping[tuple[float, float], float]] = None
 
     def _allowed(self, temperature_degC: float) -> bool:
         """Return whether the hard cutoffs allow the direction at the exact temperature."""
@@ -141,6 +148,8 @@ class PrecomputedChargeDischargeLimitMap:
         coordinate range return fill (or None if fill is None). The bounds check
         is performed on the raw coordinates before rounding, so that a query
         just below t_min is not accidentally rounded up into the first cell.
+        With clamp they use the edge cell; with points only the exact
+        breakpoints have a limit.
 
         Args:
             temperature_degC: Cell temperature in degrees Celsius.
@@ -152,8 +161,13 @@ class PrecomputedChargeDischargeLimitMap:
         """
         if not self._allowed(temperature_degC):
             return None
+        if self.points is not None:
+            return self.points.get((temperature_degC, soc_percent), self.fill)
         t_max = self.t_min + (self.n_temp - 1) * self.t_step
         s_max = self.s_min + (self.n_soc - 1) * self.s_step
+        if self.clamp:
+            temperature_degC = min(max(temperature_degC, self.t_min), t_max)
+            soc_percent = min(max(soc_percent, self.s_min), s_max)
         if (
             temperature_degC < self.t_min
             or temperature_degC > t_max
@@ -187,6 +201,10 @@ class PrecomputedChargeDischargeLimitMap:
         """
         temperatures = np.asarray(temperatures, dtype=float)
         socs = np.asarray(socs, dtype=float)
+        if self.points is not None:
+            limits = [self.lookup(float(t), float(s)) for t, s in zip(temperatures.flat, socs.flat)]
+            # None becomes NaN
+            return np.array(limits, dtype=float).reshape(temperatures.shape)
         t_max = self.t_min + (self.n_temp - 1) * self.t_step
         s_max = self.s_min + (self.n_soc - 1) * self.s_step
         in_bounds = (
@@ -195,6 +213,8 @@ class PrecomputedChargeDischargeLimitMap:
             & (socs >= self.s_min)
             & (socs <= s_max)
         )
+        if self.clamp:
+            in_bounds = np.isfinite(temperatures) & np.isfinite(socs)
         ti = np.clip(
             np.rint((temperatures - self.t_min) / self.t_step).astype(np.int64),
             0,
@@ -469,6 +489,10 @@ def precompute_limit_maps(
     out_of_range_behavior, i.e. with the clamped edge value under
     CLAMP_TO_NEAREST or with NaN under REJECT.
 
+    With CLAMP_TO_NEAREST the maps also clamp a SOC outside the axis range.
+    Without interpolation (NONE) a limit exists at the exact breakpoints only,
+    so the maps look these up instead of the nearest cell.
+
     If apply_cutoffs is false, the precomputed grids cover exactly the axis
     range and the caller is responsible for checking the cutoffs separately.
 
@@ -528,6 +552,15 @@ def precompute_limit_maps(
                 out[i, j] = np.nan if v is None else float(v)
         # Compiled profiles are cached and shared, so the grid must not change.
         out.setflags(write=False)
+        points = None
+        if document.interpolation == Interpolation.NONE:
+            points = MappingProxyType(
+                {
+                    (float(t), float(s)): float(values[i][j])
+                    for i, t in enumerate(temps)
+                    for j, s in enumerate(socs)
+                }
+            )
         return PrecomputedChargeDischargeLimitMap(
             grid=out,
             t_min=float(t_grid[0]),
@@ -539,6 +572,8 @@ def precompute_limit_maps(
             fill=None,
             allowed_min_degC=cutoff_lo,
             allowed_max_degC=cutoff_hi,
+            clamp=document.out_of_range_behavior == OutOfRangeBehavior.CLAMP_TO_NEAREST,
+            points=points,
         )
 
     charge_map = resample(

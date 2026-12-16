@@ -94,7 +94,7 @@ class PVForecastVrm(PVForecastProvider):
         end_ts = int(end_date.timestamp())
 
         logger.info(f"Updating PV forecast from VRM: {start_date} to {end_date}")
-        vrm_forecast_data = self._request_forecast(start_ts, end_ts)
+        vrm_forecast_data = await self._run_request(self._request_forecast, start_ts, end_ts)
 
         pv_forecast = []
         for timestamp, value in vrm_forecast_data.records.solar_yield_forecast:

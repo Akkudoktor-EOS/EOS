@@ -1,6 +1,7 @@
 """A partial update changes only the fields it names, however the device was set before."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,12 @@ INVERTER: dict[str, Any] = {
         "max_ac_charge_power_w": 0.0,  # locks charging from the grid
         "ac_to_dc_efficiency": 0.9,
     },
+}
+# Its import limit is the one of the grid connection now
+FORMER_INVERTER: dict[str, Any] = {
+    "device_id": "dev",
+    "max_power_wh": 8000,
+    "max_grid_import_power_w": 5000,
 }
 APPLIANCE: dict[str, Any] = {
     "device_id": "dev",
@@ -81,6 +88,7 @@ GROUPS: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {
 }
 # Settings the members refer to. They are in the file.
 ZONE = THERMAL["thermal"]["zones"]["living"]
+ZONE_WITHOUT_PRESENCE = {key: ZONE[key] for key in ZONE if key != "presence_area_id"}
 CONTEXT: dict[str, dict[str, Any]] = {
     "devices/heat_sources": {**THERMAL, "thermal": {"zones": {"living": ZONE, "second": ZONE}}},
     "thermal/zones": {key: THERMAL[key] for key in ("presence", "measurement")},
@@ -415,3 +423,405 @@ class TestAsBefore:
         config.merge_settings_from_dict(nested(f"{group}/dev", {"min_soc_percentage": 50}))
         config.reset_settings()
         assert values(config, f"{group}/dev") == before
+
+
+class TestRemovedMembers:
+    """A member that a new value of its group does not hold stays removed."""
+
+    @pytest.mark.parametrize(
+        "group, way, remaining",
+        [(group, "file", ["dev"]) for group in GROUPS]
+        + [
+            ("devices/home_appliances", way, remaining)
+            for way, remaining in (
+                ("group", ["dev"]),
+                ("section", []),
+                ("merge", ["dev"]),
+                ("environment", []),
+            )
+        ],
+    )
+    def test_removed_member_stays_removed(
+        self,
+        group: str,
+        way: str,
+        remaining: list[str],
+        file: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        member = GROUPS[group][0]
+        members = {"dev": member, "other": member_of(member, "other")}
+        config = create(way, group, members, file, monkeypatch)
+        config.set_nested_value(group, {key: deepcopy(members[key]) for key in remaining})
+        assert list(config.get_nested_value(group)) == remaining
+        # The configuration is built again, before the file was saved and after it.
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert list(config.get_nested_value(group)) == remaining
+        config.to_config_file()
+        config.update()
+        assert list(config.get_nested_value(group)) == remaining
+        if way != "environment":
+            config.reset_settings()
+            # An empty group is not saved, so it may have its default None again.
+            assert list(config.get_nested_value(group) or {}) == remaining
+
+    def test_rest_update_does_not_bring_it_back(self, config_eos: ConfigEOS) -> None:
+        client = TestClient(app)
+        path = "/v1/config/devices/home_appliances"
+        both = {"dev": APPLIANCE, "other": member_of(APPLIANCE, "other")}
+        assert client.put(path, json=both).status_code == 200
+        assert client.put(path, json={"dev": APPLIANCE}).status_code == 200
+        answer = client.put("/v1/config", json={"prediction": {"hours": 40}})
+        assert answer.status_code == 200, answer.text
+        assert list(answer.json()["devices"]["home_appliances"]) == ["dev"]
+
+    def test_removed_in_a_section(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only a group that was sent loses members, the others fall back to the file."""
+        both = {"dev": BATTERY, "other": member_of(BATTERY, "other")}
+        config = create("file", "devices/batteries", both, file, monkeypatch)
+        config.set_nested_value("devices", {"batteries": {"dev": BATTERY}})
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert list(config.get_nested_value("devices/batteries")) == ["dev"]
+        config.set_nested_value("devices", {"home_appliances": {"dev": APPLIANCE}})
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert list(config.get_nested_value("devices/batteries")) == ["dev"]
+
+    @pytest.mark.parametrize(
+        "way, merge", [("file", True), ("file", False), ("environment", True), ("group", True)]
+    )
+    def test_added_again_without_its_former_values(
+        self, merge: bool, way: str, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        group = "devices/batteries"
+        config = create(way, group, {"dev": BATTERY}, file, monkeypatch)
+        config.set_nested_value(group, {})
+        new = {"dev": {"device_id": "dev", "max_soc_percentage": 80}}
+        if merge:
+            config.merge_settings_from_dict(nested(group, new))
+        else:
+            config.set_nested_value(group, new)
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        after = values(config, f"{group}/dev")
+        assert after["max_soc_percentage"] == 80
+        assert after["min_soc_percentage"] == 0
+
+    def test_reset_brings_back_the_member_of_the_file(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        group = "devices/batteries"
+        config = create("file", group, {"dev": BATTERY}, file, monkeypatch)
+        config.set_nested_value(group, {})
+        config.reset_settings()
+        assert list(config.get_nested_value(group)) == ["dev"]
+
+    def test_a_refused_group_removes_nothing(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        group = "devices/batteries"
+        both = {"dev": BATTERY, "other": member_of(BATTERY, "other")}
+        config = create("file", group, both, file, monkeypatch)
+        with pytest.raises(ValueError):
+            config.set_nested_value(group, {"dev": {**BATTERY, "max_soc_percentage": 300}})
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert set(config.get_nested_value(group)) == {"dev", "other"}
+
+    @pytest.mark.parametrize("way", ["file", "environment", "group"])
+    def test_a_replacement_is_saved(
+        self, way: str, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The configuration file holds the new member, also if the former one was not saved."""
+        group = "devices/batteries"
+        config = create(way, group, {"dev": BATTERY}, file, monkeypatch)
+        config.set_nested_value(group, {"other": member_of(BATTERY, "other")})
+        config.update()
+        saved = json.loads(config.to_config_json())
+        assert list(saved["devices"]["batteries"]) == ["other"]
+
+    @pytest.mark.parametrize(
+        "way, hidden_by",
+        [("file", ("devices", {"home_appliances": {}})), ("environment", (None, None))],
+    )
+    def test_members_the_current_settings_do_not_show(
+        self,
+        hidden_by: tuple[str | None, Any],
+        way: str,
+        file: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The group was cleared or hidden before, but a source still defines the member."""
+        group = "devices/batteries"
+        config = create(way, group, {"dev": BATTERY}, file, monkeypatch)
+        config.set_nested_value(hidden_by[0] or group, hidden_by[1])
+        config.set_nested_value(group, {"other": member_of(BATTERY, "other")})
+        config.update()
+        assert list(config.get_nested_value(group)) == ["other"]
+
+    def test_a_group_below_a_default_section(self, file: Path) -> None:
+        config = get_config(init=True)
+        group = "adapter/homeassistant/config_entity_ids"
+        entity_ids = {"devices/batteries/dev/min_soc_percentage": "sensor.a", "x": "sensor.x"}
+        config.set_nested_value(group, entity_ids)
+        config.set_nested_value(group, {"x": "sensor.x"})
+        config.update()
+        assert config.get_nested_value(group) == {"x": "sensor.x"}
+
+    @pytest.mark.parametrize(
+        "way, inverters",
+        [("file", {}), ("environment", {}), ("file", {"dev": {"device_id": "dev"}})],
+    )
+    def test_the_former_import_limit_of_a_replaced_inverter_stays(
+        self,
+        way: str,
+        inverters: dict[str, Any],
+        file: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """It limits the grid connection, not only the inverter."""
+        group = "devices/inverters"
+        config = create(way, group, {"dev": FORMER_INVERTER}, file, monkeypatch)
+        assert config.devices.grid_connection.import_limit_w == 5000
+        config.set_nested_value(group, deepcopy(inverters))
+        config.update()
+        assert list(config.devices.inverters or {}) == list(inverters)
+        assert config.devices.grid_connection.import_limit_w == 5000
+        config.to_config_file()
+        config.reset_settings()
+        assert config.devices.grid_connection.import_limit_w == 5000
+
+    def test_a_member_in_use_is_not_removed(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every later update would be refused otherwise."""
+        source = {"dev": {**SOURCE, "device_id": "dev"}}
+        config = create("file", "devices/heat_sources", source, file, monkeypatch)
+        zones = list(config.thermal.zones)
+        with pytest.raises(ValueError, match="unknown thermal zones"):
+            config.set_nested_value("thermal/zones", {})
+        assert list(config.thermal.zones) == zones
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert list(config.thermal.zones) == zones
+        # Without the heat source they can go.
+        config.set_nested_value("devices/heat_sources", {})
+        config.set_nested_value("thermal/zones", {})
+        config.merge_settings_from_dict({"prediction": {"hours": 41}})
+        assert config.thermal.zones == {}
+
+    def test_a_member_in_use_by_a_hidden_setting_is_not_removed(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The heat source comes back from the file when the configuration is built again."""
+        source = {"dev": {**SOURCE, "device_id": "dev"}}
+        config = create("file", "devices/heat_sources", source, file, monkeypatch)
+        config.set_nested_value("devices", {"home_appliances": {}})
+        with pytest.raises(ValueError, match="unknown thermal zones"):
+            config.set_nested_value("thermal/zones", {})
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert list(config.devices.heat_sources) == ["dev"]
+
+    def test_the_lowest_import_limit_stays(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """It does not matter which source has it."""
+        group = "devices/inverters"
+        config = create("environment", group, {"dev": FORMER_INVERTER}, file, monkeypatch)
+        config.set_nested_value("devices/grid_connection/import_limit_w", 3000)
+        config.set_nested_value("devices/inverters", {"dev2": {"device_id": "dev2"}})
+        config.update()
+        assert config.devices.grid_connection.import_limit_w == 3000
+        config.reset_settings()
+        config.set_nested_value("devices/grid_connection/import_limit_w", 9000)
+        config.set_nested_value("devices/inverters", {})
+        config.update()
+        assert config.devices.grid_connection.import_limit_w == 5000
+
+    def test_a_member_saved_since_the_last_setup(self, file: Path) -> None:
+        config = get_config(init=True)
+        group = "devices/batteries"
+        config.set_nested_value(group, {"dev": BATTERY})
+        config.to_config_file()
+        config.set_nested_value(group, None)
+        config.set_nested_value(group, {"other": member_of(BATTERY, "other")})
+        config.update()
+        assert list(config.get_nested_value(group)) == ["other"]
+
+    def test_a_reference_to_a_member_that_follows_is_accepted(self, file: Path) -> None:
+        """Settings can be given in any order, as before."""
+        config = get_config(init=True)
+        config.set_nested_value("devices/heat_sources", {"dev": {**SOURCE, "device_id": "dev"}})
+        config.set_nested_value("thermal/zones", {"living": ZONE_WITHOUT_PRESENCE})
+        config.update()
+        assert list(config.devices.heat_sources) == ["dev"]
+
+    def test_the_import_limit_stays_while_a_zone_is_missing(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The configuration is not valid when the inverter is removed, but later."""
+        config = create("file", "devices/inverters", {"dev": FORMER_INVERTER}, file, monkeypatch)
+        config.set_nested_value("devices/heat_sources", {"hp": {**SOURCE, "device_id": "hp"}})
+        config.set_nested_value("devices/inverters", {})
+        config.merge_settings_from_dict({"thermal": {"zones": {"living": ZONE_WITHOUT_PRESENCE}}})
+        assert config.devices.grid_connection.import_limit_w == 5000
+
+    @pytest.mark.parametrize("group", ["devices/batteries", "devices/inverters"])
+    def test_the_limit_of_the_environment_stays_effective(
+        self, group: str, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """It can change later, and is not saved."""
+        name = "EOS_DEVICES__GRID_CONNECTION__IMPORT_LIMIT_W"
+        monkeypatch.setenv(name, "5000")
+        config = get_config(init=True)
+        monkeypatch.setenv(name, "9000")
+        config.set_nested_value(group, {"dev": deepcopy(GROUPS[group][0])})
+        config.update()
+        assert config.devices.grid_connection.import_limit_w == 9000
+        assert "grid_connection" not in json.loads(config.to_config_json())["devices"]
+
+    def test_the_limit_of_the_file_below_one_of_the_environment_is_saved(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_DEVICES__GRID_CONNECTION__IMPORT_LIMIT_W", "3000")
+        config = create("file", "devices/inverters", {"dev": FORMER_INVERTER}, file, monkeypatch)
+        config.set_nested_value("devices/inverters", {})
+        config.update()
+        assert config.devices.grid_connection.import_limit_w == 3000
+        saved = json.loads(config.to_config_json())
+        assert saved["devices"]["grid_connection"]["import_limit_w"] == 5000
+
+    def test_a_member_in_use_is_not_removed_along_with_another_error(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The new zone needs a presence area that may follow, the heat source the former zone."""
+        source = {"dev": {**SOURCE, "device_id": "dev"}}
+        config = create("file", "devices/heat_sources", source, file, monkeypatch)
+        new = {**ZONE, "zone_id": "new", "presence_area_id": "later"}
+        with pytest.raises(ValueError, match="unknown thermal zones"):
+            config.set_nested_value("thermal/zones", {"new": new})
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert "living" in config.thermal.zones
+
+    def test_the_trial_keeps_the_configuration_file(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        config = get_config(init=True)
+        path = ConfigEOS._config_file_path
+        other = tmp_path / "other.json"
+        other.write_text(file.read_text("utf-8"), encoding="utf-8")
+        monkeypatch.setattr(ConfigEOS, "_get_config_file_path", lambda: (other, True))
+        config.set_nested_value("devices/batteries", {"dev": BATTERY})
+        assert ConfigEOS._config_file_path == path
+
+    def test_changes_at_the_same_time(self, config_eos: ConfigEOS) -> None:
+        """A change during the trial of another one is not lost."""
+
+        def change(number: int) -> None:
+            if number % 2:
+                config_eos.set_nested_value("devices/batteries", {"dev": deepcopy(BATTERY)})
+            else:
+                key = f"key{number}"
+                config_eos.merge_settings_from_dict({"optimization": {"penalties": {key: 1.0}}})
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            list(executor.map(change, range(40)))
+        config_eos.update()
+        assert {f"key{i}" for i in range(0, 40, 2)} <= set(config_eos.optimization.penalties or {})
+
+    def test_one_of_two_missing_zones(self, file: Path) -> None:
+        """A heat source can be removed while another one still needs a zone that follows."""
+        config = get_config(init=True)
+        group = "devices/heat_sources"
+        sources = {
+            key: {**SOURCE, "device_id": key, "zone_ids": [f"zone_{key}"]} for key in ("a", "b")
+        }
+        config.set_nested_value(group, deepcopy(sources))
+        config.set_nested_value(group, {"b": deepcopy(sources["b"])})
+        assert list(config.get_nested_value(group)) == ["b"]
+
+    def test_a_zone_in_use_next_to_a_missing_one(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = {"dev": {**SOURCE, "device_id": "dev"}}
+        config = create("file", "devices/heat_sources", source, file, monkeypatch)
+        first = {**SOURCE, "device_id": "a", "zone_ids": ["later"]}
+        config.set_nested_value("devices/heat_sources", {"a": first, **deepcopy(source)})
+        with pytest.raises(ValueError, match="unknown thermal zones"):
+            config.set_nested_value("thermal/zones", {})
+        assert "living" in config.thermal.zones
+
+    def test_a_refused_group_leaves_no_import_limit(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = get_config(init=True)
+
+        remember = ConfigEOS._remember
+
+        def refuse_groups(setting: dict[str, Any], groups: set[tuple[str, ...]]) -> None:
+            if groups:
+                raise ValueError("refused")
+            remember(setting, groups)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ConfigEOS, "_remember", staticmethod(refuse_groups))
+            with pytest.raises(ValueError, match="refused"):
+                config.set_nested_value("devices/inverters", {"dev": deepcopy(FORMER_INVERTER)})
+        config.update()
+        assert config.devices.grid_connection.import_limit_w is None
+
+    @pytest.mark.parametrize(
+        "path, value",
+        [
+            ("devices/grid_connection/import_limit_w", 9000),
+            ("devices/grid_connection", {"import_limit_w": 9000}),
+            ("devices", {"grid_connection": {"import_limit_w": 9000}}),
+            (None, {"devices": {"grid_connection": {"import_limit_w": 9000}}}),
+        ],
+    )
+    def test_a_higher_import_limit_after_the_inverter_was_replaced(
+        self, path: str | None, value: Any, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        group = "devices/inverters"
+        config = create("environment", group, {"dev": FORMER_INVERTER}, file, monkeypatch)
+        config.set_nested_value(group, {"dev": {"device_id": "dev"}})
+        config.update()
+        assert config.devices.grid_connection.import_limit_w == 5000
+        if path is None:
+            config.merge_settings_from_dict(value)
+        else:
+            config.set_nested_value(path, value)
+        config.update()
+        assert config.devices.grid_connection.import_limit_w == 9000
+
+    @pytest.mark.parametrize("limit", [None, 9000])
+    def test_the_former_import_limit_after_another_one(
+        self, limit: float | None, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only a limit set after the inverters replaces the former one."""
+        group = "devices/inverters"
+        config = create("environment", group, {"dev": FORMER_INVERTER}, file, monkeypatch)
+        config.set_nested_value("devices/grid_connection/import_limit_w", limit)
+        config.set_nested_value(group, {})
+        config.update()
+        assert config.devices.grid_connection.import_limit_w == 5000
+
+    def test_a_replaced_heat_source_next_to_a_missing_zone(
+        self, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With the former heat source, the zone would be heated by two of them."""
+        group = "devices/heat_sources"
+        source = {"dev": {**SOURCE, "device_id": "dev"}}
+        config = create("file", group, source, file, monkeypatch)
+        sources = {
+            "a": {**SOURCE, "device_id": "a"},
+            "b": {**SOURCE, "device_id": "b", "zone_ids": ["later"]},
+        }
+        config.set_nested_value(group, sources)
+        assert list(config.get_nested_value(group)) == ["a", "b"]
+
+    def test_a_channel_in_use_is_not_removed(self, file: Path) -> None:
+        file.write_text(json.dumps({"general": {"version": __version__}, **THERMAL}), "utf-8")
+        config = get_config(init=True)
+        channels = list(config.measurement.channels)
+        with pytest.raises(ValueError, match="presence measurement channel"):
+            config.set_nested_value("measurement/channels", {})
+        assert list(config.measurement.channels) == channels

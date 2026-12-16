@@ -9,6 +9,7 @@ import uvicorn
 from fasthtml.common import Base, FileResponse, JSONResponse, Script
 from loguru import logger
 from monsterui.core import FastHTML, Theme
+from monsterui.franken import Div
 from starlette.middleware import Middleware
 from starlette.requests import Request
 
@@ -27,6 +28,7 @@ from akkudoktoreos.server.dash.components import Page
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
+    display_parameters,
     safe_asset_path,
 )
 from akkudoktoreos.server.dash.footer import Footer
@@ -35,8 +37,8 @@ from akkudoktoreos.server.dash.prediction import Prediction
 from akkudoktoreos.server.dash.profile import Profile
 from akkudoktoreos.server.dash.wizard import Wizard
 from akkudoktoreos.server.server import (
-    drop_root_privileges,
     get_default_host,
+    switch_user,
     wait_for_port_free,
 )
 from akkudoktoreos.utils.stringutil import str2bool
@@ -377,16 +379,21 @@ def get_eosdash_configuration_options(  # type: ignore
 
 
 @app.get("/eosdash/configuration")
-def get_eosdash_configuration(request: Request):  # type: ignore
-    """Serve the EOSdash Configuration page.
+def get_eosdash_configuration(request: Request, search: str = "", dark: str = "") -> Div:
+    """Serve the EOSdash Config page.
+
+    The route gives only the search text and the dark mode to the page.
+    Then a GET request cannot change a configuration value.
 
     Args:
         request (Request): The incoming FastHTML request.
+        search (str): The text of the search box. An empty text shows all cards.
+        dark (str): "true" when the browser is in dark mode.
 
     Returns:
-        Configuration: The Configuration page component.
+        Div: The Config page component.
     """
-    return Configuration(*eos_server())
+    return Configuration(*eos_server(), {"search": search, "dark": dark})
 
 
 @app.put("/eosdash/configuration")
@@ -426,12 +433,12 @@ def get_eosdash_profile(request: Request, data: dict):  # type: ignore
 
     Args:
         request (Request): The incoming FastHTML request.
-        data (dict): Optional query data (e.g. dark mode).
+        data (dict): Optional query data (e.g. dark mode). Actions are left out.
 
     Returns:
         Profile: The battery profile page component.
     """
-    return Profile(*eos_server(), data)
+    return Profile(*eos_server(), display_parameters(data, "kind", "profile_name", "dark"))
 
 
 @app.post("/eosdash/profile")
@@ -454,12 +461,12 @@ def get_eosdash_wizard(request: Request, data: dict):  # type: ignore
 
     Args:
         request (Request): The incoming FastHTML request.
-        data (dict): Optional query data, the step to show in 'wizard_step'.
+        data (dict): Optional query data, the step to show in 'wizard_step'. Actions are left out.
 
     Returns:
         Wizard: The setup wizard page component.
     """
-    return Wizard(*eos_server(), data)
+    return Wizard(*eos_server(), display_parameters(data, "wizard_step"))
 
 
 @app.post("/eosdash/wizard")
@@ -482,12 +489,12 @@ def get_eosdash_plan(request: Request, data: dict):  # type: ignore
 
     Args:
         request (Request): The incoming FastHTML request.
-        data (dict): Optional query data.
+        data (dict): Optional query data. Actions are left out.
 
     Returns:
         Plan: The Plan page component.
     """
-    return Plan(*eos_server(), data)
+    return Plan(*eos_server(), display_parameters(data, "dark", "open", "close"))
 
 
 @app.post("/eosdash/plan")
@@ -505,17 +512,18 @@ def post_eosdash_plan(request: Request, data: dict):  # type: ignore
 
 
 @app.get("/eosdash/prediction")
-def get_eosdash_prediction(request: Request, data: dict):  # type: ignore
+def get_eosdash_prediction(request: Request, data: dict) -> str:
     """Serve the EOSdash Prediction page.
 
     Args:
         request (Request): The incoming FastHTML request.
-        data (dict): Optional query data.
+        data (dict): Optional query data, for example dark mode.
+            The route gives the page only the dark mode.
 
     Returns:
         Prediction: The Prediction page component.
     """
-    return Prediction(*eos_server(), data)
+    return Prediction(*eos_server(), display_parameters(data, "dark"))
 
 
 @app.get("/eosdash/health")
@@ -555,10 +563,10 @@ def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     try:
         asset_filepath = safe_asset_path(filepath)
     except ValueError:
-        return {"error": "Forbidden"}, 403
+        return JSONResponse({"error": "Forbidden"}, status_code=403)
 
     if not asset_filepath.exists() or not asset_filepath.is_file():
-        return {"error": "File not found"}, 404
+        return JSONResponse({"error": "File not found"}, status_code=404)
 
     return FileResponse(path=asset_filepath)
 
@@ -587,7 +595,7 @@ def run_eosdash() -> None:
         run_as_user = None
 
     # Drop root privileges if running as root
-    drop_root_privileges(run_as_user=run_as_user)
+    switch_user(run_as_user=run_as_user)
 
     # Wait for EOSdash port to be free - e.g. in case of restart
     wait_for_port_free(config_eosdash["eosdash_port"], timeout=120, waiting_app_name="EOSdash")

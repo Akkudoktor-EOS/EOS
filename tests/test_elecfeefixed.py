@@ -458,3 +458,23 @@ class TestElecFeeFixedIntegration:
 
         with FILE_TESTDATA_ELECFEEFIXED_CONFIG_JSON.open("w", encoding="utf-8") as f:
             json.dump(config_data, f, indent=4)
+
+
+class TestElecFeeFixedCleared:
+    """Removing fee windows has to end the earlier fee."""
+
+    @pytest.mark.asyncio
+    async def test_cleared_schedule_replaces_earlier_fee(self, fixed_elecfee, config_eos):
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 48}})
+        start = to_datetime("2024-01-01 00:00:00", in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(start)
+        provider = ElecFeeFixed()
+        provider._db_reset_state()
+        await fixed_elecfee(consumption_amt_kwh=0.1)
+        config_eos.elecfee.elecfeefixed = ElecFeeFixedCommonSettings()
+
+        await provider._update_data(force_update=True)
+
+        fees = await provider.key_to_raw_series("elecfee_consumption_amt_wh")
+        assert len(fees) == 48 * 4
+        assert fees.abs().max() == 0.0

@@ -31,7 +31,9 @@ device by device:
 The objective is the cost balance (import cost, storage cost, minus feed-in revenue) minus the
 value of the energy left in the batteries, plus penalties: missed vehicle charge target, missed
 periodic full charge, a battery below its reserve for unplanned consumption, import above the grid
-connection limit, and leaving the comfort band of a heat pump zone. The search is deterministic:
+connection limit, and leaving the comfort band of a heat pump zone. The forecast tail that values
+the stored energy uses the same import limit and price, and the levels the batteries may have. It
+ends before the first slot with a missing value or with negative PV or load energy. The search is deterministic:
 the same input gives the same plan.
 
 ```mermaid
@@ -181,14 +183,20 @@ use full weight. Manual away or a reported absence uses zero weight. Provisional
 full weight unless `allow_provisional_setback` is enabled. The shortfall below the occupied
 comfort minimum is priced by expected cost: three tiers (0 to 0.5 K, 0.5 to 1.5 K, beyond) with rising prices, the
 first two `shortfall_price_first_eur_per_kh` (0.5) and `shortfall_price_second_eur_per_kh` (2.0) of
-the heat source and the third its comfort price, each weighted with the
-presence probability of the slot; the thermal plan then follows the planned room temperature instead of lifting
+the heat source and the third the comfort price, each weighted with the presence probability of the
+slot. With several heat sources the highest comfort price counts for all of them, the prices of the
+first two tiers stay those of each source. The thermal plan then follows the planned room
+temperature instead of lifting
 its target to the minimum. The plan keeps to `max_electric_power_w`: the heat of a slot is limited
 to what stays within it together with standby, circulation and auxiliaries, and a slot in which not
 even the lowest operating point fits is barred. The energy of a start is continuous: it is the rise
-of the run share (heat over the highest heat of the slot) from one slot to the next times the energy
-of one start, and it counts against the limit on top of the slot's own electricity, in the planning
-and in the check of the plan alike. A heat source whose device
+of the run share (heat over the heat of the lowest operating point, at most 1) from one slot to the
+next times the energy of one start. Example: a heat pump that modulates between 1 kW and 4 kW runs
+the whole slot at 1 kW already. From a standstill, 1 kW and 4 kW both cost one full start, 0.5 kW
+costs half of one, and modulating up from 1 kW to 4 kW costs none. Without a minimum heat in the
+profile any heat counts as running the whole slot. The start energy counts against the limit on top
+of the slot's own electricity, in the planning and in the check of the plan alike. A heat source
+whose device
 cannot be set up (stale or missing measurement, no outdoor forecast, incomplete configuration) is
 left out: the batteries,
 vehicles and appliances are planned anyway, the log carries a warning, and the solution carries a
@@ -273,6 +281,7 @@ adjusted; the log carries the same text.
 | `vehicle_target_unreachable` | The plan charges the vehicle as much as it can but does not reach its target by the deadline (or the end of the horizon). The message gives the state of charge reached and the shortfall. |
 | `vehicle_deadline_adjusted` | The deadline of the vehicle has passed or is shorter than one slot; the target is charged as early as possible. Or it is not after `charge_start_datetime`; the target then applies at the end of the horizon. |
 | `battery_soc_missing`, `vehicle_soc_missing` | Neither the request nor a fresh measurement gave the state of charge; the device is planned as 0 % (not a measurement). The message names the cause. |
+| `prediction_update_failed` | A prediction provider failed on update; the plan uses the predictions held from earlier updates. Missing values in the control horizon still stop the planning. The message names the cause. |
 <!-- pyml enable line-length -->
 
 | Result | Where |
@@ -322,10 +331,12 @@ its last setpoint needs a local fallback if communication fails.
 - The heat pump is planned in time steps of the grid (900 or 3600 s), the comfort band is checked
   at the start of a step.
 - Households with several heat sources plan each source with its own zone.
-- Paired moves of two devices are off by default; they brought no gain in the measurements.
+- Paired moves of a vehicle and a battery run after a pass of single devices found no better plan.
+  Those of two batteries or two vehicles are off; they brought no gain in the measurements.
 - When planning begins inside the first slot, a new appliance cycle can start immediately
-  if its windows, earliest start and deadline (subject to the deadline policy) allow the full
-  run from the observation time on. Its `RUN` begins at the observation time. The built-in
+  if its windows, earliest start, deadline (subject to the deadline policy) and the horizon allow
+  the full run from the observation time on. Its `RUN` begins at the observation time, its `OFF`
+  follows one full run later, and the next cycle keeps its minimum gap from that end. The built-in
   adapters dispatch a plan once, at the end of its run, so this start is how they start a
   cycle that the previous plan placed in the slot that has just begun. A start within the
   first two minutes of the slot counts as a start at the slot start: the windows, the earliest
@@ -342,4 +353,7 @@ its last setpoint needs a local fallback if communication fails.
   Controllers that need each individual start can read `<device-id>_starts` in the native controls.
 - For two cycles with overlapping windows the planner can try both orders. For more cycles
   it tries earliest openings and earliest closings. Some feasible orders may be missed.
+- The results are published in columns that start with the device id. Ids that would overwrite each
+  other or a column of the house stop the planning with an error, for example the battery `bat`
+  next to the vehicle `bat_grid` (`bat_grid_charge`), or a vehicle named `grid_consumption`.
 - Timing and quality were measured on generated days only, not yet on real ones.

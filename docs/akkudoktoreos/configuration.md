@@ -55,6 +55,16 @@ Runtime settings are kept until they are reset by `POST /v1/config/reset`. All o
 re-evaluated on every configuration change, which keeps environment variable changes effective for
 all configuration keys that were not set during runtime.
 
+Setting a whole group, e.g. `PUT /v1/config/devices/home_appliances`, replaces it. Members that the
+new value does not contain, e.g. devices, stay removed until the reset, even if the configuration
+file or an environment variable still defines them. Once the configuration is saved, they are no
+longer in the file either. EOS refuses to remove a thermal zone, presence
+zone or measurement channel that a heat source, thermal zone or presence forecast needs.
+
+The former `max_grid_import_power_w` of an inverter limits the whole grid connection. If the
+inverter is replaced or removed, the limit stays as `devices.grid_connection.import_limit_w` until
+another limit is set there. Clearing it does not lift the former limit.
+
 ### Runtime Config Updates
 
 The EOS configuration can be updated at runtime.
@@ -101,7 +111,8 @@ EOS searches for the configuration file in the following order:
 The first configuration file available in these directories is loaded. If no configuration file is
 found, a default configuration file is created, and the default settings are written to it. The
 location of the created configuration file follows the same order in which EOS searches for
-configuration files, and it depends on whether the relevant environment variables are set.
+configuration files, and it depends on whether the relevant environment variables are set. If
+`EOS_CONFIG_DIR` is an absolute path to a directory that does not exist, EOS creates it.
 
 A configuration file of an older EOS version is migrated to the current version. The old file is
 kept as a backup next to it (`EOS.config.<timestamp>`). If the migration fails, the file is left

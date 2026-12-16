@@ -42,6 +42,7 @@ from akkudoktoreos.optimization.search.actions import reserve_discharge_allowed
 from akkudoktoreos.optimization.solution import (
     PlanningOutcome,
     build_outcome,
+    check_output_names,
     terminal_value_of,
 )
 from akkudoktoreos.optimization.solutionmodel import PlanningWarning
@@ -239,10 +240,11 @@ def run_planning(
         plan_ttl_seconds: Lease of the thermal plans [s].
 
     Raises:
-        ValueError: For an unknown device id, an electrical plan that violates the allowed
-            control values, an objective that is not finite, or a control no operation mode
-            carries.
+        ValueError: For an unknown device id, device ids whose results would overwrite each
+            other, an electrical plan that violates the allowed control values, an objective
+            that is not finite, or a control no operation mode carries.
     """
+    check_output_names(task)
     affected = devices_of(task, changed_devices)
     return _plan(task, previous, affected, plan_ttl_seconds)
 

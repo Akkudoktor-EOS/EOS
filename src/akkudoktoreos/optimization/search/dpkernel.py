@@ -36,6 +36,10 @@ K_CURVE_X = 9
 K_CURVE_Y = 10
 K_S_FLOOR = 11
 
+# Entry of the validity table of an action the device must take, e.g. the held full charge: it is
+# never skipped as useless, also where it changes nothing (grid charging of a full battery).
+MANDATORY = 2
+
 # Entries of the ``one`` tuple (arrays of one slot).
 O_PV = 0
 O_LOAD = 1
@@ -252,10 +256,11 @@ def solve_single(
         nodes: States of charge of the grid, ascending [Wh].
         value_end: Value of each node after the last slot (negative credit plus penalties).
         values: Action table ``(slots, actions, 4)``.
-        valid: Validity of the actions ``(slots, actions)``.
+        valid: Validity of the actions ``(slots, actions)``: 0 not allowed, 1 tried where it can
+            change something, ``MANDATORY`` always tried.
         extra: Cost of the actions not in the simulation ``(slots, actions)``.
         low_wh: Lowest usable state of charge [Wh].
-        high_wh: Highest state of charge [Wh].
+        high_wh: State of charge from which on the storage is not charged [Wh].
         deadline: Slot at whose start a vehicle must have reached its target; -1 for none.
         penalty_target_wh: Target energy of the vehicle [Wh].
         penalty_per_wh: Penalty of a missing Wh at the deadline [EUR].
@@ -276,7 +281,8 @@ def solve_single(
         chosen: Result ``(slots, 4)``.
 
     Returns:
-        The value (cost to go) of the chosen path from the true start state.
+        The value (cost to go) of the chosen path from the true start state; ``inf`` if a slot has
+        no admissible action (``chosen`` is then incomplete).
     """
     slots = pv.shape[0]
     count = nodes.shape[0]
@@ -339,7 +345,9 @@ def solve_single(
             for action in range(actions):
                 if valid[slot, action] == 0:
                     continue
-                if not _usable(values[slot, action], nodes[i], low_wh, high_wh, is_vehicle):
+                if valid[slot, action] != MANDATORY and not _usable(
+                    values[slot, action], nodes[i], low_wh, high_wh, is_vehicle
+                ):
                     continue
                 for s in range(storages):
                     soc[s] = soc_path[s, slot]
@@ -400,13 +408,15 @@ def solve_single(
             one,
         )
         best = math.inf
-        best_action = 0
+        best_action = -1
         best_state = state
         best_cost = 0.0
         for action in range(actions):
             if valid[slot, action] == 0:
                 continue
-            if not _usable(values[slot, action], state, low_wh, high_wh, is_vehicle):
+            if valid[slot, action] != MANDATORY and not _usable(
+                values[slot, action], state, low_wh, high_wh, is_vehicle
+            ):
                 continue
             for s in range(storages):
                 soc[s] = soc_path[s, slot]
@@ -425,6 +435,8 @@ def solve_single(
                 best_action = action
                 best_state = soc[storage]
                 best_cost = cost
+        if best_action < 0:
+            return math.inf
         for column in range(4):
             chosen[slot, column] = values[slot, best_action, column]
         state = best_state
@@ -479,7 +491,7 @@ def solve_pair(
 
     Args:
         soc_final: State of charge of all storages after the last slot of the current plan [Wh].
-        geometry: ``(2, 6)`` rows per storage: low [Wh], cell width [Wh], high [Wh], target [Wh],
+        geometry: ``(2, 6)`` rows per storage: low [Wh], cell width [Wh], full [Wh], target [Wh],
             penalty per missing Wh [EUR], is-vehicle flag; plus the cell of each slot start in
             ``deadlines``.
         deadlines: ``(2,)`` deadline slots of the two storages, -1 for none.
@@ -548,17 +560,23 @@ def solve_pair(
                 base_cost += max(reserve_wh[0, slot] - state_a, 0.0) * reserve_per_wh[0]
                 base_cost += max(reserve_wh[1, slot] - state_b, 0.0) * reserve_per_wh[1]
             for action_a in range(values_a.shape[1]):
-                if valid_a[slot, action_a] == 0 or not _usable(
-                    values_a[slot, action_a], state_a, geometry[0, 0], geometry[0, 2], vehicle_a
+                if valid_a[slot, action_a] == 0 or (
+                    valid_a[slot, action_a] != MANDATORY
+                    and not _usable(
+                        values_a[slot, action_a], state_a, geometry[0, 0], geometry[0, 2], vehicle_a
+                    )
                 ):
                     continue
                 for action_b in range(values_b.shape[1]):
-                    if valid_b[slot, action_b] == 0 or not _usable(
-                        values_b[slot, action_b],
-                        state_b,
-                        geometry[1, 0],
-                        geometry[1, 2],
-                        vehicle_b,
+                    if valid_b[slot, action_b] == 0 or (
+                        valid_b[slot, action_b] != MANDATORY
+                        and not _usable(
+                            values_b[slot, action_b],
+                            state_b,
+                            geometry[1, 0],
+                            geometry[1, 2],
+                            vehicle_b,
+                        )
                     ):
                         continue
                     for s in range(storages):

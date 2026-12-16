@@ -81,8 +81,7 @@ class NodeREDAdapter(AdapterProvider):
             # currently active instructions
             instructions = self.ems.plan().get_active_instructions()
             for instruction in instructions:
-                idx = instruction.id.find("@")
-                resource_id = instruction.id[:idx] if idx != -1 else instruction.id
+                resource_id = instruction.resource_id
                 operation_mode_id = "<unknown>"
                 operation_mode_factor = 0.0
                 if isinstance(instruction, (DDBCInstruction, FRBCInstruction)):

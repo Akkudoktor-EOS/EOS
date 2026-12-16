@@ -1,8 +1,8 @@
 """Native PV power forecast computed inside EOS from Open-Meteo weather with pvlib.
 
-This optional backend of PVForecastAkkudoktor does not ask a third-party service
-for PV power. It fetches raw irradiance and weather from Open-Meteo and runs the
-whole modelling chain locally with pvlib:
+This is the default backend of PVForecastAkkudoktor. It does not ask a third-party
+service for PV power. It fetches raw irradiance and weather from Open-Meteo and runs
+the whole modelling chain locally with pvlib:
 
     solar position -> horizon shading -> transposition to the module plane ->
     incidence-angle modifier -> cell temperature -> PVWatts DC -> inverter AC
@@ -213,10 +213,15 @@ class PVForecastAkkudoktorLocalCommonSettings(SettingsBaseModel):
     """Common settings for the local (pvlib) PV forecast provider."""
 
     backend: Literal["remote", "local"] = Field(
-        default="remote",
+        default="local",
         json_schema_extra={
-            "description": "Akkudoktor forecast backend: remote API or local Open-Meteo/pvlib model.",
-            "examples": ["remote", "local"],
+            "description": (
+                "Akkudoktor forecast backend. `local` (default) computes the forecast inside "
+                "EOS from Open-Meteo weather with pvlib. `remote` uses the api.akkudoktor.net "
+                "forecast service, which is overloaded and rejects some orientations; it is "
+                "kept only for an explicit opt-in."
+            ),
+            "examples": ["local", "remote"],
         },
     )
 
@@ -1968,12 +1973,29 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             for date, value in zip(dates, values)
         )
 
+    async def _replace_forecast(self, values: list[tuple[DateTime, dict[str, Any]]]) -> None:
+        """Replace the stored forecast within the period of a new one.
+
+        Values of an earlier forecast with a finer resolution must not remain between the
+        new ones.
+
+        Args:
+            values: Date-time and record values of the new forecast, oldest first. All
+                entries have the same keys.
+        """
+        if not values:
+            return
+        start = values[0][0]
+        last = values[-1][0]
+        slot = last - values[-2][0] if len(values) > 1 else to_duration("1 hour")
+        await self._drop_off_grid_records([date_time for date_time, _ in values])
+        for key in values[0][1]:
+            await self.key_delete_by_datetime(key, start_datetime=start, end_datetime=last + slot)
+        for date_time, data in values:
+            await self.update_value(date_time, data)
+
     async def _update_local_data(self, force_update: Optional[bool] = False) -> None:
         """Compute the PV forecast and store it as PVForecastDataRecord entries."""
-        if not self.enabled():
-            logger.info("PVForecastAkkudoktorLocal is disabled, skipping update.")
-            return
-
         if not self.config.pvforecast.planes:
             error_msg = "Requested PV forecast, but no planes configured."
             logger.error(f"Configuration error: {error_msg}")
@@ -2003,14 +2025,18 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             logger.warning("Open-Meteo returned no weather rows for local pvforecast.")
             return
 
-        for timestamp, row in frame.iterrows():
-            await self.update_value(
-                to_datetime(pd.Timestamp(str(timestamp)).to_pydatetime()),
-                {
-                    "pvforecast_dc_power": round(float(row["dc_power"]), 1),
-                    "pvforecast_ac_power": round(float(row["ac_power"]), 1),
-                },
-            )
+        await self._replace_forecast(
+            [
+                (
+                    to_datetime(pd.Timestamp(str(timestamp)).to_pydatetime()),
+                    {
+                        "pvforecast_dc_power": round(float(row["dc_power"]), 1),
+                        "pvforecast_ac_power": round(float(row["ac_power"]), 1),
+                    },
+                )
+                for timestamp, row in frame.iterrows()
+            ]
+        )
 
         logger.debug(
             f"Updated local pvforecast: {len(frame)} records at "

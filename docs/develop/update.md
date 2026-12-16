@@ -28,14 +28,14 @@ If you need to revert instead, see the see the [Revert Guideline](revert-page).
      .. code-block:: powershell
 
         git pull origin main
-        .venv\Scripts\pip install -r requirements.txt --upgrade
+        uv sync --extra dev
 
   .. tab:: Linux
 
      .. code-block:: bash
 
         git pull origin main
-        .venv/bin/pip install -r requirements.txt --upgrade
+        uv sync --extra dev
 ```
 
 Restart EOS normally.

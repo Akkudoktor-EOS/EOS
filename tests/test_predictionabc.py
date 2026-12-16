@@ -1,7 +1,9 @@
 import ast
+import asyncio
 import os
 from datetime import datetime
 from pathlib import Path
+from threading import Event
 from typing import Any, ClassVar, List, Optional, Union
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ import pytest
 import pytest_asyncio
 from pydantic import Field
 
+import akkudoktoreos.prediction as predictionpackage
 from akkudoktoreos.core.coreabc import get_ems
 from akkudoktoreos.prediction.prediction import PredictionCommonSettings
 from akkudoktoreos.prediction.predictionabc import (
@@ -22,6 +25,7 @@ from akkudoktoreos.prediction.predictionabc import (
     cache_request,
     request_config_context,
 )
+from akkudoktoreos.prediction.pvforecastsolcast import PVForecastSolcast
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
 # Derived classes for testing
@@ -512,7 +516,7 @@ def test_request_config_context_needs_a_path():
             {
                 "with_ttl": "1 hour",
                 "key_context_hold": "1 hour",
-                "ignore_params": ["token"],
+                "ignore_params": ["self", "token"],
                 "suffix": ".json",
                 "mode": "w+",
             },
@@ -525,6 +529,8 @@ def test_cache_request_passes_its_options_to_cache_in_file(cache_kwargs, expecte
     with patch.object(predictionabc, "cache_in_file") as cache_in_file:
         cache_request("general/latitude", **cache_kwargs)
 
+    # The provider is never part of the key: it holds the changing forecast records.
+    expected = {"ignore_params": ["self"]} | expected
     kwargs = dict(cache_in_file.call_args.kwargs)
     key_context = kwargs.pop("key_context")
     assert key_context.config_paths == ("general/latitude",)
@@ -634,3 +640,37 @@ def test_cached_requests_declare_every_setting_they_read(config_eos):
         if missing or unused:
             problems.append((module, method.name, missing, unused))
     assert problems == []
+
+
+def _async_functions() -> list[Any]:
+    """The async methods of the prediction package."""
+    package = Path(predictionpackage.__file__).parent
+    return [
+        pytest.param(node, id=f"{path.stem}.{node.name}:{node.lineno}")
+        for path in sorted(package.glob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_update_data"
+    ]
+
+
+class TestBlockingRequests:
+    """Provider requests must not block the event loop, and with it the REST server."""
+
+    @pytest.mark.parametrize("function", _async_functions())
+    def test_update_does_not_call_the_request_directly(self, function):
+        direct = [
+            node.func.attr
+            for node in ast.walk(function)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr.startswith("_request_")
+        ]
+        assert direct == []
+
+    @pytest.mark.asyncio
+    async def test_event_loop_runs_during_a_request(self):
+        released = Event()
+        asyncio.get_running_loop().call_soon(released.set)
+
+        # Only the running event loop can release the request.
+        assert await PVForecastSolcast()._run_request(released.wait, timeout=5)

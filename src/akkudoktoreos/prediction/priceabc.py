@@ -12,6 +12,9 @@ from akkudoktoreos.core.dataabc import DataRecordT
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
+# Grid the fees are applied on when the raw prices are coarser: the shortest fee interval.
+FEE_INTERVAL = pd.Timedelta(minutes=15)
+
 
 class PricePredictionProviderBase(
     PredictionMixin, PredictionProvider[DataRecordT], Generic[DataRecordT]
@@ -23,6 +26,16 @@ class PricePredictionProviderBase(
     """
 
     # --- identity hooks -------------------------------------------------
+
+    @property
+    def _fills_gaps(self) -> bool:
+        """Whether the gross series carries the last raw price across missing raw slots.
+
+        Providers that only serve published prices return False: a missing slot then has
+        no gross price either, and the planning sees the gap. Their prices are published in
+        `FEE_INTERVAL` slots, a longer spacing is always a gap.
+        """
+        return True
 
     @property
     @abstractmethod
@@ -42,6 +55,55 @@ class PricePredictionProviderBase(
     @abstractmethod
     def _compute_gross(self, raw_amt_wh: pd.Series, df_fee: pd.DataFrame) -> pd.Series:
         """Combine the raw series with the fetched fee dataframe."""
+
+    # --- market identity --------------------------------------------------
+
+    def _holds_other_market(self, market: str) -> bool:
+        """Whether the stored prices are known to belong to another market."""
+        held = getattr(self, "_held_market", None)
+        return held is not None and held != market
+
+    async def _drop_other_market(self, market: str) -> bool:
+        """Drop the prices of the previous market after a change of the settings.
+
+        The retained history is sufficient by its timestamps only. Without this the prices
+        of the previous bidding zone stay active and train the forecast of the new one.
+
+        Args:
+            market: Identity of the configured market, e.g. the bidding zone.
+
+        Returns:
+            True if prices of another market are or were held, or were the last ones requested.
+            They have to be requested again with ``force_update``, as the request cache keeps
+            the response for the previous settings for a while. `_market_updated` ends this
+            state.
+        """
+        if not self._holds_other_market(market):
+            return getattr(self, "_requested_market", None) not in (None, market)
+        logger.info(
+            "{}: market changed from {} to {}, dropping the retained prices",
+            self.provider_id(),
+            getattr(self, "_held_market", None),
+            market,
+        )
+        for key in (self._raw_key, self._gross_key):
+            await self.key_delete_by_datetime(key)
+        # Declared by the providers with a retained history only. Mirrored prices do not set it.
+        if getattr(self, "highest_orig_datetime", None) is not None:
+            setattr(self, "highest_orig_datetime", None)
+        return True
+
+    def _market_updated(self, market: str, requested: bool = True) -> None:
+        """Remember the market of the stored prices.
+
+        Args:
+            market: Identity of the market.
+            requested: Whether the provider requested the prices itself. Otherwise its request
+                cache may still hold the prices of another market.
+        """
+        object.__setattr__(self, "_held_market", market)
+        if requested:
+            object.__setattr__(self, "_requested_market", market)
 
     # --- forecasting helpers (verbatim, shared) --------------------------
 
@@ -181,10 +243,11 @@ class PricePredictionProviderBase(
         """Apply fees to a raw price-like time series to produce the gross series.
 
         The raw series is first normalized to a strictly uniform, sorted,
-        duplicate-free DatetimeIndex (resampling to a fixed 15-minute grid with
-        forward-fill if the input spacing isn't already uniform), since fees are
-        fetched from the prediction store over the resulting `[start, end)` window
-        at that resolution. The fee values are then combined with the raw series
+        duplicate-free DatetimeIndex: a series that is coarser than 15 minutes (e.g.
+        hourly prices) or not uniformly spaced is expanded to a fixed 15-minute grid
+        with forward-fill, so fees that differ within an hour apply to their own
+        quarter-hour. Fees are fetched from the prediction store over the resulting
+        `[start, end)` window at that resolution. The fee values are then combined with the raw series
         via `_compute_gross`, which each subclass implements with its own formula
         (e.g. add-then-percent for consumption, percent-then-subtract for feed-in).
 
@@ -194,19 +257,20 @@ class PricePredictionProviderBase(
 
         Returns:
             pd.Series: Raw series with fees applied (amount/Wh), named the same
-            as `raw_price_amt_wh`. If the input index was uniform, the returned
-            index matches it; otherwise the returned index is the fixed
-            15-minute, forward-filled resampling of the input index.
+            as `raw_price_amt_wh`. If the input index was uniform with at most
+            15-minute spacing, the returned index matches it; otherwise the returned
+            index is the fixed 15-minute grid that also covers the last input slot.
+            Missing raw slots are forward-filled, or NaN unless `_fills_gaps`.
 
         Raises:
             ValueError: If `raw_price_amt_wh` is empty, or has fewer than two
-                entries (so no interval can be derived).
+                entries (so no interval can be derived) and `_fills_gaps`.
             TypeError: If `raw_price_amt_wh` is not indexed by a DatetimeIndex,
                 or if the derived interval is not a `pd.Timedelta`.
         """
         if raw_price_amt_wh.empty:
             raise ValueError("raw_price_amt_wh must not be empty.")
-        if len(raw_price_amt_wh.index) < 2:
+        if self._fills_gaps and len(raw_price_amt_wh.index) < 2:
             raise ValueError(
                 "raw_price_amt_wh must have at least two entries to derive the interval."
             )
@@ -224,23 +288,39 @@ class PricePredictionProviderBase(
 
         # Determine whether the (deduplicated) index has a single, uniform spacing.
         diffs = index.to_series().diff().dropna().unique()
-        if len(diffs) != 1:
-            # Spacing is irregular (e.g. gaps or mixed resolutions): fall back to a
-            # fixed 15-minute grid spanning the same range, forward-filling gaps so
-            # every slot has a value before fees are fetched/applied.
-            diff0 = pd.Timedelta(minutes=15)
-            uniform_index = pd.date_range(start=index[0], end=index[-1], freq=diff0, tz=index.tz)
-            raw_price_amt_wh = (
-                raw_price_amt_wh.reindex(raw_price_amt_wh.index.union(uniform_index))
-                .sort_index()
-                .ffill()
-                .reindex(uniform_index)
+        longest_seconds = float(index.to_series().diff().dt.total_seconds().max())
+        if len(diffs) != 1 or longest_seconds > FEE_INTERVAL.total_seconds():
+            # Spacing is irregular (e.g. gaps or mixed resolutions) or coarser than the
+            # fees: use a fixed 15-minute grid over the same period, including the whole
+            # last slot, so every slot has a value before fees are fetched/applied.
+            if len(diffs) != 1:
+                logger.warning(
+                    f"raw_price_amt_wh has non uniform spacing {diffs}; resampled to fixed "
+                    "15-minutes grid "
+                    + ("with forward filling gaps" if self._fills_gaps else "keeping gaps")
+                )
+            diff0 = FEE_INTERVAL
+            if self._fills_gaps:
+                # One of the last two spacings may span a missing slot.
+                last_slot = min(
+                    index.to_series().diff().dropna().iloc[-2:].min(), pd.Timedelta(hours=1)
+                )
+            else:
+                # The observed spacings may all span missing slots.
+                last_slot = FEE_INTERVAL
+            uniform_index = pd.date_range(
+                start=index[0],
+                end=index[-1] + last_slot,
+                freq=diff0,
+                inclusive="left",
+                tz=index.tz,
+            )
+            raw_price_amt_wh = raw_price_amt_wh.reindex(
+                uniform_index,
+                method="ffill",
+                tolerance=None if self._fills_gaps else FEE_INTERVAL - pd.Timedelta(seconds=1),
             )
             index = uniform_index
-            logger.warning(
-                f"raw_price_amt_wh has non uniform spacing {diffs}; "
-                "resampled to fixed 15-minutes grid with forward filling gaps"
-            )
         else:
             # Already uniform: use the single observed spacing as-is.
             diff = diffs[0]
@@ -262,7 +342,8 @@ class PricePredictionProviderBase(
                 start_datetime=start_datetime,
                 end_datetime=end_datetime,
                 interval=interval,
-                fill_method="linear",
+                # A fee is valid until the next one, it does not change gradually.
+                fill_method="ffill",
                 resample_method="mean",
                 dropna=False,
                 boundary="context",

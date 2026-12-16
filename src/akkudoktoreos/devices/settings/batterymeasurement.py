@@ -1,6 +1,6 @@
 """Reading the battery operating point from measurements.
 
-Measurement access is asynchronous (``DataSequence.key_to_value``), so it is
+Measurement access is asynchronous (``Measurement.latest_reading``), so it is
 kept out of the battery settings model and out of the parameter resolution.
 ``get_measured_value`` (from ``devicemeasurement``) talks to the measurement
 subsystem; ``measure_operating_point`` turns the measured values of one battery

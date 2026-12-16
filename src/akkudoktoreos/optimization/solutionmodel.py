@@ -54,7 +54,9 @@ class PlanningWarning(PydanticBaseModel):
     there are too many home appliances, for the exact rule; a cycle that may already have been
     served is not planned). The other devices are planned;
     ``inverter_no_power`` (the profile of the inverter allows no power at its ambient
-    temperature; it is planned with 0 W AC power).
+    temperature; it is planned with 0 W AC power);
+    ``prediction_update_failed`` (a prediction provider failed on update; the plan uses the
+    predictions held from earlier updates, ``message`` names the cause).
     """
 
     code: str = Field(json_schema_extra={"description": "Stable identifier of the kind of note."})

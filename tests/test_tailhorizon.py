@@ -31,8 +31,17 @@ from akkudoktoreos.devices.settings.homeappliancesettings import (
     HomeApplianceCommonSettings,
 )
 from akkudoktoreos.optimization.forecast import bounded_forecast_array
-from akkudoktoreos.optimization.kernel import Plan, simulate
-from akkudoktoreos.optimization.objective import Objective
+from akkudoktoreos.optimization.kernel import (
+    GridConnection,
+    Plan,
+    PlanningProblem,
+    simulate,
+)
+from akkudoktoreos.optimization.objective import (
+    Objective,
+    ObjectiveSettings,
+    TerminalValueSettings,
+)
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.request.grid import (
     Forecasts,
@@ -40,6 +49,7 @@ from akkudoktoreos.optimization.request.grid import (
     slice_forecasts,
 )
 from akkudoktoreos.optimization.request.task import PlanningTask
+from akkudoktoreos.optimization.search import DeviceSearch
 from akkudoktoreos.optimization.solution import build_outcome, terminal_value_of
 from akkudoktoreos.optimization.tailvalue import build_tail_value_curve, tail_plan
 from akkudoktoreos.optimization.terminalvalue import ValueCurve
@@ -72,9 +82,11 @@ def tail_curve(
     pv: Optional[list[float]] = None,
     continuation: Optional[ValueCurve] = None,
     inverter: Optional[InverterParams] = None,
+    options: Optional[dict[str, Any]] = None,
     **battery_settings: float,
 ) -> ValueCurve:
     """Return the curve of a tail of hourly slots with prices in EUR/kWh."""
+    levels = {"charge_rates": [0.5, 1.0], "export_rates": [1.0], "direct_marketing": direct}
     return build_tail_value_curve(
         battery=battery(**battery_settings),
         inverter=inverter or InverterParams(max_power_w=5000.0),
@@ -84,9 +96,7 @@ def tail_curve(
         pv_wh=np.zeros(len(prices)) if pv is None else np.array(pv),
         feed_in_per_wh=np.array(tariffs) / 1000,
         continuation=continuation or ValueCurve(),
-        charge_rates=[0.5, 1.0],
-        export_rates=[1.0],
-        direct_marketing=direct,
+        **{**levels, **(options or {})},
     )
 
 
@@ -153,6 +163,65 @@ class TestValueOfStoredEnergy:
         assert curve.value(1000) == pytest.approx(0.2)
         assert curve.operating_eur[-1] == pytest.approx(0.0)
         assert curve.continuation_eur[-1] == pytest.approx(0.2)
+
+    def test_the_import_limit_also_holds_in_the_tail(self) -> None:
+        """A refill for the expensive hour would import 2 kW where only 1 kW is allowed."""
+        series: dict[str, Any] = {
+            "prices": (0.01, 0.6),
+            "tariffs": (0.0, 0.0),
+            "load": [1000.0, 1000.0],
+            "direct": False,
+        }
+        free = tail_curve(**series)
+        assert free.value(1000) - free.value(0) == pytest.approx(0.01)
+        limit = {"grid_import_limit_w": 1000.0, "import_excess_eur_per_wh": 0.01}
+        limited = tail_curve(**series, options=limit)
+        assert limited.value(1000) == pytest.approx(-0.01)
+        assert limited.value(1000) - limited.value(0) == pytest.approx(0.6)
+        plan = tail_plan(limited, 1000.0, 24.0)
+        assert [slot.grid_import_wh for slot in plan] == pytest.approx([1000.0, 0.0])
+        assert [slot.slot_value_euro for slot in plan] == pytest.approx([-0.01, 0.0])
+
+    @pytest.mark.parametrize(("limit_w", "imported"), [(None, 0.0), (1000.0, 1000.0)])
+    def test_the_plan_keeps_energy_that_the_limit_would_not_let_it_refill(
+        self, limit_w: Optional[float], imported: float
+    ) -> None:
+        """1 kWh serves the load now (0.20 EUR/kWh) or the hour after the next (0.60 EUR/kWh)."""
+        full = replace(battery(), initial_soc_pct=100.0)
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(1),
+            load_wh=np.array([1000.0]),
+            import_price_per_wh=np.array([2e-4]),
+            feed_in_tariff_per_wh=np.zeros(1),
+            batteries=(full,),
+            inverters=(InverterParams(5000.0, 0, max_ac_charge_power_w=5000.0),),
+            grid=GridConnection(import_limit_w=limit_w),
+            tail_pv_wh=np.zeros(2),
+            tail_load_wh=np.full(2, 1000.0),
+            tail_import_price_per_wh=np.array([1e-5, 6e-4]),
+            tail_feed_in_tariff_per_wh=np.zeros(2),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=True, window_slots=1)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
+        plan = DeviceSearch(problem, objective).solve().plan
+        assert simulate(problem, plan).grid_import_wh == pytest.approx([imported], abs=1e-6)
+
+    @pytest.mark.parametrize(("ceiling", "value"), [(1.0, 0.3), (0.5, 0.15), (0.0, 0.0)])
+    def test_the_tail_discharges_at_the_highest_ceiling_of_the_battery(
+        self, ceiling: float, value: float
+    ) -> None:
+        curve = tail_curve(
+            prices=(0.3,),
+            tariffs=(0.0,),
+            load=[1000.0],
+            direct=False,
+            options={"discharge_limit": ceiling, "charge_rates": []},
+        )
+        assert curve.value(1000) - curve.value(0) == pytest.approx(value)
+        (slot,) = tail_plan(curve, 1000.0, 24.0)
+        assert slot.battery_discharge_wh == pytest.approx(1000.0 * ceiling)
+        assert slot.discharge_allowed == int(ceiling > 0.0)
 
     def test_the_tail_plan_explains_the_value(self) -> None:
         """From empty: charge 1 kWh at -0.10 EUR, then export it at 0.30 EUR."""
@@ -251,6 +320,21 @@ class TestForecastCoverage:
             start=1,
         ):
             np.testing.assert_array_equal(values, 1000.0 * number + np.arange(30))
+
+    @pytest.mark.parametrize(("name", "label"), [("pv", "pv"), ("load", "load")])
+    def test_the_tail_ends_before_negative_energy(
+        self, name: str, label: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        series = self.series(72)
+        series[name][30] = -1000.0
+        assert self.cut(series).tail_slots == 6
+        assert f"limited by {label}." in caplog.text
+
+    @pytest.mark.parametrize("name", ["prices", "tariffs"])
+    def test_negative_prices_are_valid_in_the_tail(self, name: str) -> None:
+        series = self.series(72)
+        series[name][30] = -1000.0
+        assert self.cut(series).tail_slots == 48
 
     @pytest.mark.asyncio
     async def test_provider_values_are_not_extrapolated(self) -> None:
@@ -380,6 +464,46 @@ def night(start: str = "00:00", duration: str = "5 hours") -> dict[str, Any]:
 
 class TestPlanWithTail:
     """The tail changes what the stored energy is worth, not the length of the plan."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("battery_settings", "charge_rates", "ceiling"),
+        [
+            ({}, (1.0,), 1.0),
+            (
+                {"discharge_rates": [0.25, 0.5], "adapter_supports_discharge_limit": True},
+                (1.0,),
+                0.5,
+            ),
+            # No level of the 1 kW battery reaches its minimum power: no grid charging.
+            (
+                {
+                    "profile_adjustment": {
+                        "nominal_capacity_wh": 1000,
+                        "max_charge_power_w": 1000,
+                    },
+                    "charge_rates": [0.1, 0.2],
+                    "min_charge_power_w": 500,
+                },
+                (),
+                1.0,
+            ),
+        ],
+    )
+    async def test_the_tail_has_the_levels_of_the_battery(
+        self,
+        config_eos: ConfigEOS,
+        fake_measurement: Any,
+        battery_settings: dict[str, Any],
+        charge_rates: tuple[float, ...],
+        ceiling: float,
+    ) -> None:
+        adjustment = {"nominal_capacity_wh": 1000, "max_charge_power_w": 1000}
+        devices = {"batteries": {"bat1": {"profile_adjustment": adjustment, **battery_settings}}}
+        task = await task_with_tail(config_eos, devices=devices)
+        terminal = task.objective.terminal_value
+        assert terminal.tail_charge_rates[-1:] == charge_rates
+        assert terminal.tail_discharge_limit == ceiling
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("interval", [3600, 900])
@@ -579,7 +703,6 @@ class TestTailReport:
         assert report is not None
         assert (report.requested_tail_hours, report.effective_tail_hours) == (48.0, 28.0)
         assert f"limited by {cause}" in report.reason
-
 
     @pytest.mark.asyncio
     async def test_a_battery_without_usable_energy_reports_numeric_marginal_values(

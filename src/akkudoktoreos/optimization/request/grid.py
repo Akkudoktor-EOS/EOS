@@ -165,7 +165,6 @@ async def read_series(
     *,
     energy: bool = False,
     supplied: Optional[list[float]] = None,
-    updated: Optional[list[bool]] = None,
 ) -> np.ndarray:
     """Read one forecast series on the local-day grid, without filling gaps.
 
@@ -175,16 +174,12 @@ async def read_series(
         key: Prediction key of the series.
         energy: The series is power [W]; convert to energy per slot [Wh].
         supplied: Values the caller provides instead (from local midnight on the grid).
-        updated: One element list remembering whether the providers were updated already.
 
     Returns:
         The series from the local midnight; missing intervals are NaN.
     """
     if supplied is not None:
         return np.asarray(supplied, dtype=float)
-    if updated is not None and not updated[0]:
-        await prediction.update_data()
-        updated[0] = True
     end = grid.start.add(hours=grid.prediction_hours)
     values = await bounded_forecast_array(
         prediction,
@@ -216,21 +211,30 @@ def slice_forecasts(
 ) -> Forecasts:
     """Check the series and cut them to the control horizon plus the effective tail.
 
+    The tail ends before the first slot without a finite value or with negative PV or load.
+
     Raises:
         ValueError: For an empty forecast, one that does not cover the control horizon,
             missing or invalid values in it, or negative PV or load energy.
     """
     # Before the series are cut to the common length, which would make all of them too short.
     stop = grid.first + grid.control_slots + grid.requested_tail_slots
+
+    def tail_end(values: np.ndarray, nonnegative: bool) -> int:
+        checked = np.array(values, dtype=float)
+        if nonnegative:
+            checked[checked < 0.0] = np.nan
+        return finite_prefix(checked, grid.first, stop)
+
     limiting = tuple(
         name
-        for name, values in (
-            ("load", load),
-            ("pv", pv),
-            ("import price", prices),
-            ("feed-in tariff", tariffs),
+        for name, values, nonnegative in (
+            ("load", load, True),
+            ("pv", pv, True),
+            ("import price", prices, False),
+            ("feed-in tariff", tariffs, False),
         )
-        if finite_prefix(np.asarray(values, dtype=float), grid.first, stop) < stop
+        if tail_end(values, nonnegative) < stop
     )
     length = min(len(pv), len(load), len(prices), len(tariffs))
     if not length:
@@ -261,8 +265,8 @@ def slice_forecasts(
         raise ValueError("PV and load energy must be nonnegative.")
     requested = grid.control_slots + grid.requested_tail_slots
     available = requested
-    for values in (load, pv, prices, tariffs):
-        available = min(available, finite_prefix(values, first, first + requested) - first)
+    for values, nonnegative in ((load, True), (pv, True), (prices, False), (tariffs, False)):
+        available = min(available, tail_end(values, nonnegative) - first)
     tail = max(0, available - grid.control_slots)
     if available < requested:
         logger.warning(

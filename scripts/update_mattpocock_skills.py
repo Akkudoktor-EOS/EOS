@@ -104,7 +104,10 @@ def upstream_clone(url: str = UPSTREAM_URL, ref: str = UPSTREAM_DEFAULT_REF) -> 
     """Clone the upstream repository without file contents into a temporary directory.
 
     The clone is shallow and blobless: it holds the commit and its trees, but
-    no file contents. Git fetches contents on demand, e.g. on checkout.
+    no file contents. Git fetches contents on demand, e.g. on checkout. The file
+    system cache and the line ending conversion of Git for Windows are turned off
+    in the clone, so a checkout sees the contents it fetched and writes them as
+    stored upstream.
 
     Args:
         url: URL of the upstream repository.
@@ -129,6 +132,14 @@ def upstream_clone(url: str = UPSTREAM_URL, ref: str = UPSTREAM_DEFAULT_REF) -> 
             )
         except git.GitError as exc:
             raise UpstreamSkillsError(f"Cannot clone {url}@{ref}: {exc}") from exc
+        # Two defaults of Git for Windows break the checkout of the vendored files:
+        # core.fscache caches directory listings, so the checkout does not see the pack it
+        # just fetched for the missing contents ("unable to read sha1 file"), and
+        # core.autocrlf writes CRLF line endings instead of the upstream bytes.
+        # Other platforms ignore core.fscache and default core.autocrlf to false.
+        with repo.config_writer() as config:
+            config.set_value("core", "fscache", "false")
+            config.set_value("core", "autocrlf", "false")
         try:
             yield repo
         finally:
