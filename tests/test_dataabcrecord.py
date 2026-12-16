@@ -145,7 +145,8 @@ class TestDataRecord:
     def test_setitem_field(self, record):
         """Test setting a native field using __setitem__."""
         record["date_time"] = "2025-01-01T12:00:00+00:00"
-        assert str(record.date_time).startswith("2025-01-01")
+        # Compare the instant: the record shows it in the local timezone, where the date may differ.
+        assert record.date_time == to_datetime("2025-01-01T12:00:00+00:00")
 
     def test_setitem_configured_data(self, record):
         """Test setting a known configured data key using __setitem__."""
