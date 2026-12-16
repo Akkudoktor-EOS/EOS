@@ -716,7 +716,9 @@ Configuration options:
 
   - `provider`: PVForecast provider id of provider to be used.
 
-    - `PVForecastAkkudoktor`: Retrieves forcast from Akkudoktor.net.
+    - `PVForecastAkkudoktor`: Calculates the forecast inside EOS from Open-Meteo weather with
+      pvlib. The online forecast service of Akkudoktor.net is only used with the explicit
+      setting `akkudoktor.backend = "remote"`.
     - `PVForecastVrm`: Retrieves forecast from the Victron Remote Management (VRM) API.
     - `PVForecastPVNode`: Retrieves native 15-minute forecasts from the pvnode.com API.
     - `PVForecastForecastSolar`: Retrieves forecasts from the free Forecast.Solar API.
@@ -861,8 +863,10 @@ west=270). This is offset 180 degrees from the convention used by PVGIS.
 
 ### PVForecastAkkudoktor Provider
 
-The `PVForecastAkkudoktor` provider retrieves the PV power forecast data directly from
-**Akkudoktor.net**.
+The `PVForecastAkkudoktor` provider calculates the PV power forecast inside EOS from
+Open-Meteo weather with pvlib (see "Local Open-Meteo/pvlib backend" below). It does not need an
+account or an API key. The online forecast service of **Akkudoktor.net** is
+only used if `pvforecast.akkudoktor.backend` is set to `"remote"` explicitly.
 
 The following prediction configuration options of the PV system must be set:
 
@@ -924,8 +928,26 @@ Example:
 
 #### Local Open-Meteo/pvlib backend
 
-`PVForecastAkkudoktor` keeps the remote API as its default backend. To calculate
-PV output locally, keep the same public provider ID and set:
+`PVForecastAkkudoktor` calculates PV output locally by default
+(`akkudoktor.backend = "local"`). The online forecast service
+`https://api.akkudoktor.net/forecast` is overloaded and rejects some orientations, e.g. azimuth 0
+of a south roof. EOS no longer uses it unless you opt in with `akkudoktor.backend = "remote"`; it
+then logs a warning at every update. A configuration file saved by EOS holds no `backend` entry as
+long as the default applies, so existing installations switch to the local backend with an update.
+To use the remote service anyway, set:
+
+```json
+{
+  "pvforecast": {
+    "provider": "PVForecastAkkudoktor",
+    "akkudoktor": {
+      "backend": "remote"
+    }
+  }
+}
+```
+
+The local backend needs no extra settings. Its common options are:
 
 ```json
 {

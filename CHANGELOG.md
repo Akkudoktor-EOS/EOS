@@ -42,6 +42,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   speed are correct. A changed resolution replaces the former PV values, also for
   `PVForecastHomeAssistant`. A forced update of a single PV provider also works if another provider
   is configured.
+- **Local PV forecast by default.** `PVForecastAkkudoktor` calculates the forecast inside EOS from
+  Open-Meteo weather with pvlib (`pvforecast.akkudoktor.backend = "local"`). The online service
+  api.akkudoktor.net/forecast is overloaded and rejects azimuth 0, so it is only used with the
+  explicit setting `"remote"`, which logs a warning. Saved configuration files hold no `backend`
+  entry for the default, so existing installations switch to the local forecast with the update.
 - **Import.** `FeedInTariffImport` reads its import file. Clearing a fixed schedule ends the
   former price, tariff or fee.
 - **Measurements and database.** Invalid device readings are ignored, and valid ones count for a

@@ -1,5 +1,6 @@
 """Tests for the native (pvlib) PV forecast provider."""
 
+import json
 from typing import Any, Optional
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -767,8 +768,47 @@ async def test_weather_outage_without_any_forecast_still_fails(pvforecast_instan
             await pvforecast_instance._update_data(force_update=True)
 
 
-def test_remote_backend_is_the_compatible_default():
-    assert PVForecastAkkudoktorLocalCommonSettings().backend == "remote"
+def test_local_backend_is_the_default():
+    """The online forecast service is overloaded: remote is an explicit opt-in only."""
+    from akkudoktoreos.prediction.pvforecast import PVForecastCommonSettings
+
+    assert PVForecastAkkudoktorLocalCommonSettings().backend == "local"
+    assert PVForecastCommonSettings().akkudoktor.backend == "local"
+
+
+def test_backend_default_follows_the_config_file_without_a_stored_value(config_eos):
+    """EOS saves no default value, so existing installations follow the changed default.
+
+    A configuration file written by EOS never names a backend that equals the default.
+    Only an explicit opt-in to the remote service is stored, and it survives a migration.
+    """
+    from akkudoktoreos.config.configmigrate import migrate_config_data
+
+    config_eos.merge_settings_from_dict(
+        {
+            "pvforecast": {
+                "provider": "PVForecastAkkudoktor",
+                "akkudoktor": {"backend": "local", "calibration_days": 7},
+            }
+        }
+    )
+    saved = json.loads(config_eos.to_config_json())["pvforecast"]["akkudoktor"]
+    assert saved == {"calibration_days": 7}
+
+    config_eos.merge_settings_from_dict({"pvforecast": {"akkudoktor": {"backend": "remote"}}})
+    saved = json.loads(config_eos.to_config_json())["pvforecast"]["akkudoktor"]
+    assert saved == {"backend": "remote", "calibration_days": 7}
+
+    # A file saved before the default changed holds no backend: it gets the local one.
+    migrated = migrate_config_data(
+        {"pvforecast": {"provider": "PVForecastAkkudoktor", "akkudoktor": {"calibration_days": 7}}}
+    ).pvforecast
+    assert migrated.akkudoktor.backend == "local"
+    # An explicit opt-in in a file is kept.
+    migrated = migrate_config_data(
+        {"pvforecast": {"provider": "PVForecastAkkudoktor", "akkudoktor": {"backend": "remote"}}}
+    ).pvforecast
+    assert migrated.akkudoktor.backend == "remote"
 
 
 def test_calibration_rejects_inverted_bounds():

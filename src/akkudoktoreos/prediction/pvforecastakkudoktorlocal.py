@@ -1,8 +1,8 @@
 """Native PV power forecast computed inside EOS from Open-Meteo weather with pvlib.
 
-This optional backend of PVForecastAkkudoktor does not ask a third-party service
-for PV power. It fetches raw irradiance and weather from Open-Meteo and runs the
-whole modelling chain locally with pvlib:
+This is the default backend of PVForecastAkkudoktor. It does not ask a third-party
+service for PV power. It fetches raw irradiance and weather from Open-Meteo and runs
+the whole modelling chain locally with pvlib:
 
     solar position -> horizon shading -> transposition to the module plane ->
     incidence-angle modifier -> cell temperature -> PVWatts DC -> inverter AC
@@ -213,10 +213,15 @@ class PVForecastAkkudoktorLocalCommonSettings(SettingsBaseModel):
     """Common settings for the local (pvlib) PV forecast provider."""
 
     backend: Literal["remote", "local"] = Field(
-        default="remote",
+        default="local",
         json_schema_extra={
-            "description": "Akkudoktor forecast backend: remote API or local Open-Meteo/pvlib model.",
-            "examples": ["remote", "local"],
+            "description": (
+                "Akkudoktor forecast backend. `local` (default) computes the forecast inside "
+                "EOS from Open-Meteo weather with pvlib. `remote` uses the api.akkudoktor.net "
+                "forecast service, which is overloaded and rejects some orientations; it is "
+                "kept only for an explicit opt-in."
+            ),
+            "examples": ["local", "remote"],
         },
     )
 
