@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Annotated, Optional
 
 import numpy as np
+from loguru import logger
 from pydantic import ConfigDict, Field
 
 from akkudoktoreos.core.coreabc import (
@@ -47,6 +48,7 @@ from akkudoktoreos.optimization.search.settings import (
     SearchSpace,
 )
 from akkudoktoreos.optimization.searchsettings import SearchEffort
+from akkudoktoreos.optimization.solutionmodel import PlanningWarning
 from akkudoktoreos.optimization.terminalvalue import trailing_window
 from akkudoktoreos.prediction.presence import PresenceAbsence
 
@@ -141,7 +143,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             start=ems.start_datetime,
             observation=ems.observation_datetime,
         )
-        forecasts = await self._forecasts(grid)
+        forecasts, forecast_warnings = await self._forecasts(grid)
         devices = await DeviceResolver(
             grid,
             dict(self.soc),
@@ -181,26 +183,48 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             ),
             thermal=tuple(thermal),
             appliance_inputs=tuple(devices.appliance_inputs),
-            warnings=tuple(devices.warnings) + tuple(warnings),
+            warnings=tuple(forecast_warnings) + tuple(devices.warnings) + tuple(warnings),
         )
 
-    async def _forecasts(self, grid: TimeGrid) -> Forecasts:
-        """Read or take the four forecast series and cut them to the grid."""
+    async def _forecasts(self, grid: TimeGrid) -> tuple[Forecasts, list[PlanningWarning]]:
+        """Read or take the four forecast series and cut them to the grid.
+
+        The providers are updated once if a series is read. A failing provider does not stop
+        the planning (#1696): it plans with the data held and notes the failure; series that
+        still miss values in the control horizon stop it in ``slice_forecasts``.
+        """
         supplied = self.forecasts
-        updated = [False]
+        given = (
+            supplied.pv_forecast_wh,
+            supplied.total_load,
+            supplied.electricity_price_per_wh,
+            supplied.feed_in_tariff_per_wh,
+        )
+        warnings: list[PlanningWarning] = []
+        if any(values is None for values in given):
+            try:
+                await self.prediction.update_data()
+            except Exception as e:
+                cause = str(e).splitlines()[0] if str(e) else type(e).__name__
+                logger.warning(f"Prediction update failed, planning with the data held: {cause}")
+                warnings.append(
+                    PlanningWarning(
+                        code="prediction_update_failed",
+                        message=f"The predictions could not be updated; planned with the data "
+                        f"held. {cause}",
+                    )
+                )
 
         async def series(
-            given: Optional[list[float]], key: str, energy: bool = False
+            values: Optional[list[float]], key: str, energy: bool = False
         ) -> np.ndarray:
-            return await read_series(
-                self.prediction, grid, key, energy=energy, supplied=given, updated=updated
-            )
+            return await read_series(self.prediction, grid, key, energy=energy, supplied=values)
 
         pv = await series(supplied.pv_forecast_wh, "pvforecast_ac_power", energy=True)
         load = await series(supplied.total_load, "loadforecast_power_w", energy=True)
         prices = await series(supplied.electricity_price_per_wh, "elecprice_marketprice_wh")
         tariffs = await series(supplied.feed_in_tariff_per_wh, "feed_in_tariff_wh")
-        return slice_forecasts(grid, pv, load, prices, tariffs)
+        return slice_forecasts(grid, pv, load, prices, tariffs), warnings
 
     def _problem(
         self,
