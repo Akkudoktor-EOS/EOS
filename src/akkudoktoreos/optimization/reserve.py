@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 from typing import Iterable, Mapping, Optional, Sequence, Union
 
 from akkudoktoreos.config.configabc import TimeWindow, TimeWindowSequence
-from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day
+from akkudoktoreos.utils.datetimeutil import DateTime
 
 # Default reserve window when only the reserve is configured: before the first demand in the
 # morning until the end of the evening peak.
@@ -280,18 +280,9 @@ def window_occurrence(windows: TimeWindowSequence, moment: DateTime) -> Optional
     when other windows lie in between (overlapping windows).
     """
     for index, window in enumerate(windows.windows):
-        if not window.contains(moment):
-            continue
-        current_day = start_of_day(moment)
-        days_back = max(1, math.ceil(window.duration.total_seconds() / 86400) + 1)
-        for offset in range(days_back + 1):
-            start_day = current_day.subtract(days=offset)
-            if not window._matches_start_date(start_day):
-                continue
-            start, end = window._window_start_end(start_day)
-            if (moment - start).total_seconds() >= 0 and (end - moment).total_seconds() > 0:
-                return index, start
-        return None  # pragma: no cover - contains() found it above
+        start = window.occurrence_start(moment)
+        if start is not None:
+            return index, start
     return None
 
 
@@ -372,6 +363,10 @@ def planning_floor_shortfall(floor: PlanningFloor, soc_percent: Sequence[float])
 # Used floor: carried from run to run
 
 
+# Whole-percent SoC sensors can round every observation in the same direction.
+SOC_TOLERANCE_POINTS = 1.0
+
+
 @dataclass(frozen=True)
 class ReserveMemory:
     """What the last run planned for the soft reserve of one battery.
@@ -382,14 +377,24 @@ class ReserveMemory:
         soc_percent: Planned state of charge at these moments [%].
         floors: Floor the last run used per window occurrence [%] (lowered where a used floor was
             carried over).
+        allowed_soc_percent: SoC when the executor uses all permitted discharges
+            to cover forecast load, empty if no hold was released.
+        interrupted: Occurrences temporarily superseded by a higher-priority window.
     """
 
     times: tuple[float, ...]
     soc_percent: tuple[float, ...]
     floors: Mapping[OccurrenceKey, float]
+    allowed_soc_percent: tuple[float, ...] = ()
+    interrupted: frozenset[OccurrenceKey] = frozenset()
 
-    def expected_percent(self, moment: float) -> Optional[float]:
+    def expected_percent(self, moment: float, *, use_permission: bool = False) -> Optional[float]:
         """Return the planned state of charge at a moment [%], None outside the last run."""
+        values = (
+            self.allowed_soc_percent
+            if use_permission and self.allowed_soc_percent
+            else self.soc_percent
+        )
         times = self.times
         if len(times) < 2 or moment < times[0] or moment > times[-1]:
             return None
@@ -397,7 +402,7 @@ class ReserveMemory:
             if moment <= times[index]:
                 left, right = times[index - 1], times[index]
                 share = 0.0 if right <= left else (moment - left) / (right - left)
-                low, high = self.soc_percent[index - 1], self.soc_percent[index]
+                low, high = values[index - 1], values[index]
                 return float(low + (high - low) * share)
         return None  # pragma: no cover - the range check above covers it
 
@@ -412,12 +417,11 @@ def carried_floor(
 ) -> float:
     """Return the floor of the running occurrence: lowered by the consumption the plan did not expect.
 
-    The floor drops by the difference between the state of charge the last run planned for now
-    and the measured one; it rises again (at most to ``full_percent``) where more is measured
-    than planned. The last run's floor of the occurrence is the starting point, so a used floor
-    stays used for the rest of the occurrence. A plan that is followed (including a refill it
-    planned inside the window) keeps the floor. Without a last run, or when it did not cover
-    now, the full floor applies.
+    A controller can follow the mode or use the discharge permission. Ignore
+    readings within one percentage point of that range. Count larger deviations
+    in full, so a genuine extra load uses its entire share of the reserve.
+    A new occurrence starts independently. After a restart only the measured
+    charge is available as a buffer in an already running window.
 
     Args:
         memory: The last run, None for none.
@@ -427,14 +431,28 @@ def carried_floor(
         full_percent: Floor of the occurrence from the configuration [%].
         low_percent: Lowest floor (the minimum SoC of the battery) [%].
     """
-    if memory is None:
+    if memory is not None and key not in memory.floors:
         return full_percent
-    expected = memory.expected_percent(moment)
-    if expected is None:
-        return full_percent
-    previous = min(memory.floors.get(key, full_percent), full_percent)
-    floor = previous - (expected - measured_percent)
-    return float(min(max(floor, low_percent), full_percent))
+    if memory is None or (expected := memory.expected_percent(moment)) is None:
+        return min(full_percent, max(low_percent, measured_percent))
+
+    previous = max(low_percent, min(memory.floors[key], full_percent))
+    if key in memory.interrupted:
+        return previous
+    allowed = memory.expected_percent(moment, use_permission=True)
+    lower, upper = sorted((expected, allowed if allowed is not None else expected))
+    if measured_percent < lower - SOC_TOLERANCE_POINTS:
+        # A previous plan with a short horizon may already have a shortfall.
+        # Only cap it after an extra load, so a planned dip keeps its refill.
+        remaining = previous - (lower - measured_percent)
+        # A hold starting below the floor can follow a permitted discharge.
+        # Its existing deficit must not count again as unexpected consumption.
+        if expected < min(previous, memory.soc_percent[0]) - 1e-9:
+            remaining = min(remaining, measured_percent)
+        return max(low_percent, remaining)
+    if measured_percent > upper + SOC_TOLERANCE_POINTS:
+        return min(full_percent, previous + measured_percent - upper)
+    return previous
 
 
 def auto_reserve_value(
@@ -448,10 +466,10 @@ def auto_reserve_value(
     Grid energy for the reserve has to cost less than the reserve is worth, energy used from it
     saves the import price. With a spread that covers the battery losses the value lies halfway
     between the cheapest refill (cheapest import price divided by the round-trip efficiency) and
-    the most expensive import price: refilled in the cheap slots, never at the expensive price.
+    the most expensive import price. A negative midpoint gives a zero penalty.
     Without such a spread a grid refill costs more than the consumption it covers would cost from
     the grid later, so the value lies halfway between storing PV surplus (the feed-in tariff
-    divided by the charging efficiency) and that refill: only PV surplus refills the reserve. If
+    divided by charging efficiency) and storing grid energy at the cheapest import price. If
     even that does not pay, the value is 0 and the reserve has no effect.
     """
     prices = [float(p) for p in import_price_per_wh if math.isfinite(float(p))]
@@ -462,9 +480,12 @@ def auto_reserve_value(
     refill = min(prices) / round_trip
     expensive = max(prices)
     if expensive > refill:
-        return (refill + expensive) / 2.0 * 1000.0
+        return max(0.0, (refill + expensive) / 2.0 * 1000.0)
     tariffs = [float(t) for t in feed_in_tariff_per_wh if math.isfinite(float(t))]
     store = max(max(tariffs, default=0.0), 0.0) / charging
-    if store < refill:
-        return (store + refill) / 2.0 * 1000.0
+    # The objective values stored kWh. A grid refill incurs charging losses
+    # now, while discharge losses only matter when comparing import prices.
+    grid_storage = min(prices) / charging
+    if store < grid_storage:
+        return (store + grid_storage) / 2.0 * 1000.0
     return 0.0

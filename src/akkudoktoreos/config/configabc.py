@@ -434,6 +434,16 @@ class TimeWindow(SettingsBaseModel):
             True if the datetime and optional duration fit within an applicable
             window; otherwise False.
         """
+        return self.occurrence_start(date_time, duration) is not None
+
+    def occurrence_start(
+        self, date_time: DateTime, duration: Optional[Duration] = None
+    ) -> Optional[DateTime]:
+        """Return the latest applicable window start containing the moment, or None.
+
+        An optional duration must fit in the same occurrence. Date restrictions
+        apply to the start in the supplied time zone, including overnight windows.
+        """
         current_day = start_of_day(date_time)
 
         # Include earlier starts for overnight and multi-day durations. One
@@ -452,9 +462,9 @@ class TimeWindow(SettingsBaseModel):
             if duration is not None and (date_time + duration - end).total_seconds() > 0:
                 continue
 
-            return True
+            return start
 
-        return False
+        return None
 
     def earliest_start_time(
         self, duration: Duration, reference_date: Optional[DateTime] = None

@@ -435,7 +435,9 @@ class EnergyManagement(
             EnergyManagement._plan = outcome.energy_management_plan
             EnergyManagement._thermal_plans = list(outcome.thermal_plans)
             # The outcome's task may be the one without heat pumps (see ``run_planning``).
-            EnergyManagement._ohmrakel42_warm_start = warm_start_of(outcome.task, outcome.plan)
+            EnergyManagement._ohmrakel42_warm_start = warm_start_of(
+                outcome.task, outcome.plan, outcome.discharge_allowed
+            )
 
             logger.debug("{}: Energy management solution:\n{}", algorithm, outcome.solution)
 

@@ -405,6 +405,7 @@ class PlanningOutcome:
         optimization_solution: The series per slot.
         energy_management_plan: The instructions.
         thermal_plans: One plan per heat source.
+        discharge_allowed: Published reserve permissions for the next warm start.
     """
 
     task: PlanningTask
@@ -415,6 +416,7 @@ class PlanningOutcome:
     optimization_solution: OptimizationSolution
     energy_management_plan: EnergyManagementPlan
     thermal_plans: tuple[ThermalPlan, ...]
+    discharge_allowed: Optional[dict[int, np.ndarray]] = None
 
 
 # ---------------------------------------------------------------------------------------
@@ -1116,4 +1118,5 @@ def build_outcome(
         optimization_solution=optimization_solution,
         energy_management_plan=instructions,
         thermal_plans=thermal,
+        discharge_allowed=discharge_allowed,
     )

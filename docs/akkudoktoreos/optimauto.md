@@ -476,23 +476,30 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
   round-trip losses) or from PV surplus that arrives before the lowest point of the period. It does
   not refill it at a price above the value, and before a sunny day it leaves room for the PV
   instead of charging from the grid.
-- Reserve that consumption the plan did not expect has used is not held. Each run compares the
-  measured state of charge with the one the last plan expected for now; the reserve of the window
-  occurrence that is running drops by the difference (and rises again, up to the full reserve,
-  where more is measured than expected). So the battery keeps covering the load and is not
-  refilled at the expensive price on the same day; the next occurrence uses the full reserve
-  again and is refilled at the next cheap price. A plan that is followed keeps the reserve,
-  including a refill it placed inside the window. Without a last plan (the first run after a
-  start) the full reserve applies.
+- Each run compares the measured state of charge with two forecasts from the last run. One
+  assumes the controller follows the planned modes. The other assumes it also covers forecast
+  demand during holds with `discharge_allowed`. Readings inside this range or up to one percentage
+  point outside it leave the reserve unchanged. This prevents whole-percent readings from
+  gradually reducing the reserve.
+- Larger deviations count in full from the nearest end of the range. For example, if the plan
+  expects 60 % to 63 % and the battery reports 55 %, the reserve drops from 50 % to 45 %. When
+  planned discharge already takes the battery below the reserve and extra consumption occurs,
+  the remaining reserve is capped at the measured charge. Extra charge can restore the reserve
+  up to the configured value.
+- Each new window starts with its full reserve, even if an earlier charge fell short. A window
+  interrupted by a higher-priority one keeps its own remaining reserve. After a restart EOS has
+  no previous plan. It caps the running reserve at the measured charge, respecting the battery
+  minimum. A planned hold may still appear in the instructions, so controllers should check
+  `discharge_allowed` for self-consumption.
 
-`battery_reserve_value` is `"auto"` by default: the value follows the import prices of the run and
-the efficiency of the battery. Where the most expensive price is above the cheapest one divided by
-the round-trip efficiency, the value lies halfway between the two: the reserve is refilled in the
-cheap slots and never at the expensive price. With a flat price a grid refill costs more than the
-consumption it covers would cost from the grid later, so the value lies between the feed-in tariff
-(divided by the charging efficiency) and the price: only PV surplus refills the reserve. A number
-sets a fixed value instead; choose it between the cheap and the expensive import price (each
-divided by the round-trip efficiency of the battery). The window decides where the lowest point is
+`battery_reserve_value` defaults to `"auto"`. If the price spread covers round-trip losses, EOS
+uses the midpoint between the lowest import price divided by round-trip efficiency and the
+highest import price. A negative midpoint gives a zero penalty. Without enough spread, EOS
+compares the cost of storing PV surplus (lost feed-in revenue) with the cost of storing grid
+energy. It divides both prices by charging efficiency and uses their midpoint if PV is cheaper.
+Otherwise the value is zero. A number sets a fixed value in EUR per stored kWh.
+
+The window decides where the lowest point is
 looked for: a window that starts after the cheap night (for example 05:00 for 19 hours) checks the
 day after the night charge. A window that would start at midnight would count the hours before the
 night charge as well.
@@ -503,7 +510,9 @@ Every battery with a reserve (either mode) gets the solution column `<id>_discha
 holds it (`NON_EXPORT` or `IDLE`) only for its reserve, i.e. where discharging in that slot alone
 would cost less without the reserve (the battery's discharge floor of the window reserve left out).
 It stays false in the slots of a full charge hold. An executor that follows only the operation mode blocks
-discharge in such a slot; one that reads the flag lets the battery cover unplanned consumption.
+discharge in such a slot. Enabling self-consumption can supply both forecast and additional load.
+The actual charge can therefore fall below the planned reserve even if the reserve setting stays
+unchanged.
 
 ```json
 {

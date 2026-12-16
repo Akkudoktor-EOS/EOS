@@ -80,24 +80,46 @@ def signature_of(task: PlanningTask) -> tuple[Any, ...]:
     )
 
 
-def warm_start_of(task: PlanningTask, plan: Plan) -> WarmStart:
+def warm_start_of(
+    task: PlanningTask, plan: Plan, discharge_allowed: Optional[dict[int, np.ndarray]] = None
+) -> WarmStart:
     """Return the warm start the next run can use, with the soft reserve it expects."""
     return WarmStart(
         plan,
         task.grid.start,
         task.grid.interval_seconds,
         signature_of(task),
-        reserve_memory_of(task, plan),
+        reserve_memory_of(task, plan, discharge_allowed),
     )
 
 
-def reserve_memory_of(task: PlanningTask, plan: Plan) -> dict[str, ReserveMemory]:
+def reserve_memory_of(
+    task: PlanningTask, plan: Plan, discharge_allowed: Optional[dict[int, np.ndarray]] = None
+) -> dict[str, ReserveMemory]:
     """Return the planned state of charge and the running floor of every soft reserve."""
     floors = task.objective.planning_floors
     if not any(floor is not None for floor in floors):
         return {}
     problem = task.problem
     result = simulate(problem, plan)
+    if discharge_allowed is None:
+        discharge_allowed = reserve_discharge_allowed(
+            problem, Objective(problem, task.objective), plan, task.search
+        )
+    # A permission applies to the whole forecast load. Simulate all released
+    # slots together so later observations include earlier discharges too.
+    released = None
+    for index, flags in discharge_allowed.items():
+        if floors[index] is None:
+            continue
+        held = flags & (plan.battery_discharge_limit[index] == 0.0)
+        if not held.any():
+            continue
+        if released is None:
+            released = plan.copy()
+        released.battery_discharge_limit[index, held] = task.search.discharge_levels_of(index)[-1]
+        released.battery_pv_charge[index, held] = 1.0
+    allowed = simulate(problem, released) if released is not None else None
     grid = task.grid
     times = (
         grid.observation.timestamp(),
@@ -113,14 +135,27 @@ def reserve_memory_of(task: PlanningTask, plan: Plan) -> dict[str, ReserveMemory
         capacity = problem.batteries[index].capacity_wh
         if capacity <= 0.0:
             continue
-        soc = (
-            *np.asarray(result.soc_pct[index], dtype=float).tolist(),
-            float(result.final_soc_wh[index]) / capacity * 100.0,
+        # A higher-priority window can temporarily interrupt a longer one.
+        kept = {
+            key: floor.period_floor(period)
+            for period, key in enumerate(floor.keys)
+            if key[1].timestamp() <= grid.start.timestamp()
+        }
+        memory[task.battery_ids[index]] = ReserveMemory(
+            times,
+            _soc_boundaries(result, index, capacity),
+            kept,
+            _soc_boundaries(allowed, index, capacity) if allowed is not None else (),
+            interrupted=frozenset(key for key in kept if key != floor.keys[floor.running_period]),
         )
-        running = floor.running_period
-        kept = {} if running < 0 else {floor.keys[running]: floor.period_floor(running)}
-        memory[task.battery_ids[index]] = ReserveMemory(times, soc, kept)
     return memory
+
+
+def _soc_boundaries(result: SimulationResult, index: int, capacity_wh: float) -> tuple[float, ...]:
+    return (
+        *result.soc_pct[index].tolist(),
+        float(result.final_soc_wh[index]) / capacity_wh * 100.0,
+    )
 
 
 def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> PlanningTask:
@@ -129,7 +164,7 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
     The reserve is used by the consumption the last plan did not expect: the floor of the
     running occurrence drops by the difference between the state of charge the last plan
     expected for now and the measured one (``carried_floor``). Refills the last plan placed
-    inside the window keep the floor. Without a last run the full floor applies.
+    inside the window keep the floor. A new occurrence starts at the configured floor.
     """
     floors = task.objective.planning_floors
     if not any(floor is not None and floor.running_period >= 0 for floor in floors):
@@ -144,9 +179,15 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
             continue
         running = floor.running_period
         unit = task.problem.batteries[index]
+        memory = memories.get(task.battery_ids[index])
+        if memory is not None:
+            for period, key in enumerate(floor.keys):
+                if period != running and key in memory.floors:
+                    floor = floor.with_period_floor(period, memory.floors[key])
+                    changed = True
         full = floor.period_floor(running)
         carried = carried_floor(
-            memories.get(task.battery_ids[index]),
+            memory,
             floor.keys[running],
             moment,
             unit.initial_soc_pct,
@@ -155,8 +196,7 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
         )
         if carried < full - 1e-9:
             logger.info(
-                "Soft reserve of {}: {:.1f}% of {:.1f}% left in the running window (used by "
-                "consumption the last plan did not expect).",
+                "Soft reserve of {}: {:.1f}% of {:.1f}% left in the running window.",
                 task.battery_ids[index],
                 carried,
                 full,
