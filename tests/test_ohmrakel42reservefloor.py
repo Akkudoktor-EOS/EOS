@@ -857,6 +857,15 @@ class TestReserveReplanning:
         task = await _task(config_eos, measured, hour=5, battery=FLOOR)
         assert carry_planning_floors(task, warm_start_of(before.task, before.plan)) is task
 
+    async def test_opening_beyond_the_previous_horizon(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        _, before = await _plan(config_eos, 20.0, hour=4, horizon=1, battery=FLOOR)
+        previous = warm_start_of(before.task, before.plan)
+        assert not previous.reserve
+        task = await _task(config_eos, 20.0, hour=5, battery=FLOOR)
+        assert carry_planning_floors(task, previous) is task
+
     async def test_after_restart_only_the_active_floor_is_capped(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:

@@ -192,7 +192,11 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
                     if key in interrupted:
                         floor = floor.with_period_floor(period, interrupted[key])
                 changed = True
-        if running < 0:
+        # A previous horizon ending before the first window slot has no
+        # reserve memory. Its start still tells us this occurrence is new.
+        if running < 0 or (
+            previous is not None and previous.start.timestamp() < floor.keys[running][1].timestamp()
+        ):
             carried_floors.append(floor)
             continue
         full = floor.period_floor(running)
