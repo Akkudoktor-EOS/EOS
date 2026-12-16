@@ -670,3 +670,104 @@ class TestPredictionDataframeEndpoint:
 
         assert exc_info.value.status == 404
         assert exc_info.value.detail == "Key 'no_such_key' is not available."
+
+
+class TestMeasurementKeysOfThermalPlanning:
+    """The sensors of heat sources and thermal zones are measurement keys of the server."""
+
+    HEAT_SOURCE_KEYS = [
+        "hp_electric_power_w",
+        "hp_thermal_power_w",
+        "hp_outlet_temp_c",
+        "hp_source_temp_c",
+    ]
+    ZONE_KEYS = [
+        "living_room_temp_c",
+        "living_presence",
+        "living_outdoor_temp_c",
+        "living_target_temp_c",
+        "living_air_temp_c",
+    ]
+
+    @pytest.fixture
+    def thermal_client(self, config_eos: ConfigEOS) -> TestClient:
+        """Client of an EOS with a heat pump and a zone, whose sensors have their own keys."""
+        config_eos.merge_settings_from_dict(
+            {
+                "devices": {
+                    "heat_sources": {
+                        "hp": {
+                            "kind": "heat_pump",
+                            "enabled": True,
+                            "max_electric_power_w": 3000,
+                            "zone_ids": ["living"],
+                            "electric_power_measurement_key": "hp_electric_power_w",
+                            "thermal_power_measurement_key": "hp_thermal_power_w",
+                            "heat_pump": {
+                                "preset": "wolf_cha07",
+                                "delivery_temperature_measurement_key": "hp_outlet_temp_c",
+                                "source_temperature_measurement_key": "hp_source_temp_c",
+                            },
+                        }
+                    }
+                },
+                "thermal": {
+                    "zones": {
+                        "living": {
+                            "enabled": True,
+                            "room_temperature_measurement_key": "living_room_temp_c",
+                            "presence_measurement_key": "living_presence",
+                            "outdoor_temperature_measurement_key": "living_outdoor_temp_c",
+                            "target_measurement_key": "living_target_temp_c",
+                            "distribution": {
+                                "kind": "air",
+                                "air_capacity_j_per_k": 100000.0,
+                                "air_temperature_bounds": {
+                                    "min_temperature_c": 5.0,
+                                    "max_temperature_c": 60.0,
+                                },
+                                "fan_levels": [{"level_id": "low", "conductance_w_per_k": 100.0}],
+                                "default_fan_level_id": "low",
+                            },
+                            "distribution_measurements": {
+                                "air_temperature_measurement_key": "living_air_temp_c"
+                            },
+                            "model_reference": "model-v1",
+                            "comfort": {
+                                "min_temperature_c": 19.0,
+                                "target_temperature_c": 20.5,
+                                "max_temperature_c": 22.0,
+                            },
+                        }
+                    }
+                },
+            }
+        )
+        return TestClient(app)
+
+    def test_keys_are_listed(self, thermal_client: TestClient) -> None:
+        response = thermal_client.get("/v1/measurement/keys")
+        assert response.status_code == 200, response.text
+        keys = response.json()
+        for key in self.HEAT_SOURCE_KEYS + self.ZONE_KEYS:
+            assert key in keys
+
+    @pytest.mark.parametrize("key", HEAT_SOURCE_KEYS + ZONE_KEYS)
+    def test_value_of_a_sensor_is_accepted(self, thermal_client: TestClient, key: str) -> None:
+        params: dict[str, Any] = {"datetime": "2026-12-13T22:20:56Z", "key": key, "value": 34.6}
+        response = thermal_client.put("/v1/measurement/value", params=params)
+        assert response.status_code == 200, response.text
+        assert 34.6 in response.json()["data"].values()
+
+    def test_unknown_key_is_still_refused(self, thermal_client: TestClient) -> None:
+        params: dict[str, Any] = {"datetime": "2026-12-13T22:20:56Z", "key": "other", "value": 1}
+        assert thermal_client.put("/v1/measurement/value", params=params).status_code == 404
+
+    def test_zones_sharing_a_sensor_list_its_key_once(self, config_eos: ConfigEOS) -> None:
+        zone = {
+            "room_temperature_measurement_key": "room",
+            "outdoor_temperature_measurement_key": "outdoor",
+        }
+        other = {**zone, "room_temperature_measurement_key": "b"}
+        config_eos.merge_settings_from_dict({"thermal": {"zones": {"a": zone, "b": other}}})
+        assert config_eos.thermal.measurement_keys == ["room", "outdoor", "b"]

@@ -261,6 +261,9 @@ class MeasurementDataRecord(DataRecord):
         # Add measurment keys that are needed/ handled by the resource/ device simulations.
         if cls.config.devices.measurement_keys:
             keys.extend(cls.config.devices.measurement_keys)
+        # The zones of the thermal planning read their sensors from the measurements too.
+        if cls.config.thermal is not None:
+            keys.extend(cls.config.thermal.measurement_keys)
         return keys
 
 
