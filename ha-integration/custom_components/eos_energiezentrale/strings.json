@@ -1,6 +1,7 @@
 {
   "title": "EOS Energiezentrale",
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Connect EOS",
@@ -11,6 +12,10 @@
         "data_description": {
           "eos_url": "If EOS was found, the address is already filled in."
         }
+      },
+      "zeroconf_confirm": {
+        "title": "EOS found",
+        "description": "Home Assistant found {name} (EOS {version}) at {url}. Confirm to connect the energy hub with this EOS and continue with the setup."
       },
       "house": {
         "title": "House measurements",
@@ -436,7 +441,10 @@
     "abort": {
       "already_configured": "Already configured",
       "not_loaded": "The integration is not running right now.",
-      "control_active": "Control is on. Please switch it off in the panel."
+      "control_active": "Control is on. Please switch it off in the panel.",
+      "cannot_connect": "EOS does not answer at the announced address.",
+      "not_eos": "Something other than EOS runs at the announced address.",
+      "missing_id": "This EOS does not send its identification. Please update EOS or set it up by hand."
     },
     "progress": {
       "apply": "EOS is being set up and plans. This takes up to a minute."

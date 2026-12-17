@@ -1,6 +1,7 @@
 {
   "title": "EOS Energiezentrale",
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Conectar EOS",
@@ -11,6 +12,10 @@
         "data_description": {
           "eos_url": "Si se encontró EOS, la dirección ya está puesta."
         }
+      },
+      "zeroconf_confirm": {
+        "title": "EOS encontrado",
+        "description": "Home Assistant encontró {name} (EOS {version}) en {url}. Al enviar, la central de energía se conecta con este EOS y la configuración continúa."
       },
       "house": {
         "title": "Mediciones de la casa",
@@ -436,7 +441,10 @@
     "abort": {
       "already_configured": "Ya configurado",
       "not_loaded": "La integración no está en marcha.",
-      "control_active": "El control está activado. Desactívalo en el panel."
+      "control_active": "El control está activado. Desactívalo en el panel.",
+      "cannot_connect": "EOS no responde en la dirección anunciada.",
+      "not_eos": "En la dirección anunciada funciona otra cosa que no es EOS.",
+      "missing_id": "Este EOS no envía su identificación. Actualiza EOS o configúralo a mano."
     },
     "progress": {
       "apply": "EOS se está configurando y planifica. Tarda hasta un minuto."

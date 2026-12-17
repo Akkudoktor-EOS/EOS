@@ -313,7 +313,7 @@ Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
 
 | Schritt | Fragt | Hinweis |
 |---|---|---|
-| EOS verbinden | Adresse von EOS | Die Einrichtung sucht EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` (sowie üblichen Add-on-Namen) und trägt nur eine Adresse ein, unter der EOS antwortet; sonst bleibt das Feld leer. EOS als Add-on: `http://homeassistant.local:8503`; EOS in Docker oder auf einem anderen Rechner: `http://<IP dieses Rechners>:8503`. Antwortet niemand oder etwas anderes als EOS, sagt sie das. |
+| EOS verbinden | Adresse von EOS | Hat Home Assistant EOS schon im Netz gefunden (siehe [EOS automatisch finden](#eos-automatisch-finden)), steht dessen Adresse im Feld. Sonst sucht die Einrichtung EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` (sowie üblichen Add-on-Namen) und trägt nur eine Adresse ein, unter der EOS antwortet; sonst bleibt das Feld leer. EOS als Add-on: `http://homeassistant.local:8503`; EOS in Docker oder auf einem anderen Rechner: `http://<IP dieses Rechners>:8503`. Antwortet niemand oder etwas anderes als EOS, sagt sie das. |
 | Messwerte des Hauses | PV-Leistung, Netzleistung, Hausverbrauch | Vorschläge aus dem Energie-Dashboard (Leistungssensoren). Leere Felder darf ein Gerät-Plugin liefern. |
 | Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
 | PV-Anlage | je Fläche kWp, Ausrichtung, Neigung | 0 kWp ohne PV. Ausrichtung als Himmelsrichtung (Süd = 180°). |
@@ -324,6 +324,36 @@ Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
 
 Panelsprache (`auto`: Sprache von Home Assistant) und Wartezeit auf EOS (10 s)
 stehen nur in den Optionen unter **Sprache & Wartezeit (Experte)**.
+
+#### EOS automatisch finden
+
+Ab der EOS-Version mit mDNS-Ankündigung ([Akkudoktor-EOS/EOS#1737](https://github.com/Akkudoktor-EOS/EOS/pull/1737))
+meldet sich EOS im Netz als `_akkudoktor-eos._tcp`. Home Assistant zeigt dann unter
+**Einstellungen → Geräte & Dienste** unter **Gefunden** die Karte **EOS (<Rechnername>)**.
+
+- **Hinzufügen** fragt einmal nach: „Home Assistant hat EOS (keller) (EOS 0.4.0) unter
+  `http://192.0.2.20:8503` gefunden.“ Danach geht die geführte Einrichtung ohne den Schritt
+  **EOS verbinden** weiter, die Adresse ist schon geprüft.
+- Die Adresse ist die IPv4-Adresse, die EOS meldet (sonst die IPv6-Adresse in eckigen
+  Klammern), mit dem Port des EOS-Servers.
+- Antwortet EOS unter der gemeldeten Adresse nicht, sendet es keine Kennung (`id`) oder läuft
+  dort etwas anderes, erscheint keine Karte. Ein mit **Ignorieren** ausgeblendetes EOS bleibt
+  ausgeblendet.
+- Der Eintrag merkt sich die Kennung von EOS. Bekommt EOS eine neue IP-Adresse, übernimmt der
+  Eintrag sie und lädt neu; antwortet EOS dort nicht, bleibt die alte. Eine Adresse mit Namen
+  (etwa `http://homeassistant.local:8503`) bleibt unverändert, weil sie weiter funktioniert.
+- Ein von Hand eingerichteter Eintrag mit derselben Adresse erhält die Kennung beim ersten
+  Fund; es entsteht kein zweiter Eintrag. Die Integration steuert eine Anlage: Ein weiteres
+  EOS im Netz wird nicht angeboten, solange ein Eintrag besteht.
+
+Gefunden wird EOS nur, wenn die mDNS-Pakete Home Assistant erreichen:
+
+- EOS lauscht im Netz (`server.host` `0.0.0.0`), nicht nur auf `localhost`.
+- EOS in Docker braucht das Host-Netzwerk (`network_mode: host`, unter Linux). In einem
+  Docker-Bridge-Netzwerk und mit Docker Desktop unter macOS oder Windows kommt die Ankündigung
+  nicht im Netz an; dann die Adresse wie bisher von Hand eintragen. Dasselbe gilt für Home
+  Assistant selbst in Docker ohne Host-Netzwerk.
+- EOS und Home Assistant liegen im selben Netz; mDNS geht nicht über Router oder VLAN-Grenzen.
 
 Die Integration unterstützt ausschließlich die Einrichtung über die Oberfläche.
 Ein eigener Block `eos_energiezentrale:` in `configuration.yaml` wird nicht

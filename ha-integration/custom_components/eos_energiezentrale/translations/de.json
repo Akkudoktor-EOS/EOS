@@ -1,6 +1,7 @@
 {
   "title": "EOS Energiezentrale",
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "EOS verbinden",
@@ -11,6 +12,10 @@
         "data_description": {
           "eos_url": "Wurde EOS gefunden, steht die Adresse schon da."
         }
+      },
+      "zeroconf_confirm": {
+        "title": "EOS gefunden",
+        "description": "Home Assistant hat {name} (EOS {version}) unter {url} gefunden. Mit „Senden“ wird die Energiezentrale mit diesem EOS verbunden und die Einrichtung geht weiter."
       },
       "house": {
         "title": "Messwerte des Hauses",
@@ -436,7 +441,10 @@
     "abort": {
       "already_configured": "Bereits eingerichtet",
       "not_loaded": "Die Integration läuft gerade nicht.",
-      "control_active": "Die Steuerung ist an. Bitte im Panel ausschalten."
+      "control_active": "Die Steuerung ist an. Bitte im Panel ausschalten.",
+      "cannot_connect": "EOS antwortet unter der gemeldeten Adresse nicht.",
+      "not_eos": "Unter der gemeldeten Adresse läuft etwas anderes als EOS.",
+      "missing_id": "Dieses EOS sendet keine Kennung. Bitte EOS aktualisieren oder von Hand einrichten."
     },
     "progress": {
       "apply": "EOS wird eingerichtet und plant. Das dauert bis zu einer Minute."

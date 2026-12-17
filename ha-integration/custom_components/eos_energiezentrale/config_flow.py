@@ -1,13 +1,17 @@
 """Guided setup and separate commissioning options; devices are subentries (``flow/subentry_flows.py``)."""
 import asyncio
 from functools import partial
+import ipaddress
 import logging
+import re
+from urllib.parse import urlsplit
 
 import probatio as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .bridge.configuration import DEVICE_OPTIONS, ENTRY_VERSION, global_options, options_from
 from .const import DEFAULTS, DOMAIN, GROUPS, LANGUAGES
@@ -131,6 +135,50 @@ async def probe(hass, candidates=URL_CANDIDATES):
     return next((url for url, state in zip(candidates, found) if state == 'ok'), None)
 
 
+def discovered_url(discovery_info):
+    """Address of an EOS announced via mDNS: IPv4 first, IPv6 in brackets; None without a usable address."""
+    usable = [address for address in discovery_info.ip_addresses
+              if not (address.is_link_local or address.is_unspecified or address.is_loopback)]
+    address = next((address for address in usable if address.version == 4), usable[0] if usable else None)
+    if address is None or not discovery_info.port:
+        return None
+    host = str(address) if address.version == 4 else f'[{address}]'
+    return f'http://{host}:{discovery_info.port}'
+
+
+def same_url(first, second):
+    """Whether two EOS addresses name the same server, ignoring case and a trailing slash."""
+    return str(first or '').strip().rstrip('/').lower() == str(second or '').strip().rstrip('/').lower()
+
+
+def follows_address_changes(url):
+    """Whether an entry may take a new address from mDNS: only an IP address changes, a name keeps working."""
+    try:
+        ipaddress.ip_address(urlsplit(str(url)).hostname or '')
+    except ValueError:
+        return False
+    return True
+
+
+# What any host on the network announces is shown in the frontend, which renders Markdown.
+INSTANCE_ID = re.compile(r'[A-Za-z0-9-]{1,64}')
+VERSION_TEXT = re.compile(r'[A-Za-z0-9.+-]{1,40}')
+NAME_UNSAFE = re.compile(r'[^\w .()-]')
+
+
+def service_name(discovery_info, host):
+    """Card name: the instance name EOS announces ("EOS (<host name>)"), else "EOS (<address>)"."""
+    suffix = '.' + discovery_info.type
+    name = discovery_info.name[:-len(suffix)] if discovery_info.name.endswith(suffix) else ''
+    return NAME_UNSAFE.sub('', name)[:63].strip() or f'EOS ({host})'
+
+
+def announced_version(properties):
+    """The EOS version of the TXT record, or '?' if it is missing or no plain version."""
+    version = str(properties.get('version') or '')
+    return version if VERSION_TEXT.fullmatch(version) else '?'
+
+
 class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.ConfigFlow, domain=DOMAIN):
     """Guided first setup: EOS address, house measurements, site, PV, tariff, devices, check of the plan."""
     VERSION = ENTRY_VERSION
@@ -141,6 +189,7 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
         self.pending = {}
         self.answers = None
         self.suggestions = {}
+        self.discovered = None
 
     @classmethod
     @callback
@@ -154,29 +203,113 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
     async def async_step_user(self, user_input=None):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
+        # One entry only; an entry set up from a discovery has the id of its EOS instead.
+        if self._async_current_entries(include_ignore=False):
+            return self.async_abort(reason='already_configured')
         errors = {}
+        discovered = self.discovered_flows()
         if user_input is not None:
             url = str(user_input.get('eos_url', '')).strip().rstrip('/')
-            state = await self.hass.async_add_executor_job(eos_health, url, eos_timeout(self.values['eos_timeout_s']))
-            values = {**self.values, 'eos_url': url}
-            if state is None:
-                configuration_failure(self.hass, 'connection', OSError('EOS not reachable'))
-                errors['base'] = 'cannot_connect'
-            elif state == 'not_eos':
-                configuration_failure(self.hass, 'connection', ValueError('No EOS at this address'))
-                errors['base'] = 'not_eos'
-            else:
-                errors = await check(self.hass, options_from(without_devices(values), self.pending), True, stage='connection')
+            errors = await self.connect(url)
             if not errors:
-                self.values = values
+                found = next((flow for flow in discovered if same_url(flow['context'].get('configuration_url'), url)), None)
+                if found is not None:
+                    # The discovered EOS: the entry gets its id, Home Assistant closes the discovery card.
+                    await self.async_set_unique_id(found['context']['unique_id'], raise_on_progress=False)
                 return await self.async_step_house()
             shown = url
+        elif discovered:
+            # Already found via mDNS and checked there; no need to search the usual addresses.
+            shown = discovered[0]['context']['configuration_url']
         else:
             # Only an address where EOS answers is filled in; otherwise the help text says what to enter.
             shown = await probe(self.hass)
+        return self.address_form(shown, errors)
+
+    def address_form(self, shown, errors):
         return self.async_show_form(step_id='user', errors=errors, data_schema=vol.Schema({
             vol.Required('eos_url', description={'suggested_value': shown} if shown else {}): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.URL))}))
+
+    def discovered_flows(self):
+        """Discoveries of EOS waiting for a confirmation, each with its checked address."""
+        return [flow for flow in self._async_in_progress(match_context={'source': config_entries.SOURCE_ZEROCONF})
+                if flow['context'].get('configuration_url') and flow['context'].get('unique_id')]
+
+    async def connect(self, url):
+        """Errors of the EOS address ``url``; without errors it is taken for the setup."""
+        errors = {}
+        state = await self.hass.async_add_executor_job(eos_health, url, eos_timeout(self.values['eos_timeout_s']))
+        values = {**self.values, 'eos_url': url}
+        if state is None:
+            configuration_failure(self.hass, 'connection', OSError('EOS not reachable'))
+            errors['base'] = 'cannot_connect'
+        elif state == 'not_eos':
+            configuration_failure(self.hass, 'connection', ValueError('No EOS at this address'))
+            errors['base'] = 'not_eos'
+        else:
+            errors = await check(self.hass, options_from(without_devices(values), self.pending), True, stage='connection')
+        if not errors:
+            self.values = values
+        return errors
+
+    async def async_step_zeroconf(self, discovery_info: ZeroconfServiceInfo):
+        """EOS announced itself via mDNS (``_akkudoktor-eos._tcp.local.``)."""
+        instance_id = str(discovery_info.properties.get('id') or '').strip()
+        if not INSTANCE_ID.fullmatch(instance_id):
+            return self.async_abort(reason='missing_id')
+        url = discovered_url(discovery_info)
+        if url is None:
+            return self.async_abort(reason='cannot_connect')
+        known = await self.async_set_unique_id(instance_id)
+        if known is not None and known.source == config_entries.SOURCE_IGNORE:
+            self._abort_if_unique_id_configured()
+        entries = self._async_current_entries(include_ignore=False)
+        if known is None:
+            # Set up by hand before discovery existed: the same address is the same EOS.
+            known = next((entry for entry in entries if same_url(global_options(entry).get('eos_url'), url)), None)
+        if known is None and entries:
+            # Another EOS while one is set up: the integration controls one site.
+            return self.async_abort(reason='already_configured')
+        current = global_options(known).get('eos_url') if known is not None else None
+        moved = known is not None and not same_url(current, url) and follows_address_changes(current)
+        if known is None or moved:
+            state = await self.hass.async_add_executor_job(eos_health, url)
+            if state is None:
+                return self.async_abort(reason='cannot_connect')
+            if state == 'not_eos':
+                return self.async_abort(reason='not_eos')
+        if known is not None:
+            self.update_known(known, instance_id, url if moved else None)
+            return self.async_abort(reason='already_configured')
+        self.discovered = {'name': service_name(discovery_info, urlsplit(url).hostname),
+                           'version': announced_version(discovery_info.properties), 'url': url}
+        self.context['title_placeholders'] = {'name': self.discovered['name']}
+        self.context['configuration_url'] = url
+        return await self.async_step_zeroconf_confirm()
+
+    def update_known(self, entry, instance_id, url):
+        """Give the entry the id of its EOS and, if it moved, the new address; the entry reloads itself."""
+        changes = {'unique_id': instance_id}
+        if url is not None:
+            # The options override the data (``entry_options``); the address may be in both.
+            changes['data'] = {**entry.data, 'eos_url': url}
+            if 'eos_url' in entry.options:
+                changes['options'] = {**entry.options, 'eos_url': url}
+            _LOGGER.info('EOS has a new address, the entry follows it')
+        self.hass.config_entries.async_update_entry(entry, **changes)
+
+    async def async_step_zeroconf_confirm(self, user_input=None):
+        """Ask before the setup starts; then it goes on as the manual setup, with the address known."""
+        errors = {}
+        if user_input is not None:
+            if self._async_current_entries(include_ignore=False):
+                return self.async_abort(reason='already_configured')
+            errors = await self.connect(self.discovered['url'])
+            if not errors:
+                return await self.async_step_house()
+        return self.async_show_form(step_id='zeroconf_confirm', data_schema=vol.Schema({}), errors=errors,
+                                    description_placeholders=dict(self.discovered))
 
     async def async_step_house(self, user_input=None):
         """What the house uses and produces, prefilled from the energy dashboard."""
@@ -221,6 +354,12 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
                                                       self.answers)
 
     async def finish(self):
+        if self._async_current_entries(include_ignore=False):
+            return self.async_abort(reason='already_configured')
+        # One entry only: discoveries of other EOS installations are no longer offered.
+        for flow in self._async_in_progress(include_uninitialized=True,
+                                            match_context={'source': config_entries.SOURCE_ZEROCONF}):
+            self.hass.config_entries.flow.async_abort(flow['flow_id'])
         return self.async_create_entry(title='EOS Energiezentrale', data=self.global_values(),
                                        subentries=self.subentries_data())
 

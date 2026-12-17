@@ -22,5 +22,8 @@
     "holidays>=0.108",
     "ocpp>=2.1.0,<3"
   ],
-  "version": "0.0.0"
+  "version": "0.0.0",
+  "zeroconf": [
+    "_akkudoktor-eos._tcp.local."
+  ]
 }
