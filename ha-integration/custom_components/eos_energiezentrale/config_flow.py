@@ -172,9 +172,10 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
                 return await self.async_step_house()
             shown = url
         else:
-            shown = await probe(self.hass) or URL_CANDIDATES[0]
+            # Only an address where EOS answers is filled in; otherwise the help text says what to enter.
+            shown = await probe(self.hass)
         return self.async_show_form(step_id='user', errors=errors, data_schema=vol.Schema({
-            vol.Required('eos_url', default=shown): selector.TextSelector(
+            vol.Required('eos_url', description={'suggested_value': shown} if shown else {}): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.URL))}))
 
     async def async_step_house(self, user_input=None):

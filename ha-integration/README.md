@@ -313,7 +313,7 @@ Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
 
 | Schritt | Fragt | Hinweis |
 |---|---|---|
-| EOS verbinden | Adresse von EOS | Die Einrichtung sucht EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` (sowie üblichen Add-on-Namen) und trägt die gefundene Adresse ein. EOS als Add-on: `http://homeassistant.local:8503`; EOS in Docker oder auf einem anderen Rechner: `http://<IP dieses Rechners>:8503`. Antwortet niemand oder etwas anderes als EOS, sagt sie das. |
+| EOS verbinden | Adresse von EOS | Die Einrichtung sucht EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` (sowie üblichen Add-on-Namen) und trägt nur eine Adresse ein, unter der EOS antwortet; sonst bleibt das Feld leer. EOS als Add-on: `http://homeassistant.local:8503`; EOS in Docker oder auf einem anderen Rechner: `http://<IP dieses Rechners>:8503`. Antwortet niemand oder etwas anderes als EOS, sagt sie das. |
 | Messwerte des Hauses | PV-Leistung, Netzleistung, Hausverbrauch | Vorschläge aus dem Energie-Dashboard (Leistungssensoren). Leere Felder darf ein Gerät-Plugin liefern. |
 | Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
 | PV-Anlage | je Fläche kWp, Ausrichtung, Neigung | 0 kWp ohne PV. Ausrichtung als Himmelsrichtung (Süd = 180°). |

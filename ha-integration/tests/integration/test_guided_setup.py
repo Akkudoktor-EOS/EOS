@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import json
 from unittest.mock import AsyncMock, patch
 
+import probatio as vol
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VERSION, entry_options
@@ -123,16 +124,18 @@ class Address(GuidedSetup):
         self.assertEqual(result['step_id'], 'user')
         fields = {str(key): key for key in result['data_schema'].schema}
         self.assertEqual(set(fields), {'eos_url'})
-        self.assertEqual(fields['eos_url'].default(), 'http://localhost:8503')
+        self.assertEqual(fields['eos_url'].description, {'suggested_value': 'http://localhost:8503'})
         probed = {path for method, path, _ in self.backend.calls}
         self.assertEqual(probed, {'/v1/health'})
         self.assertEqual(len(self.backend.calls), len(URL_CANDIDATES))
 
-    async def test_without_eos_the_add_on_address_is_suggested_and_errors_are_plain(self):
+    async def test_without_an_answering_eos_the_address_stays_empty_and_errors_are_plain(self):
         self.backend.hosts = set()
         result = await self.start()
         fields = {str(key): key for key in result['data_schema'].schema}
-        self.assertEqual(fields['eos_url'].default(), 'http://homeassistant.local:8503')
+        # An address where nothing answers would look like a found EOS.
+        self.assertFalse(fields['eos_url'].description)
+        self.assertIs(fields['eos_url'].default, vol.UNDEFINED)
         result = await self.step(result, {'eos_url': 'http://192.0.2.10:8503'})
         self.assertEqual(result['errors'], {'base': 'cannot_connect'})
         self.backend.hosts = None
