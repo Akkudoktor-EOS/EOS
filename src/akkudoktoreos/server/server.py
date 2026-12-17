@@ -488,6 +488,38 @@ class ServerCommonSettings(SettingsBaseModel):
             ],
         },
     )
+    mdns_enabled: bool = Field(
+        default=True,
+        json_schema_extra={
+            "description": (
+                "Announce the EOS server via mDNS/DNS-SD (Zeroconf) as "
+                "`_akkudoktor-eos._tcp`, so clients such as Home Assistant find it. Defaults "
+                "to True. A server that listens on a loopback address only (e.g. 127.0.0.1 or "
+                "localhost) is not announced unless `mdns_host` is set. A failing "
+                "announcement is logged, retried and does not stop EOS. Changes of this "
+                "setting, `mdns_host`, `host`, `port` and `eosdash_port` take effect after a "
+                "restart of EOS."
+            ),
+            "examples": [True, False],
+        },
+    )
+    mdns_host: Optional[str] = Field(
+        default=None,
+        json_schema_extra={
+            "description": (
+                "IP address to announce via mDNS instead of the detected ones. Defaults to "
+                "None: the addresses EOS listens on, the non-loopback IPv4 interface "
+                "addresses for 0.0.0.0, the IPv6 ones for :: (EOS then accepts IPv6 only). "
+                "EOS checks the detected addresses every 5 minutes and announces changes. "
+                "Set it if clients reach EOS on another address than "
+                "the detected ones, e.g. a local reverse proxy on the same port. The announced "
+                "port is always `port`. Multicast still has to reach the network: a Docker "
+                "bridge network does not forward it. Changes take effect after a restart of "
+                "EOS."
+            ),
+            "examples": [None, "198.51.100.10"],
+        },
+    )
     reload: Optional[bool] = Field(
         default=False,
         json_schema_extra={
@@ -525,6 +557,25 @@ class ServerCommonSettings(SettingsBaseModel):
         if parsed.port == 0:
             raise ValueError("EOSdash public URL port must be positive.")
         return value.rstrip("/")
+
+    @field_validator("mdns_host")
+    @classmethod
+    def validate_mdns_host(cls, value: Optional[str]) -> Optional[str]:
+        """Require an IP address that other hosts can reach, or None."""
+        if value is None:
+            return None
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            raise ValueError(f"mDNS host must be an IP address: '{value}'.")
+        if (
+            address.is_loopback
+            or address.is_unspecified
+            or address.is_link_local
+            or address.is_multicast
+        ):
+            raise ValueError(f"mDNS host must be reachable from other hosts: '{value}'.")
+        return str(address)
 
     @field_validator("host", "eosdash_host", mode="before")
     def validate_server_host(cls, value: Optional[str]) -> Optional[str]:

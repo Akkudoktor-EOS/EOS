@@ -22,6 +22,8 @@ The following is a list of licensors and other acknowledgements for third-party 
 - Requests, licensed under the Apache License 2.0, see https://requests.readthedocs.io/
 - matplotlib, licensed under the matplotlib License (a variant of the Python Software Foundation License), see https://matplotlib.org/
 - DEAP, licensed under the GNU Lesser General Public License v3.0, see https://deap.readthedocs.io/
+- python-zeroconf, licensed under the GNU Lesser General Public License v2.1 or later, see https://github.com/python-zeroconf/python-zeroconf
+- ifaddr, licensed under the MIT License, see https://github.com/ifaddr/ifaddr
 - SciPy, licensed under the BSD License, see https://scipy.org/
 - scikit-learn (sklearn), licensed under the BSD License, see https://scikit-learn.org/
 - pandas, licensed under the BSD License, see https://pandas.pydata.org/

@@ -578,6 +578,8 @@
            "eosdash_public_url": "https://energy.example.com/dashboard",
            "eosdash_supervise_interval_sec": 10,
            "run_as_user": null,
+           "mdns_enabled": true,
+           "mdns_host": null,
            "reload": true
        },
        "thermal": {
