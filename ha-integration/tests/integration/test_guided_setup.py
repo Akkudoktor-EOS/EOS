@@ -90,15 +90,35 @@ class GuidedSetup(HomeAssistantCase):
         result = await self.start()
         return await self.step(result, {'eos_url': 'http://eos:8503'})
 
-    async def through_tariff(self, result, kind='fixed'):
+    async def through_pv(self, result):
+        """From the house page: location, "Hast du eine PV-Anlage?" yes and two roof areas."""
         result = await self.step(result, {'pv_entity': 'sensor.pv_power', 'grid_entity': 'sensor.grid_power',
                                           'house_entity': 'sensor.home_power'})
         self.assertEqual(result['step_id'], 'site')
         result = await self.step(result, {'location': {'latitude': 48.1, 'longitude': 11.6}, 'annual_kwh': 4500})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'has_pv'))
+        result = await self.step(result, {'next_step_id': 'has_pv_yes'})
         self.assertEqual(result['step_id'], 'pv')
         result = await self.step(result, {'kwp': 8.5, 'direction': 'south', 'tilt': 35, 'more': True})
         self.assertEqual((result['step_id'], result['description_placeholders']['planes']), ('pv', '8.5 kWp 180°'))
-        result = await self.step(result, {'kwp': 4, 'direction': 'west', 'tilt': 20, 'more': False})
+        return await self.step(result, {'kwp': 4, 'direction': 'west', 'tilt': 20, 'more': False})
+
+    async def through_devices(self, result, *kinds):
+        """The questions for storage, vehicle and appliances; ``kinds`` are added once, the others answered no."""
+        adders = {'storage': self.add_storage, 'vehicle': self.add_vehicle, 'appliance': self.add_appliance}
+        for kind in ('storage', 'vehicle', 'appliance'):
+            self.assertEqual((result['type'], result['step_id']), ('menu', f'has_{kind}'))
+            if kind in kinds:
+                result = await adders[kind](result)
+                self.assertEqual((result['type'], result['step_id']), ('menu', f'more_{kind}'))
+                result = await self.step(result, {'next_step_id': f'more_{kind}_no'})
+            else:
+                result = await self.step(result, {'next_step_id': f'has_{kind}_no'})
+        return result
+
+    async def through_tariff(self, result, kind='fixed', devices=()):
+        """From the house page to the summary: PV, the devices (``devices``), price, §14a and feed-in."""
+        result = await self.through_devices(await self.through_pv(result), *devices)
         self.assertEqual((result['type'], result['step_id']), ('menu', 'tariff'))
         result = await self.step(result, {'next_step_id': 'tariff_' + kind})
         if kind == 'fixed':
@@ -111,7 +131,9 @@ class GuidedSetup(HomeAssistantCase):
         result = await self.step(result, {'next_step_id': 'feedin_fixed'})
         # The feed-in tariff of the energy dashboard is offered.
         self.assertEqual(next(key for key in result['data_schema'].schema if str(key) == 'price_ct').default(), 8.2)
-        return await self.step(result, {'price_ct': 8.2})
+        result = await self.step(result, {'price_ct': 8.2})
+        self.assertEqual(result['step_id'], 'summary')
+        return result
 
     async def add_storage(self, result, topology='separate'):
         result = await self.step(result, {'next_step_id': 'storage_user'})
@@ -131,8 +153,10 @@ class GuidedSetup(HomeAssistantCase):
         shown = form_fields(result)
         self.assertEqual(suggested(shown['soc'][0]), 'sensor.battery_soc')
         # Only the battery at the top; PV and grid come from the house page, the storage inverter's are collapsed.
+        # A hybrid inverter's PV and AC power belong to the storage.
         self.assertEqual({str(key) for key in result['data_schema'].schema},
-                         {'soc', 'charge_power', 'discharge_power', 'advanced', 'inverter_values'})
+                         {'soc', 'charge_power', 'discharge_power', 'advanced', 'inverter_values',
+                          *(('solar', 'inverter_ac') if topology == 'hybrid' else ())})
         self.assertEqual({key: suggested(shown[key][0]) for key in ('solar', 'inverter_ac', 'grid')},
                          dict.fromkeys(('solar', 'inverter_ac', 'grid')))
         result = await self.step(result, {key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')}
@@ -254,7 +278,7 @@ class StorageCapacity(GuidedSetup):
 
     async def test_without_a_known_capacity_the_field_is_empty_and_must_be_filled(self):
         with patch(ROOT + 'flow.energy_prefs.async_preferences', new=AsyncMock(return_value=self.battery())):
-            result = await self.through_tariff(await self.until_house())
+            result = await self.through_pv(await self.until_house())
             result = await self.step(result, {'next_step_id': 'storage_user'})
             result = await self.step(result, {'next_step_id': 'storage_topology_separate'})
             result = await self.step(result, {'plugin': 'generic'})
@@ -290,7 +314,6 @@ class Discovery(GuidedSetup):
         result = await self.step(result, {})
         self.assertEqual(result['step_id'], 'house')
         result = await self.through_tariff(result)
-        result = await self.step(result, {'next_step_id': 'summary'})
         result = await self.step(await self.apply(result), {})
         self.assertEqual(result['type'], 'create_entry')
         entry = self.created_entry(EOS_ID)
@@ -349,7 +372,6 @@ class Discovery(GuidedSetup):
         result = await self.step(result, {'eos_url': 'http://192.0.2.20:8503'})
         self.assertEqual(result['step_id'], 'house')
         result = await self.through_tariff(result)
-        result = await self.step(result, {'next_step_id': 'summary'})
         result = await self.step(await self.apply(result), {})
         self.assertEqual(result['type'], 'create_entry')
         self.assertEqual(self.created_entry(EOS_ID).data['eos_url'], 'http://192.0.2.20:8503')
@@ -460,15 +482,21 @@ class RunningEntry(GuidedSetup):
 
 class Plan(GuidedSetup):
     async def test_a_new_site_ends_with_a_valid_plan_for_every_device(self):
-        result = await self.through_tariff(await self.until_house())
-        self.assertEqual(result['step_id'], 'devices')
-        self.assertEqual(set(result['menu_options']), {'storage_user', 'vehicle_user', 'appliance_user', 'summary'})
+        result = await self.through_pv(await self.until_house())
+        self.assertEqual(set(result['menu_options']), {'storage_user', 'has_storage_no'})
         result = await self.add_storage(result)
-        self.assertEqual((result['step_id'], result['description_placeholders']['devices']), ('devices', 'Keller'))
+        self.assertEqual((result['step_id'], result['description_placeholders']['devices']), ('more_storage', 'Keller'))
+        result = await self.step(result, {'next_step_id': 'more_storage_no'})
         result = await self.add_vehicle(result)
+        result = await self.step(result, {'next_step_id': 'more_vehicle_no'})
         result = await self.add_appliance(result)
+        result = await self.step(result, {'next_step_id': 'more_appliance_no'})
+        self.assertEqual(result['step_id'], 'tariff')
+        result = await self.step(result, {'next_step_id': 'tariff_fixed'})
+        result = await self.step(result, {'price_ct': 32.5})
+        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
+        result = await self.step(await self.step(result, {'next_step_id': 'feedin_fixed'}), {'price_ct': 8.2})
         self.assertEqual(result['description_placeholders']['devices'], 'Keller, E-Auto, Spülmaschine')
-        result = await self.step(result, {'next_step_id': 'summary'})
         self.assertEqual((result['description_placeholders']['tariff'], result['description_placeholders']['feedin']),
                          ('Fester Preis, 32.5 ct/kWh', 'Feste Vergütung, 8.2 ct/kWh'))
         self.assertEqual(result['description_placeholders']['topology'], 'getrennt')
@@ -503,7 +531,6 @@ class Plan(GuidedSetup):
 
     async def test_a_dynamic_tariff_uses_the_exchange_price_with_surcharges(self):
         result = await self.through_tariff(await self.until_house(), 'dynamic')
-        result = await self.step(result, {'next_step_id': 'summary'})
         result = await self.apply(result)
         self.assertEqual(result['step_id'], 'result')
         config = self.backend.current
@@ -516,10 +543,8 @@ class Plan(GuidedSetup):
         self.assertEqual(entry_options(self.created_entry())['price_entity'], '')
 
     async def failed(self, prepare):
-        result = await self.through_tariff(await self.until_house())
-        result = await self.add_storage(result)
+        result = await self.through_tariff(await self.until_house(), devices=('storage',))
         prepare()
-        result = await self.step(result, {'next_step_id': 'summary'})
         return await self.apply(result)
 
     async def test_a_failed_planning_says_what_is_missing_and_how_to_go_on(self):
@@ -533,7 +558,7 @@ class Plan(GuidedSetup):
         self.assertIn('Die PV-Anlage fehlt', reasons)
         self.assertIn('Der Standort fehlt', reasons)
         self.assertIn('EOS: No pvforecast data for the location.', reasons)
-        self.assertEqual(set(result['menu_options']), {'devices', 'site', 'pv', 'tariff', 'summary', 'finish'})
+        self.assertEqual(set(result['menu_options']), {'has_storage', 'site', 'has_pv', 'tariff', 'summary', 'finish'})
         # Fixed, then tried again.
         self.backend.run_failure = None
         result = await self.step(result, {'next_step_id': 'summary'})
@@ -572,14 +597,99 @@ class Buttons(GuidedSetup):
         self.step = recorded
         result = await self.start()
         shown.append((result['step_id'], result['last_step']))
-        result = await self.through_tariff(await self.step(result, {'eos_url': 'http://eos:8503'}))
-        result = await self.add_appliance(await self.add_vehicle(await self.add_storage(result)))
-        result = await self.apply(await self.step(result, {'next_step_id': 'summary'}))
+        result = await self.through_tariff(await self.step(result, {'eos_url': 'http://eos:8503'}),
+                                           devices=('storage', 'vehicle', 'appliance'))
+        result = await self.apply(result)
         self.assertEqual(result['step_id'], 'result')
         finishing = {step_id for step_id, last in shown if last is not False}
         self.assertEqual(finishing, {'summary', 'result'}, shown)
         self.assertTrue(all(last is True for step_id, last in shown if step_id in finishing))
         self.assertGreaterEqual(len({step_id for step_id, _ in shown}), 18)
+
+
+class Questions(GuidedSetup):
+    """The first setup asks one question after the other instead of a menu of devices."""
+
+    def dump(self, name):
+        """The EOS configuration of a walk, for checking it against EOS's own ``SettingsEOS`` (EOS_CONFIG_DUMP)."""
+        import os
+        folder = os.environ.get('EOS_CONFIG_DUMP')
+        if folder:
+            with open(os.path.join(folder, f'{name}.json'), 'w', encoding='utf-8') as handle:
+                json.dump(self.backend.current, handle)
+
+    async def site(self):
+        result = await self.step(await self.until_house(), {'pv_entity': 'sensor.pv_power', 'grid_entity': 'sensor.grid_power',
+                                                            'house_entity': 'sensor.home_power'})
+        return await self.step(result, {'location': {'latitude': 48.1, 'longitude': 11.6}, 'annual_kwh': 4500})
+
+    async def prices(self, result, feedin=True):
+        self.assertEqual(result['step_id'], 'tariff')
+        result = await self.step(await self.step(result, {'next_step_id': 'tariff_fixed'}), {'price_ct': 32.5})
+        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
+        if feedin:
+            self.assertEqual(result['step_id'], 'feedin')
+            result = await self.step(await self.step(result, {'next_step_id': 'feedin_fixed'}), {'price_ct': 8.2})
+        self.assertEqual(result['step_id'], 'summary')
+        return result
+
+    async def finished(self, result, name):
+        result = await self.apply(result)
+        self.assertEqual(result['step_id'], 'result', result.get('description_placeholders'))
+        self.assertEqual((await self.step(result, {}))['type'], 'create_entry')
+        self.dump(name)
+        return self.backend.current
+
+    async def test_without_pv_there_are_no_planes_no_hybrid_question_and_no_feed_in(self):
+        result = await self.step(await self.site(), {'next_step_id': 'has_pv_no'})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'has_storage'))
+        # Without PV the storage cannot share a device with it: the plugin is asked right away.
+        result = await self.step(result, {'next_step_id': 'storage_user'})
+        self.assertEqual((result['type'], result['step_id']), ('form', 'storage_user'))
+        result = await self.step(result, {'plugin': 'generic'})
+        result = await self.step(result, {'name': 'Keller', 'capacity_kwh': 10.2, 'charge_kw': 5, 'discharge_kw': 5})
+        result = await self.step(result, {key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')})
+        result = await self.step(result, {key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')}
+                                 | {'grid_charge_supported': True, 'grid_discharge_supported': False})
+        result = await self.step(result, {mode: mode for mode in MODES})
+        self.assertEqual(result['step_id'], 'more_storage')
+        for step in ('more_storage_no', 'has_vehicle_no', 'has_appliance_no'):
+            result = await self.step(result, {'next_step_id': step})
+        result = await self.prices(result, feedin=False)
+        self.assertEqual((result['description_placeholders']['pv'], result['description_placeholders']['feedin'],
+                          result['description_placeholders']['topology']), ('–', 'Keine Vergütung', 'getrennt'))
+        config = await self.finished(result, 'no_pv')
+        self.assertEqual(config['pvforecast'].get('planes') or [], [])
+        self.assertEqual(config['feedintariff']['provider'], 'FeedInTariffFixed')
+        self.assertEqual(window_values(config['feedintariff']['feedintarifffixed']['feed_in_tariff_amt_kwh']),
+                         [('00:00', 'P1D', 0.0)])
+        self.assertEqual(set(config['devices']['batteries']), {'battery1'})
+
+    async def test_pv_without_storage_asks_the_feed_in(self):
+        result = await self.through_pv(await self.until_house())
+        result = await self.through_devices(result)
+        config = await self.finished(await self.prices(result), 'pv_only')
+        self.assertEqual([row['peakpower'] for row in config['pvforecast']['planes']], [8.5, 4])
+        self.assertEqual(window_values(config['feedintariff']['feedintarifffixed']['feed_in_tariff_amt_kwh']),
+                         [('00:00', 'P1D', 0.082)])
+
+    async def test_pv_with_a_hybrid_storage_a_car_and_an_appliance(self):
+        result = await self.through_pv(await self.until_house())
+        result = await self.add_storage(result, 'hybrid')
+        self.assertEqual(result['step_id'], 'more_storage')
+        result = await self.step(result, {'next_step_id': 'more_storage_no'})
+        result = await self.step(await self.add_vehicle(result), {'next_step_id': 'more_vehicle_no'})
+        result = await self.step(await self.add_appliance(result), {'next_step_id': 'more_appliance_no'})
+        result = await self.prices(result)
+        placeholders = result['description_placeholders']
+        self.assertEqual((placeholders['devices'], placeholders['topology']),
+                         ('Keller, E-Auto, Spülmaschine', 'ein Gerät (Hybrid)'))
+        config = await self.finished(result, 'hybrid_ev_appliance')
+        self.assertEqual((set(config['devices']['batteries']), set(config['devices']['electric_vehicles'])),
+                         ({'battery1'}, {'ev1'}))
+        entry = self.created_entry()
+        self.assertEqual([subentry.data.get('topology') for subentry in entry.subentries.values()
+                          if subentry.subentry_type == 'storage'], ['hybrid'])
 
 
 class PlanCheck(GuidedSetup):
@@ -755,7 +865,9 @@ class Tariffs(GuidedSetup):
         result = await self.until_house()
         result = await self.step(result, {'pv_entity': 'sensor.pv_power'})
         result = await self.step(result, {'location': {'latitude': 48.1, 'longitude': 11.6}, 'annual_kwh': 4500})
+        result = await self.step(result, {'next_step_id': 'has_pv_yes'})
         result = await self.step(result, {'kwp': 8.5, 'direction': 'south', 'tilt': 35, 'more': False})
+        result = await self.through_devices(result)
         self.assertEqual(set(result['menu_options']), {'tariff_fixed', 'tariff_dynamic', 'tariff_tibber', 'tariff_timed'})
         return result
 
@@ -773,7 +885,6 @@ class Tariffs(GuidedSetup):
         result = await self.step(result, {'tibber_token': 'tibber_pat_abcdef123'})
         result = await self.step(result, {'next_step_id': 'grid_fee_none'})
         result = await self.step(result, {'next_step_id': 'feedin_none'})
-        result = await self.step(result, {'next_step_id': 'summary'})
         self.assertEqual(result['description_placeholders']['feedin'], 'Keine Vergütung')
         result = await self.apply(result)
         self.assertEqual(self.backend.current['elecprice']['tibber']['access_token'], 'tibber_pat_abcdef123')
@@ -808,7 +919,6 @@ class Tariffs(GuidedSetup):
         self.assertEqual(result['step_id'], 'feedin')
         result = await self.step(result, {'next_step_id': 'feedin_market'})
         result = await self.step(result, {'source': 'energycharts', 'bidding_zone': 'DE-LU', 'fee_ct': 0.4})
-        result = await self.step(result, {'next_step_id': 'summary'})
         placeholders = result['description_placeholders']
         self.assertEqual(placeholders['tariff'], 'Zeitvariabel: 30 ct/kWh, 23:00–05:00 Uhr 20 ct/kWh')
         self.assertEqual(placeholders['feedin'],
@@ -822,7 +932,6 @@ class Tariffs(GuidedSetup):
         result = await self.step(result, {'example': 'heat', 'normal_ct': 32})
         result = await self.step(result, {'next_step_id': 'grid_fee_none'})
         result = await self.step(result, {'next_step_id': 'feedin_none'})
-        result = await self.step(result, {'next_step_id': 'summary'})
         self.assertEqual(result['description_placeholders']['tariff'],
                          'Zeitvariabel: 32 ct/kWh, 02:00–06:00 Uhr 22 ct/kWh, 12:00–16:00 Uhr 22 ct/kWh, '
                          '17:00–21:00 Uhr 42 ct/kWh (Beispielwerte, bitte später an deinen Vertrag anpassen)')
@@ -921,8 +1030,7 @@ class GridFee(Tariffs):
         return result
 
     async def summary(self, result):
-        result = await self.step(result, {'next_step_id': 'feedin_none'})
-        return await self.step(result, {'next_step_id': 'summary'})
+        return await self.step(result, {'next_step_id': 'feedin_none'})
 
     async def test_module_2_is_kept_with_an_honest_note(self):
         result = await self.step(await self.until_grid_fee(), {'next_step_id': 'grid_fee_modul2'})

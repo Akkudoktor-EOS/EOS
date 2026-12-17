@@ -78,8 +78,10 @@ def number(low, high, step=1, unit=None):
 
 
 def choice(options, key=None):
+    """A selection; up to five options as a list of radio buttons, more as a dropdown."""
+    mode = selector.SelectSelectorMode.LIST if len(options) <= 5 else selector.SelectSelectorMode.DROPDOWN
     return selector.SelectSelector(selector.SelectSelectorConfig(
-        options=options, **({'translation_key': key} if key else {})))
+        options=options, mode=mode, **({'translation_key': key} if key else {})))
 
 
 def entity(domains, device_class=None):
@@ -550,8 +552,14 @@ class StorageFlow(DeviceFlow):
             if grid and grid not in taken:
                 preset['grid'] = grid
         own = [*anchors, *entity_values(self.data.get('parameters') or {})]
-        return {**suggest_fields(self.hass, wanted, {**values, **preset}, candidates(self.hass), taken, own,
-                                 self.foreign_entities(), PLUGIN_PLATFORMS.get(plugin, ())), **preset}
+        found = suggest_fields(self.hass, wanted, {**values, **preset}, candidates(self.hass), taken, own,
+                               self.foreign_entities(), PLUGIN_PLATFORMS.get(plugin, ()))
+        # PV and AC power of a hybrid inverter only from the device of the state of charge: another PV sensor
+        # would count the house PV twice.
+        anchor = values.get('soc') or preset.get('soc') or found.get('soc')
+        found = {key: value for key, value in found.items()
+                 if key not in HYBRID_KEYS or same_device(self.hass, value, anchor)}
+        return {**found, **preset}
 
 
 class InverterFlow(StorageFlow):

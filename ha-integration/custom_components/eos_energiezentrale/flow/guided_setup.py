@@ -51,8 +51,10 @@ def direction(azimuth):
 
 
 def choice(options, key):
-    return selector.SelectSelector(selector.SelectSelectorConfig(options=list(options), translation_key=key,
-                                                                 mode=selector.SelectSelectorMode.DROPDOWN))
+    """A selection; up to five options as a list of radio buttons, more as a dropdown."""
+    options = list(options)
+    mode = selector.SelectSelectorMode.LIST if len(options) <= 5 else selector.SelectSelectorMode.DROPDOWN
+    return selector.SelectSelector(selector.SelectSelectorConfig(options=options, translation_key=key, mode=mode))
 
 
 def timed_from_zones(zones):
@@ -77,8 +79,8 @@ def stored_answers(value):
     result = {}
     tariff, feedin = value.get('tariff'), value.get('feedin')
     if isinstance(tariff, dict) and tariff.get('kind') in TARIFF_KINDS:
-        if tariff['kind'] != 'timed' or (isinstance(tariff.get('windows'), list)
-                                         and len(tariff['windows']) <= guided.MAX_WINDOWS):
+        # Typed times may hold more windows than the former four pickers; EOS's zone limit checks them.
+        if tariff['kind'] != 'timed' or isinstance(tariff.get('windows'), list):
             result['tariff'] = tariff
     if isinstance(feedin, dict) and feedin.get('kind') in FEEDIN_KINDS:
         result['feedin'] = feedin
@@ -185,11 +187,33 @@ class GuidedSetupMixin:
             self.answers.update(latitude=float(place.get('latitude', self.answers['latitude'])),
                                 longitude=float(place.get('longitude', self.answers['longitude'])),
                                 annual_kwh=round(float(user_input.get('annual_kwh', self.answers['annual_kwh']))))
-            return await self.async_step_pv()
+            return await self.async_step_has_pv()
         return self.async_show_form(step_id='site', last_step=False, data_schema=vol.Schema({
             vol.Required('location', default={'latitude': self.answers['latitude'], 'longitude': self.answers['longitude']}):
                 selector.LocationSelector(selector.LocationSelectorConfig(radius=False)),
             vol.Required('annual_kwh', default=self.answers['annual_kwh']): number(500, 100000, 100, 'kWh')}))
+
+    async def async_step_has_pv(self, user_input=None):
+        """"Hast du eine PV-Anlage?" Without one there are no planes, no PV forecast and no feed-in."""
+        from .menus import show_menu
+        options = ['has_pv_yes', 'has_pv_no']
+        if not self.answers['planes'] and self.answers.get('has_pv') is False:
+            options.reverse()
+        return await show_menu(self, self.translation_section, 'has_pv', options)
+
+    async def async_step_has_pv_yes(self, user_input=None):
+        self.answers['has_pv'] = True
+        return await self.async_step_pv()
+
+    async def async_step_has_pv_no(self, user_input=None):
+        self.answers.update(has_pv=False, planes=[], feedin={'kind': 'none'})
+        return await self.after_pv()
+
+    def has_pv(self):
+        return bool(self.answers['planes']) or self.answers.get('has_pv') is True
+
+    async def after_pv(self):
+        return await self.async_step_tariff()
 
     async def async_step_pv(self, user_input=None):
         planes = self.answers['planes']
@@ -203,7 +227,7 @@ class GuidedSetupMixin:
                                            user_input.get('tilt', 30)))
             if user_input.get('more') and kwp > 0 and len(planes) < MAX_PLANES:
                 return self.pv_form({})
-            return await self.async_step_tariff()
+            return await self.after_pv()
         return self.pv_form(errors)
 
     def pv_form(self, errors):
@@ -424,7 +448,10 @@ class GuidedSetupMixin:
                                     errors=errors)
 
     async def async_step_feedin(self, user_input=None):
-        """What a kWh fed into the grid earns."""
+        """What a kWh fed into the grid earns; without PV nothing is fed in."""
+        if not self.has_pv():
+            self.answers['feedin'] = {'kind': 'none'}
+            return await self.after_tariff()
         return await self.tariff_menu('feedin', [f'feedin_{kind}' for kind in FEEDIN_KINDS], 'feedin_kind',
                                       self.answers['feedin']['kind'])
 
@@ -505,7 +532,7 @@ class GuidedSetupMixin:
         return await self.async_step_result()
 
     def fix_steps(self):
-        return ['site', 'pv', 'tariff', 'summary', 'finish']
+        return ['site', 'has_pv', 'tariff', 'summary', 'finish']
 
     async def async_step_finish(self, user_input=None):
         return await self.finish()
@@ -672,6 +699,9 @@ class SetupAppliance(_Embedded, ApplianceFlow):
 
 
 EMBEDDED = {STORAGE: SetupStorage, VEHICLE: SetupVehicle, APPLIANCE: SetupAppliance}
+# Questions of the first setup after the PV, in this order: "Hast du einen Batteriespeicher?", "… ein E-Auto?",
+# "Gibt es Geräte, die EOS zeitlich verschieben darf?"; each with "Noch einen?" after a device was added.
+DEVICE_QUESTIONS = (STORAGE, VEHICLE, APPLIANCE)
 
 
 class FirstSetupDevicesMixin:
@@ -687,6 +717,12 @@ class FirstSetupDevicesMixin:
     def __getattr__(self, name):
         if name.startswith('async_step_'):
             step = name[len('async_step_'):]
+            for kind in DEVICE_QUESTIONS:
+                for question in (f'has_{kind}', f'more_{kind}'):
+                    if step == question:
+                        return partial(self.ask_device, kind, question.startswith('more'))
+                    if step == question + '_no':
+                        return partial(self.next_question, kind)
             for kind, cls in EMBEDDED.items():
                 prefix = kind + '_'
                 if step.startswith(prefix) and step[len(prefix):] in cls.STEPS:
@@ -700,10 +736,25 @@ class FirstSetupDevicesMixin:
         return [subentry.data.get('topology', 'separate') for subentry in (self.pending or {}).values()
                 if subentry.subentry_type == STORAGE]
 
-    async def async_step_devices(self, user_input=None):
+    async def after_pv(self):
+        return await self.ask_device(DEVICE_QUESTIONS[0])
+
+    async def ask_device(self, kind, more=False, user_input=None):
+        """The question for one kind of device: add one (its pages follow) or go on."""
         from .menus import show_menu
-        return await show_menu(self, 'config', 'devices', ['storage_user', 'vehicle_user', 'appliance_user', 'summary'],
-                               placeholders={'devices': self.device_names() or '–'})
+        question = f"{'more' if more else 'has'}_{kind}"
+        names = ', '.join(subentry.title for subentry in (self.pending or {}).values() if subentry.subentry_type == kind)
+        return await show_menu(self, 'config', question, [f'{kind}_user', f'{question}_no'],
+                               placeholders={'devices': names or '–'})
+
+    async def next_question(self, kind, user_input=None):
+        following = DEVICE_QUESTIONS.index(kind) + 1
+        if following < len(DEVICE_QUESTIONS):
+            return await self.ask_device(DEVICE_QUESTIONS[following])
+        return await self.async_step_tariff()
+
+    def added(self, kind):
+        return any(subentry.subentry_type == kind for subentry in (self.pending or {}).values())
 
     async def embedded_step(self, kind, step, user_input=None):
         cls = EMBEDDED[kind]
@@ -714,19 +765,22 @@ class FirstSetupDevicesMixin:
             self.inner.context = {'source': 'user', 'language': flow_language(self)}
             self.inner.setup_entry = _SetupEntry(self)
             self.inner.suggestions = self.suggestions
+            if kind == STORAGE and not self.has_pv():
+                # Without PV there is nothing to share a device with.
+                self.inner.topology = 'separate'
         if not isinstance(self.inner, cls):
             # A page of a device that is no longer being added (e.g. the browser went back).
-            return await self.async_step_devices()
+            return await self.ask_device(kind, self.added(kind))
         result = await getattr(self.inner, f'async_step_{step}')(user_input)
         if result['type'] == 'create_entry':
             index = len(self.pending)
             self.pending[f'pending{index}'] = _Pending(index, kind, result['title'], dict(result['data']),
                                                        result.get('unique_id'))
             self.inner = None
-            return await self.async_step_devices()
+            return await self.ask_device(kind, True)
         if result['type'] == 'abort':
             self.inner = None
-            return await self.async_step_devices()
+            return await self.ask_device(kind, self.added(kind))
         if result['type'] == 'menu':
             return self.async_show_menu(step_id=f"{kind}_{result['step_id']}",
                                         menu_options={f'{kind}_{key}': label for key, label in result['menu_options'].items()},

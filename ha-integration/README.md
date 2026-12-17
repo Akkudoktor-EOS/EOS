@@ -308,19 +308,25 @@ mit einem Plan von EOS; danach gibt es drei Orte für Änderungen:
 
 ### Geführte Ersteinrichtung
 
-Jeder Schritt sagt in ein, zwei Sätzen, wozu der Wert gebraucht wird. Werte für
-Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
+Jeder Schritt sagt in ein, zwei Sätzen, wozu der Wert gebraucht wird; die Seiten haben eine
+Überschrift mit Symbol je Thema (🏠 Haus, 📍 Standort, ☀️ PV, 🔋 Speicher, 🚗 E-Auto, 🧺 Geräte,
+💶 Strompreis, ⚡ Netzentgelt, ↩️ Einspeisung, ✅ Zusammenfassung), die Fragen sind Menüs mit einem
+Satz unter jeder Antwort, Auswahlen mit bis zu fünf Möglichkeiten Optionsfelder. Statt eines
+Gerätemenüs fragt die Einrichtung nacheinander, was es gibt. Werte für Experten fragt sie nicht;
+ihre Standardwerte passen für EOS. Auf der Integrationsseite bleiben die Knöpfe zum Hinzufügen.
 
 | Schritt | Fragt | Hinweis |
 |---|---|---|
 | EOS verbinden | Adresse von EOS | Hat Home Assistant EOS schon im Netz gefunden (siehe [EOS automatisch finden](#eos-automatisch-finden)), steht dessen Adresse im Feld. Sonst sucht die Einrichtung EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` (sowie üblichen Add-on-Namen) und trägt nur eine Adresse ein, unter der EOS antwortet; sonst bleibt das Feld leer. EOS als Add-on: `http://homeassistant.local:8503`; EOS in Docker oder auf einem anderen Rechner: `http://<IP dieses Rechners>:8503`. Antwortet niemand oder etwas anderes als EOS, sagt sie das. |
 | Messwerte des Hauses | PV-Leistung, Netzleistung, Hausverbrauch | Vorschläge aus dem Energie-Dashboard (Leistungssensoren). Leere Felder darf ein Gerät-Plugin liefern. |
 | Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
-| PV-Anlage | je Fläche kWp, Ausrichtung, Neigung | 0 kWp ohne PV. Ausrichtung als Himmelsrichtung (Süd = 180°). |
+| PV-Anlage | „Hast du eine PV-Anlage?“ Ja: je Fläche kWp, Ausrichtung, Neigung | Ausrichtung als Himmelsrichtung (Süd = 180°). Nein: keine Flächen, keine PV-Vorhersage, keine Frage nach dem Speicher-Wechselrichter und keine Einspeisung (Vergütung 0). |
+| Speicher | „Hast du einen Batteriespeicher?“, danach „Noch einen Speicher?“ | Mit PV zuerst „Hängen PV und Speicher an einem Gerät?“; dann die Speicherseiten. |
+| E-Auto | „Hast du ein E-Auto?“, danach „Noch ein Fahrzeug?“ | Fahrzeugseiten mit Wallbox. |
+| Geräte | „Gibt es Geräte, die EOS zeitlich verschieben darf (z. B. Spülmaschine, Waschmaschine)?“, danach „Noch ein Gerät?“ | Dieselben kleinen Seiten wie auf der Integrationsseite (siehe [Geräte Seite für Seite](#geräte-seite-für-seite)). Geräte stehen mit Hersteller in der Liste; vorgewählt ist ein Speicher, der zu einer vorhandenen Integration oder zum Akku im Energie-Dashboard passt, sonst „Anderer Speicher über Home Assistant“. Die Speichergröße schlägt die Einrichtung nur vor, wenn das Energie-Dashboard sie für den Akku kennt (Größe in kWh oder Sensor der nutzbaren Kapazität, 0,5–200 kWh); sonst bleibt das Pflichtfeld leer, die Größe steht im Datenblatt. Jeder Wert des gewählten Geräts ist ein eigenes Feld mit kurzer Erklärung; Zuordnungen für Experten stehen eingeklappt unter **Erweitert**. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
 | Strompreis | Menü: fester Preis, dynamischer Preis, Tibber, zeitvariabler Tarif | Siehe [Strompreis und Einspeisung](#strompreis-und-einspeisung). |
 | §14a EnWG | Menü: nein / weiß nicht, Modul 1, Modul 2, Modul 3 | Siehe [§14a EnWG](#14a-enwg). |
-| Einspeisung | Menü: feste Vergütung, Direktvermarktung, keine Vergütung | Die feste Vergütung ist aus dem Energie-Dashboard vorbelegt, wenn dort eine steht. |
-| Geräte | Speicher, Fahrzeug, Haushaltsgerät | Dieselben kleinen Seiten wie auf der Integrationsseite (siehe [Geräte Seite für Seite](#geräte-seite-für-seite)). Geräte stehen mit Hersteller in der Liste; vorgewählt ist ein Speicher, der zu einer vorhandenen Integration oder zum Akku im Energie-Dashboard passt, sonst „Anderer Speicher über Home Assistant“. Die Speichergröße schlägt die Einrichtung nur vor, wenn das Energie-Dashboard sie für den Akku kennt (Größe in kWh oder Sensor der nutzbaren Kapazität, 0,5–200 kWh); sonst bleibt das Pflichtfeld leer, die Größe steht im Datenblatt. Jeder Wert des gewählten Geräts ist ein eigenes Feld mit kurzer Erklärung; Zuordnungen für Experten stehen eingeklappt unter **Erweitert**. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
+| Einspeisung (nur mit PV) | Menü: feste Vergütung, Direktvermarktung, keine Vergütung | Die feste Vergütung ist aus dem Energie-Dashboard vorbelegt, wenn dort eine steht. |
 | Zusammenfassung | – | Zeigt, was in EOS eingetragen wird. |
 | Ergebnis | – | Die Einrichtung schreibt die Einstellungen über den [EOS-Einrichtungsassistenten](docs/EOS_SETUP.md) in EOS, lässt EOS einmal planen und prüft, ob jeder Speicher und jedes Fahrzeug Anweisungen hat. Sie meldet **Plan ist gültig** oder nennt, was fehlt, und bietet den passenden Schritt zum Ändern an. **Trotzdem fertigstellen** legt die Integration auch ohne gültigen Plan an. |
 

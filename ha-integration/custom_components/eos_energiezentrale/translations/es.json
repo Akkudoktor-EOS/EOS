@@ -19,7 +19,7 @@
       },
       "house": {
         "title": "Mediciones de la casa",
-        "description": "EOS necesita estos valores para prever el consumo. Las sugerencias vienen del panel de energía. Un equipo puede dar los campos vacíos.",
+        "description": "**🏠 Casa**\n\nEOS necesita estos valores para prever el consumo. Las sugerencias vienen del panel de energía. Un equipo puede dar los campos vacíos.",
         "data": {
           "pv_entity": "Potencia FV",
           "grid_entity": "Potencia de red (consumo positivo)",
@@ -28,7 +28,7 @@
       },
       "site": {
         "title": "Ubicación",
-        "description": "EOS necesita la ubicación para la previsión FV. El consumo anual ayuda a prever el consumo.",
+        "description": "**📍 Ubicación**\n\nEOS necesita la ubicación para la previsión FV. El consumo anual ayuda a prever el consumo.",
         "data": {
           "location": "Ubicación",
           "annual_kwh": "Electricidad al año (kWh)"
@@ -36,7 +36,7 @@
       },
       "pv": {
         "title": "Instalación FV",
-        "description": "Un tejado tras otro. 0 kWp si no tienes FV. Hasta ahora: {planes}",
+        "description": "**☀️ FV**\n\nUn tejado tras otro. Hasta ahora: {planes}",
         "data": {
           "kwp": "Potencia (kWp)",
           "direction": "Orientación",
@@ -51,7 +51,7 @@
       },
       "tariff": {
         "title": "Precio de la electricidad",
-        "description": "¿Cuánto te cuesta un kWh de la red? EOS carga y consume cuando la electricidad es barata. Ahora: {current}.",
+        "description": "**💶 Precio**\n\n¿Cuánto te cuesta un kWh de la red? EOS carga y consume cuando la electricidad es barata. Ahora: {current}.",
         "menu_options": {
           "tariff_fixed": "Precio fijo",
           "tariff_dynamic": "Precio dinámico (bolsa)",
@@ -79,19 +79,9 @@
           "bidding_zone": "Alemania y Luxemburgo: DE-LU."
         }
       },
-      "devices": {
-        "title": "Equipos",
-        "description": "¿Qué debe planificar EOS? Hasta ahora: {devices}",
-        "menu_options": {
-          "storage_user": "Añadir batería",
-          "vehicle_user": "Añadir vehículo",
-          "appliance_user": "Añadir electrodoméstico",
-          "summary": "Continuar"
-        }
-      },
       "summary": {
         "title": "Resumen",
-        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n- FV y batería: {topology}\n\nEnviar escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "description": "**✅ Resumen**\n\nEsto se escribe en EOS:\n\n**🏠 Casa**\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n\n**☀️ FV**\n- {pv}\n- FV y batería: {topology}\n\n**🔋 🚗 🧺 Equipos**\n- {devices}\n\n**💶 Precio**\n- {tariff}\n- §14a: {grid_fee}\n- Vertido: {feedin}\n\n**Enviar** escribe los ajustes en EOS y deja que EOS planifique una vez.",
         "data": {}
       },
       "result": {
@@ -103,12 +93,258 @@
         "title": "El plan aún no es válido",
         "description": "Falta todavía:\n\n{reasons}\n\n¿Qué quieres hacer?",
         "menu_options": {
-          "devices": "Cambiar equipos",
           "site": "Cambiar ubicación",
-          "pv": "Cambiar FV",
           "tariff": "Cambiar precio o inyección",
           "summary": "Intentar de nuevo",
-          "finish": "Terminar de todos modos"
+          "finish": "Terminar de todos modos",
+          "has_pv": "Cambiar FV",
+          "has_storage": "Cambiar equipos"
+        }
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS obtiene tus precios de Tibber; ya incluyen impuestos y peajes de red. {token}",
+        "data": {
+          "tibber_token": "Token de Tibber",
+          "home_id": "ID del hogar (opcional)"
+        },
+        "data_description": {
+          "tibber_token": "De developer.tibber.com. Solo se envía a EOS y no se guarda en Home Assistant.",
+          "home_id": "Solo si tienes varios hogares en Tibber."
+        }
+      },
+      "tariff_timed": {
+        "title": "Tarifa por franjas horarias",
+        "description": "Tu precio depende de la hora. Introduce las franjas de tu contrato o configura la tarifa más tarde: hasta entonces EOS usa valores de ejemplo.",
+        "menu_options": {
+          "tariff_timed_custom": "Introducir las franjas de mi contrato",
+          "tariff_timed_later": "Configurar más tarde (con valores de ejemplo)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Valores de ejemplo",
+        "description": "Valores de ejemplo; ajústalos más tarde a tu contrato (Opciones → Ejecutar la configuración de nuevo). Sin precios propios, EOS usa 10 ct/kWh menos que el precio normal para las horas baratas y 10 ct/kWh más para las caras.",
+        "data": {
+          "example": "Ejemplo",
+          "normal_ct": "Precio normal (ct/kWh)",
+          "cheap_ct": "Precio barato (ct/kWh, opcional)",
+          "expensive_ct": "Precio caro (ct/kWh, opcional)"
+        },
+        "data_description": {
+          "example": "Noche barata: 0–5 h barato, para cargar coche y batería. Tarifa de bomba de calor: 2–6 y 12–16 h barato, 17–21 h caro.",
+          "expensive_ct": "Solo en la tarifa de bomba de calor."
+        }
+      },
+      "tariff_windows": {
+        "title": "Precios y horas",
+        "description": "Introduce los precios de tu contrato (con todos los impuestos y cargos). Horas como rangos, p. ej. `10-14` o `10:00-14:00, 22-24`; un rango puede pasar la medianoche (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Precio normal",
+            "description": "Rige en todas las horas que no indiques abajo.",
+            "data": {
+              "default_ct": "Precio normal (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Horas baratas",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "cheap_ct": "Precio (ct/kWh)",
+              "cheap_times": "Horas"
+            },
+            "data_description": {
+              "cheap_times": "Uno o varios rangos, p. ej. 0-6 o 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Horas caras",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "expensive_ct": "Precio (ct/kWh)",
+              "expensive_times": "Horas"
+            },
+            "data_description": {
+              "expensive_times": "Uno o varios rangos, p. ej. 17-21."
+            }
+          }
+        }
+      },
+      "feedin": {
+        "title": "Inyección a red",
+        "description": "**↩️ Vertido**\n\n¿Cuánto recibes por un kWh que va a la red? Ahora: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Tarifa fija de inyección",
+          "feedin_market": "Comercialización directa (precio de bolsa)",
+          "feedin_none": "Sin compensación (inyección cero)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Tarifa fija de inyección",
+        "description": "El importe por kWh de tu contrato o de tu operador de red.",
+        "data": {
+          "price_ct": "Tarifa (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Comercialización directa",
+        "description": "Recibes el precio de bolsa de cada hora. EOS también planifica la inyección según el precio.",
+        "data": {
+          "source": "Precio de bolsa de",
+          "bidding_zone": "Zona de oferta",
+          "fee_ct": "Comisión del comercializador (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) o SMARD (Agencia Federal de Redes, solo Alemania).",
+          "bidding_zone": "Solo para Energy-Charts. Alemania y Luxemburgo: DE-LU.",
+          "fee_ct": "Se descuenta del precio de bolsa. Si no lo sabes: 0."
+        }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "**⚡ Peaje de red**\n\n¿Has registrado una bomba de calor, un cargador o una batería ante tu operador de red como dispositivo controlable según el §14a? Entonces pagas un peaje de red menor. Ahora: {current}.",
+        "menu_options": {
+          "grid_fee_none": "No / no lo sé",
+          "grid_fee_modul1": "Módulo 1 (abono fijo)",
+          "grid_fee_modul2": "Módulo 2 (contador propio, peaje reducido)",
+          "grid_fee_modul3": "Módulo 3 (peaje de red por horas)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Módulo 1",
+        "description": "Tu operador de red te abona un importe fijo una vez al año. Tu precio por kWh no cambia; EOS no necesita ajustar nada.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Módulo 2",
+        "description": "El dispositivo tiene su propio contador con un peaje menor. Por ahora EOS solo conoce un precio para toda la casa y lo usa también para este dispositivo; por eso el ahorro no aparece en la planificación. Tu elección se guarda.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Módulo 3",
+        "description": "El peaje de red depende de la hora: alto (HT), estándar (ST) y bajo (NT). Los valores están en la hoja de precios de tu operador de red. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Introducir peajes y horas",
+          "grid_fee_modul3_later": "Configurar más tarde"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Peaje de red por horas",
+        "description": "Introduce los peajes netos (sin IVA) de la hoja de precios de tu distribuidora. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con NT y HT, con IVA, para que nada cuente dos veces.",
+        "sections": {
+          "st": {
+            "name": "Tarifa normal (ST)",
+            "description": "Rige en todas las horas sin ventana abajo.",
+            "data": {
+              "st_ct": "Normal ST (ct/kWh neto)"
+            }
+          },
+          "nt": {
+            "name": "Tarifa baja",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "nt_ct": "Baja NT (ct/kWh neto)",
+              "nt_times": "Horas"
+            },
+            "data_description": {
+              "nt_times": "Uno o varios rangos, p. ej. 10-14 o 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "Tarifa alta",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "ht_ct": "Alta HT (ct/kWh neto)",
+              "ht_times": "Horas"
+            },
+            "data_description": {
+              "ht_times": "Uno o varios rangos, p. ej. 17-21."
+            }
+          }
+        }
+      },
+      "has_pv": {
+        "title": "Instalación FV",
+        "description": "**☀️ FV**\n\n¿Tienes una instalación FV?",
+        "menu_options": {
+          "has_pv_yes": "Sí",
+          "has_pv_no": "No"
+        },
+        "menu_option_descriptions": {
+          "has_pv_yes": "Después introduces las superficies (kWp, orientación, inclinación).",
+          "has_pv_no": "Sin FV no hay previsión FV ni vertido."
+        }
+      },
+      "has_storage": {
+        "title": "Batería",
+        "description": "**🔋 Batería**\n\n¿Tienes una batería?\n\nHasta ahora: {devices}",
+        "menu_options": {
+          "storage_user": "Sí, añadir batería",
+          "has_storage_no": "No, ninguna"
+        },
+        "menu_option_descriptions": {
+          "storage_user": "EOS planifica cuándo carga y descarga.",
+          "has_storage_no": "Sigue con el coche eléctrico."
+        }
+      },
+      "more_storage": {
+        "title": "Batería",
+        "description": "**🔋 Batería**\n\n¿Otra batería?\n\nHasta ahora: {devices}",
+        "menu_options": {
+          "storage_user": "Sí, añadir batería",
+          "more_storage_no": "Terminé con las baterías"
+        },
+        "menu_option_descriptions": {
+          "storage_user": "EOS planifica cuándo carga y descarga.",
+          "more_storage_no": "Sigue con el coche eléctrico."
+        }
+      },
+      "has_vehicle": {
+        "title": "Coche eléctrico",
+        "description": "**🚗 Coche eléctrico**\n\n¿Tienes un coche eléctrico?\n\nHasta ahora: {devices}",
+        "menu_options": {
+          "vehicle_user": "Sí, añadir vehículo",
+          "has_vehicle_no": "No, ninguno"
+        },
+        "menu_option_descriptions": {
+          "vehicle_user": "EOS planifica cuándo carga, mejor con energía FV.",
+          "has_vehicle_no": "Sigue con los aparatos."
+        }
+      },
+      "more_vehicle": {
+        "title": "Coche eléctrico",
+        "description": "**🚗 Coche eléctrico**\n\n¿Otro vehículo?\n\nHasta ahora: {devices}",
+        "menu_options": {
+          "vehicle_user": "Sí, añadir vehículo",
+          "more_vehicle_no": "Terminé con los vehículos"
+        },
+        "menu_option_descriptions": {
+          "vehicle_user": "EOS planifica cuándo carga, mejor con energía FV.",
+          "more_vehicle_no": "Sigue con los aparatos."
+        }
+      },
+      "has_appliance": {
+        "title": "Aparatos",
+        "description": "**🧺 Aparatos**\n\n¿Hay aparatos que EOS pueda desplazar en el tiempo (p. ej. lavavajillas, lavadora)?\n\nHasta ahora: {devices}",
+        "menu_options": {
+          "appliance_user": "Sí, añadir aparato",
+          "has_appliance_no": "No, ninguno"
+        },
+        "menu_option_descriptions": {
+          "appliance_user": "EOS busca la hora más barata para el ciclo.",
+          "has_appliance_no": "Sigue con el precio."
+        }
+      },
+      "more_appliance": {
+        "title": "Aparatos",
+        "description": "**🧺 Aparatos**\n\n¿Otro aparato?\n\nHasta ahora: {devices}",
+        "menu_options": {
+          "appliance_user": "Sí, añadir aparato",
+          "more_appliance_no": "Terminé con los aparatos"
+        },
+        "menu_option_descriptions": {
+          "appliance_user": "EOS busca la hora más barata para el ciclo.",
+          "more_appliance_no": "Sigue con el precio."
         }
       },
       "storage_user": {
@@ -129,12 +365,14 @@
           "plugin": "Equipo",
           "capacity_kwh": "Tamaño útil (kWh)",
           "charge_kw": "Potencia máxima de carga (kW)",
-          "discharge_kw": "Potencia máxima de descarga (kW)"
+          "discharge_kw": "Potencia máxima de descarga (kW)",
+          "topology": "FV y batería"
         },
         "data_description": {
           "capacity_kwh": "En la hoja de datos, p. ej. 10 kWh.",
           "charge_kw": "La batería carga como mucho así de rápido.",
-          "discharge_kw": "La batería entrega como mucho esta potencia."
+          "discharge_kw": "La batería entrega como mucho esta potencia.",
+          "topology": "Híbrido: la batería lee también la potencia FV y CA de su inversor. Separados: estos valores vienen de los valores de la casa."
         }
       },
       "storage_measurements": {
@@ -1563,6 +1801,15 @@
           "auto": "Cuando EOS no controla, p. ej. «Automático» o «Autoconsumo»."
         }
       },
+      "storage_topology": {
+        "title": "FV y batería",
+        "description": "¿Están la FV y la batería en un mismo equipo?\n\n- **Inversor híbrido:** los módulos FV y la batería están en el mismo inversor (p. ej. Huawei SUN2000 con LUNA2000, Fronius GEN24 con BYD, Deye).\n- **Separados:** la batería tiene su propio inversor o es un equipo aparte (acoplada en CA, p. ej. una batería junto a un inversor FV existente).\n\n«No lo sé» cuenta como separados; puedes cambiarlo luego en **Datos básicos**.",
+        "menu_options": {
+          "storage_topology_hybrid": "Sí, un equipo (híbrido)",
+          "storage_topology_separate": "No, separados",
+          "storage_topology_unknown": "No lo sé"
+        }
+      },
       "vehicle_user": {
         "title": "Datos clave",
         "description": "¿Cómo se llama el coche y qué tamaño tiene su batería? Con ello EOS planifica cuándo y cuánto cargar.",
@@ -1773,177 +2020,6 @@
         "data_description": {
           "auto": "Apagado: EOS solo sugiere. Encendido: EOS lo enciende a la mejor hora."
         }
-      },
-      "tariff_tibber": {
-        "title": "Tibber",
-        "description": "EOS obtiene tus precios de Tibber; ya incluyen impuestos y peajes de red. {token}",
-        "data": {
-          "tibber_token": "Token de Tibber",
-          "home_id": "ID del hogar (opcional)"
-        },
-        "data_description": {
-          "tibber_token": "De developer.tibber.com. Solo se envía a EOS y no se guarda en Home Assistant.",
-          "home_id": "Solo si tienes varios hogares en Tibber."
-        }
-      },
-      "tariff_timed": {
-        "title": "Tarifa por franjas horarias",
-        "description": "Tu precio depende de la hora. Introduce las franjas de tu contrato o configura la tarifa más tarde: hasta entonces EOS usa valores de ejemplo.",
-        "menu_options": {
-          "tariff_timed_custom": "Introducir las franjas de mi contrato",
-          "tariff_timed_later": "Configurar más tarde (con valores de ejemplo)"
-        }
-      },
-      "tariff_timed_later": {
-        "title": "Valores de ejemplo",
-        "description": "Valores de ejemplo; ajústalos más tarde a tu contrato (Opciones → Ejecutar la configuración de nuevo). Sin precios propios, EOS usa 10 ct/kWh menos que el precio normal para las horas baratas y 10 ct/kWh más para las caras.",
-        "data": {
-          "example": "Ejemplo",
-          "normal_ct": "Precio normal (ct/kWh)",
-          "cheap_ct": "Precio barato (ct/kWh, opcional)",
-          "expensive_ct": "Precio caro (ct/kWh, opcional)"
-        },
-        "data_description": {
-          "example": "Noche barata: 0–5 h barato, para cargar coche y batería. Tarifa de bomba de calor: 2–6 y 12–16 h barato, 17–21 h caro.",
-          "expensive_ct": "Solo en la tarifa de bomba de calor."
-        }
-      },
-      "tariff_windows": {
-        "title": "Precios y horas",
-        "description": "Introduce los precios de tu contrato (con todos los impuestos y cargos). Horas como rangos, p. ej. `10-14` o `10:00-14:00, 22-24`; un rango puede pasar la medianoche (`22-6`).",
-        "sections": {
-          "normal": {
-            "name": "Precio normal",
-            "description": "Rige en todas las horas que no indiques abajo.",
-            "data": {
-              "default_ct": "Precio normal (ct/kWh)"
-            }
-          },
-          "cheap": {
-            "name": "Horas baratas",
-            "description": "Déjalo vacío si no hay.",
-            "data": {
-              "cheap_ct": "Precio (ct/kWh)",
-              "cheap_times": "Horas"
-            },
-            "data_description": {
-              "cheap_times": "Uno o varios rangos, p. ej. 0-6 o 10-14, 22-24."
-            }
-          },
-          "expensive": {
-            "name": "Horas caras",
-            "description": "Déjalo vacío si no hay.",
-            "data": {
-              "expensive_ct": "Precio (ct/kWh)",
-              "expensive_times": "Horas"
-            },
-            "data_description": {
-              "expensive_times": "Uno o varios rangos, p. ej. 17-21."
-            }
-          }
-        }
-      },
-      "feedin": {
-        "title": "Inyección a red",
-        "description": "¿Cuánto recibes por un kWh que va a la red? Ahora: {current}.",
-        "menu_options": {
-          "feedin_fixed": "Tarifa fija de inyección",
-          "feedin_market": "Comercialización directa (precio de bolsa)",
-          "feedin_none": "Sin compensación (inyección cero)"
-        }
-      },
-      "feedin_fixed": {
-        "title": "Tarifa fija de inyección",
-        "description": "El importe por kWh de tu contrato o de tu operador de red.",
-        "data": {
-          "price_ct": "Tarifa (ct/kWh)"
-        }
-      },
-      "feedin_market": {
-        "title": "Comercialización directa",
-        "description": "Recibes el precio de bolsa de cada hora. EOS también planifica la inyección según el precio.",
-        "data": {
-          "source": "Precio de bolsa de",
-          "bidding_zone": "Zona de oferta",
-          "fee_ct": "Comisión del comercializador (ct/kWh)"
-        },
-        "data_description": {
-          "source": "Energy-Charts (Fraunhofer ISE) o SMARD (Agencia Federal de Redes, solo Alemania).",
-          "bidding_zone": "Solo para Energy-Charts. Alemania y Luxemburgo: DE-LU.",
-          "fee_ct": "Se descuenta del precio de bolsa. Si no lo sabes: 0."
-        }
-      },
-      "grid_fee": {
-        "title": "§14a EnWG",
-        "description": "¿Has registrado una bomba de calor, un cargador o una batería ante tu operador de red como dispositivo controlable según el §14a? Entonces pagas un peaje de red menor. Ahora: {current}.",
-        "menu_options": {
-          "grid_fee_none": "No / no lo sé",
-          "grid_fee_modul1": "Módulo 1 (abono fijo)",
-          "grid_fee_modul2": "Módulo 2 (contador propio, peaje reducido)",
-          "grid_fee_modul3": "Módulo 3 (peaje de red por horas)"
-        }
-      },
-      "grid_fee_modul1": {
-        "title": "Módulo 1",
-        "description": "Tu operador de red te abona un importe fijo una vez al año. Tu precio por kWh no cambia; EOS no necesita ajustar nada.",
-        "data": {}
-      },
-      "grid_fee_modul2": {
-        "title": "Módulo 2",
-        "description": "El dispositivo tiene su propio contador con un peaje menor. Por ahora EOS solo conoce un precio para toda la casa y lo usa también para este dispositivo; por eso el ahorro no aparece en la planificación. Tu elección se guarda.",
-        "data": {}
-      },
-      "grid_fee_modul3": {
-        "title": "Módulo 3",
-        "description": "El peaje de red depende de la hora: alto (HT), estándar (ST) y bajo (NT). Los valores están en la hoja de precios de tu operador de red. {note}",
-        "menu_options": {
-          "grid_fee_modul3_windows": "Introducir peajes y horas",
-          "grid_fee_modul3_later": "Configurar más tarde"
-        }
-      },
-      "grid_fee_windows": {
-        "title": "Peaje de red por horas",
-        "description": "Introduce los peajes netos (sin IVA) de la hoja de precios de tu distribuidora. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con NT y HT, con IVA, para que nada cuente dos veces.",
-        "sections": {
-          "st": {
-            "name": "Tarifa normal (ST)",
-            "description": "Rige en todas las horas sin ventana abajo.",
-            "data": {
-              "st_ct": "Normal ST (ct/kWh neto)"
-            }
-          },
-          "nt": {
-            "name": "Tarifa baja",
-            "description": "Déjalo vacío si no hay.",
-            "data": {
-              "nt_ct": "Baja NT (ct/kWh neto)",
-              "nt_times": "Horas"
-            },
-            "data_description": {
-              "nt_times": "Uno o varios rangos, p. ej. 10-14 o 0:00-6:00, 22-24."
-            }
-          },
-          "ht": {
-            "name": "Tarifa alta",
-            "description": "Déjalo vacío si no hay.",
-            "data": {
-              "ht_ct": "Alta HT (ct/kWh neto)",
-              "ht_times": "Horas"
-            },
-            "data_description": {
-              "ht_times": "Uno o varios rangos, p. ej. 17-21."
-            }
-          }
-        }
-      },
-      "storage_topology": {
-        "title": "FV y batería",
-        "description": "¿Están la FV y la batería en un mismo equipo?\n\n- **Inversor híbrido:** los módulos FV y la batería están en el mismo inversor (p. ej. Huawei SUN2000 con LUNA2000, Fronius GEN24 con BYD, Deye).\n- **Separados:** la batería tiene su propio inversor o es un equipo aparte (acoplada en CA, p. ej. una batería junto a un inversor FV existente).\n\n«No lo sé» cuenta como separados; puedes cambiarlo luego en **Datos básicos**.",
-        "menu_options": {
-          "storage_topology_hybrid": "Sí, un equipo (híbrido)",
-          "storage_topology_separate": "No, separados",
-          "storage_topology_unknown": "No lo sé"
-        }
       }
     },
     "error": {
@@ -2136,7 +2212,7 @@
       },
       "site": {
         "title": "Ubicación",
-        "description": "EOS necesita la ubicación para la previsión FV. El consumo anual ayuda a prever el consumo.",
+        "description": "**📍 Ubicación**\n\nEOS necesita la ubicación para la previsión FV. El consumo anual ayuda a prever el consumo.",
         "data": {
           "location": "Ubicación",
           "annual_kwh": "Electricidad al año (kWh)"
@@ -2144,7 +2220,7 @@
       },
       "pv": {
         "title": "Instalación FV",
-        "description": "Un tejado tras otro. 0 kWp si no tienes FV. Hasta ahora: {planes}",
+        "description": "**☀️ FV**\n\nUn tejado tras otro. Hasta ahora: {planes}",
         "data": {
           "kwp": "Potencia (kWp)",
           "direction": "Orientación",
@@ -2159,7 +2235,7 @@
       },
       "tariff": {
         "title": "Precio de la electricidad",
-        "description": "¿Cuánto te cuesta un kWh de la red? EOS carga y consume cuando la electricidad es barata. Ahora: {current}.",
+        "description": "**💶 Precio**\n\n¿Cuánto te cuesta un kWh de la red? EOS carga y consume cuando la electricidad es barata. Ahora: {current}.",
         "menu_options": {
           "tariff_fixed": "Precio fijo",
           "tariff_dynamic": "Precio dinámico (bolsa)",
@@ -2189,7 +2265,7 @@
       },
       "summary": {
         "title": "Resumen",
-        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n\nEnviar escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "description": "**✅ Resumen**\n\nEsto se escribe en EOS:\n\n**🏠 Casa**\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n\n**☀️ FV**\n- {pv}\n\n**💶 Precio**\n- {tariff}\n- §14a: {grid_fee}\n- Vertido: {feedin}\n\n**Enviar** escribe los ajustes en EOS y deja que EOS planifique una vez.",
         "data": {}
       },
       "result": {
@@ -2202,10 +2278,10 @@
         "description": "Falta todavía:\n\n{reasons}\n\n¿Qué quieres hacer?",
         "menu_options": {
           "site": "Cambiar ubicación",
-          "pv": "Cambiar FV",
           "tariff": "Cambiar precio o inyección",
           "summary": "Intentar de nuevo",
-          "finish": "Terminar de todos modos"
+          "finish": "Terminar de todos modos",
+          "has_pv": "Cambiar FV"
         }
       },
       "rerun_setup": {
@@ -2283,7 +2359,7 @@
       },
       "feedin": {
         "title": "Inyección a red",
-        "description": "¿Cuánto recibes por un kWh que va a la red? Ahora: {current}.",
+        "description": "**↩️ Vertido**\n\n¿Cuánto recibes por un kWh que va a la red? Ahora: {current}.",
         "menu_options": {
           "feedin_fixed": "Tarifa fija de inyección",
           "feedin_market": "Comercialización directa (precio de bolsa)",
@@ -2313,7 +2389,7 @@
       },
       "grid_fee": {
         "title": "§14a EnWG",
-        "description": "¿Has registrado una bomba de calor, un cargador o una batería ante tu operador de red como dispositivo controlable según el §14a? Entonces pagas un peaje de red menor. Ahora: {current}.",
+        "description": "**⚡ Peaje de red**\n\n¿Has registrado una bomba de calor, un cargador o una batería ante tu operador de red como dispositivo controlable según el §14a? Entonces pagas un peaje de red menor. Ahora: {current}.",
         "menu_options": {
           "grid_fee_none": "No / no lo sé",
           "grid_fee_modul1": "Módulo 1 (abono fijo)",
@@ -2372,6 +2448,18 @@
               "ht_times": "Uno o varios rangos, p. ej. 17-21."
             }
           }
+        }
+      },
+      "has_pv": {
+        "title": "Instalación FV",
+        "description": "**☀️ FV**\n\n¿Tienes una instalación FV?",
+        "menu_options": {
+          "has_pv_yes": "Sí",
+          "has_pv_no": "No"
+        },
+        "menu_option_descriptions": {
+          "has_pv_yes": "Después introduces las superficies (kWp, orientación, inclinación).",
+          "has_pv_no": "Sin FV no hay previsión FV ni vertido."
         }
       }
     },

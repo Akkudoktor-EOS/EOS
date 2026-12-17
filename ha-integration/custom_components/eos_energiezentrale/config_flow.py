@@ -286,10 +286,10 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
             return None
 
     async def after_tariff(self):
-        return await self.async_step_devices()
+        return await self.async_step_summary()
 
     def fix_steps(self):
-        return ['devices', 'site', 'pv', 'tariff', 'summary', 'finish']
+        return ['has_storage', 'site', 'has_pv', 'tariff', 'summary', 'finish']
 
     async def setup_job(self):
         options = self.site_options()

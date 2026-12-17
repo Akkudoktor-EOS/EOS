@@ -19,7 +19,7 @@
       },
       "house": {
         "title": "House measurements",
-        "description": "EOS needs these values to forecast consumption. Suggestions come from the energy dashboard. A device may provide empty fields.",
+        "description": "**🏠 House**\n\nEOS needs these values to forecast consumption. Suggestions come from the energy dashboard. A device may provide empty fields.",
         "data": {
           "pv_entity": "PV power",
           "grid_entity": "Grid power (import positive)",
@@ -28,7 +28,7 @@
       },
       "site": {
         "title": "Location",
-        "description": "EOS needs the location for the PV forecast. The yearly consumption helps the consumption forecast.",
+        "description": "**📍 Location**\n\nEOS needs the location for the PV forecast. The yearly consumption helps the consumption forecast.",
         "data": {
           "location": "Location",
           "annual_kwh": "Electricity per year (kWh)"
@@ -36,7 +36,7 @@
       },
       "pv": {
         "title": "PV system",
-        "description": "One roof area at a time. 0 kWp if you have no PV. So far: {planes}",
+        "description": "**☀️ PV**\n\nOne roof area at a time. So far: {planes}",
         "data": {
           "kwp": "Power (kWp)",
           "direction": "Direction",
@@ -51,7 +51,7 @@
       },
       "tariff": {
         "title": "Electricity price",
-        "description": "What does a kWh from the grid cost you? EOS then charges and consumes when power is cheap. Currently: {current}.",
+        "description": "**💶 Electricity price**\n\nWhat does a kWh from the grid cost you? EOS then charges and consumes when power is cheap. Currently: {current}.",
         "menu_options": {
           "tariff_fixed": "Fixed price",
           "tariff_dynamic": "Dynamic price (exchange)",
@@ -79,19 +79,9 @@
           "bidding_zone": "Germany and Luxembourg: DE-LU."
         }
       },
-      "devices": {
-        "title": "Devices",
-        "description": "What should EOS plan? So far: {devices}",
-        "menu_options": {
-          "storage_user": "Add storage",
-          "vehicle_user": "Add vehicle",
-          "appliance_user": "Add household appliance",
-          "summary": "Continue"
-        }
-      },
       "summary": {
         "title": "Summary",
-        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n- PV and storage: {topology}\n\nSubmit writes the settings to EOS and lets EOS plan once.",
+        "description": "**✅ Summary**\n\nThis is written to EOS:\n\n**🏠 House**\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n\n**☀️ PV**\n- {pv}\n- PV and storage: {topology}\n\n**🔋 🚗 🧺 Devices**\n- {devices}\n\n**💶 Electricity price**\n- {tariff}\n- §14a: {grid_fee}\n- Feed-in: {feedin}\n\n**Submit** writes the settings to EOS and lets EOS plan once.",
         "data": {}
       },
       "result": {
@@ -103,12 +93,258 @@
         "title": "Plan not valid yet",
         "description": "Still missing:\n\n{reasons}\n\nWhat do you want to do?",
         "menu_options": {
-          "devices": "Change devices",
           "site": "Change location",
-          "pv": "Change PV",
           "tariff": "Change electricity price or feed-in",
           "summary": "Try again",
-          "finish": "Finish anyway"
+          "finish": "Finish anyway",
+          "has_pv": "Change PV",
+          "has_storage": "Change devices"
+        }
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS fetches your Tibber prices itself; they already include taxes and grid fees. {token}",
+        "data": {
+          "tibber_token": "Tibber token",
+          "home_id": "Home ID (optional)"
+        },
+        "data_description": {
+          "tibber_token": "From developer.tibber.com. It goes to EOS only and is not stored in Home Assistant.",
+          "home_id": "Only needed if you have several homes at Tibber."
+        }
+      },
+      "tariff_timed": {
+        "title": "Time-of-use tariff",
+        "description": "Your price depends on the time of day. Enter the time windows from your contract, or set the tariff up later: until then EOS uses example values.",
+        "menu_options": {
+          "tariff_timed_custom": "Enter the time windows from my contract",
+          "tariff_timed_later": "Set up later (with example values)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Example values",
+        "description": "Example values, please adapt them to your contract later (Options → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
+        "data": {
+          "example": "Example",
+          "normal_ct": "Normal price (ct/kWh)",
+          "cheap_ct": "Cheap price (ct/kWh, optional)",
+          "expensive_ct": "Expensive price (ct/kWh, optional)"
+        },
+        "data_description": {
+          "example": "Cheap night: 0–5 h cheap, for charging car and storage. Heat pump tariff: 2–6 and 12–16 h cheap, 17–21 h expensive.",
+          "expensive_ct": "Heat pump tariff only."
+        }
+      },
+      "tariff_windows": {
+        "title": "Prices and times",
+        "description": "Enter the prices from your contract (with all taxes and levies). Times as ranges, e.g. `10-14` or `10:00-14:00, 22-24`; a range may cross midnight (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Normal price",
+            "description": "Applies at all times you do not enter below.",
+            "data": {
+              "default_ct": "Normal price (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Cheap times",
+            "description": "Leave empty if there are none.",
+            "data": {
+              "cheap_ct": "Price (ct/kWh)",
+              "cheap_times": "Times"
+            },
+            "data_description": {
+              "cheap_times": "One or more ranges, e.g. 0-6 or 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Expensive times",
+            "description": "Leave empty if there are none.",
+            "data": {
+              "expensive_ct": "Price (ct/kWh)",
+              "expensive_times": "Times"
+            },
+            "data_description": {
+              "expensive_times": "One or more ranges, e.g. 17-21."
+            }
+          }
+        }
+      },
+      "feedin": {
+        "title": "Feed-in",
+        "description": "**↩️ Feed-in**\n\nWhat do you get for a kWh that goes into the grid? Currently: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Fixed feed-in tariff",
+          "feedin_market": "Direct marketing (exchange price)",
+          "feedin_none": "No payment (zero feed-in)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Fixed feed-in tariff",
+        "description": "The amount per kWh from your contract or from your grid operator.",
+        "data": {
+          "price_ct": "Tariff (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Direct marketing",
+        "description": "You get the exchange price of each hour. EOS then also plans the feed-in by price.",
+        "data": {
+          "source": "Exchange price from",
+          "bidding_zone": "Bidding zone",
+          "fee_ct": "Fee of the direct marketer (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) or SMARD (German Federal Network Agency, Germany only).",
+          "bidding_zone": "Energy-Charts only. Germany and Luxembourg: DE-LU.",
+          "fee_ct": "Deducted from the exchange price. If you do not know: 0."
+        }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "**⚡ Grid fee**\n\nIs a heat pump, wallbox or storage registered with your grid operator as a controllable device under §14a? Then you pay a lower grid fee. Currently: {current}.",
+        "menu_options": {
+          "grid_fee_none": "No / do not know",
+          "grid_fee_modul1": "Module 1 (flat-rate credit)",
+          "grid_fee_modul2": "Module 2 (own meter, reduced grid fee)",
+          "grid_fee_modul3": "Module 3 (time-variable grid fee)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Module 1",
+        "description": "Your grid operator credits a fixed amount once a year. Your price per kWh stays the same; EOS needs no change.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Module 2",
+        "description": "The device has its own meter with a lower grid fee. EOS knows only one electricity price for the whole house so far and uses it for this device too; the saving is therefore missing in the plan. Your choice is saved.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Module 3",
+        "description": "The grid fee depends on the time of day: high (HT), standard (ST) and low (NT). The values are on the price sheet of your grid operator. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Enter grid fees and times",
+          "grid_fee_modul3_later": "Set up later"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Time-variable grid fee",
+        "description": "Enter the grid fees net (without VAT) from the price sheet of your grid operator. Your electricity price already holds the standard fee: EOS only adds the difference to NT and HT, with VAT, so nothing counts twice.",
+        "sections": {
+          "st": {
+            "name": "Standard tariff (ST)",
+            "description": "Applies at all times without a window below.",
+            "data": {
+              "st_ct": "Standard ST (ct/kWh net)"
+            }
+          },
+          "nt": {
+            "name": "Low tariff",
+            "description": "Leave empty if there is none.",
+            "data": {
+              "nt_ct": "Low NT (ct/kWh net)",
+              "nt_times": "Times"
+            },
+            "data_description": {
+              "nt_times": "One or more ranges, e.g. 10-14 or 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "High tariff",
+            "description": "Leave empty if there is none.",
+            "data": {
+              "ht_ct": "High HT (ct/kWh net)",
+              "ht_times": "Times"
+            },
+            "data_description": {
+              "ht_times": "One or more ranges, e.g. 17-21."
+            }
+          }
+        }
+      },
+      "has_pv": {
+        "title": "PV system",
+        "description": "**☀️ PV**\n\nDo you have a PV system?",
+        "menu_options": {
+          "has_pv_yes": "Yes",
+          "has_pv_no": "No"
+        },
+        "menu_option_descriptions": {
+          "has_pv_yes": "Then you enter the roof areas (kWp, orientation, tilt).",
+          "has_pv_no": "Without PV there is no PV forecast and no feed-in."
+        }
+      },
+      "has_storage": {
+        "title": "Battery storage",
+        "description": "**🔋 Storage**\n\nDo you have a battery storage?\n\nSo far: {devices}",
+        "menu_options": {
+          "storage_user": "Yes, add a storage",
+          "has_storage_no": "No, none"
+        },
+        "menu_option_descriptions": {
+          "storage_user": "EOS plans when it charges and discharges.",
+          "has_storage_no": "Go on with the electric car."
+        }
+      },
+      "more_storage": {
+        "title": "Battery storage",
+        "description": "**🔋 Storage**\n\nAnother storage?\n\nSo far: {devices}",
+        "menu_options": {
+          "storage_user": "Yes, add a storage",
+          "more_storage_no": "Done with storages"
+        },
+        "menu_option_descriptions": {
+          "storage_user": "EOS plans when it charges and discharges.",
+          "more_storage_no": "Go on with the electric car."
+        }
+      },
+      "has_vehicle": {
+        "title": "Electric car",
+        "description": "**🚗 Electric car**\n\nDo you have an electric car?\n\nSo far: {devices}",
+        "menu_options": {
+          "vehicle_user": "Yes, add a vehicle",
+          "has_vehicle_no": "No, none"
+        },
+        "menu_option_descriptions": {
+          "vehicle_user": "EOS plans when it charges, preferably with PV power.",
+          "has_vehicle_no": "Go on with the appliances."
+        }
+      },
+      "more_vehicle": {
+        "title": "Electric car",
+        "description": "**🚗 Electric car**\n\nAnother vehicle?\n\nSo far: {devices}",
+        "menu_options": {
+          "vehicle_user": "Yes, add a vehicle",
+          "more_vehicle_no": "Done with vehicles"
+        },
+        "menu_option_descriptions": {
+          "vehicle_user": "EOS plans when it charges, preferably with PV power.",
+          "more_vehicle_no": "Go on with the appliances."
+        }
+      },
+      "has_appliance": {
+        "title": "Appliances",
+        "description": "**🧺 Appliances**\n\nAre there appliances EOS may shift in time (e.g. dishwasher, washing machine)?\n\nSo far: {devices}",
+        "menu_options": {
+          "appliance_user": "Yes, add an appliance",
+          "has_appliance_no": "No, none"
+        },
+        "menu_option_descriptions": {
+          "appliance_user": "EOS looks for the cheapest time for the run.",
+          "has_appliance_no": "Go on with the electricity price."
+        }
+      },
+      "more_appliance": {
+        "title": "Appliances",
+        "description": "**🧺 Appliances**\n\nAnother appliance?\n\nSo far: {devices}",
+        "menu_options": {
+          "appliance_user": "Yes, add an appliance",
+          "more_appliance_no": "Done with appliances"
+        },
+        "menu_option_descriptions": {
+          "appliance_user": "EOS looks for the cheapest time for the run.",
+          "more_appliance_no": "Go on with the electricity price."
         }
       },
       "storage_user": {
@@ -129,12 +365,14 @@
           "plugin": "Device",
           "capacity_kwh": "Usable size (kWh)",
           "charge_kw": "Maximum charging power (kW)",
-          "discharge_kw": "Maximum discharging power (kW)"
+          "discharge_kw": "Maximum discharging power (kW)",
+          "topology": "PV and storage"
         },
         "data_description": {
           "capacity_kwh": "On the data sheet, e.g. 10 kWh.",
           "charge_kw": "The storage charges at most this fast.",
-          "discharge_kw": "The storage delivers at most this much."
+          "discharge_kw": "The storage delivers at most this much.",
+          "topology": "Hybrid: the storage also reads the PV and AC power of its inverter. Separate: these values come from the house values."
         }
       },
       "storage_measurements": {
@@ -1563,6 +1801,15 @@
           "auto": "When EOS does not control, e.g. \"Automatic\" or \"Self consumption\"."
         }
       },
+      "storage_topology": {
+        "title": "PV and storage",
+        "description": "Are PV and storage connected to one device?\n\n- **Hybrid inverter:** the PV modules and the battery are connected to the same inverter (e.g. Huawei SUN2000 with LUNA2000, Fronius GEN24 with BYD, Deye).\n- **Separate:** the battery has its own inverter or is a device of its own (AC-coupled, e.g. a storage next to an existing PV inverter).\n\n\"Don't know\" counts as separate; you can change it later under **Key data**.",
+        "menu_options": {
+          "storage_topology_hybrid": "Yes, one device (hybrid)",
+          "storage_topology_separate": "No, separate",
+          "storage_topology_unknown": "Don't know"
+        }
+      },
       "vehicle_user": {
         "title": "Key data",
         "description": "What is the car called and how big is its battery? EOS plans when and how much to charge.",
@@ -1773,177 +2020,6 @@
         "data_description": {
           "auto": "Off: EOS only suggests. On: EOS switches on at the best time."
         }
-      },
-      "tariff_tibber": {
-        "title": "Tibber",
-        "description": "EOS fetches your Tibber prices itself; they already include taxes and grid fees. {token}",
-        "data": {
-          "tibber_token": "Tibber token",
-          "home_id": "Home ID (optional)"
-        },
-        "data_description": {
-          "tibber_token": "From developer.tibber.com. It goes to EOS only and is not stored in Home Assistant.",
-          "home_id": "Only needed if you have several homes at Tibber."
-        }
-      },
-      "tariff_timed": {
-        "title": "Time-of-use tariff",
-        "description": "Your price depends on the time of day. Enter the time windows from your contract, or set the tariff up later: until then EOS uses example values.",
-        "menu_options": {
-          "tariff_timed_custom": "Enter the time windows from my contract",
-          "tariff_timed_later": "Set up later (with example values)"
-        }
-      },
-      "tariff_timed_later": {
-        "title": "Example values",
-        "description": "Example values, please adapt them to your contract later (Options → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
-        "data": {
-          "example": "Example",
-          "normal_ct": "Normal price (ct/kWh)",
-          "cheap_ct": "Cheap price (ct/kWh, optional)",
-          "expensive_ct": "Expensive price (ct/kWh, optional)"
-        },
-        "data_description": {
-          "example": "Cheap night: 0–5 h cheap, for charging car and storage. Heat pump tariff: 2–6 and 12–16 h cheap, 17–21 h expensive.",
-          "expensive_ct": "Heat pump tariff only."
-        }
-      },
-      "tariff_windows": {
-        "title": "Prices and times",
-        "description": "Enter the prices from your contract (with all taxes and levies). Times as ranges, e.g. `10-14` or `10:00-14:00, 22-24`; a range may cross midnight (`22-6`).",
-        "sections": {
-          "normal": {
-            "name": "Normal price",
-            "description": "Applies at all times you do not enter below.",
-            "data": {
-              "default_ct": "Normal price (ct/kWh)"
-            }
-          },
-          "cheap": {
-            "name": "Cheap times",
-            "description": "Leave empty if there are none.",
-            "data": {
-              "cheap_ct": "Price (ct/kWh)",
-              "cheap_times": "Times"
-            },
-            "data_description": {
-              "cheap_times": "One or more ranges, e.g. 0-6 or 10-14, 22-24."
-            }
-          },
-          "expensive": {
-            "name": "Expensive times",
-            "description": "Leave empty if there are none.",
-            "data": {
-              "expensive_ct": "Price (ct/kWh)",
-              "expensive_times": "Times"
-            },
-            "data_description": {
-              "expensive_times": "One or more ranges, e.g. 17-21."
-            }
-          }
-        }
-      },
-      "feedin": {
-        "title": "Feed-in",
-        "description": "What do you get for a kWh that goes into the grid? Currently: {current}.",
-        "menu_options": {
-          "feedin_fixed": "Fixed feed-in tariff",
-          "feedin_market": "Direct marketing (exchange price)",
-          "feedin_none": "No payment (zero feed-in)"
-        }
-      },
-      "feedin_fixed": {
-        "title": "Fixed feed-in tariff",
-        "description": "The amount per kWh from your contract or from your grid operator.",
-        "data": {
-          "price_ct": "Tariff (ct/kWh)"
-        }
-      },
-      "feedin_market": {
-        "title": "Direct marketing",
-        "description": "You get the exchange price of each hour. EOS then also plans the feed-in by price.",
-        "data": {
-          "source": "Exchange price from",
-          "bidding_zone": "Bidding zone",
-          "fee_ct": "Fee of the direct marketer (ct/kWh)"
-        },
-        "data_description": {
-          "source": "Energy-Charts (Fraunhofer ISE) or SMARD (German Federal Network Agency, Germany only).",
-          "bidding_zone": "Energy-Charts only. Germany and Luxembourg: DE-LU.",
-          "fee_ct": "Deducted from the exchange price. If you do not know: 0."
-        }
-      },
-      "grid_fee": {
-        "title": "§14a EnWG",
-        "description": "Is a heat pump, wallbox or storage registered with your grid operator as a controllable device under §14a? Then you pay a lower grid fee. Currently: {current}.",
-        "menu_options": {
-          "grid_fee_none": "No / do not know",
-          "grid_fee_modul1": "Module 1 (flat-rate credit)",
-          "grid_fee_modul2": "Module 2 (own meter, reduced grid fee)",
-          "grid_fee_modul3": "Module 3 (time-variable grid fee)"
-        }
-      },
-      "grid_fee_modul1": {
-        "title": "Module 1",
-        "description": "Your grid operator credits a fixed amount once a year. Your price per kWh stays the same; EOS needs no change.",
-        "data": {}
-      },
-      "grid_fee_modul2": {
-        "title": "Module 2",
-        "description": "The device has its own meter with a lower grid fee. EOS knows only one electricity price for the whole house so far and uses it for this device too; the saving is therefore missing in the plan. Your choice is saved.",
-        "data": {}
-      },
-      "grid_fee_modul3": {
-        "title": "Module 3",
-        "description": "The grid fee depends on the time of day: high (HT), standard (ST) and low (NT). The values are on the price sheet of your grid operator. {note}",
-        "menu_options": {
-          "grid_fee_modul3_windows": "Enter grid fees and times",
-          "grid_fee_modul3_later": "Set up later"
-        }
-      },
-      "grid_fee_windows": {
-        "title": "Time-variable grid fee",
-        "description": "Enter the grid fees net (without VAT) from the price sheet of your grid operator. Your electricity price already holds the standard fee: EOS only adds the difference to NT and HT, with VAT, so nothing counts twice.",
-        "sections": {
-          "st": {
-            "name": "Standard tariff (ST)",
-            "description": "Applies at all times without a window below.",
-            "data": {
-              "st_ct": "Standard ST (ct/kWh net)"
-            }
-          },
-          "nt": {
-            "name": "Low tariff",
-            "description": "Leave empty if there is none.",
-            "data": {
-              "nt_ct": "Low NT (ct/kWh net)",
-              "nt_times": "Times"
-            },
-            "data_description": {
-              "nt_times": "One or more ranges, e.g. 10-14 or 0:00-6:00, 22-24."
-            }
-          },
-          "ht": {
-            "name": "High tariff",
-            "description": "Leave empty if there is none.",
-            "data": {
-              "ht_ct": "High HT (ct/kWh net)",
-              "ht_times": "Times"
-            },
-            "data_description": {
-              "ht_times": "One or more ranges, e.g. 17-21."
-            }
-          }
-        }
-      },
-      "storage_topology": {
-        "title": "PV and storage",
-        "description": "Are PV and storage connected to one device?\n\n- **Hybrid inverter:** the PV modules and the battery are connected to the same inverter (e.g. Huawei SUN2000 with LUNA2000, Fronius GEN24 with BYD, Deye).\n- **Separate:** the battery has its own inverter or is a device of its own (AC-coupled, e.g. a storage next to an existing PV inverter).\n\n\"Don't know\" counts as separate; you can change it later under **Key data**.",
-        "menu_options": {
-          "storage_topology_hybrid": "Yes, one device (hybrid)",
-          "storage_topology_separate": "No, separate",
-          "storage_topology_unknown": "Don't know"
-        }
       }
     },
     "error": {
@@ -2136,7 +2212,7 @@
       },
       "site": {
         "title": "Location",
-        "description": "EOS needs the location for the PV forecast. The yearly consumption helps the consumption forecast.",
+        "description": "**📍 Location**\n\nEOS needs the location for the PV forecast. The yearly consumption helps the consumption forecast.",
         "data": {
           "location": "Location",
           "annual_kwh": "Electricity per year (kWh)"
@@ -2144,7 +2220,7 @@
       },
       "pv": {
         "title": "PV system",
-        "description": "One roof area at a time. 0 kWp if you have no PV. So far: {planes}",
+        "description": "**☀️ PV**\n\nOne roof area at a time. So far: {planes}",
         "data": {
           "kwp": "Power (kWp)",
           "direction": "Direction",
@@ -2159,7 +2235,7 @@
       },
       "tariff": {
         "title": "Electricity price",
-        "description": "What does a kWh from the grid cost you? EOS then charges and consumes when power is cheap. Currently: {current}.",
+        "description": "**💶 Electricity price**\n\nWhat does a kWh from the grid cost you? EOS then charges and consumes when power is cheap. Currently: {current}.",
         "menu_options": {
           "tariff_fixed": "Fixed price",
           "tariff_dynamic": "Dynamic price (exchange)",
@@ -2189,7 +2265,7 @@
       },
       "summary": {
         "title": "Summary",
-        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n\nSubmit writes the settings to EOS and lets EOS plan once.",
+        "description": "**✅ Summary**\n\nThis is written to EOS:\n\n**🏠 House**\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n\n**☀️ PV**\n- {pv}\n\n**💶 Electricity price**\n- {tariff}\n- §14a: {grid_fee}\n- Feed-in: {feedin}\n\n**Submit** writes the settings to EOS and lets EOS plan once.",
         "data": {}
       },
       "result": {
@@ -2202,10 +2278,10 @@
         "description": "Still missing:\n\n{reasons}\n\nWhat do you want to do?",
         "menu_options": {
           "site": "Change location",
-          "pv": "Change PV",
           "tariff": "Change electricity price or feed-in",
           "summary": "Try again",
-          "finish": "Finish anyway"
+          "finish": "Finish anyway",
+          "has_pv": "Change PV"
         }
       },
       "rerun_setup": {
@@ -2283,7 +2359,7 @@
       },
       "feedin": {
         "title": "Feed-in",
-        "description": "What do you get for a kWh that goes into the grid? Currently: {current}.",
+        "description": "**↩️ Feed-in**\n\nWhat do you get for a kWh that goes into the grid? Currently: {current}.",
         "menu_options": {
           "feedin_fixed": "Fixed feed-in tariff",
           "feedin_market": "Direct marketing (exchange price)",
@@ -2313,7 +2389,7 @@
       },
       "grid_fee": {
         "title": "§14a EnWG",
-        "description": "Is a heat pump, wallbox or storage registered with your grid operator as a controllable device under §14a? Then you pay a lower grid fee. Currently: {current}.",
+        "description": "**⚡ Grid fee**\n\nIs a heat pump, wallbox or storage registered with your grid operator as a controllable device under §14a? Then you pay a lower grid fee. Currently: {current}.",
         "menu_options": {
           "grid_fee_none": "No / do not know",
           "grid_fee_modul1": "Module 1 (flat-rate credit)",
@@ -2372,6 +2448,18 @@
               "ht_times": "One or more ranges, e.g. 17-21."
             }
           }
+        }
+      },
+      "has_pv": {
+        "title": "PV system",
+        "description": "**☀️ PV**\n\nDo you have a PV system?",
+        "menu_options": {
+          "has_pv_yes": "Yes",
+          "has_pv_no": "No"
+        },
+        "menu_option_descriptions": {
+          "has_pv_yes": "Then you enter the roof areas (kWp, orientation, tilt).",
+          "has_pv_no": "Without PV there is no PV forecast and no feed-in."
         }
       }
     },
