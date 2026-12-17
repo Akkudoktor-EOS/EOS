@@ -12,7 +12,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .bridge.configuration import DEVICE_OPTIONS, ENTRY_VERSION, global_options, options_from
+from .bridge.configuration import DEVICE_OPTIONS, ENTRY_VERSION, GUIDED_TARIFF, global_options, options_from
 from .bridge.discovery import discovered_url, eos_health, instance_id, same_url
 from .const import DEFAULTS, DOMAIN, GROUPS, LANGUAGES
 from .energy.adapters.eos_api import EOS_TIMEOUT_S, eos_timeout
@@ -27,7 +27,7 @@ from .bridge.first_setup import eos_setup, setup_hardware
 from .energy.eos import guided
 from .energy.sdk.failures import BackendError
 from .flow.energy_prefs import async_suggestions
-from .flow.guided_setup import FirstSetupDevicesMixin, GuidedSetupMixin, answers_from
+from .flow.guided_setup import FirstSetupDevicesMixin, GuidedSetupMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -265,9 +265,9 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
             if not errors:
                 self.values = values
                 loaded = await self.hass.async_add_executor_job(self.loaded_draft)
-                self.answers = answers_from(loaded, self.location())
-                if 'feedin_ct' in self.suggestions:
-                    self.answers['feedin_ct'] = self.suggestions['feedin_ct']
+                self.start_answers(loaded)
+                if 'feedin_ct' in self.suggestions and self.answers['feedin']['kind'] == 'fixed':
+                    self.answers['feedin'] = {'kind': 'fixed', 'price_ct': self.suggestions['feedin_ct']}
                 return await self.async_step_site()
         else:
             self.suggestions = await async_suggestions(self.hass)
@@ -296,7 +296,7 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
         hardware = await self.hass.async_add_executor_job(setup_hardware, options)
         setup = eos_setup(options)
         return await self.hass.async_add_executor_job(guided.run, setup, setup.eos.url, hardware, self.location(),
-                                                      self.answers)
+                                                      self.run_answers())
 
     async def finish(self):
         if self._async_current_entries(include_ignore=False):
@@ -305,7 +305,8 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
         for flow in self._async_in_progress(include_uninitialized=True,
                                             match_context={'source': config_entries.SOURCE_ZEROCONF}):
             self.hass.config_entries.flow.async_abort(flow['flow_id'])
-        return self.async_create_entry(title='EOS Energiezentrale', data=self.global_values(),
+        return self.async_create_entry(title='EOS Energiezentrale',
+                                       data={**self.global_values(), GUIDED_TARIFF: self.stored_tariff()},
                                        subentries=self.subentries_data())
 
     @staticmethod
@@ -331,7 +332,7 @@ class OptionsFlow(GuidedSetupMixin, config_entries.OptionsFlow):
         from .bridge.commissioning import Commissioning
         self.commissioning = Commissioning(coordinator)
         loaded = await self.hass.async_add_executor_job(self.loaded_draft)
-        self.answers = answers_from(loaded, self.location())
+        self.start_answers(loaded, global_options(self.config_entry).get(GUIDED_TARIFF))
         return await self.async_step_site()
 
     def loaded_draft(self):
@@ -351,15 +352,15 @@ class OptionsFlow(GuidedSetupMixin, config_entries.OptionsFlow):
                     return guided.failure(BackendError('Control is active', reason='setup_control_active'))
                 hardware = commissioning.hardware()
                 return guided.run(commissioning.setup, commissioning.setup.eos.url, hardware, self.location(),
-                                  self.answers, commissioning.reset)
+                                  self.run_answers(), commissioning.reset)
         try:
             return await self.hass.async_add_executor_job(run)
         finally:
             await commissioning.coordinator.publish_snapshot()
 
     async def finish(self):
-        # Nothing of the entry changes: the EOS configuration was written.
-        return self.async_create_entry(title='', data=dict(self.config_entry.options))
+        # Only the tariff answers change, to show them again; the EOS configuration was written.
+        return self.async_create_entry(title='', data={**self.config_entry.options, GUIDED_TARIFF: self.stored_tariff()})
 
     async def _step(self, group, user_input):
         if group == "house_sensors" and user_input is not None:

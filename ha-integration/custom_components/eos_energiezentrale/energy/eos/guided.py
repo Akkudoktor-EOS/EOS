@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 
 from ..sdk.failures import BackendError
 from ..sdk.http import request
+from .setup import BIDDING_ZONES, MAX_PRICE_ZONES
 
 _LOGGER = logging.getLogger(__name__)
 # Planning with OHMRAKEL42 takes seconds to a minute on small computers.
@@ -30,7 +31,12 @@ class PlanningFailed(BackendError):
     def __init__(self, message, *, reason, detail=None):
         super().__init__(message, reason=reason)
         self.detail = detail
-BIDDING_ZONES = ('DE-LU', 'AT', 'CH', 'FR', 'NL', 'BE', 'DK1', 'DK2', 'PL', 'CZ')
+DAY_MIN = 1440
+# Example windows for a time-variable tariff set up later: (start, end, offset from the normal price in ct).
+# They are placeholders, shown as example values, never as the tariff of a supplier.
+EXAMPLES = {'night': (('00:00', '05:00', -10),),
+            'heat': (('02:00', '06:00', -10), ('12:00', '16:00', -10), ('17:00', '21:00', 10))}
+MAX_WINDOWS = 4
 # Words in the error of a failed planning and what is missing then.
 HINTS = (('location', ('latitude', 'longitude', 'location')),
          ('pv', ('pvforecast', 'pv forecast', 'planes', 'peakpower')),
@@ -41,7 +47,9 @@ HINTS = (('location', ('latitude', 'longitude', 'location')),
 # Setup fields named by a rejected draft and the topic to fix.
 FIELD_TOPICS = {'latitude': 'location', 'longitude': 'location', 'timezone': 'location', 'planes': 'pv',
                 'pv_provider': 'pv', 'price_provider': 'prices', 'price_zones': 'prices', 'fee_ct': 'prices',
-                'vat_percent': 'prices', 'bidding_zone': 'prices', 'feedin_ct': 'prices', 'weather_provider': 'weather',
+                'vat_percent': 'prices', 'bidding_zone': 'prices', 'feedin_ct': 'prices', 'feedin_provider': 'prices',
+                'feedin_bidding_zone': 'prices', 'feedin_fee_ct': 'prices', 'direct_marketing': 'prices',
+                'tibber_token': 'tibber', 'tibber_home_id': 'tibber', 'fee_zones': 'prices', 'weather_provider': 'weather',
                 'load_provider': 'load', 'annual_kwh': 'load', 'inverter_power_w': 'inverter'}
 
 
@@ -56,6 +64,49 @@ def provider(available, preferred):
     return preferred if preferred in available else (available[:1] or [preferred])[0]
 
 
+def minutes(text):
+    """Minutes after midnight of 'HH:MM' or 'HH:MM:SS'; ValueError otherwise."""
+    parts = str(text).split(':')
+    if len(parts) not in (2, 3) or not all(part.isdigit() for part in parts):
+        raise ValueError('window_time')
+    hour, minute = int(parts[0]), int(parts[1])
+    if hour > 23 or minute > 59:
+        raise ValueError('window_time')
+    return hour * 60 + minute
+
+
+def day_zones(default, windows, key='price_ct'):
+    """Daily zones ``{start, <key>}`` of a default value and windows ``(start, end, value)``.
+
+    A window may cross midnight (end before start); an end of 00:00 is midnight. Windows must not
+    overlap. Raises ValueError with a reason code for an empty or overlapping window.
+    """
+    day = [None] * DAY_MIN
+    for start, end, value in windows:
+        first, last = minutes(start), minutes(end)
+        if first == last:
+            raise ValueError('window_empty')
+        span = range(first, last) if first < last else [*range(first, DAY_MIN), *range(0, last)]
+        for minute in span:
+            if day[minute] is not None:
+                raise ValueError('window_overlap')
+            day[minute] = value
+    zones = []
+    for minute, value in enumerate(default if value is None else value for value in day):
+        if not zones or zones[-1][1] != value:
+            zones.append((minute, value))
+    if len(zones) > 1 and zones[0][1] == zones[-1][1]:
+        zones.pop(0)  # The zone before the first start runs on from the evening.
+    if len(zones) > MAX_PRICE_ZONES:
+        raise ValueError('too_many_windows')
+    return [{'start': f'{minute // 60:02d}:{minute % 60:02d}', key: round(value, 4)} for minute, value in zones]
+
+
+def timed_zones(tariff):
+    """Price zones of a time-variable tariff (default price and its windows)."""
+    return day_zones(tariff['default_ct'], [(row['start'], row['end'], row['price_ct']) for row in tariff['windows']])
+
+
 def fill_draft(loaded, answers):
     """Draft of ``EOSSetup.load`` with the answers of the setup."""
     draft = dict(loaded['draft'])
@@ -66,13 +117,27 @@ def fill_draft(loaded, answers):
     if planes:
         draft['pv_provider'] = provider(providers.get('pvforecast', []), 'PVForecastAkkudoktor')
     tariff = answers['tariff']
-    if tariff['kind'] == 'fixed':
-        draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceFixed'),
-                     price_zones=[{'start': '00:00', 'price_ct': tariff['price_ct']}])
+    if tariff['kind'] in ('fixed', 'timed'):
+        # Gross prices: EOS adds no fees on top.
+        zones = timed_zones(tariff) if tariff['kind'] == 'timed' else [{'start': '00:00', 'price_ct': tariff['price_ct']}]
+        draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceFixed'), price_zones=zones,
+                     fee_ct=0, vat_percent=0)
+    elif tariff['kind'] == 'tibber':
+        # Tibber's price already holds taxes, levies and grid fees.
+        draft.update(price_provider='ElecPriceTibber', fee_ct=0, vat_percent=0,
+                     tibber_token=answers.get('tibber_token') or '', tibber_home_id=tariff.get('home_id') or '')
     else:
         draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceEnergyCharts'),
                      bidding_zone=tariff['bidding_zone'], fee_ct=tariff['fee_ct'], vat_percent=tariff['vat_percent'])
-    draft.update(feedin_provider='FeedInTariffFixed', feedin_ct=answers['feedin_ct'])
+    feedin = answers['feedin']
+    if feedin['kind'] == 'market':
+        source = 'FeedInTariffSMARD' if feedin.get('source') == 'smard' else 'FeedInTariffEnergyCharts'
+        draft.update(feedin_provider=source, feedin_bidding_zone=feedin.get('bidding_zone') or 'DE-LU',
+                     feedin_fee_ct=feedin.get('fee_ct') or 0, direct_marketing=True)
+    else:
+        # No payment (zero feed-in) is a fixed tariff of 0.
+        draft.update(feedin_provider='FeedInTariffFixed', feedin_fee_ct=0, direct_marketing=False,
+                     feedin_ct=feedin['price_ct'] if feedin['kind'] == 'fixed' else 0)
     if answers.get('annual_kwh'):
         draft.update(load_provider=provider(providers.get('load', []), 'LoadAkkudoktor'), annual_kwh=answers['annual_kwh'])
     if draft.get('weather_provider') == 'keep' and not loaded.get('current_providers', {}).get('weather'):

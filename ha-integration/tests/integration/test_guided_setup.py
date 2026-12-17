@@ -99,11 +99,17 @@ class GuidedSetup(HomeAssistantCase):
         result = await self.step(result, {'kwp': 8.5, 'direction': 'south', 'tilt': 35, 'more': True})
         self.assertEqual((result['step_id'], result['description_placeholders']['planes']), ('pv', '8.5 kWp 180°'))
         result = await self.step(result, {'kwp': 4, 'direction': 'west', 'tilt': 20, 'more': False})
-        self.assertEqual(result['step_id'], 'tariff')
-        result = await self.step(result, {'kind': kind, 'feedin_ct': 8.2})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'tariff'))
+        result = await self.step(result, {'next_step_id': 'tariff_' + kind})
         if kind == 'fixed':
-            return await self.step(result, {'price_ct': 32.5})
-        return await self.step(result, {'bidding_zone': 'DE-LU', 'fee_ct': 18, 'vat_percent': 19})
+            result = await self.step(result, {'price_ct': 32.5})
+        else:
+            result = await self.step(result, {'bidding_zone': 'DE-LU', 'fee_ct': 18, 'vat_percent': 19})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'feedin'))
+        result = await self.step(result, {'next_step_id': 'feedin_fixed'})
+        # The feed-in tariff of the energy dashboard is offered.
+        self.assertEqual(next(key for key in result['data_schema'].schema if str(key) == 'price_ct').default(), 8.2)
+        return await self.step(result, {'price_ct': 8.2})
 
     async def add_storage(self, result):
         result = await self.step(result, {'next_step_id': 'storage_user'})
@@ -446,7 +452,8 @@ class Plan(GuidedSetup):
         result = await self.add_appliance(result)
         self.assertEqual(result['description_placeholders']['devices'], 'Keller, E-Auto, Spülmaschine')
         result = await self.step(result, {'next_step_id': 'summary'})
-        self.assertEqual(result['description_placeholders']['tariff'], '32.5 ct/kWh')
+        self.assertEqual((result['description_placeholders']['tariff'], result['description_placeholders']['feedin']),
+                         ('Fester Preis, 32.5 ct/kWh', 'Feste Vergütung, 8.2 ct/kWh'))
         result = await self.apply(result)
         self.assertEqual((result['type'], result['step_id']), ('form', 'result'))
         result = await self.step(result, {})
@@ -579,8 +586,11 @@ class Rerun(GuidedSetup):
         self.assertEqual(result['step_id'], 'site')
         await flow.async_step_site({'location': {'latitude': 50.0, 'longitude': 8.0}, 'annual_kwh': 3000})
         await flow.async_step_pv({'kwp': 6, 'direction': 'east', 'tilt': 30, 'more': False})
-        await flow.async_step_tariff({'kind': 'fixed', 'feedin_ct': 7})
+        result = await flow.async_step_tariff()
+        self.assertEqual(result['type'], 'menu')
         result = await flow.async_step_tariff_fixed({'price_ct': 28})
+        self.assertEqual(result['step_id'], 'feedin')
+        result = await flow.async_step_feedin_fixed({'price_ct': 7})
         self.assertEqual(result['step_id'], 'summary')
         result = await flow.async_step_summary({})
         await flow.apply_task
@@ -589,5 +599,189 @@ class Rerun(GuidedSetup):
         self.assertEqual(result['step_id'], 'result')
         self.assertEqual(self.backend.current['general']['latitude'], 50.0)
         result = await flow.async_step_result({})
-        self.assertEqual((result['type'], result['data']), ('create_entry', dict(self.entry.options)))
+        # Only the tariff answers are added, to show them again; the control is not reloaded for them.
+        self.assertEqual((result['type'], result['data']), ('create_entry', {
+            **self.entry.options, 'guided_tariff': {'tariff': {'kind': 'fixed', 'price_ct': 28.0},
+                                                    'feedin': {'kind': 'fixed', 'price_ct': 7.0}}}))
         self.assertIs(self.entry.state, ConfigEntryState.NOT_LOADED)
+
+
+# Each kind of tariff and feed-in, as the setup answers it, and the EOS settings it must produce.
+PRICES = {
+    'fixed': ({'kind': 'fixed', 'price_ct': 31.0}, {'provider': 'ElecPriceFixed'}),
+    'dynamic': ({'kind': 'dynamic', 'bidding_zone': 'AT', 'fee_ct': 16.0, 'vat_percent': 20.0},
+                {'provider': 'ElecPriceEnergyCharts', 'energycharts': {'bidding_zone': 'AT'}}),
+    'tibber': ({'kind': 'tibber', 'home_id': ''}, {'provider': 'ElecPriceTibber'}),
+    'timed': ({'kind': 'timed', 'default_ct': 30.0, 'windows': [{'start': '22:00', 'end': '05:00', 'price_ct': 18.0},
+                                                               {'start': '17:00', 'end': '20:00', 'price_ct': 40.0}]},
+              {'provider': 'ElecPriceFixed'}),
+}
+FEEDINS = {
+    'fixed': ({'kind': 'fixed', 'price_ct': 7.9}, {'provider': 'FeedInTariffFixed', 'direct_marketing_enabled': False}),
+    'market': ({'kind': 'market', 'source': 'energycharts', 'bidding_zone': 'DE-LU', 'fee_ct': 0.5},
+               {'provider': 'FeedInTariffEnergyCharts', 'energycharts': {'bidding_zone': 'DE-LU'},
+                'direct_marketing_enabled': True}),
+    'smard': ({'kind': 'market', 'source': 'smard', 'fee_ct': 0},
+              {'provider': 'FeedInTariffSMARD', 'direct_marketing_enabled': True}),
+    'none': ({'kind': 'none'}, {'provider': 'FeedInTariffFixed', 'direct_marketing_enabled': False}),
+}
+
+
+def written(backend):
+    return next(payload for method, path, payload in backend.calls if method == 'PUT' and path == '/v1/config')
+
+
+def window_values(sequence):
+    return [(row['start_time'][:5], row['duration'], row['value']) for row in sequence['windows']]
+
+
+class Tariffs(GuidedSetup):
+    def configure(self, answers, token=''):
+        from custom_components.eos_energiezentrale.energy.adapters.eos_api import EOS
+        from custom_components.eos_energiezentrale.energy.eos.setup import EOSSetup
+        self.backend.current['feedintariff']['direct_marketing_enabled'] = False
+        setup = EOSSetup(EOS('http://eos:8503'))
+        location = {'latitude': 48.1, 'longitude': 11.6, 'timezone': 'Europe/Berlin'}
+        full = {'latitude': 48.1, 'longitude': 11.6, 'planes': [guided.plane('PV 1', 8, 180, 30)], 'annual_kwh': 4000,
+                'tibber_token': token, **answers}
+        return guided.configure(setup, [], location, full)
+
+    def test_every_tariff_and_feed_in_writes_the_documented_eos_settings(self):
+        for price, (tariff, price_settings) in PRICES.items():
+            for name, (feedin, feedin_settings) in FEEDINS.items():
+                with self.subTest(price=price, feedin=name):
+                    self.backend.calls.clear()
+                    # The schema check against the EOS API (fixture from EOS 0.4.1) runs in preview.
+                    self.assertTrue(self.configure({'tariff': tariff, 'feedin': feedin})['ok'])
+                    patch_ = written(self.backend)
+                    self.assertEqual({key: patch_['elecprice'][key] for key in price_settings}, price_settings)
+                    self.assertNotIn('tibber', patch_['elecprice'])  # The token EOS holds stays.
+                    self.assertEqual({key: patch_['feedintariff'][key] for key in feedin_settings}, feedin_settings)
+                    fees = patch_['elecfee']['elecfeefixed']
+                    self.assertEqual(patch_['elecfee']['provider'], 'ElecFeeFixed')
+                    consumption, vat = fees['consumption_amt_kwh']['windows'][0]['value'], fees['consumption_percent_amt']['windows'][0]['value']
+                    # Fixed, time-variable and Tibber prices are gross: no fees on top.
+                    self.assertEqual((consumption, vat), (0.16, 20.0) if price == 'dynamic' else (0, 0))
+                    marketer = feedin.get('fee_ct', 0) / 100
+                    self.assertEqual(window_values(fees['feedin_amt_kwh']), [('00:00', 'P1D', marketer)])
+                    self.assertEqual(window_values(fees['feedin_percent_amt']), [('00:00', 'P1D', 0)])
+                    if name in ('fixed', 'none'):
+                        expected = 0.079 if name == 'fixed' else 0
+                        self.assertEqual(patch_['feedintariff']['feedintarifffixed']['feed_in_tariff_amt_kwh']['windows'][0]['value'], expected)
+                    if price == 'timed':
+                        self.assertEqual(window_values(patch_['elecprice']['elecpricefixed']['elecprice_marketprice_amt_kwh']), [
+                            ('00:00', 'PT5H', 0.18), ('05:00', 'PT12H', 0.3), ('17:00', 'PT3H', 0.4),
+                            ('20:00', 'PT2H', 0.3), ('22:00', 'PT2H', 0.18)])
+
+    def test_a_new_tibber_token_reaches_eos_only(self):
+        self.backend.current['elecprice'] = {'provider': 'ElecPriceFixed'}
+        from custom_components.eos_energiezentrale.energy.adapters.eos_api import EOS
+        from custom_components.eos_energiezentrale.energy.eos.setup import EOSSetup
+        answers = {'latitude': 48.1, 'longitude': 11.6, 'planes': [guided.plane('PV 1', 8, 180, 30)], 'annual_kwh': 4000,
+                   'tariff': PRICES['tibber'][0], 'feedin': FEEDINS['fixed'][0], 'tibber_token': 'tibber_pat_abcdef123'}
+        with self.assertLogs('custom_components.eos_energiezentrale', level='DEBUG') as logs:
+            result = guided.run(EOSSetup(EOS('http://eos:8503')), 'http://eos:8503', [],
+                                {'latitude': 48.1, 'longitude': 11.6, 'timezone': 'Europe/Berlin'}, answers)
+        self.assertTrue(result['valid'])
+        self.assertEqual(written(self.backend)['elecprice']['tibber'], {'access_token': 'tibber_pat_abcdef123'})
+        self.assertNotIn('tibber_pat', '\n'.join(logs.output))
+
+    def test_the_saved_tariff_is_shown_again(self):
+        from custom_components.eos_energiezentrale.flow.guided_setup import answers_from
+        location = {'latitude': 1.0, 'longitude': 2.0}
+        for price, (tariff, _) in PRICES.items():
+            for name, (feedin, _) in FEEDINS.items():
+                with self.subTest(price=price, feedin=name):
+                    self.configure({'tariff': tariff, 'feedin': feedin})
+                    from custom_components.eos_energiezentrale.energy.adapters.eos_api import EOS
+                    from custom_components.eos_energiezentrale.energy.eos.setup import EOSSetup
+                    loaded = EOSSetup(EOS('http://eos:8503')).load([], {**location, 'timezone': 'Europe/Berlin'})
+                    shown = answers_from(loaded, location)
+                    expected = {**tariff, 'home_id': ''} if price == 'tibber' else tariff
+                    self.assertEqual(shown['tariff']['kind'], expected['kind'])
+                    if price != 'tibber':
+                        self.assertEqual({key: shown['tariff'][key] for key in expected if key != 'windows'},
+                                         {key: value for key, value in expected.items() if key != 'windows'})
+                    expected_feedin = {**feedin, 'bidding_zone': 'DE-LU'} if feedin['kind'] == 'market' else feedin
+                    self.assertEqual(shown['feedin'], expected_feedin)
+
+    async def until_tariff(self):
+        result = await self.until_house()
+        result = await self.step(result, {'pv_entity': 'sensor.pv_power'})
+        result = await self.step(result, {'location': {'latitude': 48.1, 'longitude': 11.6}, 'annual_kwh': 4500})
+        result = await self.step(result, {'kwp': 8.5, 'direction': 'south', 'tilt': 35, 'more': False})
+        self.assertEqual(set(result['menu_options']), {'tariff_fixed', 'tariff_dynamic', 'tariff_tibber', 'tariff_timed'})
+        return result
+
+    async def test_tibber_asks_for_the_token_in_a_password_field_and_never_stores_it(self):
+        from homeassistant.helpers import selector
+        self.backend.current['elecprice'] = {'provider': 'ElecPriceFixed'}
+        result = await self.step(await self.until_tariff(), {'next_step_id': 'tariff_tibber'})
+        fields = form_fields(result)
+        self.assertEqual(fields['tibber_token'][1].config['type'], selector.TextSelectorType.PASSWORD)
+        self.assertEqual(result['description_placeholders']['token'], 'Trag deinen Token ein.')
+        result = await self.step(result, {})
+        self.assertEqual(result['errors'], {'tibber_token': 'tibber_token_missing'})
+        result = await self.step(result, {'tibber_token': 'has a space'})
+        self.assertEqual(result['errors'], {'tibber_token': 'tibber_token_invalid'})
+        result = await self.step(result, {'tibber_token': 'tibber_pat_abcdef123'})
+        result = await self.step(result, {'next_step_id': 'feedin_none'})
+        result = await self.step(result, {'next_step_id': 'summary'})
+        self.assertEqual(result['description_placeholders']['feedin'], 'Keine Vergütung')
+        result = await self.apply(result)
+        self.assertEqual(self.backend.current['elecprice']['tibber']['access_token'], 'tibber_pat_abcdef123')
+        result = await self.step(result, {})
+        entry = self.created_entry()
+        self.assertNotIn('tibber_pat', json.dumps({**entry.data, **entry.options}))
+        self.assertEqual(entry.data['guided_tariff']['tariff'], {'kind': 'tibber', 'home_id': ''})
+        # The control reads no tariff answers.
+        self.assertNotIn('guided_tariff', entry_options(entry))
+
+    async def test_own_time_windows_are_checked_on_the_page(self):
+        result = await self.step(await self.until_tariff(), {'next_step_id': 'tariff_timed'})
+        self.assertEqual(set(result['menu_options']), {'tariff_timed_custom', 'tariff_timed_later'})
+        result = await self.step(result, {'next_step_id': 'tariff_timed_custom'})
+        self.assertEqual(result['step_id'], 'tariff_windows')
+        result = await self.step(result, {'default_ct': 30})
+        self.assertEqual(result['errors'], {'base': 'no_windows'})
+        result = await self.step(result, {'default_ct': 30, 'window1_start': '00:00:00'})
+        self.assertEqual(result['errors'], {'window1_start': 'window_incomplete'})
+        result = await self.step(result, {'default_ct': 30, 'window1_start': '00:00:00', 'window1_end': '06:00:00', 'window1_ct': 20,
+                                          'window2_start': '05:00:00', 'window2_end': '07:00:00', 'window2_ct': 25})
+        self.assertEqual(result['errors'], {'base': 'window_overlap'})
+        result = await self.step(result, {'default_ct': 30, 'window1_start': '23:00:00', 'window1_end': '05:00:00', 'window1_ct': 20})
+        self.assertEqual(result['step_id'], 'feedin')
+        result = await self.step(result, {'next_step_id': 'feedin_market'})
+        result = await self.step(result, {'source': 'energycharts', 'bidding_zone': 'DE-LU', 'fee_ct': 0.4})
+        result = await self.step(result, {'next_step_id': 'summary'})
+        placeholders = result['description_placeholders']
+        self.assertEqual(placeholders['tariff'], 'Zeitvariabel: 30 ct/kWh, 23:00–05:00 Uhr 20 ct/kWh')
+        self.assertEqual(placeholders['feedin'],
+                         'Direktvermarktung zum Börsenpreis DE-LU (Energy-Charts), abzüglich 0.4 ct/kWh Gebühr')
+
+    async def test_a_time_variable_tariff_set_up_later_uses_marked_example_values(self):
+        result = await self.step(await self.until_tariff(), {'next_step_id': 'tariff_timed'})
+        result = await self.step(result, {'next_step_id': 'tariff_timed_later'})
+        options = fields_of(result, 'example')
+        self.assertEqual([row for row in options.config['options']], ['night', 'heat'])
+        result = await self.step(result, {'example': 'heat', 'normal_ct': 32})
+        result = await self.step(result, {'next_step_id': 'feedin_none'})
+        result = await self.step(result, {'next_step_id': 'summary'})
+        self.assertEqual(result['description_placeholders']['tariff'],
+                         'Zeitvariabel: 32 ct/kWh, 02:00–06:00 Uhr 22 ct/kWh, 12:00–16:00 Uhr 22 ct/kWh, '
+                         '17:00–21:00 Uhr 42 ct/kWh (Beispielwerte, bitte später an deinen Vertrag anpassen)')
+        await self.apply(result)
+        windows = self.backend.current['elecprice']['elecpricefixed']['elecprice_marketprice_amt_kwh']['windows']
+        self.assertEqual([(row['start_time'][:5], row['value']) for row in windows],
+                         [('00:00', .32), ('02:00', .22), ('06:00', .32), ('12:00', .22), ('16:00', .32), ('17:00', .42), ('21:00', .32)])
+
+    def test_example_values_of_a_cheap_night_follow_the_normal_price(self):
+        from custom_components.eos_energiezentrale.flow.guided_setup import tariff_text
+        tariff = {'kind': 'timed', 'example': 'night', 'default_ct': 30.0,
+                  'windows': [{'start': '00:00', 'end': '05:00', 'price_ct': 20.0}]}
+        self.assertEqual(guided.timed_zones(tariff), [{'start': '00:00', 'price_ct': 20.0}, {'start': '05:00', 'price_ct': 30.0}])
+        self.assertIn('example values', tariff_text('en', {'tariff': tariff, 'feedin': {'kind': 'none'}})['tariff'])
+
+
+def fields_of(result, name):
+    return next(value for key, value in result['data_schema'].schema.items() if str(key) == name)

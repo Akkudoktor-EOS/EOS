@@ -51,10 +51,12 @@
       },
       "tariff": {
         "title": "Precio de la electricidad",
-        "description": "EOS carga cuando la electricidad es barata. Precio fijo: siempre igual. Dinámico: precio de mercado que cambia cada hora.",
-        "data": {
-          "kind": "Tarifa",
-          "feedin_ct": "Retribución por vertido (ct/kWh)"
+        "description": "¿Cuánto te cuesta un kWh de la red? EOS carga y consume cuando la electricidad es barata. Ahora: {current}.",
+        "menu_options": {
+          "tariff_fixed": "Precio fijo",
+          "tariff_dynamic": "Precio dinámico (bolsa)",
+          "tariff_tibber": "Tibber",
+          "tariff_timed": "Tarifa por franjas horarias (p. ej. Octopus Go o Heat)"
         }
       },
       "tariff_fixed": {
@@ -104,7 +106,7 @@
           "devices": "Cambiar equipos",
           "site": "Cambiar ubicación",
           "pv": "Cambiar FV",
-          "tariff": "Cambiar precio",
+          "tariff": "Cambiar precio o inyección",
           "summary": "Intentar de nuevo",
           "finish": "Terminar de todos modos"
         }
@@ -1755,6 +1757,89 @@
         "data_description": {
           "auto": "Apagado: EOS solo sugiere. Encendido: EOS lo enciende a la mejor hora."
         }
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS obtiene tus precios de Tibber; ya incluyen impuestos y peajes de red. {token}",
+        "data": {
+          "tibber_token": "Token de Tibber",
+          "home_id": "ID del hogar (opcional)"
+        },
+        "data_description": {
+          "tibber_token": "De developer.tibber.com. Solo se envía a EOS y no se guarda en Home Assistant.",
+          "home_id": "Solo si tienes varios hogares en Tibber."
+        }
+      },
+      "tariff_timed": {
+        "title": "Tarifa por franjas horarias",
+        "description": "Tu precio depende de la hora. Introduce las franjas de tu contrato o configura la tarifa más tarde: hasta entonces EOS usa valores de ejemplo.",
+        "menu_options": {
+          "tariff_timed_custom": "Introducir las franjas de mi contrato",
+          "tariff_timed_later": "Configurar más tarde (con valores de ejemplo)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Valores de ejemplo",
+        "description": "Valores de ejemplo; ajústalos más tarde a tu contrato (Opciones → Ejecutar la configuración de nuevo). Sin precios propios, EOS usa 10 ct/kWh menos que el precio normal para las horas baratas y 10 ct/kWh más para las caras.",
+        "data": {
+          "example": "Ejemplo",
+          "normal_ct": "Precio normal (ct/kWh)",
+          "cheap_ct": "Precio barato (ct/kWh, opcional)",
+          "expensive_ct": "Precio caro (ct/kWh, opcional)"
+        },
+        "data_description": {
+          "example": "Noche barata: 0–5 h barato, para cargar coche y batería. Tarifa de bomba de calor: 2–6 y 12–16 h barato, 17–21 h caro.",
+          "expensive_ct": "Solo en la tarifa de bomba de calor."
+        }
+      },
+      "tariff_windows": {
+        "title": "Precios y horas",
+        "description": "El precio estándar se aplica fuera de las franjas. Introduce inicio, fin y precio de cada franja según tu contrato (con todos los impuestos). Una franja puede pasar de medianoche.",
+        "data": {
+          "default_ct": "Precio estándar (ct/kWh)",
+          "window1_start": "Franja 1: inicio",
+          "window1_end": "Franja 1: fin",
+          "window1_ct": "Franja 1: precio (ct/kWh)",
+          "window2_start": "Franja 2: inicio",
+          "window2_end": "Franja 2: fin",
+          "window2_ct": "Franja 2: precio (ct/kWh)",
+          "window3_start": "Franja 3: inicio",
+          "window3_end": "Franja 3: fin",
+          "window3_ct": "Franja 3: precio (ct/kWh)",
+          "window4_start": "Franja 4: inicio",
+          "window4_end": "Franja 4: fin",
+          "window4_ct": "Franja 4: precio (ct/kWh)"
+        }
+      },
+      "feedin": {
+        "title": "Inyección a red",
+        "description": "¿Cuánto recibes por un kWh que va a la red? Ahora: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Tarifa fija de inyección",
+          "feedin_market": "Comercialización directa (precio de bolsa)",
+          "feedin_none": "Sin compensación (inyección cero)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Tarifa fija de inyección",
+        "description": "El importe por kWh de tu contrato o de tu operador de red.",
+        "data": {
+          "price_ct": "Tarifa (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Comercialización directa",
+        "description": "Recibes el precio de bolsa de cada hora. EOS también planifica la inyección según el precio.",
+        "data": {
+          "source": "Precio de bolsa de",
+          "bidding_zone": "Zona de oferta",
+          "fee_ct": "Comisión del comercializador (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) o SMARD (Agencia Federal de Redes, solo Alemania).",
+          "bidding_zone": "Solo para Energy-Charts. Alemania y Luxemburgo: DE-LU.",
+          "fee_ct": "Se descuenta del precio de bolsa. Si no lo sabes: 0."
+        }
       }
     },
     "error": {
@@ -1823,7 +1908,17 @@
       "pick_sensor": "Elige un sensor.",
       "pick_switch": "Elige un interruptor.",
       "value_rejected": "Este valor no encaja con el equipo. Revísalo.",
-      "other_page_invalid": "Falta un valor en otra página (mediciones o control). Añádelo allí."
+      "other_page_invalid": "Falta un valor en otra página (mediciones o control). Añádelo allí.",
+      "tibber_token_invalid": "Esto no parece un token de Tibber. Cópialo sin espacios.",
+      "tibber_token_missing": "Introduce tu token de Tibber.",
+      "tibber_home_invalid": "El ID del hogar solo tiene letras, cifras y guiones.",
+      "window_incomplete": "Introduce inicio, fin y precio de esta franja, o deja los tres vacíos.",
+      "no_windows": "Introduce al menos una franja; si no, elige «Precio fijo».",
+      "window_empty": "Una franja termina donde empieza. Revisa las horas.",
+      "window_overlap": "Dos franjas se solapan. Revisa las horas.",
+      "too_many_windows": "Demasiados cambios de precio al día. Introduce menos franjas.",
+      "window_time": "Introduce una hora.",
+      "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó."
     },
     "abort": {
       "already_configured": "Ya configurado",
@@ -1956,10 +2051,12 @@
       },
       "tariff": {
         "title": "Precio de la electricidad",
-        "description": "EOS carga cuando la electricidad es barata. Precio fijo: siempre igual. Dinámico: precio de mercado que cambia cada hora.",
-        "data": {
-          "kind": "Tarifa",
-          "feedin_ct": "Retribución por vertido (ct/kWh)"
+        "description": "¿Cuánto te cuesta un kWh de la red? EOS carga y consume cuando la electricidad es barata. Ahora: {current}.",
+        "menu_options": {
+          "tariff_fixed": "Precio fijo",
+          "tariff_dynamic": "Precio dinámico (bolsa)",
+          "tariff_tibber": "Tibber",
+          "tariff_timed": "Tarifa por franjas horarias (p. ej. Octopus Go o Heat)"
         }
       },
       "tariff_fixed": {
@@ -1998,7 +2095,7 @@
         "menu_options": {
           "site": "Cambiar ubicación",
           "pv": "Cambiar FV",
-          "tariff": "Cambiar precio",
+          "tariff": "Cambiar precio o inyección",
           "summary": "Intentar de nuevo",
           "finish": "Terminar de todos modos"
         }
@@ -2006,6 +2103,89 @@
       "rerun_setup": {
         "title": "Volver a ejecutar la configuración",
         "description": "Escribir de nuevo en EOS la ubicación, la FV y el precio, y comprobar el plan."
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS obtiene tus precios de Tibber; ya incluyen impuestos y peajes de red. {token}",
+        "data": {
+          "tibber_token": "Token de Tibber",
+          "home_id": "ID del hogar (opcional)"
+        },
+        "data_description": {
+          "tibber_token": "De developer.tibber.com. Solo se envía a EOS y no se guarda en Home Assistant.",
+          "home_id": "Solo si tienes varios hogares en Tibber."
+        }
+      },
+      "tariff_timed": {
+        "title": "Tarifa por franjas horarias",
+        "description": "Tu precio depende de la hora. Introduce las franjas de tu contrato o configura la tarifa más tarde: hasta entonces EOS usa valores de ejemplo.",
+        "menu_options": {
+          "tariff_timed_custom": "Introducir las franjas de mi contrato",
+          "tariff_timed_later": "Configurar más tarde (con valores de ejemplo)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Valores de ejemplo",
+        "description": "Valores de ejemplo; ajústalos más tarde a tu contrato (Opciones → Ejecutar la configuración de nuevo). Sin precios propios, EOS usa 10 ct/kWh menos que el precio normal para las horas baratas y 10 ct/kWh más para las caras.",
+        "data": {
+          "example": "Ejemplo",
+          "normal_ct": "Precio normal (ct/kWh)",
+          "cheap_ct": "Precio barato (ct/kWh, opcional)",
+          "expensive_ct": "Precio caro (ct/kWh, opcional)"
+        },
+        "data_description": {
+          "example": "Noche barata: 0–5 h barato, para cargar coche y batería. Tarifa de bomba de calor: 2–6 y 12–16 h barato, 17–21 h caro.",
+          "expensive_ct": "Solo en la tarifa de bomba de calor."
+        }
+      },
+      "tariff_windows": {
+        "title": "Precios y horas",
+        "description": "El precio estándar se aplica fuera de las franjas. Introduce inicio, fin y precio de cada franja según tu contrato (con todos los impuestos). Una franja puede pasar de medianoche.",
+        "data": {
+          "default_ct": "Precio estándar (ct/kWh)",
+          "window1_start": "Franja 1: inicio",
+          "window1_end": "Franja 1: fin",
+          "window1_ct": "Franja 1: precio (ct/kWh)",
+          "window2_start": "Franja 2: inicio",
+          "window2_end": "Franja 2: fin",
+          "window2_ct": "Franja 2: precio (ct/kWh)",
+          "window3_start": "Franja 3: inicio",
+          "window3_end": "Franja 3: fin",
+          "window3_ct": "Franja 3: precio (ct/kWh)",
+          "window4_start": "Franja 4: inicio",
+          "window4_end": "Franja 4: fin",
+          "window4_ct": "Franja 4: precio (ct/kWh)"
+        }
+      },
+      "feedin": {
+        "title": "Inyección a red",
+        "description": "¿Cuánto recibes por un kWh que va a la red? Ahora: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Tarifa fija de inyección",
+          "feedin_market": "Comercialización directa (precio de bolsa)",
+          "feedin_none": "Sin compensación (inyección cero)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Tarifa fija de inyección",
+        "description": "El importe por kWh de tu contrato o de tu operador de red.",
+        "data": {
+          "price_ct": "Tarifa (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Comercialización directa",
+        "description": "Recibes el precio de bolsa de cada hora. EOS también planifica la inyección según el precio.",
+        "data": {
+          "source": "Precio de bolsa de",
+          "bidding_zone": "Zona de oferta",
+          "fee_ct": "Comisión del comercializador (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) o SMARD (Agencia Federal de Redes, solo Alemania).",
+          "bidding_zone": "Solo para Energy-Charts. Alemania y Luxemburgo: DE-LU.",
+          "fee_ct": "Se descuenta del precio de bolsa. Si no lo sabes: 0."
+        }
       }
     },
     "error": {
@@ -2048,7 +2228,17 @@
       "reason_prices": "Falta el precio de la electricidad. Elige una tarifa.",
       "reason_inverter": "Un equipo no tiene inversor en EOS.",
       "reason_weather": "Falta la previsión meteorológica.",
-      "reason_load": "Falta la previsión de consumo. Indica el consumo anual."
+      "reason_load": "Falta la previsión de consumo. Indica el consumo anual.",
+      "tibber_token_invalid": "Esto no parece un token de Tibber. Cópialo sin espacios.",
+      "tibber_token_missing": "Introduce tu token de Tibber.",
+      "tibber_home_invalid": "El ID del hogar solo tiene letras, cifras y guiones.",
+      "window_incomplete": "Introduce inicio, fin y precio de esta franja, o deja los tres vacíos.",
+      "no_windows": "Introduce al menos una franja; si no, elige «Precio fijo».",
+      "window_empty": "Una franja termina donde empieza. Revisa las horas.",
+      "window_overlap": "Dos franjas se solapan. Revisa las horas.",
+      "too_many_windows": "Demasiados cambios de precio al día. Introduce menos franjas.",
+      "window_time": "Introduce una hora.",
+      "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó."
     },
     "abort": {
       "not_loaded": "La integración no está en marcha.",
@@ -2693,7 +2883,9 @@
     "tariff_kind": {
       "options": {
         "fixed": "Precio fijo",
-        "dynamic": "Dinámico (precio de mercado)"
+        "dynamic": "Dinámico (precio de bolsa)",
+        "tibber": "Tibber",
+        "timed": "Tarifa por franjas"
       }
     },
     "plugin_choice_battery": {
@@ -2732,6 +2924,42 @@
         "battery": "Batería de casa",
         "inverter": "Inversor",
         "vehicle": "Coche eléctrico"
+      }
+    },
+    "feedin_kind": {
+      "options": {
+        "fixed": "Tarifa fija",
+        "market": "Comercialización directa",
+        "none": "Sin compensación"
+      }
+    },
+    "feedin_source": {
+      "options": {
+        "energycharts": "Energy-Charts",
+        "smard": "SMARD"
+      }
+    },
+    "timed_example": {
+      "options": {
+        "night": "Ejemplo: noche barata (p. ej. Go)",
+        "heat": "Ejemplo: tarifa de bomba de calor con franja de mediodía y de noche (p. ej. Heat)"
+      }
+    },
+    "summary_text": {
+      "options": {
+        "example": "{tariff} (valores de ejemplo, ajústalos más tarde a tu contrato)",
+        "tariff_fixed": "Precio fijo, {price} ct/kWh",
+        "tariff_dynamic": "Precio de bolsa {zone} más {fee} ct/kWh y {vat} % de IVA",
+        "tariff_tibber": "Tibber (precios con todos los impuestos)",
+        "tariff_timed": "Por franjas: {price} ct/kWh, {windows}",
+        "window": "{start}–{end} h {price} ct/kWh",
+        "feedin_fixed": "Tarifa fija, {price} ct/kWh",
+        "feedin_none": "Sin compensación",
+        "feedin_market_energycharts": "Comercialización directa a precio de bolsa {zone} (Energy-Charts)",
+        "feedin_market_smard": "Comercialización directa a precio de bolsa (SMARD)",
+        "feedin_marketer_fee": "{sold}, menos {fee} ct/kWh de comisión",
+        "token_stored": "EOS ya tiene un token. Deja el campo vacío para conservarlo.",
+        "token_missing": "Introduce tu token."
       }
     }
   },

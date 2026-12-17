@@ -601,6 +601,10 @@
           },
           "energycharts": {
             "$ref": "#/components/schemas/ElecPriceEnergyChartsCommonSettings"
+          },
+          "tibber": {
+            "$ref": "#/components/schemas/ElecPriceTibberCommonSettings",
+            "description": "Tibber electricity price provider settings."
           }
         },
         "type": "object"
@@ -657,6 +661,20 @@
           },
           "feedintarifffixed": {
             "$ref": "#/components/schemas/FeedInTariffFixedCommonSettings-Input"
+          },
+          "direct_marketing_enabled": {
+            "type": "boolean",
+            "title": "Direct Marketing Enabled",
+            "description": "Enable export-aware OHMRAKEL42 optimization. Sale revenues remain those of the configured feed-in provider or explicit forecast; purchase prices never replace them.",
+            "default": false
+          },
+          "energycharts": {
+            "$ref": "#/components/schemas/FeedInTariffEnergyChartsCommonSettings",
+            "description": "EnergyCharts feed in tariff provider settings."
+          },
+          "smard": {
+            "$ref": "#/components/schemas/FeedInTariffSMARDCommonSettings",
+            "description": "SMARD feed in tariff provider settings."
           }
         },
         "type": "object"
@@ -868,6 +886,64 @@
           }
         },
         "type": "object"
+      },
+      "ElecPriceTibberCommonSettings": {
+        "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Token",
+            "description": "Tibber API access token.",
+            "examples": [
+              "tibber_pat_..."
+            ]
+          },
+          "home_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Id",
+            "description": "Optional Tibber home id. If omitted, the first home with a subscription is used.",
+            "examples": [
+              "00000000-0000-0000-0000-000000000000"
+            ]
+          }
+        },
+        "type": "object",
+        "title": "ElecPriceTibberCommonSettings",
+        "description": "Common settings for the Tibber electricity price provider."
+      },
+      "FeedInTariffEnergyChartsCommonSettings": {
+        "properties": {
+          "bidding_zone": {
+            "$ref": "#/components/schemas/EnergyChartsBiddingZones",
+            "description": "Bidding Zone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'",
+            "default": "DE-LU",
+            "examples": [
+              "DE-LU"
+            ]
+          }
+        },
+        "type": "object",
+        "title": "FeedInTariffEnergyChartsCommonSettings",
+        "description": "Common settings for Energy-Charts feed-in tariff provider."
+      },
+      "FeedInTariffSMARDCommonSettings": {
+        "properties": {},
+        "type": "object",
+        "title": "FeedInTariffSMARDCommonSettings",
+        "description": "Settings for SMARD feed-in prices shared with ``elecprice.smard``."
       }
     }
   }

@@ -6,7 +6,7 @@ import json
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from custom_components.eos_energiezentrale.energy.eos.setup import duration_seconds
+from custom_components.eos_energiezentrale.energy.eos.setup import MASK, duration_seconds, secret
 from helpers.common import FIXTURES
 
 API = json.loads((FIXTURES/'eos_setup_api.json').read_text(encoding='utf-8'))
@@ -18,6 +18,8 @@ LOCATION = {'latitude': 0., 'longitude': 0., 'timezone': 'Europe/Berlin'}
 
 def merge(target, changes):
     for key, value in changes.items():
+        if secret(key) and value == MASK:
+            continue  # EOS keeps the stored secret when its mask comes back.
         if isinstance(value, dict):
             if not isinstance(target.get(key), dict):
                 target[key] = {}
@@ -115,8 +117,17 @@ class Backend:
                     for value in node:
                         defaults(value)
             defaults(response)
-            return response
+            return masked(response)
         raise AssertionError((method, path))
+
+
+def masked(node):
+    """The configuration as the EOS REST API returns it: every secret masked."""
+    if isinstance(node, dict):
+        return {key: MASK if secret(key) and isinstance(value, str) and value else masked(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [masked(value) for value in node]
+    return node
 
 
 def eos_time(value):

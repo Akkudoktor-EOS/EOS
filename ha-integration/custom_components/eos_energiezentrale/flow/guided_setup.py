@@ -11,12 +11,13 @@ the entry is created.
 import asyncio
 from functools import partial
 import logging
+import re
 from types import MappingProxyType
 
 import probatio as vol
 from homeassistant.helpers import selector
 
-from ..bridge.configuration import APPLIANCE, ENTRY_VERSION, STORAGE, VEHICLE, options_from
+from ..bridge.configuration import APPLIANCE, ENTRY_VERSION, GUIDED_TARIFF, STORAGE, VEHICLE, options_from
 from ..energy.control.appliances import validate as validate_appliance
 from ..energy.eos import guided
 from ..energy.sdk.failures import BackendError
@@ -27,7 +28,17 @@ _LOGGER = logging.getLogger(__name__)
 DIRECTIONS = {'north': 0, 'north_east': 45, 'east': 90, 'south_east': 135, 'south': 180,
               'south_west': 225, 'west': 270, 'north_west': 315}
 MAX_PLANES = 6
-DEFAULT_ANSWERS = {'annual_kwh': 4000, 'planes': [], 'tariff': {'kind': 'fixed', 'price_ct': 30.0}, 'feedin_ct': 8.0}
+DEFAULT_ANSWERS = {'annual_kwh': 4000, 'planes': [], 'tariff': {'kind': 'fixed', 'price_ct': 30.0},
+                   'feedin': {'kind': 'fixed', 'price_ct': 8.0}}
+TARIFF_KINDS = ('fixed', 'dynamic', 'tibber', 'timed')
+FEEDIN_KINDS = ('fixed', 'market', 'none')
+FEEDIN_SOURCES = ('energycharts', 'smard')
+TIMED_CHOICES = ('custom', 'later')
+EXAMPLE_KINDS = ('night', 'heat')
+# Tariff answers kept in the entry (never the Tibber token), to show them again.
+STORED_ANSWERS = ('tariff', 'feedin')
+TIBBER_TOKEN = re.compile(r'[A-Za-z0-9_.:+/=-]{8,512}\Z')
+TIBBER_HOME = re.compile(r'[A-Za-z0-9-]{0,64}\Z')
 
 
 def direction(azimuth):
@@ -40,25 +51,99 @@ def choice(options, key):
                                                                  mode=selector.SelectSelectorMode.DROPDOWN))
 
 
-def answers_from(loaded, location):
-    """Answers prefilled from what EOS already has, else from Home Assistant."""
-    draft = (loaded or {}).get('draft') or {}
+def timed_from_zones(zones):
+    """A time-variable tariff from daily price zones: the longest price is the default."""
+    starts = [guided.minutes(zone['start']) for zone in zones]
+    lengths = [((starts[(index + 1) % len(starts)] - start) % guided.DAY_MIN) or guided.DAY_MIN
+               for index, start in enumerate(starts)]
+    totals = {}
+    for zone, length in zip(zones, lengths):
+        totals[zone['price_ct']] = totals.get(zone['price_ct'], 0) + length
+    default = max(totals, key=totals.get)
+    windows = [{'start': zone['start'], 'end': zones[(index + 1) % len(zones)]['start'], 'price_ct': zone['price_ct']}
+               for index, zone in enumerate(zones) if zone['price_ct'] != default]
+    if len(windows) > guided.MAX_WINDOWS:
+        return None
+    return {'kind': 'timed', 'default_ct': default, 'windows': windows}
+
+
+def stored_answers(value):
+    """Tariff answers of the entry, as far as they are well formed."""
+    value = value if isinstance(value, dict) else {}
+    result = {}
+    tariff, feedin = value.get('tariff'), value.get('feedin')
+    if isinstance(tariff, dict) and tariff.get('kind') in TARIFF_KINDS:
+        if tariff['kind'] != 'timed' or (isinstance(tariff.get('windows'), list)
+                                         and len(tariff['windows']) <= guided.MAX_WINDOWS):
+            result['tariff'] = tariff
+    if isinstance(feedin, dict) and feedin.get('kind') in FEEDIN_KINDS:
+        result['feedin'] = feedin
+    return result
+
+
+def answers_from(loaded, location, stored=None):
+    """Answers prefilled from what EOS already has, else from Home Assistant.
+
+    Stored answers of an earlier guided setup add what EOS cannot show (example values to adapt later)
+    as long as they still describe the tariff EOS has.
+    """
+    loaded = loaded or {}
+    draft = loaded.get('draft') or {}
+    current = loaded.get('current_providers') or {}
     answers = {**DEFAULT_ANSWERS, 'latitude': location['latitude'], 'longitude': location['longitude']}
     if draft.get('latitude') is not None and draft.get('longitude') is not None:
         answers.update(latitude=draft['latitude'], longitude=draft['longitude'])
     answers['planes'] = [guided.plane(row.get('name') or f'PV {index}', row['peakpower'], row['surface_azimuth'], row['surface_tilt'])
                          for index, row in enumerate(draft.get('planes') or (), 1)
                          if all(isinstance(row.get(key), (int, float)) for key in ('peakpower', 'surface_azimuth', 'surface_tilt'))]
-    if draft.get('price_provider') == 'ElecPriceEnergyCharts' or (loaded or {}).get('current_providers', {}).get('elecprice') == 'ElecPriceEnergyCharts':
+    price = draft.get('price_provider') if draft.get('price_provider') != 'keep' else current.get('elecprice')
+    if price == 'ElecPriceEnergyCharts':
         answers['tariff'] = {'kind': 'dynamic', 'bidding_zone': draft.get('bidding_zone') or 'DE-LU',
                              'fee_ct': draft.get('fee_ct') or 0.0, 'vat_percent': draft.get('vat_percent', 19)}
+    elif price == 'ElecPriceTibber':
+        answers['tariff'] = {'kind': 'tibber', 'home_id': ''}
     elif draft.get('price_zones'):
-        answers['tariff'] = {'kind': 'fixed', 'price_ct': draft['price_zones'][0].get('price_ct', 30.0)}
-    if isinstance(draft.get('feedin_ct'), (int, float)):
-        answers['feedin_ct'] = round(draft['feedin_ct'], 2)
+        zones = draft['price_zones']
+        answers['tariff'] = (timed_from_zones(zones) if len(zones) > 1 else None) or {
+            'kind': 'fixed', 'price_ct': zones[0].get('price_ct', 30.0)}
+    feedin = current.get('feedintariff')
+    if feedin in ('FeedInTariffEnergyCharts', 'FeedInTariffSMARD'):
+        answers['feedin'] = {'kind': 'market', 'source': 'smard' if feedin == 'FeedInTariffSMARD' else 'energycharts',
+                             'bidding_zone': draft.get('feedin_bidding_zone') or 'DE-LU',
+                             'fee_ct': round(draft.get('feedin_fee_ct') or 0, 2)}
+    elif isinstance(draft.get('feedin_ct'), (int, float)):
+        answers['feedin'] = ({'kind': 'none'} if feedin == 'FeedInTariffFixed' and draft['feedin_ct'] == 0
+                             else {'kind': 'fixed', 'price_ct': round(draft['feedin_ct'], 2)})
     if isinstance(draft.get('annual_kwh'), (int, float)) and draft['annual_kwh'] > 0:
         answers['annual_kwh'] = draft['annual_kwh']
+    for key, value in stored_answers(stored).items():
+        if value.get('kind') == answers[key].get('kind'):
+            answers[key] = value
     return answers
+
+
+def tariff_text(language, answers):
+    """The tariff of the summary in plain words (file access: executor)."""
+    texts = {**_translations('en')['selector']['summary_text']['options'],
+             **_translations(language).get('selector', {}).get('summary_text', {}).get('options', {})}
+    tariff, feedin = answers['tariff'], answers['feedin']
+    if tariff['kind'] == 'timed':
+        windows = ', '.join(texts['window'].format(start=row['start'][:5], end=row['end'][:5], price=f"{row['price_ct']:g}")
+                            for row in tariff['windows'])
+        price = texts['tariff_timed'].format(price=f"{tariff['default_ct']:g}", windows=windows)
+        if tariff.get('example'):
+            price = texts['example'].format(tariff=price)
+    else:
+        price = texts['tariff_' + tariff['kind']].format(
+            price=f"{tariff.get('price_ct', 0):g}", zone=tariff.get('bidding_zone', ''),
+            fee=f"{tariff.get('fee_ct', 0):g}", vat=f"{tariff.get('vat_percent', 0):g}")
+    if feedin['kind'] == 'market':
+        sold = texts['feedin_market_' + feedin.get('source', 'energycharts')].format(zone=feedin.get('bidding_zone', ''))
+        if feedin.get('fee_ct'):
+            sold = texts['feedin_marketer_fee'].format(sold=sold, fee=f"{feedin['fee_ct']:g}")
+    else:
+        sold = texts['feedin_' + feedin['kind']].format(price=f"{feedin.get('price_ct', 0):g}")
+    return {'tariff': price, 'feedin': sold}
 
 
 class GuidedSetupMixin:
@@ -111,47 +196,186 @@ class GuidedSetupMixin:
         return self.async_show_form(step_id='pv', data_schema=vol.Schema(fields), errors=errors,
                                     description_placeholders={'planes': summary})
 
+    tibber_token = ''
+    token_stored = False
+
+    def start_answers(self, loaded, stored=None):
+        """Answers for a new run of the setup; the Tibber token is never kept."""
+        self.answers = answers_from(loaded, self.location(), stored)
+        self.token_stored = bool((loaded or {}).get('tibber_token_stored'))
+        self.tibber_token = ''
+
+    def run_answers(self):
+        """The answers for EOS, with a newly entered Tibber token."""
+        return {**self.answers, 'tibber_token': self.tibber_token}
+
+    def stored_tariff(self):
+        """Tariff answers to keep in the entry; no token."""
+        return {key: self.answers[key] for key in STORED_ANSWERS if key in self.answers}
+
     async def async_step_tariff(self, user_input=None):
-        tariff = self.answers['tariff']
-        if user_input is not None:
-            self.answers['feedin_ct'] = float(user_input.get('feedin_ct', self.answers['feedin_ct']))
-            if user_input.get('kind') == 'dynamic':
-                return await self.async_step_tariff_dynamic()
-            return await self.async_step_tariff_fixed()
-        return self.async_show_form(step_id='tariff', data_schema=vol.Schema({
-            vol.Required('kind', default=tariff['kind']): choice(('fixed', 'dynamic'), 'tariff_kind'),
-            vol.Required('feedin_ct', default=self.answers['feedin_ct']): number(0, 100, 0.01, 'ct/kWh')}))
+        """What a kWh from the grid costs: a menu of the kinds of tariff."""
+        return await self.tariff_menu('tariff', [f'tariff_{kind}' for kind in TARIFF_KINDS], 'tariff_kind',
+                                      self.answers['tariff']['kind'])
+
+    async def tariff_menu(self, step, options, labels, current):
+        from .menus import show_menu
+        language = flow_language(self)
+        label = await self.hass.async_add_executor_job(selector_label, language, labels, current)
+        return await show_menu(self, self.translation_section, step, options, placeholders={'current': label})
 
     async def async_step_tariff_fixed(self, user_input=None):
+        tariff = self.answers['tariff']
         if user_input is not None:
             self.answers['tariff'] = {'kind': 'fixed', 'price_ct': float(user_input['price_ct'])}
-            return await self.after_tariff()
+            return await self.after_price()
         return self.async_show_form(step_id='tariff_fixed', data_schema=vol.Schema({
-            vol.Required('price_ct', default=self.answers['tariff'].get('price_ct', 30.0)): number(0, 200, 0.01, 'ct/kWh')}))
+            vol.Required('price_ct', default=tariff.get('price_ct', 30.0)): number(0, 200, 0.01, 'ct/kWh')}))
 
     async def async_step_tariff_dynamic(self, user_input=None):
         tariff = self.answers['tariff']
         if user_input is not None:
             self.answers['tariff'] = {'kind': 'dynamic', 'bidding_zone': user_input['bidding_zone'],
                                       'fee_ct': float(user_input['fee_ct']), 'vat_percent': float(user_input['vat_percent'])}
-            return await self.after_tariff()
+            return await self.after_price()
         return self.async_show_form(step_id='tariff_dynamic', data_schema=vol.Schema({
             vol.Required('bidding_zone', default=tariff.get('bidding_zone', 'DE-LU')):
                 selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
             vol.Required('fee_ct', default=tariff.get('fee_ct', 15.0)): number(0, 200, 0.01, 'ct/kWh'),
             vol.Required('vat_percent', default=tariff.get('vat_percent', 19)): number(0, 30, 1, '%')}))
 
+    async def async_step_tariff_tibber(self, user_input=None):
+        """Tibber: EOS reads the prices with the token; it goes to EOS only, never into Home Assistant."""
+        tariff = self.answers['tariff']
+        errors = {}
+        if user_input is not None:
+            token = str(user_input.get('tibber_token') or '').strip()
+            home = str(user_input.get('home_id') or '').strip()
+            if token and not TIBBER_TOKEN.fullmatch(token):
+                errors['tibber_token'] = 'tibber_token_invalid'
+            elif not token and not self.token_stored and not self.tibber_token:
+                errors['tibber_token'] = 'tibber_token_missing'
+            if not TIBBER_HOME.fullmatch(home):
+                errors['home_id'] = 'tibber_home_invalid'
+            if not errors:
+                self.tibber_token = token or self.tibber_token
+                self.answers['tariff'] = {'kind': 'tibber', 'home_id': home}
+                return await self.after_price()
+        known = self.token_stored or bool(self.tibber_token)
+        note = await self.hass.async_add_executor_job(selector_label, flow_language(self), 'summary_text',
+                                                      'token_stored' if known else 'token_missing')
+        home = tariff.get('home_id') if tariff.get('kind') == 'tibber' else ''
+        return self.async_show_form(step_id='tariff_tibber', errors=errors, description_placeholders={'token': note},
+                                    data_schema=vol.Schema({
+            # Never prefilled: the token is not read back from EOS.
+            vol.Optional('tibber_token'): selector.TextSelector(selector.TextSelectorConfig(
+                type=selector.TextSelectorType.PASSWORD)),
+            vol.Optional('home_id', description={'suggested_value': home} if home else {}): selector.TextSelector()}))
+
+    async def async_step_tariff_timed(self, user_input=None):
+        """Time-variable tariff: own windows now, or example values to adapt later."""
+        return await self.tariff_menu('tariff_timed', [f'tariff_timed_{choice}' for choice in TIMED_CHOICES],
+                                      'tariff_kind', 'timed')
+
+    async def async_step_tariff_timed_custom(self, user_input=None):
+        tariff = self.answers['tariff']
+        self.timed = (tariff if tariff.get('kind') == 'timed' and not tariff.get('example')
+                      else {'kind': 'timed', 'default_ct': None, 'windows': []})
+        return await self.async_step_tariff_windows()
+
+    async def async_step_tariff_timed_later(self, user_input=None):
+        """Example windows around the normal price, marked as examples until the user adapts them."""
+        tariff = self.answers['tariff']
+        if user_input is not None:
+            example, normal = user_input['example'], float(user_input['normal_ct'])
+            cheap, expensive = user_input.get('cheap_ct'), user_input.get('expensive_ct')
+            prices = {-10: max(0.0, normal - 10) if cheap in (None, '') else float(cheap),
+                      10: normal + 10 if expensive in (None, '') else float(expensive)}
+            self.answers['tariff'] = {'kind': 'timed', 'example': example, 'default_ct': normal, 'windows': [
+                {'start': start, 'end': end, 'price_ct': prices[offset]} for start, end, offset in guided.EXAMPLES[example]]}
+            return await self.after_price()
+        return self.async_show_form(step_id='tariff_timed_later', data_schema=vol.Schema({
+            vol.Required('example', default=tariff.get('example') or 'night'): choice(EXAMPLE_KINDS, 'timed_example'),
+            vol.Required('normal_ct', default=tariff.get('default_ct') or tariff.get('price_ct') or 30.0):
+                number(0, 200, 0.01, 'ct/kWh'),
+            vol.Optional('cheap_ct'): number(0, 200, 0.01, 'ct/kWh'),
+            vol.Optional('expensive_ct'): number(0, 200, 0.01, 'ct/kWh')}))
+
+    async def async_step_tariff_windows(self, user_input=None):
+        timed = getattr(self, 'timed', None) or {'kind': 'timed', 'default_ct': None, 'windows': []}
+        errors = {}
+        if user_input is not None:
+            windows = []
+            for index in range(1, guided.MAX_WINDOWS + 1):
+                values = [user_input.get(f'window{index}_{part}') for part in ('start', 'end', 'ct')]
+                if all(value in (None, '') for value in values):
+                    continue
+                if any(value in (None, '') for value in values):
+                    errors[f'window{index}_start'] = 'window_incomplete'
+                    continue
+                windows.append({'start': values[0][:5], 'end': values[1][:5], 'price_ct': float(values[2])})
+            if not windows and not errors:
+                errors['base'] = 'no_windows'
+            if not errors:
+                tariff = {'kind': 'timed', 'default_ct': float(user_input['default_ct']), 'windows': windows}
+                try:
+                    guided.timed_zones(tariff)
+                except ValueError as error:
+                    errors['base'] = str(error)
+                else:
+                    self.answers['tariff'] = tariff
+                    return await self.after_price()
+        fields = {vol.Required('default_ct', **suggest(timed.get('default_ct'))): number(0, 200, 0.01, 'ct/kWh')}
+        rows = timed.get('windows') or []
+        for index in range(1, guided.MAX_WINDOWS + 1):
+            row = rows[index - 1] if index <= len(rows) else {}
+            fields[vol.Optional(f'window{index}_start', **suggest(clock(row.get('start'))))] = selector.TimeSelector()
+            fields[vol.Optional(f'window{index}_end', **suggest(clock(row.get('end'))))] = selector.TimeSelector()
+            fields[vol.Optional(f'window{index}_ct', **suggest(row.get('price_ct')))] = number(0, 200, 0.01, 'ct/kWh')
+        return self.async_show_form(step_id='tariff_windows', data_schema=vol.Schema(fields), errors=errors)
+
+    async def after_price(self):
+        return await self.async_step_feedin()
+
+    async def async_step_feedin(self, user_input=None):
+        """What a kWh fed into the grid earns."""
+        return await self.tariff_menu('feedin', [f'feedin_{kind}' for kind in FEEDIN_KINDS], 'feedin_kind',
+                                      self.answers['feedin']['kind'])
+
+    async def async_step_feedin_fixed(self, user_input=None):
+        feedin = self.answers['feedin']
+        if user_input is not None:
+            self.answers['feedin'] = {'kind': 'fixed', 'price_ct': float(user_input['price_ct'])}
+            return await self.after_tariff()
+        return self.async_show_form(step_id='feedin_fixed', data_schema=vol.Schema({
+            vol.Required('price_ct', default=feedin.get('price_ct', 8.0)): number(0, 100, 0.01, 'ct/kWh')}))
+
+    async def async_step_feedin_market(self, user_input=None):
+        feedin = self.answers['feedin']
+        if user_input is not None:
+            self.answers['feedin'] = {'kind': 'market', 'source': user_input['source'],
+                                      'bidding_zone': user_input.get('bidding_zone') or 'DE-LU',
+                                      'fee_ct': float(user_input.get('fee_ct') or 0)}
+            return await self.after_tariff()
+        return self.async_show_form(step_id='feedin_market', data_schema=vol.Schema({
+            vol.Required('source', default=feedin.get('source', 'energycharts')): choice(FEEDIN_SOURCES, 'feedin_source'),
+            vol.Required('bidding_zone', default=feedin.get('bidding_zone', 'DE-LU')):
+                selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
+            vol.Required('fee_ct', default=feedin.get('fee_ct', 0.0)): number(0, 20, 0.01, 'ct/kWh')}))
+
+    async def async_step_feedin_none(self, user_input=None):
+        self.answers['feedin'] = {'kind': 'none'}
+        return await self.after_tariff()
+
     async def after_tariff(self):
         return await self.async_step_summary()
 
-    def summary_placeholders(self):
-        tariff = self.answers['tariff']
+    async def summary_placeholders(self):
+        words = await self.hass.async_add_executor_job(tariff_text, flow_language(self), self.answers)
         return {'location': f"{self.answers['latitude']:.3f}, {self.answers['longitude']:.3f}",
                 'annual_kwh': str(self.answers['annual_kwh']),
                 'pv': ', '.join(f"{row['peakpower']:g} kWp" for row in self.answers['planes']) or '–',
-                'tariff': (f"{tariff['price_ct']:g} ct/kWh" if tariff['kind'] == 'fixed'
-                           else f"{tariff['bidding_zone']} + {tariff['fee_ct']:g} ct/kWh, {tariff['vat_percent']:g} %"),
-                'feedin': f"{self.answers['feedin_ct']:g} ct/kWh", 'devices': self.device_names() or '–'}
+                **words, 'devices': self.device_names() or '–'}
 
     def device_names(self):
         return ''
@@ -161,7 +385,7 @@ class GuidedSetupMixin:
             self.apply_task = None
             return await self.async_step_apply()
         return self.async_show_form(step_id='summary', data_schema=vol.Schema({}),
-                                    description_placeholders=self.summary_placeholders())
+                                    description_placeholders=await self.summary_placeholders())
 
     async def async_step_apply(self, user_input=None):
         if self.apply_task is None:
@@ -194,6 +418,23 @@ class GuidedSetupMixin:
 
     async def async_step_finish(self, user_input=None):
         return await self.finish()
+
+
+def clock(value):
+    """'HH:MM' as Home Assistant's time selector shows it."""
+    return f'{value}:00' if isinstance(value, str) and len(value) == 5 else value
+
+
+def suggest(value):
+    """Marker arguments that offer a value without forcing it."""
+    return {'description': {'suggested_value': value}} if value not in (None, '') else {}
+
+
+def selector_label(language, key, option):
+    """The translated label of a selector option (file access: executor)."""
+    english = _translations('en').get('selector', {}).get(key, {}).get('options', {})
+    texts = _translations(language).get('selector', {}).get(key, {}).get('options', {})
+    return texts.get(option) or english.get(option) or option
 
 
 def reason_text(language, outcome):

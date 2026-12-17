@@ -317,13 +317,35 @@ Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
 | Messwerte des Hauses | PV-Leistung, Netzleistung, Hausverbrauch | Vorschläge aus dem Energie-Dashboard (Leistungssensoren). Leere Felder darf ein Gerät-Plugin liefern. |
 | Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
 | PV-Anlage | je Fläche kWp, Ausrichtung, Neigung | 0 kWp ohne PV. Ausrichtung als Himmelsrichtung (Süd = 180°). |
-| Strompreis | fest oder dynamisch, Einspeisevergütung | Fest: Preis mit allen Abgaben. Dynamisch: Börsenpreis (Preiszone) mit Aufschlag und Mehrwertsteuer. Die Einspeisevergütung kommt aus dem Energie-Dashboard, wenn dort eine steht. |
+| Strompreis | Menü: fester Preis, dynamischer Preis, Tibber, zeitvariabler Tarif | Siehe [Strompreis und Einspeisung](#strompreis-und-einspeisung). |
+| Einspeisung | Menü: feste Vergütung, Direktvermarktung, keine Vergütung | Die feste Vergütung ist aus dem Energie-Dashboard vorbelegt, wenn dort eine steht. |
 | Geräte | Speicher, Fahrzeug, Haushaltsgerät | Dieselben kleinen Seiten wie auf der Integrationsseite (siehe [Geräte Seite für Seite](#geräte-seite-für-seite)). Geräte stehen mit Hersteller in der Liste; vorgewählt ist ein Speicher, der zu einer vorhandenen Integration oder zum Akku im Energie-Dashboard passt, sonst „Anderer Speicher über Home Assistant“. Die Speichergröße schlägt die Einrichtung nur vor, wenn das Energie-Dashboard sie für den Akku kennt (Größe in kWh oder Sensor der nutzbaren Kapazität, 0,5–200 kWh); sonst bleibt das Pflichtfeld leer, die Größe steht im Datenblatt. Jeder Wert des gewählten Geräts ist ein eigenes Feld mit kurzer Erklärung; Zuordnungen für Experten stehen eingeklappt unter **Erweitert**. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
 | Zusammenfassung | – | Zeigt, was in EOS eingetragen wird. |
 | Ergebnis | – | Die Einrichtung schreibt die Einstellungen über den [EOS-Einrichtungsassistenten](docs/EOS_SETUP.md) in EOS, lässt EOS einmal planen und prüft, ob jeder Speicher und jedes Fahrzeug Anweisungen hat. Sie meldet **Plan ist gültig** oder nennt, was fehlt, und bietet den passenden Schritt zum Ändern an. **Trotzdem fertigstellen** legt die Integration auch ohne gültigen Plan an. |
 
 Panelsprache (`auto`: Sprache von Home Assistant) und Wartezeit auf EOS (10 s)
 stehen nur in den Optionen unter **Sprache & Wartezeit (Experte)**.
+
+#### Strompreis und Einspeisung
+
+Die Einrichtung schreibt den Tarif über den [EOS-Einrichtungsassistenten](docs/EOS_SETUP.md) in EOS
+(Schlüssel aus `elecprice`, `elecfee`, `feedintariff` von EOS):
+
+| Auswahl | Fragt | In EOS |
+|---|---|---|
+| Fester Preis | Preis mit allen Steuern und Abgaben | `elecprice.provider: ElecPriceFixed`, ein Tagesfenster; Gebühren 0 |
+| Dynamischer Preis | Preiszone, Aufschlag (Netzentgelt, Abgaben, Marge), Mehrwertsteuer | `ElecPriceEnergyCharts` mit `energycharts.bidding_zone`; Aufschlag und Mehrwertsteuer in `elecfee.elecfeefixed.consumption_amt_kwh` / `consumption_percent_amt` |
+| Tibber | Token (Passwortfeld), Zuhause-ID optional | `ElecPriceTibber` mit `tibber.access_token`; Gebühren 0, weil Tibbers Preis Steuern und Netzentgelt enthält. Der Token geht nur an EOS; Home Assistant speichert ihn nicht, das Protokoll nennt ihn nicht. Hat EOS schon einen, bleibt das Feld leer. |
+| Zeitvariabler Tarif, eigene Zeitfenster | normaler Preis und bis zu vier Fenster (Beginn, Ende, Preis; über Mitternacht erlaubt, ohne Überschneidung) | `ElecPriceFixed` mit Tagesfenstern in `elecpricefixed.elecprice_marketprice_amt_kwh`; Gebühren 0 |
+| Zeitvariabler Tarif, später einrichten | Beispiel und normaler Preis, günstiger/teurer Preis optional | Wie oben mit Beispielwerten: „günstige Nacht (z. B. Go)“ 0–5 Uhr günstig; „Wärmepumpen-Tarif mit Mittags- und Nachtfenster (z. B. Heat)“ 2–6 und 12–16 Uhr günstig, 17–21 Uhr teuer. Ohne eigene Preise: günstig 10 ct/kWh unter, teuer 10 ct/kWh über dem normalen Preis. Die Zusammenfassung nennt sie Beispielwerte; anpassen unter **Optionen → Einrichtung erneut ausführen**. Es sind keine Tarife eines Anbieters. |
+| Feste Einspeisevergütung | Vergütung in ct/kWh | `feedintariff.provider: FeedInTariffFixed`; `direct_marketing_enabled: false` |
+| Direktvermarktung | Börsenpreis von Energy-Charts (mit Preiszone) oder SMARD, Gebühr des Direktvermarkters | `FeedInTariffEnergyCharts` (`energycharts.bidding_zone`) bzw. `FeedInTariffSMARD`, `direct_marketing_enabled: true`; die Gebühr wird über `elecfee.elecfeefixed.feedin_amt_kwh` vom Börsenpreis abgezogen. EOS nimmt keine negativen Werte, ein Bonus lässt sich deshalb nicht eintragen. |
+| Keine Vergütung | – | `FeedInTariffFixed` mit 0 |
+
+Bei fester Vergütung und ohne Vergütung setzt die Einrichtung die Gebühr des Direktvermarkters auf 0
+und schaltet die Direktvermarktung aus, wo EOS den Schalter kennt. Die Antworten zum Tarif (ohne Token)
+merkt sich der Eintrag, damit **Einrichtung erneut ausführen** sie wieder zeigt; die Regelung liest sie
+nicht und wird ihretwegen nicht neu geladen.
 
 #### Geräte Seite für Seite
 

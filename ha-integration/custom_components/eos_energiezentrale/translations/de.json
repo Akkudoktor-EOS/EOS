@@ -51,10 +51,12 @@
       },
       "tariff": {
         "title": "Strompreis",
-        "description": "EOS lädt, wenn Strom günstig ist. Fester Preis: immer gleich. Dynamisch: Börsenpreis, der sich stündlich ändert.",
-        "data": {
-          "kind": "Tarif",
-          "feedin_ct": "Einspeisevergütung (ct/kWh)"
+        "description": "Was kostet dich eine kWh aus dem Netz? EOS lädt und verbraucht dann, wenn Strom günstig ist. Zurzeit: {current}.",
+        "menu_options": {
+          "tariff_fixed": "Fester Preis",
+          "tariff_dynamic": "Dynamischer Preis (Börse)",
+          "tariff_tibber": "Tibber",
+          "tariff_timed": "Zeitvariabler Tarif (z. B. Octopus Go oder Heat)"
         }
       },
       "tariff_fixed": {
@@ -104,7 +106,7 @@
           "devices": "Geräte ändern",
           "site": "Standort ändern",
           "pv": "PV ändern",
-          "tariff": "Strompreis ändern",
+          "tariff": "Strompreis oder Einspeisung ändern",
           "summary": "Noch einmal versuchen",
           "finish": "Trotzdem fertigstellen"
         }
@@ -1755,6 +1757,89 @@
         "data_description": {
           "auto": "Aus: EOS schlägt nur vor. An: EOS schaltet zur besten Zeit ein."
         }
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS holt deine Tibber-Preise selbst; sie enthalten schon Steuern und Netzentgelt. {token}",
+        "data": {
+          "tibber_token": "Tibber-Token",
+          "home_id": "Zuhause-ID (optional)"
+        },
+        "data_description": {
+          "tibber_token": "Aus developer.tibber.com. Er geht nur an EOS und wird nicht in Home Assistant gespeichert.",
+          "home_id": "Nur nötig, wenn du bei Tibber mehrere Zuhause hast."
+        }
+      },
+      "tariff_timed": {
+        "title": "Zeitvariabler Tarif",
+        "description": "Dein Preis hängt von der Uhrzeit ab. Trag die Zeitfenster aus deinem Vertrag ein, oder richte den Tarif später ein: dann rechnet EOS bis dahin mit Beispielwerten.",
+        "menu_options": {
+          "tariff_timed_custom": "Zeitfenster aus meinem Vertrag eintragen",
+          "tariff_timed_later": "Später einrichten (mit Beispielwerten)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Beispielwerte",
+        "description": "Beispielwerte, bitte später an deinen Vertrag anpassen (Optionen → Einrichtung erneut ausführen). Ohne eigene Preise rechnet EOS günstig mit 10 ct/kWh unter und teuer mit 10 ct/kWh über dem normalen Preis.",
+        "data": {
+          "example": "Beispiel",
+          "normal_ct": "Normaler Preis (ct/kWh)",
+          "cheap_ct": "Günstiger Preis (ct/kWh, optional)",
+          "expensive_ct": "Teurer Preis (ct/kWh, optional)"
+        },
+        "data_description": {
+          "example": "Günstige Nacht: 0–5 Uhr günstig, zum Laden von Auto und Speicher. Wärmepumpen-Tarif: 2–6 und 12–16 Uhr günstig, 17–21 Uhr teuer.",
+          "expensive_ct": "Nur beim Wärmepumpen-Tarif."
+        }
+      },
+      "tariff_windows": {
+        "title": "Preise und Zeiten",
+        "description": "Der Standardpreis gilt außerhalb der Fenster. Trag für jedes Fenster Beginn, Ende und Preis aus deinem Vertrag ein (mit allen Steuern und Abgaben). Ein Fenster darf über Mitternacht gehen.",
+        "data": {
+          "default_ct": "Standardpreis (ct/kWh)",
+          "window1_start": "Fenster 1: Beginn",
+          "window1_end": "Fenster 1: Ende",
+          "window1_ct": "Fenster 1: Preis (ct/kWh)",
+          "window2_start": "Fenster 2: Beginn",
+          "window2_end": "Fenster 2: Ende",
+          "window2_ct": "Fenster 2: Preis (ct/kWh)",
+          "window3_start": "Fenster 3: Beginn",
+          "window3_end": "Fenster 3: Ende",
+          "window3_ct": "Fenster 3: Preis (ct/kWh)",
+          "window4_start": "Fenster 4: Beginn",
+          "window4_end": "Fenster 4: Ende",
+          "window4_ct": "Fenster 4: Preis (ct/kWh)"
+        }
+      },
+      "feedin": {
+        "title": "Einspeisung",
+        "description": "Was bekommst du für eine kWh, die ins Netz geht? Zurzeit: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Feste Einspeisevergütung (EEG)",
+          "feedin_market": "Direktvermarktung (Börsenpreis)",
+          "feedin_none": "Keine Vergütung (Nulleinspeisung)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Feste Einspeisevergütung",
+        "description": "Der Betrag pro kWh aus deinem Vertrag oder dem Bescheid deines Netzbetreibers.",
+        "data": {
+          "price_ct": "Vergütung (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Direktvermarktung",
+        "description": "Du bekommst den Börsenpreis der jeweiligen Stunde. EOS plant dann auch das Einspeisen nach dem Preis.",
+        "data": {
+          "source": "Börsenpreis von",
+          "bidding_zone": "Preiszone",
+          "fee_ct": "Gebühr des Direktvermarkters (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) oder SMARD (Bundesnetzagentur, nur Deutschland).",
+          "bidding_zone": "Nur für Energy-Charts. Deutschland und Luxemburg: DE-LU.",
+          "fee_ct": "Wird vom Börsenpreis abgezogen. Weißt du es nicht: 0."
+        }
       }
     },
     "error": {
@@ -1823,7 +1908,17 @@
       "pick_sensor": "Bitte einen Sensor wählen.",
       "pick_switch": "Bitte einen Schalter wählen.",
       "value_rejected": "Dieser Wert passt nicht zum Gerät. Bitte prüfen.",
-      "other_page_invalid": "Dafür fehlt noch ein Wert auf einer anderen Seite (Messwerte oder Steuerung). Bitte dort ergänzen."
+      "other_page_invalid": "Dafür fehlt noch ein Wert auf einer anderen Seite (Messwerte oder Steuerung). Bitte dort ergänzen.",
+      "tibber_token_invalid": "Das sieht nicht wie ein Tibber-Token aus. Kopiere ihn ohne Leerzeichen.",
+      "tibber_token_missing": "Bitte deinen Tibber-Token eintragen.",
+      "tibber_home_invalid": "Die Zuhause-ID besteht nur aus Buchstaben, Ziffern und Bindestrichen.",
+      "window_incomplete": "Bitte Beginn, Ende und Preis dieses Fensters eintragen oder alle drei leeren.",
+      "no_windows": "Trag mindestens ein Zeitfenster ein, sonst wähle „Fester Preis“.",
+      "window_empty": "Ein Fenster endet, wo es beginnt. Bitte die Zeiten prüfen.",
+      "window_overlap": "Zwei Fenster überschneiden sich. Bitte die Zeiten prüfen.",
+      "too_many_windows": "Zu viele Preiswechsel am Tag. Bitte weniger Fenster eintragen.",
+      "window_time": "Bitte eine Uhrzeit eintragen.",
+      "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen."
     },
     "abort": {
       "already_configured": "Bereits eingerichtet",
@@ -1956,10 +2051,12 @@
       },
       "tariff": {
         "title": "Strompreis",
-        "description": "EOS lädt, wenn Strom günstig ist. Fester Preis: immer gleich. Dynamisch: Börsenpreis, der sich stündlich ändert.",
-        "data": {
-          "kind": "Tarif",
-          "feedin_ct": "Einspeisevergütung (ct/kWh)"
+        "description": "Was kostet dich eine kWh aus dem Netz? EOS lädt und verbraucht dann, wenn Strom günstig ist. Zurzeit: {current}.",
+        "menu_options": {
+          "tariff_fixed": "Fester Preis",
+          "tariff_dynamic": "Dynamischer Preis (Börse)",
+          "tariff_tibber": "Tibber",
+          "tariff_timed": "Zeitvariabler Tarif (z. B. Octopus Go oder Heat)"
         }
       },
       "tariff_fixed": {
@@ -1998,7 +2095,7 @@
         "menu_options": {
           "site": "Standort ändern",
           "pv": "PV ändern",
-          "tariff": "Strompreis ändern",
+          "tariff": "Strompreis oder Einspeisung ändern",
           "summary": "Noch einmal versuchen",
           "finish": "Trotzdem fertigstellen"
         }
@@ -2006,6 +2103,89 @@
       "rerun_setup": {
         "title": "Einrichtung erneut ausführen",
         "description": "Standort, PV und Strompreis neu in EOS eintragen und den Plan prüfen."
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS holt deine Tibber-Preise selbst; sie enthalten schon Steuern und Netzentgelt. {token}",
+        "data": {
+          "tibber_token": "Tibber-Token",
+          "home_id": "Zuhause-ID (optional)"
+        },
+        "data_description": {
+          "tibber_token": "Aus developer.tibber.com. Er geht nur an EOS und wird nicht in Home Assistant gespeichert.",
+          "home_id": "Nur nötig, wenn du bei Tibber mehrere Zuhause hast."
+        }
+      },
+      "tariff_timed": {
+        "title": "Zeitvariabler Tarif",
+        "description": "Dein Preis hängt von der Uhrzeit ab. Trag die Zeitfenster aus deinem Vertrag ein, oder richte den Tarif später ein: dann rechnet EOS bis dahin mit Beispielwerten.",
+        "menu_options": {
+          "tariff_timed_custom": "Zeitfenster aus meinem Vertrag eintragen",
+          "tariff_timed_later": "Später einrichten (mit Beispielwerten)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Beispielwerte",
+        "description": "Beispielwerte, bitte später an deinen Vertrag anpassen (Optionen → Einrichtung erneut ausführen). Ohne eigene Preise rechnet EOS günstig mit 10 ct/kWh unter und teuer mit 10 ct/kWh über dem normalen Preis.",
+        "data": {
+          "example": "Beispiel",
+          "normal_ct": "Normaler Preis (ct/kWh)",
+          "cheap_ct": "Günstiger Preis (ct/kWh, optional)",
+          "expensive_ct": "Teurer Preis (ct/kWh, optional)"
+        },
+        "data_description": {
+          "example": "Günstige Nacht: 0–5 Uhr günstig, zum Laden von Auto und Speicher. Wärmepumpen-Tarif: 2–6 und 12–16 Uhr günstig, 17–21 Uhr teuer.",
+          "expensive_ct": "Nur beim Wärmepumpen-Tarif."
+        }
+      },
+      "tariff_windows": {
+        "title": "Preise und Zeiten",
+        "description": "Der Standardpreis gilt außerhalb der Fenster. Trag für jedes Fenster Beginn, Ende und Preis aus deinem Vertrag ein (mit allen Steuern und Abgaben). Ein Fenster darf über Mitternacht gehen.",
+        "data": {
+          "default_ct": "Standardpreis (ct/kWh)",
+          "window1_start": "Fenster 1: Beginn",
+          "window1_end": "Fenster 1: Ende",
+          "window1_ct": "Fenster 1: Preis (ct/kWh)",
+          "window2_start": "Fenster 2: Beginn",
+          "window2_end": "Fenster 2: Ende",
+          "window2_ct": "Fenster 2: Preis (ct/kWh)",
+          "window3_start": "Fenster 3: Beginn",
+          "window3_end": "Fenster 3: Ende",
+          "window3_ct": "Fenster 3: Preis (ct/kWh)",
+          "window4_start": "Fenster 4: Beginn",
+          "window4_end": "Fenster 4: Ende",
+          "window4_ct": "Fenster 4: Preis (ct/kWh)"
+        }
+      },
+      "feedin": {
+        "title": "Einspeisung",
+        "description": "Was bekommst du für eine kWh, die ins Netz geht? Zurzeit: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Feste Einspeisevergütung (EEG)",
+          "feedin_market": "Direktvermarktung (Börsenpreis)",
+          "feedin_none": "Keine Vergütung (Nulleinspeisung)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Feste Einspeisevergütung",
+        "description": "Der Betrag pro kWh aus deinem Vertrag oder dem Bescheid deines Netzbetreibers.",
+        "data": {
+          "price_ct": "Vergütung (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Direktvermarktung",
+        "description": "Du bekommst den Börsenpreis der jeweiligen Stunde. EOS plant dann auch das Einspeisen nach dem Preis.",
+        "data": {
+          "source": "Börsenpreis von",
+          "bidding_zone": "Preiszone",
+          "fee_ct": "Gebühr des Direktvermarkters (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) oder SMARD (Bundesnetzagentur, nur Deutschland).",
+          "bidding_zone": "Nur für Energy-Charts. Deutschland und Luxemburg: DE-LU.",
+          "fee_ct": "Wird vom Börsenpreis abgezogen. Weißt du es nicht: 0."
+        }
       }
     },
     "error": {
@@ -2048,7 +2228,17 @@
       "reason_prices": "Der Strompreis fehlt. Bitte einen Tarif wählen.",
       "reason_inverter": "Ein Gerät hat keinen Wechselrichter in EOS.",
       "reason_weather": "Die Wettervorhersage fehlt.",
-      "reason_load": "Die Verbrauchsprognose fehlt. Bitte den Jahresverbrauch angeben."
+      "reason_load": "Die Verbrauchsprognose fehlt. Bitte den Jahresverbrauch angeben.",
+      "tibber_token_invalid": "Das sieht nicht wie ein Tibber-Token aus. Kopiere ihn ohne Leerzeichen.",
+      "tibber_token_missing": "Bitte deinen Tibber-Token eintragen.",
+      "tibber_home_invalid": "Die Zuhause-ID besteht nur aus Buchstaben, Ziffern und Bindestrichen.",
+      "window_incomplete": "Bitte Beginn, Ende und Preis dieses Fensters eintragen oder alle drei leeren.",
+      "no_windows": "Trag mindestens ein Zeitfenster ein, sonst wähle „Fester Preis“.",
+      "window_empty": "Ein Fenster endet, wo es beginnt. Bitte die Zeiten prüfen.",
+      "window_overlap": "Zwei Fenster überschneiden sich. Bitte die Zeiten prüfen.",
+      "too_many_windows": "Zu viele Preiswechsel am Tag. Bitte weniger Fenster eintragen.",
+      "window_time": "Bitte eine Uhrzeit eintragen.",
+      "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen."
     },
     "abort": {
       "not_loaded": "Die Integration läuft gerade nicht.",
@@ -2693,7 +2883,9 @@
     "tariff_kind": {
       "options": {
         "fixed": "Fester Preis",
-        "dynamic": "Dynamisch (Börsenpreis)"
+        "dynamic": "Dynamisch (Börsenpreis)",
+        "tibber": "Tibber",
+        "timed": "Zeitvariabler Tarif"
       }
     },
     "plugin_choice_battery": {
@@ -2732,6 +2924,42 @@
         "battery": "Hausspeicher",
         "inverter": "Wechselrichter",
         "vehicle": "E-Auto"
+      }
+    },
+    "feedin_kind": {
+      "options": {
+        "fixed": "Feste Vergütung",
+        "market": "Direktvermarktung",
+        "none": "Keine Vergütung"
+      }
+    },
+    "feedin_source": {
+      "options": {
+        "energycharts": "Energy-Charts",
+        "smard": "SMARD"
+      }
+    },
+    "timed_example": {
+      "options": {
+        "night": "Beispiel: günstige Nacht (z. B. Go)",
+        "heat": "Beispiel: Wärmepumpen-Tarif mit Mittags- und Nachtfenster (z. B. Heat)"
+      }
+    },
+    "summary_text": {
+      "options": {
+        "example": "{tariff} (Beispielwerte, bitte später an deinen Vertrag anpassen)",
+        "tariff_fixed": "Fester Preis, {price} ct/kWh",
+        "tariff_dynamic": "Börsenpreis {zone} plus {fee} ct/kWh und {vat} % Mehrwertsteuer",
+        "tariff_tibber": "Tibber (Preise mit allen Steuern und Abgaben)",
+        "tariff_timed": "Zeitvariabel: {price} ct/kWh, {windows}",
+        "window": "{start}–{end} Uhr {price} ct/kWh",
+        "feedin_fixed": "Feste Vergütung, {price} ct/kWh",
+        "feedin_none": "Keine Vergütung",
+        "feedin_market_energycharts": "Direktvermarktung zum Börsenpreis {zone} (Energy-Charts)",
+        "feedin_market_smard": "Direktvermarktung zum Börsenpreis (SMARD)",
+        "feedin_marketer_fee": "{sold}, abzüglich {fee} ct/kWh Gebühr",
+        "token_stored": "EOS hat schon einen Token. Lass das Feld leer, um ihn zu behalten.",
+        "token_missing": "Trag deinen Token ein."
       }
     }
   },

@@ -51,10 +51,12 @@
       },
       "tariff": {
         "title": "Electricity price",
-        "description": "EOS charges when electricity is cheap. Fixed price: always the same. Dynamic: exchange price that changes every hour.",
-        "data": {
-          "kind": "Tariff",
-          "feedin_ct": "Feed-in tariff (ct/kWh)"
+        "description": "What does a kWh from the grid cost you? EOS then charges and consumes when power is cheap. Currently: {current}.",
+        "menu_options": {
+          "tariff_fixed": "Fixed price",
+          "tariff_dynamic": "Dynamic price (exchange)",
+          "tariff_tibber": "Tibber",
+          "tariff_timed": "Time-of-use tariff (e.g. Octopus Go or Heat)"
         }
       },
       "tariff_fixed": {
@@ -104,7 +106,7 @@
           "devices": "Change devices",
           "site": "Change location",
           "pv": "Change PV",
-          "tariff": "Change electricity price",
+          "tariff": "Change electricity price or feed-in",
           "summary": "Try again",
           "finish": "Finish anyway"
         }
@@ -1755,6 +1757,89 @@
         "data_description": {
           "auto": "Off: EOS only suggests. On: EOS switches on at the best time."
         }
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS fetches your Tibber prices itself; they already include taxes and grid fees. {token}",
+        "data": {
+          "tibber_token": "Tibber token",
+          "home_id": "Home ID (optional)"
+        },
+        "data_description": {
+          "tibber_token": "From developer.tibber.com. It goes to EOS only and is not stored in Home Assistant.",
+          "home_id": "Only needed if you have several homes at Tibber."
+        }
+      },
+      "tariff_timed": {
+        "title": "Time-of-use tariff",
+        "description": "Your price depends on the time of day. Enter the time windows from your contract, or set the tariff up later: until then EOS uses example values.",
+        "menu_options": {
+          "tariff_timed_custom": "Enter the time windows from my contract",
+          "tariff_timed_later": "Set up later (with example values)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Example values",
+        "description": "Example values, please adapt them to your contract later (Options → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
+        "data": {
+          "example": "Example",
+          "normal_ct": "Normal price (ct/kWh)",
+          "cheap_ct": "Cheap price (ct/kWh, optional)",
+          "expensive_ct": "Expensive price (ct/kWh, optional)"
+        },
+        "data_description": {
+          "example": "Cheap night: 0–5 h cheap, for charging car and storage. Heat pump tariff: 2–6 and 12–16 h cheap, 17–21 h expensive.",
+          "expensive_ct": "Heat pump tariff only."
+        }
+      },
+      "tariff_windows": {
+        "title": "Prices and times",
+        "description": "The default price applies outside the windows. Enter start, end and price of each window from your contract (with all taxes and levies). A window may cross midnight.",
+        "data": {
+          "default_ct": "Default price (ct/kWh)",
+          "window1_start": "Window 1: start",
+          "window1_end": "Window 1: end",
+          "window1_ct": "Window 1: price (ct/kWh)",
+          "window2_start": "Window 2: start",
+          "window2_end": "Window 2: end",
+          "window2_ct": "Window 2: price (ct/kWh)",
+          "window3_start": "Window 3: start",
+          "window3_end": "Window 3: end",
+          "window3_ct": "Window 3: price (ct/kWh)",
+          "window4_start": "Window 4: start",
+          "window4_end": "Window 4: end",
+          "window4_ct": "Window 4: price (ct/kWh)"
+        }
+      },
+      "feedin": {
+        "title": "Feed-in",
+        "description": "What do you get for a kWh that goes into the grid? Currently: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Fixed feed-in tariff",
+          "feedin_market": "Direct marketing (exchange price)",
+          "feedin_none": "No payment (zero feed-in)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Fixed feed-in tariff",
+        "description": "The amount per kWh from your contract or from your grid operator.",
+        "data": {
+          "price_ct": "Tariff (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Direct marketing",
+        "description": "You get the exchange price of each hour. EOS then also plans the feed-in by price.",
+        "data": {
+          "source": "Exchange price from",
+          "bidding_zone": "Bidding zone",
+          "fee_ct": "Fee of the direct marketer (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) or SMARD (German Federal Network Agency, Germany only).",
+          "bidding_zone": "Energy-Charts only. Germany and Luxembourg: DE-LU.",
+          "fee_ct": "Deducted from the exchange price. If you do not know: 0."
+        }
       }
     },
     "error": {
@@ -1823,7 +1908,17 @@
       "pick_sensor": "Please choose a sensor.",
       "pick_switch": "Please choose a switch.",
       "value_rejected": "This value does not fit the device. Please check it.",
-      "other_page_invalid": "A value on another page (measurements or control) is still missing. Please add it there."
+      "other_page_invalid": "A value on another page (measurements or control) is still missing. Please add it there.",
+      "tibber_token_invalid": "This does not look like a Tibber token. Copy it without spaces.",
+      "tibber_token_missing": "Please enter your Tibber token.",
+      "tibber_home_invalid": "The home ID consists of letters, digits and hyphens only.",
+      "window_incomplete": "Please enter start, end and price of this window, or clear all three.",
+      "no_windows": "Enter at least one time window, otherwise choose \"Fixed price\".",
+      "window_empty": "A window ends where it starts. Please check the times.",
+      "window_overlap": "Two windows overlap. Please check the times.",
+      "too_many_windows": "Too many price changes per day. Please enter fewer windows.",
+      "window_time": "Please enter a time.",
+      "reason_tibber": "The Tibber token is missing, or EOS did not accept it."
     },
     "abort": {
       "already_configured": "Already configured",
@@ -1956,10 +2051,12 @@
       },
       "tariff": {
         "title": "Electricity price",
-        "description": "EOS charges when electricity is cheap. Fixed price: always the same. Dynamic: exchange price that changes every hour.",
-        "data": {
-          "kind": "Tariff",
-          "feedin_ct": "Feed-in tariff (ct/kWh)"
+        "description": "What does a kWh from the grid cost you? EOS then charges and consumes when power is cheap. Currently: {current}.",
+        "menu_options": {
+          "tariff_fixed": "Fixed price",
+          "tariff_dynamic": "Dynamic price (exchange)",
+          "tariff_tibber": "Tibber",
+          "tariff_timed": "Time-of-use tariff (e.g. Octopus Go or Heat)"
         }
       },
       "tariff_fixed": {
@@ -1998,7 +2095,7 @@
         "menu_options": {
           "site": "Change location",
           "pv": "Change PV",
-          "tariff": "Change electricity price",
+          "tariff": "Change electricity price or feed-in",
           "summary": "Try again",
           "finish": "Finish anyway"
         }
@@ -2006,6 +2103,89 @@
       "rerun_setup": {
         "title": "Run the setup again",
         "description": "Write location, PV and electricity price to EOS again and check the plan."
+      },
+      "tariff_tibber": {
+        "title": "Tibber",
+        "description": "EOS fetches your Tibber prices itself; they already include taxes and grid fees. {token}",
+        "data": {
+          "tibber_token": "Tibber token",
+          "home_id": "Home ID (optional)"
+        },
+        "data_description": {
+          "tibber_token": "From developer.tibber.com. It goes to EOS only and is not stored in Home Assistant.",
+          "home_id": "Only needed if you have several homes at Tibber."
+        }
+      },
+      "tariff_timed": {
+        "title": "Time-of-use tariff",
+        "description": "Your price depends on the time of day. Enter the time windows from your contract, or set the tariff up later: until then EOS uses example values.",
+        "menu_options": {
+          "tariff_timed_custom": "Enter the time windows from my contract",
+          "tariff_timed_later": "Set up later (with example values)"
+        }
+      },
+      "tariff_timed_later": {
+        "title": "Example values",
+        "description": "Example values, please adapt them to your contract later (Options → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
+        "data": {
+          "example": "Example",
+          "normal_ct": "Normal price (ct/kWh)",
+          "cheap_ct": "Cheap price (ct/kWh, optional)",
+          "expensive_ct": "Expensive price (ct/kWh, optional)"
+        },
+        "data_description": {
+          "example": "Cheap night: 0–5 h cheap, for charging car and storage. Heat pump tariff: 2–6 and 12–16 h cheap, 17–21 h expensive.",
+          "expensive_ct": "Heat pump tariff only."
+        }
+      },
+      "tariff_windows": {
+        "title": "Prices and times",
+        "description": "The default price applies outside the windows. Enter start, end and price of each window from your contract (with all taxes and levies). A window may cross midnight.",
+        "data": {
+          "default_ct": "Default price (ct/kWh)",
+          "window1_start": "Window 1: start",
+          "window1_end": "Window 1: end",
+          "window1_ct": "Window 1: price (ct/kWh)",
+          "window2_start": "Window 2: start",
+          "window2_end": "Window 2: end",
+          "window2_ct": "Window 2: price (ct/kWh)",
+          "window3_start": "Window 3: start",
+          "window3_end": "Window 3: end",
+          "window3_ct": "Window 3: price (ct/kWh)",
+          "window4_start": "Window 4: start",
+          "window4_end": "Window 4: end",
+          "window4_ct": "Window 4: price (ct/kWh)"
+        }
+      },
+      "feedin": {
+        "title": "Feed-in",
+        "description": "What do you get for a kWh that goes into the grid? Currently: {current}.",
+        "menu_options": {
+          "feedin_fixed": "Fixed feed-in tariff",
+          "feedin_market": "Direct marketing (exchange price)",
+          "feedin_none": "No payment (zero feed-in)"
+        }
+      },
+      "feedin_fixed": {
+        "title": "Fixed feed-in tariff",
+        "description": "The amount per kWh from your contract or from your grid operator.",
+        "data": {
+          "price_ct": "Tariff (ct/kWh)"
+        }
+      },
+      "feedin_market": {
+        "title": "Direct marketing",
+        "description": "You get the exchange price of each hour. EOS then also plans the feed-in by price.",
+        "data": {
+          "source": "Exchange price from",
+          "bidding_zone": "Bidding zone",
+          "fee_ct": "Fee of the direct marketer (ct/kWh)"
+        },
+        "data_description": {
+          "source": "Energy-Charts (Fraunhofer ISE) or SMARD (German Federal Network Agency, Germany only).",
+          "bidding_zone": "Energy-Charts only. Germany and Luxembourg: DE-LU.",
+          "fee_ct": "Deducted from the exchange price. If you do not know: 0."
+        }
       }
     },
     "error": {
@@ -2048,7 +2228,17 @@
       "reason_prices": "The electricity price is missing. Please choose a tariff.",
       "reason_inverter": "A device has no inverter in EOS.",
       "reason_weather": "The weather forecast is missing.",
-      "reason_load": "The consumption forecast is missing. Please enter the yearly consumption."
+      "reason_load": "The consumption forecast is missing. Please enter the yearly consumption.",
+      "tibber_token_invalid": "This does not look like a Tibber token. Copy it without spaces.",
+      "tibber_token_missing": "Please enter your Tibber token.",
+      "tibber_home_invalid": "The home ID consists of letters, digits and hyphens only.",
+      "window_incomplete": "Please enter start, end and price of this window, or clear all three.",
+      "no_windows": "Enter at least one time window, otherwise choose \"Fixed price\".",
+      "window_empty": "A window ends where it starts. Please check the times.",
+      "window_overlap": "Two windows overlap. Please check the times.",
+      "too_many_windows": "Too many price changes per day. Please enter fewer windows.",
+      "window_time": "Please enter a time.",
+      "reason_tibber": "The Tibber token is missing, or EOS did not accept it."
     },
     "abort": {
       "not_loaded": "The integration is not running right now.",
@@ -2693,7 +2883,9 @@
     "tariff_kind": {
       "options": {
         "fixed": "Fixed price",
-        "dynamic": "Dynamic (exchange price)"
+        "dynamic": "Dynamic (exchange price)",
+        "tibber": "Tibber",
+        "timed": "Time-of-use tariff"
       }
     },
     "plugin_choice_battery": {
@@ -2732,6 +2924,42 @@
         "battery": "Home storage",
         "inverter": "Inverter",
         "vehicle": "Electric car"
+      }
+    },
+    "feedin_kind": {
+      "options": {
+        "fixed": "Fixed tariff",
+        "market": "Direct marketing",
+        "none": "No payment"
+      }
+    },
+    "feedin_source": {
+      "options": {
+        "energycharts": "Energy-Charts",
+        "smard": "SMARD"
+      }
+    },
+    "timed_example": {
+      "options": {
+        "night": "Example: cheap night (e.g. Go)",
+        "heat": "Example: heat pump tariff with midday and night window (e.g. Heat)"
+      }
+    },
+    "summary_text": {
+      "options": {
+        "example": "{tariff} (example values, please adapt them to your contract later)",
+        "tariff_fixed": "Fixed price, {price} ct/kWh",
+        "tariff_dynamic": "Exchange price {zone} plus {fee} ct/kWh and {vat} % VAT",
+        "tariff_tibber": "Tibber (prices with all taxes and levies)",
+        "tariff_timed": "Time of use: {price} ct/kWh, {windows}",
+        "window": "{start}–{end} {price} ct/kWh",
+        "feedin_fixed": "Fixed tariff, {price} ct/kWh",
+        "feedin_none": "No payment",
+        "feedin_market_energycharts": "Direct marketing at the exchange price {zone} (Energy-Charts)",
+        "feedin_market_smard": "Direct marketing at the exchange price (SMARD)",
+        "feedin_marketer_fee": "{sold}, minus a fee of {fee} ct/kWh",
+        "token_stored": "EOS already has a token. Leave the field empty to keep it.",
+        "token_missing": "Enter your token."
       }
     }
   },

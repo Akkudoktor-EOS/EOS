@@ -39,6 +39,8 @@ VEHICLE_FIELDS = frozenset({'id', 'name', 'resource', 'soc_entity', 'soc_scale',
                             'charging_efficiency', 'max_current_a', 'max_phases', 'wallbox_type',
                             'wallbox_parameters', 'connected_entity'})
 # Options that only devices own; the options flow no longer offers them.
+# Answers of the guided setup about the tariff; shown again when it runs once more, not read by the control.
+GUIDED_TARIFF = 'guided_tariff'
 DEVICE_OPTIONS = frozenset({'devices', 'vehicles', 'battery_type', 'battery_parameters', 'wallbox_parameters',
                             *SINGLE_VEHICLE})
 
@@ -94,7 +96,7 @@ def options_from(base, subentries):
 
 def entry_options(entry):
     """Options of a config entry as the energy core reads them (see the module docstring)."""
-    base = {**entry.data, **entry.options}
+    base = {key: value for key, value in {**entry.data, **entry.options}.items() if key != GUIDED_TARIFF}
     if entry.version < ENTRY_VERSION:
         return {**DEFAULTS, **base}
     return options_from(base, entry.subentries)
