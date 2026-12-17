@@ -7,6 +7,10 @@ from unittest.mock import Mock, patch
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.eos_energiezentrale.bridge.adapter import HomeAssistantAdapter
+from custom_components.eos_energiezentrale.const import DEFAULTS
+from custom_components.eos_energiezentrale.energy.control.controller import Controller
+from custom_components.eos_energiezentrale.energy.control.settings import Configuration
+from custom_components.eos_energiezentrale.energy.sdk.contracts import BatteryCommand
 from custom_components.eos_energiezentrale.energy.sdk.failures import BackendError
 from custom_components.eos_energiezentrale.energy.sdk.power_supply import PowerSupplyReading
 from helpers.homeassistant import HomeAssistantCase, WebSocketClient
@@ -168,6 +172,38 @@ class ApplianceTests(ApplianceCase):
             self.hass.states.async_set('binary_sensor.island', state)
             supply = await self.hass.async_add_executor_job(self.coordinator.appliances.backup_operation, now)
             self.assertEqual(supply, paused, state)
+        # Backup power that began after the controller's last reading counts at once.
+        self.app.power_supply = PowerSupplyReading('grid', now)
+        self.hass.states.async_set('binary_sensor.island', 'on')
+        self.assertTrue(await self.hass.async_add_executor_job(self.coordinator.appliances.backup_operation, now))
+
+    async def test_free_import_counts_fresh_readings_and_commands_under_way(self):
+        now = datetime.now(timezone.utc)
+        app = Controller(Mock(), Configuration({**DEFAULTS, 'grid_entity': 'sensor.grid', 'grid_limit_w': 10000}, Mock(), self.directory))
+        self.coordinator.app = app
+        free = self.coordinator.appliances.free_import
+        self.assertEqual(free(now), 0)
+        app.live = {'time': now.isoformat(), 'grid': 4000, 'car': 9000, 'battery_charge': 500}
+        app.source_configuration['sources']['grid'] = {'source': {}, 'sample': now.isoformat()}
+        app.wallbox_reading = SimpleNamespace(watts=0, sample=now)
+        self.assertEqual(free(now), 6000)
+        app.commanded_car_w, app.last_write = 3680, now
+        app.storage_power.sending(BatteryCommand('grid_charge', 1500), now, now, 500, 0)
+        self.assertEqual(free(now), 10000 - 4000 - 3680 - 1000)
+        # The wallbox shows its power before the grid meter does: it still counts in full.
+        app.wallbox_reading = SimpleNamespace(watts=3680, sample=now)
+        self.assertEqual(free(now), 10000 - 4000 - 3680 - 1000)
+        later = now + timedelta(seconds=15)
+        app.source_configuration['sources']['grid']['sample'] = later.isoformat()
+        self.assertEqual(free(later), 10000 - 4000 - 1000)
+        # Discharge the storage no longer provides comes back as import.
+        app.live['battery_discharge'] = 2000
+        self.assertEqual(free(later), 10000 - 4000 - 1000 - 2000)
+        app.live['battery_discharge'] = 0
+        # An old reading is no basis for a start; without a grid meter no limit can be kept.
+        self.assertEqual(free(now + timedelta(seconds=90)), 0)
+        app.source_configuration['sources']['grid'] = {'source': None}
+        self.assertIsNone(free(now))
 
     async def test_switches_of_the_integration_itself_are_neither_offered_nor_accepted(self):
         own = SimpleNamespace(entity_id=PLUG)

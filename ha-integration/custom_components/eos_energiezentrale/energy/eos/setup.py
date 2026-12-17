@@ -492,7 +492,7 @@ class EOSSetup:
                     rejected('invalid_type', 'charge_rates')
                 desired['charge_rates'] = [float(rate) for rate in rates]
             patch.setdefault('devices', {}).setdefault(kind, {})[resource] = desired
-        # EOS plans nothing without an inverter, not even a vehicle.
+        # EOS plans nothing without an inverter, not even a vehicle or an appliance.
         if any(row['kind'] == 'batteries' for row in hardware) or d['planes'] or not current.get('devices', {}).get('inverters'):
             resource = identifier(d['inverter_id'])
             battery = next((row['resource'] for row in hardware if row['kind'] == 'batteries'), None)

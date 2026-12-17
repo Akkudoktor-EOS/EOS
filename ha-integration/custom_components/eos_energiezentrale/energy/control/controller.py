@@ -165,6 +165,9 @@ class Controller:
         self.plan_failure_since = None
         self.eos_run = EOSRunStatus()
         self.forecast = []
+        # Household appliances about to start: storage and vehicle leave them this much of the
+        # import limit (bridge/appliances.py).
+        self.appliance_reserve_w = 0
         # Shared by all vehicles of a fleet, as they share the storage.
         self.storage_power = StoragePower()
         # Measured vehicle power before the last wallbox command.
@@ -720,13 +723,20 @@ class Controller:
 
     # Import limit: commands and the readings that contain them -------------------------------
     # Devices and grid meter report at different times; docs/DOCS.md shows the time line.
+    def import_limit(self):
+        """Grid import storage and vehicle may use together with everything else.
+
+        Negative while an appliance about to start needs more than the limit, e.g. PV surplus.
+        """
+        return self.config.options['grid_limit_w'] - self.appliance_reserve_w
+
     def grid_sample(self):
         """Time of the grid reading of this cycle."""
         return instant(self.source_configuration['sources'].get('grid', {}).get('sample'))
 
     def limit_import(self, command, grid, discharge, charge, reserved, now):
         """Keep grid charging of the storage within the import limit, see within_import_limit."""
-        return within_import_limit(command, self.config.options['grid_limit_w'], grid,
+        return within_import_limit(command, self.import_limit(), grid,
                                    *self.metered_storage(discharge, charge, grid), reserved,
                                    current=self.storage_power.charge_w,
                                    changed_s=self.storage_power.changed_seconds(now))
@@ -739,13 +749,17 @@ class Controller:
 
     def held_charge_unsafe(self, grid):
         """Grid charging goes on during a held storage reading although the grid forbids it."""
-        return self.storage_power.charge_w > 0 and (grid is None or grid > self.config.options['grid_limit_w'])
+        return self.storage_power.charge_w > 0 and (grid is None or grid > self.import_limit())
 
     def storage_increase(self, charge, now, grid=None):
         """Grid charging power commanded but not contained in the grid reading yet."""
         power = self.storage_power
         return self.unmeasured_increase(power.charge_w, power.metered_charge(charge, self.grid_sample(), grid),
                                         power.charge_since, now)
+
+    def discharge_withdrawn(self, discharge):
+        """Discharge in the grid reading that the last storage command no longer allows."""
+        return self.storage_power.withdrawn(discharge, self.grid_sample())
 
     def vehicle_increase(self, box, now):
         """Charging power released but not contained in the grid reading yet."""
@@ -1883,7 +1897,7 @@ class Controller:
         sample = self.grid_sample()
         limit = (self.vehicle_profile[0] or 0) if optional_charger(driver) else VEHICLE_MAX_W
         # Only what the grid reading contains is free again; storage charging under way is not.
-        importable = (self.metered_car(box, sample) + opts['grid_limit_w'] - grid - 100
+        importable = (self.metered_car(box, sample) + self.import_limit() - grid - 100
                       - self.storage_increase(live.get('battery_charge'), now, grid))
         hard = min(limit, max(0, importable - self.storage_power.metered_discharge(discharge, sample)))
         if supported:

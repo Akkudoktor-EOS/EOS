@@ -150,6 +150,10 @@ class StoragePower:
                              before_w=self.charge_before_w, reduced_at=self.reduced_at,
                              target_w=self.reduced_w, trace=self.trace, grid_rise_w=rise)
 
+    def withdrawn(self, discharge, sample):
+        """Discharge in the grid reading that the last command no longer allows."""
+        return 0 if self.allowed_w is None else max(0, (self.metered_discharge(discharge, sample) or 0) - self.allowed_w)
+
     def metered_discharge(self, discharge, sample):
         """Discharge that lowers the grid reading, even if the storage has stopped it by now."""
         return (discharge if discharge is None or reflects(sample, self.discharge_since)

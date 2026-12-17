@@ -535,7 +535,7 @@ Diese Werte stehen im Bereich **Technische Grenzen** der Integration:
 |---|---|---|
 | `capacity_wh` | `77000` | 1000–300000 Wh; nutzbare Fahrzeug-Batteriekapazität für die SoC-Schätzung. |
 | `charging_efficiency` | `0.9` | 0,1–1; angenommener Fahrzeug-Ladewirkungsgrad. |
-| `grid_limit_w` | `17250` | 1380–100000 W; Begrenzung der gesamten Netzbezugsleistung. Sie gilt für das Laden der Fahrzeuge und das Netzladen des Speichers gemeinsam; EOS kennt sie nicht und plant weiter mit voller Leistung. Ohne frischen Netzmesswert wird der Speicher nicht aus dem Netz geladen. Ablauf und Hysterese siehe [docs/DOCS.md](docs/DOCS.md#netzbezugsgrenze). |
+| `grid_limit_w` | `17250` | 1380–100000 W; Begrenzung der gesamten Netzbezugsleistung. Sie gilt für das Laden der Fahrzeuge, das Netzladen des Speichers und den automatischen Start von Haushaltsgeräten gemeinsam; EOS kennt sie nicht und plant weiter mit voller Leistung. Ohne frischen Netzmesswert wird der Speicher nicht aus dem Netz geladen. Ablauf und Hysterese siehe [docs/DOCS.md](docs/DOCS.md#netzbezugsgrenze). |
 | `battery_charge_w` | `4760` | 0–50000 W; Ladebasis des Speichers. Bei mehreren Speichern gilt stattdessen die Summe der Ladeleistungen der Geräte. |
 | `battery_discharge_w` | `4760` | 0–50000 W; Entladebasis des Speichers. Bei mehreren Speichern gilt stattdessen die Summe der Entladeleistungen der Geräte. |
 | `allow_battery_export` | `false` | Erlaubnis für erzwungene Speicherentladung ins Netz; benötigt eine passende `grid_discharge`-Entität. |
@@ -1191,8 +1191,13 @@ Möglich sind acht Geräte. Nach einer Änderung erscheint der Termin mit dem n�
 - **Start:** Geschaltet wird nur nach einem höchstens eine Stunde alten EOS-Plan für genau diesen
   Lauf und nur, wenn die zugeordnete Entität verfügbar ist. Als laufend gilt ein Gerät erst, wenn sein
   Schalter „ein“ meldet; bis dahin wird der Befehl fünf Minuten lang wiederholt. Eine Taste gilt als
-  gedrückt, wenn Home Assistant innerhalb einer Minute ihren neuen Druckzeitpunkt zeigt. Sie wird nie
-  von selbst ein zweites Mal gedrückt; das Panel bittet stattdessen um Prüfung am Gerät.
+  gedrückt, wenn Home Assistant innerhalb einer Minute ihren neuen Druckzeitpunkt zeigt (`unknown`
+  zählt nicht). Sie wird nie von selbst ein zweites Mal gedrückt; das Panel bittet stattdessen um
+  Prüfung am Gerät.
+- **Netzbezugsgrenze:** Ein automatischer Start wartet, bis die mittlere Leistung des Geräts (Energie
+  geteilt durch Laufzeit) noch unter `grid_limit_w` passt; Speicher und Fahrzeuge machen dafür Platz.
+  Fehlt ein frischer Netzmesswert, wartet er ebenfalls. Ist gar kein Netzzähler eingerichtet, wird
+  nicht geprüft. Ein Start von Hand bleibt immer möglich.
 - **Ende:** Nach der Laufzeit wird der Schalter ausgeschaltet, bis er „aus“ meldet. Mit Leistungssensor
   darf der Lauf bis zur doppelten Laufzeit dauern, auch wenn der Sensor ausfällt oder länger als zehn
   Minuten nichts meldet. Ein Sensor, der nur Änderungen meldet, verlängert die Schaltzeit dadurch

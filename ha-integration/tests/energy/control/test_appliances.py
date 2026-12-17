@@ -24,6 +24,7 @@ class Home:
 
     def __init__(self, power=None):
         self.states, self.commands, self.power, self.reported = {SWITCH: 'off'}, [], power, None
+        self.now = NOW
         self.error = None
         self.deaf = False
 
@@ -38,19 +39,20 @@ class Home:
             button = command.entity == BUTTON
             self.commands.append((command.entity, 'press' if button else command.on))
             if not self.deaf:
-                self.states[command.entity] = f'press {len(self.commands)}' if button else 'on' if command.on else 'off'
+                self.states[command.entity] = (self.now + timedelta(seconds=1)).isoformat() if button else 'on' if command.on else 'off'
             appliances.command_done(command, self.error)
 
 
 def cycle(appliances, home, current, now):
     """One control cycle, the commands it sends and the cycle that reads their effect."""
-    home.reported = now.isoformat()
+    home.reported, home.now = now.isoformat(), now
     appliances.tick(home, current, now)
     home.execute(appliances)
     appliances.tick(home, current, now)
 
 
 def begin(appliances, identity, home, now):
+    home.now = now
     appliances.start(identity, home, now)
     home.execute(appliances)
     appliances.tick(home, None, now)
@@ -679,3 +681,92 @@ def test_a_change_that_cannot_be_stored_is_not_applied(directory):
     with pytest.raises(OSError):
         begin(appliances, identity, home, NOW)
     assert home.commands == [] and appliances.started() == {}
+
+
+def test_a_run_ends_in_time_even_if_its_confirmed_start_cannot_be_stored(directory):
+    appliances, identity = configured(directory)
+    home = Home()
+    appliances.start(identity, home, NOW)
+    home.execute(appliances)
+    appliances.save = lambda: (_ for _ in ()).throw(OSError())
+    cycle(appliances, home, None, NOW)
+    assert shown(appliances, NOW)['state'] == 'running' and appliances.unsaved
+    cycle(appliances, home, None, NOW + hours(2))
+    assert home.states[SWITCH] == 'off'
+
+
+def test_a_button_without_a_new_press_time_is_not_running(directory):
+    """ "unknown" after the press, e.g. while the device reconnects, confirms nothing."""
+    appliances, identity = configured(directory, entity=BUTTON)
+    home = Home()
+    home.states[BUTTON] = NOW.isoformat()
+    home.deaf = True
+    begin(appliances, identity, home, NOW + hours(1))
+    for state in ('unknown', NOW.isoformat()):
+        home.states[BUTTON] = state
+        appliances.tick(home, None, NOW + hours(1))
+        assert shown(appliances, NOW + hours(1))['state'] == 'starting'
+
+
+@pytest.mark.parametrize('pressed', [NOW - hours(24), NOW + timedelta(minutes=10)])
+def test_a_button_press_of_another_time_does_not_confirm_a_start(directory, pressed):
+    appliances, identity = configured(directory, entity=BUTTON)
+    home = Home()
+    home.deaf = True
+    begin(appliances, identity, home, NOW)
+    home.states[BUTTON] = pressed.isoformat()
+    appliances.tick(home, None, NOW + timedelta(seconds=5))
+    assert shown(appliances, NOW)['state'] == 'starting'
+
+
+class TestImportLimit:
+    """The dishwasher of these tests draws 600 W on average."""
+
+    def due(self, directory, free):
+        appliances, identity = configured(directory)
+        appliances.free_w = free
+        home = Home()
+        cycle(appliances, home, plan(run_id(appliances), NOW, NOW + hours(2), NOW), NOW)
+        return appliances, identity, home
+
+    def test_an_automatic_start_waits_and_asks_for_room(self, directory):
+        appliances, _, home = self.due(directory, 500)
+        assert home.commands == [] and appliances.reserve_w(NOW) == 600
+        appliances.free_w = 600
+        cycle(appliances, home, plan(run_id(appliances), NOW, NOW + hours(2), NOW), NOW + timedelta(seconds=10))
+        assert home.commands == [(SWITCH, True)]
+
+    def test_a_started_load_counts_until_the_meter_can_show_it(self, directory):
+        appliances, _, home = self.due(directory, 600)
+        assert home.commands == [(SWITCH, True)]
+        assert appliances.reserve_w(NOW + timedelta(seconds=30)) == 600
+        assert appliances.reserve_w(NOW + timedelta(seconds=90)) == 0
+
+    def test_a_repeated_start_needs_the_room_too(self, directory):
+        appliances, _ = configured(directory)
+        appliances.free_w = 600
+        home, current = Home(), plan(run_id(appliances), NOW, NOW + hours(2), NOW)
+        home.deaf = True
+        cycle(appliances, home, current, NOW)
+        appliances.free_w = 0
+        cycle(appliances, home, current, NOW + timedelta(seconds=90))
+        # The first command may still arrive, so its power stays reserved.
+        assert home.commands == [(SWITCH, True)] and appliances.reserve_w(NOW + timedelta(seconds=90)) == 600
+        appliances.free_w = 600
+        cycle(appliances, home, current, NOW + timedelta(seconds=100))
+        assert len(home.commands) == 2
+
+    def test_a_start_interrupted_by_a_restart_stays_reserved(self, directory):
+        appliances, identity = configured(directory)
+        home = Home()
+        appliances.start(identity, home, NOW)
+        again = opened(directory)
+        assert again.reserve_w(NOW) == 600
+        home.states[SWITCH] = 'on'
+        again.tick(home, None, NOW + timedelta(seconds=5))
+        assert again.reserve_w(NOW + timedelta(seconds=30)) == 600
+
+    def test_a_start_by_hand_is_the_decision_of_the_user(self, directory):
+        appliances, identity, home = self.due(directory, 0)
+        begin(appliances, identity, home, NOW)
+        assert home.commands == [(SWITCH, True)]

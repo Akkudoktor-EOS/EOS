@@ -196,6 +196,46 @@ def test_a_discharge_just_stopped_still_lowers_the_grid_reading():
     assert power.metered_discharge(0, NOW + timedelta(seconds=10)) == 0
 
 
+def test_a_discharge_the_storage_no_longer_provides_returns_as_import():
+    power, later = StoragePower(), NOW + timedelta(seconds=5)
+    power.sending(BatteryCommand('grid_charge', 1000), NOW, NOW, 0, 4000)
+    assert power.withdrawn(0, later) == 4000
+    assert power.withdrawn(0, NOW + timedelta(seconds=10)) == 0
+    # Without a command the storage decides itself.
+    power.confirmed(None)
+    assert power.withdrawn(3000, later) == 0
+
+
+def test_storage_charging_leaves_room_for_an_appliance_about_to_start(case):
+    case.app.set_armed(True)
+    case.app.appliance_reserve_w = 3000
+    assert storage_cycle(case, 0, 12000) == BatteryCommand('grid_charge', 2200)
+    # A further start cuts at once.
+    case.app.appliance_reserve_w = 4500
+    assert storage_cycle(case, 20, 14200, charge=2200) == BatteryCommand('grid_charge', 700)
+
+
+def test_an_appliance_started_on_pv_surplus_takes_it_from_the_others(case):
+    case.app.appliance_reserve_w = 20000
+    command = case.app.limit_import(BatteryCommand('grid_charge', 4000), -2000, 0, 0, 0, NOW)
+    assert command == BatteryCommand('limits')
+    assert case.app.held_charge_unsafe(-2000) is False
+    case.app.storage_power.charge_w = 4000
+    assert case.app.held_charge_unsafe(-2000) is True
+
+
+def test_a_vehicle_leaves_room_for_an_appliance_about_to_start(case):
+    case.config.options['grid_limit_w'] = 6000
+    case.config.daily = daily_settings({'fast': True, 'target_soc': 70}, 20)
+    case.app.set_armed(True)
+    case.app.appliance_reserve_w = 4500
+    storage_cycle(case, 0, 1000)
+    case.box.charge.assert_not_called()
+    case.app.appliance_reserve_w = 0
+    storage_cycle(case, 20, 1000)
+    case.box.charge.assert_called()
+
+
 def test_a_command_stays_reserved_until_the_meter_shows_it(case):
     case.config.options['command_settle_s'] = 5
     case.app.begin_cycle(NOW)

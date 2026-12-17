@@ -325,6 +325,7 @@ class FleetController(Controller):
         for key,app,proxy in self.controllers:
             if app is not self:
                 app.config.daily.update({name:self.config.daily[name] for name in SHARED_BATTERY_SETTINGS})
+                app.appliance_reserve_w=self.appliance_reserve_w
                 app.storage_power=self.storage_power
             box=app.read_control_input(app.config.wallbox,rows,now,'wallbox_read')
             if not box.plugged and box.watts == 0:

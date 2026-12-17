@@ -56,6 +56,8 @@ PUBLISHED_DAYS = 90
 START_GRACE_S = 300
 # An older power value says nothing about the device anymore.
 POWER_MAX_AGE_S = 600
+# The grid meter shows a started appliance after this time at the latest.
+METER_S = 60
 RECENT_H = 48
 # Phases of a run after its start was requested; before that a run has no phase.
 STARTING, RUNNING, STOPPING, FAILED = 'starting', 'running', 'stopping', 'failed'
@@ -153,6 +155,10 @@ def new_run(config, now, window, after):
             'after': after, 'phase': None, 'started': None, 'automatic': False, 'aborted': False, 'before': None}
 
 
+def average_w(config):
+    return config['energy_wh'] * 60 / config['duration_min']
+
+
 def phase(row):
     return row['run']['phase'] if row['run'] else None
 
@@ -179,6 +185,11 @@ class Appliances:
         self.reserved = frozenset()
         # In backup power operation nothing is started automatically; set by the caller.
         self.paused = False
+        # Grid import still free for automatic starts in W, None without a limit; set by the caller.
+        self.free_w = None
+        # Planned starts that wait for free import, and started loads the meter may not show yet.
+        self.waiting = set()
+        self.unmeasured = {}
         self.commands = []
         # The last command per appliance until its result is known, and buttons whose press was accepted.
         self.in_flight = {}
@@ -366,6 +377,7 @@ class Appliances:
             except OSError as error:
                 # Tried again in the next cycle; the devices are handled meanwhile.
                 _LOGGER.debug('Appliances could not be stored: exception=%s', type(error).__name__)
+        self.waiting = set()
         for row in self.rows or []:
             identity = row['config']['id']
             try:
@@ -419,7 +431,31 @@ class Appliances:
             self._require_ready(row, ha)
             self.failures.pop(config['id'], None)
             if self._ordered(row, plan, now):
-                self._start(row, ha, now, automatic=True)
+                if self._fits(row, now):
+                    self._start(row, ha, now, automatic=True)
+                else:
+                    self.waiting.add(config['id'])
+
+    def _fits(self, row, now):
+        """The average power of the run still fits into the grid import limit."""
+        others = self._unmeasured_w(now, without=row['config']['id'])
+        return self.free_w is None or average_w(row['config']) <= self.free_w - others
+
+    def _unmeasured_w(self, now, without=None):
+        """Started loads the meter may not show yet; a start not confirmed may still arrive."""
+        starting = {row['config']['id']: row for row in self.rows or [] if phase(row) == STARTING}
+        for identity, row in starting.items():
+            # After a restart the command of a pending start is only known from its stored run.
+            self.unmeasured.setdefault(identity, (average_w(row['config']), now))
+        self.unmeasured = {identity: (watts, since) for identity, (watts, since) in self.unmeasured.items()
+                           if identity in starting or 0 <= (now - since).total_seconds() < METER_S}
+        return sum(watts for identity, (watts, _) in self.unmeasured.items() if identity != without)
+
+    def reserve_w(self, now):
+        """Import that storage and vehicle charging leave free for starts waiting or under way."""
+        unmeasured = self._unmeasured_w(now)
+        return unmeasured + sum(average_w(row['config']) for row in self.rows or []
+                                if row['config']['id'] in self.waiting - self.unmeasured.keys())
 
     def _due(self, identity, now):
         last = self.retry_at.get(identity)
@@ -431,6 +467,8 @@ class Appliances:
         if config['entity'] in self.reserved:
             # Assigned elsewhere in the meantime: never compete with the other control.
             rejected('entity_in_use', 'entity')
+        if on:
+            self.unmeasured[config['id']] = (average_w(config), now)
         command = Command(config['id'], row['run']['id'], config['entity'], on)
         self.in_flight[config['id']] = command
         self.commands.append(command)
@@ -473,8 +511,16 @@ class Appliances:
         keeps the run short. A start given up on was "off" before, so the device was switched on just now.
         """
         sent = phase(row) == FAILED or row['config']['id'] in self.retry_at
-        self.change(lambda: row['run'].update(phase=RUNNING, started=now.isoformat() if sent else row['run']['started']))
+        # It draws power from now on; the meter follows later.
+        self.unmeasured[row['config']['id']] = (average_w(row['config']), now)
+        row['run'].update(phase=RUNNING, started=now.isoformat() if sent else row['run']['started'])
         self.failures.pop(row['config']['id'], None)
+        # The run must end in time even if this cannot be stored; saving is repeated.
+        self.unsaved = True
+        try:
+            self.save()
+        except OSError as error:
+            _LOGGER.debug('Appliances could not be stored: exception=%s', type(error).__name__)
 
     def command_done(self, command, error):
         """Result of a sent command; whether a switch followed it is read from its state in the next cycle."""
@@ -495,7 +541,10 @@ class Appliances:
         elapsed = (now - instant(run['started'])).total_seconds()
         if domain(entity) in BUTTONS:
             # A button shows its last press, but also one whose command failed afterwards.
-            if identity in self.pressed and state not in (None, 'unavailable', run['before']):
+            pressed, before = instant(state), instant(run['before'])
+            # Only a press within the time of this start counts, not one restored from earlier.
+            own = pressed is not None and 0 <= (pressed - instant(run['started'])).total_seconds() <= PRESS_CONFIRM_S
+            if identity in self.pressed and own and (before is None or pressed > before):
                 self._confirm(row, now)
             elif elapsed > PRESS_CONFIRM_S or identity not in self.in_flight and identity not in self.pressed:
                 # Whether the press arrived is unknown. The user decides.
@@ -508,6 +557,8 @@ class Appliances:
             self.change(lambda: run.update(phase=FAILED))
             raise BackendError('Appliance did not switch on', reason='settings_unconfirmed')
         elif self._due(identity, now) and (not run['automatic'] or self._ordered(row, plan, now)):
+            if run['automatic'] and not self._fits(row, now):
+                return
             self._require_ready(row, ha)
             self._send(row, now, True)
 

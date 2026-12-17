@@ -313,6 +313,13 @@ class FleetRequirements(FleetCase):
         self.assertEqual(result["display"]["car"]["value"],3000)
         self.assertEqual(result["display"]["house"]["value"],2000)
 
+    def test_every_vehicle_leaves_room_for_an_appliance_about_to_start(self):
+        app,_,_,_=self.setup_fleet()
+        app.appliance_reserve_w=3000
+        app.tick(NOW,0)
+        self.assertEqual([child.import_limit() for _,child,_ in app.controllers],
+                         [app.config.options['grid_limit_w']-3000]*len(app.controllers))
+
     def test_missing_second_vehicle_plan_keeps_only_its_own_last_instruction_for_grace(self):
         app,_,_,_=self.setup_fleet()
         app.tick(NOW,0)

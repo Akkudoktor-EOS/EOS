@@ -9,8 +9,9 @@ from time import monotonic
 from homeassistant.helpers import entity_registry as er
 
 from ..energy.control.appliances import BUTTONS, SWITCHES, Appliances, domain
+from ..energy.control.controller import Controller
 from ..energy.sdk.failures import BackendError
-from ..energy.sdk.power_supply import PowerSupplyReading, requires_pause
+from ..energy.sdk.power_supply import PowerSupplyReading, configured_supply, requires_pause
 
 _LOGGER = logging.getLogger(__name__)
 # EOS gets the runs at once after a change; otherwise they are checked at this interval.
@@ -20,6 +21,8 @@ RETRY_S = 30
 START_REPEAT_S = 900
 # Longest wait for Home Assistant to carry out a command; the control cycle never waits for it.
 COMMAND_TIMEOUT_S = 15
+# An older grid reading is no basis for an automatic start.
+GRID_MAX_AGE_S = 45
 OPERATIONS = ('save', 'remove', 'schedule', 'cancel', 'start', 'finish')
 
 
@@ -71,7 +74,9 @@ class ApplianceService:
         if not self.coordinator.closing:
             appliances.reserved = self.reserved() | self.own
             appliances.paused = self.backup_operation(now)
+            appliances.free_w = self.free_import(now)
             appliances.tick(self.app.ha, plan, now)
+            self.app.appliance_reserve_w = appliances.reserve_w(now)
             self.coordinator.issue_log.update('appliances_command', [
                 {'id': f'appliance/{identity}', 'code': 'appliance_command', 'scope': f'appliance/{identity}',
                  'severity': 'warning', 'details': details} for identity, details in appliances.failures.items()])
@@ -93,12 +98,32 @@ class ApplianceService:
         need the grid.
         """
         supply = getattr(self.app, 'power_supply', None)
-        if not isinstance(supply, PowerSupplyReading):
-            return False
         options = self.app.config.options
         entity = options.get('backup_mode_entity')
         states = {entity: self.app.ha.state(entity)} if entity else {}
+        if entity:
+            # Read again: the controller's reading may be older than a change to backup power.
+            supply = configured_supply(options, states, now)
+        if not isinstance(supply, PowerSupplyReading):
+            return False
         return requires_pause(supply, now, options, states)
+
+    def free_import(self, now):
+        """Grid import still free for automatic starts in W; None without a grid meter.
+
+        Missing or old readings leave nothing free, commands not measured yet count in full.
+        """
+        app = self.app
+        if not isinstance(app, Controller) or app.source_configuration['sources'].get('grid', {}).get('source') is None:
+            return None
+        grid, measured = app.live.get('grid'), app.grid_sample()
+        if grid is None or measured is None or not 0 <= (now - measured).total_seconds() < GRID_MAX_AGE_S:
+            return 0
+        pending = app.discharge_withdrawn(app.live.get('battery_discharge')) + app.storage_increase(
+            app.live.get('battery_charge'), now, grid) + sum(
+            vehicle.vehicle_increase(vehicle.wallbox_reading, now) for vehicle in self.coordinator.vehicle_controllers()
+            if vehicle.wallbox_reading is not None)
+        return app.config.options['grid_limit_w'] - grid - pending
 
     def stop_automatic(self):
         appliances = self.load()
