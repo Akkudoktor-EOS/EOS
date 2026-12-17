@@ -1,4 +1,6 @@
 """Shared Home Assistant test base; no tests are defined here."""
+from datetime import timedelta
+import importlib
 import json
 import logging
 from threading import RLock
@@ -11,6 +13,8 @@ from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.connection import ActiveConnection
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity_platform import EntityPlatform
 
 from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.coordinator import EnergyCoordinator
@@ -32,6 +36,10 @@ class HomeAssistantCase(unittest.IsolatedAsyncioTestCase):
             minor_version=1, source="user", title="Energy", unique_id=DOMAIN,
             discovery_keys=MappingProxyType({}), subentries_data=[])
         await self.hass.config_entries.async_initialize()
+        # Home Assistant always has its registries; devices and entities are kept there.
+        dr.async_setup(self.hass)
+        await dr.async_load(self.hass, load_empty=True)
+        await er.async_load(self.hass, load_empty=True)
         with patch.object(self.hass.config_entries, "async_setup", new_callable=AsyncMock):
             await self.hass.config_entries.async_add(self.entry)
 
@@ -58,6 +66,22 @@ class HomeAssistantCase(unittest.IsolatedAsyncioTestCase):
         """One regular poll through HA's public refresh; returns the published snapshot."""
         await coordinator.async_refresh()
         return coordinator.data
+
+    async def add_platforms(self, *names):
+        """Set up entity platforms of the integration as Home Assistant does, registries included.
+
+        Returns the platforms by name; ``platform.entities`` holds the entities added so far."""
+        names = names or ('sensor', 'binary_sensor', 'switch', 'number', 'select', 'text')
+        found = {}
+        for name in names:
+            platform = EntityPlatform(hass=self.hass, logger=logging.getLogger(__name__), domain=name,
+                                      platform_name=DOMAIN, platform=importlib.import_module(
+                                          'custom_components.eos_energiezentrale.' + name),
+                                      scan_interval=timedelta(seconds=30), entity_namespace=None)
+            await platform.async_setup_entry(self.entry)
+            found[name] = platform
+        await self.settle()
+        return found
 
     async def settle(self):
         """Wait until every task started by the integration, also in the background, is done."""

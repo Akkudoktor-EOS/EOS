@@ -212,7 +212,7 @@ custom_components/eos_energiezentrale/
 ├── bridge/       HA-Seite des Kerns: Zustands-/Dienstzugriff für Treiber, Wettervorhersage und
 │                 die Dienste des Coordinators: EOS-Abgleich (eos_sync), Inbetriebnahme
 │                 (commissioning), Energiebilanz (accounting), Startseite (overview), Verlauf (history),
-│                 Haushaltsgeräte (appliances)
+│                 Haushaltsgeräte (appliances), Geräte in der HA-Geräteliste (devices)
 ├── flow/         Hilfsmodule des Config-Flows: Formulare, Menüs, Übersetzungen,
 │                 Validierung, Protokollierung von Konfigurationsfehlern
 ├── panel/        Panel: Registrierung in HA, authentifizierte Websocket-API (frontend.py)

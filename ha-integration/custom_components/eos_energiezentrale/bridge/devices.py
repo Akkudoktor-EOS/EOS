@@ -1,0 +1,195 @@
+"""Home Assistant devices: the EOS hub, every storage, every vehicle and every household appliance.
+
+Each entity belongs to exactly one device. Identifiers derive from the config entry and the stored id of
+the device, never from its name, so renaming keeps the device. Unique ids of entities do not depend on
+their device: moving an entity to another device keeps its entity id, history and automations.
+"""
+from dataclasses import dataclass
+import json
+
+from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
+
+from ..const import DOMAIN
+from ..energy.control.drivers import BATTERY_DRIVERS, WALLBOX_DRIVERS
+
+HUB_NAME = 'EOS Energiezentrale'
+HUB_MANUFACTURER = 'Community'
+HUB_MODEL = 'Akkudoktor EOS energy controller'
+# Entities of the storage (or storage group) and of the vehicle control. Everything else describes the
+# whole site and stays on the hub.
+STORAGE_KEYS = frozenset({
+    'battery', 'battery_charge', 'battery_discharge', 'battery_soc', 'battery_mode', 'battery_limits_confirmed',
+    'control_battery', 'battery_pv_support', 'battery_pv_start', 'battery_min_soc', 'battery_max_soc',
+    'battery_pv_min_soc', 'battery_pv_wait_s', 'battery_pv_surplus_w'})
+# Daily settings without a vehicle id change the first vehicle, also in a fleet.
+VEHICLE_KEYS = frozenset({'target_soc', 'pv_target_soc', 'pv', 'fast', 'phase_auto', 'schedule', 'departure',
+                          'departure_time'})
+# Values and control of the whole vehicle area; in a fleet they add up all vehicles and stay on the hub.
+VEHICLE_AREA_KEYS = frozenset({'car', 'car_soc', 'car_soc_factor', 'car_mode', 'car_status', 'control_vehicle'})
+
+
+@dataclass(frozen=True)
+class Device:
+    """One device as Home Assistant shows it."""
+    identifier: str
+    name: str
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class SiteDevices:
+    """The configured storages and vehicles; ``primary`` is the vehicle the daily settings change."""
+    hub: Device
+    storages: tuple[Device, ...]
+    vehicles: tuple[Device, ...]
+    primary: Device | None
+    fleet: bool
+
+    @property
+    def storage(self):
+        """The device of the storage entities: the only storage; a group of several stays on the hub."""
+        return self.storages[0] if len(self.storages) == 1 else self.hub
+
+    def vehicle(self, identity=None):
+        """The device of a vehicle by its id; without an id the vehicle of the single wallbox."""
+        if identity is None:
+            return self.primary if not self.fleet and self.primary else self.hub
+        return next((device for device in self.vehicles
+                     if device.identifier == vehicle_identifier(self.hub.identifier, identity)), self.hub)
+
+    def for_key(self, key):
+        """The device of a site-wide entity by its key."""
+        if key in STORAGE_KEYS:
+            return self.storage
+        if key in VEHICLE_KEYS:
+            return self.primary or self.hub
+        if key in VEHICLE_AREA_KEYS:
+            return self.vehicle()
+        return self.hub
+
+
+def vehicle_identifier(entry_id, identity=None):
+    return f'{entry_id}_vehicle' if identity is None else f'{entry_id}_vehicle_{identity}'
+
+
+def appliance_identifier(entry_id, identity):
+    return f'{entry_id}_appliance_{identity}'
+
+
+def plugin_name(registry, identifier):
+    info = getattr(registry.get(identifier), 'info', None)
+    return getattr(info, 'name', None)
+
+
+def wallbox_model(identifier):
+    """A vehicle without its own wallbox ("none") has no model."""
+    return None if identifier == 'none' else plugin_name(WALLBOX_DRIVERS, identifier)
+
+
+def site_options(app):
+    """Options of the whole site; in a fleet the first vehicle's own options hide the vehicle list."""
+    options = getattr(app, 'global_options', None)
+    return options if isinstance(options, dict) else app.config.options
+
+
+def _rows(value):
+    """Device or vehicle rows stored as JSON text in the options (already validated at setup)."""
+    rows = json.loads(value) if isinstance(value, str) else value
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
+
+
+def storage_devices(entry_id, options):
+    rows = _rows(options.get('devices', 'null'))
+    if rows is None:
+        # A single storage configured before the device list; the device list later keeps this id.
+        model = plugin_name(BATTERY_DRIVERS, options.get('battery_type'))
+        return (Device(f'{entry_id}_storage_primary', model or 'Storage', model),)
+    return tuple(Device(f"{entry_id}_storage_{row['id']}", str(row.get('name') or row['id']),
+                        plugin_name(BATTERY_DRIVERS, row.get('plugin')))
+                 for row in rows if row.get('kind') == 'battery' and isinstance(row.get('id'), str))
+
+
+def vehicle_devices(entry_id, app):
+    """Every vehicle with its wallbox plugin as model, and the vehicle the daily settings change.
+
+    Returns ``(devices, primary, fleet)``. A vehicle without its own wallbox has no model."""
+    controllers = getattr(app, 'controllers', None)
+    if isinstance(controllers, list) and controllers:
+        devices = tuple(Device(vehicle_identifier(entry_id, row['id']), str(row.get('name') or row['id']),
+                               wallbox_model(row.get('wallbox_type', 'nrgkick')))
+                        for row in _rows(site_options(app).get('vehicles', '[]')) or []
+                        if isinstance(row.get('id'), str))
+        first = vehicle_identifier(entry_id, controllers[0][0])
+        return devices, next((device for device in devices if device.identifier == first), None), True
+    options = app.config.options
+    wallbox = options.get('wallbox_type', 'none')
+    if wallbox == 'none':
+        return (), None, False
+    name = str(options.get('vehicle_name') or '').strip() or 'E-Auto'
+    device = Device(vehicle_identifier(entry_id), name, wallbox_model(wallbox))
+    return (device,), device, False
+
+
+def site_devices(coordinator):
+    """Devices that follow from the configuration; it only changes with a reload of the entry."""
+    entry_id, app = coordinator.entry.entry_id, coordinator.app
+    vehicles, primary, fleet = vehicle_devices(entry_id, app)
+    return SiteDevices(Device(entry_id, HUB_NAME, HUB_MODEL),
+                       storage_devices(entry_id, site_options(app)),
+                       vehicles, primary, fleet)
+
+
+def device_info(device, hub):
+    """Device of an entity. The hub keeps the identity it always had; the others hang below it."""
+    if device.identifier == hub.identifier:
+        return DeviceInfo(identifiers={(DOMAIN, hub.identifier)}, name=HUB_NAME, manufacturer=HUB_MANUFACTURER,
+                          model=HUB_MODEL)
+    return DeviceInfo(identifiers={(DOMAIN, device.identifier)}, name=device.name, model=device.model)
+
+
+class DeviceSync:
+    """Keeps the device registry in line with the configuration and removes devices that are gone.
+
+    Entities register their device themselves; this adds the link to the hub, which Home Assistant only
+    accepts as a device id, and removes the devices of deleted storages and vehicles together with their
+    entities.
+    """
+
+    def __init__(self, hass, coordinator):
+        self.hass, self.coordinator = hass, coordinator
+        self.synced = None
+
+    def expected(self):
+        devices = site_devices(self.coordinator)
+        return (*devices.storages, *devices.vehicles)
+
+    @callback
+    def update(self):
+        children = self.expected()
+        if children == self.synced:
+            return
+        registry = dr.async_get(self.hass)
+        entry_id = self.coordinator.entry.entry_id
+        hub = registry.async_get_or_create(config_entry_id=entry_id, identifiers={(DOMAIN, entry_id)},
+                                           name=HUB_NAME, manufacturer=HUB_MANUFACTURER, model=HUB_MODEL)
+        wanted = {(DOMAIN, entry_id)}
+        known = {identifier for entry in dr.async_entries_for_config_entry(registry, entry_id)
+                 for identifier in entry.identifiers}
+        for device in children:
+            identifier = (DOMAIN, device.identifier)
+            wanted.add(identifier)
+            entry = registry.async_get_or_create(config_entry_id=entry_id, identifiers={identifier},
+                                                 name=device.name, model=device.model)
+            changes = {'via_device_id': hub.id} if entry.via_device_id != hub.id else {}
+            if identifier not in known and entry.area_id is None and hub.area_id is not None:
+                # Its entities were in the area of the hub so far; a new device starts there as well.
+                changes['area_id'] = hub.area_id
+            if changes:
+                registry.async_update_device(entry.id, **changes)
+        for entry in dr.async_entries_for_config_entry(registry, entry_id):
+            if not entry.identifiers & wanted:
+                # Every device belongs to this entry only; the entity registry removes its entities with it.
+                registry.async_remove_device(entry.id)
+        self.synced = children

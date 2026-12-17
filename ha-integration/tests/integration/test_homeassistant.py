@@ -85,13 +85,9 @@ class HomeAssistantRequirements(HomeAssistantCase):
 
     async def test_fronius_backup_sensor_is_found_by_registry_after_renaming(self):
         from homeassistant.helpers import entity_registry as er
-        from homeassistant.helpers import device_registry as dr
         from custom_components.eos_energiezentrale.energy.plugins.fronius import Fronius
         from custom_components.eos_energiezentrale.energy.measurements.sources import resolve_sources
-        dr.async_setup(self.hass)
-        await dr.async_load(self.hass, load_empty=True)
         registry = er.async_get(self.hass)
-        await registry.async_load(load_empty=True)
         fronius_entry = ConfigEntry(domain='fronius', data={'host':'inverter.test'}, options={}, version=1,
             minor_version=1, source='user', title='Solar', unique_id='fronius-test',
             discovery_keys=MappingProxyType({}), subentries_data=[])

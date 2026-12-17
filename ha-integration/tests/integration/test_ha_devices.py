@@ -1,0 +1,231 @@
+"""Devices in Home Assistant: the EOS hub, every storage and every vehicle, read from HA's registries."""
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+
+from custom_components.eos_energiezentrale import async_setup_entry, async_unload_entry
+from custom_components.eos_energiezentrale.bridge.devices import DeviceSync
+from custom_components.eos_energiezentrale.const import DOMAIN
+from helpers.homeassistant import HomeAssistantCase
+
+STORAGE = {'battery', 'battery_charge', 'battery_discharge', 'battery_soc', 'battery_mode', 'battery_limits_confirmed',
+           'control_battery', 'battery_pv_support', 'battery_pv_start', 'battery_min_soc', 'battery_max_soc',
+           'battery_pv_min_soc', 'battery_pv_wait_s', 'battery_pv_surplus_w'}
+VEHICLE = {'car', 'car_soc', 'car_soc_factor', 'car_mode', 'car_status', 'control_vehicle', 'pv', 'fast', 'phase_auto',
+           'target_soc', 'pv_target_soc', 'schedule', 'departure', 'departure_time'}
+HUB = {'solar', 'house', 'heat', 'grid', 'house_total', 'price', 'plan_current', 'problem', 'release_pending',
+       'backup_power', 'control', 'reserve_w', 'regulation_interval_s'}
+# What each vehicle of a fleet has; the daily settings without a vehicle id change the first one.
+FLEET_PRIMARY = {'target_soc', 'pv_target_soc', 'pv', 'fast', 'phase_auto', 'schedule', 'departure', 'departure_time'}
+FLEET_HUB = {'car', 'car_soc', 'car_soc_factor', 'car_mode', 'car_status', 'control_vehicle'}
+VEHICLE_SENSORS = ('car', 'car_soc', 'car_soc_factor', 'car_mode', 'car_status')
+
+
+class DeviceCase(HomeAssistantCase):
+    def controller(self, **options):
+        coordinator, app = super().controller()
+        app.config.options.update(options)
+        app.controllers = []
+        coordinator.data = {}
+        return coordinator, app
+
+    def fleet(self, app, vehicles):
+        """A fleet: every vehicle row with a wallbox is a charging point with its own controller."""
+        app.global_options = {**app.config.options, 'vehicles': json.dumps(vehicles)}
+        app.config.options = {**app.config.options, 'vehicles': '[]', 'vehicle_name': vehicles[0]['name']}
+        app.controllers = [(row['id'], SimpleNamespace(config=SimpleNamespace(options={'vehicle_name': row['name']})),
+                            None) for row in vehicles if row.get('wallbox_type') != 'none']
+
+    async def setup(self, coordinator):
+        """Devices, then the entities, in the order of the integration's setup."""
+        DeviceSync(self.hass, coordinator).update()
+        await self.add_platforms()
+
+    def device(self, identifier):
+        return next((device for device in dr.async_entries_for_config_entry(dr.async_get(self.hass), self.entry.entry_id)
+                     if (DOMAIN, identifier) in device.identifiers), None)
+
+    def devices(self):
+        """Identifier of every device of the entry."""
+        return {next(value for domain, value in device.identifiers if domain == DOMAIN)
+                for device in dr.async_entries_for_config_entry(dr.async_get(self.hass), self.entry.entry_id)}
+
+    def placement(self):
+        """Device identifier per unique id, as Home Assistant stored it."""
+        registry = dr.async_get(self.hass)
+        result = {}
+        for entry in er.async_entries_for_config_entry(er.async_get(self.hass), self.entry.entry_id):
+            device = registry.async_get(entry.device_id)
+            result[entry.unique_id] = next(value for domain, value in device.identifiers if domain == DOMAIN)
+        return result
+
+    def key(self, name):
+        return f'{self.entry.entry_id}_{name}'
+
+
+class SingleWallbox(DeviceCase):
+    async def test_setting_up_the_entry_registers_the_devices_of_the_configuration(self):
+        # Real controller; EOS stays offline and the platforms are not loaded.
+        self.entry._async_set_state(self.hass, ConfigEntryState.SETUP_IN_PROGRESS, None)
+        with (patch('custom_components.eos_energiezentrale.energy.adapters.eos_api.request', side_effect=OSError('offline')),
+              patch.object(self.hass.config_entries, 'async_forward_entry_setups', new_callable=AsyncMock),
+              patch('custom_components.eos_energiezentrale.async_register_frontend', new_callable=AsyncMock)):
+            self.assertTrue(await async_setup_entry(self.hass, self.entry))
+            await asyncio.gather(*self.entry.runtime_data.eos_sync.poll_tasks.values())
+        hub = self.device(self.entry.entry_id)
+        self.assertEqual({device.via_device_id for device in (self.device(self.key('storage_primary')),
+                                                              self.device(self.key('vehicle')))}, {hub.id})
+        with (patch.object(self.hass.config_entries, 'async_unload_platforms', new_callable=AsyncMock, return_value=True),
+              patch('custom_components.eos_energiezentrale.async_remove_panel')):
+            self.assertTrue(await async_unload_entry(self.hass, self.entry))
+        await self.entry._async_process_on_unload(self.hass)
+
+    async def test_storage_and_vehicle_are_devices_below_the_unchanged_hub(self):
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        hub = self.device(self.entry.entry_id)
+        self.assertEqual((hub.name, hub.manufacturer, hub.model, hub.via_device_id),
+                         ('EOS Energiezentrale', 'Community', 'Akkudoktor EOS energy controller', None))
+        storage, vehicle = self.device(self.key('storage_primary')), self.device(self.key('vehicle'))
+        self.assertEqual((storage.name, storage.model, storage.via_device_id),
+                         ('Fronius GEN24 / BYD', 'Fronius GEN24 / BYD', hub.id))
+        self.assertEqual((vehicle.name, vehicle.model, vehicle.via_device_id), ('E-Auto', 'NRGkick', hub.id))
+        self.assertIsNone(storage.configuration_url)
+
+    async def test_every_entity_is_on_the_device_it_describes(self):
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        placement = self.placement()
+        expected = {**dict.fromkeys(STORAGE, self.key('storage_primary')), **dict.fromkeys(VEHICLE, self.key('vehicle')),
+                    **dict.fromkeys(HUB, self.entry.entry_id)}
+        for name, device in expected.items():
+            with self.subTest(key=name):
+                self.assertEqual(placement[self.key(name)], device)
+        tiles = {unique_id: device for unique_id, device in placement.items() if unique_id.startswith(self.key('tile_'))}
+        self.assertTrue(tiles)
+        self.assertEqual(set(tiles.values()), {self.entry.entry_id})
+
+    async def test_entities_of_an_existing_installation_move_without_a_new_entity_id(self):
+        # Before devices per storage and vehicle, every entity hung on the hub.
+        devices, entities = dr.async_get(self.hass), er.async_get(self.hass)
+        hub = devices.async_get_or_create(config_entry_id=self.entry.entry_id, identifiers={(DOMAIN, self.entry.entry_id)},
+                                          name='EOS Energiezentrale')
+        before = {name: entities.async_get_or_create(platform, DOMAIN, self.key(name), config_entry=self.entry,
+                                                      device_id=hub.id, suggested_object_id=f'old_{name}').entity_id
+                  for platform, name in (('sensor', 'battery_soc'), ('number', 'target_soc'), ('sensor', 'grid'),
+                                         ('switch', 'fast'), ('binary_sensor', 'battery_limits_confirmed'))}
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        self.assertEqual(self.device(self.entry.entry_id).id, hub.id)
+        for name, entity_id in before.items():
+            with self.subTest(key=name):
+                entry = entities.async_get(entity_id)
+                self.assertEqual(entry.unique_id, self.key(name))
+                self.assertEqual(entities.async_get_entity_id(entry.domain, DOMAIN, self.key(name)), entity_id)
+        placement = self.placement()
+        self.assertEqual(placement[self.key('battery_soc')], self.key('storage_primary'))
+        self.assertEqual(placement[self.key('target_soc')], self.key('vehicle'))
+        self.assertEqual(placement[self.key('grid')], self.entry.entry_id)
+
+    async def test_new_devices_start_in_the_area_of_the_hub(self):
+        await ar.async_load(self.hass)
+        utility, garage = (ar.async_get(self.hass).async_create(name).id for name in ('Utility room', 'Garage'))
+        devices = dr.async_get(self.hass)
+        hub = devices.async_get_or_create(config_entry_id=self.entry.entry_id, identifiers={(DOMAIN, self.entry.entry_id)},
+                                          name='EOS Energiezentrale')
+        devices.async_update_device(hub.id, area_id=utility)
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        self.assertEqual(self.device(self.key('storage_primary')).area_id, utility)
+        # A device moved by the user stays where it is.
+        devices.async_update_device(self.device(self.key('vehicle')).id, area_id=garage)
+        DeviceSync(self.hass, coordinator).update()
+        self.assertEqual(self.device(self.key('vehicle')).area_id, garage)
+
+    async def test_without_a_wallbox_the_vehicle_settings_stay_on_the_hub(self):
+        coordinator, _ = self.controller(wallbox_type='none')
+        await self.setup(coordinator)
+        self.assertEqual(self.devices(), {self.entry.entry_id, self.key('storage_primary')})
+        self.assertEqual(self.placement()[self.key('target_soc')], self.entry.entry_id)
+
+    async def test_a_storage_group_stays_on_the_hub_and_each_storage_is_a_device(self):
+        rows = [{'id': 'garage', 'name': 'Garage', 'kind': 'battery', 'plugin': 'victron_modbus'},
+                {'id': 'roof', 'name': 'Roof', 'kind': 'inverter', 'plugin': 'generic'},
+                {'id': 'cellar', 'name': 'Cellar', 'kind': 'battery', 'plugin': 'huawei_modbus'}]
+        coordinator, _ = self.controller(devices=json.dumps(rows))
+        await self.setup(coordinator)
+        self.assertEqual(self.devices(), {self.entry.entry_id, self.key('storage_garage'), self.key('storage_cellar'),
+                                          self.key('vehicle')})
+        self.assertEqual(self.device(self.key('storage_cellar')).model, 'Huawei SUN2000 with LUNA2000 / Modbus TCP')
+        # The values of a group describe all storages together.
+        self.assertEqual(self.placement()[self.key('battery_soc')], self.entry.entry_id)
+
+    async def test_a_single_listed_storage_takes_the_storage_entities(self):
+        rows = [{'id': 'garage', 'name': 'Garage', 'kind': 'battery', 'plugin': 'victron_modbus'}]
+        coordinator, _ = self.controller(devices=json.dumps(rows))
+        await self.setup(coordinator)
+        self.assertEqual(self.device(self.key('storage_garage')).name, 'Garage')
+        self.assertEqual(self.placement()[self.key('battery_min_soc')], self.key('storage_garage'))
+
+    async def test_without_a_listed_storage_there_is_no_storage_device(self):
+        rows = [{'id': 'roof', 'name': 'Roof', 'kind': 'inverter', 'plugin': 'generic'}]
+        coordinator, _ = self.controller(devices=json.dumps(rows))
+        await self.setup(coordinator)
+        self.assertEqual(self.devices(), {self.entry.entry_id, self.key('vehicle')})
+        self.assertEqual(self.placement()[self.key('battery_soc')], self.entry.entry_id)
+
+
+class Fleet(DeviceCase):
+    VEHICLES = [{'id': 'ev1', 'name': 'Leaf', 'wallbox_type': 'nrgkick'},
+                {'id': 'ev2', 'name': 'Zoe', 'wallbox_type': 'goe_http_v2'},
+                {'id': 'guest', 'name': 'Guest', 'wallbox_type': 'none'}]
+
+    async def test_every_vehicle_is_a_device_with_its_wallbox_as_model(self):
+        coordinator, app = self.controller()
+        self.fleet(app, self.VEHICLES)
+        await self.setup(coordinator)
+        hub = self.device(self.entry.entry_id)
+        rows = {name: self.device(self.key(f'vehicle_{name}')) for name in ('ev1', 'ev2', 'guest')}
+        self.assertEqual({name: (device.name, device.model, device.via_device_id) for name, device in rows.items()},
+                         {'ev1': ('Leaf', 'NRGkick', hub.id), 'ev2': ('Zoe', 'go-e Charger – lokale HTTP-API v2', hub.id),
+                          'guest': ('Guest', None, hub.id)})
+        self.assertIsNone(self.device(self.key('vehicle')))
+
+    async def test_vehicle_sensors_keep_their_ids_on_their_vehicle(self):
+        coordinator, app = self.controller()
+        self.fleet(app, self.VEHICLES)
+        coordinator.data = {'features': {'car': True}, 'vehicles': [{'id': 'ev1', 'name': 'Leaf'}, {'id': 'ev2', 'name': 'Zoe'}]}
+        await self.setup(coordinator)
+        placement = self.placement()
+        for identity in ('ev1', 'ev2'):
+            for name in VEHICLE_SENSORS:
+                with self.subTest(vehicle=identity, key=name):
+                    self.assertEqual(placement[self.key(f'vehicle_{identity}_{name}')], self.key(f'vehicle_{identity}'))
+            self.assertEqual(placement[self.key(f'tile_vehicle::car/{identity}_range_km')], self.key(f'vehicle_{identity}'))
+        for name in FLEET_PRIMARY:
+            with self.subTest(key=name):
+                self.assertEqual(placement[self.key(name)], self.key('vehicle_ev1'))
+        for name in FLEET_HUB:
+            with self.subTest(key=name):
+                self.assertEqual(placement[self.key(name)], self.entry.entry_id)
+
+    async def test_a_removed_vehicle_loses_its_device_and_entities(self):
+        coordinator, app = self.controller()
+        self.fleet(app, self.VEHICLES)
+        await self.setup(coordinator)
+        entities = er.async_get(self.hass)
+        removed = entities.async_get_entity_id('sensor', DOMAIN, self.key('vehicle_ev2_car_soc'))
+        kept = entities.async_get_entity_id('sensor', DOMAIN, self.key('vehicle_ev1_car_soc'))
+        self.assertIsNotNone(removed)
+        # The options are changed and the entry is reloaded without the second vehicle.
+        self.fleet(app, [self.VEHICLES[0]])
+        DeviceSync(self.hass, coordinator).update()
+        await self.settle()
+        self.assertEqual(self.devices(), {self.entry.entry_id, self.key('storage_primary'), self.key('vehicle_ev1')})
+        self.assertIsNone(entities.async_get(removed))
+        self.assertIsNotNone(entities.async_get(kept))
+        self.assertIsNone(self.hass.states.get(removed))

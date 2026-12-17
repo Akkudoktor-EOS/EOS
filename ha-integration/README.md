@@ -659,8 +659,8 @@ Abfahrtszeitpunkt gesetzt sein. Im Panel werden die Angaben gemeinsam gespeicher
 3. In der Leiste unten **Speichern** drücken. Die Werte gelten auch für die lokale Speicherregelung.
 4. Unter den Feldern die Rückmeldung prüfen: **EOS bestätigt: Speicher 30–90 %.**
 
-Die Einstellungen stehen zusätzlich als zwei `number`-Entitäten unter dem Gerät
-EOS Energiezentrale zur Verfügung. Ein zusätzlicher Binärsensor meldet
+Die Einstellungen stehen zusätzlich als zwei `number`-Entitäten am Gerät des Speichers
+(bei mehreren Speichern an EOS Energiezentrale) zur Verfügung. Ein zusätzlicher Binärsensor meldet
 **EOS-Speichergrenzen bestätigt**. Die tatsächlichen Entity-IDs im HA-Gerät nachsehen.
 Bei Änderungen einzeln über Entitäten muss nach jedem Schritt Mindest-SoC < Maximal-SoC gelten.
 Enthält die Geräteliste keinen Speicher, werden keine Speichergrenzen an EOS übertragen.
@@ -1060,10 +1060,36 @@ in `control.json` gespeichert; fehlt diese Datei bei der erstmaligen Einrichtung
 - Geschätzter Auto-SoC während der Ladung, falls das Fahrzeug keine neuen Werte meldet.
 - Jeder Wert, den eine Kachel der Übersicht anzeigen kann, als nativer Sensor (siehe unten).
 
+### Geräte in Home Assistant
+
+Unter **Einstellungen → Geräte & Dienste → EOS Energiezentrale** erscheinen neben dem Gerät
+**EOS Energiezentrale** jeder Speicher und jedes Fahrzeug als eigenes Gerät, jeweils
+„verbunden über“ EOS Energiezentrale. Ein Speicher heißt wie in der Geräteliste, ein Fahrzeug wie in
+der Fahrzeugliste; als Modell steht das Plugin des Speichers bzw. der Wallbox des Fahrzeugs. Ein
+Speicher, der vor der Geräteliste eingerichtet wurde, heißt wie sein Plugin. Wechselrichter ohne
+Speicher erhalten kein eigenes Gerät. Ein neues Gerät übernimmt beim Anlegen den Bereich des Geräts
+EOS Energiezentrale. Wird ein Speicher oder Fahrzeug aus der Konfiguration entfernt, verschwindet
+sein Gerät beim Neuladen der Integration mit seinen Entitäten.
+
+Die Entitäten hängen an dem Gerät, das sie beschreiben. Ihre eindeutige ID und ihre Entity-ID bleiben
+dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.
+
+| Entitäten (Schlüssel der eindeutigen ID) | Gerät |
+|---|---|
+| Speicher Laden / Entladen (`battery`), Speicher-Ladeleistung (`battery_charge`), Speicher-Entladeleistung (`battery_discharge`), Speicher-SoC (`battery_soc`), EOS-Speichermodus (`battery_mode`), EOS-Speichergrenzen bestätigt (`battery_limits_confirmed`), Speichersteuerung (`control_battery`), Speicher Mindest-/Maximal-SoC (`battery_min_soc`, `battery_max_soc`), Speicherunterstützung beim PV-Laden (`battery_pv_support`), Speichergestützter PV-Ladestart (`battery_pv_start`), Hausspeicher-Untergrenze, Überschusswartezeit und Schwelle für den PV-Ladestart (`battery_pv_min_soc`, `battery_pv_wait_s`, `battery_pv_surplus_w`) | der Speicher; bei mehreren Speichern EOS Energiezentrale, weil die Werte die ganze Speichergruppe beschreiben |
+| Ladeleistung (`car`), SoC (`car_soc`), SoC-Faktor (`car_soc_factor`), EOS-Modus (`car_mode`), Ladestatus (`car_status`), E-Auto-Ladesteuerung (`control_vehicle`) | das Fahrzeug der einzigen Wallbox; mit Fahrzeugliste EOS Energiezentrale, weil sie dann alle Fahrzeuge zusammenfassen |
+| Standard-/Schnelllade-Ziel-SoC (`target_soc`), PV-Ziel-SoC (`pv_target_soc`), PV-Überschussladen (`pv`), Schnellladen (`fast`), Phasenautomatik (`phase_auto`), Abfahrtsplanung (`schedule`), Einmalige und Wiederkehrende Abfahrt (`departure`, `departure_time`) | das Fahrzeug der einzigen Wallbox; mit Fahrzeugliste das erste Fahrzeug mit Wallbox, dessen Einstellungen sie ändern |
+| Je Fahrzeug der Fahrzeugliste: Ladeleistung, SoC, SoC-Faktor, EOS-Modus, Ladestatus (`vehicle_<id>_<schlüssel>`) | dieses Fahrzeug |
+| Kachelsensoren Reichweite und Ladeziel (`tile_vehicle:…_range_km`, `…_reached_at`) | ihr Fahrzeug; mit mehreren Fahrzeugen ohne eigenes Fahrzeug EOS Energiezentrale |
+| Solarleistung, Haus ohne Auto und Wärmepumpe, Wärmepumpenleistung, Netzbezug / Einspeisung, Haus gesamt, Bezugspreis, Energiesteuerung (`control`), PV-Einspeisereserve (`reserve_w`), Regelintervall (`regulation_interval_s`), EOS-Plan aktuell, Reglerstörung, Gerätefreigabe ausstehend, Notstrombetrieb, alle übrigen Kachelsensoren | EOS Energiezentrale |
+
+Ohne Wallbox bleiben die Fahrzeugentitäten an EOS Energiezentrale, ohne Speicher in der Geräteliste
+die Speicherentitäten.
+
 ### Kachelwerte als Sensoren
 
 Alle Werte der Übersichtskacheln stehen unabhängig von der gewählten Anordnung auch als
-Sensoren am Gerät **EOS Energiezentrale** bereit, je Zeitraum (heute, dieser Monat,
+Sensoren am Gerät **EOS Energiezentrale** bereit (Reichweite und Ladeziel am Gerät des Fahrzeugs), je Zeitraum (heute, dieser Monat,
 dieses Jahr) und je Verbraucher bzw. Fahrzeug, z. B. *Kosten diesen Monat Wärmepumpe*,
 *Autarkie dieses Jahr*, *Günstigstes Netzfenster* oder *Leapmotor Reichweite*. Dazu kommt
 *Haus gesamt* als aktuelle Leistung inklusive Auto und Wärmepumpe.
@@ -1087,7 +1113,7 @@ dieses Jahr) und je Verbraucher bzw. Fahrzeug, z. B. *Kosten diesen Monat Wärme
   seinen Wert bei der nächsten Aktualisierung.
 
 Die Entitäten werden über ihre eindeutige ID registriert. Die tatsächlich vergebenen
-Entity-IDs findest du unter dem Gerät **EOS Energiezentrale**. Bereits bestehende
+Entity-IDs findest du unter dem jeweiligen Gerät (siehe [Geräte in Home Assistant](#geräte-in-home-assistant)). Bereits bestehende
 Helper werden nicht überschrieben. Einen bisherigen EOS-SoC-Eingang bei Bedarf
 auf den neuen nativen Auto-SoC-Faktor umstellen.
 

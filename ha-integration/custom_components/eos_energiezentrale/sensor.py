@@ -3,8 +3,9 @@ from datetime import datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 
+from .bridge.devices import site_devices
 from .energy.sdk.values import instant
-from .energy.views.overview_layout import DEFAULT_ENTITIES, entity_items, tile_key
+from .energy.views.overview_layout import DEFAULT_ENTITIES, VEHICLE_TILE, entity_items, tile_key
 from .entity import EnergyEntity
 
 SENSORS = {
@@ -66,12 +67,24 @@ def tile_translation_key(item, field=None):
     return "_".join(part for part in parts if part)
 
 
+def tile_device(coordinator, item):
+    """Range and charging goal belong to their vehicle; the evaluations of the start page to the hub."""
+    devices = site_devices(coordinator)
+    if item["id"] != VEHICLE_TILE:
+        return devices.hub
+    consumer = item.get("consumer") or ""
+    if consumer.startswith("car/"):
+        return devices.vehicle(consumer[4:])
+    # The only vehicle: a single wallbox, or a fleet with one vehicle.
+    return devices.primary if devices.primary and len(devices.vehicles) == 1 else devices.hub
+
+
 class TileSensor(EnergyEntity, SensorEntity):
     """One value of a start page tile; month and year values follow a slower background refresh."""
 
     def __init__(self, coordinator, item, field=None):
         key = tile_key(item)
-        super().__init__(coordinator, f"tile_{key}{'_' + field if field else ''}")
+        super().__init__(coordinator, f"tile_{key}{'_' + field if field else ''}", tile_device(coordinator, item))
         self.item, self.tile = item, key
         self.spec = TILE_SENSORS[field or item["id"]]
         self._attr_translation_key = tile_translation_key(item, field)
@@ -125,8 +138,8 @@ class TileSensor(EnergyEntity, SensorEntity):
 
 
 class EnergySensor(EnergyEntity, SensorEntity):
-    def __init__(self, coordinator, key):
-        super().__init__(coordinator, key)
+    def __init__(self, coordinator, key, device=None):
+        super().__init__(coordinator, key, device)
         if key in {"car", "car_soc", "car_soc_factor", "car_mode", "car_status"}:
             self._attr_translation_placeholders = {
                 "vehicle": "E-Autos" if isinstance(getattr(coordinator.app,"controllers",None),list) else coordinator.app.config.options.get("vehicle_name", "E-Auto").strip()}
@@ -157,7 +170,7 @@ class EnergySensor(EnergyEntity, SensorEntity):
 class VehicleSensor(EnergySensor):
     """Stable per-vehicle entities in addition to the aggregate charger power."""
     def __init__(self,coordinator,identity,name,key):
-        super().__init__(coordinator,key)
+        super().__init__(coordinator,key,site_devices(coordinator).vehicle(identity))
         self.identity=identity
         self._attr_unique_id=f"{coordinator.entry.entry_id}_vehicle_{identity}_{key}"
         self._attr_translation_placeholders={"vehicle":name}
