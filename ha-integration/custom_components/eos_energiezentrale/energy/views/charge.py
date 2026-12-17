@@ -103,6 +103,15 @@ def _surplus_kwh(row, hours):
     return None if surplus is None else surplus * hours / 1000
 
 
+def _fleet_share(row, power):
+    """Share of one vehicle in the planned charging of all vehicles of a row.
+
+    The forecast grid exchange and PV surplus belong to the whole site; vehicles that charge
+    at the same time divide them by their power, so no kWh counts for two of them."""
+    fleet = number(row.get('fleet_car')) or 0.
+    return power / fleet if fleet > power else 1.
+
+
 def _sources(row, kwh, hours):
     """Split a planned charge into grid, PV surplus and house battery and name its kind.
 
@@ -110,16 +119,23 @@ def _sources(row, kwh, hours):
     surplus over the house load. What neither covers is drawn from the house battery, e.g. an
     evening charge planned without PV. A row without a PV forecast keeps the remainder as PV.
     """
-    from_grid = min(kwh, max(0., number(row.get('grid')) or 0.) * hours / 1000)
+    share = _fleet_share(row, kwh / hours * 1000)
+    from_grid = min(kwh, max(0., number(row.get('grid')) or 0.) * hours / 1000 * share)
     rest = kwh - from_grid
     surplus = _surplus_kwh(row, hours)
-    from_pv = rest if surplus is None else min(rest, surplus)
+    from_pv = rest if surplus is None else min(rest, surplus * share)
     from_battery = rest - from_pv
     if from_grid > kwh * GRID_SHARE:
         kind = 'grid'
     else:
         kind = 'battery' if from_battery > from_pv else 'pv'
     return from_grid, from_pv, from_battery, kind
+
+
+def _others_pv_kwh(row, hours):
+    """PV surplus that the plans of the other vehicles use in a row."""
+    others = max(0., (number(row.get('fleet_car')) or 0.) - max(0., number(row.get('car')) or 0.))
+    return _sources({**row, 'car': others}, others * hours / 1000, hours)[1] if others else 0.
 
 
 def _immediate(rows, now, need_kwh, maximum_w, pv_price, efficiency):
@@ -133,8 +149,8 @@ def _immediate(rows, now, need_kwh, maximum_w, pv_price, efficiency):
         energy = min(left, maximum_w * hours / 1000)
         # Only the PV generated while charging counts, not that of the whole row.
         used = energy / maximum_w * 1000
-        surplus = _surplus_kwh(row, used) or 0.
-        from_pv = min(energy, surplus)
+        surplus = (_surplus_kwh(row, used) or 0.) - _others_pv_kwh(row, used)
+        from_pv = min(energy, max(0., surplus))
         from_grid = energy - from_pv
         if price is None:
             return None

@@ -28,10 +28,16 @@ def forecast_vehicle_resource(solution):
 def vehicle_forecast(rows,owner,resource):
     """Never expose a shared/foreign EV curve as this vehicle's prediction.
 
-    The native solution has one curve per EOS resource (``vehicles``), GENETIC a single one."""
+    The native solution has one curve per EOS resource (``vehicles``), GENETIC a single one.
+    ``fleet_car`` is the planned power of all vehicles of a row, which share its grid exchange and PV."""
     include=bool(owner) and owner==resource
-    return [{**{key:value for key,value in row.items() if key!='vehicles' and (include or key not in {'car','car_soc'})},
-             **row.get('vehicles',{}).get(resource,{})} for row in rows]
+    result=[]
+    for row in rows:
+        curves=row.get('vehicles',{})
+        fleet={'fleet_car':sum(number(curve.get('car')) or 0 for curve in curves.values())} if len(curves)>1 else {}
+        result.append({**{key:value for key,value in row.items() if key!='vehicles' and (include or key not in {'car','car_soc'})},
+                       **fleet,**curves.get(resource,{})})
+    return result
 
 
 def other_vehicles(rows,resource):

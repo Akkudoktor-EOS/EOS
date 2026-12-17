@@ -169,6 +169,26 @@ def test_a_forecast_without_pv_values_keeps_the_rest_of_a_charge_as_pv():
     assert plan['pv_kwh'] == pytest.approx(3.7) and plan['battery_kwh'] == 0
 
 
+def test_vehicles_charging_together_share_the_site_grid_and_pv_once():
+    from custom_components.eos_energiezentrale.energy.adapters.history import vehicle_forecast
+    # 4 kW PV, 1 kW house and 3 kW import supply two vehicles with 3 kW each.
+    curve = {'car': 3000, 'car_soc': 40}
+    site = {key: value for key, value in row(0, 0, 0, grid=3000, solar=4000, house=1000).items() if key not in curve}
+    rows = [{**site, 'vehicles': {'ev1': curve, 'ev2': curve}}]
+    plans = [charge_plan(data(vehicle_forecast(rows, None, name)), NOW, pv_price_ct=8.) for name in ('ev1', 'ev2')]
+    assert sum(plan['grid_kwh'] for plan in plans) == pytest.approx(3)
+    assert sum(plan['pv_kwh'] for plan in plans) == pytest.approx(3)
+    assert sum(plan['plan_cost']['eur'] for plan in plans) == pytest.approx(3 * .30 + 3 * .08)
+
+
+def test_immediate_charging_leaves_the_pv_planned_for_other_vehicles():
+    rows = [{**row(0, 0, 79, solar=4000, house=0), 'fleet_car': 3000}]
+    plan = charge_plan(data(rows, live={'car_soc': 78, 'car_connected': True},
+                            charge_limits={**LIMITS, 'maximum_w': 2000}), NOW, pv_price_ct=8.)
+    # 1 kWh in half an hour: the other vehicle leaves 1 kW of the 4 kW surplus.
+    assert plan['immediate_cost']['pv_kwh'] == pytest.approx(.5)
+
+
 def test_immediate_charging_counts_pv_only_until_it_finishes():
     rows = [row(0, 0, 78, solar=1500, house=500)]
     plan = charge_plan(data(rows, live={'car_soc': 78, 'car_connected': True},
