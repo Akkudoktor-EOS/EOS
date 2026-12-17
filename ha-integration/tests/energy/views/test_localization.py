@@ -99,4 +99,4 @@ class SpanishTests(unittest.TestCase):
 
         self.assertEqual(flow_language(flow("es-ES")), "es")
         self.assertEqual(flow_language(flow("fr")), "en")
-        self.assertEqual(_translations("es")["config"]["step"]["user"]["title"], "Conexión con EOS")
+        self.assertEqual(_translations("es")["config"]["step"]["user"]["title"], "Conectar EOS")

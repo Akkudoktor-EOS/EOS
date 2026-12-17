@@ -3,65 +3,194 @@
   "config": {
     "step": {
       "user": {
-        "title": "EOS connection",
+        "title": "Connect EOS",
+        "description": "The energy hub plans with EOS when storage and car charge. First we need the address of EOS.\n\n- EOS as add-on: http://homeassistant.local:8503\n- EOS in Docker or on another computer: http://<IP of that computer>:8503",
         "data": {
-          "eos_url": "EOS API base URL",
-          "battery_resource": "EOS battery resource"
+          "eos_url": "EOS address"
         },
-        "description": "All vehicles use this EOS connection. Add or remove vehicles under Commissioning → Devices. For a vehicle list, assign each vehicle its own existing EOS resource here; the assignment also updates the device configuration. Without a list, the single-vehicle configuration applies. EOS device definitions are not created. Without a vehicle or charger (type none), the vehicle resource may stay empty. Each configured vehicle still requires its own EOS resource.",
         "data_description": {
-          "battery_resource": "The list shows the storages EOS knows."
+          "eos_url": "If EOS was found, the address is already filled in."
         }
       },
-      "history": {
-        "title": "History (InfluxDB)",
-        "description": "Optional: read history from InfluxDB.",
-        "data": {
-          "influx_url": "InfluxDB URL (empty = disabled)",
-          "influx_database": "InfluxDB database",
-          "influx_user": "InfluxDB read-only user",
-          "influx_password": "InfluxDB password",
-          "influx_password_env": "InfluxDB password environment variable (optional)"
-        }
-      },
-      "house_sensors": {
+      "house": {
         "title": "House measurements",
-        "description": "EOS needs these values for the plan. A device plugin fills empty fields when it has them.",
+        "description": "EOS needs these values to forecast consumption. Suggestions come from the energy dashboard. A device may provide empty fields.",
         "data": {
           "pv_entity": "PV power",
-          "house_entity": "Total house power including car and heat pump",
-          "grid_entity": "Grid power (positive = import)",
-          "price_entity": "Import price (optional; empty = plugin or EOS)",
-          "weather_entity": "Weather (optional; empty = automatic selection)",
-          "heat_entity": "Heat pump (optional; empty = not installed)",
-          "heat_load_entity": "Heat pump power utilization (optional)",
-          "heat_load_scale": "Utilization scale",
-          "co2_entity": "Grid CO2 intensity (optional, e.g. Electricity Maps; empty = fixed factor)",
-          "backup_mode_entity": "Backup-mode status (optional; empty = automatic)",
-          "backup_active_state": "State for backup power",
-          "backup_inactive_state": "State for grid operation"
+          "grid_entity": "Grid power (import positive)",
+          "house_entity": "House consumption"
         }
       },
-      "grid_limits": {
-        "title": "Grid & limits",
-        "description": "Limits for the whole site. Devices have their own limits on the integration page.",
+      "site": {
+        "title": "Location",
+        "description": "EOS needs the location for the PV forecast. The yearly consumption helps the consumption forecast.",
         "data": {
-          "grid_limit_w": "Grid import limit (W)",
-          "pv_peak_w": "PV reference power for the ring (W)",
-          "battery_charge_w": "Battery charging basis (W)",
-          "battery_discharge_w": "Battery discharging basis (W)",
-          "allow_battery_export": "Allow battery export",
-          "allow_backup_ev_charging": "Allow manual EV charging during backup (EOS remains paused)"
+          "location": "Location",
+          "annual_kwh": "Electricity per year (kWh)"
+        }
+      },
+      "pv": {
+        "title": "PV system",
+        "description": "One roof area at a time. 0 kWp if you have no PV. So far: {planes}",
+        "data": {
+          "kwp": "Power (kWp)",
+          "direction": "Direction",
+          "tilt": "Tilt (°)",
+          "more": "Enter another area afterwards",
+          "replace": "Replace the areas so far"
         },
         "data_description": {
-          "battery_charge_w": "Applies to a single battery. With several batteries, the sum of the devices' charging power is used.",
-          "battery_discharge_w": "Applies to a single battery. With several batteries, the sum of the devices' discharging power is used."
+          "kwp": "Shown on the data sheet or the invoice.",
+          "tilt": "0° = flat, 90° = vertical. A pitched roof usually has 30–45°."
+        }
+      },
+      "tariff": {
+        "title": "Electricity price",
+        "description": "EOS charges when electricity is cheap. Fixed price: always the same. Dynamic: exchange price that changes every hour.",
+        "data": {
+          "kind": "Tariff",
+          "feedin_ct": "Feed-in tariff (ct/kWh)"
+        }
+      },
+      "tariff_fixed": {
+        "title": "Fixed price",
+        "description": "The price per kWh including all taxes and fees.",
+        "data": {
+          "price_ct": "Price (ct/kWh)"
+        }
+      },
+      "tariff_dynamic": {
+        "title": "Dynamic price",
+        "description": "EOS fetches the exchange price. Enter what your supplier adds.",
+        "data": {
+          "bidding_zone": "Price zone",
+          "fee_ct": "Surcharge (ct/kWh)",
+          "vat_percent": "VAT (%)"
+        },
+        "data_description": {
+          "fee_ct": "Grid fees, levies and margin together.",
+          "bidding_zone": "Germany and Luxembourg: DE-LU."
+        }
+      },
+      "devices": {
+        "title": "Devices",
+        "description": "What should EOS plan? So far: {devices}",
+        "menu_options": {
+          "storage_user": "Add storage",
+          "vehicle_user": "Add vehicle",
+          "appliance_user": "Add household appliance",
+          "summary": "Continue"
+        }
+      },
+      "summary": {
+        "title": "Summary",
+        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
+        "data": {}
+      },
+      "result": {
+        "title": "Plan is valid",
+        "description": "EOS calculated a plan. All devices have instructions: {devices}.",
+        "data": {}
+      },
+      "result_failed": {
+        "title": "Plan not valid yet",
+        "description": "Still missing:\n\n{reasons}\n\nWhat do you want to do?",
+        "menu_options": {
+          "devices": "Change devices",
+          "site": "Change location",
+          "pv": "Change PV",
+          "tariff": "Change electricity price",
+          "summary": "Try again",
+          "finish": "Finish anyway"
+        }
+      },
+      "storage_user": {
+        "title": "Add storage",
+        "description": "What is the storage called and which device is it?",
+        "data": {
+          "name": "Name",
+          "plugin": "Device / plugin"
+        }
+      },
+      "storage_device": {
+        "title": "Storage",
+        "description": "EOS needs its measurements and limits to plan the storage.",
+        "data": {
+          "capacity_kwh": "Storage size (kWh)",
+          "parameters": "Connection and measurements",
+          "grid_source": "Provides the grid connection value",
+          "charge_w": "Maximum charge power (W)",
+          "discharge_w": "Maximum discharge power (W)"
+        },
+        "data_description": {
+          "grid_source": "Only one device may provide the grid meter. Leave it off if you have your own grid sensor.",
+          "capacity_kwh": "0 = unknown. Please enter it when you have several storages."
+        }
+      },
+      "vehicle_user": {
+        "title": "Add vehicle",
+        "description": "EOS plans charging. It needs the name, battery size and wallbox.",
+        "data": {
+          "name": "Name",
+          "wallbox_type": "Wallbox",
+          "capacity_kwh": "Battery size (kWh)"
+        },
+        "data_description": {
+          "wallbox_type": "\"No own wallbox\": the car charges at the wallbox of another vehicle."
+        }
+      },
+      "vehicle_measurements": {
+        "title": "Measurements",
+        "description": "Optional: state of charge and range from Home Assistant. Without a state of charge EOS uses an estimate.",
+        "data": {
+          "soc_entity": "State of charge (optional)",
+          "soc_scale": "State of charge unit",
+          "range_entity": "Range (optional)",
+          "connected_entity": "Plugged-in sensor (optional)"
+        },
+        "data_description": {
+          "connected_entity": "Reports whether the car is plugged in, so EOS knows which wallbox it charges at."
+        }
+      },
+      "vehicle_control": {
+        "title": "Control",
+        "description": "How is the wallbox controlled? The setup creates the EOS resource in EOS.",
+        "data": {
+          "wallbox_parameters": "Wallbox connection",
+          "max_current_a": "Maximum charge current (A)",
+          "max_phases": "Charging phases",
+          "resource": "EOS resource"
+        },
+        "data_description": {
+          "resource": "Name of the vehicle in EOS. A new one is preselected; vehicles EOS already has are in the list.",
+          "max_phases": "1 if the car charges on one phase only."
+        }
+      },
+      "appliance_user": {
+        "title": "Add household appliance",
+        "description": "EOS finds the cheapest time for a run. It needs the energy, duration and a time window.",
+        "data": {
+          "name": "Name",
+          "kind": "Kind",
+          "power_entity": "Power sensor (optional)",
+          "energy_kwh": "Energy per run (kWh)",
+          "duration_min": "Duration (minutes)",
+          "entity": "Switch or button (optional)",
+          "window_start": "May run from",
+          "window_end": "Must be done by",
+          "repeat": "Repeat",
+          "auto": "Start by itself"
+        },
+        "data_description": {
+          "entity": "Without a switch EOS only shows the best start time.",
+          "auto": "Starts the appliance at the planned time with the switch.",
+          "window_end": "Same time as \"from\": the whole day."
         }
       }
     },
     "error": {
-      "cannot_connect": "EOS connection failed",
-      "invalid_config": "Check URLs, limits and driver parameters",
+      "cannot_connect": "EOS does not answer. Is EOS running? Does the address end with :8503?",
+      "invalid_config": "This does not fit yet. Please check the values.",
       "victron_host": "GX hostname / IP: enter a valid hostname or IP address, without http://, path or port.",
       "victron_port": "GX Modbus TCP port: enter an integer from 1 to 65535 (default: 502).",
       "victron_phases": "System phases: select 1 or 3.",
@@ -81,10 +210,44 @@
       "victron_control_enabled": "Enable ESS Mode 2 control (requires DVCC): use a valid on/off selection.",
       "victron_grid_discharge_supported": "Allow forced battery export: use a valid on/off selection.",
       "victron_legacy_control_enabled": "Legacy ESS control: use a valid on/off selection and confirm Dynamic ESS is disabled on the GX.",
-      "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence."
+      "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence.",
+      "invalid_name": "Enter a name with 1 to 60 characters.",
+      "not_loaded": "The integration is not running right now. Try again later.",
+      "invalid_appliance": "The values are invalid.",
+      "invalid_entity": "This entity does not fit.",
+      "entity_required": "Starting by itself needs a switch.",
+      "out_of_range": "A value is out of range.",
+      "window_too_short": "The time window is shorter than one run.",
+      "entity_in_use": "Another appliance already uses this entity.",
+      "too_many_appliances": "Too many appliances are set up already.",
+      "appliance_running": "The appliance is running. Change it afterwards.",
+      "appliances_unreadable": "The saved appliances could not be read.",
+      "not_eos": "Something other than EOS runs at this address.",
+      "reason_eos_unreachable": "EOS does not answer. Please check that EOS is running.",
+      "reason_setup_unsupported": "This EOS version cannot be set up this way. Please use EOS 0.4 or newer.",
+      "reason_setup_rejected": "EOS rejected the settings. Please check the values.",
+      "reason_setup_save_failed": "EOS could not save the settings permanently.",
+      "reason_settings_unconfirmed": "EOS did not confirm the settings. Please try again.",
+      "reason_setup_conflict": "The EOS settings were just changed elsewhere. Please try again.",
+      "reason_setup_control_active": "Control is on. Please switch it off in the panel and try again.",
+      "reason_planning_failed": "EOS could not plan.",
+      "reason_no_plan": "EOS created no plan. Is the optimization switched on in EOS?",
+      "reason_run_timeout": "EOS did not plan in time. Please try again later.",
+      "reason_devices_without_instructions": "These devices have no instructions: {devices}. Do they have battery size and power?",
+      "reason_location": "The location is missing or wrong.",
+      "reason_pv": "The PV system is missing. Please enter at least one area with kWp.",
+      "reason_prices": "The electricity price is missing. Please choose a tariff.",
+      "reason_inverter": "A device has no inverter in EOS.",
+      "reason_weather": "The weather forecast is missing.",
+      "reason_load": "The consumption forecast is missing. Please enter the yearly consumption."
     },
     "abort": {
-      "already_configured": "Already configured"
+      "already_configured": "Already configured",
+      "not_loaded": "The integration is not running right now.",
+      "control_active": "Control is on. Please switch it off in the panel."
+    },
+    "progress": {
+      "apply": "EOS is being set up and plans. This takes up to a minute."
     }
   },
   "options": {
@@ -177,12 +340,89 @@
           "grid_limits": "Grid & limits",
           "regulation": "Control (expert)",
           "history": "History (InfluxDB)",
-          "language_timeout": "Language & timeout (expert)"
+          "language_timeout": "Language & timeout (expert)",
+          "rerun_setup": "Run the setup again"
         }
+      },
+      "site": {
+        "title": "Location",
+        "description": "EOS needs the location for the PV forecast. The yearly consumption helps the consumption forecast.",
+        "data": {
+          "location": "Location",
+          "annual_kwh": "Electricity per year (kWh)"
+        }
+      },
+      "pv": {
+        "title": "PV system",
+        "description": "One roof area at a time. 0 kWp if you have no PV. So far: {planes}",
+        "data": {
+          "kwp": "Power (kWp)",
+          "direction": "Direction",
+          "tilt": "Tilt (°)",
+          "more": "Enter another area afterwards",
+          "replace": "Replace the areas so far"
+        },
+        "data_description": {
+          "kwp": "Shown on the data sheet or the invoice.",
+          "tilt": "0° = flat, 90° = vertical. A pitched roof usually has 30–45°."
+        }
+      },
+      "tariff": {
+        "title": "Electricity price",
+        "description": "EOS charges when electricity is cheap. Fixed price: always the same. Dynamic: exchange price that changes every hour.",
+        "data": {
+          "kind": "Tariff",
+          "feedin_ct": "Feed-in tariff (ct/kWh)"
+        }
+      },
+      "tariff_fixed": {
+        "title": "Fixed price",
+        "description": "The price per kWh including all taxes and fees.",
+        "data": {
+          "price_ct": "Price (ct/kWh)"
+        }
+      },
+      "tariff_dynamic": {
+        "title": "Dynamic price",
+        "description": "EOS fetches the exchange price. Enter what your supplier adds.",
+        "data": {
+          "bidding_zone": "Price zone",
+          "fee_ct": "Surcharge (ct/kWh)",
+          "vat_percent": "VAT (%)"
+        },
+        "data_description": {
+          "fee_ct": "Grid fees, levies and margin together.",
+          "bidding_zone": "Germany and Luxembourg: DE-LU."
+        }
+      },
+      "summary": {
+        "title": "Summary",
+        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
+        "data": {}
+      },
+      "result": {
+        "title": "Plan is valid",
+        "description": "EOS calculated a plan. All devices have instructions: {devices}.",
+        "data": {}
+      },
+      "result_failed": {
+        "title": "Plan not valid yet",
+        "description": "Still missing:\n\n{reasons}\n\nWhat do you want to do?",
+        "menu_options": {
+          "site": "Change location",
+          "pv": "Change PV",
+          "tariff": "Change electricity price",
+          "summary": "Try again",
+          "finish": "Finish anyway"
+        }
+      },
+      "rerun_setup": {
+        "title": "Run the setup again",
+        "description": "Write location, PV and electricity price to EOS again and check the plan."
       }
     },
     "error": {
-      "cannot_connect": "EOS connection failed",
+      "cannot_connect": "EOS does not answer. Is EOS running? Does the address end with :8503?",
       "invalid_config": "Check URLs, limits and driver parameters",
       "victron_host": "GX hostname / IP: enter a valid hostname or IP address, without http://, path or port.",
       "victron_port": "GX Modbus TCP port: enter an integer from 1 to 65535 (default: 502).",
@@ -203,7 +443,32 @@
       "victron_control_enabled": "Enable ESS Mode 2 control (requires DVCC): use a valid on/off selection.",
       "victron_grid_discharge_supported": "Allow forced battery export: use a valid on/off selection.",
       "victron_legacy_control_enabled": "Legacy ESS control: use a valid on/off selection and confirm Dynamic ESS is disabled on the GX.",
-      "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence."
+      "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence.",
+      "not_eos": "Something other than EOS runs at this address.",
+      "reason_eos_unreachable": "EOS does not answer. Please check that EOS is running.",
+      "reason_setup_unsupported": "This EOS version cannot be set up this way. Please use EOS 0.4 or newer.",
+      "reason_setup_rejected": "EOS rejected the settings. Please check the values.",
+      "reason_setup_save_failed": "EOS could not save the settings permanently.",
+      "reason_settings_unconfirmed": "EOS did not confirm the settings. Please try again.",
+      "reason_setup_conflict": "The EOS settings were just changed elsewhere. Please try again.",
+      "reason_setup_control_active": "Control is on. Please switch it off in the panel and try again.",
+      "reason_planning_failed": "EOS could not plan.",
+      "reason_no_plan": "EOS created no plan. Is the optimization switched on in EOS?",
+      "reason_run_timeout": "EOS did not plan in time. Please try again later.",
+      "reason_devices_without_instructions": "These devices have no instructions: {devices}. Do they have battery size and power?",
+      "reason_location": "The location is missing or wrong.",
+      "reason_pv": "The PV system is missing. Please enter at least one area with kWp.",
+      "reason_prices": "The electricity price is missing. Please choose a tariff.",
+      "reason_inverter": "A device has no inverter in EOS.",
+      "reason_weather": "The weather forecast is missing.",
+      "reason_load": "The consumption forecast is missing. Please enter the yearly consumption."
+    },
+    "abort": {
+      "not_loaded": "The integration is not running right now.",
+      "control_active": "Control is on. Please switch it off in the panel."
+    },
+    "progress": {
+      "apply": "EOS is being set up and plans. This takes up to a minute."
     }
   },
   "entity": {
@@ -1357,6 +1622,24 @@
       "options": {
         "request": "Only on request",
         "daily": "Every day"
+      }
+    },
+    "direction": {
+      "options": {
+        "north": "North",
+        "north_east": "North-east",
+        "east": "East",
+        "south_east": "South-east",
+        "south": "South",
+        "south_west": "South-west",
+        "west": "West",
+        "north_west": "North-west"
+      }
+    },
+    "tariff_kind": {
+      "options": {
+        "fixed": "Fixed price",
+        "dynamic": "Dynamic (exchange price)"
       }
     }
   },

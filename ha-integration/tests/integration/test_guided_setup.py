@@ -1,0 +1,310 @@
+"""Guided first setup against a fake EOS: address, measurements, site, PV, tariff, devices, plan check."""
+from contextlib import ExitStack
+import json
+from unittest.mock import AsyncMock, patch
+
+from homeassistant.config_entries import ConfigEntryState
+
+from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VERSION, entry_options
+from custom_components.eos_energiezentrale.config_flow import ConfigFlow, URL_CANDIDATES
+from custom_components.eos_energiezentrale.const import DOMAIN
+from custom_components.eos_energiezentrale.energy.eos import guided
+from custom_components.eos_energiezentrale.flow.energy_prefs import suggestions
+from helpers.eos_setup import Backend
+from helpers.homeassistant import HomeAssistantCase
+
+ROOT = 'custom_components.eos_energiezentrale.'
+REQUESTS = ('energy.eos.setup.request', 'energy.eos.guided.request', 'config_flow.request', 'energy.sdk.http.request')
+DASHBOARD = {'energy_sources': [
+    {'type': 'grid', 'stat_energy_from': 'sensor.grid_import_kwh', 'stat_rate': 'sensor.grid_power',
+     'number_energy_price_export': 0.082},
+    {'type': 'solar', 'stat_energy_from': 'sensor.pv_kwh', 'stat_rate': 'sensor.pv_power'},
+    {'type': 'battery', 'stat_energy_from': 'sensor.bat_out', 'stat_energy_to': 'sensor.bat_in',
+     'stat_rate': 'sensor.battery_power', 'stat_soc': 'sensor.battery_soc', 'capacity': 10.2},
+    {'type': 'home', 'stat_energy_to': 'sensor.home_kwh', 'stat_rate': 'sensor.home_power'},
+    {'type': 'solar', 'stat_energy_from': 'external:solar', 'stat_rate': 'external:rate'}],
+    'device_consumption': []}
+GENERIC = {'soc': 'sensor.battery_soc', 'charge_power': 'sensor.charge', 'discharge_power': 'sensor.discharge',
+           'mode': 'input_select.battery', 'charge_limit': 'input_number.charge', 'discharge_limit': 'input_number.discharge',
+           'soc_scale': 'percent'}
+
+
+class GuidedSetup(HomeAssistantCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        # The entry of the test case would make this setup abort as "already configured".
+        self.hass.config_entries.async_update_entry(self.entry, unique_id='other')
+        self.hass.config.latitude, self.hass.config.longitude = 48.1, 11.6
+        self.hass.config.time_zone = 'Europe/Berlin'
+        for entity, value in (('sensor.grid_power', 300), ('sensor.pv_power', 2000), ('sensor.home_power', 900),
+                              ('sensor.battery_power', 0), ('sensor.battery_soc', 55)):
+            self.hass.states.async_set(entity, value, {'unit_of_measurement': '%' if 'soc' in entity else 'W'})
+        self.backend = Backend()
+        stack = ExitStack()
+        for target in REQUESTS:
+            stack.enter_context(patch(ROOT + target, side_effect=self.backend.request))
+        stack.enter_context(patch(ROOT + 'flow.energy_prefs.async_preferences', new=AsyncMock(return_value=DASHBOARD)))
+        stack.enter_context(patch('homeassistant.config_entries._async_get_flow_handler', new=AsyncMock(return_value=ConfigFlow)))
+        stack.enter_context(patch('homeassistant.config_entries._support_single_config_entry_only',
+                                  new=AsyncMock(return_value=False)))
+        stack.enter_context(patch.object(self.hass.config_entries, 'async_setup', new=AsyncMock(return_value=True)))
+        self.addCleanup(stack.close)
+        self.manager = self.hass.config_entries.flow
+
+    async def start(self):
+        return await self.manager.async_init(DOMAIN, context={'source': 'user', 'language': 'de'})
+
+    async def step(self, result, values=None):
+        return await self.manager.async_configure(result['flow_id'], values)
+
+    async def until_house(self):
+        result = await self.start()
+        return await self.step(result, {'eos_url': 'http://eos:8503'})
+
+    async def through_tariff(self, result, kind='fixed'):
+        result = await self.step(result, {'pv_entity': 'sensor.pv_power', 'grid_entity': 'sensor.grid_power',
+                                          'house_entity': 'sensor.home_power'})
+        self.assertEqual(result['step_id'], 'site')
+        result = await self.step(result, {'location': {'latitude': 48.1, 'longitude': 11.6}, 'annual_kwh': 4500})
+        self.assertEqual(result['step_id'], 'pv')
+        result = await self.step(result, {'kwp': 8.5, 'direction': 'south', 'tilt': 35, 'more': True})
+        self.assertEqual((result['step_id'], result['description_placeholders']['planes']), ('pv', '8.5 kWp 180°'))
+        result = await self.step(result, {'kwp': 4, 'direction': 'west', 'tilt': 20, 'more': False})
+        self.assertEqual(result['step_id'], 'tariff')
+        result = await self.step(result, {'kind': kind, 'feedin_ct': 8.2})
+        if kind == 'fixed':
+            return await self.step(result, {'price_ct': 32.5})
+        return await self.step(result, {'bidding_zone': 'DE-LU', 'fee_ct': 18, 'vat_percent': 19})
+
+    async def add_storage(self, result):
+        result = await self.step(result, {'next_step_id': 'storage_user'})
+        self.assertEqual(result['step_id'], 'storage_user')
+        result = await self.step(result, {'name': 'Keller', 'plugin': 'generic'})
+        self.assertEqual(result['step_id'], 'storage_device')
+        fields = {str(key): key for key in result['data_schema'].schema}
+        # Battery of the energy dashboard.
+        self.assertEqual(result['data_schema'].schema[fields['capacity_kwh']].__class__.__name__, 'NumberSelector')
+        self.assertEqual(fields['capacity_kwh'].default(), 10.2)
+        self.assertEqual(fields['parameters'].default()['soc'], 'sensor.battery_soc')
+        # As the form sends it: its defaults with the entities picked.
+        parameters = {**fields['parameters'].default(), **GENERIC}
+        return await self.step(result, {'capacity_kwh': 10.2, 'parameters': parameters, 'grid_source': False,
+                                        'charge_w': 5000, 'discharge_w': 5000})
+
+    async def add_vehicle(self, result):
+        result = await self.step(result, {'next_step_id': 'vehicle_user'})
+        result = await self.step(result, {'name': 'E-Auto', 'wallbox_type': 'goe_http_v2', 'capacity_kwh': 60})
+        self.assertEqual(result['step_id'], 'vehicle_measurements')
+        result = await self.step(result, {'soc_scale': 'percent'})
+        self.assertEqual(result['step_id'], 'vehicle_control')
+        resource = next(value for key, value in result['data_schema'].schema.items() if str(key) == 'resource')
+        self.assertEqual(resource.config['options'], ['ev1'])
+        wallbox = next(key for key in result['data_schema'].schema if str(key) == 'wallbox_parameters')
+        return await self.step(result, {'wallbox_parameters': {**wallbox.default(), 'url': 'http://charger.local'}, 'max_current_a': 16,
+                                        'max_phases': '3', 'resource': 'ev1'})
+
+    async def apply(self, result):
+        self.assertEqual(result['step_id'], 'summary')
+        result = await self.step(result, {})
+        self.assertEqual((result['type'], result['progress_action']), ('progress', 'apply'))
+        await self.hass.async_block_till_done()
+        # Home Assistant moves on by itself once the task is done; the next call shows the result.
+        self.assertEqual(self.manager.async_get(result['flow_id'])['step_id'], 'result')
+        return await self.step(result)
+
+    def created_entry(self):
+        return next(entry for entry in self.hass.config_entries.async_entries(DOMAIN) if entry.unique_id == DOMAIN)
+
+
+class Address(GuidedSetup):
+    async def test_the_first_step_asks_only_the_address_and_finds_eos(self):
+        self.backend.hosts = {'localhost'}
+        result = await self.start()
+        self.assertEqual(result['step_id'], 'user')
+        fields = {str(key): key for key in result['data_schema'].schema}
+        self.assertEqual(set(fields), {'eos_url'})
+        self.assertEqual(fields['eos_url'].default(), 'http://localhost:8503')
+        probed = {path for method, path, _ in self.backend.calls}
+        self.assertEqual(probed, {'/v1/health'})
+        self.assertEqual(len(self.backend.calls), len(URL_CANDIDATES))
+
+    async def test_without_eos_the_add_on_address_is_suggested_and_errors_are_plain(self):
+        self.backend.hosts = set()
+        result = await self.start()
+        fields = {str(key): key for key in result['data_schema'].schema}
+        self.assertEqual(fields['eos_url'].default(), 'http://homeassistant.local:8503')
+        result = await self.step(result, {'eos_url': 'http://192.0.2.10:8503'})
+        self.assertEqual(result['errors'], {'base': 'cannot_connect'})
+        self.backend.hosts = None
+        with patch(ROOT + 'config_flow.request', return_value={'title': 'Some other server'}):
+            result = await self.step(result, {'eos_url': 'http://192.0.2.10:8503'})
+        self.assertEqual(result['errors'], {'base': 'not_eos'})
+
+    async def test_measurements_are_suggested_from_the_energy_dashboard(self):
+        found = suggestions(self.hass, DASHBOARD)
+        self.assertEqual(found, {'grid_entity': 'sensor.grid_power', 'feedin_ct': 8.2, 'pv_entity': 'sensor.pv_power',
+                                 'battery_power': 'sensor.battery_power', 'battery_soc': 'sensor.battery_soc',
+                                 'battery_capacity_kwh': 10.2, 'house_entity': 'sensor.home_power'})
+        result = await self.until_house()
+        self.assertEqual(result['step_id'], 'house')
+        fields = {str(key): key for key in result['data_schema'].schema}
+        self.assertEqual({key: fields[key].description['suggested_value'] for key in fields},
+                         {'pv_entity': 'sensor.pv_power', 'grid_entity': 'sensor.grid_power', 'house_entity': 'sensor.home_power'})
+        self.assertEqual(suggestions(self.hass, None), {})
+
+
+class Plan(GuidedSetup):
+    async def test_a_new_site_ends_with_a_valid_plan_for_every_device(self):
+        result = await self.through_tariff(await self.until_house())
+        self.assertEqual(result['step_id'], 'devices')
+        self.assertEqual(set(result['menu_options']), {'storage_user', 'vehicle_user', 'appliance_user', 'summary'})
+        result = await self.add_storage(result)
+        self.assertEqual((result['step_id'], result['description_placeholders']['devices']), ('devices', 'Keller'))
+        result = await self.add_vehicle(result)
+        result = await self.step(result, {'next_step_id': 'appliance_user'})
+        result = await self.step(result, {'name': 'Spülmaschine', 'kind': 'dishwasher', 'energy_kwh': 1.2, 'duration_min': 120,
+                                          'entity': 'input_boolean.dishwasher', 'window_start': '08:00:00',
+                                          'window_end': '20:00:00', 'repeat': 'request', 'auto': False})
+        self.assertEqual(result['description_placeholders']['devices'], 'Keller, E-Auto, Spülmaschine')
+        result = await self.step(result, {'next_step_id': 'summary'})
+        self.assertEqual(result['description_placeholders']['tariff'], '32.5 ct/kWh')
+        result = await self.apply(result)
+        self.assertEqual((result['type'], result['step_id']), ('form', 'result'))
+        result = await self.step(result, {})
+        self.assertEqual(result['type'], 'create_entry')
+        # What EOS got: location, two planes, fixed price, feed-in, consumption, storage and vehicle.
+        config = self.backend.current
+        self.assertEqual((config['general']['latitude'], config['general']['longitude']), (48.1, 11.6))
+        self.assertEqual([(row['peakpower'], row['surface_azimuth'], row['surface_tilt']) for row in config['pvforecast']['planes']],
+                         [(8.5, 180, 35), (4, 270, 20)])
+        self.assertEqual(config['elecprice']['provider'], 'ElecPriceFixed')
+        self.assertEqual(config['load']['loadakkudoktor']['loadakkudoktor_year_energy_kwh'], 4500)
+        self.assertEqual(set(config['devices']['batteries']), {'battery1'})
+        self.assertEqual(set(config['devices']['electric_vehicles']), {'ev1'})
+        self.assertTrue(config['devices']['inverters'])
+        self.assertTrue(self.backend.saved)
+        self.assertIn(('POST', '/v1/energy-management/run', {}), self.backend.calls)
+        # The entry: global settings, devices as subentries, the appliance stored once it runs.
+        entry = self.created_entry()
+        self.assertEqual(entry.version, ENTRY_VERSION)
+        self.assertEqual(sorted((s.subentry_type, s.title) for s in entry.subentries.values()),
+                         [('appliance', 'Spülmaschine'), ('storage', 'Keller'), ('vehicle', 'E-Auto')])
+        self.assertNotIn('devices', entry.data)
+        options = entry_options(entry)
+        self.assertEqual((options['eos_url'], options['pv_entity'], options['language'], options['eos_timeout_s']),
+                         ('http://eos:8503', 'sensor.pv_power', 'auto', 10))
+        self.assertEqual(json.loads(options['vehicles'])[0]['resource'], 'ev1')
+        appliance = next(s for s in entry.subentries.values() if s.subentry_type == 'appliance')
+        self.assertEqual(appliance.data['pending']['energy_wh'], 1200)
+
+    async def test_a_dynamic_tariff_uses_the_exchange_price_with_surcharges(self):
+        result = await self.through_tariff(await self.until_house(), 'dynamic')
+        result = await self.step(result, {'next_step_id': 'summary'})
+        result = await self.apply(result)
+        self.assertEqual(result['step_id'], 'result')
+        config = self.backend.current
+        self.assertEqual((config['elecprice']['provider'], config['elecprice']['energycharts']['bidding_zone']),
+                         ('ElecPriceEnergyCharts', 'DE-LU'))
+        self.assertEqual(config['elecfee']['elecfeefixed']['consumption_amt_kwh']['windows'][0]['value'], 0.18)
+
+    async def failed(self, prepare):
+        result = await self.through_tariff(await self.until_house())
+        result = await self.add_storage(result)
+        prepare()
+        result = await self.step(result, {'next_step_id': 'summary'})
+        return await self.apply(result)
+
+    async def test_a_failed_planning_says_what_is_missing_and_how_to_go_on(self):
+        def planning_fails():
+            self.backend.run_failure = 422
+            self.backend.run_detail = 'No pvforecast data for the location.'
+        result = await self.failed(planning_fails)
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'result_failed'))
+        reasons = result['description_placeholders']['reasons']
+        self.assertIn('EOS konnte nicht planen.', reasons)
+        self.assertIn('Die PV-Anlage fehlt', reasons)
+        self.assertIn('Der Standort fehlt', reasons)
+        self.assertIn('EOS: No pvforecast data for the location.', reasons)
+        self.assertEqual(set(result['menu_options']), {'devices', 'site', 'pv', 'tariff', 'summary', 'finish'})
+        # Fixed, then tried again.
+        self.backend.run_failure = None
+        result = await self.step(result, {'next_step_id': 'summary'})
+        result = await self.apply(result)
+        self.assertEqual(result['step_id'], 'result')
+
+    async def test_a_device_without_instructions_is_named(self):
+        result = await self.failed(lambda: setattr(self.backend, 'run_failure', 'skip:battery1'))
+        self.assertIn('keine Anweisungen: battery', result['description_placeholders']['reasons'])
+        result = await self.step(result, {'next_step_id': 'finish'})
+        self.assertEqual(result['type'], 'create_entry')
+
+    async def test_unreachable_eos_and_an_eos_without_plan_are_explained(self):
+        for prepare, text in ((lambda: setattr(self.backend, 'hosts', set()), 'EOS antwortet nicht'),
+                              (lambda: setattr(self.backend, 'run_failure', 503), 'Ist die Optimierung in EOS eingeschaltet?')):
+            with self.subTest(text=text):
+                self.backend.hosts = None
+                self.backend.run_failure = None
+                result = await self.failed(prepare)
+                self.assertIn(text, result['description_placeholders']['reasons'])
+                self.hass.config_entries.flow.async_abort(result['flow_id'])
+
+
+class PlanCheck(GuidedSetup):
+    def test_plan_check_and_reasons_are_plain_codes(self):
+        hardware = [{'kind': 'batteries', 'resource': 'battery1', 'name': 'Keller'},
+                    {'kind': 'electric_vehicles', 'resource': 'ev1', 'name': 'E-Auto'}]
+        plan = {'instructions': [{'resource_id': 'battery1'}]}
+        self.assertEqual(guided.check_plan(plan, hardware)['missing'], ['E-Auto'])
+        self.assertTrue(guided.check_plan({'instructions': [{'resource_id': 'battery1'}, {'resource_id': 'ev1'}]}, hardware)['valid'])
+        self.assertEqual(guided.check_plan(None, hardware)['reasons'], ['no_plan'])
+        self.assertEqual(guided.topics('latitude must be set; no elecprice'), ['location', 'prices'])
+
+    def test_an_older_eos_without_the_run_endpoint_waits_for_its_next_plan(self):
+        from urllib.error import HTTPError
+        plans = iter([HTTPError('u', 404, 'x', {}, None), {'generated_at': '2026-12-17T10:00:00+00:00', 'instructions': []}])
+        def answer(url, method='GET', payload=None, timeout=None):
+            if url.endswith('/run'):
+                raise HTTPError(url, 405, 'x', {}, None)
+            value = next(plans)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        clock = iter(range(0, 1000, 10))
+        with patch(ROOT + 'energy.eos.guided.request', side_effect=answer):
+            plan = guided.optimize('http://eos:8503', clock=lambda: next(clock), wait=lambda seconds: None)
+        self.assertEqual(plan['generated_at'], '2026-12-17T10:00:00+00:00')
+
+
+class Rerun(GuidedSetup):
+    async def test_the_options_run_the_setup_again_with_control_off(self):
+        from custom_components.eos_energiezentrale.config_flow import OptionsFlow
+        from custom_components.eos_energiezentrale.coordinator import EnergyCoordinator
+        from custom_components.eos_energiezentrale.energy.control.controller import Controller
+        from custom_components.eos_energiezentrale.energy.control.settings import Configuration
+        from unittest.mock import Mock
+        from helpers.common import DEFAULTS
+        app = Controller(Mock(), Configuration({**DEFAULTS, 'eos_url': 'http://eos:8503', 'wallbox_type': 'none'},
+                                               Mock(), self.directory))
+        self.entry.runtime_data = EnergyCoordinator(self.hass, self.entry, app)
+        flow = OptionsFlow()
+        flow.hass, flow.handler = self.hass, self.entry.entry_id
+        flow.context = {'entry_id': self.entry.entry_id, 'language': 'de'}
+        app.armed = True
+        self.assertEqual((await flow.async_step_rerun_setup())['reason'], 'control_active')
+        app.armed = False
+        result = await flow.async_step_rerun_setup()
+        self.assertEqual(result['step_id'], 'site')
+        await flow.async_step_site({'location': {'latitude': 50.0, 'longitude': 8.0}, 'annual_kwh': 3000})
+        await flow.async_step_pv({'kwp': 6, 'direction': 'east', 'tilt': 30, 'more': False})
+        await flow.async_step_tariff({'kind': 'fixed', 'feedin_ct': 7})
+        result = await flow.async_step_tariff_fixed({'price_ct': 28})
+        self.assertEqual(result['step_id'], 'summary')
+        result = await flow.async_step_summary({})
+        await flow.apply_task
+        result = await flow.async_step_apply()
+        result = await flow.async_step_result()
+        self.assertEqual(result['step_id'], 'result')
+        self.assertEqual(self.backend.current['general']['latitude'], 50.0)
+        result = await flow.async_step_result({})
+        self.assertEqual((result['type'], result['data']), ('create_entry', dict(self.entry.options)))
+        self.assertIs(self.entry.state, ConfigEntryState.NOT_LOADED)

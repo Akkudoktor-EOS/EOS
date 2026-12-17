@@ -242,7 +242,7 @@ class GlobalOptions(HomeAssistantCase):
         self.assertEqual(menu['menu_options'], {
             'connection': 'Verbindung', 'house_sensors': 'Messwerte des Hauses', 'grid_limits': 'Netz & Grenzen',
             'regulation': 'Regelung (Experte)', 'history': 'Verlauf (InfluxDB)',
-            'language_timeout': 'Sprache & Wartezeit (Experte)'})
+            'language_timeout': 'Sprache & Wartezeit (Experte)', 'rerun_setup': 'Einrichtung erneut ausführen'})
         eos = {'devices': {'batteries': {'battery1': {}, 'keller': {}, 'bad id': {}}}}
         with patch('custom_components.eos_energiezentrale.config_flow.request', return_value=eos):
             form = await flow.async_step_connection()

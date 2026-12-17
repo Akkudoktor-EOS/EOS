@@ -1,13 +1,16 @@
 """Guided setup and separate commissioning options; devices are subentries (``flow/subentry_flows.py``)."""
+import asyncio
 from functools import partial
+import logging
+
 import probatio as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .bridge.configuration import DEVICE_OPTIONS, ENTRY_VERSION, global_options
-from .const import DEFAULTS, DOMAIN, EXPERT_GROUPS, GROUPS, LANGUAGES
+from .bridge.configuration import DEVICE_OPTIONS, ENTRY_VERSION, global_options, options_from
+from .const import DEFAULTS, DOMAIN, GROUPS, LANGUAGES
 from .energy.adapters.eos_api import EOS_TIMEOUT_S, eos_timeout
 from .energy.sdk.http import request
 from .flow.validation import validate_options
@@ -16,6 +19,13 @@ from .flow.plugin_forms import plugin_configuration_error
 from .energy.sdk.measurements import SENSOR_OPTIONS
 from .flow.menus import show_menu
 from .flow.subentry_flows import SUBENTRY_FLOWS
+from .bridge.first_setup import eos_setup, setup_hardware
+from .energy.eos import guided
+from .energy.sdk.failures import BackendError
+from .flow.energy_prefs import async_suggestions
+from .flow.guided_setup import FirstSetupDevicesMixin, GuidedSetupMixin, answers_from
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class OptionalWeatherSelector(selector.EntitySelector):
@@ -99,11 +109,38 @@ async def check(hass, values, connection=False, stage='validation'):
     return {}
 
 
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+# Where EOS usually runs: the add-on, the same computer, a container named "eos".
+URL_CANDIDATES = ('http://homeassistant.local:8503', 'http://localhost:8503', 'http://eos:8503',
+                  'http://local-eos:8503', 'http://a0d7b954-eos:8503')
+PROBE_TIMEOUT_S = 3
+HOUSE_FIELDS = ('pv_entity', 'grid_entity', 'house_entity')
+
+
+def eos_health(url, timeout=PROBE_TIMEOUT_S):
+    """'ok' for an EOS at ``url``, 'not_eos' for another server, None when nothing answers (executor)."""
+    try:
+        answer = request(url.rstrip('/') + '/v1/health', timeout=timeout)
+    except (OSError, ValueError, TypeError):
+        return None
+    return 'ok' if isinstance(answer, dict) and answer.get('status') == 'alive' else 'not_eos'
+
+
+async def probe(hass, candidates=URL_CANDIDATES):
+    """The first candidate address where EOS answers, or None."""
+    found = await asyncio.gather(*(hass.async_add_executor_job(eos_health, url) for url in candidates))
+    return next((url for url, state in zip(candidates, found) if state == 'ok'), None)
+
+
+class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.ConfigFlow, domain=DOMAIN):
+    """Guided first setup: EOS address, house measurements, site, PV, tariff, devices, check of the plan."""
     VERSION = ENTRY_VERSION
+    translation_section = 'config'
 
     def __init__(self):
-        self.values = {**DEFAULTS, "devices":"[]", "wallbox_type":"none", "vehicle_resource":"", "heat_entity":"", "car_soc_entity":""}
+        self.values = {**{key: value for key, value in DEFAULTS.items() if key not in DEVICE_OPTIONS}}
+        self.pending = {}
+        self.answers = None
+        self.suggestions = {}
 
     @classmethod
     @callback
@@ -111,39 +148,80 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Storages, inverters, vehicles and household appliances are added on the integration page."""
         return dict(SUBENTRY_FLOWS)
 
+    def global_values(self):
+        return without_devices(self.values)
+
     async def async_step_user(self, user_input=None):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
-        return await self._step("connection", user_input)
-
-    async def _step(self, group, user_input):
         errors = {}
         if user_input is not None:
-            if group == "house_sensors":
-                user_input = {**dict.fromkeys((*SENSOR_OPTIONS,'backup_mode_entity'), ""), "weather_entity":"", **user_input}
-            if group == "history" and user_input.get("influx_password_env") and not user_input.get("influx_password"):
-                user_input = {**user_input, "influx_password": ""}
-            values = {**self.values, **user_input}
-            errors = await check(self.hass, values, group == "connection", stage=group)
+            url = str(user_input.get('eos_url', '')).strip().rstrip('/')
+            state = await self.hass.async_add_executor_job(eos_health, url, eos_timeout(self.values['eos_timeout_s']))
+            values = {**self.values, 'eos_url': url}
+            if state is None:
+                configuration_failure(self.hass, 'connection', OSError('EOS not reachable'))
+                errors['base'] = 'cannot_connect'
+            elif state == 'not_eos':
+                configuration_failure(self.hass, 'connection', ValueError('No EOS at this address'))
+                errors['base'] = 'not_eos'
+            else:
+                errors = await check(self.hass, options_from(without_devices(values), self.pending), True, stage='connection')
             if not errors:
                 self.values = values
-                groups = [name for name in GROUPS if name not in EXPERT_GROUPS]
-                position = groups.index(group) + 1
-                if position == len(groups):
-                    return self.async_create_entry(title="EOS Energiezentrale", data=without_devices(self.values))
-                return await self._step(groups[position], None)
-        return self.async_show_form(step_id="user" if group == "connection" else group,
-                                    data_schema=schema_for(group, {**self.values, **(user_input or {})}),
-                                    errors=errors)
+                return await self.async_step_house()
+            shown = url
+        else:
+            shown = await probe(self.hass) or URL_CANDIDATES[0]
+        return self.async_show_form(step_id='user', errors=errors, data_schema=vol.Schema({
+            vol.Required('eos_url', default=shown): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.URL))}))
 
-    async def async_step_house_sensors(self, user_input=None):
-        return await self._step("house_sensors", user_input)
+    async def async_step_house(self, user_input=None):
+        """What the house uses and produces, prefilled from the energy dashboard."""
+        errors = {}
+        if user_input is not None:
+            values = {**self.values, **{key: user_input.get(key) or '' for key in HOUSE_FIELDS}}
+            errors = await check(self.hass, options_from(without_devices(values), self.pending), stage='house_sensors')
+            if not errors:
+                self.values = values
+                loaded = await self.hass.async_add_executor_job(self.loaded_draft)
+                self.answers = answers_from(loaded, self.location())
+                if 'feedin_ct' in self.suggestions:
+                    self.answers['feedin_ct'] = self.suggestions['feedin_ct']
+                return await self.async_step_site()
+        else:
+            self.suggestions = await async_suggestions(self.hass)
+        shown = {key: (user_input or {}).get(key) or self.values.get(key) or self.suggestions.get(key) for key in HOUSE_FIELDS}
+        power = selector.EntitySelector(selector.EntitySelectorConfig(domain='sensor', device_class='power'))
+        return self.async_show_form(step_id='house', errors=errors, data_schema=vol.Schema({
+            vol.Optional(key, description={'suggested_value': shown[key]} if shown[key] else {}): power
+            for key in HOUSE_FIELDS}))
 
-    async def async_step_grid_limits(self, user_input=None):
-        return await self._step("grid_limits", user_input)
+    def loaded_draft(self):
+        """What EOS already has, to prefill the answers; nothing when it cannot be read (executor)."""
+        try:
+            return eos_setup(self.values).load([], self.location())
+        except (BackendError, OSError, ValueError, KeyError, TypeError) as error:
+            _LOGGER.debug('EOS configuration not read for the setup: %s', type(error).__name__)
+            return None
 
-    async def async_step_history(self, user_input=None):
-        return await self._step("history", user_input)
+    async def after_tariff(self):
+        return await self.async_step_devices()
+
+    def fix_steps(self):
+        return ['devices', 'site', 'pv', 'tariff', 'summary', 'finish']
+
+    async def setup_job(self):
+        options = self.site_options()
+        hardware = await self.hass.async_add_executor_job(setup_hardware, options)
+        setup = eos_setup(options)
+        return await self.hass.async_add_executor_job(guided.run, setup, setup.eos.url, hardware, self.location(),
+                                                      self.answers)
+
+    async def finish(self):
+        return self.async_create_entry(title='EOS Energiezentrale', data=self.global_values(),
+                                       subentries=self.subentries_data())
 
     @staticmethod
     @callback
@@ -151,11 +229,52 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return OptionsFlow()
 
 
-class OptionsFlow(config_entries.OptionsFlow):
+class OptionsFlow(GuidedSetupMixin, config_entries.OptionsFlow):
     """Global settings; devices are changed on the integration page (subentries)."""
+    translation_section = 'options'
 
     async def async_step_init(self, user_input=None):
-        return await show_menu(self,'options','init',list(GROUPS))
+        return await show_menu(self,'options','init',[*GROUPS, 'rerun_setup'])
+
+    async def async_step_rerun_setup(self, user_input=None):
+        """The guided setup again, with the devices of the integration page; only with control off."""
+        coordinator = getattr(self.config_entry, 'runtime_data', None)
+        if coordinator is None or not hasattr(coordinator, 'app') or not hasattr(coordinator.app, 'config'):
+            return self.async_abort(reason='not_loaded')
+        if coordinator.app.armed or coordinator.app.owned:
+            return self.async_abort(reason='control_active')
+        from .bridge.commissioning import Commissioning
+        self.commissioning = Commissioning(coordinator)
+        loaded = await self.hass.async_add_executor_job(self.loaded_draft)
+        self.answers = answers_from(loaded, self.location())
+        return await self.async_step_site()
+
+    def loaded_draft(self):
+        try:
+            return self.commissioning.setup.load([], self.location())
+        except (BackendError, OSError, ValueError, KeyError, TypeError) as error:
+            _LOGGER.debug('EOS configuration not read for the setup: %s', type(error).__name__)
+            return None
+
+    async def setup_job(self):
+        commissioning = self.commissioning
+        app = commissioning.coordinator.app
+
+        def run():
+            with app.lock:
+                if app.armed or app.owned:
+                    return guided.failure(BackendError('Control is active', reason='setup_control_active'))
+                hardware = commissioning.hardware()
+                return guided.run(commissioning.setup, commissioning.setup.eos.url, hardware, self.location(),
+                                  self.answers, commissioning.reset)
+        try:
+            return await self.hass.async_add_executor_job(run)
+        finally:
+            await commissioning.coordinator.publish_snapshot()
+
+    async def finish(self):
+        # Nothing of the entry changes: the EOS configuration was written.
+        return self.async_create_entry(title='', data=dict(self.config_entry.options))
 
     async def _step(self, group, user_input):
         if group == "house_sensors" and user_input is not None:

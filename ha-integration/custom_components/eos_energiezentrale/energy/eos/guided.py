@@ -1,0 +1,195 @@
+"""Guided first setup: write the answers to EOS, let EOS plan once and check the plan.
+
+The answers of the setup (location, PV planes, tariff, yearly consumption) fill the draft of
+``EOSSetup``; preview and apply then write it exactly as the commissioning in the panel does. A
+plan is valid when EOS planned without error and every configured storage and vehicle has
+instructions. Failures carry fixed reason codes, which the setup shows in plain words; the text
+EOS gives for a failed planning is shown as it is, as a detail.
+"""
+from datetime import datetime
+import json
+import logging
+from time import monotonic, sleep
+from urllib.error import HTTPError
+
+from ..sdk.failures import BackendError
+from ..sdk.http import request
+
+_LOGGER = logging.getLogger(__name__)
+# Planning with OHMRAKEL42 takes seconds to a minute on small computers.
+RUN_TIMEOUT_S = 60
+# Without the run endpoint (older EOS) the plan of the next automatic run is awaited.
+POLL_TIMEOUT_S = 180
+POLL_INTERVAL_S = 10
+PLANE_LOSS_PERCENT = 14
+
+
+class PlanningFailed(BackendError):
+    """EOS answered the run with an error; ``detail`` is its own explanation."""
+
+    def __init__(self, message, *, reason, detail=None):
+        super().__init__(message, reason=reason)
+        self.detail = detail
+BIDDING_ZONES = ('DE-LU', 'AT', 'CH', 'FR', 'NL', 'BE', 'DK1', 'DK2', 'PL', 'CZ')
+# Words in the error of a failed planning and what is missing then.
+HINTS = (('location', ('latitude', 'longitude', 'location')),
+         ('pv', ('pvforecast', 'pv forecast', 'planes', 'peakpower')),
+         ('prices', ('elecprice', 'price')),
+         ('inverter', ('inverter',)),
+         ('weather', ('weather',)),
+         ('load', ('load',)))
+# Setup fields named by a rejected draft and the topic to fix.
+FIELD_TOPICS = {'latitude': 'location', 'longitude': 'location', 'timezone': 'location', 'planes': 'pv',
+                'pv_provider': 'pv', 'price_provider': 'prices', 'price_zones': 'prices', 'fee_ct': 'prices',
+                'vat_percent': 'prices', 'bidding_zone': 'prices', 'feedin_ct': 'prices', 'weather_provider': 'weather',
+                'load_provider': 'load', 'annual_kwh': 'load', 'inverter_power_w': 'inverter'}
+
+
+def plane(name, kwp, azimuth, tilt):
+    """One PV plane as EOS reads it; azimuth clockwise from north (south = 180)."""
+    return {'name': name, 'peakpower': float(kwp), 'surface_tilt': float(tilt), 'surface_azimuth': float(azimuth),
+            'inverter_paco': max(1, round(float(kwp) * 1000)), 'loss': PLANE_LOSS_PERCENT}
+
+
+def provider(available, preferred):
+    """The preferred provider when EOS offers it, else the first EOS offers."""
+    return preferred if preferred in available else (available[:1] or [preferred])[0]
+
+
+def fill_draft(loaded, answers):
+    """Draft of ``EOSSetup.load`` with the answers of the setup."""
+    draft = dict(loaded['draft'])
+    providers = loaded.get('providers', {})
+    draft.update(latitude=answers['latitude'], longitude=answers['longitude'])
+    planes = answers.get('planes') or []
+    draft['planes'] = [{**row, 'source': ''} for row in planes]
+    if planes:
+        draft['pv_provider'] = provider(providers.get('pvforecast', []), 'PVForecastAkkudoktor')
+    tariff = answers['tariff']
+    if tariff['kind'] == 'fixed':
+        draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceFixed'),
+                     price_zones=[{'start': '00:00', 'price_ct': tariff['price_ct']}])
+    else:
+        draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceEnergyCharts'),
+                     bidding_zone=tariff['bidding_zone'], fee_ct=tariff['fee_ct'], vat_percent=tariff['vat_percent'])
+    draft.update(feedin_provider='FeedInTariffFixed', feedin_ct=answers['feedin_ct'])
+    if answers.get('annual_kwh'):
+        draft.update(load_provider=provider(providers.get('load', []), 'LoadAkkudoktor'), annual_kwh=answers['annual_kwh'])
+    if draft.get('weather_provider') == 'keep' and not loaded.get('current_providers', {}).get('weather'):
+        draft['weather_provider'] = provider(providers.get('weather', []), 'BrightSky')
+    return draft
+
+
+def configure(setup, hardware, location, answers, before_write=lambda: None):
+    """Write the answers to EOS through preview and apply (blocking, executor)."""
+    loaded = setup.load(hardware, location)
+    token = setup.preview(fill_draft(loaded, answers), hardware)['token']
+    return setup.apply(token, hardware, before_write)
+
+
+def http_detail(error):
+    """The ``detail`` of an EOS problem response, if any."""
+    try:
+        body = json.loads(error.read(65536) or b'{}')
+    except (ValueError, OSError, AttributeError):
+        return None
+    detail = body.get('detail') if isinstance(body, dict) else None
+    return detail if isinstance(detail, str) else None
+
+
+def generated(plan):
+    try:
+        return datetime.fromisoformat(plan['generated_at'])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def optimize(url, clock=monotonic, wait=sleep):
+    """Let EOS plan once and return its plan (blocking, executor).
+
+    Raises ``BackendError`` with reason ``planning_failed`` (and EOS's detail), ``no_plan`` or
+    ``run_timeout``; an unreachable EOS raises ``OSError``.
+    """
+    try:
+        return request(url + '/v1/energy-management/run', method='POST', payload={}, timeout=RUN_TIMEOUT_S)
+    except HTTPError as error:
+        if error.code == 422:
+            raise PlanningFailed('EOS planning failed', reason='planning_failed', detail=http_detail(error)) from error
+        if error.code == 503:
+            raise PlanningFailed('EOS produced no plan', reason='no_plan') from error
+        if error.code not in (404, 405):
+            raise
+    # Older EOS: wait for the plan of the next automatic run after the new configuration.
+    before = None
+    try:
+        before = generated(request(url + '/v1/energy-management/plan'))
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+    started = clock()
+    while clock() - started < POLL_TIMEOUT_S:
+        wait(POLL_INTERVAL_S)
+        try:
+            plan = request(url + '/v1/energy-management/plan')
+        except HTTPError as error:
+            if error.code == 404:
+                continue
+            raise
+        stamp = generated(plan)
+        if stamp is not None and (before is None or stamp > before):
+            return plan
+    raise PlanningFailed('No new EOS plan in time', reason='run_timeout')
+
+
+def check_plan(plan, hardware):
+    """Result of the check: ``valid``, the reason codes and the devices without instructions."""
+    instructions = plan.get('instructions') if isinstance(plan, dict) else None
+    if not isinstance(instructions, list):
+        return {'valid': False, 'reasons': ['no_plan'], 'missing': [], 'detail': None}
+    planned = {row.get('resource_id') for row in instructions if isinstance(row, dict)}
+    missing = [row.get('name') or row['resource'] for row in hardware if row['resource'] not in planned]
+    reasons = ['devices_without_instructions'] if missing else []
+    if not instructions and not hardware:
+        # Nothing to plan is no error, but nothing would be controlled either.
+        reasons = []
+    return {'valid': not reasons, 'reasons': reasons, 'missing': missing, 'detail': None,
+            'instructions': len(instructions)}
+
+
+def topics(text):
+    """What a planning error is about, from the words EOS uses."""
+    lowered = (text or '').lower()
+    return [topic for topic, words in HINTS if any(word in lowered for word in words)]
+
+
+def failure(error):
+    """Result of a failed setup or planning, with reason codes only."""
+    if isinstance(error, BackendError):
+        reason = error.reason or 'setup_rejected'
+        detail = getattr(error, 'detail', None)
+        if reason == 'planning_failed':
+            return {'valid': False, 'reasons': ['planning_failed', *topics(detail)], 'missing': [], 'detail': detail}
+        fields = [field for field in getattr(error, 'fields', ()) or () if isinstance(field, str)]
+        named = [FIELD_TOPICS[field] for field in fields if field in FIELD_TOPICS]
+        if reason in ('no_plan', 'run_timeout', 'setup_unsupported', 'setup_save_failed', 'settings_unconfirmed',
+                      'setup_conflict', 'setup_control_active'):
+            return {'valid': False, 'reasons': [reason, *named], 'missing': [], 'detail': None}
+        return {'valid': False, 'reasons': ['setup_rejected', *dict.fromkeys(named)], 'missing': [], 'detail': None}
+    if isinstance(error, (OSError, TimeoutError)):
+        return {'valid': False, 'reasons': ['eos_unreachable'], 'missing': [], 'detail': None}
+    return {'valid': False, 'reasons': ['setup_rejected'], 'missing': [], 'detail': None}
+
+
+def run(setup, url, hardware, location, answers, before_write=lambda: None):
+    """Apply, plan and check (blocking, executor); never raises for EOS failures."""
+    try:
+        configure(setup, hardware, location, answers, before_write)
+        plan = optimize(url)
+    except (BackendError, OSError, ValueError) as error:
+        _LOGGER.warning('Guided setup did not end with a plan: reason=%s',
+                        getattr(error, 'reason', None) or type(error).__name__)
+        return failure(error)
+    result = check_plan(plan, hardware)
+    _LOGGER.info('Guided setup plan check: valid=%s instructions=%s missing=%d', result['valid'],
+                 result.get('instructions'), len(result['missing']))
+    return result

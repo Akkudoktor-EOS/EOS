@@ -103,7 +103,9 @@ class Storages(SubentryCase):
                 result = await flow.async_step_device({'capacity_kwh': 10, 'charge_w': 5000, 'discharge_w': 5000,
                                                        'grid_source': True, 'parameters': parameters})
                 self.assertEqual(result['type'], 'create_entry', result.get('errors'))
-                values = {**self.options(), 'devices': json.dumps([result['data']])}
+                subentry = self.saved('storage', result)
+                values = self.options()
+                self.hass.config_entries.async_remove_subentry(self.entry, subentry.subentry_id)
                 validate_options(values)
                 driver = Configuration(values, Mock(), self.directory).battery.batteries[0][1]
                 self.assertEqual(driver.info.identifier, plugin)

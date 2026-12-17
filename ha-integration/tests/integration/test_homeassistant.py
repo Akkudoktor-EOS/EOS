@@ -659,12 +659,14 @@ class HomeAssistantRequirements(HomeAssistantCase):
 
     async def test_new_installation_has_no_optional_consumers_and_accepts_empty_sources(self):
         from custom_components.eos_energiezentrale.config_flow import schema_for
+        from custom_components.eos_energiezentrale.bridge.configuration import options_from
         flow=ConfigFlow()
-        self.assertEqual(flow.values["wallbox_type"],"none")
-        self.assertEqual(flow.values['vehicle_resource'],'')
+        # Without devices of the setup (subentries) there is neither wallbox nor storage.
+        options=options_from(flow.global_values(),{})
+        self.assertEqual((options["wallbox_type"],options["devices"]),("none","[]"))
         self.assertEqual(flow.values["heat_entity"],"")
-        validate_options(flow.values)
-        config=Configuration(flow.values,Mock(),self.directory)
+        validate_options(options)
+        config=Configuration(options,Mock(),self.directory)
         self.assertEqual(config.wallbox.ids,{})
         fields=schema_for("house_sensors",flow.values)
         submitted={key:flow.values[key] for key in GROUPS["house_sensors"]

@@ -3,65 +3,194 @@
   "config": {
     "step": {
       "user": {
-        "title": "Conexión con EOS",
+        "title": "Conectar EOS",
+        "description": "La central de energía planifica con EOS cuándo cargan la batería y el coche. Primero necesitamos la dirección de EOS.\n\n- EOS como complemento: http://homeassistant.local:8503\n- EOS en Docker o en otro ordenador: http://<IP de ese ordenador>:8503",
         "data": {
-          "eos_url": "URL base de la API de EOS",
-          "battery_resource": "Recurso de batería en EOS"
+          "eos_url": "Dirección de EOS"
         },
-        "description": "Todos los vehículos usan esta conexión con EOS. Añade o elimina vehículos en Puesta en marcha → Dispositivos. Con una lista de vehículos, asigna aquí a cada vehículo su propio recurso EOS ya existente; la asignación también actualiza la configuración del dispositivo. Sin lista se aplica la configuración de un solo vehículo. No se crean definiciones de dispositivos en EOS. Sin vehículo ni cargador (tipo none), el recurso de vehículo puede quedar vacío. Cada vehículo configurado necesita igualmente su propio recurso EOS.",
         "data_description": {
-          "battery_resource": "La lista muestra las baterías que conoce EOS."
+          "eos_url": "Si se encontró EOS, la dirección ya está puesta."
         }
       },
-      "history": {
-        "title": "Historial (InfluxDB)",
-        "description": "Opcional: leer el historial de InfluxDB.",
-        "data": {
-          "influx_url": "URL de InfluxDB (vacío = desactivado)",
-          "influx_database": "Base de datos de InfluxDB",
-          "influx_user": "Usuario de InfluxDB de solo lectura",
-          "influx_password": "Contraseña de InfluxDB",
-          "influx_password_env": "Variable de entorno con la contraseña de InfluxDB (opcional)"
-        }
-      },
-      "house_sensors": {
+      "house": {
         "title": "Mediciones de la casa",
-        "description": "EOS necesita estos valores para el plan. Un plugin de equipo rellena los campos vacíos si los tiene.",
+        "description": "EOS necesita estos valores para prever el consumo. Las sugerencias vienen del panel de energía. Un equipo puede dar los campos vacíos.",
         "data": {
-          "pv_entity": "Potencia PV",
-          "house_entity": "Potencia total de la casa, incluidos coche y bomba de calor",
-          "grid_entity": "Potencia de red (positiva = consumo de red)",
-          "price_entity": "Precio de compra (opcional; vacío = plugin o EOS)",
-          "weather_entity": "Tiempo meteorológico (opcional; vacío = selección automática)",
-          "heat_entity": "Bomba de calor (opcional; vacío = no instalada)",
-          "heat_load_entity": "Grado de utilización de la bomba de calor (opcional)",
-          "heat_load_scale": "Escala de utilización",
-          "co2_entity": "Intensidad de CO2 de la red (opcional, p. ej. Electricity Maps; vacío = factor fijo)",
-          "backup_mode_entity": "Estado del modo de respaldo (opcional; vacío = automático)",
-          "backup_active_state": "Estado para alimentación de respaldo",
-          "backup_inactive_state": "Estado para funcionamiento en red"
+          "pv_entity": "Potencia FV",
+          "grid_entity": "Potencia de red (consumo positivo)",
+          "house_entity": "Consumo de la casa"
         }
       },
-      "grid_limits": {
-        "title": "Red y límites",
-        "description": "Límites de toda la instalación. Los equipos tienen sus propios límites en la página de la integración.",
+      "site": {
+        "title": "Ubicación",
+        "description": "EOS necesita la ubicación para la previsión FV. El consumo anual ayuda a prever el consumo.",
         "data": {
-          "grid_limit_w": "Límite de consumo de red (W)",
-          "pv_peak_w": "Potencia PV de referencia para el anillo (W)",
-          "battery_charge_w": "Potencia base de carga de la batería (W)",
-          "battery_discharge_w": "Potencia base de descarga de la batería (W)",
-          "allow_battery_export": "Permitir inyección a red desde la batería",
-          "allow_backup_ev_charging": "Permitir carga manual del vehículo durante el respaldo (EOS sigue en pausa)"
+          "location": "Ubicación",
+          "annual_kwh": "Electricidad al año (kWh)"
+        }
+      },
+      "pv": {
+        "title": "Instalación FV",
+        "description": "Un tejado tras otro. 0 kWp si no tienes FV. Hasta ahora: {planes}",
+        "data": {
+          "kwp": "Potencia (kWp)",
+          "direction": "Orientación",
+          "tilt": "Inclinación (°)",
+          "more": "Después introducir otra superficie",
+          "replace": "Sustituir las superficies anteriores"
         },
         "data_description": {
-          "battery_charge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de carga de los dispositivos.",
-          "battery_discharge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de descarga de los dispositivos."
+          "kwp": "Figura en la ficha técnica o la factura.",
+          "tilt": "0° = plano, 90° = vertical. Un tejado inclinado suele tener 30–45°."
+        }
+      },
+      "tariff": {
+        "title": "Precio de la electricidad",
+        "description": "EOS carga cuando la electricidad es barata. Precio fijo: siempre igual. Dinámico: precio de mercado que cambia cada hora.",
+        "data": {
+          "kind": "Tarifa",
+          "feedin_ct": "Retribución por vertido (ct/kWh)"
+        }
+      },
+      "tariff_fixed": {
+        "title": "Precio fijo",
+        "description": "El precio por kWh con todos los impuestos y cargos.",
+        "data": {
+          "price_ct": "Precio (ct/kWh)"
+        }
+      },
+      "tariff_dynamic": {
+        "title": "Precio dinámico",
+        "description": "EOS obtiene el precio de mercado. Indica lo que añade tu comercializadora.",
+        "data": {
+          "bidding_zone": "Zona de precio",
+          "fee_ct": "Recargo (ct/kWh)",
+          "vat_percent": "IVA (%)"
+        },
+        "data_description": {
+          "fee_ct": "Peajes, cargos y margen juntos.",
+          "bidding_zone": "Alemania y Luxemburgo: DE-LU."
+        }
+      },
+      "devices": {
+        "title": "Equipos",
+        "description": "¿Qué debe planificar EOS? Hasta ahora: {devices}",
+        "menu_options": {
+          "storage_user": "Añadir batería",
+          "vehicle_user": "Añadir vehículo",
+          "appliance_user": "Añadir electrodoméstico",
+          "summary": "Continuar"
+        }
+      },
+      "summary": {
+        "title": "Resumen",
+        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "data": {}
+      },
+      "result": {
+        "title": "El plan es válido",
+        "description": "EOS ha calculado un plan. Todos los equipos tienen instrucciones: {devices}.",
+        "data": {}
+      },
+      "result_failed": {
+        "title": "El plan aún no es válido",
+        "description": "Falta todavía:\n\n{reasons}\n\n¿Qué quieres hacer?",
+        "menu_options": {
+          "devices": "Cambiar equipos",
+          "site": "Cambiar ubicación",
+          "pv": "Cambiar FV",
+          "tariff": "Cambiar precio",
+          "summary": "Intentar de nuevo",
+          "finish": "Terminar de todos modos"
+        }
+      },
+      "storage_user": {
+        "title": "Añadir batería",
+        "description": "¿Cómo se llama la batería y qué equipo es?",
+        "data": {
+          "name": "Nombre",
+          "plugin": "Equipo / plugin"
+        }
+      },
+      "storage_device": {
+        "title": "Batería",
+        "description": "EOS necesita sus mediciones y límites para planificar la batería.",
+        "data": {
+          "capacity_kwh": "Tamaño de la batería (kWh)",
+          "parameters": "Conexión y mediciones",
+          "grid_source": "Da el valor de la conexión a red",
+          "charge_w": "Potencia máxima de carga (W)",
+          "discharge_w": "Potencia máxima de descarga (W)"
+        },
+        "data_description": {
+          "grid_source": "Solo un equipo puede dar el contador de red. Déjalo desactivado si tienes tu propio sensor de red.",
+          "capacity_kwh": "0 = desconocido. Indícalo si tienes varias baterías."
+        }
+      },
+      "vehicle_user": {
+        "title": "Añadir vehículo",
+        "description": "EOS planifica la carga. Necesita el nombre, el tamaño de la batería y la wallbox.",
+        "data": {
+          "name": "Nombre",
+          "wallbox_type": "Wallbox",
+          "capacity_kwh": "Tamaño de la batería (kWh)"
+        },
+        "data_description": {
+          "wallbox_type": "«Sin wallbox propia»: el coche carga en la wallbox de otro vehículo."
+        }
+      },
+      "vehicle_measurements": {
+        "title": "Mediciones",
+        "description": "Opcional: estado de carga y autonomía desde Home Assistant. Sin estado de carga EOS usa una estimación.",
+        "data": {
+          "soc_entity": "Estado de carga (opcional)",
+          "soc_scale": "Unidad del estado de carga",
+          "range_entity": "Autonomía (opcional)",
+          "connected_entity": "Sensor de enchufado (opcional)"
+        },
+        "data_description": {
+          "connected_entity": "Indica si el coche está enchufado, para saber en qué wallbox carga."
+        }
+      },
+      "vehicle_control": {
+        "title": "Control",
+        "description": "¿Cómo se controla la wallbox? La configuración crea el recurso en EOS.",
+        "data": {
+          "wallbox_parameters": "Conexión de la wallbox",
+          "max_current_a": "Corriente máxima de carga (A)",
+          "max_phases": "Fases de carga",
+          "resource": "Recurso de EOS"
+        },
+        "data_description": {
+          "resource": "Nombre del vehículo en EOS. Uno nuevo está preseleccionado; los vehículos que EOS ya tiene están en la lista.",
+          "max_phases": "1 si el coche solo carga en una fase."
+        }
+      },
+      "appliance_user": {
+        "title": "Añadir electrodoméstico",
+        "description": "EOS busca la hora más barata para un ciclo. Necesita la energía, la duración y una franja horaria.",
+        "data": {
+          "name": "Nombre",
+          "kind": "Tipo",
+          "power_entity": "Sensor de potencia (opcional)",
+          "energy_kwh": "Energía por ciclo (kWh)",
+          "duration_min": "Duración (minutos)",
+          "entity": "Interruptor o botón (opcional)",
+          "window_start": "Puede funcionar desde",
+          "window_end": "Debe terminar a las",
+          "repeat": "Repetir",
+          "auto": "Iniciar solo"
+        },
+        "data_description": {
+          "entity": "Sin interruptor EOS solo muestra la mejor hora de inicio.",
+          "auto": "Inicia el electrodoméstico a la hora planificada con el interruptor.",
+          "window_end": "Misma hora que «desde»: todo el día."
         }
       }
     },
     "error": {
-      "cannot_connect": "Error de conexión con EOS",
-      "invalid_config": "Comprueba las URL, los límites y los parámetros del controlador",
+      "cannot_connect": "EOS no responde. ¿Está EOS en marcha? ¿Termina la dirección en :8503?",
+      "invalid_config": "Esto aún no encaja. Revisa los datos.",
       "victron_host": "Nombre de host / IP del GX: introduce un nombre de host o una dirección IP válidos, sin http://, ruta ni puerto.",
       "victron_port": "Puerto Modbus TCP del GX: introduce un número entero de 1 a 65535 (predeterminado: 502).",
       "victron_phases": "Fases del sistema: selecciona 1 o 3.",
@@ -81,10 +210,44 @@
       "victron_control_enabled": "Activar el control ESS modo 2 (requiere DVCC): usa una selección de activado/desactivado válida.",
       "victron_grid_discharge_supported": "Permitir inyección a red forzada desde la batería: usa una selección de activado/desactivado válida.",
       "victron_legacy_control_enabled": "Control ESS heredado: usa una selección de activado/desactivado válida y confirma que Dynamic ESS está desactivado en el GX.",
-      "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad."
+      "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad.",
+      "invalid_name": "Escribe un nombre de 1 a 60 caracteres.",
+      "not_loaded": "La integración no está en marcha. Inténtalo más tarde.",
+      "invalid_appliance": "Los datos no son válidos.",
+      "invalid_entity": "Esta entidad no encaja.",
+      "entity_required": "Para iniciar solo hace falta un interruptor.",
+      "out_of_range": "Un valor está fuera de rango.",
+      "window_too_short": "La franja horaria es más corta que un ciclo.",
+      "entity_in_use": "Otro electrodoméstico ya usa esta entidad.",
+      "too_many_appliances": "Ya hay demasiados electrodomésticos.",
+      "appliance_running": "El electrodoméstico está funcionando. Cámbialo después.",
+      "appliances_unreadable": "No se pudieron leer los electrodomésticos guardados.",
+      "not_eos": "En esta dirección funciona otra cosa que no es EOS.",
+      "reason_eos_unreachable": "EOS no responde. Comprueba que EOS está en marcha.",
+      "reason_setup_unsupported": "Esta versión de EOS no permite esta configuración. Usa EOS 0.4 o más reciente.",
+      "reason_setup_rejected": "EOS rechazó los ajustes. Revisa los datos.",
+      "reason_setup_save_failed": "EOS no pudo guardar los ajustes de forma permanente.",
+      "reason_settings_unconfirmed": "EOS no confirmó los ajustes. Inténtalo de nuevo.",
+      "reason_setup_conflict": "Los ajustes de EOS acaban de cambiar en otro lugar. Inténtalo de nuevo.",
+      "reason_setup_control_active": "El control está activado. Desactívalo en el panel e inténtalo de nuevo.",
+      "reason_planning_failed": "EOS no pudo planificar.",
+      "reason_no_plan": "EOS no creó ningún plan. ¿Está activada la optimización en EOS?",
+      "reason_run_timeout": "EOS no planificó a tiempo. Inténtalo más tarde.",
+      "reason_devices_without_instructions": "Estos equipos no tienen instrucciones: {devices}. ¿Tienen tamaño de batería y potencia?",
+      "reason_location": "Falta la ubicación o es incorrecta.",
+      "reason_pv": "Falta la instalación FV. Indica al menos una superficie con kWp.",
+      "reason_prices": "Falta el precio de la electricidad. Elige una tarifa.",
+      "reason_inverter": "Un equipo no tiene inversor en EOS.",
+      "reason_weather": "Falta la previsión meteorológica.",
+      "reason_load": "Falta la previsión de consumo. Indica el consumo anual."
     },
     "abort": {
-      "already_configured": "Ya configurado"
+      "already_configured": "Ya configurado",
+      "not_loaded": "La integración no está en marcha.",
+      "control_active": "El control está activado. Desactívalo en el panel."
+    },
+    "progress": {
+      "apply": "EOS se está configurando y planifica. Tarda hasta un minuto."
     }
   },
   "options": {
@@ -177,12 +340,89 @@
           "grid_limits": "Red y límites",
           "regulation": "Regulación (experto)",
           "history": "Historial (InfluxDB)",
-          "language_timeout": "Idioma y espera (experto)"
+          "language_timeout": "Idioma y espera (experto)",
+          "rerun_setup": "Volver a ejecutar la configuración"
         }
+      },
+      "site": {
+        "title": "Ubicación",
+        "description": "EOS necesita la ubicación para la previsión FV. El consumo anual ayuda a prever el consumo.",
+        "data": {
+          "location": "Ubicación",
+          "annual_kwh": "Electricidad al año (kWh)"
+        }
+      },
+      "pv": {
+        "title": "Instalación FV",
+        "description": "Un tejado tras otro. 0 kWp si no tienes FV. Hasta ahora: {planes}",
+        "data": {
+          "kwp": "Potencia (kWp)",
+          "direction": "Orientación",
+          "tilt": "Inclinación (°)",
+          "more": "Después introducir otra superficie",
+          "replace": "Sustituir las superficies anteriores"
+        },
+        "data_description": {
+          "kwp": "Figura en la ficha técnica o la factura.",
+          "tilt": "0° = plano, 90° = vertical. Un tejado inclinado suele tener 30–45°."
+        }
+      },
+      "tariff": {
+        "title": "Precio de la electricidad",
+        "description": "EOS carga cuando la electricidad es barata. Precio fijo: siempre igual. Dinámico: precio de mercado que cambia cada hora.",
+        "data": {
+          "kind": "Tarifa",
+          "feedin_ct": "Retribución por vertido (ct/kWh)"
+        }
+      },
+      "tariff_fixed": {
+        "title": "Precio fijo",
+        "description": "El precio por kWh con todos los impuestos y cargos.",
+        "data": {
+          "price_ct": "Precio (ct/kWh)"
+        }
+      },
+      "tariff_dynamic": {
+        "title": "Precio dinámico",
+        "description": "EOS obtiene el precio de mercado. Indica lo que añade tu comercializadora.",
+        "data": {
+          "bidding_zone": "Zona de precio",
+          "fee_ct": "Recargo (ct/kWh)",
+          "vat_percent": "IVA (%)"
+        },
+        "data_description": {
+          "fee_ct": "Peajes, cargos y margen juntos.",
+          "bidding_zone": "Alemania y Luxemburgo: DE-LU."
+        }
+      },
+      "summary": {
+        "title": "Resumen",
+        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "data": {}
+      },
+      "result": {
+        "title": "El plan es válido",
+        "description": "EOS ha calculado un plan. Todos los equipos tienen instrucciones: {devices}.",
+        "data": {}
+      },
+      "result_failed": {
+        "title": "El plan aún no es válido",
+        "description": "Falta todavía:\n\n{reasons}\n\n¿Qué quieres hacer?",
+        "menu_options": {
+          "site": "Cambiar ubicación",
+          "pv": "Cambiar FV",
+          "tariff": "Cambiar precio",
+          "summary": "Intentar de nuevo",
+          "finish": "Terminar de todos modos"
+        }
+      },
+      "rerun_setup": {
+        "title": "Volver a ejecutar la configuración",
+        "description": "Escribir de nuevo en EOS la ubicación, la FV y el precio, y comprobar el plan."
       }
     },
     "error": {
-      "cannot_connect": "Error de conexión con EOS",
+      "cannot_connect": "EOS no responde. ¿Está EOS en marcha? ¿Termina la dirección en :8503?",
       "invalid_config": "Comprueba las URL, los límites y los parámetros del controlador",
       "victron_host": "Nombre de host / IP del GX: introduce un nombre de host o una dirección IP válidos, sin http://, ruta ni puerto.",
       "victron_port": "Puerto Modbus TCP del GX: introduce un número entero de 1 a 65535 (predeterminado: 502).",
@@ -203,7 +443,32 @@
       "victron_control_enabled": "Activar el control ESS modo 2 (requiere DVCC): usa una selección de activado/desactivado válida.",
       "victron_grid_discharge_supported": "Permitir inyección a red forzada desde la batería: usa una selección de activado/desactivado válida.",
       "victron_legacy_control_enabled": "Control ESS heredado: usa una selección de activado/desactivado válida y confirma que Dynamic ESS está desactivado en el GX.",
-      "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad."
+      "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad.",
+      "not_eos": "En esta dirección funciona otra cosa que no es EOS.",
+      "reason_eos_unreachable": "EOS no responde. Comprueba que EOS está en marcha.",
+      "reason_setup_unsupported": "Esta versión de EOS no permite esta configuración. Usa EOS 0.4 o más reciente.",
+      "reason_setup_rejected": "EOS rechazó los ajustes. Revisa los datos.",
+      "reason_setup_save_failed": "EOS no pudo guardar los ajustes de forma permanente.",
+      "reason_settings_unconfirmed": "EOS no confirmó los ajustes. Inténtalo de nuevo.",
+      "reason_setup_conflict": "Los ajustes de EOS acaban de cambiar en otro lugar. Inténtalo de nuevo.",
+      "reason_setup_control_active": "El control está activado. Desactívalo en el panel e inténtalo de nuevo.",
+      "reason_planning_failed": "EOS no pudo planificar.",
+      "reason_no_plan": "EOS no creó ningún plan. ¿Está activada la optimización en EOS?",
+      "reason_run_timeout": "EOS no planificó a tiempo. Inténtalo más tarde.",
+      "reason_devices_without_instructions": "Estos equipos no tienen instrucciones: {devices}. ¿Tienen tamaño de batería y potencia?",
+      "reason_location": "Falta la ubicación o es incorrecta.",
+      "reason_pv": "Falta la instalación FV. Indica al menos una superficie con kWp.",
+      "reason_prices": "Falta el precio de la electricidad. Elige una tarifa.",
+      "reason_inverter": "Un equipo no tiene inversor en EOS.",
+      "reason_weather": "Falta la previsión meteorológica.",
+      "reason_load": "Falta la previsión de consumo. Indica el consumo anual."
+    },
+    "abort": {
+      "not_loaded": "La integración no está en marcha.",
+      "control_active": "El control está activado. Desactívalo en el panel."
+    },
+    "progress": {
+      "apply": "EOS se está configurando y planifica. Tarda hasta un minuto."
     }
   },
   "entity": {
@@ -1357,6 +1622,24 @@
       "options": {
         "request": "Solo a petición",
         "daily": "Cada día"
+      }
+    },
+    "direction": {
+      "options": {
+        "north": "Norte",
+        "north_east": "Noreste",
+        "east": "Este",
+        "south_east": "Sureste",
+        "south": "Sur",
+        "south_west": "Suroeste",
+        "west": "Oeste",
+        "north_west": "Noroeste"
+      }
+    },
+    "tariff_kind": {
+      "options": {
+        "fixed": "Precio fijo",
+        "dynamic": "Dinámico (precio de mercado)"
       }
     }
   },
