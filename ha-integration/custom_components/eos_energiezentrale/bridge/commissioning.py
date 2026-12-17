@@ -32,7 +32,10 @@ class Commissioning:
         options = app.config.options
         capacity = app.battery_group_capacity()
         site = getattr(app.config.battery, 'driver', app.config.battery)
-        if isinstance(site, DeviceSite) and site.batteries:
+        if isinstance(site, DeviceSite):
+            if not site.batteries:
+                # A device list without a storage: EOS gets no battery.
+                return None
             capacity = site.site_summary['capacity_wh']
         if options.get('battery_type') == 'none' and not (capacity is not None and capacity > 0):
             return None

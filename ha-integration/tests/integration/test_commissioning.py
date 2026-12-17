@@ -90,6 +90,14 @@ class Commissioning(HomeAssistantCase):
         self.assertEqual((storage['charge_w'], storage['discharge_w']), (1500, 0))
         self.assertEqual(self.app.battery_limits_request()[3:] or (1500, 0), (1500, 0))
 
+    async def test_a_device_list_without_storage_configures_no_eos_battery(self):
+        inverter = {'id': 'roof', 'name': 'Roof', 'kind': 'inverter', 'plugin': 'generic',
+                    'parameters': {'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'}, 'grid_source': False}
+        for devices in ([], [inverter]):
+            with self.subTest(devices=len(devices)):
+                self.configure(devices=json.dumps(devices), wallbox_type='none')
+                self.assertEqual([row['kind'] for row in await self.loaded_devices()], [])
+
     async def test_eos_may_charge_a_new_vehicle_at_a_charger_without_limit_synchronisation(self):
         token = (await self.review())['result']['token']
         await self.client.request('eos_setup', {'operation': 'apply', 'token': token, 'confirm': True})
