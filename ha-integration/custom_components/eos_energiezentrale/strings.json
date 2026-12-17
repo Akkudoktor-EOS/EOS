@@ -91,7 +91,7 @@
       },
       "summary": {
         "title": "Summary",
-        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
+        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
         "data": {}
       },
       "result": {
@@ -1840,6 +1840,51 @@
           "bidding_zone": "Energy-Charts only. Germany and Luxembourg: DE-LU.",
           "fee_ct": "Deducted from the exchange price. If you do not know: 0."
         }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "Is a heat pump, wallbox or storage registered with your grid operator as a controllable device under §14a? Then you pay a lower grid fee. Currently: {current}.",
+        "menu_options": {
+          "grid_fee_none": "No / do not know",
+          "grid_fee_modul1": "Module 1 (flat-rate credit)",
+          "grid_fee_modul2": "Module 2 (own meter, reduced grid fee)",
+          "grid_fee_modul3": "Module 3 (time-variable grid fee)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Module 1",
+        "description": "Your grid operator credits a fixed amount once a year. Your price per kWh stays the same; EOS needs no change.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Module 2",
+        "description": "The device has its own meter with a lower grid fee. EOS knows only one electricity price for the whole house so far and uses it for this device too; the saving is therefore missing in the plan. Your choice is saved.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Module 3",
+        "description": "The grid fee depends on the time of day: high (HT), standard (ST) and low (NT). The values are on the price sheet of your grid operator. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Enter grid fees and times",
+          "grid_fee_modul3_later": "Set up later"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Time-variable grid fee",
+        "description": "Enter the three grid fees net (without VAT) from the price sheet and the times of HT and NT; ST applies otherwise. Your electricity price already holds the standard grid fee: EOS only adds the difference to HT and NT, with VAT, so nothing counts twice.",
+        "data": {
+          "st_ct": "Standard ST (ct/kWh net)",
+          "ht_ct": "High HT (ct/kWh net)",
+          "nt_ct": "Low NT (ct/kWh net)",
+          "ht1_start": "HT time 1: start",
+          "ht1_end": "HT time 1: end",
+          "ht2_start": "HT time 2: start",
+          "ht2_end": "HT time 2: end",
+          "nt1_start": "NT time 1: start",
+          "nt1_end": "NT time 1: end",
+          "nt2_start": "NT time 2: start",
+          "nt2_end": "NT time 2: end"
+        }
       }
     },
     "error": {
@@ -1918,7 +1963,8 @@
       "window_overlap": "Two windows overlap. Please check the times.",
       "too_many_windows": "Too many price changes per day. Please enter fewer windows.",
       "window_time": "Please enter a time.",
-      "reason_tibber": "The Tibber token is missing, or EOS did not accept it."
+      "reason_tibber": "The Tibber token is missing, or EOS did not accept it.",
+      "grid_fee_below_zero": "With these values the price would fall below 0. Please check: ST is the grid fee that is already part of your electricity price."
     },
     "abort": {
       "already_configured": "Already configured",
@@ -2081,7 +2127,7 @@
       },
       "summary": {
         "title": "Summary",
-        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
+        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
         "data": {}
       },
       "result": {
@@ -2186,6 +2232,51 @@
           "bidding_zone": "Energy-Charts only. Germany and Luxembourg: DE-LU.",
           "fee_ct": "Deducted from the exchange price. If you do not know: 0."
         }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "Is a heat pump, wallbox or storage registered with your grid operator as a controllable device under §14a? Then you pay a lower grid fee. Currently: {current}.",
+        "menu_options": {
+          "grid_fee_none": "No / do not know",
+          "grid_fee_modul1": "Module 1 (flat-rate credit)",
+          "grid_fee_modul2": "Module 2 (own meter, reduced grid fee)",
+          "grid_fee_modul3": "Module 3 (time-variable grid fee)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Module 1",
+        "description": "Your grid operator credits a fixed amount once a year. Your price per kWh stays the same; EOS needs no change.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Module 2",
+        "description": "The device has its own meter with a lower grid fee. EOS knows only one electricity price for the whole house so far and uses it for this device too; the saving is therefore missing in the plan. Your choice is saved.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Module 3",
+        "description": "The grid fee depends on the time of day: high (HT), standard (ST) and low (NT). The values are on the price sheet of your grid operator. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Enter grid fees and times",
+          "grid_fee_modul3_later": "Set up later"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Time-variable grid fee",
+        "description": "Enter the three grid fees net (without VAT) from the price sheet and the times of HT and NT; ST applies otherwise. Your electricity price already holds the standard grid fee: EOS only adds the difference to HT and NT, with VAT, so nothing counts twice.",
+        "data": {
+          "st_ct": "Standard ST (ct/kWh net)",
+          "ht_ct": "High HT (ct/kWh net)",
+          "nt_ct": "Low NT (ct/kWh net)",
+          "ht1_start": "HT time 1: start",
+          "ht1_end": "HT time 1: end",
+          "ht2_start": "HT time 2: start",
+          "ht2_end": "HT time 2: end",
+          "nt1_start": "NT time 1: start",
+          "nt1_end": "NT time 1: end",
+          "nt2_start": "NT time 2: start",
+          "nt2_end": "NT time 2: end"
+        }
       }
     },
     "error": {
@@ -2238,7 +2329,8 @@
       "window_overlap": "Two windows overlap. Please check the times.",
       "too_many_windows": "Too many price changes per day. Please enter fewer windows.",
       "window_time": "Please enter a time.",
-      "reason_tibber": "The Tibber token is missing, or EOS did not accept it."
+      "reason_tibber": "The Tibber token is missing, or EOS did not accept it.",
+      "grid_fee_below_zero": "With these values the price would fall below 0. Please check: ST is the grid fee that is already part of your electricity price."
     },
     "abort": {
       "not_loaded": "The integration is not running right now.",
@@ -2959,7 +3051,22 @@
         "feedin_market_smard": "Direct marketing at the exchange price (SMARD)",
         "feedin_marketer_fee": "{sold}, minus a fee of {fee} ct/kWh",
         "token_stored": "EOS already has a token. Leave the field empty to keep it.",
-        "token_missing": "Enter your token."
+        "token_missing": "Enter your token.",
+        "grid_fee_none": "No",
+        "grid_fee_modul1": "Module 1 (flat-rate credit, price per kWh unchanged)",
+        "grid_fee_modul2": "Module 2 (own meter; EOS still uses one price for the whole house)",
+        "grid_fee_modul3": "Module 3: HT {ht} / ST {st} / NT {nt} ct/kWh net",
+        "grid_fee_tibber": "{fee} (not included with Tibber)",
+        "grid_fee_tibber_note": "With Tibber EOS uses the price of Tibber; the time-variable grid fee is not added on top.",
+        "grid_fee_later": "Module 3, not set up yet: please enter it later under Options → Run the setup again"
+      }
+    },
+    "grid_fee_module": {
+      "options": {
+        "none": "No",
+        "modul1": "Module 1",
+        "modul2": "Module 2",
+        "modul3": "Module 3"
       }
     }
   },

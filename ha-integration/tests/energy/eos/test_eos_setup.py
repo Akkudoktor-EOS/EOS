@@ -601,3 +601,29 @@ def test_feed_in_settings_eos_cannot_take_are_rejected_before_writing(setup_back
         setup.preview({**base, 'direct_marketing': True}, HARDWARE)
     assert 'feedintariff' not in str(setup.preview({**base, 'direct_marketing': False}, HARDWARE)['changes'])
     assert not any(method == 'PUT' for method, _, _ in backend.calls)
+
+
+def test_consumption_fee_zones_replace_the_single_fee_and_are_shown_again(setup_backend):
+    setup, backend = setup_backend
+    zones = [{'start': '00:00', 'fee_ct': 10}, {'start': '06:00', 'fee_ct': 16}, {'start': '17:00', 'fee_ct': 20},
+             {'start': '21:00', 'fee_ct': 16}]
+    values = {**draft(setup), 'price_provider': 'ElecPriceEnergyCharts', 'fee_ct': 16, 'vat_percent': 19, 'fee_zones': zones}
+    setup.apply(setup.preview(values, HARDWARE)['token'], HARDWARE)
+    windows = submitted(backend)['elecfee']['elecfeefixed']['consumption_amt_kwh']['windows']
+    assert [(row['start_time'], row['duration'], row['value']) for row in windows] == [
+        ('00:00:00', 'PT6H', .1), ('06:00:00', 'PT11H', .16), ('17:00:00', 'PT4H', .2), ('21:00:00', 'PT3H', .16)]
+    loaded = draft(setup)
+    assert loaded['fee_zones'] == zones and loaded['fee_ct'] == 0
+    # Applied unchanged (as the panel does), the zones stay.
+    changes = setup.preview(loaded, HARDWARE)['changes']
+    assert not any(row['path'].startswith('elecfee/elecfeefixed/consumption_amt_kwh') for row in changes)
+
+
+@pytest.mark.parametrize('zones', [[{'start': '00:00', 'fee_ct': -1}], [{'start': '00:00', 'price_ct': 1}], [], 'x'])
+def test_invalid_fee_zones_never_write_configuration(setup_backend, zones):
+    setup, backend = setup_backend
+    values = {**draft(setup), 'price_provider': 'ElecPriceEnergyCharts', 'fee_zones': zones}
+    with pytest.raises(BackendError) as error:
+        setup.preview(values, HARDWARE)
+    assert error.value.fields == ['fee_zones']
+    assert not any(method == 'PUT' for method, _, _ in backend.calls)

@@ -37,6 +37,7 @@ DAY_MIN = 1440
 EXAMPLES = {'night': (('00:00', '05:00', -10),),
             'heat': (('02:00', '06:00', -10), ('12:00', '16:00', -10), ('17:00', '21:00', 10))}
 MAX_WINDOWS = 4
+GERMAN_VAT_PERCENT = 19
 # Words in the error of a failed planning and what is missing then.
 HINTS = (('location', ('latitude', 'longitude', 'location')),
          ('pv', ('pvforecast', 'pv forecast', 'planes', 'peakpower')),
@@ -75,8 +76,8 @@ def minutes(text):
     return hour * 60 + minute
 
 
-def day_zones(default, windows, key='price_ct'):
-    """Daily zones ``{start, <key>}`` of a default value and windows ``(start, end, value)``.
+def day_values(default, windows):
+    """Value of each minute of a day: the default, or the window (start, end, value) holding it.
 
     A window may cross midnight (end before start); an end of 00:00 is midnight. Windows must not
     overlap. Raises ValueError with a reason code for an empty or overlapping window.
@@ -91,20 +92,76 @@ def day_zones(default, windows, key='price_ct'):
             if day[minute] is not None:
                 raise ValueError('window_overlap')
             day[minute] = value
+    return [default if value is None else value for value in day]
+
+
+def zones_of(values, key='price_ct'):
+    """Daily zones ``{start, <key>}`` of the value of each minute."""
     zones = []
-    for minute, value in enumerate(default if value is None else value for value in day):
+    for minute, value in enumerate(values):
+        value = round(value, 4)
         if not zones or zones[-1][1] != value:
             zones.append((minute, value))
     if len(zones) > 1 and zones[0][1] == zones[-1][1]:
         zones.pop(0)  # The zone before the first start runs on from the evening.
     if len(zones) > MAX_PRICE_ZONES:
         raise ValueError('too_many_windows')
-    return [{'start': f'{minute // 60:02d}:{minute % 60:02d}', key: round(value, 4)} for minute, value in zones]
+    return [{'start': f'{minute // 60:02d}:{minute % 60:02d}', key: value} for minute, value in zones]
+
+
+def day_zones(default, windows, key='price_ct'):
+    """Daily zones of a default value and windows ``(start, end, value)``."""
+    return zones_of(day_values(default, windows), key)
+
+
+def tariff_values(tariff):
+    """Gross price of each minute of a fixed or time-variable tariff, in ct."""
+    if tariff['kind'] == 'timed':
+        return day_values(tariff['default_ct'], [(row['start'], row['end'], row['price_ct']) for row in tariff['windows']])
+    return [tariff['price_ct']] * DAY_MIN
 
 
 def timed_zones(tariff):
     """Price zones of a time-variable tariff (default price and its windows)."""
-    return day_zones(tariff['default_ct'], [(row['start'], row['end'], row['price_ct']) for row in tariff['windows']])
+    return zones_of(tariff_values(tariff))
+
+
+def grid_fee_values(grid):
+    """§14a EnWG module 3: net difference of each minute to the standard grid fee (ST), in ct.
+
+    The standard fee is part of the price the user entered; only the difference in the high (HT)
+    and low (NT) tariff windows is added, so the grid fee is never counted twice.
+    """
+    windows = [(row['start'], row['end'], grid['ht_ct'] - grid['st_ct']) for row in grid.get('ht_windows', ())]
+    windows += [(row['start'], row['end'], grid['nt_ct'] - grid['st_ct']) for row in grid.get('nt_windows', ())]
+    return day_values(0, windows)
+
+
+def grid_fee_active(answers):
+    """Whether the time-variable grid fee changes the prices EOS plans with."""
+    grid = answers.get('grid_fee') or {}
+    return grid.get('module') == 'modul3' and not grid.get('later') and answers['tariff']['kind'] != 'tibber'
+
+
+def grid_fee_patch(answers):
+    """Draft fields for the time-variable grid fee: folded into a gross price, or fee zones on top.
+
+    Fixed and time-variable prices are gross, so the net difference gets German VAT; EOS adds the
+    VAT of a dynamic price itself. Tibber's price is used as it is. ValueError when a price or fee
+    would fall below zero (EOS takes no negative values) or the day has too many zones.
+    """
+    if not grid_fee_active(answers):
+        return {}
+    tariff, deltas = answers['tariff'], grid_fee_values(answers['grid_fee'])
+    if tariff['kind'] == 'dynamic':
+        values = [tariff['fee_ct'] + delta for delta in deltas]
+        result = {'fee_zones': zones_of(values, 'fee_ct')}
+    else:
+        values = [price + delta * (100 + GERMAN_VAT_PERCENT) / 100 for price, delta in zip(tariff_values(tariff), deltas)]
+        result = {'price_zones': zones_of(values)}
+    if min(values) < 0:
+        raise ValueError('grid_fee_below_zero')
+    return result
 
 
 def fill_draft(loaded, answers):
@@ -129,6 +186,9 @@ def fill_draft(loaded, answers):
     else:
         draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceEnergyCharts'),
                      bidding_zone=tariff['bidding_zone'], fee_ct=tariff['fee_ct'], vat_percent=tariff['vat_percent'])
+    # Fee zones of an earlier run are replaced; only the current answers write them.
+    draft.pop('fee_zones', None)
+    draft.update(grid_fee_patch(answers))
     feedin = answers['feedin']
     if feedin['kind'] == 'market':
         source = 'FeedInTariffSMARD' if feedin.get('source') == 'smard' else 'FeedInTariffEnergyCharts'

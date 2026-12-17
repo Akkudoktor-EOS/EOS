@@ -318,6 +318,7 @@ Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
 | Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
 | PV-Anlage | je Fläche kWp, Ausrichtung, Neigung | 0 kWp ohne PV. Ausrichtung als Himmelsrichtung (Süd = 180°). |
 | Strompreis | Menü: fester Preis, dynamischer Preis, Tibber, zeitvariabler Tarif | Siehe [Strompreis und Einspeisung](#strompreis-und-einspeisung). |
+| §14a EnWG | Menü: nein / weiß nicht, Modul 1, Modul 2, Modul 3 | Siehe [§14a EnWG](#14a-enwg). |
 | Einspeisung | Menü: feste Vergütung, Direktvermarktung, keine Vergütung | Die feste Vergütung ist aus dem Energie-Dashboard vorbelegt, wenn dort eine steht. |
 | Geräte | Speicher, Fahrzeug, Haushaltsgerät | Dieselben kleinen Seiten wie auf der Integrationsseite (siehe [Geräte Seite für Seite](#geräte-seite-für-seite)). Geräte stehen mit Hersteller in der Liste; vorgewählt ist ein Speicher, der zu einer vorhandenen Integration oder zum Akku im Energie-Dashboard passt, sonst „Anderer Speicher über Home Assistant“. Die Speichergröße schlägt die Einrichtung nur vor, wenn das Energie-Dashboard sie für den Akku kennt (Größe in kWh oder Sensor der nutzbaren Kapazität, 0,5–200 kWh); sonst bleibt das Pflichtfeld leer, die Größe steht im Datenblatt. Jeder Wert des gewählten Geräts ist ein eigenes Feld mit kurzer Erklärung; Zuordnungen für Experten stehen eingeklappt unter **Erweitert**. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
 | Zusammenfassung | – | Zeigt, was in EOS eingetragen wird. |
@@ -346,6 +347,22 @@ Bei fester Vergütung und ohne Vergütung setzt die Einrichtung die Gebühr des 
 und schaltet die Direktvermarktung aus, wo EOS den Schalter kennt. Die Antworten zum Tarif (ohne Token)
 merkt sich der Eintrag, damit **Einrichtung erneut ausführen** sie wieder zeigt; die Regelung liest sie
 nicht und wird ihretwegen nicht neu geladen.
+
+#### §14a EnWG
+
+Für eine Wärmepumpe, Wallbox oder einen Speicher, der beim Netzbetreiber als steuerbares Gerät nach
+§14a EnWG angemeldet ist:
+
+| Auswahl | Wirkung in EOS |
+|---|---|
+| Nein / weiß nicht | keine |
+| Modul 1 (pauschale Gutschrift) | keine: der Preis pro kWh bleibt gleich. |
+| Modul 2 (eigener Zähler, reduziertes Netzentgelt) | keine. EOS kennt bisher einen Strompreis für das ganze Haus und rechnet auch für dieses Gerät mit ihm; die Wahl wird gespeichert und die Seite sagt das. |
+| Modul 3 (zeitvariables Netzentgelt) | Standard-, Hoch- und Niedertarif (ST, HT, NT, netto aus dem Preisblatt des Netzbetreibers) und bis zu zwei HT- und zwei NT-Zeiten. Der eingegebene Strompreis enthält schon das ST-Netzentgelt; EOS rechnet nur den Unterschied (HT − ST bzw. NT − ST) dazu. Fester und zeitvariabler Preis: mit 19 % Mehrwertsteuer in die Preisfenster von `elecpricefixed` eingerechnet. Dynamischer Preis: als Zeitfenster in `elecfee.elecfeefixed.consumption_amt_kwh` auf den Aufschlag, EOS rechnet die Mehrwertsteuer dazu. Tibber: Tibbers Preis gilt unverändert, die Seite sagt das. EOS nimmt keine Werte unter 0; fiele ein Preis darunter, nennt die Seite das. **Später einrichten** ändert nichts und erinnert in der Zusammenfassung. |
+
+Der EOS-Einrichtungsassistent nimmt die Zeitfenster der Netzentgelte als optionales Feld `fee_zones`
+(`{start, fee_ct}`); hat EOS solche Fenster, gibt er sie im Entwurf zurück, damit das Panel sie unverändert
+lässt.
 
 #### Geräte Seite für Seite
 

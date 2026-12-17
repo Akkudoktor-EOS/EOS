@@ -105,6 +105,8 @@ class GuidedSetup(HomeAssistantCase):
             result = await self.step(result, {'price_ct': 32.5})
         else:
             result = await self.step(result, {'bidding_zone': 'DE-LU', 'fee_ct': 18, 'vat_percent': 19})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'grid_fee'))
+        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
         self.assertEqual((result['type'], result['step_id']), ('menu', 'feedin'))
         result = await self.step(result, {'next_step_id': 'feedin_fixed'})
         # The feed-in tariff of the energy dashboard is offered.
@@ -589,6 +591,8 @@ class Rerun(GuidedSetup):
         result = await flow.async_step_tariff()
         self.assertEqual(result['type'], 'menu')
         result = await flow.async_step_tariff_fixed({'price_ct': 28})
+        self.assertEqual(result['step_id'], 'grid_fee')
+        result = await flow.async_step_grid_fee_none()
         self.assertEqual(result['step_id'], 'feedin')
         result = await flow.async_step_feedin_fixed({'price_ct': 7})
         self.assertEqual(result['step_id'], 'summary')
@@ -602,7 +606,8 @@ class Rerun(GuidedSetup):
         # Only the tariff answers are added, to show them again; the control is not reloaded for them.
         self.assertEqual((result['type'], result['data']), ('create_entry', {
             **self.entry.options, 'guided_tariff': {'tariff': {'kind': 'fixed', 'price_ct': 28.0},
-                                                    'feedin': {'kind': 'fixed', 'price_ct': 7.0}}}))
+                                                    'feedin': {'kind': 'fixed', 'price_ct': 7.0},
+                                                    'grid_fee': {'module': 'none'}}}))
         self.assertIs(self.entry.state, ConfigEntryState.NOT_LOADED)
 
 
@@ -632,7 +637,7 @@ def written(backend):
 
 
 def window_values(sequence):
-    return [(row['start_time'][:5], row['duration'], row['value']) for row in sequence['windows']]
+    return [(row['start_time'][:5], row['duration'], round(row['value'], 6)) for row in sequence['windows']]
 
 
 class Tariffs(GuidedSetup):
@@ -725,6 +730,7 @@ class Tariffs(GuidedSetup):
         result = await self.step(result, {'tibber_token': 'has a space'})
         self.assertEqual(result['errors'], {'tibber_token': 'tibber_token_invalid'})
         result = await self.step(result, {'tibber_token': 'tibber_pat_abcdef123'})
+        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
         result = await self.step(result, {'next_step_id': 'feedin_none'})
         result = await self.step(result, {'next_step_id': 'summary'})
         self.assertEqual(result['description_placeholders']['feedin'], 'Keine Vergütung')
@@ -750,6 +756,8 @@ class Tariffs(GuidedSetup):
                                           'window2_start': '05:00:00', 'window2_end': '07:00:00', 'window2_ct': 25})
         self.assertEqual(result['errors'], {'base': 'window_overlap'})
         result = await self.step(result, {'default_ct': 30, 'window1_start': '23:00:00', 'window1_end': '05:00:00', 'window1_ct': 20})
+        self.assertEqual(result['step_id'], 'grid_fee')
+        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
         self.assertEqual(result['step_id'], 'feedin')
         result = await self.step(result, {'next_step_id': 'feedin_market'})
         result = await self.step(result, {'source': 'energycharts', 'bidding_zone': 'DE-LU', 'fee_ct': 0.4})
@@ -765,6 +773,7 @@ class Tariffs(GuidedSetup):
         options = fields_of(result, 'example')
         self.assertEqual([row for row in options.config['options']], ['night', 'heat'])
         result = await self.step(result, {'example': 'heat', 'normal_ct': 32})
+        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
         result = await self.step(result, {'next_step_id': 'feedin_none'})
         result = await self.step(result, {'next_step_id': 'summary'})
         self.assertEqual(result['description_placeholders']['tariff'],
@@ -785,3 +794,129 @@ class Tariffs(GuidedSetup):
 
 def fields_of(result, name):
     return next(value for key, value in result['data_schema'].schema.items() if str(key) == name)
+
+
+MODUL3 = {'module': 'modul3', 'st_ct': 8.0, 'ht_ct': 12.0, 'nt_ct': 2.0,
+          'ht_windows': [{'start': '17:00', 'end': '21:00'}], 'nt_windows': [{'start': '00:00', 'end': '06:00'}]}
+
+
+class GridFee(Tariffs):
+    def test_module_3_adds_only_the_difference_to_the_standard_grid_fee(self):
+        # Fixed price: folded into the gross price, the net difference with 19 % VAT.
+        answers = {'tariff': PRICES['fixed'][0], 'grid_fee': MODUL3}
+        self.assertEqual(guided.grid_fee_patch(answers)['price_zones'], [
+            {'start': '00:00', 'price_ct': 23.86}, {'start': '06:00', 'price_ct': 31.0},
+            {'start': '17:00', 'price_ct': 35.76}, {'start': '21:00', 'price_ct': 31.0}])
+        # Dynamic price: fee zones on top of the surcharge, net; EOS adds the VAT.
+        answers = {'tariff': PRICES['dynamic'][0], 'grid_fee': MODUL3}
+        self.assertEqual(guided.grid_fee_patch(answers)['fee_zones'], [
+            {'start': '00:00', 'fee_ct': 10.0}, {'start': '06:00', 'fee_ct': 16.0},
+            {'start': '17:00', 'fee_ct': 20.0}, {'start': '21:00', 'fee_ct': 16.0}])
+        # Tibber's price is used as it is; set up later changes nothing either.
+        self.assertEqual(guided.grid_fee_patch({'tariff': PRICES['tibber'][0], 'grid_fee': MODUL3}), {})
+        self.assertEqual(guided.grid_fee_patch({'tariff': PRICES['fixed'][0], 'grid_fee': {'module': 'modul3', 'later': True}}), {})
+        for module in ('none', 'modul1', 'modul2'):
+            self.assertEqual(guided.grid_fee_patch({'tariff': PRICES['fixed'][0], 'grid_fee': {'module': module}}), {})
+        # EOS takes no negative values.
+        with self.assertRaisesRegex(ValueError, 'grid_fee_below_zero'):
+            guided.grid_fee_patch({'tariff': {'kind': 'dynamic', 'bidding_zone': 'DE-LU', 'fee_ct': 3.0, 'vat_percent': 19},
+                                   'grid_fee': MODUL3})
+
+    def test_every_tariff_with_module_3_writes_valid_eos_windows(self):
+        for price, (tariff, _) in PRICES.items():
+            with self.subTest(price=price):
+                self.backend.calls.clear()
+                self.assertTrue(self.configure({'tariff': tariff, 'feedin': FEEDINS['fixed'][0], 'grid_fee': MODUL3})['ok'])
+                patch_ = written(self.backend)
+                fees = patch_['elecfee']['elecfeefixed']['consumption_amt_kwh']
+                if price == 'dynamic':
+                    self.assertEqual(window_values(fees), [('00:00', 'PT6H', 0.1), ('06:00', 'PT11H', 0.16),
+                                                           ('17:00', 'PT4H', 0.2), ('21:00', 'PT3H', 0.16)])
+                else:
+                    self.assertEqual(window_values(fees), [('00:00', 'P1D', 0)])
+                if price == 'timed':
+                    # 22-05 at 18 ct, 17-20 at 40 ct; NT 00-06 and HT 17-21 on top with VAT.
+                    self.assertEqual(window_values(patch_['elecprice']['elecpricefixed']['elecprice_marketprice_amt_kwh']), [
+                        ('00:00', 'PT5H', 0.1086), ('05:00', 'PT1H', 0.2286), ('06:00', 'PT11H', 0.3),
+                        ('17:00', 'PT3H', 0.4476), ('20:00', 'PT1H', 0.3476), ('21:00', 'PT1H', 0.3),
+                        ('22:00', 'PT2H', 0.18)])
+
+    def test_a_second_run_shows_the_price_without_the_grid_fee(self):
+        from custom_components.eos_energiezentrale.energy.adapters.eos_api import EOS
+        from custom_components.eos_energiezentrale.energy.eos.setup import EOSSetup
+        from custom_components.eos_energiezentrale.flow.guided_setup import answers_from
+        answers = {'tariff': PRICES['fixed'][0], 'feedin': FEEDINS['fixed'][0], 'grid_fee': MODUL3}
+        self.configure(answers)
+        location = {'latitude': 1.0, 'longitude': 2.0}
+        loaded = EOSSetup(EOS('http://eos:8503')).load([], {**location, 'timezone': 'Europe/Berlin'})
+        # Without the stored answers EOS shows the zones it has.
+        self.assertEqual(answers_from(loaded, location)['tariff']['kind'], 'timed')
+        shown = answers_from(loaded, location, answers)
+        self.assertEqual((shown['tariff'], shown['grid_fee']), (PRICES['fixed'][0], MODUL3))
+        # A dynamic price keeps its fee zones when the panel applies the draft unchanged.
+        self.configure({**answers, 'tariff': PRICES['dynamic'][0]})
+        draft = EOSSetup(EOS('http://eos:8503')).load([], {**location, 'timezone': 'Europe/Berlin'})['draft']
+        self.assertEqual(draft['fee_zones'][0], {'start': '00:00', 'fee_ct': 10.0})
+        # Another tariff without module 3 removes them again.
+        self.backend.calls.clear()
+        self.configure({'tariff': PRICES['dynamic'][0], 'feedin': FEEDINS['fixed'][0], 'grid_fee': {'module': 'none'}})
+        self.assertEqual(window_values(written(self.backend)['elecfee']['elecfeefixed']['consumption_amt_kwh']),
+                         [('00:00', 'P1D', 0.16)])
+
+    async def until_grid_fee(self, kind='fixed'):
+        result = await self.step(await self.until_tariff(), {'next_step_id': 'tariff_' + kind})
+        if kind == 'fixed':
+            result = await self.step(result, {'price_ct': 31})
+        else:
+            result = await self.step(result, {'tibber_token': 'tibber_pat_abcdef123'})
+        self.assertEqual(set(result['menu_options']), {'grid_fee_none', 'grid_fee_modul1', 'grid_fee_modul2', 'grid_fee_modul3'})
+        self.assertEqual(result['description_placeholders']['current'], 'Nein')
+        return result
+
+    async def summary(self, result):
+        result = await self.step(result, {'next_step_id': 'feedin_none'})
+        return await self.step(result, {'next_step_id': 'summary'})
+
+    async def test_module_2_is_kept_with_an_honest_note(self):
+        result = await self.step(await self.until_grid_fee(), {'next_step_id': 'grid_fee_modul2'})
+        self.assertEqual((result['type'], result['step_id']), ('form', 'grid_fee_modul2'))
+        result = await self.summary(await self.step(result, {}))
+        self.assertEqual(result['description_placeholders']['grid_fee'],
+                         'Modul 2 (eigener Zähler; EOS rechnet noch mit einem Preis für das ganze Haus)')
+        await self.apply(result)
+        self.assertEqual(window_values(self.backend.current['elecprice']['elecpricefixed']['elecprice_marketprice_amt_kwh']),
+                         [('00:00', 'P1D', 0.31)])
+
+    async def test_module_3_set_up_later_is_reminded_on_the_summary(self):
+        result = await self.step(await self.until_grid_fee(), {'next_step_id': 'grid_fee_modul3'})
+        self.assertEqual(set(result['menu_options']), {'grid_fee_modul3_windows', 'grid_fee_modul3_later'})
+        result = await self.summary(await self.step(result, {'next_step_id': 'grid_fee_modul3_later'}))
+        self.assertIn('noch nicht eingerichtet', result['description_placeholders']['grid_fee'])
+
+    async def test_module_3_windows_are_checked_on_the_page(self):
+        result = await self.step(await self.until_grid_fee(), {'next_step_id': 'grid_fee_modul3'})
+        result = await self.step(result, {'next_step_id': 'grid_fee_modul3_windows'})
+        self.assertEqual(result['step_id'], 'grid_fee_windows')
+        fees = {'st_ct': 8, 'ht_ct': 12, 'nt_ct': 2}
+        result = await self.step(result, fees)
+        self.assertEqual(result['errors'], {'base': 'no_windows'})
+        result = await self.step(result, {**fees, 'ht1_start': '17:00:00'})
+        self.assertEqual(result['errors'], {'ht1_start': 'window_incomplete'})
+        result = await self.step(result, {**fees, 'ht1_start': '17:00:00', 'ht1_end': '21:00:00',
+                                          'nt1_start': '20:00:00', 'nt1_end': '06:00:00'})
+        self.assertEqual(result['errors'], {'base': 'window_overlap'})
+        result = await self.step(result, {**fees, 'nt_ct': 0, 'st_ct': 40, 'nt1_start': '00:00:00', 'nt1_end': '06:00:00'})
+        self.assertEqual(result['errors'], {'base': 'grid_fee_below_zero'})
+        result = await self.step(result, {**fees, 'ht1_start': '17:00:00', 'ht1_end': '21:00:00',
+                                          'nt1_start': '00:00:00', 'nt1_end': '06:00:00'})
+        result = await self.summary(result)
+        self.assertEqual(result['description_placeholders']['grid_fee'], 'Modul 3: HT 12 / ST 8 / NT 2 ct/kWh netto')
+        await self.apply(result)
+        windows = self.backend.current['elecprice']['elecpricefixed']['elecprice_marketprice_amt_kwh']['windows']
+        self.assertEqual([(row['start_time'][:5], row['value']) for row in windows],
+                         [('00:00', .2386), ('06:00', .31), ('17:00', .3576), ('21:00', .31)])
+
+    async def test_with_tibber_module_3_says_it_is_not_added(self):
+        self.backend.current['elecprice'] = {'provider': 'ElecPriceFixed'}
+        result = await self.step(await self.until_grid_fee('tibber'), {'next_step_id': 'grid_fee_modul3'})
+        self.assertIn('Preis von Tibber', result['description_placeholders']['note'])

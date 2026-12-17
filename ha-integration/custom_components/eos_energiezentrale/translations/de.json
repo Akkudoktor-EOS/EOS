@@ -91,7 +91,7 @@
       },
       "summary": {
         "title": "Zusammenfassung",
-        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- Geräte: {devices}\n\nWeiter schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
+        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- §14a: {grid_fee}\n- Geräte: {devices}\n\nWeiter schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
         "data": {}
       },
       "result": {
@@ -1840,6 +1840,51 @@
           "bidding_zone": "Nur für Energy-Charts. Deutschland und Luxemburg: DE-LU.",
           "fee_ct": "Wird vom Börsenpreis abgezogen. Weißt du es nicht: 0."
         }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "Hast du eine Wärmepumpe, Wallbox oder einen Speicher beim Netzbetreiber als steuerbares Gerät nach §14a angemeldet? Dann zahlst du weniger Netzentgelt. Zurzeit: {current}.",
+        "menu_options": {
+          "grid_fee_none": "Nein / weiß nicht",
+          "grid_fee_modul1": "Modul 1 (pauschale Gutschrift)",
+          "grid_fee_modul2": "Modul 2 (eigener Zähler, reduziertes Netzentgelt)",
+          "grid_fee_modul3": "Modul 3 (zeitvariables Netzentgelt)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Modul 1",
+        "description": "Der Netzbetreiber schreibt dir einmal im Jahr einen festen Betrag gut. Dein Preis pro kWh bleibt gleich; EOS muss nichts umrechnen.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Modul 2",
+        "description": "Das Gerät hat einen eigenen Zähler mit günstigerem Netzentgelt. EOS kennt bisher nur einen Strompreis für das ganze Haus und rechnet auch für dieses Gerät mit ihm; die Ersparnis fehlt deshalb in der Planung. Deine Wahl wird gespeichert.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Modul 3",
+        "description": "Das Netzentgelt hängt von der Uhrzeit ab: Hochtarif (HT), Standardtarif (ST) und Niedertarif (NT). Die Werte stehen im Preisblatt deines Netzbetreibers. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Netzentgelte und Zeiten eintragen",
+          "grid_fee_modul3_later": "Später einrichten"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Zeitvariables Netzentgelt",
+        "description": "Trag die drei Netzentgelte netto (ohne Mehrwertsteuer) aus dem Preisblatt ein und die Zeiten für HT und NT; sonst gilt ST. Dein Strompreis enthält schon das Standard-Netzentgelt: EOS rechnet nur den Unterschied zu HT und NT dazu, mit Mehrwertsteuer, damit nichts doppelt zählt.",
+        "data": {
+          "st_ct": "Standardtarif ST (ct/kWh netto)",
+          "ht_ct": "Hochtarif HT (ct/kWh netto)",
+          "nt_ct": "Niedertarif NT (ct/kWh netto)",
+          "ht1_start": "HT-Zeit 1: Beginn",
+          "ht1_end": "HT-Zeit 1: Ende",
+          "ht2_start": "HT-Zeit 2: Beginn",
+          "ht2_end": "HT-Zeit 2: Ende",
+          "nt1_start": "NT-Zeit 1: Beginn",
+          "nt1_end": "NT-Zeit 1: Ende",
+          "nt2_start": "NT-Zeit 2: Beginn",
+          "nt2_end": "NT-Zeit 2: Ende"
+        }
       }
     },
     "error": {
@@ -1918,7 +1963,8 @@
       "window_overlap": "Zwei Fenster überschneiden sich. Bitte die Zeiten prüfen.",
       "too_many_windows": "Zu viele Preiswechsel am Tag. Bitte weniger Fenster eintragen.",
       "window_time": "Bitte eine Uhrzeit eintragen.",
-      "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen."
+      "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen.",
+      "grid_fee_below_zero": "Mit diesen Werten fiele der Preis unter 0. Bitte prüfen: ST ist das Netzentgelt, das schon in deinem Strompreis steckt."
     },
     "abort": {
       "already_configured": "Bereits eingerichtet",
@@ -2081,7 +2127,7 @@
       },
       "summary": {
         "title": "Zusammenfassung",
-        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- Geräte: {devices}\n\nWeiter schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
+        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- §14a: {grid_fee}\n- Geräte: {devices}\n\nWeiter schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
         "data": {}
       },
       "result": {
@@ -2186,6 +2232,51 @@
           "bidding_zone": "Nur für Energy-Charts. Deutschland und Luxemburg: DE-LU.",
           "fee_ct": "Wird vom Börsenpreis abgezogen. Weißt du es nicht: 0."
         }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "Hast du eine Wärmepumpe, Wallbox oder einen Speicher beim Netzbetreiber als steuerbares Gerät nach §14a angemeldet? Dann zahlst du weniger Netzentgelt. Zurzeit: {current}.",
+        "menu_options": {
+          "grid_fee_none": "Nein / weiß nicht",
+          "grid_fee_modul1": "Modul 1 (pauschale Gutschrift)",
+          "grid_fee_modul2": "Modul 2 (eigener Zähler, reduziertes Netzentgelt)",
+          "grid_fee_modul3": "Modul 3 (zeitvariables Netzentgelt)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Modul 1",
+        "description": "Der Netzbetreiber schreibt dir einmal im Jahr einen festen Betrag gut. Dein Preis pro kWh bleibt gleich; EOS muss nichts umrechnen.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Modul 2",
+        "description": "Das Gerät hat einen eigenen Zähler mit günstigerem Netzentgelt. EOS kennt bisher nur einen Strompreis für das ganze Haus und rechnet auch für dieses Gerät mit ihm; die Ersparnis fehlt deshalb in der Planung. Deine Wahl wird gespeichert.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Modul 3",
+        "description": "Das Netzentgelt hängt von der Uhrzeit ab: Hochtarif (HT), Standardtarif (ST) und Niedertarif (NT). Die Werte stehen im Preisblatt deines Netzbetreibers. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Netzentgelte und Zeiten eintragen",
+          "grid_fee_modul3_later": "Später einrichten"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Zeitvariables Netzentgelt",
+        "description": "Trag die drei Netzentgelte netto (ohne Mehrwertsteuer) aus dem Preisblatt ein und die Zeiten für HT und NT; sonst gilt ST. Dein Strompreis enthält schon das Standard-Netzentgelt: EOS rechnet nur den Unterschied zu HT und NT dazu, mit Mehrwertsteuer, damit nichts doppelt zählt.",
+        "data": {
+          "st_ct": "Standardtarif ST (ct/kWh netto)",
+          "ht_ct": "Hochtarif HT (ct/kWh netto)",
+          "nt_ct": "Niedertarif NT (ct/kWh netto)",
+          "ht1_start": "HT-Zeit 1: Beginn",
+          "ht1_end": "HT-Zeit 1: Ende",
+          "ht2_start": "HT-Zeit 2: Beginn",
+          "ht2_end": "HT-Zeit 2: Ende",
+          "nt1_start": "NT-Zeit 1: Beginn",
+          "nt1_end": "NT-Zeit 1: Ende",
+          "nt2_start": "NT-Zeit 2: Beginn",
+          "nt2_end": "NT-Zeit 2: Ende"
+        }
       }
     },
     "error": {
@@ -2238,7 +2329,8 @@
       "window_overlap": "Zwei Fenster überschneiden sich. Bitte die Zeiten prüfen.",
       "too_many_windows": "Zu viele Preiswechsel am Tag. Bitte weniger Fenster eintragen.",
       "window_time": "Bitte eine Uhrzeit eintragen.",
-      "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen."
+      "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen.",
+      "grid_fee_below_zero": "Mit diesen Werten fiele der Preis unter 0. Bitte prüfen: ST ist das Netzentgelt, das schon in deinem Strompreis steckt."
     },
     "abort": {
       "not_loaded": "Die Integration läuft gerade nicht.",
@@ -2959,7 +3051,22 @@
         "feedin_market_smard": "Direktvermarktung zum Börsenpreis (SMARD)",
         "feedin_marketer_fee": "{sold}, abzüglich {fee} ct/kWh Gebühr",
         "token_stored": "EOS hat schon einen Token. Lass das Feld leer, um ihn zu behalten.",
-        "token_missing": "Trag deinen Token ein."
+        "token_missing": "Trag deinen Token ein.",
+        "grid_fee_none": "Nein",
+        "grid_fee_modul1": "Modul 1 (pauschale Gutschrift, Preis pro kWh unverändert)",
+        "grid_fee_modul2": "Modul 2 (eigener Zähler; EOS rechnet noch mit einem Preis für das ganze Haus)",
+        "grid_fee_modul3": "Modul 3: HT {ht} / ST {st} / NT {nt} ct/kWh netto",
+        "grid_fee_tibber": "{fee} (bei Tibber nicht eingerechnet)",
+        "grid_fee_tibber_note": "Bei Tibber rechnet EOS mit dem Preis von Tibber; das zeitvariable Netzentgelt wird nicht zusätzlich eingerechnet.",
+        "grid_fee_later": "Modul 3, noch nicht eingerichtet: bitte später unter Optionen → Einrichtung erneut ausführen eintragen"
+      }
+    },
+    "grid_fee_module": {
+      "options": {
+        "none": "Nein",
+        "modul1": "Modul 1",
+        "modul2": "Modul 2",
+        "modul3": "Modul 3"
       }
     }
   },

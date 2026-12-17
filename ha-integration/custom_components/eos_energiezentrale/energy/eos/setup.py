@@ -31,7 +31,7 @@ PROVIDERS = {
 FEEDIN_PROVIDERS = ('FeedInTariffFixed', 'FeedInTariffEnergyCharts', 'FeedInTariffSMARD')
 BIDDING_ZONES = ('DE-LU', 'AT', 'CH', 'FR', 'NL', 'BE', 'DK1', 'DK2', 'PL', 'CZ')
 # Draft fields an older panel does not send; build() writes them only when given.
-OPTIONAL_FIELDS = {'feedin_bidding_zone', 'feedin_fee_ct', 'direct_marketing', 'tibber_token', 'tibber_home_id'}
+OPTIONAL_FIELDS = {'feedin_bidding_zone', 'feedin_fee_ct', 'direct_marketing', 'tibber_token', 'tibber_home_id', 'fee_zones'}
 # EOS masks secrets in every configuration response (server/rest/secrets.py).
 MASK = '***'
 SECRET_NAMES = {'token', 'access_token', 'api_key', 'apikey', 'password', 'passwd', 'secret'}
@@ -146,20 +146,21 @@ def price_zones(value):
     return [{'start': clock(start), 'price_ct': round(price * 100, 6)} for start, price in zones]
 
 
-def price_windows(zones):
-    """EOS time windows for daily price zones; windows never cross midnight."""
+def price_windows(zones, key='price_ct', field='price_zones'):
+    """EOS time windows for daily zones ``{start, <key>}`` in ct; windows never cross midnight."""
     if not isinstance(zones, list) or not 1 <= len(zones) <= MAX_PRICE_ZONES:
-        rejected('out_of_range', 'price_zones')
+        rejected('out_of_range', field)
     parsed = []
     for zone in zones:
-        if (not isinstance(zone, dict) or zone.keys() != {'start', 'price_ct'}
+        if (not isinstance(zone, dict) or zone.keys() != {'start', key}
                 or not isinstance(zone['start'], str) or not ZONE_START.fullmatch(zone['start'])):
-            rejected('invalid_type', 'price_zones')
+            rejected('invalid_type', field)
         hour, minute = zone['start'].split(':')
-        parsed.append((int(hour) * 3600 + int(minute) * 60, numeric(zone['price_ct'], 0, 1000, 'price_zones') / 100))
+        # EOS takes no negative window values (ValueTimeWindow.value >= 0).
+        parsed.append((int(hour) * 3600 + int(minute) * 60, numeric(zone[key], 0, 1000, field) / 100))
     parsed.sort()
     if len({start for start, _ in parsed}) != len(parsed):
-        rejected('out_of_range', 'price_zones')
+        rejected('out_of_range', field)
     if len(parsed) == 1:
         return window(parsed[0][1])
     spans = [(0, parsed[0][0], parsed[-1][1])] if parsed[0][0] else []
@@ -346,6 +347,8 @@ class EOSSetup:
             fees = current.get('elecfee', {}).get('elecfeefixed', {})
             fee, percent = constant(fees.get('consumption_amt_kwh')), constant(fees.get('consumption_percent_amt'))
             feedin_fee = constant(fees.get('feedin_amt_kwh')) if current.get('elecfee', {}).get('provider') == 'ElecFeeFixed' else 0
+            # Consumption fees by time of day (e.g. a time-variable grid fee) are kept as zones.
+            fee_zones = price_zones(fees.get('consumption_amt_kwh')) if fee is None else None
             inverters = devices.get('inverters') or {}
             battery = next((row for row in rows if row['kind'] == 'batteries'), None)
             inverter_id = next((key for key, row in inverters.items() if row.get('battery_id') == (battery or {}).get('resource')), None)
@@ -377,6 +380,8 @@ class EOSSetup:
                 'feedin_bidding_zone': feedin.get('energycharts', {}).get('bidding_zone') or 'DE-LU',
                 'feedin_fee_ct': feedin_fee * 100 if feedin_fee is not None else 0,
                 'direct_marketing': feedin.get('direct_marketing_enabled') is True,
+                **({'fee_zones': [{'start': zone['start'], 'fee_ct': zone['price_ct']} for zone in fee_zones]}
+                   if fee_zones and len(fee_zones) > 1 else {}),
                 'load_provider': 'keep' if current.get('load', {}).get('provider') else 'LoadAkkudoktor',
                 'annual_kwh': current.get('load', {}).get('loadakkudoktor', {}).get('loadakkudoktor_year_energy_kwh') or 5000,
                 'devices': rows,
@@ -471,8 +476,11 @@ class EOSSetup:
                     patch['elecprice']['energycharts'] = {'bidding_zone': d['bidding_zone']}
                 elif d['price_provider'] == 'ElecPriceTibber':
                     patch['elecprice'].update(self.tibber(d, current))
+            # Zones of the consumption fee replace the single fee, e.g. for a time-variable grid fee.
+            consumption = (price_windows(d['fee_zones'], 'fee_ct', 'fee_zones') if d.get('fee_zones') is not None
+                           else window(fee))
             patch['elecfee'] = {'provider': 'ElecFeeFixed', 'elecfeefixed': {
-                'consumption_amt_kwh': window(fee), 'consumption_percent_amt': window(vat)}}
+                'consumption_amt_kwh': consumption, 'consumption_percent_amt': window(vat)}}
         self.feedin(d, current, patch)
         if 'load' in patch:
             patch['load']['loadakkudoktor'] = {'loadakkudoktor_year_energy_kwh': numeric(d['annual_kwh'], 1, 1000000, 'annual_kwh')}

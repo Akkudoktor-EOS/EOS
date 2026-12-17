@@ -29,14 +29,18 @@ DIRECTIONS = {'north': 0, 'north_east': 45, 'east': 90, 'south_east': 135, 'sout
               'south_west': 225, 'west': 270, 'north_west': 315}
 MAX_PLANES = 6
 DEFAULT_ANSWERS = {'annual_kwh': 4000, 'planes': [], 'tariff': {'kind': 'fixed', 'price_ct': 30.0},
-                   'feedin': {'kind': 'fixed', 'price_ct': 8.0}}
+                   'feedin': {'kind': 'fixed', 'price_ct': 8.0}, 'grid_fee': {'module': 'none'}}
 TARIFF_KINDS = ('fixed', 'dynamic', 'tibber', 'timed')
 FEEDIN_KINDS = ('fixed', 'market', 'none')
 FEEDIN_SOURCES = ('energycharts', 'smard')
 TIMED_CHOICES = ('custom', 'later')
 EXAMPLE_KINDS = ('night', 'heat')
 # Tariff answers kept in the entry (never the Tibber token), to show them again.
-STORED_ANSWERS = ('tariff', 'feedin')
+STORED_ANSWERS = ('tariff', 'feedin', 'grid_fee')
+GRID_FEE_MODULES = ('none', 'modul1', 'modul2', 'modul3')
+GRID_FEE_WINDOWS = 2
+# EOS price provider of each kind of tariff; stored answers count while EOS still has that provider.
+PROVIDER_KINDS = {'ElecPriceFixed': ('fixed', 'timed'), 'ElecPriceEnergyCharts': ('dynamic',), 'ElecPriceTibber': ('tibber',)}
 TIBBER_TOKEN = re.compile(r'[A-Za-z0-9_.:+/=-]{8,512}\Z')
 TIBBER_HOME = re.compile(r'[A-Za-z0-9-]{0,64}\Z')
 
@@ -78,6 +82,9 @@ def stored_answers(value):
             result['tariff'] = tariff
     if isinstance(feedin, dict) and feedin.get('kind') in FEEDIN_KINDS:
         result['feedin'] = feedin
+    grid = value.get('grid_fee')
+    if isinstance(grid, dict) and grid.get('module') in GRID_FEE_MODULES:
+        result['grid_fee'] = grid
     return result
 
 
@@ -116,9 +123,15 @@ def answers_from(loaded, location, stored=None):
                              else {'kind': 'fixed', 'price_ct': round(draft['feedin_ct'], 2)})
     if isinstance(draft.get('annual_kwh'), (int, float)) and draft['annual_kwh'] > 0:
         answers['annual_kwh'] = draft['annual_kwh']
-    for key, value in stored_answers(stored).items():
-        if value.get('kind') == answers[key].get('kind'):
-            answers[key] = value
+    stored = stored_answers(stored)
+    # A fixed price with the time-variable grid fee comes back from EOS as zones: the stored answers
+    # hold the price without it, so it is not added twice.
+    if 'tariff' in stored and stored['tariff']['kind'] in PROVIDER_KINDS.get(price, ()):
+        answers['tariff'] = stored['tariff']
+    if 'feedin' in stored and stored['feedin']['kind'] == answers['feedin']['kind']:
+        answers['feedin'] = stored['feedin']
+    if 'grid_fee' in stored:
+        answers['grid_fee'] = stored['grid_fee']
     return answers
 
 
@@ -143,7 +156,16 @@ def tariff_text(language, answers):
             sold = texts['feedin_marketer_fee'].format(sold=sold, fee=f"{feedin['fee_ct']:g}")
     else:
         sold = texts['feedin_' + feedin['kind']].format(price=f"{feedin.get('price_ct', 0):g}")
-    return {'tariff': price, 'feedin': sold}
+    grid = answers.get('grid_fee') or {'module': 'none'}
+    if grid['module'] == 'modul3' and grid.get('later'):
+        fee = texts['grid_fee_later']
+    elif grid['module'] == 'modul3':
+        fee = texts['grid_fee_modul3'].format(ht=f"{grid['ht_ct']:g}", st=f"{grid['st_ct']:g}", nt=f"{grid['nt_ct']:g}")
+        if tariff['kind'] == 'tibber':
+            fee = texts['grid_fee_tibber'].format(fee=fee)
+    else:
+        fee = texts['grid_fee_' + grid['module']]
+    return {'tariff': price, 'feedin': sold, 'grid_fee': fee}
 
 
 class GuidedSetupMixin:
@@ -335,7 +357,85 @@ class GuidedSetupMixin:
         return self.async_show_form(step_id='tariff_windows', data_schema=vol.Schema(fields), errors=errors)
 
     async def after_price(self):
+        return await self.async_step_grid_fee()
+
+    async def async_step_grid_fee(self, user_input=None):
+        """§14a EnWG: a controllable heat pump, wallbox or storage with a reduced grid fee."""
+        return await self.tariff_menu('grid_fee', [f'grid_fee_{module}' for module in GRID_FEE_MODULES],
+                                      'grid_fee_module', self.answers.get('grid_fee', {}).get('module', 'none'))
+
+    async def async_step_grid_fee_none(self, user_input=None):
+        self.answers['grid_fee'] = {'module': 'none'}
         return await self.async_step_feedin()
+
+    async def async_step_grid_fee_modul1(self, user_input=None):
+        """Module 1: a yearly credit of the grid operator; the price per kWh stays."""
+        if user_input is not None:
+            self.answers['grid_fee'] = {'module': 'modul1'}
+            return await self.async_step_feedin()
+        return self.async_show_form(step_id='grid_fee_modul1', data_schema=vol.Schema({}))
+
+    async def async_step_grid_fee_modul2(self, user_input=None):
+        """Module 2: the device has its own meter; EOS knows one price for the house."""
+        if user_input is not None:
+            self.answers['grid_fee'] = {'module': 'modul2'}
+            return await self.async_step_feedin()
+        return self.async_show_form(step_id='grid_fee_modul2', data_schema=vol.Schema({}))
+
+    async def async_step_grid_fee_modul3(self, user_input=None):
+        """Module 3: the grid fee by time of day; entered now or later."""
+        from .menus import show_menu
+        note = ''
+        if self.answers['tariff']['kind'] == 'tibber':
+            note = await self.hass.async_add_executor_job(selector_label, flow_language(self), 'summary_text', 'grid_fee_tibber_note')
+        return await show_menu(self, self.translation_section, 'grid_fee_modul3',
+                               ['grid_fee_modul3_windows', 'grid_fee_modul3_later'], placeholders={'note': note})
+
+    async def async_step_grid_fee_modul3_later(self, user_input=None):
+        self.answers['grid_fee'] = {'module': 'modul3', 'later': True}
+        return await self.async_step_feedin()
+
+    async def async_step_grid_fee_modul3_windows(self, user_input=None):
+        return await self.async_step_grid_fee_windows()
+
+    async def async_step_grid_fee_windows(self, user_input=None):
+        """The three grid fees of module 3 and the HT and NT times from the price sheet of the grid operator."""
+        grid = self.answers.get('grid_fee') or {}
+        grid = grid if grid.get('module') == 'modul3' and not grid.get('later') else {}
+        errors = {}
+        if user_input is not None:
+            rows = {}
+            for band in ('ht', 'nt'):
+                rows[band] = []
+                for index in range(1, GRID_FEE_WINDOWS + 1):
+                    start, end = user_input.get(f'{band}{index}_start'), user_input.get(f'{band}{index}_end')
+                    if not start and not end:
+                        continue
+                    if not start or not end:
+                        errors[f'{band}{index}_start'] = 'window_incomplete'
+                        continue
+                    rows[band].append({'start': start[:5], 'end': end[:5]})
+            if not errors and not rows['ht'] and not rows['nt']:
+                errors['base'] = 'no_windows'
+            if not errors:
+                candidate = {'module': 'modul3', 'st_ct': float(user_input['st_ct']), 'ht_ct': float(user_input['ht_ct']),
+                             'nt_ct': float(user_input['nt_ct']), 'ht_windows': rows['ht'], 'nt_windows': rows['nt']}
+                try:
+                    guided.grid_fee_patch({**self.answers, 'grid_fee': candidate})
+                except ValueError as error:
+                    errors['base'] = str(error)
+                else:
+                    self.answers['grid_fee'] = candidate
+                    return await self.async_step_feedin()
+        fields = {vol.Required(key, **suggest(grid.get(key))): number(0, 100, 0.01, 'ct/kWh')
+                  for key in ('st_ct', 'ht_ct', 'nt_ct')}
+        for band in ('ht', 'nt'):
+            rows = grid.get(f'{band}_windows') or []
+            for index in range(1, GRID_FEE_WINDOWS + 1):
+                row = rows[index - 1] if index <= len(rows) else {}
+                fields[vol.Optional(f'{band}{index}_start', **suggest(clock(row.get('start'))))] = selector.TimeSelector()
+                fields[vol.Optional(f'{band}{index}_end', **suggest(clock(row.get('end'))))] = selector.TimeSelector()
+        return self.async_show_form(step_id='grid_fee_windows', data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_feedin(self, user_input=None):
         """What a kWh fed into the grid earns."""

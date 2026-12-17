@@ -91,7 +91,7 @@
       },
       "summary": {
         "title": "Resumen",
-        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
         "data": {}
       },
       "result": {
@@ -1840,6 +1840,51 @@
           "bidding_zone": "Solo para Energy-Charts. Alemania y Luxemburgo: DE-LU.",
           "fee_ct": "Se descuenta del precio de bolsa. Si no lo sabes: 0."
         }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "¿Has registrado una bomba de calor, un cargador o una batería ante tu operador de red como dispositivo controlable según el §14a? Entonces pagas un peaje de red menor. Ahora: {current}.",
+        "menu_options": {
+          "grid_fee_none": "No / no lo sé",
+          "grid_fee_modul1": "Módulo 1 (abono fijo)",
+          "grid_fee_modul2": "Módulo 2 (contador propio, peaje reducido)",
+          "grid_fee_modul3": "Módulo 3 (peaje de red por horas)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Módulo 1",
+        "description": "Tu operador de red te abona un importe fijo una vez al año. Tu precio por kWh no cambia; EOS no necesita ajustar nada.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Módulo 2",
+        "description": "El dispositivo tiene su propio contador con un peaje menor. Por ahora EOS solo conoce un precio para toda la casa y lo usa también para este dispositivo; por eso el ahorro no aparece en la planificación. Tu elección se guarda.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Módulo 3",
+        "description": "El peaje de red depende de la hora: alto (HT), estándar (ST) y bajo (NT). Los valores están en la hoja de precios de tu operador de red. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Introducir peajes y horas",
+          "grid_fee_modul3_later": "Configurar más tarde"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Peaje de red por horas",
+        "description": "Introduce los tres peajes netos (sin IVA) de la hoja de precios y las horas de HT y NT; en el resto rige ST. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con HT y NT, con IVA, para que nada cuente dos veces.",
+        "data": {
+          "st_ct": "Estándar ST (ct/kWh neto)",
+          "ht_ct": "Alto HT (ct/kWh neto)",
+          "nt_ct": "Bajo NT (ct/kWh neto)",
+          "ht1_start": "Horario HT 1: inicio",
+          "ht1_end": "Horario HT 1: fin",
+          "ht2_start": "Horario HT 2: inicio",
+          "ht2_end": "Horario HT 2: fin",
+          "nt1_start": "Horario NT 1: inicio",
+          "nt1_end": "Horario NT 1: fin",
+          "nt2_start": "Horario NT 2: inicio",
+          "nt2_end": "Horario NT 2: fin"
+        }
       }
     },
     "error": {
@@ -1918,7 +1963,8 @@
       "window_overlap": "Dos franjas se solapan. Revisa las horas.",
       "too_many_windows": "Demasiados cambios de precio al día. Introduce menos franjas.",
       "window_time": "Introduce una hora.",
-      "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó."
+      "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó.",
+      "grid_fee_below_zero": "Con estos valores el precio bajaría de 0. Revisa: ST es el peaje que ya incluye tu precio de electricidad."
     },
     "abort": {
       "already_configured": "Ya configurado",
@@ -2081,7 +2127,7 @@
       },
       "summary": {
         "title": "Resumen",
-        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
         "data": {}
       },
       "result": {
@@ -2186,6 +2232,51 @@
           "bidding_zone": "Solo para Energy-Charts. Alemania y Luxemburgo: DE-LU.",
           "fee_ct": "Se descuenta del precio de bolsa. Si no lo sabes: 0."
         }
+      },
+      "grid_fee": {
+        "title": "§14a EnWG",
+        "description": "¿Has registrado una bomba de calor, un cargador o una batería ante tu operador de red como dispositivo controlable según el §14a? Entonces pagas un peaje de red menor. Ahora: {current}.",
+        "menu_options": {
+          "grid_fee_none": "No / no lo sé",
+          "grid_fee_modul1": "Módulo 1 (abono fijo)",
+          "grid_fee_modul2": "Módulo 2 (contador propio, peaje reducido)",
+          "grid_fee_modul3": "Módulo 3 (peaje de red por horas)"
+        }
+      },
+      "grid_fee_modul1": {
+        "title": "Módulo 1",
+        "description": "Tu operador de red te abona un importe fijo una vez al año. Tu precio por kWh no cambia; EOS no necesita ajustar nada.",
+        "data": {}
+      },
+      "grid_fee_modul2": {
+        "title": "Módulo 2",
+        "description": "El dispositivo tiene su propio contador con un peaje menor. Por ahora EOS solo conoce un precio para toda la casa y lo usa también para este dispositivo; por eso el ahorro no aparece en la planificación. Tu elección se guarda.",
+        "data": {}
+      },
+      "grid_fee_modul3": {
+        "title": "Módulo 3",
+        "description": "El peaje de red depende de la hora: alto (HT), estándar (ST) y bajo (NT). Los valores están en la hoja de precios de tu operador de red. {note}",
+        "menu_options": {
+          "grid_fee_modul3_windows": "Introducir peajes y horas",
+          "grid_fee_modul3_later": "Configurar más tarde"
+        }
+      },
+      "grid_fee_windows": {
+        "title": "Peaje de red por horas",
+        "description": "Introduce los tres peajes netos (sin IVA) de la hoja de precios y las horas de HT y NT; en el resto rige ST. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con HT y NT, con IVA, para que nada cuente dos veces.",
+        "data": {
+          "st_ct": "Estándar ST (ct/kWh neto)",
+          "ht_ct": "Alto HT (ct/kWh neto)",
+          "nt_ct": "Bajo NT (ct/kWh neto)",
+          "ht1_start": "Horario HT 1: inicio",
+          "ht1_end": "Horario HT 1: fin",
+          "ht2_start": "Horario HT 2: inicio",
+          "ht2_end": "Horario HT 2: fin",
+          "nt1_start": "Horario NT 1: inicio",
+          "nt1_end": "Horario NT 1: fin",
+          "nt2_start": "Horario NT 2: inicio",
+          "nt2_end": "Horario NT 2: fin"
+        }
       }
     },
     "error": {
@@ -2238,7 +2329,8 @@
       "window_overlap": "Dos franjas se solapan. Revisa las horas.",
       "too_many_windows": "Demasiados cambios de precio al día. Introduce menos franjas.",
       "window_time": "Introduce una hora.",
-      "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó."
+      "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó.",
+      "grid_fee_below_zero": "Con estos valores el precio bajaría de 0. Revisa: ST es el peaje que ya incluye tu precio de electricidad."
     },
     "abort": {
       "not_loaded": "La integración no está en marcha.",
@@ -2959,7 +3051,22 @@
         "feedin_market_smard": "Comercialización directa a precio de bolsa (SMARD)",
         "feedin_marketer_fee": "{sold}, menos {fee} ct/kWh de comisión",
         "token_stored": "EOS ya tiene un token. Deja el campo vacío para conservarlo.",
-        "token_missing": "Introduce tu token."
+        "token_missing": "Introduce tu token.",
+        "grid_fee_none": "No",
+        "grid_fee_modul1": "Módulo 1 (abono fijo, precio por kWh sin cambios)",
+        "grid_fee_modul2": "Módulo 2 (contador propio; EOS aún usa un precio para toda la casa)",
+        "grid_fee_modul3": "Módulo 3: HT {ht} / ST {st} / NT {nt} ct/kWh neto",
+        "grid_fee_tibber": "{fee} (no incluido con Tibber)",
+        "grid_fee_tibber_note": "Con Tibber, EOS usa el precio de Tibber; el peaje por horas no se suma.",
+        "grid_fee_later": "Módulo 3, aún sin configurar: introdúcelo más tarde en Opciones → Ejecutar la configuración de nuevo"
+      }
+    },
+    "grid_fee_module": {
+      "options": {
+        "none": "No",
+        "modul1": "Módulo 1",
+        "modul2": "Módulo 2",
+        "modul3": "Módulo 3"
       }
     }
   },
