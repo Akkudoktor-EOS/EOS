@@ -90,6 +90,9 @@ def resolve_sources(options, states, providers, now, keys=None, eos_prices=None)
         if source and source['type'] == 'eos' and not available:
             if stamp and (now - stamp).total_seconds() >= age:
                 reason = 'stale'
+            elif isinstance(eos_prices, EOSPrices) and eos_prices.pending(now):
+                # The first poll after start comes before the first price fetch: no source problem yet.
+                reason = 'pending'
             rows[entity]['state'] = None  # Live/control/history also reject expired cached prices.
         sources[key] = {"source": source, "available": available, 'reason':reason, 'max_age_s':age,
                         'sample': stamp.isoformat() if source and stamp else None}
@@ -99,5 +102,6 @@ def resolve_sources(options, states, providers, now, keys=None, eos_prices=None)
     required &= sources.keys()
     report = {"sources": sources,
               "missing": sorted(key for key in required if sources[key]["source"] is None),
-              "unavailable": sorted(key for key in required if sources[key]["source"] is not None and not sources[key]["available"])}
+              "unavailable": sorted(key for key in required if sources[key]["source"] is not None and not sources[key]["available"]
+                                    and sources[key]['reason'] != 'pending')}
     return opts, rows, report

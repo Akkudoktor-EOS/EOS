@@ -923,7 +923,7 @@ class Controller:
                 raise error
             self.eos_prices.update(rows, now)
         except Exception as error:
-            self.eos_prices.clear()
+            self.eos_prices.failed()
             self.record_failure('eos_price', error)
         else:
             self.errors.pop('eos_price', None)

@@ -1249,6 +1249,7 @@
     "diagnostics.reason.future_sample": "timestamp in the future",
     "diagnostics.reason.stale": "stale (max. {age} s)",
     "diagnostics.reason.unit_invalid": "invalid unit",
+    "diagnostics.reason.pending": "being fetched for the first time",
     "diagnostics.derived": "Derived values and energy balance",
     "diagnostics.house_total": "Total house consumption from balance (PV + grid + discharge − charge)",
     "diagnostics.minus_car": "− Vehicle charging power",

@@ -142,3 +142,52 @@ def test_controller_uses_eos_price_for_live_data_and_persisted_samples():
         assert 'eos_price' in fixture.app.errors
     finally:
         fixture.doCleanups()
+
+
+def test_the_first_poll_before_the_first_price_fetch_is_no_source_problem():
+    """At start the first poll comes before the first EOS price fetch; that is no warning."""
+    prices = EOSPrices()
+    opts, states, report = resolve_sources(DEFAULTS, {}, (), NOW, eos_prices=prices)
+    assert report['sources']['price']['reason'] == 'pending'
+    assert 'price' not in report['unavailable'] and 'price' not in report['missing']
+    assert reading(states, opts['price_entity'], NOW, 'price', 3600) is None
+    notices = view_state({'source_configuration': report}, NOW)['notices']
+    assert not [item for item in notices if 'price' in item.get('measurements', ())]
+
+
+@pytest.mark.parametrize('answer', ['failed', 'too_late'])
+def test_a_failed_or_missing_first_price_fetch_is_still_reported(answer):
+    prices = EOSPrices()
+    resolve_sources(DEFAULTS, {}, (), NOW, eos_prices=prices)
+    now = NOW
+    if answer == 'failed':
+        prices.failed()
+    else:
+        now = NOW + timedelta(seconds=PRICE_MAX_AGE_S)
+    _, _, report = resolve_sources(DEFAULTS, {}, (), now, eos_prices=prices)
+    assert 'price' in report['unavailable']
+    assert report['sources']['price']['reason'] == 'state_unavailable'
+
+
+def test_a_new_eos_configuration_waits_for_its_first_prices_again():
+    prices = cache()
+    prices.clear()
+    _, _, report = resolve_sources(DEFAULTS, {}, (), NOW, eos_prices=prices)
+    assert 'price' not in report['unavailable']
+
+
+def test_controller_without_price_sensor_reports_eos_prices_only_after_a_fetch_failed():
+    from helpers.controller import ControllerCase
+    fixture = ControllerCase()
+    fixture.setUp()
+    try:
+        fixture.config.options['price_entity'] = ''
+        fixture.app.external_eos_polling = True
+        fixture.app.tick(NOW, 0)
+        assert fixture.app.live['price'] is None
+        assert 'price' not in fixture.app.source_configuration['unavailable']
+        fixture.app.apply_eos_prices(None, NOW, TimeoutError())
+        fixture.app.tick(NOW + timedelta(seconds=5), 5)
+        assert 'price' in fixture.app.source_configuration['unavailable']
+    finally:
+        fixture.doCleanups()

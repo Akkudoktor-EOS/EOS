@@ -1249,6 +1249,7 @@
     "diagnostics.reason.future_sample": "Zeitstempel in der Zukunft",
     "diagnostics.reason.stale": "veraltet (max. {age} s)",
     "diagnostics.reason.unit_invalid": "Einheit ungültig",
+    "diagnostics.reason.pending": "wird zum ersten Mal abgerufen",
     "diagnostics.derived": "Abgeleitete Werte und Energiebilanz",
     "diagnostics.house_total": "Hausverbrauch gesamt aus Bilanz (PV + Netz + Entladung − Ladung)",
     "diagnostics.minus_car": "− Fahrzeug-Ladeleistung",

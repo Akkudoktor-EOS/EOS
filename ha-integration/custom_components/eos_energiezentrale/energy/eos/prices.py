@@ -45,13 +45,41 @@ def price_intervals(response, now):
 
 
 class EOSPrices:
+    """Prices of the last EOS fetch.
+
+    Until the first fetch after start or after a new EOS configuration has answered, the price
+    is not yet known rather than unavailable (``pending``); a failed fetch ends that wait.
+    """
+
     def __init__(self):
         self.rows = ()
         self.fetched = None
+        self.answered = False
+        self.waiting_since = None
 
     def clear(self):
+        """Forget the prices and wait for the next fetch, e.g. after a new EOS configuration."""
         self.rows = ()
         self.fetched = None
+        self.answered = False
+        self.waiting_since = None
+
+    def failed(self):
+        """A fetch failed: no prices, and no longer waiting for a first answer."""
+        self.rows = ()
+        self.fetched = None
+        self.answered = True
+
+    def pending(self, now):
+        """Whether the first fetch is still outstanding, at most ``PRICE_MAX_AGE_S`` long.
+
+        The first call without an answer starts the wait.
+        """
+        if self.answered:
+            return False
+        if self.waiting_since is None or now < self.waiting_since:
+            self.waiting_since = now
+        return (now - self.waiting_since).total_seconds() < PRICE_MAX_AGE_S
 
     def update(self, rows, now):
         if not isinstance(rows, list) or not rows or len(rows) > 4096:
@@ -67,7 +95,7 @@ class EOSPrices:
         checked.sort(key=lambda row: row[0])
         if any(a[1] > b[0] for a, b in zip(checked, checked[1:])):
             unavailable()
-        self.rows, self.fetched = tuple(checked), now
+        self.rows, self.fetched, self.answered = tuple(checked), now, True
 
     def current(self, now):
         # Source resolution checks retrieval freshness in addition to the slot bounds.

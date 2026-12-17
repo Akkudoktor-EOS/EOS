@@ -21,6 +21,10 @@ HTTP-Debugmeldungen verwenden `eos_prediction_series`, ohne URL, Rohantwort oder
 Preiswerte zu protokollieren. Erfolgreiche Folgeabrufe beheben die Meldung.
 Nicht mehr aktuelle Preisintervalle und mindestens zwei Minuten alte Abrufe
 werden für Livewerte, Steuerung und neue Bilanzbuchungen verworfen.
+Bis der erste Preisabruf nach dem Start oder nach einer neuen EOS-Einrichtung
+beantwortet ist, höchstens zwei Minuten lang, ist der Preis noch unbekannt
+(Ursache `pending`) und erzeugt keine Warnung `sources_unavailable`; ein
+fehlgeschlagener Abruf beendet diese Wartezeit sofort.
 
 Der EOS-Einrichtungsassistent verwendet die Kennung `api/eos_setup` für Anzeige,
 Backend-Log und Diagnose. Ungültige Eingaben, abgelaufene Vorschauen,

@@ -1249,6 +1249,7 @@
     "diagnostics.reason.future_sample": "marca de tiempo en el futuro",
     "diagnostics.reason.stale": "obsoleto (máx. {age} s)",
     "diagnostics.reason.unit_invalid": "unidad no válida",
+    "diagnostics.reason.pending": "se obtiene por primera vez",
     "diagnostics.derived": "Valores derivados y balance energético",
     "diagnostics.house_total": "Consumo total de la vivienda según el balance (PV + red + descarga − carga)",
     "diagnostics.minus_car": "− Potencia de carga del vehículo",

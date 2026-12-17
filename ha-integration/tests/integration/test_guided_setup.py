@@ -209,6 +209,10 @@ class Plan(GuidedSetup):
         self.assertEqual((config['elecprice']['provider'], config['elecprice']['energycharts']['bidding_zone']),
                          ('ElecPriceEnergyCharts', 'DE-LU'))
         self.assertEqual(config['elecfee']['elecfeefixed']['consumption_amt_kwh']['windows'][0]['value'], 0.18)
+        # The integration reads the price from EOS: the setup sets no price sensor.
+        result = await self.step(result, {})
+        self.assertEqual(result['type'], 'create_entry')
+        self.assertEqual(entry_options(self.created_entry())['price_entity'], '')
 
     async def failed(self, prepare):
         result = await self.through_tariff(await self.until_house())
