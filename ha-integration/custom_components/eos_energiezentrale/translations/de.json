@@ -180,7 +180,7 @@
         },
         "data_description": {
           "grid_source": "Nur ein Gerät darf den Netzzähler liefern. Hast du einen eigenen Netzsensor, bleibt das aus.",
-          "capacity_kwh": "0 = unbekannt. Bei mehreren Speichern bitte angeben.",
+          "capacity_kwh": "Nutzbare Größe des Speichers, steht im Datenblatt, z. B. 10 kWh. Vorgeschlagen wird die Größe aus dem Energie-Dashboard, wenn es sie kennt.",
           "ac_pv_input_enabled": "An, wenn ein PV-Wechselrichter am Netzeingang hängt.",
           "ac_pv_output_enabled": "An, wenn ein PV-Wechselrichter am Ausgang hängt.",
           "backup_api_url": "Leer = dieselbe Adresse wie oben.",
@@ -1428,7 +1428,7 @@
           },
           "data_description": {
             "grid_source": "Nur ein Gerät darf den Netzzähler liefern. Hast du einen eigenen Netzsensor, bleibt das aus.",
-            "capacity_kwh": "0 = unbekannt. Bei mehreren Speichern bitte angeben.",
+            "capacity_kwh": "Nutzbare Größe des Speichers, steht im Datenblatt, z. B. 10 kWh. Vorgeschlagen wird die Größe aus dem Energie-Dashboard, wenn es sie kennt.",
             "host": "IP-Adresse oder Name im Netz, ohne http:// und ohne Port.",
             "port": "Meist 502 bei Modbus TCP. Nur ändern, wenn das Gerät einen anderen nutzt.",
             "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters.",

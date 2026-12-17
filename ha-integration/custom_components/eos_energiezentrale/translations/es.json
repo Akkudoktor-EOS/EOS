@@ -180,7 +180,7 @@
         },
         "data_description": {
           "grid_source": "Solo un equipo puede dar el contador de red. Déjalo desactivado si tienes tu propio sensor de red.",
-          "capacity_kwh": "0 = desconocido. Indícalo si tienes varias baterías.",
+          "capacity_kwh": "Capacidad útil del almacenamiento, figura en la hoja de datos, p. ej. 10 kWh. Se sugiere la del panel de energía si la conoce.",
           "ac_pv_input_enabled": "Activado si un inversor FV está en la entrada de red.",
           "ac_pv_output_enabled": "Activado si un inversor FV está en la salida.",
           "backup_api_url": "Vacío = la misma dirección que arriba.",
@@ -1428,7 +1428,7 @@
           },
           "data_description": {
             "grid_source": "Solo un equipo puede dar el contador de red. Déjalo desactivado si tienes tu propio sensor de red.",
-            "capacity_kwh": "0 = desconocido. Indícalo si tienes varias baterías.",
+            "capacity_kwh": "Capacidad útil del almacenamiento, figura en la hoja de datos, p. ej. 10 kWh. Se sugiere la del panel de energía si la conoce.",
             "host": "Dirección IP o nombre en la red, sin http:// ni puerto.",
             "port": "Normalmente 502 para Modbus TCP. Cámbialo solo si el equipo usa otro.",
             "unit_id": "Normalmente 1. Está en los ajustes Modbus del inversor.",

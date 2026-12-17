@@ -260,8 +260,12 @@ class StorageFlow(DeviceFlow):
         shown = {**self.data, **(user_input or {})}
         fields = {}
         if 'capacity' in parts and self.kind == 'battery':
-            fields[vol.Required('capacity_kwh', default=shown.get('capacity_kwh', self.data.get('capacity_wh', 0) / 1000))] = \
-                number(0, 1000, 0.1, 'kWh')
+            size = shown.get('capacity_kwh', self.data.get('capacity_wh', 0) / 1000)
+            if step == 'device' and not size:
+                # A new storage of unknown size: no made-up default, the data sheet names it.
+                fields[vol.Required('capacity_kwh')] = number(0.1, 1000, 0.1, 'kWh')
+            else:
+                fields[vol.Required('capacity_kwh', default=size)] = number(0, 1000, 0.1, 'kWh')
         if 'parameters' in parts:
             fields.update(plugin_fields(factory, submitted if user_input is not None else self.data['parameters']))
         if 'control' in parts:

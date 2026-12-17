@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import probatio as vol
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.data_entry_flow import InvalidData
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VERSION, entry_options
@@ -13,11 +14,13 @@ from custom_components.eos_energiezentrale.config_flow import ConfigFlow, URL_CA
 from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.energy.eos import guided
 from custom_components.eos_energiezentrale.flow.energy_prefs import suggestions
+from helpers.common import ROOT as PROJECT
 from helpers.eos_setup import Backend
 from helpers.forms import form_fields, suggested
 from helpers.homeassistant import HomeAssistantCase
 
 ROOT = 'custom_components.eos_energiezentrale.'
+ROOT_DIR = PROJECT / 'custom_components/eos_energiezentrale/translations'
 REQUESTS = ('energy.eos.setup.request', 'energy.eos.guided.request', 'config_flow.request', 'energy.sdk.http.request')
 DASHBOARD = {'energy_sources': [
     {'type': 'grid', 'stat_energy_from': 'sensor.grid_import_kwh', 'stat_rate': 'sensor.grid_power',
@@ -179,6 +182,54 @@ class Address(GuidedSetup):
         self.assertEqual({key: fields[key].description['suggested_value'] for key in fields},
                          {'pv_entity': 'sensor.pv_power', 'grid_entity': 'sensor.grid_power', 'house_entity': 'sensor.home_power'})
         self.assertEqual(suggestions(self.hass, None), {})
+
+
+class StorageCapacity(GuidedSetup):
+    """The size of the storage: suggested only from what Home Assistant knows of the battery."""
+
+    def battery(self, **fields):
+        source = {'type': 'battery', 'stat_energy_from': 'sensor.bat_out', 'stat_energy_to': 'sensor.bat_in',
+                  'stat_rate': 'sensor.battery_power', 'stat_soc': 'sensor.battery_soc', **fields}
+        return {'energy_sources': [source]}
+
+    def test_the_capacity_is_the_one_the_energy_dashboard_names(self):
+        self.hass.states.async_set('sensor.bat_capacity', '10240', {'unit_of_measurement': 'Wh'})
+        self.hass.states.async_set('sensor.bat_capacity_kwh', '9.6', {'unit_of_measurement': 'kWh'})
+        for fields, expected in (({'capacity': 10.2}, 10.2), ({'entity_capacity': 'sensor.bat_capacity'}, 10.24),
+                                 ({'entity_capacity': 'sensor.bat_capacity_kwh'}, 9.6)):
+            with self.subTest(fields=fields):
+                self.assertEqual(suggestions(self.hass, self.battery(**fields)).get('battery_capacity_kwh'), expected)
+
+    def test_an_implausible_or_unknown_capacity_is_not_suggested(self):
+        self.hass.states.async_set('sensor.bat_unknown', 'unknown', {'unit_of_measurement': 'kWh'})
+        self.hass.states.async_set('sensor.bat_percent', '77', {'unit_of_measurement': '%'})
+        self.hass.states.async_set('sensor.bat_no_unit', '77', {})
+        for fields in ({}, {'capacity': 10000}, {'capacity': 0.05}, {'capacity': '10'}, {'entity_capacity': 'sensor.bat_unknown'},
+                       {'entity_capacity': 'sensor.bat_percent'}, {'entity_capacity': 'sensor.bat_no_unit'},
+                       {'entity_capacity': 'sensor.missing'}):
+            with self.subTest(fields=fields):
+                self.assertNotIn('battery_capacity_kwh', suggestions(self.hass, self.battery(**fields)))
+
+    async def test_without_a_known_capacity_the_field_is_empty_and_must_be_filled(self):
+        with patch(ROOT + 'flow.energy_prefs.async_preferences', new=AsyncMock(return_value=self.battery())):
+            result = await self.through_tariff(await self.until_house())
+            result = await self.step(result, {'next_step_id': 'storage_user'})
+            result = await self.step(result, {'name': 'Keller', 'plugin': 'generic'})
+        self.assertEqual(result['step_id'], 'storage_device')
+        marker, _ = form_fields(result)['capacity_kwh']
+        self.assertIsInstance(marker, vol.Required)
+        self.assertIsNone(suggested(marker))
+        values = {key: suggested(marker) for key, (marker, _) in form_fields(result).items() if suggested(marker) is not None}
+        values.pop('mode_map', None)
+        with self.assertRaises(InvalidData) as raised:
+            await self.step(result, {**values, **GENERIC, 'grid_source': False, 'charge_w': 5000, 'discharge_w': 5000})
+        self.assertEqual(set(raised.exception.schema_errors), {'capacity_kwh'})
+        for language in ('de', 'en', 'es'):
+            strings = json.loads((ROOT_DIR / f'{language}.json').read_text(encoding='utf-8'))
+            with self.subTest(language=language):
+                for step in (strings['config']['step']['storage_device'],
+                             strings['config_subentries']['storage']['step']['device']):
+                    self.assertIn('10 kWh', step['data_description']['capacity_kwh'])
 
 
 class Discovery(GuidedSetup):

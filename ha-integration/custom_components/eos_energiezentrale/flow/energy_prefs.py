@@ -1,12 +1,35 @@
 """Suggestions for the first setup from the energy dashboard of Home Assistant.
 
 The dashboard names power sensors (``stat_rate``) for the grid, PV, the battery and the house,
-the battery's state of charge and the export price. Only sensors that exist are suggested;
+the battery's state of charge and size and the export price. Only sensors that exist are suggested;
 statistics of other integrations (``domain:id``) are no entities.
 """
 import logging
 
 _LOGGER = logging.getLogger(__name__)
+
+
+# Usable size of a home storage that is suggested; outside it the number is more likely Wh or a typo.
+CAPACITY_KWH = (0.5, 200)
+ENERGY_UNITS = {'Wh': 0.001, 'kWh': 1, 'MWh': 1000}
+
+
+def _capacity(hass, source):
+    """Usable size in kWh of a dashboard battery: its ``capacity`` (kWh) or its ``entity_capacity`` sensor.
+
+    Only a number in a plausible range is suggested; otherwise the form stays empty."""
+    value = source.get('capacity')
+    if isinstance(source.get('entity_capacity'), str):
+        state = hass.states.get(source['entity_capacity'])
+        factor = ENERGY_UNITS.get(state.attributes.get('unit_of_measurement')) if state is not None else None
+        try:
+            value = float(state.state) * factor if factor is not None else None
+        except ValueError:
+            value = None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    value = round(float(value), 2)
+    return value if CAPACITY_KWH[0] <= value <= CAPACITY_KWH[1] else None
 
 
 def _sensor(hass, statistic):
@@ -58,9 +81,8 @@ def suggestions(hass, preferences):
                 found.setdefault('battery_power', rate)
             if soc := _sensor(hass, source.get('stat_soc')):
                 found.setdefault('battery_soc', soc)
-            capacity = source.get('capacity')
-            if isinstance(capacity, (int, float)) and capacity > 0:
-                found.setdefault('battery_capacity_kwh', float(capacity))
+            if (capacity := _capacity(hass, source)) is not None:
+                found.setdefault('battery_capacity_kwh', capacity)
     return found
 
 

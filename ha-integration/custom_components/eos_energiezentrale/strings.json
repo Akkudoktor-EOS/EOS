@@ -180,7 +180,7 @@
         },
         "data_description": {
           "grid_source": "Only one device may provide the grid meter. Leave it off if you have your own grid sensor.",
-          "capacity_kwh": "0 = unknown. Please enter it when you have several storages.",
+          "capacity_kwh": "Usable size of the storage, see its data sheet, e.g. 10 kWh. The size from the energy dashboard is suggested when it is known there.",
           "ac_pv_input_enabled": "On if a PV inverter is connected to the grid input.",
           "ac_pv_output_enabled": "On if a PV inverter is connected to the output.",
           "backup_api_url": "Empty = the same address as above.",
@@ -1428,7 +1428,7 @@
           },
           "data_description": {
             "grid_source": "Only one device may provide the grid meter. Leave it off if you have your own grid sensor.",
-            "capacity_kwh": "0 = unknown. Please enter it when you have several storages.",
+            "capacity_kwh": "Usable size of the storage, see its data sheet, e.g. 10 kWh. The size from the energy dashboard is suggested when it is known there.",
             "host": "IP address or network name, without http:// and without port.",
             "port": "Usually 502 for Modbus TCP. Change it only if the device uses another one.",
             "unit_id": "Usually 1. You find it in the Modbus settings of the inverter.",
