@@ -1,6 +1,9 @@
 {
   "domain": "eos_energiezentrale",
   "name": "EOS Energiezentrale",
+  "after_dependencies": [
+    "zeroconf"
+  ],
   "categories": [
     "energy"
   ],
@@ -22,6 +25,7 @@
     "holidays>=0.108",
     "ocpp>=2.1.0,<3"
   ],
+  "single_config_entry": true,
   "version": "0.0.0",
   "zeroconf": [
     "_akkudoktor-eos._tcp.local."

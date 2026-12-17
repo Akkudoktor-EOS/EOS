@@ -339,12 +339,15 @@ meldet sich EOS im Netz als `_akkudoktor-eos._tcp`. Home Assistant zeigt dann un
 - Antwortet EOS unter der gemeldeten Adresse nicht, sendet es keine Kennung (`id`) oder läuft
   dort etwas anderes, erscheint keine Karte. Ein mit **Ignorieren** ausgeblendetes EOS bleibt
   ausgeblendet.
-- Der Eintrag merkt sich die Kennung von EOS. Bekommt EOS eine neue IP-Adresse, übernimmt der
-  Eintrag sie und lädt neu; antwortet EOS dort nicht, bleibt die alte. Eine Adresse mit Namen
-  (etwa `http://homeassistant.local:8503`) bleibt unverändert, weil sie weiter funktioniert.
+- Die Integration steuert eine Anlage und erlaubt einen Eintrag: Sobald er besteht, zeigt die
+  Integrationsseite kein **Hub hinzufügen** mehr, und Home Assistant bietet kein weiteres EOS an.
+- Der Eintrag merkt sich die Kennung von EOS. Solange er läuft, achtet die Integration selbst auf
+  die Ankündigung: Bekommt EOS eine neue IP-Adresse, übernimmt der Eintrag sie und lädt neu;
+  antwortet EOS dort nicht, bleibt die alte. Eine Adresse mit Namen (etwa
+  `http://homeassistant.local:8503`) bleibt unverändert, weil sie weiter funktioniert. Dafür muss
+  die Zeroconf-Integration von Home Assistant laufen (Teil der Standardkonfiguration).
 - Ein von Hand eingerichteter Eintrag mit derselben Adresse erhält die Kennung beim ersten
-  Fund; es entsteht kein zweiter Eintrag. Die Integration steuert eine Anlage: Ein weiteres
-  EOS im Netz wird nicht angeboten, solange ein Eintrag besteht.
+  Fund; es entsteht kein zweiter Eintrag.
 
 Gefunden wird EOS nur, wenn die mDNS-Pakete Home Assistant erreichen:
 

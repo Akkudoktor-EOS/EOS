@@ -10,6 +10,7 @@ from homeassistant.data_entry_flow import InvalidData
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VERSION, entry_options
+from custom_components.eos_energiezentrale.bridge.discovery import async_announced, async_follow_announcements
 from custom_components.eos_energiezentrale.config_flow import ConfigFlow, URL_CANDIDATES
 from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.energy.eos import guided
@@ -21,7 +22,9 @@ from helpers.homeassistant import HomeAssistantCase
 
 ROOT = 'custom_components.eos_energiezentrale.'
 ROOT_DIR = PROJECT / 'custom_components/eos_energiezentrale/translations'
-REQUESTS = ('energy.eos.setup.request', 'energy.eos.guided.request', 'config_flow.request', 'energy.sdk.http.request')
+REQUESTS = ('energy.eos.setup.request', 'energy.eos.guided.request', 'config_flow.request', 'bridge.discovery.request',
+            'energy.sdk.http.request')
+MANIFEST = json.loads((PROJECT / 'custom_components/eos_energiezentrale/manifest.json').read_text(encoding='utf-8'))
 DASHBOARD = {'energy_sources': [
     {'type': 'grid', 'stat_energy_from': 'sensor.grid_import_kwh', 'stat_rate': 'sensor.grid_power',
      'number_energy_price_export': 0.082},
@@ -51,8 +54,9 @@ class GuidedSetup(HomeAssistantCase):
             stack.enter_context(patch(ROOT + target, side_effect=self.backend.request))
         stack.enter_context(patch(ROOT + 'flow.energy_prefs.async_preferences', new=AsyncMock(return_value=DASHBOARD)))
         stack.enter_context(patch('homeassistant.config_entries._async_get_flow_handler', new=AsyncMock(return_value=ConfigFlow)))
+        # As the manifest says; the test does not load the integration through the loader.
         stack.enter_context(patch('homeassistant.config_entries._support_single_config_entry_only',
-                                  new=AsyncMock(return_value=False)))
+                                  new=AsyncMock(return_value=MANIFEST.get('single_config_entry', False))))
         stack.enter_context(patch.object(self.hass.config_entries, 'async_setup', new=AsyncMock(return_value=True)))
         self.addCleanup(stack.close)
         self.manager = self.hass.config_entries.flow
@@ -167,7 +171,7 @@ class Address(GuidedSetup):
         result = await self.step(result, {'eos_url': 'http://192.0.2.10:8503'})
         self.assertEqual(result['errors'], {'base': 'cannot_connect'})
         self.backend.hosts = None
-        with patch(ROOT + 'config_flow.request', return_value={'title': 'Some other server'}):
+        with patch(ROOT + 'bridge.discovery.request', return_value={'title': 'Some other server'}):
             result = await self.step(result, {'eos_url': 'http://192.0.2.10:8503'})
         self.assertEqual(result['errors'], {'base': 'not_eos'})
 
@@ -254,11 +258,11 @@ class Discovery(GuidedSetup):
         self.assertEqual(result['type'], 'create_entry')
         entry = self.created_entry(EOS_ID)
         self.assertEqual(entry_options(entry)['eos_url'], 'http://192.0.2.20:8503')
-        # Found again after the setup: nothing new to offer.
-        self.assertEqual((await self.discover())['reason'], 'already_configured')
+        # Found again after the setup: nothing new to offer, and no second entry by hand ("Add hub" is hidden).
+        self.assertEqual((await self.discover())['reason'], 'single_instance_allowed')
         self.assertEqual(len(self.hass.config_entries.async_entries(DOMAIN)), 1)
         self.assertEqual((await self.manager.async_init(DOMAIN, context={'source': 'user'}))['reason'],
-                         'already_configured')
+                         'single_instance_allowed')
 
     async def test_announced_texts_cannot_bring_markdown_into_the_card(self):
         await self.without_entry()
@@ -280,7 +284,7 @@ class Discovery(GuidedSetup):
         self.backend.hosts = {'192.0.2.99'}
         self.assertEqual((await self.discover())['reason'], 'cannot_connect')
         self.backend.hosts = None
-        with patch(ROOT + 'config_flow.request', return_value={'title': 'Some other server'}):
+        with patch(ROOT + 'bridge.discovery.request', return_value={'title': 'Some other server'}):
             self.assertEqual((await self.discover())['reason'], 'not_eos')
         for missing in (None, '', 'id with [a link](http://192.0.2.99)'):
             with self.subTest(id=missing):
@@ -292,44 +296,9 @@ class Discovery(GuidedSetup):
         result = await self.manager.async_init(DOMAIN, context={'source': 'ignore'},
                                                data={'unique_id': EOS_ID, 'title': 'EOS (keller)'})
         self.assertEqual(result['type'], 'create_entry')
-        self.assertEqual((await self.discover())['reason'], 'already_configured')
+        self.assertEqual((await self.discover())['reason'], 'single_instance_allowed')
         # Hidden is not set up: the manual setup still works.
         self.assertEqual((await self.start())['step_id'], 'user')
-
-    async def test_a_known_eos_on_a_new_address_updates_the_entry(self):
-        self.hass.config_entries.async_update_entry(self.entry, unique_id=EOS_ID,
-                                                    data={**self.entry.data, 'eos_url': 'http://192.0.2.10:8503'},
-                                                    options={'eos_url': 'http://192.0.2.10:8503'})
-        result = await self.discover('192.0.2.20')
-        self.assertEqual((result['type'], result['reason']), ('abort', 'already_configured'))
-        self.assertEqual((self.entry.data['eos_url'], self.entry.options['eos_url']),
-                         ('http://192.0.2.20:8503', 'http://192.0.2.20:8503'))
-        # A name such as homeassistant.local keeps working on a new address: it stays.
-        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, 'eos_url': 'http://eos.local:8503'},
-                                                    options={})
-        self.assertEqual((await self.discover('192.0.2.30'))['reason'], 'already_configured')
-        self.assertEqual(self.entry.data['eos_url'], 'http://eos.local:8503')
-        # A new address where nothing answers is not taken over.
-        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, 'eos_url': 'http://192.0.2.20:8503'})
-        self.backend.hosts = set()
-        self.assertEqual((await self.discover('192.0.2.30'))['reason'], 'cannot_connect')
-        self.assertEqual(self.entry.data['eos_url'], 'http://192.0.2.20:8503')
-
-    async def test_a_manually_set_up_eos_on_the_same_address_is_recognized(self):
-        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, 'eos_url': 'http://192.0.2.20:8503/'})
-        result = await self.discover('192.0.2.20')
-        self.assertEqual((result['type'], result['reason']), ('abort', 'already_configured'))
-        self.assertEqual((self.entry.unique_id, self.entry.data['eos_url']), (EOS_ID, 'http://192.0.2.20:8503/'))
-        # Later address changes are followed, and the manual setup still finds the entry.
-        await self.discover('192.0.2.21')
-        self.assertEqual(self.entry.data['eos_url'], 'http://192.0.2.21:8503')
-        self.assertEqual((await self.manager.async_init(DOMAIN, context={'source': 'user'}))['reason'],
-                         'already_configured')
-
-    async def test_another_eos_is_not_offered_while_one_is_set_up(self):
-        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, 'eos_url': 'http://192.0.2.10:8503'})
-        self.assertEqual((await self.discover('192.0.2.20'))['reason'], 'already_configured')
-        self.assertEqual((self.entry.unique_id, self.entry.data['eos_url']), (DOMAIN, 'http://192.0.2.10:8503'))
 
     async def test_the_manual_setup_takes_the_address_of_a_discovered_eos(self):
         await self.without_entry()
@@ -350,6 +319,106 @@ class Discovery(GuidedSetup):
         # The card of the discovery is gone.
         self.assertIsNone(next((flow for flow in self.manager.async_progress_by_handler(DOMAIN)
                                 if flow['flow_id'] == discovered['flow_id']), None))
+
+
+class RunningEntry(GuidedSetup):
+    """One entry only: Home Assistant hides "Add hub" and runs no discovery flow; the entry follows its EOS."""
+
+    def info(self, *addresses, port=8503, **properties):
+        addresses = [ip_address(address) for address in addresses or ('192.0.2.20',)]
+        return ZeroconfServiceInfo(ip_address=addresses[0], ip_addresses=addresses, port=port,
+                                   hostname='eos-5f0c2a9e.local.', type='_akkudoktor-eos._tcp.local.',
+                                   name='EOS (keller)._akkudoktor-eos._tcp.local.',
+                                   properties={'version': '0.4.0', 'id': EOS_ID, **properties})
+
+    def place(self, url, unique_id=EOS_ID, options=None):
+        self.hass.config_entries.async_update_entry(self.entry, unique_id=unique_id,
+                                                    data={**self.entry.data, 'eos_url': url},
+                                                    options={'eos_url': url} if options is None else options)
+
+    def test_the_manifest_allows_one_entry(self):
+        # Home Assistant hides the add button of the integration page with this flag.
+        self.assertIs(MANIFEST['single_config_entry'], True)
+
+    async def test_with_an_entry_home_assistant_starts_no_discovery_flow(self):
+        self.place('http://192.0.2.10:8503')
+        self.assertEqual((await self.discover('192.0.2.20'))['reason'], 'single_instance_allowed')
+        self.assertEqual(self.backend.calls, [])
+
+    async def test_a_known_eos_on_a_new_address_updates_the_entry(self):
+        self.place('http://192.0.2.10:8503')
+        self.assertEqual(await async_announced(self.hass, self.entry, self.info('192.0.2.20')), 'moved')
+        self.assertEqual((self.entry.data['eos_url'], self.entry.options['eos_url']),
+                         ('http://192.0.2.20:8503', 'http://192.0.2.20:8503'))
+        self.assertEqual(await async_announced(self.hass, self.entry, self.info('192.0.2.20')), 'unchanged')
+        # A name such as homeassistant.local keeps working on a new address: it stays.
+        self.place('http://eos.local:8503', options={})
+        self.assertEqual(await async_announced(self.hass, self.entry, self.info('192.0.2.30')), 'unchanged')
+        self.assertEqual(self.entry.data['eos_url'], 'http://eos.local:8503')
+        # A new address where nothing answers, or another server, is not taken over.
+        self.place('http://192.0.2.20:8503', options={})
+        self.backend.hosts = set()
+        self.assertEqual(await async_announced(self.hass, self.entry, self.info('192.0.2.30')), 'unreachable')
+        self.backend.hosts = None
+        with patch(ROOT + 'bridge.discovery.request', return_value={'title': 'Some other server'}):
+            self.assertEqual(await async_announced(self.hass, self.entry, self.info('192.0.2.30')), 'unreachable')
+        self.assertEqual(self.entry.data['eos_url'], 'http://192.0.2.20:8503')
+
+    async def test_a_manually_set_up_eos_on_the_same_address_is_recognized(self):
+        self.place('http://192.0.2.20:8503/', unique_id=DOMAIN, options={})
+        self.assertEqual(await async_announced(self.hass, self.entry, self.info('192.0.2.20')), 'recognized')
+        self.assertEqual((self.entry.unique_id, self.entry.data['eos_url']), (EOS_ID, 'http://192.0.2.20:8503/'))
+        # Later address changes are followed.
+        self.assertEqual(await async_announced(self.hass, self.entry, self.info('192.0.2.21')), 'moved')
+        self.assertEqual(self.entry.data['eos_url'], 'http://192.0.2.21:8503')
+
+    async def test_another_eos_or_an_announcement_without_id_changes_nothing(self):
+        self.place('http://192.0.2.10:8503', unique_id=DOMAIN, options={})
+        for info in (self.info('192.0.2.20'), self.info('192.0.2.20', id='other-eos'),
+                     self.info('192.0.2.10', id='id with [a link](http://192.0.2.99)'), self.info('fe80::1')):
+            with self.subTest(info=info.ip_addresses):
+                self.assertIn(await async_announced(self.hass, self.entry, info), ('other', 'ignored'))
+        self.assertEqual((self.entry.unique_id, self.entry.data['eos_url']), (DOMAIN, 'http://192.0.2.10:8503'))
+        self.assertEqual(self.backend.calls, [])
+
+    async def test_the_running_entry_browses_for_its_eos_and_stops_on_unload(self):
+        from zeroconf import ServiceStateChange
+        self.place('http://192.0.2.10:8503')
+        browsers = []
+
+        class Browser:
+            def __init__(self, zc, service_type, handlers):
+                self.service_type, self.handlers, self.cancelled = service_type, handlers, False
+                browsers.append(self)
+
+            async def async_cancel(self):
+                self.cancelled = True
+
+        class Service:
+            def __init__(self, service_type, name):
+                self.name = name
+
+            async def async_request(self, zc, timeout):
+                return True
+
+        shared = AsyncMock(return_value=type('Shared', (), {'zeroconf': object()})())
+        with patch('homeassistant.components.zeroconf.async_get_async_instance', new=shared), \
+                patch('zeroconf.asyncio.AsyncServiceBrowser', Browser), patch('zeroconf.asyncio.AsyncServiceInfo', Service), \
+                patch('homeassistant.components.zeroconf.discovery.info_from_service',
+                      side_effect=lambda service: self.info('192.0.2.20')):
+            # Without the zeroconf integration of Home Assistant nothing is browsed.
+            await async_follow_announcements(self.hass, self.entry)
+            self.assertEqual(browsers, [])
+            self.hass.config.components.add('zeroconf')
+            await async_follow_announcements(self.hass, self.entry)
+            self.assertEqual(browsers[0].service_type, '_akkudoktor-eos._tcp.local.')
+            browsers[0].handlers[0](zeroconf=None, service_type='_akkudoktor-eos._tcp.local.',
+                                    name='EOS (keller)._akkudoktor-eos._tcp.local.', state_change=ServiceStateChange.Added)
+            await self.hass.async_block_till_done(wait_background_tasks=True)
+        self.assertEqual(self.entry.data['eos_url'], 'http://192.0.2.20:8503')
+        await self.entry._async_process_on_unload(self.hass)
+        await self.hass.async_block_till_done()
+        self.assertTrue(browsers[0].cancelled)
 
 
 class Plan(GuidedSetup):

@@ -11,6 +11,7 @@ from homeassistant.helpers import config_validation as cv
 from .bridge.adapter import HomeAssistantAdapter
 from .bridge.configuration import ENTRY_VERSION, entry_options, migrated
 from .bridge.devices import DeviceSync
+from .bridge.discovery import async_follow_announcements
 from .const import DOMAIN
 from .coordinator import EnergyCoordinator
 from .energy.control.fleet import create_controller
@@ -107,6 +108,8 @@ async def async_setup_entry(hass, entry):
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown))
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+    # One entry only: Home Assistant no longer runs discovery flows, the integration follows its EOS.
+    await async_follow_announcements(hass, entry)
     return True
 
 
