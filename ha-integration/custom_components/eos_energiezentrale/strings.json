@@ -91,7 +91,7 @@
       },
       "summary": {
         "title": "Summary",
-        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
+        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n- PV and storage: {topology}\n\nSubmit writes the settings to EOS and lets EOS plan once.",
         "data": {}
       },
       "result": {
@@ -1935,6 +1935,15 @@
             }
           }
         }
+      },
+      "storage_topology": {
+        "title": "PV and storage",
+        "description": "Are PV and storage connected to one device?\n\n- **Hybrid inverter:** the PV modules and the battery are connected to the same inverter (e.g. Huawei SUN2000 with LUNA2000, Fronius GEN24 with BYD, Deye).\n- **Separate:** the battery has its own inverter or is a device of its own (AC-coupled, e.g. a storage next to an existing PV inverter).\n\n\"Don't know\" counts as separate; you can change it later under **Key data**.",
+        "menu_options": {
+          "storage_topology_hybrid": "Yes, one device (hybrid)",
+          "storage_topology_separate": "No, separate",
+          "storage_topology_unknown": "Don't know"
+        }
       }
     },
     "error": {
@@ -2180,7 +2189,7 @@
       },
       "summary": {
         "title": "Summary",
-        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n\nNext writes the settings to EOS and lets EOS plan once.",
+        "description": "This is written to EOS:\n\n- Location: {location}\n- Consumption: {annual_kwh} kWh/year\n- PV: {pv}\n- Electricity price: {tariff}\n- Feed-in: {feedin}\n- §14a: {grid_fee}\n- Devices: {devices}\n\nSubmit writes the settings to EOS and lets EOS plan once.",
         "data": {}
       },
       "result": {
@@ -3148,7 +3157,9 @@
         "grid_fee_modul3": "Module 3: HT {ht} / ST {st} / NT {nt} ct/kWh net",
         "grid_fee_tibber": "{fee} (not included with Tibber)",
         "grid_fee_tibber_note": "With Tibber EOS uses the price of Tibber; the time-variable grid fee is not added on top.",
-        "grid_fee_later": "Module 3, not set up yet: please enter it later under Options → Run the setup again"
+        "grid_fee_later": "Module 3, not set up yet: please enter it later under Options → Run the setup again",
+        "topology_hybrid": "one device (hybrid)",
+        "topology_separate": "separate"
       }
     },
     "grid_fee_module": {
@@ -3157,6 +3168,12 @@
         "modul1": "Module 1",
         "modul2": "Module 2",
         "modul3": "Module 3"
+      }
+    },
+    "topology": {
+      "options": {
+        "hybrid": "One device (hybrid)",
+        "separate": "Separate"
       }
     }
   },
@@ -3203,12 +3220,14 @@
             "plugin": "Device",
             "capacity_kwh": "Usable size (kWh)",
             "charge_kw": "Maximum charging power (kW)",
-            "discharge_kw": "Maximum discharging power (kW)"
+            "discharge_kw": "Maximum discharging power (kW)",
+            "topology": "PV and storage"
           },
           "data_description": {
             "capacity_kwh": "On the data sheet, e.g. 10 kWh.",
             "charge_kw": "The storage charges at most this fast.",
-            "discharge_kw": "The storage delivers at most this much."
+            "discharge_kw": "The storage delivers at most this much.",
+            "topology": "Hybrid: the storage also reads the PV and AC power of its inverter. Separate: these values come from the house values."
           }
         },
         "measurements": {
@@ -4635,6 +4654,15 @@
           },
           "data_description": {
             "auto": "When EOS does not control, e.g. \"Automatic\" or \"Self consumption\"."
+          }
+        },
+        "topology": {
+          "title": "PV and storage",
+          "description": "Are PV and storage connected to one device?\n\n- **Hybrid inverter:** the PV modules and the battery are connected to the same inverter (e.g. Huawei SUN2000 with LUNA2000, Fronius GEN24 with BYD, Deye).\n- **Separate:** the battery has its own inverter or is a device of its own (AC-coupled, e.g. a storage next to an existing PV inverter).\n\n\"Don't know\" counts as separate; you can change it later under **Key data**.",
+          "menu_options": {
+            "topology_hybrid": "Yes, one device (hybrid)",
+            "topology_separate": "No, separate",
+            "topology_unknown": "Don't know"
           }
         }
       },

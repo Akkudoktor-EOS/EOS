@@ -461,10 +461,15 @@ class GuidedSetupMixin:
         return {'location': f"{self.answers['latitude']:.3f}, {self.answers['longitude']:.3f}",
                 'annual_kwh': str(self.answers['annual_kwh']),
                 'pv': ', '.join(f"{row['peakpower']:g} kWp" for row in self.answers['planes']) or '–',
-                **words, 'devices': self.device_names() or '–'}
+                **words, 'devices': self.device_names() or '–',
+                'topology': await self.hass.async_add_executor_job(topology_text, flow_language(self), self.topologies())}
 
     def device_names(self):
         return ''
+
+    def topologies(self):
+        """Answers of "Hängen PV und Speicher an einem Gerät?" of the storages of this setup."""
+        return []
 
     async def async_step_summary(self, user_input=None):
         if user_input is not None:
@@ -565,6 +570,13 @@ def tariff_bands(windows, default):
         price, rows = bands.get(band, (row['price_ct'], []))
         bands[band] = (price, [*rows, {'start': row['start'], 'end': row['end']}])
     return bands
+
+
+def topology_text(language, answers):
+    """'ein Gerät (Hybrid)' or 'getrennt' for the storages of the setup, '–' without one (file access: executor)."""
+    texts = {**_translations('en')['selector']['summary_text']['options'],
+             **_translations(language).get('selector', {}).get('summary_text', {}).get('options', {})}
+    return ', '.join(dict.fromkeys(texts[f'topology_{answer}'] for answer in answers)) or '–'
 
 
 def suggest(value):
@@ -683,6 +695,10 @@ class FirstSetupDevicesMixin:
 
     def device_names(self):
         return ', '.join(subentry.title for subentry in (self.pending or {}).values())
+
+    def topologies(self):
+        return [subentry.data.get('topology', 'separate') for subentry in (self.pending or {}).values()
+                if subentry.subentry_type == STORAGE]
 
     async def async_step_devices(self, user_input=None):
         from .menus import show_menu

@@ -39,9 +39,9 @@ from ..energy.sdk.failures import BackendError
 from ..energy.sdk.values import number as numeric
 from .config_logging import configuration_failure, configuration_success
 from .device_pages import (
-    CAR_PLATFORMS, CONTROL_NEEDS, HINTS, INVERTER_SECTION, MAPPED, Hint, MODES, PLUGIN_PLATFORMS, STYLE_KEYS, affinity,
+    CAR_PLATFORMS, CONTROL_NEEDS, HINTS, HYBRID, HYBRID_KEYS, INVERTER_SECTION, SEPARATE, TOPOLOGIES, TOPOLOGY_ANSWERS, MAPPED, Hint, MODES, PLUGIN_PLATFORMS, STYLE_KEYS, affinity,
     appliance_hint, best_entity, candidates, control_styles, current_style, entity_values, inverter_fields, page_fields,
-    sibling, style_fields, suggest_fields, suggest_mode_map, uses_mapping,
+    same_device, sibling, style_fields, suggest_fields, suggest_mode_map, uses_mapping,
 )
 from .energy_prefs import async_suggestions
 from .menus import show_menu
@@ -246,7 +246,10 @@ def _new_subentry(kind, row):
 class StorageFlow(DeviceFlow):
     """A storage (battery) of the device list; ``InverterFlow`` the same for a PV inverter."""
     kind = 'battery'
-    STEPS = ('user', 'basics', 'measurements', 'control', *(f'control_{key}' for key in STYLE_KEYS), 'mode_map')
+    STEPS = ('user', 'topology', *(f'topology_{answer}' for answer in TOPOLOGY_ANSWERS), 'basics', 'measurements', 'control',
+             *(f'control_{key}' for key in STYLE_KEYS), 'mode_map')
+    # Answer of "Hängen PV und Speicher an einem Gerät?"; the first setup may know it before the storage pages.
+    topology = None
 
     def __init__(self):
         super().__init__()
@@ -280,6 +283,9 @@ class StorageFlow(DeviceFlow):
 
     # 1. Which device ----------------------------------------------------------------------------
     async def async_step_user(self, user_input=None):
+        if user_input is None and self.kind == 'battery' and self.topology is None:
+            return await show_menu(self, ('config_subentries', self._subentry_type), 'topology',
+                                   [f'topology_{answer}' for answer in TOPOLOGY_ANSWERS])
         if user_input is not None:
             plugin = user_input.get('plugin')
             if plugin not in self.registry:
@@ -287,13 +293,31 @@ class StorageFlow(DeviceFlow):
                 return self.async_abort(reason='invalid_plugin')
             self.data = {'id': '', 'name': '', 'kind': self.kind, 'plugin': plugin, 'parameters': {}, 'grid_source': False}
             if self.kind == 'battery':
-                self.data.update(capacity_wh=0, charge_w=self.entry_value('battery_charge_w'),
+                self.data.update(topology=self.topology or SEPARATE, capacity_wh=0, charge_w=self.entry_value('battery_charge_w'),
                                  discharge_w=self.entry_value('battery_discharge_w'))
             self.sequence = True
             return await self.async_step_basics()
         shown = await async_default_plugin(self.hass, self.kind, self.registry, await self.dashboard())
         return self.async_show_form(step_id='user', last_step=False, data_schema=vol.Schema({
             vol.Required('plugin', default=shown): choice(await async_plugin_choices(self, self.kind, self.registry, False))}))
+
+    async def async_step_topology(self, user_input=None):
+        self.topology = None
+        return await self.async_step_user()
+
+    async def async_step_topology_hybrid(self, user_input=None):
+        return await self.topology_answer(HYBRID)
+
+    async def async_step_topology_separate(self, user_input=None):
+        return await self.topology_answer(SEPARATE)
+
+    async def async_step_topology_unknown(self, user_input=None):
+        # Not known: like separate, the PV values stay with the house; it can be changed under "Eckdaten".
+        return await self.topology_answer(SEPARATE)
+
+    async def topology_answer(self, answer):
+        self.topology = answer
+        return await self.async_step_user()
 
     # 2. Key data --------------------------------------------------------------------------------
     async def async_step_basics(self, user_input=None):
@@ -313,6 +337,8 @@ class StorageFlow(DeviceFlow):
                     # Another plugin needs its own connection and entities.
                     data.update(plugin=plugin, parameters={})
                     self.sequence = True
+                if self.kind == 'battery' and self.subentry is not None and user_input.get('topology') in TOPOLOGIES:
+                    data['topology'] = user_input['topology']
                 if self.kind == 'battery':
                     data.update(capacity_wh=round(float(user_input.get('capacity_kwh', 0) or 0) * 1000),
                                 charge_w=round(float(user_input.get('charge_kw', 0) or 0) * 1000),
@@ -329,6 +355,9 @@ class StorageFlow(DeviceFlow):
         if self.subentry is not None:
             fields[vol.Required('plugin', default=self.data['plugin'])] = choice(
                 await async_plugin_choices(self, self.kind, self.registry, False))
+            if self.kind == 'battery':
+                fields[vol.Required('topology', default=self.data.get('topology', SEPARATE))] = choice(
+                    list(TOPOLOGIES), 'topology')
         if self.kind == 'battery':
             size = shown.get('capacity_kwh', self.data.get('capacity_wh', 0) / 1000)
             if not size and self.subentry is None:
@@ -347,7 +376,7 @@ class StorageFlow(DeviceFlow):
     # 3. Measurements ----------------------------------------------------------------------------
     async def async_step_measurements(self, user_input=None):
         factory = self.factory
-        inverter = inverter_fields(factory)
+        inverter = inverter_fields(factory, self.data.get('topology') == HYBRID)
         shown = tuple(field for field in page_fields(factory, 'measurements') if field not in inverter)
         errors, submitted = {}, None
         grid = self.data.get('grid_source', False)
@@ -372,7 +401,8 @@ class StorageFlow(DeviceFlow):
                     return result
             errors = section_errors(errors, inverter)
         values = {**self.data['parameters'], **(submitted or {})}
-        suggestions = await self.entity_suggestions(shown, values) if self.sequence else {}
+        hybrid = tuple(key for key in HYBRID_KEYS if self.data.get('topology') == HYBRID)
+        suggestions = await self.entity_suggestions(shown, values, hybrid) if self.sequence else {}
         fields = plugin_fields(factory, values, shown, suggestions)
         if self.kind == 'battery':
             extra = plugin_fields(factory, values, inverter)
@@ -510,6 +540,11 @@ class StorageFlow(DeviceFlow):
         if self.kind == 'battery' and soc and soc not in taken and any(field.key == 'soc' for field in wanted) \
                 and not values.get('soc'):
             preset['soc'] = soc
+        pv = global_options(self.entry).get('pv_entity')
+        if 'solar' in needed and pv and pv not in taken and not values.get('solar') \
+                and same_device(self.hass, pv, values.get('soc') or preset.get('soc') or soc):
+            # Hybrid: the house PV sensor of the same device is the storage's PV.
+            preset['solar'] = pv
         if 'grid' in SUGGESTED_OPTIONAL.get(plugin, ()) and not values.get('grid'):
             grid = global_options(self.entry).get('grid_entity')
             if grid and grid not in taken:

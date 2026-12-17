@@ -91,7 +91,7 @@
       },
       "summary": {
         "title": "Zusammenfassung",
-        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- §14a: {grid_fee}\n- Geräte: {devices}\n\nWeiter schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
+        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- §14a: {grid_fee}\n- Geräte: {devices}\n- PV und Speicher: {topology}\n\nAbsenden schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
         "data": {}
       },
       "result": {
@@ -1935,6 +1935,15 @@
             }
           }
         }
+      },
+      "storage_topology": {
+        "title": "PV und Speicher",
+        "description": "Hängen PV und Speicher an einem Gerät?\n\n- **Hybrid-Wechselrichter:** Die PV-Module und der Akku hängen am selben Wechselrichter (z. B. Huawei SUN2000 mit LUNA2000, Fronius GEN24 mit BYD, Deye).\n- **Getrennt:** Der Akku hat einen eigenen Wechselrichter oder ist ein eigenes Gerät (AC-gekoppelt, z. B. ein Speicher neben einem bestehenden PV-Wechselrichter).\n\nBei „Weiß nicht“ gilt getrennt; du kannst es später unter **Eckdaten** ändern.",
+        "menu_options": {
+          "storage_topology_hybrid": "Ja, ein Gerät (Hybrid)",
+          "storage_topology_separate": "Nein, getrennt",
+          "storage_topology_unknown": "Weiß nicht"
+        }
       }
     },
     "error": {
@@ -2180,7 +2189,7 @@
       },
       "summary": {
         "title": "Zusammenfassung",
-        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- §14a: {grid_fee}\n- Geräte: {devices}\n\nWeiter schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
+        "description": "Das wird in EOS eingetragen:\n\n- Standort: {location}\n- Verbrauch: {annual_kwh} kWh/Jahr\n- PV: {pv}\n- Strompreis: {tariff}\n- Einspeisung: {feedin}\n- §14a: {grid_fee}\n- Geräte: {devices}\n\nAbsenden schreibt die Einstellungen in EOS und lässt EOS einmal planen.",
         "data": {}
       },
       "result": {
@@ -3148,7 +3157,9 @@
         "grid_fee_modul3": "Modul 3: HT {ht} / ST {st} / NT {nt} ct/kWh netto",
         "grid_fee_tibber": "{fee} (bei Tibber nicht eingerechnet)",
         "grid_fee_tibber_note": "Bei Tibber rechnet EOS mit dem Preis von Tibber; das zeitvariable Netzentgelt wird nicht zusätzlich eingerechnet.",
-        "grid_fee_later": "Modul 3, noch nicht eingerichtet: bitte später unter Optionen → Einrichtung erneut ausführen eintragen"
+        "grid_fee_later": "Modul 3, noch nicht eingerichtet: bitte später unter Optionen → Einrichtung erneut ausführen eintragen",
+        "topology_hybrid": "ein Gerät (Hybrid)",
+        "topology_separate": "getrennt"
       }
     },
     "grid_fee_module": {
@@ -3157,6 +3168,12 @@
         "modul1": "Modul 1",
         "modul2": "Modul 2",
         "modul3": "Modul 3"
+      }
+    },
+    "topology": {
+      "options": {
+        "hybrid": "Ein Gerät (Hybrid)",
+        "separate": "Getrennt"
       }
     }
   },
@@ -3203,12 +3220,14 @@
             "plugin": "Gerät",
             "capacity_kwh": "Nutzbare Größe (kWh)",
             "charge_kw": "Größte Ladeleistung (kW)",
-            "discharge_kw": "Größte Entladeleistung (kW)"
+            "discharge_kw": "Größte Entladeleistung (kW)",
+            "topology": "PV und Speicher"
           },
           "data_description": {
             "capacity_kwh": "Steht auf dem Datenblatt, z. B. 10 kWh.",
             "charge_kw": "So schnell lädt der Speicher höchstens.",
-            "discharge_kw": "So viel gibt der Speicher höchstens ab."
+            "discharge_kw": "So viel gibt der Speicher höchstens ab.",
+            "topology": "Hybrid: Der Speicher liest auch PV- und AC-Leistung seines Wechselrichters. Getrennt: Diese Werte kommen aus den Hauswerten."
           }
         },
         "measurements": {
@@ -4635,6 +4654,15 @@
           },
           "data_description": {
             "auto": "Wenn EOS nicht steuert, z. B. „Automatisch“ oder „Eigenverbrauch“."
+          }
+        },
+        "topology": {
+          "title": "PV und Speicher",
+          "description": "Hängen PV und Speicher an einem Gerät?\n\n- **Hybrid-Wechselrichter:** Die PV-Module und der Akku hängen am selben Wechselrichter (z. B. Huawei SUN2000 mit LUNA2000, Fronius GEN24 mit BYD, Deye).\n- **Getrennt:** Der Akku hat einen eigenen Wechselrichter oder ist ein eigenes Gerät (AC-gekoppelt, z. B. ein Speicher neben einem bestehenden PV-Wechselrichter).\n\nBei „Weiß nicht“ gilt getrennt; du kannst es später unter **Eckdaten** ändern.",
+          "menu_options": {
+            "topology_hybrid": "Ja, ein Gerät (Hybrid)",
+            "topology_separate": "Nein, getrennt",
+            "topology_unknown": "Weiß nicht"
           }
         }
       },

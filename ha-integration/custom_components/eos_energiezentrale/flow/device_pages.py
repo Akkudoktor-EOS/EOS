@@ -41,6 +41,12 @@ ADVANCED_KEYS = frozenset({
 INVERTER_SECTION = 'inverter_values'
 INVERTER_KEYS = ('solar', 'inverter_ac', 'grid')
 CONTROL_NEEDS = {'victron_ha': ('grid',), 'victron_gx': ('grid',)}
+# "Hängen PV und Speicher an einem Gerät?": with one device (hybrid inverter) the storage reads the PV and AC power
+# of that device on its measurements page; "don't know" is stored as separate.
+HYBRID, SEPARATE = 'hybrid', 'separate'
+TOPOLOGIES = (HYBRID, SEPARATE)
+TOPOLOGY_ANSWERS = ('hybrid', 'separate', 'unknown')
+HYBRID_KEYS = ('solar', 'inverter_ac')
 # Derived from the "measures the grid connection" switch of the device row (``DeviceSite``).
 HIDDEN_KEYS = frozenset({'grid_meter_enabled'})
 # The mapping of the generic battery is edited on its own page, entry by entry.
@@ -141,11 +147,13 @@ def page_fields(factory, page):
     return tuple(field for field in factory.configuration if page_of(field.key) == page and field.key not in HIDDEN_KEYS)
 
 
-def inverter_fields(factory):
-    """Fields of a storage plugin for the values of its own inverter (``INVERTER_KEYS``); none for a PV inverter."""
+def inverter_fields(factory, hybrid=False):
+    """Fields of a storage plugin for the values of its own inverter (``INVERTER_KEYS``); none for a PV inverter.
+
+    With a hybrid inverter its PV and AC power belong to the storage and stay on the page."""
     if factory.info.kind != 'battery':
         return ()
-    needed = CONTROL_NEEDS.get(factory.info.identifier, ())
+    needed = (*CONTROL_NEEDS.get(factory.info.identifier, ()), *(HYBRID_KEYS if hybrid else ()))
     return tuple(field for field in page_fields(factory, 'measurements')
                  if field.key in INVERTER_KEYS and field.key not in needed)
 
@@ -253,6 +261,14 @@ def closeness(entity_id, registry_entry, of):
         prefix, shared = max(prefix, common), max(shared, len(set(tokens) & set(name)))
     return (registry_entry is not None and registry_entry.device_id is not None and registry_entry.device_id in of.devices,
             registry_entry is not None and registry_entry.platform in of.platforms, prefix, shared)
+
+
+def same_device(hass, first, second):
+    """Whether two entities belong to the same HA device."""
+    registry = er.async_get(hass)
+    devices = [getattr(registry.async_get(entity_id), 'device_id', None) if entity_id else None
+               for entity_id in (first, second)]
+    return devices[0] is not None and devices[0] == devices[1]
 
 
 def _attributes(hass, entity_id, registry_entry):

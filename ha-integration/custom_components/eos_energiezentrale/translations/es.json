@@ -91,7 +91,7 @@
       },
       "summary": {
         "title": "Resumen",
-        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n- FV y batería: {topology}\n\nEnviar escribe los ajustes en EOS y deja que EOS planifique una vez.",
         "data": {}
       },
       "result": {
@@ -1935,6 +1935,15 @@
             }
           }
         }
+      },
+      "storage_topology": {
+        "title": "FV y batería",
+        "description": "¿Están la FV y la batería en un mismo equipo?\n\n- **Inversor híbrido:** los módulos FV y la batería están en el mismo inversor (p. ej. Huawei SUN2000 con LUNA2000, Fronius GEN24 con BYD, Deye).\n- **Separados:** la batería tiene su propio inversor o es un equipo aparte (acoplada en CA, p. ej. una batería junto a un inversor FV existente).\n\n«No lo sé» cuenta como separados; puedes cambiarlo luego en **Datos básicos**.",
+        "menu_options": {
+          "storage_topology_hybrid": "Sí, un equipo (híbrido)",
+          "storage_topology_separate": "No, separados",
+          "storage_topology_unknown": "No lo sé"
+        }
       }
     },
     "error": {
@@ -2180,7 +2189,7 @@
       },
       "summary": {
         "title": "Resumen",
-        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n\nSiguiente escribe los ajustes en EOS y deja que EOS planifique una vez.",
+        "description": "Esto se escribe en EOS:\n\n- Ubicación: {location}\n- Consumo: {annual_kwh} kWh/año\n- FV: {pv}\n- Precio: {tariff}\n- Vertido: {feedin}\n- §14a: {grid_fee}\n- Equipos: {devices}\n\nEnviar escribe los ajustes en EOS y deja que EOS planifique una vez.",
         "data": {}
       },
       "result": {
@@ -3148,7 +3157,9 @@
         "grid_fee_modul3": "Módulo 3: HT {ht} / ST {st} / NT {nt} ct/kWh neto",
         "grid_fee_tibber": "{fee} (no incluido con Tibber)",
         "grid_fee_tibber_note": "Con Tibber, EOS usa el precio de Tibber; el peaje por horas no se suma.",
-        "grid_fee_later": "Módulo 3, aún sin configurar: introdúcelo más tarde en Opciones → Ejecutar la configuración de nuevo"
+        "grid_fee_later": "Módulo 3, aún sin configurar: introdúcelo más tarde en Opciones → Ejecutar la configuración de nuevo",
+        "topology_hybrid": "un equipo (híbrido)",
+        "topology_separate": "separados"
       }
     },
     "grid_fee_module": {
@@ -3157,6 +3168,12 @@
         "modul1": "Módulo 1",
         "modul2": "Módulo 2",
         "modul3": "Módulo 3"
+      }
+    },
+    "topology": {
+      "options": {
+        "hybrid": "Un equipo (híbrido)",
+        "separate": "Separados"
       }
     }
   },
@@ -3203,12 +3220,14 @@
             "plugin": "Equipo",
             "capacity_kwh": "Tamaño útil (kWh)",
             "charge_kw": "Potencia máxima de carga (kW)",
-            "discharge_kw": "Potencia máxima de descarga (kW)"
+            "discharge_kw": "Potencia máxima de descarga (kW)",
+            "topology": "FV y batería"
           },
           "data_description": {
             "capacity_kwh": "En la hoja de datos, p. ej. 10 kWh.",
             "charge_kw": "La batería carga como mucho así de rápido.",
-            "discharge_kw": "La batería entrega como mucho esta potencia."
+            "discharge_kw": "La batería entrega como mucho esta potencia.",
+            "topology": "Híbrido: la batería lee también la potencia FV y CA de su inversor. Separados: estos valores vienen de los valores de la casa."
           }
         },
         "measurements": {
@@ -4635,6 +4654,15 @@
           },
           "data_description": {
             "auto": "Cuando EOS no controla, p. ej. «Automático» o «Autoconsumo»."
+          }
+        },
+        "topology": {
+          "title": "FV y batería",
+          "description": "¿Están la FV y la batería en un mismo equipo?\n\n- **Inversor híbrido:** los módulos FV y la batería están en el mismo inversor (p. ej. Huawei SUN2000 con LUNA2000, Fronius GEN24 con BYD, Deye).\n- **Separados:** la batería tiene su propio inversor o es un equipo aparte (acoplada en CA, p. ej. una batería junto a un inversor FV existente).\n\n«No lo sé» cuenta como separados; puedes cambiarlo luego en **Datos básicos**.",
+          "menu_options": {
+            "topology_hybrid": "Sí, un equipo (híbrido)",
+            "topology_separate": "No, separados",
+            "topology_unknown": "No lo sé"
           }
         }
       },

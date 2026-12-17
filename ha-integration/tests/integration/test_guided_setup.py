@@ -113,8 +113,10 @@ class GuidedSetup(HomeAssistantCase):
         self.assertEqual(next(key for key in result['data_schema'].schema if str(key) == 'price_ct').default(), 8.2)
         return await self.step(result, {'price_ct': 8.2})
 
-    async def add_storage(self, result):
+    async def add_storage(self, result, topology='separate'):
         result = await self.step(result, {'next_step_id': 'storage_user'})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'storage_topology'))
+        result = await self.step(result, {'next_step_id': f'storage_topology_{topology}'})
         self.assertEqual(result['step_id'], 'storage_user')
         # The dashboard battery belongs to no known integration: the storage through Home Assistant.
         self.assertEqual(next(key for key in result['data_schema'].schema if str(key) == 'plugin').default(), 'generic')
@@ -254,6 +256,7 @@ class StorageCapacity(GuidedSetup):
         with patch(ROOT + 'flow.energy_prefs.async_preferences', new=AsyncMock(return_value=self.battery())):
             result = await self.through_tariff(await self.until_house())
             result = await self.step(result, {'next_step_id': 'storage_user'})
+            result = await self.step(result, {'next_step_id': 'storage_topology_separate'})
             result = await self.step(result, {'plugin': 'generic'})
         self.assertEqual(result['step_id'], 'storage_basics')
         marker, _ = form_fields(result)['capacity_kwh']
@@ -468,6 +471,7 @@ class Plan(GuidedSetup):
         result = await self.step(result, {'next_step_id': 'summary'})
         self.assertEqual((result['description_placeholders']['tariff'], result['description_placeholders']['feedin']),
                          ('Fester Preis, 32.5 ct/kWh', 'Feste Vergütung, 8.2 ct/kWh'))
+        self.assertEqual(result['description_placeholders']['topology'], 'getrennt')
         result = await self.apply(result)
         self.assertEqual((result['type'], result['step_id']), ('form', 'result'))
         result = await self.step(result, {})

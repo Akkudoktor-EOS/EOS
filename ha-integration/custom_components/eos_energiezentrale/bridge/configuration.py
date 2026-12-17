@@ -67,7 +67,7 @@ def storage_options(rows):
         legacy = legacy_storage(row)
         # An old single storage next to listed devices is converted like the device manager did.
         devices.extend(device_rows({**DEFAULTS, **legacy, 'devices': 'null'}) if legacy is not None
-                       else [{key: value for key, value in row.items() if key != 'legacy'}])
+                       else [{key: value for key, value in row.items() if key not in ('legacy', 'topology')}])
     return {'devices': json.dumps(devices)}
 
 

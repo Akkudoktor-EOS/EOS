@@ -67,8 +67,11 @@ class SubentryCase(HomeAssistantCase):
         self.hass.config_entries.async_add_subentry(self.entry, subentry)
         return subentry
 
-    def flow(self, kind, subentry=None, language='de'):
+    def flow(self, kind, subentry=None, language='de', topology='separate'):
+        """A device flow; a new storage starts after "Hängen PV und Speicher an einem Gerät?" (``topology``)."""
         flow = FLOWS[kind]()
+        if kind == 'storage':
+            flow.topology = topology
         flow.hass = self.hass
         flow.handler = (self.entry.entry_id, kind)
         flow.context = {'source': 'reconfigure' if subentry else 'user', 'language': language,
@@ -206,6 +209,60 @@ class Storages(SubentryCase):
         (row,) = json.loads(self.options()['devices'])
         self.assertEqual((row['grid_source'], row['parameters']['solar']), (False, 'sensor.ez_akku_pv_leistung'))
 
+    async def test_a_hybrid_inverter_gives_the_storage_its_pv_and_ac_power(self):
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+        device = dr.async_get(self.hass).async_get_or_create(config_entry_id=self.entry.entry_id,
+                                                              identifiers={('test', 'hybrid')})
+        registry = er.async_get(self.hass)
+
+        def add(object_id, device_class='power', unit='W', on_device=True):
+            return registry.async_get_or_create('sensor', 'test', object_id, suggested_object_id=object_id,
+                                                device_id=device.id if on_device else None,
+                                                original_device_class=device_class, unit_of_measurement=unit).entity_id
+        soc = add('hybrid_akku_ladezustand', 'battery', '%')
+        charge, discharge = add('hybrid_akku_ladeleistung'), add('hybrid_akku_entladeleistung')
+        pv, ac = add('hybrid_pv_leistung'), add('hybrid_wechselrichter_wirkleistung')
+        add('balkon_pv_leistung', on_device=False)
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, 'pv_entity': pv})
+        flow = self.flow('storage', topology='hybrid')
+        flow.suggestions = {'battery_soc': soc}
+        await flow.async_step_user({'plugin': 'generic'})
+        form = await flow.async_step_basics({'name': 'Hybrid', 'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 5})
+        top = {str(key) for key in form['data_schema'].schema}
+        self.assertTrue({'soc', 'charge_power', 'discharge_power', 'solar', 'inverter_ac'} <= top, top)
+        self.assertEqual({str(key) for key in fields(form, 'inverter_values').schema.schema}, {'grid', 'grid_source'})
+        shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+        self.assertEqual({key: shown[key] for key in ('soc', 'charge_power', 'discharge_power', 'solar', 'inverter_ac')},
+                         {'soc': soc, 'charge_power': charge, 'discharge_power': discharge, 'solar': pv, 'inverter_ac': ac})
+        await flow.async_step_measurements({key: shown[key] for key in ('soc', 'charge_power', 'discharge_power', 'solar',
+                                                                         'inverter_ac')})
+        result = await flow.async_step_control_modes({**{key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')},
+                                                      'grid_charge_supported': True, 'grid_discharge_supported': False})
+        subentry = self.saved('storage', await flow.async_step_mode_map(dict(zip(MODES, MODES))))
+        self.assertEqual((subentry.data['topology'], subentry.data['parameters']['solar']), ('hybrid', pv))
+        # EOS and the plugins read the device row as before: the answer stays in the subentry.
+        (row,) = json.loads(self.options()['devices'])
+        self.assertNotIn('topology', row)
+        validate_options(self.options())
+        # Reconfigure shows the answer under "Eckdaten" and changes it there.
+        flow = self.flow('storage', subentry)
+        await flow.async_step_reconfigure()
+        form = await flow.async_step_basics()
+        self.assertEqual(suggested(form_fields(form)['topology'][0]), 'hybrid')
+        result = await flow.async_step_basics({'name': 'Hybrid', 'plugin': 'generic', 'topology': 'separate',
+                                               'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 5})
+        self.assertEqual(result['type'], 'abort', result.get('errors'))
+        self.assertEqual(next(iter(self.entry.subentries.values())).data['topology'], 'separate')
+
+    async def test_dont_know_counts_as_separate(self):
+        flow = self.flow('storage', topology=None)
+        await flow.async_step_user()
+        await flow.async_step_topology_unknown()
+        await flow.async_step_user({'plugin': 'generic'})
+        self.assertEqual(flow.data['topology'], 'separate')
+        form = await flow.async_step_basics({'name': 'Akku', 'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 5})
+        self.assertIn('solar', {str(key) for key in fields(form, 'inverter_values').schema.schema})
+
     def test_the_storage_through_home_assistant_has_a_plain_model(self):
         from custom_components.eos_energiezentrale.bridge.devices import storage_devices
         (device,) = storage_devices('entry', {'devices': json.dumps([{'id': 'akku', 'name': 'Akku', 'kind': 'battery',
@@ -233,8 +290,11 @@ class Storages(SubentryCase):
 
     async def test_pages_say_weiter_until_the_page_that_saves(self):
         self.hass.states.async_set('input_select.battery', 'auto', {'options': list(MODES_OPTIONS)})
-        flow = self.flow('storage')
-        form = await flow.async_step_user()
+        flow = self.flow('storage', topology=None)
+        menu = await flow.async_step_user()
+        self.assertEqual((menu['type'], list(menu['menu_options'])),
+                         ('menu', ['topology_hybrid', 'topology_separate', 'topology_unknown']))
+        form = await flow.async_step_topology_unknown()
         shown = [(form['step_id'], form['last_step'])]
         for step, values in ((flow.async_step_user, {'plugin': 'generic'}),
                              (flow.async_step_basics, {'name': 'Keller', 'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 4}),
@@ -412,7 +472,7 @@ class Storages(SubentryCase):
         await flow.async_step_reconfigure()
         form = await flow.async_step_basics()
         self.assertEqual({str(key) for key in form['data_schema'].schema},
-                         {'name', 'plugin', 'capacity_kwh', 'charge_kw', 'discharge_kw'})
+                         {'name', 'plugin', 'topology', 'capacity_kwh', 'charge_kw', 'discharge_kw'})
         with patch.object(flow, 'async_update_and_abort', wraps=flow.async_update_and_abort) as update:
             result = await flow.async_step_basics({'name': 'Keller', 'plugin': 'generic', 'capacity_kwh': 10,
                                                    'charge_kw': 3, 'discharge_kw': 2.5})
