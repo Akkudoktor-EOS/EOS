@@ -213,8 +213,9 @@ class PlanningFloor:
     """Soft reserve of one run: the lowest planned SoC of each period should reach the floor.
 
     A period is one occurrence of a reserve window (for example 06:00-22:00 of one day). The
-    objective charges the value once per period for the largest shortfall of the planned state of
-    charge below the floor at the slot boundaries of that period, not per slot.
+    objective charges the value once per refill group (``refill_groups``, one period without
+    groups) for the largest shortfall of the planned state of charge below the floor at the slot
+    boundaries of its periods, not per slot.
 
     The floor is a list of entries ``(boundary, period, percent)``, sorted by boundary: every slot
     that starts inside an occurrence gives the boundary at its start, and the last slot of an
@@ -232,9 +233,11 @@ class PlanningFloor:
         interrupted: Remaining floors of lower-priority occurrences active at the
             observation, even if they resume beyond the control horizon.
         groups: Refill group of each period (``refill_groups``); empty for one group per period.
-            The periods of a group share the value.
-        pending_percent: Deviation of the running occurrence not yet counted against its floor
-            [percent points] (``carry_floor``).
+            The largest shortfall of a group counts once.
+        pending_percent: Sum of the deviations of the running occurrence from the expected
+            state of charge so far [percent points] (``carry_floor``).
+        unclipped_percent: Floor of the running occurrence before it is limited to the minimum
+            SoC and the full floor [%] (``carry_floor``), None for its floor.
         caps: Highest state of charge the battery can reach at each entry's boundary without
             grid energy bought outside the refill slots [%] (see ``effective_percents``); empty
             for no cap.
@@ -248,6 +251,7 @@ class PlanningFloor:
     interrupted: Mapping[OccurrenceKey, float] = field(default_factory=dict, compare=False)
     groups: tuple[int, ...] = field(default=(), compare=False)
     pending_percent: float = field(default=0.0, compare=False)
+    unclipped_percent: Optional[float] = field(default=None, compare=False)
     caps: tuple[float, ...] = field(default=(), compare=False)
 
     @property
@@ -279,14 +283,11 @@ class PlanningFloor:
         return -1
 
     @property
-    def entry_weights(self) -> tuple[float, ...]:
-        """Return the share of the value for every entry: 1 / periods in its refill group."""
+    def entry_groups(self) -> tuple[int, ...]:
+        """Return the refill group of every entry (its period without groups)."""
         if not self.groups:
-            return (1.0,) * len(self.periods)
-        sizes: dict[int, int] = {}
-        for group in self.groups:
-            sizes[group] = sizes.get(group, 0) + 1
-        return tuple(1.0 / sizes[self.groups[period]] for period in self.periods)
+            return self.periods
+        return tuple(self.groups[period] for period in self.periods)
 
     def floor_at(self, boundary: int) -> float:
         """Return the highest floor of a boundary [%], 0.0 where no period applies."""
@@ -391,22 +392,23 @@ def planning_floor(
     )
 
 
-def refill_groups(floor: PlanningFloor, refill: Sequence[bool]) -> tuple[int, ...]:
+def refill_groups(floor: PlanningFloor, refill_points: Sequence[float]) -> tuple[int, ...]:
     """Return the refill group of every period of a soft reserve.
 
     One stored kWh keeps the state of charge up in every window occurrence it is held through.
     Where the battery cannot be refilled between two occurrences, the reserve of the later one is
     the same energy as the one of the earlier one, and the full value for both shortfalls would
     pay for it twice: two short windows before the cheap night would then buy expensive grid
-    energy that neither of them is worth alone. Occurrences belong to one group unless a refill
-    slot lies between them; the occurrences of a group share the value (each counts its largest
-    shortfall at the value divided by their number). Overlapping and adjacent occurrences share
-    their group.
+    energy that neither of them is worth alone. The objective therefore counts the largest
+    shortfall of a group once. Occurrences belong to one group unless the battery can take more
+    than ``SOC_TOLERANCE_POINTS`` between them where that pays for the reserve (a few watts of PV
+    surplus do not split a group). Overlapping and adjacent occurrences share their group.
 
     Args:
         floor: The soft reserve.
-        refill: Per slot, whether the battery can be refilled for the reserve there (a grid price
-            below the value of the reserve, counting the round-trip losses, or PV surplus).
+        refill_points: Per slot, the charge the battery can take there for the reserve [percent
+            points of its capacity]: PV surplus, and grid charging where the import price,
+            counting the round-trip losses, lies below the value.
 
     Returns:
         The group of every period, numbered in the order of the periods' first boundaries.
@@ -424,9 +426,14 @@ def refill_groups(floor: PlanningFloor, refill: Sequence[bool]) -> tuple[int, ..
     end = -1
     for period in sorted(range(count), key=lambda item: (first[item], item)):
         start = int(first[period])
-        if group < 0 or (
-            start > end and any(refill[slot] for slot in range(end, min(start, len(refill))))
-        ):
+        refilled = (
+            start > end
+            and sum(
+                float(refill_points[slot]) for slot in range(end, min(start, len(refill_points)))
+            )
+            > SOC_TOLERANCE_POINTS
+        )
+        if group < 0 or refilled:
             group += 1
         groups[period] = group
         end = max(end, last[period])
@@ -472,8 +479,10 @@ class ReserveMemory:
         allowed_soc_percent: SoC when the executor uses all permitted discharges
             to cover forecast load, empty if no hold was released.
         interrupted: Occurrences temporarily superseded by a higher-priority window.
-        pending_percent: Deviation of the running occurrence not yet counted against its floor
-            [percent points], positive for consumption the plan did not expect.
+        pending_percent: Sum of the deviations of the running occurrence so far [percent
+            points], positive for consumption the plan did not expect (``carry_floor``).
+        unclipped_percent: Floor of the running occurrence before it was limited to the
+            minimum SoC and the full floor [%], None for the floor in ``floors``.
     """
 
     times: tuple[float, ...]
@@ -482,6 +491,7 @@ class ReserveMemory:
     allowed_soc_percent: tuple[float, ...] = ()
     interrupted: frozenset[OccurrenceKey] = frozenset()
     pending_percent: float = 0.0
+    unclipped_percent: Optional[float] = None
 
     def expected_percent(self, moment: float, *, use_permission: bool = False) -> Optional[float]:
         """Return the planned state of charge at a moment [%], None outside the last run."""
@@ -521,18 +531,21 @@ def carry_floor(
     measured_percent: float,
     full_percent: float,
     low_percent: float,
-) -> tuple[float, float]:
+) -> tuple[float, float, float]:
     """Return the floor of the running occurrence, lowered by the consumption the plan did not expect.
 
     A controller can follow the mode or use the discharge permission, so the last run expects a
-    range of states of charge for now. The deviation is measured from the nearer end of that
-    range and added to the deviation not yet counted by earlier runs. Once that sum exceeds
-    ``SOC_TOLERANCE_POINTS``, it counts in full: the floor drops by it (or rises by it, up to the
-    full floor, where more is measured than the range allows). A smaller sum is carried to the
-    next run. So consumption of a fraction of a point per run adds up (a short ``ems.interval``
-    or a large battery), while the error of a whole-percent reading cancels out over the runs.
-    A new occurrence starts independently. After a restart only the measured charge is available
-    as a buffer in an already running window.
+    range of states of charge for now. Only a reading outside that range is a deviation: below
+    it by the distance to the lower end (consumption the plan did not expect), above it by the
+    distance to the upper end (negative, more energy than planned). The deviations of the
+    occurrence add up from run to run and are never reset, so the reading error of each run
+    cancels out with the next one (each run plans from its reading) and consumption of a
+    fraction of a point per run is not lost. Once the sum lies more than
+    ``SOC_TOLERANCE_POINTS`` away from zero it counts in full: the floor drops by it, or rises by
+    it where more energy than planned arrived. The floor is limited to the minimum SoC and the
+    full floor, but the unlimited value is carried, so energy above the plan is a credit against
+    later consumption rather than being cut off. A new occurrence starts independently. After a
+    restart only the measured charge is available as a buffer in an already running window.
 
     Args:
         memory: The last run, None for none.
@@ -543,34 +556,37 @@ def carry_floor(
         low_percent: Lowest floor (the minimum SoC of the battery) [%].
 
     Returns:
-        The floor [%] and the deviation not yet counted [percent points].
+        The floor [%], the sum of the deviations [percent points] and the unlimited floor [%].
     """
     if memory is not None and key not in memory.floors:
-        return full_percent, 0.0
+        return (full_percent, 0.0, full_percent)
     if memory is None or (expected := memory.expected_percent(moment)) is None:
-        return min(full_percent, max(low_percent, measured_percent)), 0.0
+        start = min(full_percent, max(low_percent, measured_percent))
+        return (start, 0.0, start)
 
     previous = max(low_percent, min(memory.floors[key], full_percent))
+    unclipped = memory.unclipped_percent if memory.unclipped_percent is not None else previous
     if key in memory.interrupted:
-        return previous, 0.0
+        return (previous, 0.0, previous)
     allowed = memory.expected_percent(moment, use_permission=True)
     lower, upper = sorted((expected, allowed if allowed is not None else expected))
-    nearest = lower if measured_percent <= (lower + upper) / 2.0 else upper
-    used = memory.pending_percent + nearest - measured_percent
-    if used > SOC_TOLERANCE_POINTS:
-        # A previous plan with a short horizon may already have a shortfall.
-        # Only cap it after an extra load, so a planned dip keeps its refill.
-        remaining = previous - used
-        # A hold starting below the floor can follow a permitted discharge.
-        # Its existing deficit must not count again as unexpected consumption.
-        if expected < min(previous, memory.soc_percent[0]) - 1e-9:
-            remaining = min(remaining, measured_percent)
-        return max(low_percent, remaining), 0.0
-    if used < -SOC_TOLERANCE_POINTS and measured_percent > upper:
-        return min(full_percent, previous - used), 0.0
-    # Inside the range a reading above the nearer end gives a little back; it can offset at
-    # most the tolerance of later consumption.
-    return previous, max(used, -SOC_TOLERANCE_POINTS)
+    deviation = max(0.0, lower - measured_percent) - max(0.0, measured_percent - upper)
+    before = memory.pending_percent
+    total = before + deviation
+    change = _counted(total) - _counted(before)
+    unclipped -= change
+    if change > 0.0 and expected < min(previous, memory.soc_percent[0]) - 1e-9:
+        # A previous plan with a short horizon may already have a shortfall, and a hold starting
+        # below the floor can follow a permitted discharge: that deficit must not count again as
+        # unexpected consumption, so the floor is capped at the measured charge instead.
+        unclipped = min(unclipped, measured_percent)
+    floor = max(low_percent, min(full_percent, unclipped))
+    return (floor, total, unclipped)
+
+
+def _counted(total: float) -> float:
+    """Return the part of a sum of deviations that counts against the floor [percent points]."""
+    return total if abs(total) > SOC_TOLERANCE_POINTS else 0.0
 
 
 def auto_reserve_value(

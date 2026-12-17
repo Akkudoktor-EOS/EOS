@@ -471,18 +471,21 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
   shortfall of the period, once per period and not per slot. Overlapping windows count once
   where they overlap: the first window of the list that contains a time applies, as for the
   window reserve.
-- Periods with no chance to refill the battery between them share the value: one stored kWh
-  covers all of them, so each counts its largest shortfall at the value divided by their number.
-  A chance to refill is a slot whose import price, divided by the round-trip efficiency, is
-  below the value, or a slot with PV surplus. Two short windows before the cheap night (for
-  example 08:00-09:00 and 12:00-13:00) therefore do not buy energy at the expensive price that
-  neither of them is worth alone. A window every day with a cheap night or PV in between keeps
-  the full value each day.
+- Periods with no chance to refill the battery between them form one refill group: one stored
+  kWh covers all of them, so the group counts its largest shortfall once, at the full value. A
+  chance to refill is a slot whose import price, divided by the round-trip efficiency, is below
+  the value, or a slot with PV surplus; together they must be able to charge more than one
+  percentage point (a few watts of PV surplus do not count). Two short windows before the cheap
+  night (for example 08:00-09:00 and 12:00-13:00) therefore do not buy energy at the expensive
+  price that neither of them is worth alone, and a second window does not weaken the first one.
+  A window every day with a cheap night or PV in between keeps the full value each day.
 - The reserve is never bought outside those refill chances. Energy bought at the expensive price
   before a window and used after it costs only the battery losses, so the value would make the
   plan buy it just to hold it through the window. The reserve of each slot boundary is therefore
   capped at the state of charge the battery reaches by holding what it has, PV surplus and grid
-  charging in the refill slots. A night charge that failed is refilled in the next cheap slot,
+  charging in the refill slots. Each battery gets its own course: other batteries that may switch
+  their PV charge off (`pv_charge_switchable`) leave the PV to it, those that cannot keep taking it
+  first. A night charge that failed is refilled in the next cheap slot,
   not at 06:00 at the day price. Grid charging that pays without the reserve (a cheaper slot
   before a peak) is planned as before.
 - Planned discharge is not limited, so no slot is held at the reserve by the battery itself. The
@@ -492,14 +495,17 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
   instead of charging from the grid.
 - Each run compares the measured state of charge with two forecasts from the last run. One
   assumes the controller follows the planned modes. The other assumes it also covers forecast
-  demand during holds with `discharge_allowed`. The deviation from the nearer end of this range
-  adds up from run to run until it exceeds one percentage point; then it counts in full. So
-  consumption of a fraction of a point per run (a short `ems.interval`, a large battery) still
-  uses the reserve, while the rounding of whole-percent readings cancels out over the runs.
+  demand during holds with `discharge_allowed`. A reading inside this range is as planned. Below
+  it, the distance to its lower end is a deviation; above it, the distance to its upper end counts
+  as negative. The deviations of a window add up from run to run and are never reset; once their
+  sum is more than one percentage point away from zero it counts in full. So consumption of a
+  fraction of a point per run (a short `ems.interval`, a large battery) still uses the reserve,
+  while reading errors and the rounding of whole-percent readings cancel out over the runs.
 - For example, if the plan expects 60 % to 63 % and the battery reports 55 %, the reserve drops
   from 50 % to 45 %. When planned discharge already takes the battery below the reserve and extra
   consumption occurs, the remaining reserve is capped at the measured charge. Extra charge can
-  restore the reserve up to the configured value.
+  restore the reserve up to the configured value; charge beyond it is kept as a credit against
+  later consumption in the same window.
 - Each new window starts with its full reserve, even if an earlier charge fell short. A window
   interrupted by a higher-priority one keeps its own remaining reserve. After a restart EOS has
   no previous plan. It caps the running reserve at the measured charge, respecting the battery
@@ -512,7 +518,7 @@ highest import price. A negative midpoint gives a zero penalty. Without enough s
 compares the cost of storing PV surplus (lost feed-in revenue) with the cost of storing grid
 energy. It divides both prices by charging efficiency and uses their midpoint if PV is cheaper.
 If PV storage costs as much as grid storage or more, the value is zero. A number sets a fixed
-value in EUR per stored kWh. Periods without a chance to refill in between share either value
+value in EUR per stored kWh. A refill group counts its largest shortfall once with either value
 (see above).
 
 The window decides where the lowest point is

@@ -147,6 +147,7 @@ def reserve_memory_of(
             _soc_boundaries(allowed, index, capacity) if allowed is not None else (),
             interrupted=frozenset(floor.interrupted),
             pending_percent=floor.pending_percent if running >= 0 else 0.0,
+            unclipped_percent=floor.unclipped_percent if running >= 0 else None,
         )
     return memory
 
@@ -163,9 +164,10 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
 
     The reserve is used by the consumption the last plan did not expect: the floor of the
     running occurrence drops by the difference between the state of charge the last plan
-    expected for now and the measured one (``carry_floor``); a deviation below the tolerance is
-    kept in the floor (``PlanningFloor.pending_percent``) and added up by the next run. Refills the last plan placed
-    inside the window keep the floor. A new occurrence starts at the configured floor.
+    expected for now and the measured one (``carry_floor``). The deviations of the occurrence
+    add up from run to run (``PlanningFloor.pending_percent``) and count once their sum exceeds
+    the tolerance. Refills the last plan placed inside the window keep the floor. A new
+    occurrence starts at the configured floor.
     """
     floors = task.objective.planning_floors
     if not any(
@@ -202,7 +204,7 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
             carried_floors.append(floor)
             continue
         full = floor.period_floor(running)
-        carried, pending = carry_floor(
+        carried, pending, unclipped = carry_floor(
             memory,
             floor.keys[running],
             moment,
@@ -219,8 +221,8 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
             )
             floor = floor.with_period_floor(running, carried)
             changed = True
-        if pending != 0.0:
-            floor = replace(floor, pending_percent=pending)
+        if pending != 0.0 or unclipped != carried:
+            floor = replace(floor, pending_percent=pending, unclipped_percent=unclipped)
             changed = True
         carried_floors.append(floor)
     if not changed:

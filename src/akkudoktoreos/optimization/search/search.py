@@ -31,6 +31,7 @@ from akkudoktoreos.optimization.search.moves import MoveContext
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
 from akkudoktoreos.optimization.search.warmstart import (
     empty_plan,
+    reserve_priority_plan,
     secure_full_charge,
     thermal_rule_heat,
     vehicle_rule_plan,
@@ -245,6 +246,13 @@ class DeviceSearch:
             if settings.secure_targets:
                 plan = secure_full_charge(self.problem, self.objective, plan, self.space, settings)
             cold = [(plan, order, cold_affected) for order in orders]
+            reserve = reserve_priority_plan(self.problem, self.objective, self.space, settings)
+            if reserve is not None:
+                if settings.secure_targets:
+                    reserve = secure_full_charge(
+                        self.problem, self.objective, reserve, self.space, settings
+                    )
+                cold += [(reserve, order, cold_affected) for order in orders]
             if settings.rule_starts:
                 rule = vehicle_rule_plan(self.problem, self.objective, self.space, settings)
                 if rule is not None and settings.secure_targets:

@@ -100,6 +100,45 @@ def shift_plan(
     return repair_plan(problem, plan, space, settings)
 
 
+def reserve_priority_plan(
+    problem: PlanningProblem,
+    objective: Objective,
+    space: Optional[SearchSpace] = None,
+    settings: Optional[SearchSettings] = None,
+) -> Optional[Plan]:
+    """Return the empty plan in which only the batteries with a soft reserve charge from PV.
+
+    PV surplus goes to the batteries in inverter order, so the first battery takes it before a
+    later one with a soft reserve (``reserve_mode = "planning_floor"``) can. Switching the PV
+    charge of the first battery off only pays through the reserve of the other one, which the
+    moves of a single battery do not see. In the slots with PV surplus the other batteries are
+    therefore off (no PV charge; the operation modes only switch PV charging off together with
+    discharging), elsewhere they discharge as in the empty plan. From this start the moves
+    switch them on again wherever that pays. None without a soft reserve, with a single battery
+    or where no other battery can switch its PV charge.
+    """
+    batteries = len(problem.batteries)
+    if batteries < 2 or not objective.has_planning_floor:
+        return None
+    reserved = [objective.planning_floor(index) is not None for index in range(batteries)]
+    if not any(reserved):
+        return None
+    surplus = np.asarray(problem.pv_wh, dtype=float) > np.asarray(problem.load_wh, dtype=float)
+    if not surplus.any():
+        return None
+    plan = Plan.idle(problem)
+    changed = False
+    for index in range(batteries):
+        if reserved[index] or (settings is not None and not settings.pv_switchable_of(index)):
+            continue
+        plan.battery_pv_charge[index, surplus] = 0.0
+        plan.battery_discharge_limit[index, surplus] = 0.0
+        changed = True
+    if not changed:
+        return None
+    return repair_plan(problem, plan, space, settings)
+
+
 def vehicle_rule_plan(
     problem: PlanningProblem,
     objective: Objective,

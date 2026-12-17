@@ -178,28 +178,28 @@ class TestPlanningFloor:
         assert capped.percents == floor.percents  # the carried floor is not changed
 
     def test_periods_without_a_refill_between_them_share_one_group(self) -> None:
-        # Periods at boundaries 2-3, 5-6 and 10-11; a refill slot only at 8.
+        def reachable(rises: dict[int, float], slots: int = 12) -> list[float]:
+            """The charge the battery can take for the reserve per slot [percent points]."""
+            return [rises.get(slot, 0.0) for slot in range(slots)]
+
+        # Periods at boundaries 2-3, 5-6 and 10-11.
         floor = _floor([(2, 0, 50.0), (3, 0, 50.0), (5, 1, 50.0), (6, 1, 50.0)])
         floor = _floor([*zip(floor.boundaries, floor.periods, floor.percents), (10, 2, 50.0)])
-        refill = [False] * 12
-        assert refill_groups(floor, refill) == (0, 0, 0)
-        refill[8] = True
-        groups = refill_groups(floor, refill)
+        assert floor.entry_groups == floor.periods
+        assert refill_groups(floor, reachable({})) == (0, 0, 0)
+        # A refill in slot 8 splits the last period off.
+        groups = refill_groups(floor, reachable({8: 20.0}))
         assert groups == (0, 0, 1)
-        grouped = dataclasses.replace(floor, groups=groups)
-        assert grouped.entry_weights == (0.5, 0.5, 0.5, 0.5, 1.0)
-        assert floor.entry_weights == (1.0,) * 5
-        # A refill slot inside a period or after the last one does not split.
-        refill = [False] * 12
-        refill[2] = refill[11] = True
-        assert refill_groups(floor, refill) == (0, 0, 0)
-        # A refill slot in the first gap only.
-        refill = [False] * 12
-        refill[4] = True
-        assert refill_groups(floor, refill) == (0, 1, 1)
-        # Overlapping and adjacent periods share their group, also with refill slots everywhere.
+        assert dataclasses.replace(floor, groups=groups).entry_groups == (0, 0, 0, 0, 1)
+        # A refill inside a period or after the last one does not split.
+        assert refill_groups(floor, reachable({2: 20.0, 10: 20.0})) == (0, 0, 0)
+        # A refill in the first gap only.
+        assert refill_groups(floor, reachable({4: 20.0})) == (0, 1, 1)
+        # Review r3 point 4: a few watts of PV surplus (below the tolerance) do not split.
+        assert refill_groups(floor, reachable({4: 0.02, 8: 0.5})) == (0, 0, 0)
+        # Overlapping and adjacent periods share their group, also with refills everywhere.
         overlap = _floor([(0, 0, 50.0), (4, 0, 50.0), (2, 1, 70.0), (3, 1, 70.0), (4, 2, 20.0)])
-        assert refill_groups(overlap, [True] * 6) == (0, 0, 0)
+        assert refill_groups(overlap, reachable({s: 5.0 for s in range(6)}, 6)) == (0, 0, 0)
         assert refill_groups(_floor([]), []) == ()
 
 
@@ -260,9 +260,9 @@ class TestCarriedFloor:
                 (0.0, 300.0), (soc, planned), {KEY: floor}, pending_percent=pending
             )
             soc = planned - 0.6
-            floor, pending = carry_floor(memory, KEY, 300.0, soc, 50.0, 10.0)
-        assert floor + pending == pytest.approx(50.0 - 12 * 0.6)
-        assert floor < 50.0 - 6.0
+            floor, pending, _ = carry_floor(memory, KEY, 300.0, soc, 50.0, 10.0)
+        assert pending == pytest.approx(12 * 0.6)
+        assert floor == pytest.approx(50.0 - 12 * 0.6)
 
     def test_whole_percent_readings_do_not_lower_the_floor(self) -> None:
         """The battery follows the plan; only the reading is rounded down to whole percent.
@@ -278,9 +278,61 @@ class TestCarriedFloor:
             )
             true_soc -= 0.37
             measured = float(math.floor(true_soc))
-            floor, pending = carry_floor(memory, KEY, 300.0, measured, 50.0, 10.0)
+            floor, pending, _ = carry_floor(memory, KEY, 300.0, measured, 50.0, 10.0)
             assert floor == 50.0
             assert abs(pending) <= 1.0
+
+    @pytest.mark.parametrize("measured", [50.0, 48.0, 46.0, 44.0, 40.0])
+    def test_a_reading_inside_the_expected_range_keeps_the_floor(self, measured: float) -> None:
+        """Review r3 point 3: hold 50 %, the permission used 40 %; anything between is planned."""
+        memory = ReserveMemory(
+            (0.0, 300.0), (52.0, 50.0), {KEY: 50.0}, allowed_soc_percent=(52.0, 40.0)
+        )
+        assert carry_floor(memory, KEY, 300.0, measured, 50.0, 10.0)[:2] == (50.0, 0.0)
+        # Below the range only the distance to its lower end counts.
+        assert carry_floor(memory, KEY, 300.0, 37.0, 50.0, 10.0)[:2] == (47.0, 3.0)
+
+    def test_noisy_readings_keep_the_floor_on_average(self) -> None:
+        """Review r3: readings round(true +- 0.7); each run plans from its reading.
+
+        The reading error of one run comes back with the opposite sign in the next one, so the
+        sum of the deviations stays bounded, also where a reading above the full floor would
+        have been cut off.
+        """
+        rng = np.random.default_rng(1689)
+        true_soc, floor, pending, unclipped = 90.0, 50.0, 0.0, None
+        measured = float(round(true_soc + rng.uniform(-0.7, 0.7)))
+        floors = []
+        for _ in range(192):
+            planned = measured - 0.2
+            memory = ReserveMemory(
+                (0.0, 300.0),
+                (measured, planned),
+                {KEY: floor},
+                pending_percent=pending,
+                unclipped_percent=unclipped,
+            )
+            true_soc -= 0.2
+            measured = float(round(true_soc + rng.uniform(-0.7, 0.7)))
+            floor, pending, unclipped = carry_floor(memory, KEY, 300.0, measured, 50.0, 10.0)
+            floors.append(floor)
+        assert min(floors) >= 50.0 - 2.5
+        assert sum(floors) / len(floors) > 49.7
+        assert floors[-1] >= 50.0 - 2.5
+
+    def test_energy_above_the_plan_is_a_credit_against_later_consumption(self) -> None:
+        """5 points more PV than planned, then 5 points of unplanned load: the floor stays."""
+        memory = ReserveMemory((0.0, 300.0), (60.0, 60.0), {KEY: 50.0})
+        floor, pending, unclipped = carry_floor(memory, KEY, 300.0, 65.0, 50.0, 10.0)
+        assert (floor, pending, unclipped) == (50.0, -5.0, 55.0)
+        memory = ReserveMemory(
+            (0.0, 300.0), (65.0, 65.0), {KEY: floor}, pending_percent=pending,
+            unclipped_percent=unclipped,
+        )
+        assert carry_floor(memory, KEY, 300.0, 60.0, 50.0, 10.0) == (50.0, 0.0, 50.0)
+        # After a restart (floor = measured) energy above the plan raises the floor again.
+        restart = ReserveMemory((0.0, 300.0), (30.0, 30.0), {KEY: 30.0})
+        assert carry_floor(restart, KEY, 300.0, 35.0, 50.0, 10.0)[0] == 35.0
 
     def test_unexpected_load_during_a_planned_shortfall(self) -> None:
         memory = ReserveMemory((100.0, 3700.0), (50.0, 47.8), {KEY: 50.0})
@@ -859,6 +911,120 @@ class TestReservePlanning:
         floor = outcome.task.objective.planning_floors[0]
         assert floor.count == len(windows)
         assert set(floor.groups) == {0}
+
+    async def test_a_second_window_does_not_weaken_the_first_one(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """Review r3 point 1: 00:00 at 10 %, windows 08-09 h and 20-21 h in one refill group.
+
+        With the value shared as V/n per window, a plan that is short only in the later window
+        paid V/2 and dropped to about 20 % at 20-21 h. The group counts its largest shortfall
+        once at the full value, so the evening keeps the floor as with that window alone.
+        """
+        windows = [
+            {"start_time": "08:00", "duration": "1 hour"},
+            {"start_time": "20:00", "duration": "1 hour"},
+        ]
+        battery = {
+            "reserve_mode": "planning_floor",
+            "reserve_soc_percentage": 50,
+            "reserve_soc_time_windows": {"windows": windows},
+        }
+        _, outcome = await _plan(config_eos, 10.0, battery=battery)
+        floor = outcome.task.objective.planning_floors[0]
+        assert floor.groups == (0, 0)
+        soc = _soc(outcome)
+        assert min(soc[20:22]) >= 50.0 - 2.5
+        assert min(soc[8:10]) >= 50.0 - 2.5
+        # Charged in the cheap night only.
+        assert outcome.plan.battery_grid_charge[0, 5:].sum() == 0.0
+
+    async def test_a_few_watts_of_pv_surplus_do_not_split_a_group(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """Review r3 point 4: 5 W surplus at 10 h between windows 08-09 h and 12-13 h."""
+        windows = [
+            {"start_time": "08:00", "duration": "1 hour"},
+            {"start_time": "12:00", "duration": "1 hour"},
+        ]
+        battery = {
+            "reserve_mode": "planning_floor",
+            "reserve_soc_percentage": 50,
+            "reserve_soc_time_windows": {"windows": windows},
+        }
+        _, small = await _plan(config_eos, 10.0, battery=battery, pv_w={10: LOAD_W + 5.0})
+        _, none = await _plan(config_eos, 10.0, battery=battery)
+        assert small.task.objective.planning_floors[0].groups == (0, 0)
+        assert small.plan.battery_grid_charge[0].sum() == pytest.approx(
+            none.plan.battery_grid_charge[0].sum(), abs=0.3
+        )
+
+    @pytest.mark.parametrize("switchable", [True, False])
+    async def test_each_battery_gets_its_own_reachable_charge(
+        self, config_eos: ConfigEOS, fake_measurement: Any, switchable: bool
+    ) -> None:
+        """Review r3 point 2: batteries a and b, a floor 16-22 h only on b, PV 4 kW 9-15 h.
+
+        One simulation for both gave all PV to a, so b's cap stayed at 10 % even where a may
+        switch its PV charge off. Each battery now has its own course, in which the batteries
+        that may switch PV off take none; a battery that cannot keeps taking it first, and
+        then b's reserve is out of reach and costs nothing.
+        """
+        floor_b = {
+            "reserve_mode": "planning_floor",
+            "reserve_soc_percentage": 50,
+            "reserve_soc_time_windows": {
+                "windows": [{"start_time": "16:00", "duration": "6 hours"}]
+            },
+        }
+        devices = {
+            "batteries": {
+                "a": {**BATTERY, "pv_charge_switchable": switchable},
+                "b": {**BATTERY, **floor_b},
+            },
+            "inverters": {
+                "inverter_a": {**INVERTER, "battery_id": "a"},
+                "inverter_b": {**INVERTER, "battery_id": "b"},
+            },
+        }
+        extra = {
+            "optimization": {
+                "algorithm": "OHMRAKEL42",
+                "genetic": {
+                    "horizon_hours": 24,
+                    "tail_horizon_hours": 0,
+                    "terminal_value_mode": "FIXED",
+                    "interval_sec": 3600,
+                },
+                "penalties": {"battery_reserve_value": "auto"},
+            }
+        }
+        pv = {hour: 4000.0 for hour in range(9, 15)}
+        task = await resolve_task(
+            config_eos,
+            devices,
+            {"a": 10.0, "b": 10.0},
+            horizon=24,
+            forecasts=_forecasts(pv),
+            start=f"{DAY}T06:00:00+01:00",
+            extra=extra,
+        )
+        index = list(task.battery_ids).index("b")
+        floor = task.objective.planning_floors[index]
+        assert floor is not None
+        outcome = run_planning(task, None)
+        if not switchable:
+            assert max(floor.effective_percents) == pytest.approx(10.0, abs=0.5)
+            assert outcome.breakdown.reserve_penalty_eur == pytest.approx(0.0, abs=1e-6)
+            return
+        assert min(floor.effective_percents) >= 50.0 - 1e-6
+        capacity = task.problem.batteries[index].capacity_wh
+        soc_b = [
+            *outcome.result.soc_pct[index].tolist(),
+            float(outcome.result.final_soc_wh[index] / capacity * 100),
+        ]
+        # 06:00 is slot 0: the window 16-22 h covers boundaries 10 ... 16.
+        assert min(soc_b[10:17]) >= 50.0 - 2.5
 
     async def test_a_window_after_expensive_hours_buys_nothing_expensive(
         self, config_eos: ConfigEOS, fake_measurement: Any

@@ -616,11 +616,11 @@ def objective_parts(
         reserve_miss: Price of one percent point below the reserve for one hour.
         floor_boundary: Soft reserve entries per battery ``(batteries, entries)``: the slot
             boundary of each entry; ``(batteries, 0)`` without any (see ``PlanningFloor``).
-        floor_period: Window occurrence of each entry, -1 for padding; same shape.
+        floor_period: Refill group of each entry (``refill_groups``), -1 for padding; same
+            shape. The largest shortfall of a group counts once.
         floor_pct: Floor of each entry [%]; same shape.
-        floor_value: Price of one percent point of the largest shortfall of the occurrence of
-            each entry [EUR] (the value of the battery divided among its refill group, see
-            ``refill_groups``); same shape.
+        floor_value: Price of one percent point of the largest shortfall of the group of each
+            entry [EUR]; same shape.
         parts: Result array of ``N_PARTS`` entries.
     """
     length = slots - start_slot
@@ -726,7 +726,7 @@ def objective_parts(
                 if soc < required - 1e-9:
                     reserve_penalty += (required - soc) * slot_h * reserve_miss
 
-    # Soft reserve: the largest shortfall of each window occurrence counts once. Boundaries
+    # Soft reserve: the largest shortfall of each refill group counts once. Boundaries
     # before the first simulated slot are read from ``earlier_soc_pct`` where it has them.
     has_floor = floor_pct.shape[1] > 0
     if has_floor:
@@ -991,7 +991,8 @@ class Objective:
                     continue
                 count = len(floor.boundaries)
                 self._floor_boundary[index, :count] = floor.boundaries
-                self._floor_period[index, :count] = floor.periods
+                # The largest shortfall of a refill group counts once (``refill_groups``).
+                self._floor_period[index, :count] = floor.entry_groups
                 # Capped where only grid energy bought outside the refill slots could reach it.
                 self._floor_pct[index, :count] = floor.effective_percents
                 value = (
@@ -1004,10 +1005,7 @@ class Objective:
                 capacity = problem.batteries[index].capacity_wh
                 # One percent point of the capacity in kWh, times the price per kWh.
                 self._floor_value[index] = value * capacity / 100.0 / 1000.0
-                # The occurrences of a refill group share the value (``refill_groups``).
-                self._floor_entry_value[index, :count] = self._floor_value[index] * np.asarray(
-                    floor.entry_weights
-                )
+                self._floor_entry_value[index, :count] = self._floor_value[index]
 
         vehicle_columns = np.zeros((vehicles, N_VEHICLE_COLUMNS))
         segments: list[np.ndarray] = []
@@ -1058,9 +1056,8 @@ class Objective:
 
         Energy charged for the floor of a later window occurrence is not used up within the
         horizon, so the best future price alone would call its charge pointless. It is worth
-        the value of the reserve per stored kWh (the share of its refill group, see
-        ``refill_groups``) to every slot before a boundary of the occurrence, which is a price
-        it can earn back.
+        the value of the reserve per stored kWh to every slot before a boundary of the
+        occurrence, which is a price it can earn back.
         """
         for battery in range(len(self.problem.batteries)):
             if not self.has_planning_floor or self._floor_value[battery] <= 0.0:
@@ -1076,7 +1073,6 @@ class Objective:
             capacity = self.problem.batteries[battery].capacity_wh
             best = self._break_even_best[battery]
             for entry in np.flatnonzero(used):
-                # The value per kWh of the occurrence (its share of the battery's value).
                 worth = self._floor_entry_value[battery, entry] * 100.0 / capacity / delivery
                 last = min(int(self._floor_boundary[battery, entry]), self.problem.slots)
                 best[:last] = np.maximum(best[:last], worth)
@@ -1310,10 +1306,9 @@ class Objective:
         """Return the soft reserve of a battery, None without one.
 
         Returns:
-            ``(boundary, period, floor_wh, value_per_wh)``: per entry the slot boundary, the window
-            occurrence and the floor [Wh] (see ``PlanningFloor``), and the price of one Wh of the
-            largest shortfall of an occurrence [EUR] (the largest share of the value among the
-            occurrences, see ``refill_groups``).
+            ``(boundary, group, floor_wh, value_per_wh)``: per entry the slot boundary, the
+            refill group (``refill_groups``) and the floor [Wh] (see ``PlanningFloor``), and the
+            price of one Wh of the largest shortfall of a group [EUR].
         """
         if not self.has_planning_floor or self._floor_value[battery] <= 0.0:
             return None

@@ -9,7 +9,7 @@ would be read; everything else comes from the configuration.
 
 from dataclasses import replace
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Optional, Sequence
 
 import numpy as np
 from loguru import logger
@@ -284,18 +284,16 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         battery (``auto_reserve_value``). The reserve already used in the running window is
         carried by the planner (``carry_planning_floors``).
 
-        Window occurrences without a refill slot between them form one refill group
-        (``refill_groups``): a slot whose import price, divided by the round-trip efficiency of
-        the battery, lies below the value, or a slot with PV surplus. The floor is capped at the
-        state of charge the battery can reach by holding, PV surplus and grid charging in the
-        refill slots (``PlanningFloor.effective_percents``).
+        The floor is capped at the state of charge the battery can reach by holding, PV
+        surplus and grid charging where the price, divided by the round-trip efficiency, lies
+        below the value (``PlanningFloor.effective_percents``). Window occurrences without a
+        refill of more than the tolerance between them form one refill group (``refill_groups``).
         """
         floors = tuple(devices.planning_floors)
         if not any(floor is not None for floor in floors):
             return floors
         setting = self.config.optimization.penalties.get("battery_reserve_value", "auto")
         valued: list[Optional[PlanningFloor]] = []
-        refill_by_battery: dict[int, np.ndarray] = {}
         for index, floor in enumerate(floors):
             if floor is None:
                 valued.append(None)
@@ -313,47 +311,81 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                 )
             else:
                 value = float(setting)
-            round_trip = unit.charging_efficiency * unit.discharging_efficiency
-            prices = np.asarray(problem.import_price_per_wh, dtype=float) * 1000.0
-            with np.errstate(divide="ignore", invalid="ignore"):
-                grid = np.isfinite(prices) & (round_trip > 0.0) & (prices / round_trip < value)
-            surplus = np.asarray(problem.pv_wh, dtype=float) > np.asarray(
-                problem.load_wh, dtype=float
+            refill = self._refill_slots(problem, index, value)
+            switchable = tuple(
+                bool(device.pv_charge_switchable) for device in devices.battery_settings
             )
-            groups = refill_groups(floor, (grid | surplus).tolist())
-            valued.append(replace(floor, value_eur_per_kwh=value, groups=groups))
-            refill_by_battery[index] = grid
-        return self._capped_floors(problem, valued, refill_by_battery)
+            reachable = self._reachable_soc(problem, index, refill, switchable)
+            if reachable is None:
+                valued.append(replace(floor, value_eur_per_kwh=value))
+                continue
+            groups = refill_groups(floor, self._refill_points(problem, index, refill).tolist())
+            caps = tuple(
+                float(reachable[min(boundary, len(reachable) - 1)]) for boundary in floor.boundaries
+            )
+            valued.append(replace(floor, value_eur_per_kwh=value, groups=groups, caps=caps))
+        return tuple(valued)
 
     @staticmethod
-    def _capped_floors(
-        problem: PlanningProblem,
-        floors: list[Optional[PlanningFloor]],
-        refill_by_battery: dict[int, np.ndarray],
-    ) -> tuple[Optional[PlanningFloor], ...]:
-        """Cap every soft reserve at the state of charge reachable without expensive refills.
+    def _refill_slots(problem: PlanningProblem, index: int, value: float) -> np.ndarray:
+        """Return per slot whether a grid charge for the reserve pays (price / round trip < value)."""
+        unit = problem.batteries[index]
+        round_trip = unit.charging_efficiency * unit.discharging_efficiency
+        prices = np.asarray(problem.import_price_per_wh, dtype=float) * 1000.0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.asarray(
+                np.isfinite(prices) & (round_trip > 0.0) & (prices / round_trip < value)
+            )
 
-        One simulation of the plan that holds every battery (no discharge), charges it from PV
-        surplus and from the grid at its highest level in its refill slots only.
+    @staticmethod
+    def _refill_points(problem: PlanningProblem, index: int, grid: np.ndarray) -> np.ndarray:
+        """Return per slot the charge the battery can take for the reserve [percent points].
+
+        PV surplus, plus grid charging at the highest level in the refill slots, limited to the
+        rated charge power and counted after the charging losses.
         """
-        if not refill_by_battery:
-            return tuple(floors)
+        unit = problem.batteries[index]
+        slot_wh = unit.max_charge_power_w * problem.slot_duration_h
+        top = max((float(rate) for rate in unit.charge_rates), default=0.0)
+        surplus = np.maximum(
+            0.0, np.asarray(problem.pv_wh, dtype=float) - np.asarray(problem.load_wh, dtype=float)
+        )
+        energy = np.minimum(slot_wh, surplus + np.where(grid, slot_wh * top, 0.0))
+        return np.asarray(energy * unit.charging_efficiency / unit.capacity_wh * 100.0)
+
+    @staticmethod
+    def _reachable_soc(
+        problem: PlanningProblem,
+        index: int,
+        grid: np.ndarray,
+        pv_switchable: Sequence[bool] = (),
+    ) -> Optional[np.ndarray]:
+        """Return the state of charge a battery reaches without expensive refills [%].
+
+        A simulation in which this battery holds its charge (no discharge), charges from PV
+        surplus and from the grid at its highest level in the refill slots (``_refill_slots``).
+        The other batteries hold; those that may switch their PV charge off (``pv_switchable``)
+        take no PV, so each battery's course is its own (one simulation per battery with a soft
+        reserve). A battery that cannot switch it off keeps taking PV surplus in inverter order,
+        as it does in every plan.
+
+        Returns:
+            The state of charge at every slot boundary (``slots + 1``), None without capacity.
+        """
+        unit = problem.batteries[index]
+        if unit.capacity_wh <= 0.0:
+            return None
         plan = Plan.idle(problem)
         plan.battery_discharge_limit[:, :] = 0.0
-        for index, grid in refill_by_battery.items():
-            top = max((float(rate) for rate in problem.batteries[index].charge_rates), default=0.0)
-            plan.battery_grid_charge[index, grid] = top
+        for other in range(len(problem.batteries)):
+            if other != index and other < len(pv_switchable) and pv_switchable[other]:
+                plan.battery_pv_charge[other, :] = 0.0
+        top = max((float(rate) for rate in unit.charge_rates), default=0.0)
+        plan.battery_grid_charge[index, grid] = top
         result = simulate(problem, plan)
-        capped: list[Optional[PlanningFloor]] = []
-        for index, floor in enumerate(floors):
-            capacity = problem.batteries[index].capacity_wh if floor is not None else 0.0
-            if floor is None or index not in refill_by_battery or capacity <= 0.0:
-                capped.append(floor)
-                continue
-            soc = np.append(result.soc_pct[index], result.final_soc_wh[index] / capacity * 100.0)
-            caps = tuple(float(soc[min(boundary, len(soc) - 1)]) for boundary in floor.boundaries)
-            capped.append(replace(floor, caps=caps))
-        return tuple(capped)
+        return np.append(
+            result.soc_pct[index], result.final_soc_wh[index] / unit.capacity_wh * 100.0
+        )
 
     def _objective(
         self,
