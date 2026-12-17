@@ -1,11 +1,11 @@
 """Departure fields for dashboards; full schedule editor lives in the panel."""
 from homeassistant.components.text import TextEntity
 
-from .entity import EnergyEntity
+from .entity import EnergyEntity, add_entities
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities(EnergyText(entry.runtime_data, key) for key in ("departure", "departure_time"))
+    add_entities(async_add_entities, [EnergyText(entry.runtime_data, key) for key in ("departure", "departure_time")])
 
 
 class EnergyText(EnergyEntity, TextEntity):

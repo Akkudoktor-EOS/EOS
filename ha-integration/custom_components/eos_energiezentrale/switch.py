@@ -2,7 +2,7 @@
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.exceptions import HomeAssistantError
 
-from .entity import ApplianceEntity, EnergyEntity, track_appliances
+from .entity import ApplianceEntity, EnergyEntity, add_entities, track_appliances
 
 
 # Separate control areas; a switch exists only with a matching controllable device.
@@ -13,8 +13,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
     controllable = getattr(coordinator.app, "controllable", None)
     areas = [key for key, area in AREAS.items() if callable(controllable) and controllable(area)]
-    async_add_entities(EnergySwitch(coordinator, key) for key in
-                       ("control", *areas, "pv", "fast", "battery_pv_support", "battery_pv_start", "phase_auto"))
+    add_entities(async_add_entities, [EnergySwitch(coordinator, key) for key in
+                                      ("control", *areas, "pv", "fast", "battery_pv_support", "battery_pv_start", "phase_auto")])
     track_appliances(coordinator, entry, async_add_entities, lambda row: [ApplianceAutomatic(coordinator, row, "auto")])
 
 

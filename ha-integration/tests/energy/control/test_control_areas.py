@@ -146,15 +146,16 @@ def test_controller_restores_the_persisted_scope_and_owns_only_those_areas(contr
 def test_area_switches_exist_only_for_controllable_devices(monkeypatch):
     import asyncio
     from custom_components.eos_energiezentrale import switch
-    monkeypatch.setattr(switch, 'EnergySwitch', lambda coordinator, key: key)
+    monkeypatch.setattr(switch, 'EnergySwitch', lambda coordinator, key: SimpleNamespace(key=key, subentry_id=None))
     for controllable, expected in ((lambda area: area == 'vehicle', ['control_vehicle']),
                                    (lambda area: True, ['control_battery', 'control_vehicle'])):
         added = []
         coordinator = SimpleNamespace(app=SimpleNamespace(controllable=controllable), data=None,
                                       async_add_listener=lambda listener: None)
         entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=lambda remove: None)
-        asyncio.run(switch.async_setup_entry(None, entry, lambda entities: added.extend(entities)))
-        assert [key for key in added if key.startswith('control_')] == expected and 'control' in added
+        asyncio.run(switch.async_setup_entry(None, entry, lambda entities, config_subentry_id=None: added.extend(entities)))
+        keys = [entity.key for entity in added]
+        assert [key for key in keys if key.startswith('control_')] == expected and 'control' in keys
 
 
 def test_an_unchanged_release_lets_the_driver_hold_instead_of_charging_again(control):

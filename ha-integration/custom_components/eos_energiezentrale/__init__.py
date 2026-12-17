@@ -72,14 +72,20 @@ async def async_setup_entry(hass, entry):
     try:
         # A failed first refresh must also close listeners a plugin opened while reading.
         await coordinator.async_config_entry_first_refresh()
-        # Devices first: the entities then find them below the hub, in the area of the hub.
+        # Subentries and devices first: the entities then find their device below the hub, in the area
+        # of the hub and in its subentry. The platforms listen after this, so a household appliance
+        # added in the panel has its subentry and device before its entities are added.
         devices = DeviceSync(hass, coordinator)
-        devices.update()
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        entry.async_on_unload(coordinator.async_add_listener(devices.update))
         appliances = coordinator.appliance_entries
-        appliances.sync()
-        entry.async_on_unload(coordinator.async_add_listener(appliances.sync))
+
+        @callback
+        def follow():
+            appliances.sync()
+            devices.update()
+
+        follow()
+        entry.async_on_unload(coordinator.async_add_listener(follow))
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         await async_register_frontend(hass)
     except Exception:
         await coordinator.async_stop()

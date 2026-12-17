@@ -39,7 +39,7 @@ class HomeAssistantRequirements(HomeAssistantCase):
         from custom_components.eos_energiezentrale.energy.views.status import view_state
         coordinator, _ = self.controller()
         sensors = []
-        await setup_sensors(self.hass, self.entry, lambda entities:sensors.extend(entities))
+        await setup_sensors(self.hass, self.entry, lambda entities, config_subentry_id=None: sensors.extend(entities))
         sensor = next(entity for entity in sensors if entity.key == 'backup_power')
         problem = next(entity for entity in sensors if entity.key == 'problem')
         assert sensor.unique_id == self.entry.entry_id+'_backup_power'

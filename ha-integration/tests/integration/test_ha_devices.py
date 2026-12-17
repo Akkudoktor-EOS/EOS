@@ -434,3 +434,134 @@ class StorageGroup(DeviceCase):
         app.config.options['devices'] = json.dumps(self.ROWS[:1])
         await self.setup(coordinator)
         self.assertIsNone(entities.async_get(soc))
+
+
+class Subentries(DeviceCase):
+    """Each storage, vehicle and appliance is shown in its own subentry card on the integration page.
+
+    Home Assistant lists a device in the card of the subentry it belongs to; the hub card keeps only
+    the devices without a subentry ("Geräte, die nicht zu einem Untereintrag gehören")."""
+    GARAGE = {'id': 'garage', 'name': 'Garage', 'kind': 'battery', 'plugin': 'victron_modbus'}
+    CELLAR = {'id': 'cellar', 'name': 'Cellar', 'kind': 'battery', 'plugin': 'huawei_modbus'}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.hass.config_entries.async_update_entry(self.entry, version=2)
+
+    def add(self, kind, data):
+        from types import MappingProxyType
+        from homeassistant.config_entries import ConfigSubentry
+        subentry = ConfigSubentry(data=MappingProxyType(data), subentry_type=kind, title=data.get('name') or data['id'],
+                                  unique_id=f"{kind}:{data['id']}")
+        self.hass.config_entries.async_add_subentry(self.entry, subentry)
+        return subentry.subentry_id
+
+    def single(self):
+        """A single storage and a single wallbox, as an installation from before the device lists."""
+        return (self.add('storage', {'id': 'primary', 'name': '', 'legacy': {'battery_type': 'fronius',
+                                                                             'battery_parameters': '{}'}}),
+                self.add('vehicle', {'id': 'vehicle1', 'single': True, 'name': 'E-Auto', 'wallbox_type': 'nrgkick',
+                                     'wallbox_parameters': {}}))
+
+    def subentry_of(self):
+        """Subentry of every entity of the entry by its unique id, as Home Assistant stored it."""
+        return {entry.unique_id: entry.config_subentry_id
+                for entry in er.async_entries_for_config_entry(er.async_get(self.hass), self.entry.entry_id)}
+
+    def hub_card(self):
+        """Devices the integration page shows under "not belonging to a subentry"."""
+        return {next(value for domain, value in device.identifiers if domain == DOMAIN)
+                for device in dr.async_entries_for_config_entry(dr.async_get(self.hass), self.entry.entry_id)
+                if device.config_subentry_id is None}
+
+    async def test_storage_and_vehicle_are_shown_in_their_subentry_and_only_the_hub_outside(self):
+        storage, vehicle = self.single()
+        coordinator, _ = self.controller()
+        coordinator.data = {'features': {'car': True}}
+        await self.setup(coordinator)
+        self.assertEqual(self.hub_card(), {self.entry.entry_id})
+        self.assertEqual(self.device(self.key('storage_primary')).config_subentry_id, storage)
+        self.assertEqual(self.device(self.key('vehicle')).config_subentry_id, vehicle)
+        # Every entity belongs to the subentry of its device, so no device is listed twice.
+        subentries = {self.entry.entry_id: None, self.key('storage_primary'): storage, self.key('vehicle'): vehicle}
+        placement, subentry_of = self.placement(), self.subentry_of()
+        for unique_id, device in placement.items():
+            with self.subTest(entity=unique_id):
+                self.assertEqual(subentry_of[unique_id], subentries[device])
+        self.assertEqual(subentry_of[self.key('battery_soc')], storage)
+        self.assertEqual(subentry_of[self.key('target_soc')], vehicle)
+        self.assertIsNone(subentry_of[self.key('grid')])
+
+    async def test_an_existing_installation_moves_into_the_subentries_without_new_entity_ids(self):
+        storage, vehicle = self.single()
+        devices, entities = dr.async_get(self.hass), er.async_get(self.hass)
+        # Devices and entities of an earlier version, all outside of any subentry.
+        hub = devices.async_get_or_create(config_entry_id=self.entry.entry_id, identifiers={(DOMAIN, self.entry.entry_id)},
+                                          name='EOS Energiezentrale')
+        old = {name: devices.async_get_or_create(config_entry_id=self.entry.entry_id, via_device_id=hub.id,
+                                                 identifiers={(DOMAIN, self.key(name))}, name=name)
+               for name in ('storage_primary', 'vehicle')}
+        before = {name: entities.async_get_or_create(platform, DOMAIN, self.key(name), config_entry=self.entry,
+                                                      device_id=old[device].id, suggested_object_id=f'old_{name}')
+                  for platform, name, device in (('sensor', 'battery_soc', 'storage_primary'),
+                                                 ('number', 'battery_min_soc', 'storage_primary'),
+                                                 ('number', 'target_soc', 'vehicle'), ('switch', 'fast', 'vehicle'))}
+        entities.async_update_entity(before['battery_soc'].entity_id, name='Hausakku SoC')
+        removed = self.removals()
+        coordinator, _ = self.controller()
+        with self.assertNoLogs('homeassistant.helpers.frame', level='WARNING'):
+            await self.setup(coordinator)
+        # Never deleted and created again: the registry entry, its entity id and its settings stay.
+        self.assertEqual(removed, [])
+        self.assertEqual(self.hub_card(), {self.entry.entry_id})
+        self.assertEqual({name: self.device(self.key(name)).id for name in old}, {name: device.id for name, device in old.items()})
+        subentry_of = self.subentry_of()
+        for name, entry in before.items():
+            with self.subTest(key=name):
+                now = entities.async_get(entry.entity_id)
+                self.assertEqual((now.id, now.unique_id), (entry.id, entry.unique_id))
+                self.assertEqual(subentry_of[self.key(name)], storage if name.startswith('battery') else vehicle)
+        self.assertEqual(entities.async_get(before['battery_soc'].entity_id).name, 'Hausakku SoC')
+
+    async def test_a_storage_group_stays_on_the_hub_and_each_storage_in_its_subentry(self):
+        garage, cellar = self.add('storage', self.GARAGE), self.add('storage', self.CELLAR)
+        coordinator, _ = self.controller(devices=json.dumps([self.GARAGE, self.CELLAR]), wallbox_type='none')
+        await self.setup(coordinator)
+        self.assertEqual(self.hub_card(), {self.entry.entry_id})
+        subentry_of = self.subentry_of()
+        self.assertIsNone(subentry_of[self.key('battery_soc')])
+        self.assertEqual(subentry_of[self.key('storage_garage_battery_soc')], garage)
+        self.assertEqual(subentry_of[self.key('storage_cellar_battery_discharge')], cellar)
+
+    async def test_in_a_fleet_the_daily_settings_are_in_the_first_vehicle_and_the_sums_on_the_hub(self):
+        first = self.add('vehicle', Fleet.VEHICLES[0])
+        second = self.add('vehicle', Fleet.VEHICLES[1])
+        self.add('vehicle', Fleet.VEHICLES[2])
+        coordinator, app = self.controller()
+        self.fleet(app, Fleet.VEHICLES)
+        await self.setup(coordinator)
+        subentry_of = self.subentry_of()
+        for name in FLEET_PRIMARY:
+            with self.subTest(key=name):
+                self.assertEqual(subentry_of[self.key(name)], first)
+        for name in FLEET_HUB:
+            with self.subTest(key=name):
+                self.assertIsNone(subentry_of[self.key(name)])
+        self.assertEqual(subentry_of[self.key('vehicle_ev2_car_soc')], second)
+        self.assertEqual(self.device(self.key('vehicle_ev2')).config_subentry_id, second)
+
+    async def test_a_deleted_storage_subentry_takes_its_device_and_the_values_return_with_their_entity_id(self):
+        storage = self.add('storage', self.GARAGE)
+        coordinator, app = self.controller(devices=json.dumps([self.GARAGE]))
+        await self.setup(coordinator)
+        entities = er.async_get(self.hass)
+        soc = entities.async_get_entity_id('sensor', DOMAIN, self.key('battery_soc'))
+        self.hass.config_entries.async_remove_subentry(self.entry, storage)
+        await self.settle()
+        self.assertIsNone(self.device(self.key('storage_garage')))
+        # The entry is reloaded without a listed storage; the site values wait on the hub.
+        app.config.options['devices'] = json.dumps([])
+        await self.setup(coordinator)
+        self.assertEqual(entities.async_get_entity_id('sensor', DOMAIN, self.key('battery_soc')), soc)
+        self.assertIsNone(self.subentry_of()[self.key('battery_soc')])
+        self.assertEqual(self.placement()[self.key('battery_soc')], self.entry.entry_id)

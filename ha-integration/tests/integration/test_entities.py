@@ -23,7 +23,7 @@ class Entities(HomeAssistantCase):
         for platform in PLATFORMS:
             module = importlib.import_module('custom_components.eos_energiezentrale.' + platform)
             added = []
-            await module.async_setup_entry(self.hass, self.entry, added.extend)
+            await module.async_setup_entry(self.hass, self.entry, lambda entities, config_subentry_id=None: added.extend(entities))
             found[platform] = added
         return found
 

@@ -3,6 +3,13 @@
 Each entity belongs to exactly one device. Identifiers derive from the config entry and the stored id of
 the device, never from its name, so renaming keeps the device. Unique ids of entities do not depend on
 their device: moving an entity to another device keeps its entity id, history and automations.
+
+The device of a storage, vehicle or appliance belongs to its config subentry, so the integration page
+shows it in the card of that subentry; only the hub stays outside of any subentry. Home Assistant keeps
+a device in one subentry and moves it when an entity of it is added with another one, so all entities of
+a device are added with the subentry of their device (``entity.add_entities``). Deleting a subentry
+deletes its device and entities; entities of the site that sat on it get their entity id back when they
+are added again.
 """
 from dataclasses import dataclass
 import json
@@ -13,6 +20,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from ..const import DOMAIN
 from ..energy.control.drivers import BATTERY_DRIVERS, WALLBOX_DRIVERS
+from .configuration import APPLIANCE, VEHICLE, device_identifier
 
 HUB_NAME = 'EOS Energiezentrale'
 HUB_MANUFACTURER = 'Community'
@@ -163,6 +171,25 @@ def site_devices(coordinator):
                        vehicles, primary, fleet)
 
 
+def device_subentries(entry):
+    """Subentry id of every device that belongs to a subentry, by device identifier.
+
+    The hub, a storage group and the sums of a fleet belong to no subentry and are missing."""
+    result = {}
+    for subentry in entry.subentries.values():
+        kind, data = subentry.subentry_type, subentry.data
+        if not isinstance(data.get('appliance_id' if kind == APPLIANCE else 'id'), str):
+            # E.g. an appliance of the first setup that is not stored yet.
+            continue
+        identifier = device_identifier(entry.entry_id, kind, data)
+        if identifier is not None:
+            result[identifier] = subentry.subentry_id
+        if kind == VEHICLE:
+            # A single wallbox keeps its device while it runs alone, in a vehicle list it is listed by id.
+            result.setdefault(vehicle_identifier(entry.entry_id, data['id']), subentry.subentry_id)
+    return result
+
+
 def device_info(device, hub):
     """Device of an entity. The hub keeps the identity it always had; the others hang below it."""
     if device.identifier == hub.identifier:
@@ -176,8 +203,9 @@ class DeviceSync:
 
     Storages and vehicles follow the configuration, which changes with a reload; household appliances
     follow the snapshot, as they are added and removed in the panel. Devices exist before their entities,
-    so they start below the hub (Home Assistant takes the link only as a device id) and in its area.
-    Devices of deleted storages, vehicles and appliances are removed together with their entities.
+    so they start below the hub (Home Assistant takes the link only as a device id), in its area and in
+    their subentry. Devices of deleted storages, vehicles and appliances are removed together with their
+    entities.
     """
 
     def __init__(self, hass, coordinator):
@@ -189,14 +217,15 @@ class DeviceSync:
         entry_id = self.coordinator.entry.entry_id
         rows = appliance_rows(self.coordinator.data)
         appliances = None if rows is None else tuple(appliance_device(entry_id, row) for row in rows)
-        return (*devices.storages, *devices.vehicles), appliances
+        # An appliance subentry deleted on the integration page comes back with a new id.
+        return (*devices.storages, *devices.vehicles), appliances, device_subentries(self.coordinator.entry)
 
     @callback
     def update(self):
         expected = self.expected()
         if expected == self.synced:
             return
-        devices, appliances = expected
+        devices, appliances, subentries = expected
         children = (*devices, *(appliances or ()))
         registry = dr.async_get(self.hass)
         entry_id = self.coordinator.entry.entry_id
@@ -208,8 +237,11 @@ class DeviceSync:
         for device in children:
             identifier = (DOMAIN, device.identifier)
             wanted.add(identifier)
-            entry = registry.async_get_or_create(config_entry_id=entry_id, identifiers={identifier},
-                                                 name=device.name, model=device.model)
+            subentry_id = subentries.get(device.identifier)
+            if (existing := registry.async_get_device_by_identifier(identifier, entry_id)) is not None:
+                self.place(registry, existing, subentry_id)
+            entry = registry.async_get_or_create(config_entry_id=entry_id, config_subentry_id=subentry_id,
+                                                 identifiers={identifier}, name=device.name, model=device.model)
             changes = {'via_device_id': hub.id} if entry.via_device_id != hub.id else {}
             if identifier not in known and entry.area_id is None and hub.area_id is not None:
                 # Its entities were in the area of the hub so far; a new device starts there as well.
@@ -224,6 +256,19 @@ class DeviceSync:
                 self.remove(registry, entry, hub)
         self.synced = expected
 
+    def place(self, registry, device, subentry_id):
+        """Move a device with its entities into its subentry, e.g. a device of an earlier version.
+
+        The entities move first: Home Assistant deletes the entities of a device that stay in the
+        subentry the device leaves. Entity ids, unique ids and history stay the same."""
+        if device.config_subentry_id == subentry_id:
+            return
+        entities = er.async_get(self.hass)
+        for entity in er.async_entries_for_device(entities, device.id, include_disabled_entities=True):
+            if entity.config_entry_id == self.coordinator.entry.entry_id and entity.config_subentry_id != subentry_id:
+                entities.async_update_entity(entity.entity_id, config_subentry_id=subentry_id)
+        registry.async_update_device(device.id, new_config_subentry_id=subentry_id)
+
     def remove(self, registry, device, hub):
         """Remove a device with the entities that exist only for it, e.g. ``<device>_car_soc``.
 
@@ -234,6 +279,6 @@ class DeviceSync:
         owned = tuple(value + '_' for domain, value in device.identifiers if domain == DOMAIN)
         for entity in er.async_entries_for_device(entities, device.id, include_disabled_entities=True):
             if entity.config_entry_id == self.coordinator.entry.entry_id and not entity.unique_id.startswith(owned):
-                entities.async_update_entity(entity.entity_id, device_id=hub.id)
+                entities.async_update_entity(entity.entity_id, device_id=hub.id, config_subentry_id=None)
         # Every device belongs to this entry only; the entity registry removes the rest with it.
         registry.async_remove_device(device.id)

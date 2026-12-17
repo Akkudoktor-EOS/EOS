@@ -4,7 +4,8 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .bridge.devices import appliance_device, appliance_identifier, appliance_rows, device_info, site_devices
+from .bridge.devices import (appliance_device, appliance_identifier, appliance_rows, device_info, device_subentries,
+                             site_devices)
 from .const import DOMAIN
 from .energy.sdk.failures import BackendError
 
@@ -30,7 +31,10 @@ class EnergyEntity(CoordinatorEntity):
         self._attr_translation_key = key
         self._attr_entity_category = CATEGORIES.get(key)
         devices = site_devices(coordinator)
-        self._attr_device_info = device_info(device or devices.for_key(key), devices.hub)
+        device = device or devices.for_key(key)
+        self._attr_device_info = device_info(device, devices.hub)
+        # The subentry of its device; None on the hub (see ``add_entities``).
+        self.subentry_id = device_subentries(coordinator.entry).get(device.identifier)
 
     def change_source(self):
         """Who triggered the running service call: a person, an automation or script, or HA itself.
@@ -82,24 +86,41 @@ class ApplianceEntity(EnergyEntity):
             raise HomeAssistantError('Appliance change was not confirmed') from error
 
 
-def track_appliances(coordinator, entry, async_add_entities, create):
-    """Add the entities of each appliance once it appears; ``create(row)`` returns them.
+def add_entities(async_add_entities, entities):
+    """Add entities, each with the subentry of its device.
 
-    A removed appliance loses its entities together with its device (``bridge/devices.py``).
+    Home Assistant links a device to the subentry its entities are added with, and moves it when one is
+    added with another subentry; the integration page then lists the device in that subentry's card."""
+    groups = {}
+    for entity in entities:
+        groups.setdefault(entity.subentry_id, []).append(entity)
+    for subentry_id, group in groups.items():
+        async_add_entities(group, config_subentry_id=subentry_id)
+
+
+def track_appliances(coordinator, entry, async_add_entities, create):
+    """Add the entities of each appliance once it appears in its subentry; ``create(row)`` returns them.
+
+    The subentry follows the snapshot (``bridge/appliance_entries.py``) before this listener runs. A
+    removed appliance loses its entities together with its device (``bridge/devices.py``); a subentry
+    deleted on the integration page takes them as well, and they come back with its new subentry while
+    the appliance stays, e.g. because it runs.
     """
-    added = set()
+    added = {}
 
     @callback
     def update():
         rows = appliance_rows(coordinator.data)
         if rows is None:
             return
-        current = {row['id'] for row in rows}
-        added.intersection_update(current)
-        new = [row for row in rows if row['id'] not in added]
+        subentries = device_subentries(entry)
+        current = {row['id']: subentries.get(appliance_identifier(entry.entry_id, row['id'])) for row in rows}
+        for identity in set(added) - set(current):
+            del added[identity]
+        new = [row for row in rows if current[row['id']] is not None and added.get(row['id']) != current[row['id']]]
         if new:
-            added.update(row['id'] for row in new)
-            async_add_entities([entity for row in new for entity in create(row)])
+            added.update((row['id'], current[row['id']]) for row in new)
+            add_entities(async_add_entities, [entity for row in new for entity in create(row)])
 
     update()
     entry.async_on_unload(coordinator.async_add_listener(update))

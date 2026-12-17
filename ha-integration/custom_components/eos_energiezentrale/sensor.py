@@ -6,7 +6,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from .bridge.devices import names_vehicle, site_devices
 from .energy.sdk.values import instant
 from .energy.views.overview_layout import DEFAULT_ENTITIES, VEHICLE_TILE, entity_items, tile_key
-from .entity import ApplianceEntity, EnergyEntity, track_appliances
+from .entity import ApplianceEntity, EnergyEntity, add_entities, track_appliances
 
 SENSORS = {
     "solar": ("kW", "power"), "house": ("kW", "power"), "heat": ("kW", "power"),
@@ -32,7 +32,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     if len(devices.storages) > 1:
         # The group values stay on the hub; each storage shows its own reading on its device.
         entities.extend(StorageSensor(coordinator, device, key) for device in devices.storages for key in STORAGE_SENSORS)
-    async_add_entities(entities)
+    add_entities(async_add_entities, entities)
     track_appliances(coordinator, entry, async_add_entities,
                      lambda row: [ApplianceState(coordinator, row, "state"), ApplianceNextStart(coordinator, row, "next_start")])
 

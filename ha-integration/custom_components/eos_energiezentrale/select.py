@@ -1,11 +1,11 @@
 """One-time, recurring or disabled departure planning."""
 from homeassistant.components.select import SelectEntity
 
-from .entity import EnergyEntity
+from .entity import EnergyEntity, add_entities
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([ScheduleSelect(entry.runtime_data, "schedule")])
+    add_entities(async_add_entities, [ScheduleSelect(entry.runtime_data, "schedule")])
 
 
 class ScheduleSelect(EnergyEntity, SelectEntity):

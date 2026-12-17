@@ -8,6 +8,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from custom_components.eos_energiezentrale.bridge.adapter import HomeAssistantAdapter
+from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VERSION
 from custom_components.eos_energiezentrale.bridge.devices import DeviceSync
 from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.sensor import APPLIANCE_STATES
@@ -30,12 +31,17 @@ class ApplianceEntityCase(HomeAssistantCase):
         self.app.config.eos = Mock()
         self.client = WebSocketClient(self.hass)
         self.hass.states.async_set(PLUG, 'off')
+        self.hass.config_entries.async_update_entry(self.entry, version=ENTRY_VERSION)
         await self.poll(self.coordinator)
-        # As at the integration's setup: devices first, then the platforms, then the updates.
-        devices = DeviceSync(self.hass, self.coordinator)
-        devices.update()
+        # As at the integration's setup: subentries and devices first, then the platforms with their updates.
+        devices, entries = DeviceSync(self.hass, self.coordinator), self.coordinator.appliance_entries
+
+        def follow():
+            entries.sync()
+            devices.update()
+        follow()
+        self.coordinator.async_add_listener(follow)
         self.platforms = await self.add_platforms(*KEYS)
-        self.coordinator.async_add_listener(devices.update)
 
     async def send(self, **values):
         answer = await self.client.request('appliances', values)
@@ -161,6 +167,62 @@ class ApplianceEntities(ApplianceEntityCase):
         (row,) = await self.send(save=DISHWASHER)
         await self.settle()
         self.assertIsNotNone(self.entity('switch', row['id'], 'auto'))
+
+
+class ApplianceSubentry(ApplianceEntityCase):
+    """The appliance device is shown in the card of its subentry, not as a device outside of any subentry."""
+
+    def subentry(self, identity):
+        return self.coordinator.appliance_entries.subentries().get(identity)
+
+    async def test_the_device_and_entities_of_an_appliance_belong_to_its_subentry(self):
+        (row,) = await self.send(save=DISHWASHER)
+        await self.settle()
+        subentry = self.subentry(row['id'])
+        self.assertIsNotNone(subentry)
+        self.assertEqual(self.device(row['id']).config_subentry_id, subentry.subentry_id)
+        registry = er.async_get(self.hass)
+        for platform, keys in KEYS.items():
+            for key in keys:
+                with self.subTest(key=key):
+                    entry = registry.async_get(registry.async_get_entity_id(platform, DOMAIN, self.unique_id(row['id'], key)))
+                    self.assertEqual(entry.config_subentry_id, subentry.subentry_id)
+
+    async def test_a_running_appliance_deleted_on_the_integration_page_comes_back_with_its_entities(self):
+        calls = []
+
+        async def switch(call):
+            calls.append(call.service)
+            self.hass.states.async_set(call.data['entity_id'], 'on' if call.service == 'turn_on' else 'off')
+        for service in ('turn_on', 'turn_off'):
+            self.hass.services.async_register('input_boolean', service, switch)
+        (row,) = await self.send(save=DISHWASHER)
+        await self.send(schedule=row['id'])
+        await self.settle()
+        _, desired = self.app.config.eos.set_home_appliances.call_args.args
+        (resource,) = desired
+        now = datetime.now(timezone.utc)
+        self.app.plan = {'generated_at': now.isoformat(), 'instructions': [
+            {'type': 'DDBCInstruction', 'resource_id': resource, 'execution_time': (now + timedelta(minutes=at)).isoformat(),
+             'operation_mode_id': mode, 'operation_mode_factor': 1} for at, mode in ((-1, 'RUN'), (119, 'OFF'))]}
+        await self.poll(self.coordinator)
+        await self.settle()
+        self.assertEqual((self.coordinator.data['appliances'][0]['state'], calls), ('running', ['turn_on']))
+        entity_id = self.entity('switch', row['id'], 'auto').entity_id
+        # Home Assistant deletes the subentry with its device and entities; the running appliance is kept.
+        self.hass.config_entries.async_remove_subentry(self.entry, self.subentry(row['id']).subentry_id)
+        await self.coordinator.appliance_entries.async_entry_changed()
+        await self.settle()
+        self.assertEqual([item['id'] for item in self.coordinator.data['appliances']], [row['id']])
+        await self.poll(self.coordinator)
+        await self.settle()
+        subentry = self.subentry(row['id'])
+        self.assertIsNotNone(subentry)
+        self.assertEqual(self.device(row['id']).config_subentry_id, subentry.subentry_id)
+        entity = self.entity('switch', row['id'], 'auto')
+        self.assertIsNotNone(entity)
+        self.assertEqual(entity.entity_id, entity_id)
+        self.assertEqual(er.async_get(self.hass).async_get(entity_id).config_subentry_id, subentry.subentry_id)
 
 
 class UnreadableAppliances(HomeAssistantCase):

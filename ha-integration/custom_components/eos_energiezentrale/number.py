@@ -3,7 +3,7 @@ from homeassistant.components.number import NumberDeviceClass, NumberEntity, Num
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTime
 
 from .energy.control.appliances import MAX_DURATION_MIN, STEP_MIN
-from .entity import ApplianceEntity, EnergyEntity, track_appliances
+from .entity import ApplianceEntity, EnergyEntity, add_entities, track_appliances
 
 NUMBERS = {"target_soc": (1, 100, "%"), "pv_target_soc": (1, 100, "%"),
            "battery_min_soc": (0, 99, "%"), "battery_max_soc": (1, 100, "%"),
@@ -14,7 +14,7 @@ NUMBERS = {"target_soc": (1, 100, "%"), "pv_target_soc": (1, 100, "%"),
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    async_add_entities(EnergyNumber(coordinator, key) for key in NUMBERS)
+    add_entities(async_add_entities, [EnergyNumber(coordinator, key) for key in NUMBERS])
     track_appliances(coordinator, entry, async_add_entities,
                      lambda row: [ApplianceEnergy(coordinator, row, "energy"), ApplianceDuration(coordinator, row, "duration")])
 

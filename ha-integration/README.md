@@ -1101,12 +1101,16 @@ jeweils „verbunden über“ EOS Energiezentrale. Ein Speicher heißt wie in de
 der Fahrzeugliste; als Modell steht das Plugin des Speichers bzw. der Wallbox des Fahrzeugs. Ein
 Speicher, der vor der Geräteliste eingerichtet wurde, heißt wie sein Plugin. Wechselrichter ohne
 Speicher erhalten kein eigenes Gerät. Ein neues Gerät übernimmt beim Anlegen den Bereich des Geräts
-EOS Energiezentrale. Wird ein Speicher oder Fahrzeug aus der Konfiguration entfernt, verschwindet
-sein Gerät beim Neuladen der Integration mit den Entitäten, die nur zu ihm gehören (etwa die Sensoren
-eines Fahrzeugs der Fahrzeugliste). Speicherwerte und Ladeeinstellungen behalten ihre Entity-ID und
-wechseln zum neuen Gerät, zum Beispiel beim Wechsel von einer Wallbox zur Fahrzeugliste. Haushaltsgeräte erscheinen und
+EOS Energiezentrale. Auf der Seite der Integration steht jedes dieser Geräte in der Karte seines
+Eintrags („Hausakku – Speicher“, „E-Auto – Fahrzeug“, „Geschirrspüler – Haushaltsgerät“); unter
+„Geräte, die nicht zu einem Untereintrag gehören“ bleibt nur EOS Energiezentrale. Wird ein Speicher
+oder Fahrzeug aus der Konfiguration entfernt, verschwindet sein Gerät mit den Entitäten, die an ihm
+hängen (etwa die Sensoren eines Fahrzeugs der Fahrzeugliste). Speicherwerte und Ladeeinstellungen
+wechseln beim Neuladen zum neuen Gerät oder zu EOS Energiezentrale und erhalten dabei ihre bisherige
+Entity-ID zurück, zum Beispiel beim Wechsel von einer Wallbox zur Fahrzeugliste. Haushaltsgeräte erscheinen und
 verschwinden mit ihren Entitäten sofort, wenn sie im Panel angelegt oder entfernt werden; ist die
-gespeicherte Geräteliste unlesbar, bleiben ihre Geräte und Entitäten bestehen.
+gespeicherte Geräteliste unlesbar, bleiben ihre Geräte und Entitäten bestehen. Ein laufendes
+Haushaltsgerät lässt sich nicht löschen: sein Eintrag kommt mit Gerät und Entitäten zurück.
 
 Die Entitäten hängen an dem Gerät, das sie beschreiben. Ihre eindeutige ID und ihre Entity-ID bleiben
 dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.

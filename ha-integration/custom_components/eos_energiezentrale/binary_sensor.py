@@ -1,12 +1,12 @@
 """Availability of the current plan and controller errors."""
 from homeassistant.components.binary_sensor import BinarySensorEntity
 
-from .entity import EnergyEntity
+from .entity import EnergyEntity, add_entities
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities(EnergyBinarySensor(entry.runtime_data, key)
-                       for key in ("plan_current", "problem", "release_pending", "battery_limits_confirmed", "backup_power"))
+    add_entities(async_add_entities, [EnergyBinarySensor(entry.runtime_data, key) for key in
+                                      ("plan_current", "problem", "release_pending", "battery_limits_confirmed", "backup_power")])
 
 
 class EnergyBinarySensor(EnergyEntity, BinarySensorEntity):

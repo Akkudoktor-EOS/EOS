@@ -114,3 +114,5 @@ class ApplianceEntries:
         (self.known if self.known is not None else set()).add(identity)
         self.hass.config_entries.async_update_subentry(
             self.entry, subentry, data={'appliance_id': identity}, unique_id=unique_id(APPLIANCE, identity))
+        # Its device and entities wait for the subentry (``bridge/devices.py``); place them now.
+        self.coordinator.async_update_listeners()
