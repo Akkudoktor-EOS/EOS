@@ -1202,6 +1202,10 @@ dieses Jahr) und je Verbraucher bzw. Fahrzeug, z. B. *Kosten diesen Monat Wärme
   beim Netzfenster, die Ersparnis des Autos bei *Ersparnis ohne Auto*.
 - *Kosten gestern/Vormonat/Vorjahr* zeigen den ganzen Vorzeitraum, *Kostenprognose* eine
   Hochrechnung (frühestens nach etwa einem Tag bzw. zwölf Tagen).
+- *Voll oder leer um* am Speicher zeigt die Minute und ändert sich erst, wenn sich die Prognose
+  um mindestens 5 Minuten verschiebt oder zwischen voll, leer und gleichbleibend wechselt; ist der
+  Zeitpunkt schon erreicht, bleibt er stehen, statt der Uhr zu folgen. So entsteht im Logbuch des
+  Speichers nicht bei jeder Aktualisierung ein Eintrag.
 - Heutige und aktuelle Werte folgen jeder Aktualisierung. Monats-, Jahres- und
   Vergleichswerte berechnet das Backend nur für aktivierte Sensoren, im Hintergrund
   alle 15 Minuten und außerhalb der Gerätesteuerung; ein neu aktivierter Sensor erhält

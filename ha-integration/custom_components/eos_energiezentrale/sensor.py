@@ -1,5 +1,5 @@
 """Native metering, SoC estimates, EOS modes and every value of the start page tiles."""
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 
@@ -27,7 +27,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     data = coordinator.data or {}
     for item in entity_items(data.get("features"), data.get("vehicles")):
         fields = ("range_km", "reached_at") if item["id"] == "vehicle" else (None,)
-        entities.extend(TileSensor(coordinator, item, field) for field in fields)
+        kind = BatteryOutlookSensor if item["id"] == "battery_outlook" else TileSensor
+        entities.extend(kind(coordinator, item, field) for field in fields)
     devices = site_devices(coordinator)
     if len(devices.storages) > 1:
         # The group values stay on the hub; each storage shows its own reading on its device.
@@ -158,6 +159,44 @@ class TileSensor(EnergyEntity, SensorEntity):
     def extra_state_attributes(self):
         field = self.spec[0]
         return {key: value for key, value in self.value.items() if key not in ("available", field) and value is not None} or None
+
+
+# "Voll oder leer um" keeps its time while the forecast moves by less than this.
+OUTLOOK_HOLD_S = 300
+
+
+class BatteryOutlookSensor(TileSensor):
+    """When the storage is full or empty next, as a calm timestamp.
+
+    Each new state is a logbook entry of the storage. The time is rounded down to the minute and kept
+    while the forecast moves it by less than ``OUTLOOK_HOLD_S`` and while it is already due: reached
+    within the current forecast row, the time is "now" at every poll. A new state follows a real move
+    and a change between full, empty and steady. The SoC of a steady storage is left out, as it changes
+    with every poll and the SoC sensor shows it.
+    """
+    held = None
+
+    @property
+    def native_value(self):
+        value = super().native_value
+        if value is None:
+            self.held = None
+            return None
+        value = value.replace(second=0, microsecond=0)
+        state, held = self.value.get("state"), self.held
+        if held is not None and held[0] == state:
+            due = datetime.now(timezone.utc)
+            if abs(value - held[1]) < timedelta(seconds=OUTLOOK_HOLD_S) or (value <= due and held[1] <= due):
+                return held[1]
+        self.held = (state, value)
+        return value
+
+    @property
+    def extra_state_attributes(self):
+        attributes = super().extra_state_attributes or {}
+        if attributes.get("state") == "steady":
+            attributes.pop("soc", None)
+        return attributes or None
 
 
 class EnergySensor(EnergyEntity, SensorEntity):

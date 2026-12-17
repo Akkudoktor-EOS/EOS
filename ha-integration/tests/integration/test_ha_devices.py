@@ -1,5 +1,6 @@
 """Devices in Home Assistant: the EOS hub, every storage and every vehicle, read from HA's registries."""
 import asyncio
+from datetime import datetime, timedelta, timezone
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -628,3 +629,69 @@ class Subentries(DeviceCase):
         self.assertEqual(entities.async_get_entity_id('sensor', DOMAIN, self.key('battery_soc')), soc)
         self.assertIsNone(self.subentry_of()[self.key('battery_soc')])
         self.assertEqual(self.placement()[self.key('battery_soc')], self.entry.entry_id)
+
+
+
+class BatteryOutlook(DeviceCase):
+    """"Voll oder leer um" is a timestamp: every new state is a logbook entry of the storage device."""
+    START = datetime(2026, 12, 17, 12, 0, 7, tzinfo=timezone.utc)
+
+    async def changes(self, polls):
+        """Poll once per ``(seconds after START, forecast SoC by minutes after START)``.
+
+        Returns the written states and every state change after the first poll."""
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        entity_id = er.async_get(self.hass).async_get_entity_id('sensor', DOMAIN, self.key('tile_battery_outlook::'))
+        changes = []
+
+        @callback
+        def listen(event):
+            if event.data['entity_id'] == entity_id and event.data['old_state'] is not None \
+                    and event.data['old_state'].state != event.data['new_state'].state:
+                changes.append(event.data['new_state'].state)
+        self.hass.bus.async_listen('state_changed', listen)
+        states = []
+        with patch('custom_components.eos_energiezentrale.bridge.overview.datetime') as clock, \
+                patch('custom_components.eos_energiezentrale.sensor.datetime') as own_clock:
+            for seconds, forecast in polls:
+                now = self.START + timedelta(seconds=seconds)
+                clock.now.side_effect = own_clock.now.side_effect = lambda zone=None, now=now: now.astimezone(zone)
+                rows = [{'time': (self.START + timedelta(minutes=minutes)).isoformat(), 'battery_soc': soc}
+                        for minutes, soc in forecast]
+                coordinator.async_set_updated_data({'live': {'battery_soc': 50.0 + seconds / 1000},
+                                                    'settings': {'battery_min_soc': 10, 'battery_max_soc': 95},
+                                                    'forecast': rows})
+                await self.hass.async_block_till_done()
+                states.append(self.hass.states.get(entity_id))
+                if len(states) == 1:
+                    # From "unknown" at the start to the first value.
+                    changes.clear()
+        return states, changes
+
+    def at(self, minutes):
+        return (self.START.replace(second=0) + timedelta(minutes=minutes)).isoformat(timespec='seconds')
+
+    async def test_a_time_that_follows_the_clock_does_not_change_the_state_every_poll(self):
+        # Full within the current forecast row (from minute -10): the time is "now" at every poll, 15 s apart.
+        states, changes = await self.changes([(15 * poll, [(-10, 95)]) for poll in range(60)])
+        self.assertEqual(changes, [])
+        self.assertEqual(states[0].state, self.at(0))
+        self.assertEqual(states[0].attributes['state'], 'full')
+
+    async def test_a_forecast_that_moves_by_minutes_keeps_its_time(self):
+        states, changes = await self.changes([(0, [(120, 95)]), (15, [(124, 95)]), (30, [(117, 95)])])
+        self.assertEqual(changes, [])
+        self.assertEqual(states[-1].state, self.at(120))
+
+    async def test_a_real_move_and_a_flip_between_full_and_empty_are_written(self):
+        states, changes = await self.changes([(0, [(120, 95)]), (15, [(150, 95)]), (30, [(151, 10)]), (45, [(60, 50)]),
+                                              (60, [(120, 95)])])
+        self.assertEqual(changes, [self.at(150), self.at(151), 'unknown', self.at(120)])
+        self.assertEqual(states[2].attributes['state'], 'empty')
+
+    async def test_the_changing_state_of_charge_of_a_steady_storage_writes_nothing(self):
+        states, _ = await self.changes([(seconds, [(60, 50)]) for seconds in (0, 15, 30)])
+        self.assertEqual({state.last_updated for state in states}, {states[0].last_updated})
+        self.assertEqual(states[0].attributes['state'], 'steady')
+        self.assertNotIn('soc', states[0].attributes)
