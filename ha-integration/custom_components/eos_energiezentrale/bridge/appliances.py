@@ -75,6 +75,7 @@ class ApplianceService:
             appliances.reserved = self.reserved() | self.own
             appliances.paused = self.backup_operation(now)
             appliances.free_w = self.free_import(now)
+            appliances.limit_w = self.app.config.options.get('grid_limit_w')
             appliances.tick(self.app.ha, plan, now)
             self.app.appliance_reserve_w = appliances.reserve_w(now)
             self.coordinator.issue_log.update('appliances_command', [

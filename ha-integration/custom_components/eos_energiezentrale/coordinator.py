@@ -123,7 +123,7 @@ class EnergyCoordinator(DataUpdateCoordinator):
                 result['pv_price_ct'] = None
                 if isinstance(self.app, Controller):
                     self.app.record_failure("accounting", error)
-            # Appliances come after storage and vehicles and never affect their control.
+            # Appliances come after storage and vehicles and only reserve import for a start.
             result['appliances'] = self.appliances.tick(now)
             result['appliances_status'] = self.appliances.status()
             # Read the start page layout here, in the executor; the presentation only uses it.

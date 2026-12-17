@@ -186,7 +186,7 @@ class Appliances:
         # In backup power operation nothing is started automatically; set by the caller.
         self.paused = False
         # Grid import still free for automatic starts in W, None without a limit; set by the caller.
-        self.free_w = None
+        self.free_w = self.limit_w = None
         # Planned starts that wait for free import, and started loads the meter may not show yet.
         self.waiting = set()
         self.unmeasured = {}
@@ -452,10 +452,15 @@ class Appliances:
         return sum(watts for identity, (watts, _) in self.unmeasured.items() if identity != without)
 
     def reserve_w(self, now):
-        """Import that storage and vehicle charging leave free for starts waiting or under way."""
+        """Import that storage and vehicle charging leave free for starts waiting or under way.
+
+        An appliance above the whole grid limit needs PV surplus to start. The others could be held
+        back for its whole planned window without any, so it waits without a reservation.
+        """
         unmeasured = self._unmeasured_w(now)
-        return unmeasured + sum(average_w(row['config']) for row in self.rows or []
-                                if row['config']['id'] in self.waiting - self.unmeasured.keys())
+        waiting = [average_w(row['config']) for row in self.rows or []
+                   if row['config']['id'] in self.waiting - self.unmeasured.keys()]
+        return unmeasured + sum(watts for watts in waiting if self.limit_w is None or watts <= self.limit_w)
 
     def _due(self, identity, now):
         last = self.retry_at.get(identity)

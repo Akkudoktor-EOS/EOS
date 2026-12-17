@@ -1196,6 +1196,8 @@ Möglich sind acht Geräte. Nach einer Änderung erscheint der Termin mit dem n�
   Prüfung am Gerät.
 - **Netzbezugsgrenze:** Ein automatischer Start wartet, bis die mittlere Leistung des Geräts (Energie
   geteilt durch Laufzeit) noch unter `grid_limit_w` passt; Speicher und Fahrzeuge machen dafür Platz.
+  Braucht das Gerät mehr als die ganze Grenze, startet es nur mit PV-Überschuss und hält bis dahin
+  niemanden zurück.
   Fehlt ein frischer Netzmesswert, wartet er ebenfalls. Ist gar kein Netzzähler eingerichtet, wird
   nicht geprüft. Ein Start von Hand bleibt immer möglich.
 - **Ende:** Nach der Laufzeit wird der Schalter ausgeschaltet, bis er „aus“ meldet. Mit Leistungssensor

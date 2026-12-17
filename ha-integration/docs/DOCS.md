@@ -111,7 +111,8 @@ neu (`WallboxDriver.restarts`, siehe [PLUGINS.md](PLUGINS.md)), zählt das wie e
 Haushaltsgeräte mit automatischem Start (siehe [README.md](../README.md)) starten nur, wenn ihre
 mittlere Leistung noch in die Grenze passt. Wartet ein Start oder ist ein gestartetes Gerät noch
 nicht am Zähler sichtbar (bis 60 s), lassen Speicher und Fahrzeuge dessen Leistung frei
-(`bridge/appliances.py`, `Controller.appliance_reserve_w`).
+(`bridge/appliances.py`, `Controller.appliance_reserve_w`). Ein Gerät über der ganzen Grenze wartet
+auf PV-Überschuss, ohne Leistung zu reservieren.
 
 Nahe der Grenze schwankt die Hauslast von Zyklus zu Zyklus. Jede neue Netzladeleistung ist
 ein Gerätebefehl, Start und Stopp der Zwangsladung sind bei manchen Speichern (z. B. Huawei)

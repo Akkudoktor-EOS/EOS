@@ -736,6 +736,15 @@ class TestImportLimit:
         cycle(appliances, home, plan(run_id(appliances), NOW, NOW + hours(2), NOW), NOW + timedelta(seconds=10))
         assert home.commands == [(SWITCH, True)]
 
+    def test_an_appliance_above_the_whole_limit_waits_without_holding_others_back(self, directory):
+        appliances, _, home = self.due(directory, 500)
+        appliances.limit_w = 500
+        assert home.commands == [] and appliances.reserve_w(NOW) == 0
+        # PV surplus of 100 W on top of the limit lets it start; then its power is reserved.
+        appliances.free_w = 600
+        cycle(appliances, home, plan(run_id(appliances), NOW, NOW + hours(2), NOW), NOW + timedelta(seconds=10))
+        assert home.commands == [(SWITCH, True)] and appliances.reserve_w(NOW + timedelta(seconds=10)) == 600
+
     def test_a_started_load_counts_until_the_meter_can_show_it(self, directory):
         appliances, _, home = self.due(directory, 600)
         assert home.commands == [(SWITCH, True)]
