@@ -15,6 +15,7 @@ from typing import Any, Optional, Sequence
 import numpy as np
 from loguru import logger
 
+from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.models.thermal import clip_heat_plan
 from akkudoktoreos.optimization.kernel.problem import Plan
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
@@ -108,7 +109,7 @@ def devices_of(task: PlanningTask, ids: Sequence[str]) -> list[DeviceRef]:
     ids = [name for name in ids if name in known or name not in left_out]
     unknown = [name for name in ids if name not in known]
     if unknown:
-        raise ValueError(
+        raise PlanningRejection(
             f"Unknown devices in changed_devices: {sorted(unknown)}; planned devices are "
             f"{sorted(known)}."
         )

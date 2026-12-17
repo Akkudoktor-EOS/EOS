@@ -128,6 +128,7 @@ def test_a_response_that_fails_publishes_nothing(
     fault: Callable[[pytest.MonkeyPatch], None],
     status: int,
     title: str,
+    config_eos: ConfigEOS,
     client: TestClient,
     ems_world: Any,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -145,6 +146,12 @@ def test_a_response_that_fails_publishes_nothing(
     assert answer.status_code == status and answer.json()["title"] == title
     assert answer.headers["content-type"] == "application/problem+json"
     assert MADE_UP not in answer.text
+    output = config_eos.general.data_output_path
+    assert output is not None
+    identifier = answer.json()["report_id"]
+    content = (output / "ems-reports" / f"{identifier}.json").read_text()
+    assert json.loads(content)["report_id"] == identifier
+    assert MADE_UP not in content
     if status == 503:
         assert MADE_UP not in "".join(messages)
     assert all(now is then for now, then in zip(published(ems_world), before))

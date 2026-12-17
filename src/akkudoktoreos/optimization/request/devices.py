@@ -15,6 +15,7 @@ import pandas as pd
 from loguru import logger
 
 from akkudoktoreos.core.coreabc import ConfigMixin, MeasurementMixin
+from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.appliancehistory import (
     MAX_EXACT_APPLIANCES,
     MAX_EXACT_CYCLES,
@@ -156,12 +157,12 @@ def configured_devices(config: Any) -> dict[str, list[Any]]:
         entries = list((getattr(devices, name) or {}).values())
         maximum = getattr(devices, "max_" + name)
         if maximum is not None and len(entries) > maximum:
-            raise ValueError(f"devices.{name} exceeds configured maximum {maximum}.")
+            raise PlanningRejection(f"devices.{name} exceeds configured maximum {maximum}.")
         groups[name] = entries
     groups["heat_sources"] = list((devices.heat_sources or {}).values())
     ids = [device.device_id for entries in groups.values() for device in entries]
     if len(ids) != len(set(ids)):
-        raise ValueError("Configured device IDs must be unique across device groups.")
+        raise PlanningRejection("Configured device IDs must be unique across device groups.")
     return groups
 
 
@@ -557,7 +558,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         grid = self.grid
         window = self.vehicle_available.get(device.device_id)
         if window is not None and len(window) != grid.control_slots:
-            raise ValueError(
+            raise PlanningRejection(
                 f"Plug-in times of {device.device_id} need {grid.control_slots} values "
                 f"(one per slot), got {len(window)}."
             )
@@ -648,10 +649,10 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         batteries, vehicles = groups["batteries"], groups["electric_vehicles"]
         unknown = set(self.soc) - {device.device_id for device in batteries + vehicles}
         if unknown:
-            raise ValueError(f"SoC supplied for unconfigured devices: {sorted(unknown)}.")
+            raise PlanningRejection(f"SoC supplied for unconfigured devices: {sorted(unknown)}.")
         unknown = set(self.vehicle_available) - {device.device_id for device in vehicles}
         if unknown:
-            raise ValueError(
+            raise PlanningRejection(
                 f"Plug-in times supplied for unconfigured vehicles: {sorted(unknown)}."
             )
         result = ElectricDevices()
@@ -734,7 +735,7 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             names = ", ".join(
                 f"devices.electric_vehicles.{device_id}.soc_value_steps" for device_id, _ in valued
             )
-            raise ValueError(
+            raise PlanningRejection(
                 f"{names}: the amounts are too large for the capacity of the vehicles. Check them "
                 "and the capacities (profile_adjustment.nominal_capacity_wh or the battery "
                 "profile)."
@@ -745,13 +746,13 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         for device in groups["inverters"]:
             battery_id = device.battery_id
             if battery_id is not None and battery_id not in index_of:
-                raise ValueError(
+                raise PlanningRejection(
                     f"Inverter {device.device_id} refers to battery {battery_id!r}, "
                     f"which is not configured in devices.batteries."
                 )
             if battery_id is not None:
                 if battery_id in attached:
-                    raise ValueError(f"Battery {battery_id} has more than one inverter.")
+                    raise PlanningRejection(f"Battery {battery_id} has more than one inverter.")
                 attached.add(battery_id)
             # The derating of the inverter profile applies at the measured ambient
             # temperature, 45 degC without a measurement.
@@ -777,10 +778,10 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             )
             result.inverter_ids.append(device.device_id)
         if not result.inverters:
-            raise ValueError("Configure an inverter to model PV and grid energy flows.")
+            raise PlanningRejection("Configure an inverter to model PV and grid energy flows.")
         missing = [i for i in result.battery_ids if i not in attached]
         if missing:
-            raise ValueError(
+            raise PlanningRejection(
                 f"Battery {missing[0]} has no inverter: set battery_id of an inverter to it."
             )
 

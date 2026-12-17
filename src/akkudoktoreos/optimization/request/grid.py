@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
+from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.utils.datetimeutil import DateTime, to_duration
 
@@ -102,15 +103,15 @@ def build_time_grid(
             prediction horizon.
     """
     if interval_seconds not in (900, 3600):
-        raise ValueError(
+        raise PlanningRejection(
             f"The optimization interval must be 900 or 3600 s, not {interval_seconds}."
         )
     if prediction_hours is None or prediction_hours <= 0:
-        raise ValueError("Configure a positive prediction horizon.")
+        raise PlanningRejection("Configure a positive prediction horizon.")
     per_hour = 3600 // interval_seconds
     control = horizon_hours * per_hour
     if control <= 0:
-        raise ValueError("Forecast does not cover the positive control horizon.")
+        raise PlanningRejection("Forecast does not cover the positive control horizon.")
     budget = max(0, int(prediction_hours * per_hour) - control)
     origin = start.start_of("day")
     return TimeGrid(
@@ -238,14 +239,14 @@ def slice_forecasts(
     )
     length = min(len(pv), len(load), len(prices), len(tariffs))
     if not length:
-        raise ValueError("Forecast series must be nonempty.")
+        raise PlanningRejection("Forecast series must be nonempty.")
     pv, load, prices, tariffs = (
         np.asarray(v[:length], dtype=float) for v in (pv, load, prices, tariffs)
     )
     first = grid.first
     last = first + grid.control_slots
     if length < last:
-        raise ValueError("Forecast does not cover the positive control horizon.")
+        raise PlanningRejection("Forecast does not cover the positive control horizon.")
     for name, values in (
         ("PV", pv),
         ("load", load),
@@ -256,13 +257,13 @@ def slice_forecasts(
         if missing:
             left = grid.origin.add(seconds=missing[0] * grid.interval_seconds)
             right = left.add(seconds=grid.interval_seconds)
-            raise ValueError(
+            raise PlanningRejection(
                 f"Missing or invalid {name} within the control horizon. "
                 f"First invalid interval: [{left.isoformat()}, {right.isoformat()}); "
                 f"{len(missing)} invalid interval(s)."
             )
     if any(value < 0 for values in (pv, load) for value in values[first:last]):
-        raise ValueError("PV and load energy must be nonnegative.")
+        raise PlanningRejection("PV and load energy must be nonnegative.")
     requested = grid.control_slots + grid.requested_tail_slots
     available = requested
     for values, nonnegative in ((load, True), (pv, True), (prices, False), (tariffs, False)):
