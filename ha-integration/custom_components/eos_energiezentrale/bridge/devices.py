@@ -78,6 +78,20 @@ def appliance_identifier(entry_id, identity):
     return f'{entry_id}_appliance_{identity}'
 
 
+def appliance_rows(data):
+    """The household appliances of a snapshot; None while they are unknown, e.g. with an unreadable file.
+
+    Unknown appliances keep their devices and entities: a damaged file must not delete them."""
+    if not isinstance(data, dict) or not isinstance(data.get('appliances'), list) \
+            or data.get('appliances_status') == 'unreadable':
+        return None
+    return [row for row in data['appliances'] if isinstance(row, dict) and isinstance(row.get('id'), str)]
+
+
+def appliance_device(entry_id, row):
+    return Device(appliance_identifier(entry_id, row['id']), str(row.get('name') or row['id']))
+
+
 def plugin_name(registry, identifier):
     info = getattr(registry.get(identifier), 'info', None)
     return getattr(info, 'name', None)
@@ -152,9 +166,10 @@ def device_info(device, hub):
 class DeviceSync:
     """Keeps the device registry in line with the configuration and removes devices that are gone.
 
-    Entities register their device themselves; this adds the link to the hub, which Home Assistant only
-    accepts as a device id, and removes the devices of deleted storages and vehicles together with their
-    entities.
+    Storages and vehicles follow the configuration, which changes with a reload; household appliances
+    follow the snapshot, as they are added and removed in the panel. Devices exist before their entities,
+    so they start below the hub (Home Assistant takes the link only as a device id) and in its area.
+    Devices of deleted storages, vehicles and appliances are removed together with their entities.
     """
 
     def __init__(self, hass, coordinator):
@@ -163,13 +178,18 @@ class DeviceSync:
 
     def expected(self):
         devices = site_devices(self.coordinator)
-        return (*devices.storages, *devices.vehicles)
+        entry_id = self.coordinator.entry.entry_id
+        rows = appliance_rows(self.coordinator.data)
+        appliances = None if rows is None else tuple(appliance_device(entry_id, row) for row in rows)
+        return (*devices.storages, *devices.vehicles), appliances
 
     @callback
     def update(self):
-        children = self.expected()
-        if children == self.synced:
+        expected = self.expected()
+        if expected == self.synced:
             return
+        devices, appliances = expected
+        children = (*devices, *(appliances or ()))
         registry = dr.async_get(self.hass)
         entry_id = self.coordinator.entry.entry_id
         hub = registry.async_get_or_create(config_entry_id=entry_id, identifiers={(DOMAIN, entry_id)},
@@ -188,8 +208,11 @@ class DeviceSync:
                 changes['area_id'] = hub.area_id
             if changes:
                 registry.async_update_device(entry.id, **changes)
+        unknown = f'{entry_id}_appliance_' if appliances is None else None
         for entry in dr.async_entries_for_config_entry(registry, entry_id):
+            if unknown and any(domain == DOMAIN and value.startswith(unknown) for domain, value in entry.identifiers):
+                continue
             if not entry.identifiers & wanted:
                 # Every device belongs to this entry only; the entity registry removes its entities with it.
                 registry.async_remove_device(entry.id)
-        self.synced = children
+        self.synced = expected

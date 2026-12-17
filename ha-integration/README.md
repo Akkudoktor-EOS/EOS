@@ -1063,13 +1063,15 @@ in `control.json` gespeichert; fehlt diese Datei bei der erstmaligen Einrichtung
 ### Geräte in Home Assistant
 
 Unter **Einstellungen → Geräte & Dienste → EOS Energiezentrale** erscheinen neben dem Gerät
-**EOS Energiezentrale** jeder Speicher und jedes Fahrzeug als eigenes Gerät, jeweils
-„verbunden über“ EOS Energiezentrale. Ein Speicher heißt wie in der Geräteliste, ein Fahrzeug wie in
+**EOS Energiezentrale** jeder Speicher, jedes Fahrzeug und jedes Haushaltsgerät als eigenes Gerät,
+jeweils „verbunden über“ EOS Energiezentrale. Ein Speicher heißt wie in der Geräteliste, ein Fahrzeug wie in
 der Fahrzeugliste; als Modell steht das Plugin des Speichers bzw. der Wallbox des Fahrzeugs. Ein
 Speicher, der vor der Geräteliste eingerichtet wurde, heißt wie sein Plugin. Wechselrichter ohne
 Speicher erhalten kein eigenes Gerät. Ein neues Gerät übernimmt beim Anlegen den Bereich des Geräts
 EOS Energiezentrale. Wird ein Speicher oder Fahrzeug aus der Konfiguration entfernt, verschwindet
-sein Gerät beim Neuladen der Integration mit seinen Entitäten.
+sein Gerät beim Neuladen der Integration mit seinen Entitäten. Haushaltsgeräte erscheinen und
+verschwinden mit ihren Entitäten sofort, wenn sie im Panel angelegt oder entfernt werden; ist die
+gespeicherte Geräteliste unlesbar, bleiben ihre Geräte und Entitäten bestehen.
 
 Die Entitäten hängen an dem Gerät, das sie beschreiben. Ihre eindeutige ID und ihre Entity-ID bleiben
 dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.
@@ -1081,6 +1083,7 @@ dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.
 | Standard-/Schnelllade-Ziel-SoC (`target_soc`), PV-Ziel-SoC (`pv_target_soc`), PV-Überschussladen (`pv`), Schnellladen (`fast`), Phasenautomatik (`phase_auto`), Abfahrtsplanung (`schedule`), Einmalige und Wiederkehrende Abfahrt (`departure`, `departure_time`) | das Fahrzeug der einzigen Wallbox; mit Fahrzeugliste das erste Fahrzeug mit Wallbox, dessen Einstellungen sie ändern |
 | Je Fahrzeug der Fahrzeugliste: Ladeleistung, SoC, SoC-Faktor, EOS-Modus, Ladestatus (`vehicle_<id>_<schlüssel>`) | dieses Fahrzeug |
 | Kachelsensoren Reichweite und Ladeziel (`tile_vehicle:…_range_km`, `…_reached_at`) | ihr Fahrzeug; mit mehreren Fahrzeugen ohne eigenes Fahrzeug EOS Energiezentrale |
+| Je Haushaltsgerät: Automatik erlauben, Status, Nächster geplanter Start, Verbrauch je Lauf, Laufzeit (`appliance_<id>_<schlüssel>`) | dieses Haushaltsgerät |
 | Solarleistung, Haus ohne Auto und Wärmepumpe, Wärmepumpenleistung, Netzbezug / Einspeisung, Haus gesamt, Bezugspreis, Energiesteuerung (`control`), PV-Einspeisereserve (`reserve_w`), Regelintervall (`regulation_interval_s`), EOS-Plan aktuell, Reglerstörung, Gerätefreigabe ausstehend, Notstrombetrieb, alle übrigen Kachelsensoren | EOS Energiezentrale |
 
 Ohne Wallbox bleiben die Fahrzeugentitäten an EOS Energiezentrale, ohne Speicher in der Geräteliste
@@ -1088,11 +1091,13 @@ die Speicherentitäten.
 
 Auf der Geräteseite stehen selten geänderte Einstellungen unter **Konfiguration**: Speicher Mindest-
 und Maximal-SoC, Speicherunterstützung beim PV-Laden, Speichergestützter PV-Ladestart mit
-Untergrenze, Wartezeit und Schwelle, PV-Einspeisereserve, Regelintervall und Phasenautomatik.
+Untergrenze, Wartezeit und Schwelle, PV-Einspeisereserve, Regelintervall und Phasenautomatik,
+bei Haushaltsgeräten Verbrauch je Lauf und Laufzeit.
 Technische Zustände stehen unter **Diagnose**: EOS-Speichergrenzen bestätigt, Gerätefreigabe
 ausstehend, EOS-Plan aktuell und der SoC-Faktor für einen EOS-Eingang. Energiesteuerung, Speicher-
 und E-Auto-Ladesteuerung, Ziel-SoC, PV-Ziel-SoC, PV-Überschussladen, Schnellladen und die Abfahrt
-bleiben Steuerelemente, Reglerstörung ein Sensor. Home Assistant zeigt Entitäten unter
+bleiben Steuerelemente, ebenso **Automatik erlauben** eines Haushaltsgeräts, das beim Ausschalten
+der Energiesteuerung zurückgesetzt wird; Reglerstörung bleibt ein Sensor. Home Assistant zeigt Entitäten unter
 Konfiguration und Diagnose nicht im automatisch erstellten Dashboard; in eigenen Dashboards und
 Automationen bleiben sie nutzbar.
 
@@ -1218,6 +1223,17 @@ neuer; in EOS selbst ist nichts einzurichten.
 | Zur geplanten Zeit automatisch starten | Ausdrückliche Freigabe je Gerät, anfangs aus |
 
 Möglich sind acht Geräte. Nach einer Änderung erscheint der Termin mit dem nächsten EOS-Lauf.
+
+Jedes Haushaltsgerät ist auch ein Gerät in Home Assistant (siehe
+[Geräte in Home Assistant](#geräte-in-home-assistant)) mit diesen Entitäten; sie zeigen und ändern
+dieselben gespeicherten Angaben wie das Panel:
+
+| Entität | Bedeutung |
+|---|---|
+| Automatik erlauben (Schalter) | Die Freigabe **Zur geplanten Zeit automatisch starten**. Ändert nur die Freigabe; ein eingeplanter Lauf und sein EOS-Termin bleiben. Ohne zugeordneten Schalter oder Taste wird das Einschalten abgelehnt. Ausgeschaltet nimmt sie einen automatischen Einschaltbefehl zurück, den der Schalter noch nicht bestätigt hat; ein von Hand gestarteter oder laufender Lauf geht weiter. |
+| Status (Sensor) | `off` nicht eingeplant, `waiting` wartet auf den EOS-Plan, `planned` geplant, `due` geplante Zeit erreicht, `starting`, `running`, `stopping`, `failed` Start nicht bestätigt, `missed` Zeitfenster verpasst |
+| Nächster geplanter Start (Zeitstempel) | Beginn des Laufs, den EOS plant; das geplante Ende steht im Attribut `end`. Unbekannt ohne geplanten Lauf und sobald er gestartet ist. |
+| Verbrauch je Lauf (kWh), Laufzeit (min) | Wie im Panel; die Laufzeit in Schritten von 15 Minuten. Eine Änderung plant den Lauf neu wie eine Bearbeitung im Panel und wird abgelehnt, solange das Gerät läuft. |
 
 - **Freigabe:** Der automatische Start gilt je Gerät und unabhängig davon, ob Speicher und Wallbox
   gesteuert werden. Wird die Steuerung insgesamt ausgeschaltet, endet auch der automatische Start

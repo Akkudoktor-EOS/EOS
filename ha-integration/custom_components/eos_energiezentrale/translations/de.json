@@ -813,6 +813,23 @@
       },
       "tile_co2_savings_year": {
         "name": "CO2-Einsparung dieses Jahr"
+      },
+      "appliance_state": {
+        "name": "Status",
+        "state": {
+          "off": "Nicht eingeplant",
+          "waiting": "Wartet auf EOS-Plan",
+          "planned": "Geplant",
+          "due": "Startzeit erreicht",
+          "starting": "Wird gestartet",
+          "running": "Läuft",
+          "stopping": "Wird ausgeschaltet",
+          "failed": "Start nicht bestätigt",
+          "missed": "Zeitfenster verpasst"
+        }
+      },
+      "appliance_next_start": {
+        "name": "Nächster geplanter Start"
       }
     },
     "switch": {
@@ -839,6 +856,9 @@
       },
       "phase_auto": {
         "name": "Phasenautomatik"
+      },
+      "appliance_auto": {
+        "name": "Automatik erlauben"
       }
     },
     "number": {
@@ -868,6 +888,12 @@
       },
       "battery_max_soc": {
         "name": "Speicher Maximal-SoC"
+      },
+      "appliance_energy": {
+        "name": "Verbrauch je Lauf"
+      },
+      "appliance_duration": {
+        "name": "Laufzeit"
       }
     },
     "select": {

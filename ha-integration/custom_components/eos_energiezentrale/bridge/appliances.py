@@ -24,6 +24,8 @@ COMMAND_TIMEOUT_S = 15
 # An older grid reading is no basis for an automatic start.
 GRID_MAX_AGE_S = 45
 OPERATIONS = ('save', 'remove', 'schedule', 'cancel', 'start', 'finish')
+# Settings the Home Assistant entities of an appliance change.
+ENTITY_FIELDS = frozenset({'auto', 'energy_wh', 'duration_min'})
 
 
 class ApplianceService:
@@ -206,6 +208,33 @@ class ApplianceService:
                 self.publish(rows)
         return {'appliances': rows, 'choices': choices}
 
+    async def async_entity_change(self, identity, values):
+        """Change single settings of one appliance from its Home Assistant entities.
+
+        The stored appliance stays the only copy: "auto" alone keeps the run and its plan, any other
+        value is an edit like one in the panel, so EOS plans the run anew.
+        """
+        coordinator = self.coordinator
+        if coordinator.closing:
+            raise ValueError('Integration is stopping')
+        if not values or values.keys() - ENTITY_FIELDS:
+            raise BackendError('Unknown appliance setting', reason='unknown_fields')
+        self.own_entities()
+        async with coordinator.work_lock:
+            def run():
+                with self.app.lock:
+                    appliances = self.load()
+                    if appliances is None:
+                        raise BackendError('Stored appliances are unreadable', reason='appliances_unreadable')
+                    now = datetime.now(timezone.utc)
+                    appliances.reserved = self.reserved() | self.own
+                    if values.keys() == {'auto'}:
+                        appliances.allow_automatic(identity, values['auto'])
+                    else:
+                        appliances.configure({**appliances.row(identity)['config'], **values}, now)
+                    return appliances.view(self.plan(), now)
+            self.publish(await coordinator.hass.async_add_executor_job(run))
+
     def apply(self, appliances, operation, value, now):
         if operation == 'save':
             appliances.configure(value, now)
@@ -227,6 +256,8 @@ class ApplianceService:
         """Show a change at once, before the next poll, and send what follows from it."""
         if self.coordinator.data:
             self.coordinator.data = {**self.coordinator.data, 'appliances': rows}
+            # Entities of the appliances, and of a new or removed one, follow at once.
+            self.coordinator.async_update_listeners()
         self.schedule()
 
     def schedule(self):

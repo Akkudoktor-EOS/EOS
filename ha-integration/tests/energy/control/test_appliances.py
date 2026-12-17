@@ -595,6 +595,37 @@ def test_switching_off_all_control_ends_automatic_starts_but_not_a_run(directory
     assert row['auto'] is False and row['state'] == 'running' and home.states[SWITCH] == 'on'
 
 
+def test_the_permission_of_one_appliance_changes_without_planning_its_run_anew(directory):
+    appliances, identity = configured(directory)
+    resource = run_id(appliances)
+    appliances.allow_automatic(identity, False)
+    assert run_id(appliances) == resource and opened(directory).view(None, NOW)[0]['auto'] is False
+    appliances.allow_automatic(identity, True)
+    assert run_id(appliances) == resource and opened(directory).view(None, NOW)[0]['auto'] is True
+
+
+@pytest.mark.parametrize('values, enabled, reason', [({'entity': '', 'auto': False}, True, 'entity_required'),
+                                                     ({}, 'yes', 'invalid_type')])
+def test_a_permission_that_cannot_apply_is_refused(directory, values, enabled, reason):
+    appliances, identity = configured(directory, **values)
+    with pytest.raises(BackendError) as error:
+        appliances.allow_automatic(identity, enabled)
+    assert error.value.reason == reason
+
+
+@pytest.mark.parametrize('automatic', [True, False])
+def test_withdrawing_the_permission_takes_back_only_an_unconfirmed_automatic_start(directory, automatic):
+    appliances, identity = configured(directory)
+    home = Home()
+    if automatic:
+        appliances.tick(home, plan(run_id(appliances), NOW, NOW + hours(2), NOW), NOW)
+    else:
+        appliances.start(identity, home, NOW)
+    appliances.take_commands()
+    appliances.allow_automatic(identity, False)
+    assert shown(appliances, NOW)['state'] == ('stopping' if automatic else 'starting')
+
+
 def test_switching_off_all_control_withdraws_an_unconfirmed_start_even_if_it_cannot_be_stored(directory):
     appliances, identity = configured(directory)
     home = Home()

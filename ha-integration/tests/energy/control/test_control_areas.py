@@ -150,7 +150,9 @@ def test_area_switches_exist_only_for_controllable_devices(monkeypatch):
     for controllable, expected in ((lambda area: area == 'vehicle', ['control_vehicle']),
                                    (lambda area: True, ['control_battery', 'control_vehicle'])):
         added = []
-        entry = SimpleNamespace(runtime_data=SimpleNamespace(app=SimpleNamespace(controllable=controllable)))
+        coordinator = SimpleNamespace(app=SimpleNamespace(controllable=controllable), data=None,
+                                      async_add_listener=lambda listener: None)
+        entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=lambda remove: None)
         asyncio.run(switch.async_setup_entry(None, entry, lambda entities: added.extend(entities)))
         assert [key for key in added if key.startswith('control_')] == expected and 'control' in added
 

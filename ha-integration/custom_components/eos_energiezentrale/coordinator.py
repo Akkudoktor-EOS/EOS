@@ -335,6 +335,20 @@ class EnergyCoordinator(DataUpdateCoordinator):
     async def async_appliances(self, values):
         return await self.appliances.async_request(values)
 
+    async def async_appliance_change(self, identity, values, source):
+        """A setting of one appliance changed through its entity; logged by name, never by value."""
+        if source not in CHANGE_SOURCES:
+            raise ValueError('Unknown change source')
+        try:
+            await self.appliances.async_entity_change(identity, values)
+        except Exception as error:
+            self.report_failure('api/appliances', error,
+                                'invalid_settings' if isinstance(error, ValueError) else 'change_unconfirmed')
+            raise
+        self.report_success('api/appliances')
+        _LOGGER.info('Appliance settings changed: appliance=%s keys=%s source=%s',
+                     identity, ','.join(sorted(values)), source)
+
     async def async_history(self):
         return await self.history.async_request()
 

@@ -345,6 +345,31 @@ class Appliances:
         if phase(row) in ACTIVE:
             self._stop(row, ha, now)
 
+    def allow_automatic(self, identity, enabled):
+        """Allow or withdraw automatic starts of one appliance; its run and the EOS plan stay as they are.
+
+        Withdrawn, an automatic start the device has not confirmed yet is taken back, as when all control
+        is switched off. A run that was started by hand or already runs is not affected.
+        """
+        if type(enabled) is not bool:
+            rejected('invalid_type', 'auto')
+        row = self.row(identity)
+        entity = row['config']['entity']
+        if enabled and not entity:
+            rejected('entity_required', 'entity')
+        if enabled and entity in self.reserved:
+            rejected('entity_in_use', 'entity')
+        withdraw = (not enabled and phase(row) == STARTING and row['run']['automatic']
+                    and domain(entity) in SWITCHES)
+
+        def edit():
+            row['config']['auto'] = enabled
+            if withdraw:
+                row['run'].update(phase=STOPPING, aborted=True)
+        self.change(edit)
+        if withdraw:
+            self.retry_at.pop(identity, None)
+
     def stop_automatic(self):
         """Switching off all control also ends automatic starts.
 

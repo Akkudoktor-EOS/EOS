@@ -1,8 +1,12 @@
 """Shared identity for native Home Assistant entities."""
 from homeassistant.const import EntityCategory
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .bridge.devices import device_info, site_devices
+from .bridge.devices import appliance_device, appliance_identifier, appliance_rows, device_info, site_devices
+from .const import DOMAIN
+from .energy.sdk.failures import BackendError
 
 # Settings changed rarely appear under "Configuration" on the device page, technical status under
 # "Diagnostic". Daily controls (control, target SoC, departure, PV and fast charging) stay controls.
@@ -40,3 +44,62 @@ class EnergyEntity(CoordinatorEntity):
     @property
     def available(self):
         return super().available and not self.coordinator.closing
+
+
+class ApplianceEntity(EnergyEntity):
+    """One value or setting of a household appliance, on the device of the appliance.
+
+    The stored appliance stays the only copy of its settings; changes go through the appliance service.
+    """
+    category = None
+
+    def __init__(self, coordinator, row, key):
+        entry_id = coordinator.entry.entry_id
+        super().__init__(coordinator, key, appliance_device(entry_id, row))
+        self.identity = row['id']
+        self._attr_unique_id = f"{appliance_identifier(entry_id, self.identity)}_{key}"
+        self._attr_translation_key = f"appliance_{key}"
+        self._attr_entity_category = self.category
+
+    @property
+    def row(self):
+        """The appliance in the current snapshot; None once it is removed or unknown."""
+        return next((row for row in appliance_rows(self.coordinator.data) or () if row['id'] == self.identity), None)
+
+    @property
+    def available(self):
+        return super().available and self.row is not None
+
+    async def change(self, **values):
+        try:
+            await self.coordinator.async_appliance_change(self.identity, values, source=self.change_source())
+        except BackendError as error:
+            # Reason and field names come from fixed allow-lists, never from submitted values.
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key='invalid_settings',
+                                         translation_placeholders={'reason': error.reason,
+                                                                   'fields': ','.join(error.fields)}) from error
+        except (ValueError, OSError, TimeoutError) as error:
+            raise HomeAssistantError('Appliance change was not confirmed') from error
+
+
+def track_appliances(coordinator, entry, async_add_entities, create):
+    """Add the entities of each appliance once it appears; ``create(row)`` returns them.
+
+    A removed appliance loses its entities together with its device (``bridge/devices.py``).
+    """
+    added = set()
+
+    @callback
+    def update():
+        rows = appliance_rows(coordinator.data)
+        if rows is None:
+            return
+        current = {row['id'] for row in rows}
+        added.intersection_update(current)
+        new = [row for row in rows if row['id'] not in added]
+        if new:
+            added.update(row['id'] for row in new)
+            async_add_entities([entity for row in new for entity in create(row)])
+
+    update()
+    entry.async_on_unload(coordinator.async_add_listener(update))

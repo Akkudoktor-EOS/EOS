@@ -6,7 +6,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from .bridge.devices import site_devices
 from .energy.sdk.values import instant
 from .energy.views.overview_layout import DEFAULT_ENTITIES, VEHICLE_TILE, entity_items, tile_key
-from .entity import EnergyEntity
+from .entity import ApplianceEntity, EnergyEntity, track_appliances
 
 SENSORS = {
     "solar": ("kW", "power"), "house": ("kW", "power"), "heat": ("kW", "power"),
@@ -29,6 +29,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         fields = ("range_km", "reached_at") if item["id"] == "vehicle" else (None,)
         entities.extend(TileSensor(coordinator, item, field) for field in fields)
     async_add_entities(entities)
+    track_appliances(coordinator, entry, async_add_entities,
+                     lambda row: [ApplianceState(coordinator, row, "state"), ApplianceNextStart(coordinator, row, "next_start")])
 
 
 # Main value, unit, device class and state class of each tile kind; other fields become attributes.
@@ -192,3 +194,37 @@ class VehicleSensor(EnergySensor):
     @property
     def extra_state_attributes(self):
         return {"vehicle_id":self.identity,"source":self.vehicle_live.get("soc_source")}
+
+
+# States of an appliance as the panel shows them (energy/control/appliances.py, ``Appliances._view``).
+APPLIANCE_STATES = ["off", "waiting", "planned", "due", "starting", "running", "stopping", "failed", "missed"]
+
+
+class ApplianceState(ApplianceEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = APPLIANCE_STATES
+
+    @property
+    def native_value(self):
+        row = self.row
+        return row["state"] if row is not None and row.get("state") in APPLIANCE_STATES else None
+
+
+class ApplianceNextStart(ApplianceEntity, SensorEntity):
+    """Start of the run EOS plans next; unknown while no run is planned or once it started."""
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def planned(self):
+        row = self.row
+        return row if row is not None and row.get("state") in ("planned", "due") else None
+
+    @property
+    def native_value(self):
+        row = self.planned
+        return instant(row["start"]) if row is not None else None
+
+    @property
+    def extra_state_attributes(self):
+        row = self.planned
+        return {"end": row["end"]} if row is not None else None
