@@ -548,6 +548,31 @@ class Plan(GuidedSetup):
                 self.hass.config_entries.flow.async_abort(result['flow_id'])
 
 
+class Buttons(GuidedSetup):
+    """Home Assistant labels a form "Weiter" with ``last_step=False`` and "Absenden" only on the last one."""
+
+    async def test_only_the_summary_and_the_result_finish_the_setup(self):
+        shown = []
+        step = self.step
+
+        async def recorded(result, values=None):
+            following = await step(result, values)
+            if following['type'] == 'form':
+                shown.append((following['step_id'], following['last_step']))
+            return following
+        self.step = recorded
+        result = await self.start()
+        shown.append((result['step_id'], result['last_step']))
+        result = await self.through_tariff(await self.step(result, {'eos_url': 'http://eos:8503'}))
+        result = await self.add_appliance(await self.add_vehicle(await self.add_storage(result)))
+        result = await self.apply(await self.step(result, {'next_step_id': 'summary'}))
+        self.assertEqual(result['step_id'], 'result')
+        finishing = {step_id for step_id, last in shown if last is not False}
+        self.assertEqual(finishing, {'summary', 'result'}, shown)
+        self.assertTrue(all(last is True for step_id, last in shown if step_id in finishing))
+        self.assertGreaterEqual(len({step_id for step_id, _ in shown}), 18)
+
+
 class PlanCheck(GuidedSetup):
     def test_plan_check_and_reasons_are_plain_codes(self):
         hardware = [{'kind': 'batteries', 'resource': 'battery1', 'name': 'Keller'},

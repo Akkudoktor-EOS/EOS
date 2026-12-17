@@ -186,7 +186,7 @@ class GuidedSetupMixin:
                                 longitude=float(place.get('longitude', self.answers['longitude'])),
                                 annual_kwh=round(float(user_input.get('annual_kwh', self.answers['annual_kwh']))))
             return await self.async_step_pv()
-        return self.async_show_form(step_id='site', data_schema=vol.Schema({
+        return self.async_show_form(step_id='site', last_step=False, data_schema=vol.Schema({
             vol.Required('location', default={'latitude': self.answers['latitude'], 'longitude': self.answers['longitude']}):
                 selector.LocationSelector(selector.LocationSelectorConfig(radius=False)),
             vol.Required('annual_kwh', default=self.answers['annual_kwh']): number(500, 100000, 100, 'kWh')}))
@@ -215,7 +215,7 @@ class GuidedSetupMixin:
         if planes:
             fields[vol.Required('replace', default=False)] = selector.BooleanSelector()
         summary = ', '.join(f"{row['peakpower']:g} kWp {round(row['surface_azimuth'])}°" for row in planes) or '–'
-        return self.async_show_form(step_id='pv', data_schema=vol.Schema(fields), errors=errors,
+        return self.async_show_form(step_id='pv', last_step=False, data_schema=vol.Schema(fields), errors=errors,
                                     description_placeholders={'planes': summary})
 
     tibber_token = ''
@@ -251,7 +251,7 @@ class GuidedSetupMixin:
         if user_input is not None:
             self.answers['tariff'] = {'kind': 'fixed', 'price_ct': float(user_input['price_ct'])}
             return await self.after_price()
-        return self.async_show_form(step_id='tariff_fixed', data_schema=vol.Schema({
+        return self.async_show_form(step_id='tariff_fixed', last_step=False, data_schema=vol.Schema({
             vol.Required('price_ct', default=tariff.get('price_ct', 30.0)): number(0, 200, 0.01, 'ct/kWh')}))
 
     async def async_step_tariff_dynamic(self, user_input=None):
@@ -260,7 +260,7 @@ class GuidedSetupMixin:
             self.answers['tariff'] = {'kind': 'dynamic', 'bidding_zone': user_input['bidding_zone'],
                                       'fee_ct': float(user_input['fee_ct']), 'vat_percent': float(user_input['vat_percent'])}
             return await self.after_price()
-        return self.async_show_form(step_id='tariff_dynamic', data_schema=vol.Schema({
+        return self.async_show_form(step_id='tariff_dynamic', last_step=False, data_schema=vol.Schema({
             vol.Required('bidding_zone', default=tariff.get('bidding_zone', 'DE-LU')):
                 selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
             vol.Required('fee_ct', default=tariff.get('fee_ct', 15.0)): number(0, 200, 0.01, 'ct/kWh'),
@@ -287,7 +287,7 @@ class GuidedSetupMixin:
         note = await self.hass.async_add_executor_job(selector_label, flow_language(self), 'summary_text',
                                                       'token_stored' if known else 'token_missing')
         home = tariff.get('home_id') if tariff.get('kind') == 'tibber' else ''
-        return self.async_show_form(step_id='tariff_tibber', errors=errors, description_placeholders={'token': note},
+        return self.async_show_form(step_id='tariff_tibber', last_step=False, errors=errors, description_placeholders={'token': note},
                                     data_schema=vol.Schema({
             # Never prefilled: the token is not read back from EOS.
             vol.Optional('tibber_token'): selector.TextSelector(selector.TextSelectorConfig(
@@ -316,7 +316,7 @@ class GuidedSetupMixin:
             self.answers['tariff'] = {'kind': 'timed', 'example': example, 'default_ct': normal, 'windows': [
                 {'start': start, 'end': end, 'price_ct': prices[offset]} for start, end, offset in guided.EXAMPLES[example]]}
             return await self.after_price()
-        return self.async_show_form(step_id='tariff_timed_later', data_schema=vol.Schema({
+        return self.async_show_form(step_id='tariff_timed_later', last_step=False, data_schema=vol.Schema({
             vol.Required('example', default=tariff.get('example') or 'night'): choice(EXAMPLE_KINDS, 'timed_example'),
             vol.Required('normal_ct', default=tariff.get('default_ct') or tariff.get('price_ct') or 30.0):
                 number(0, 200, 0.01, 'ct/kWh'),
@@ -354,7 +354,7 @@ class GuidedSetupMixin:
             fields[vol.Optional(f'window{index}_start', **suggest(clock(row.get('start'))))] = selector.TimeSelector()
             fields[vol.Optional(f'window{index}_end', **suggest(clock(row.get('end'))))] = selector.TimeSelector()
             fields[vol.Optional(f'window{index}_ct', **suggest(row.get('price_ct')))] = number(0, 200, 0.01, 'ct/kWh')
-        return self.async_show_form(step_id='tariff_windows', data_schema=vol.Schema(fields), errors=errors)
+        return self.async_show_form(step_id='tariff_windows', last_step=False, data_schema=vol.Schema(fields), errors=errors)
 
     async def after_price(self):
         return await self.async_step_grid_fee()
@@ -373,14 +373,14 @@ class GuidedSetupMixin:
         if user_input is not None:
             self.answers['grid_fee'] = {'module': 'modul1'}
             return await self.async_step_feedin()
-        return self.async_show_form(step_id='grid_fee_modul1', data_schema=vol.Schema({}))
+        return self.async_show_form(step_id='grid_fee_modul1', last_step=False, data_schema=vol.Schema({}))
 
     async def async_step_grid_fee_modul2(self, user_input=None):
         """Module 2: the device has its own meter; EOS knows one price for the house."""
         if user_input is not None:
             self.answers['grid_fee'] = {'module': 'modul2'}
             return await self.async_step_feedin()
-        return self.async_show_form(step_id='grid_fee_modul2', data_schema=vol.Schema({}))
+        return self.async_show_form(step_id='grid_fee_modul2', last_step=False, data_schema=vol.Schema({}))
 
     async def async_step_grid_fee_modul3(self, user_input=None):
         """Module 3: the grid fee by time of day; entered now or later."""
@@ -435,7 +435,7 @@ class GuidedSetupMixin:
                 row = rows[index - 1] if index <= len(rows) else {}
                 fields[vol.Optional(f'{band}{index}_start', **suggest(clock(row.get('start'))))] = selector.TimeSelector()
                 fields[vol.Optional(f'{band}{index}_end', **suggest(clock(row.get('end'))))] = selector.TimeSelector()
-        return self.async_show_form(step_id='grid_fee_windows', data_schema=vol.Schema(fields), errors=errors)
+        return self.async_show_form(step_id='grid_fee_windows', last_step=False, data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_feedin(self, user_input=None):
         """What a kWh fed into the grid earns."""
@@ -447,7 +447,7 @@ class GuidedSetupMixin:
         if user_input is not None:
             self.answers['feedin'] = {'kind': 'fixed', 'price_ct': float(user_input['price_ct'])}
             return await self.after_tariff()
-        return self.async_show_form(step_id='feedin_fixed', data_schema=vol.Schema({
+        return self.async_show_form(step_id='feedin_fixed', last_step=False, data_schema=vol.Schema({
             vol.Required('price_ct', default=feedin.get('price_ct', 8.0)): number(0, 100, 0.01, 'ct/kWh')}))
 
     async def async_step_feedin_market(self, user_input=None):
@@ -457,7 +457,7 @@ class GuidedSetupMixin:
                                       'bidding_zone': user_input.get('bidding_zone') or 'DE-LU',
                                       'fee_ct': float(user_input.get('fee_ct') or 0)}
             return await self.after_tariff()
-        return self.async_show_form(step_id='feedin_market', data_schema=vol.Schema({
+        return self.async_show_form(step_id='feedin_market', last_step=False, data_schema=vol.Schema({
             vol.Required('source', default=feedin.get('source', 'energycharts')): choice(FEEDIN_SOURCES, 'feedin_source'),
             vol.Required('bidding_zone', default=feedin.get('bidding_zone', 'DE-LU')):
                 selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
@@ -484,7 +484,7 @@ class GuidedSetupMixin:
         if user_input is not None:
             self.apply_task = None
             return await self.async_step_apply()
-        return self.async_show_form(step_id='summary', data_schema=vol.Schema({}),
+        return self.async_show_form(step_id='summary', last_step=True, data_schema=vol.Schema({}),
                                     description_placeholders=await self.summary_placeholders())
 
     async def async_step_apply(self, user_input=None):
@@ -503,7 +503,7 @@ class GuidedSetupMixin:
         if outcome['valid']:
             if user_input is not None:
                 return await self.finish()
-            return self.async_show_form(step_id='result', data_schema=vol.Schema({}),
+            return self.async_show_form(step_id='result', last_step=True, data_schema=vol.Schema({}),
                                         description_placeholders={'devices': self.device_names() or '–'})
         text = await self.hass.async_add_executor_job(reason_text, flow_language(self), outcome)
         from .menus import show_menu
@@ -673,7 +673,7 @@ class FirstSetupDevicesMixin:
             return self.async_show_menu(step_id=f"{kind}_{result['step_id']}",
                                         menu_options={f'{kind}_{key}': label for key, label in result['menu_options'].items()},
                                         description_placeholders=result.get('description_placeholders'))
-        return self.async_show_form(step_id=f"{kind}_{result['step_id']}", data_schema=result.get('data_schema'),
+        return self.async_show_form(step_id=f"{kind}_{result['step_id']}", last_step=False, data_schema=result.get('data_schema'),
                                     errors=result.get('errors'), description_placeholders=result.get('description_placeholders'))
 
     def subentries_data(self):

@@ -191,7 +191,7 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
         return self.address_form(shown, errors)
 
     def address_form(self, shown, errors):
-        return self.async_show_form(step_id='user', errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id='user', errors=errors, last_step=False, data_schema=vol.Schema({
             vol.Required('eos_url', description={'suggested_value': shown} if shown else {}): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.URL))}))
 
@@ -253,7 +253,7 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
             errors = await self.connect(self.discovered['url'])
             if not errors:
                 return await self.async_step_house()
-        return self.async_show_form(step_id='zeroconf_confirm', data_schema=vol.Schema({}), errors=errors,
+        return self.async_show_form(step_id='zeroconf_confirm', last_step=False, data_schema=vol.Schema({}), errors=errors,
                                     description_placeholders=dict(self.discovered))
 
     async def async_step_house(self, user_input=None):
@@ -273,7 +273,7 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
             self.suggestions = await async_suggestions(self.hass)
         shown = {key: (user_input or {}).get(key) or self.values.get(key) or self.suggestions.get(key) for key in HOUSE_FIELDS}
         power = selector.EntitySelector(selector.EntitySelectorConfig(domain='sensor', device_class='power'))
-        return self.async_show_form(step_id='house', errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id='house', errors=errors, last_step=False, data_schema=vol.Schema({
             vol.Optional(key, description={'suggested_value': shown[key]} if shown[key] else {}): power
             for key in HOUSE_FIELDS}))
 
@@ -377,7 +377,8 @@ class OptionsFlow(GuidedSetupMixin, config_entries.OptionsFlow):
                 return self.async_create_entry(title="", data=without_devices(
                     {**global_options(self.config_entry), **user_input}))
         resources = await self.hass.async_add_executor_job(eos_batteries, values) if group == 'connection' else None
-        return self.async_show_form(step_id=group, data_schema=schema_for(group, values, resources), errors=errors)
+        return self.async_show_form(step_id=group, data_schema=schema_for(group, values, resources), errors=errors,
+                                    last_step=True)
 
     async def async_step_connection(self, user_input=None):
         return await self._step("connection", user_input)

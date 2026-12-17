@@ -10,6 +10,7 @@ from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VER
 from custom_components.eos_energiezentrale.config_flow import ConfigFlow
 from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.energy.control.settings import Configuration
+from custom_components.eos_energiezentrale.flow.device_pages import MODES
 from custom_components.eos_energiezentrale.flow.subentry_flows import InverterFlow, StorageFlow, VehicleFlow
 from custom_components.eos_energiezentrale.flow.validation import validate_options
 from helpers.common import ROOT
@@ -42,6 +43,7 @@ HOUSE = {
     'input_number.ez_wallbox_ladestrom': ('6', None, 'A', 'EZ Wallbox Ladestrom'),
     'sensor.ez_wallbox_phasen': ('3', None, None, 'EZ Wallbox Phasen'),
 }
+MODES_OPTIONS = ('Automatisch', 'Manuell', 'Entladesperre', 'Zwangsladen', 'Zwangsentladen')
 HOUSE_STORAGE = {'soc': 'sensor.dvhub_batterie_soc', 'charge_power': 'sensor.ez_akku_ladeleistung',
                  'discharge_power': 'sensor.ez_akku_entladeleistung', 'mode': 'input_select.ez_akku_modus',
                  'charge_limit': 'input_number.ez_akku_ladegrenze',
@@ -189,6 +191,29 @@ class Storages(SubentryCase):
         shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
         self.assertEqual({key: shown[key] for key in ('mode', 'charge_limit', 'discharge_limit')},
                          {key: HOUSE_STORAGE[key] for key in ('mode', 'charge_limit', 'discharge_limit')})
+
+    async def test_pages_say_weiter_until_the_page_that_saves(self):
+        self.hass.states.async_set('input_select.battery', 'auto', {'options': list(MODES_OPTIONS)})
+        flow = self.flow('storage')
+        form = await flow.async_step_user()
+        shown = [(form['step_id'], form['last_step'])]
+        for step, values in ((flow.async_step_user, {'plugin': 'generic'}),
+                             (flow.async_step_basics, {'name': 'Keller', 'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 4}),
+                             (flow.async_step_measurements, {key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')}
+                              | {'grid_source': False}),
+                             (flow.async_step_control_modes, {key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')}
+                              | {'grid_charge_supported': True, 'grid_discharge_supported': False})):
+            form = await step(values)
+            shown.append((form['step_id'], form['last_step']))
+        self.assertEqual(shown, [('user', False), ('basics', False), ('measurements', False), ('control_modes', False),
+                                 ('mode_map', True)])
+        subentry = self.saved('storage', await flow.async_step_mode_map(dict(zip(MODES, MODES_OPTIONS))))
+        # Reconfiguring one page saves on that page.
+        for step in ('basics', 'measurements'):
+            flow = self.flow('storage', subentry)
+            await flow.async_step_reconfigure()
+            form = await getattr(flow, f'async_step_{step}')()
+            self.assertEqual((form['step_id'], form['last_step']), (step, True))
 
     async def test_victron_is_observed_or_follows_a_grid_setpoint(self):
         self.hass.states.async_set('number.victron_charge', '70', {'min': 0, 'max': 100, 'step': 1})
@@ -515,6 +540,17 @@ class Vehicles(SubentryCase):
                                                'house_entities': ['sensor.dvhub_batterie_leistung',
                                                                   'sensor.dvhub_batterie_soc']})
         self.assertIsNone(shown['power'])
+
+    async def test_vehicle_pages_say_weiter_until_the_control_of_the_wallbox(self):
+        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+            flow = self.flow('vehicle')
+            shown = [((form := await flow.async_step_user())['step_id'], form['last_step'])]
+            for step, values in ((flow.async_step_user, {'name': 'Auto', 'capacity_kwh': 60}),
+                                 (flow.async_step_measurements, {'soc_scale': 'percent'}),
+                                 (flow.async_step_wallbox, {'wallbox_type': 'generic'})):
+                form = await step(values)
+                shown.append((form['step_id'], form['last_step']))
+        self.assertEqual(shown, [('user', False), ('measurements', False), ('wallbox', False), ('control', True)])
 
     async def wallbox_form(self):
         flow = self.flow('vehicle')
