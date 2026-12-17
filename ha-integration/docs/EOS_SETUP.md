@@ -7,6 +7,15 @@ Er steht wie das übrige Panel nur Home-Assistant-Administratoren zur Verfügung
 
 ![EOS-Einrichtungsassistent mit Standortübernahme und Schrittfolge](screenshots/wizard.jpg)
 
+Die geführte Ersteinrichtung der Integration und **Einrichtung erneut ausführen** in
+den Optionen nutzen denselben Assistenten: Sie füllen Standort, Jahresverbrauch,
+PV-Flächen und Strompreis aus ihren eigenen Fragen, schreiben mit Vorschau und
+Übernahme und lassen EOS danach einmal planen (`POST /v1/energy-management/run`;
+ältere EOS-Versionen ohne diesen Aufruf: Warten auf den nächsten automatischen Plan,
+höchstens 3 Minuten). Ein Plan gilt als gültig, wenn EOS ohne Fehler plant und jeder
+Speicher und jedes Fahrzeug Anweisungen hat. Haushaltsgeräte prüft die Ersteinrichtung
+nicht: sie gelangen erst mit der laufenden Integration zu EOS.
+
 ## Voraussetzungen
 
 - EOS ist installiert, gestartet und über die in der Integration hinterlegte

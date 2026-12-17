@@ -293,9 +293,37 @@ Eine Aufnahme in den HACS-Standardkatalog ist dafür nicht erforderlich.
 ## Konfiguration
 
 Die Energiezentrale wird unter **Einstellungen → Geräte & Dienste → Integration
-hinzufügen → EOS Energiezentrale** eingerichtet. Spätere Änderungen erfolgen über
-**EOS Energiezentrale → Konfigurieren**. Der Dialog ist nach Verbindung, Sensoren,
-Hardware, technischen Grenzen und Verlauf gegliedert.
+hinzufügen → EOS Energiezentrale** eingerichtet. Die geführte Ersteinrichtung endet
+mit einem Plan von EOS; danach gibt es drei Orte für Änderungen:
+
+- **Geräte** (Speicher, PV-Wechselrichter, Fahrzeuge, Haushaltsgeräte) auf der Seite
+  der Integration: **Speicher hinzufügen**, **PV-Wechselrichter hinzufügen**,
+  **Fahrzeug hinzufügen**, **Haushaltsgerät hinzufügen**. Je Gerät öffnet
+  **Neu konfigurieren** ein Menü mit **Grunddaten**, **Messwerte** und **Steuerung**;
+  **Löschen** entfernt es.
+- **Optionen** (**Konfigurieren**): nur Einstellungen der ganzen Anlage, je Thema ein
+  kurzer Schritt: Verbindung, Messwerte des Hauses, Netz & Grenzen, Regelung (Experte),
+  Verlauf (InfluxDB), Sprache & Wartezeit (Experte) und **Einrichtung erneut ausführen**.
+- Alltägliche Einstellungen im Panel.
+
+### Geführte Ersteinrichtung
+
+Jeder Schritt sagt in ein, zwei Sätzen, wozu der Wert gebraucht wird. Werte für
+Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
+
+| Schritt | Fragt | Hinweis |
+|---|---|---|
+| EOS verbinden | Adresse von EOS | Die Einrichtung sucht EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` (sowie üblichen Add-on-Namen) und trägt die gefundene Adresse ein. EOS als Add-on: `http://homeassistant.local:8503`; EOS in Docker oder auf einem anderen Rechner: `http://<IP dieses Rechners>:8503`. Antwortet niemand oder etwas anderes als EOS, sagt sie das. |
+| Messwerte des Hauses | PV-Leistung, Netzleistung, Hausverbrauch | Vorschläge aus dem Energie-Dashboard (Leistungssensoren). Leere Felder darf ein Gerät-Plugin liefern. |
+| Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
+| PV-Anlage | je Fläche kWp, Ausrichtung, Neigung | 0 kWp ohne PV. Ausrichtung als Himmelsrichtung (Süd = 180°). |
+| Strompreis | fest oder dynamisch, Einspeisevergütung | Fest: Preis mit allen Abgaben. Dynamisch: Börsenpreis (Preiszone) mit Aufschlag und Mehrwertsteuer. Die Einspeisevergütung kommt aus dem Energie-Dashboard, wenn dort eine steht. |
+| Geräte | Speicher, Fahrzeug, Haushaltsgerät | Dieselben Formulare wie auf der Integrationsseite. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
+| Zusammenfassung | – | Zeigt, was in EOS eingetragen wird. |
+| Ergebnis | – | Die Einrichtung schreibt die Einstellungen über den [EOS-Einrichtungsassistenten](docs/EOS_SETUP.md) in EOS, lässt EOS einmal planen und prüft, ob jeder Speicher und jedes Fahrzeug Anweisungen hat. Sie meldet **Plan ist gültig** oder nennt, was fehlt, und bietet den passenden Schritt zum Ändern an. **Trotzdem fertigstellen** legt die Integration auch ohne gültigen Plan an. |
+
+Panelsprache (`auto`: Sprache von Home Assistant) und Wartezeit auf EOS (10 s)
+stehen nur in den Optionen unter **Sprache & Wartezeit (Experte)**.
 
 Die Integration unterstützt ausschließlich die Einrichtung über die Oberfläche.
 Ein eigener Block `eos_energiezentrale:` in `configuration.yaml` wird nicht
@@ -315,8 +343,11 @@ Add-on-Build `0.3.0.dev2611122196862169`.
 | EOS-API-Basisadresse / `eos_url` | `http://homeassistant.local:8503` | Erreichbare Adresse des separat laufenden EOS-Servers, einschließlich Port. |
 | Wartezeit auf EOS-Antworten / `eos_timeout_s` | `10` | 3–60 Sekunden ohne Daten von EOS, bevor ein Abruf als Zeitüberschreitung gilt. Während der Optimierung antwortet EOS auf einem ausgelasteten Host verzögert; dann den Wert erhöhen. Eine Messwertübertragung an EOS kann einen Regelzyklus höchstens so lange aufhalten. |
 | Panel-Sprache / `language` | `auto` | Übernimmt die Sprache des HA-Frontends. Alternativen: `de`, `en`, `es`; Rückfall ist Englisch. |
-| EOS-Speicherressource / `battery_resource` | `battery1` | Ressourcen-ID des Hausspeichers im EOS-Plan. |
-| EOS-Fahrzeugressource / `vehicle_resource` | `ev1` | Ressourcen-ID des Autos im EOS-Plan. |
+| Speicher in EOS / `battery_resource` | `battery1` | Ressourcen-ID des Hausspeichers im EOS-Plan; in den Optionen aus der Liste der Speicher gewählt, die EOS kennt. |
+
+Die EOS-Ressource eines Fahrzeugs gehört zum Fahrzeug: **Fahrzeug hinzufügen** bzw.
+**Neu konfigurieren → Steuerung** bietet eine neue ID oder ein in EOS vorhandenes
+Fahrzeug zur Auswahl.
 
 Die Adresse enthält nur Schema, Host und gegebenenfalls Port, beispielsweise
 `http://192.168.178.56:8503`. Pfade wie `/v1/config` werden von der Integration
@@ -529,7 +560,9 @@ und als `step` meldet. Gerätebestätigungen werden nach Änderungen geprüft.
 
 ### Technische Grenzen
 
-Diese Werte stehen im Bereich **Technische Grenzen** der Integration:
+Diese Werte stehen in den Optionen unter **Netz & Grenzen** bzw. **Regelung (Experte)**;
+Akkugröße, Ladewirkungsgrad, Ladestrom und Ladephasen eines Fahrzeugs stehen beim Fahrzeug
+(**Neu konfigurieren**):
 
 | Schlüssel | Standard | Bereich / Bedeutung |
 |---|---|---|
@@ -1085,11 +1118,18 @@ dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.
 | Standard-/Schnelllade-Ziel-SoC (`target_soc`), PV-Ziel-SoC (`pv_target_soc`), PV-Überschussladen (`pv`), Schnellladen (`fast`), Phasenautomatik (`phase_auto`), Abfahrtsplanung (`schedule`), Einmalige und Wiederkehrende Abfahrt (`departure`, `departure_time`) | das Fahrzeug der einzigen Wallbox; mit Fahrzeugliste das erste Fahrzeug mit Wallbox, dessen Einstellungen sie ändern |
 | Je Fahrzeug der Fahrzeugliste: Ladeleistung, SoC, SoC-Faktor, EOS-Modus, Ladestatus (`vehicle_<id>_<schlüssel>`) | dieses Fahrzeug |
 | Kachelsensoren Reichweite und Ladeziel (`tile_vehicle:…_range_km`, `…_reached_at`) | ihr Fahrzeug; mit mehreren Fahrzeugen ohne eigenes Fahrzeug EOS Energiezentrale |
+| Je Speicher einer Speichergruppe: SoC, Ladeleistung, Entladeleistung (`<gerät>_battery_soc`, `…_battery_charge`, `…_battery_discharge`), wie sein Plugin sie liest | dieser Speicher |
+| Kachelsensoren Energie und Kosten aus dem Speicher, „Speicher voll oder leer um“ (`tile_…`) | der Speicher; bei mehreren Speichern EOS Energiezentrale |
+| Kachelsensoren Verbrauch, Kosten und Ersparnis eines Fahrzeugs und die Werte „E-Auto“ (`tile_…`) | dieses Fahrzeug; die „E-Auto“-Werte beim einzigen Fahrzeug, sonst EOS Energiezentrale |
 | Je Haushaltsgerät: Automatik erlauben, Status, Nächster geplanter Start, Verbrauch je Lauf, Laufzeit (`appliance_<id>_<schlüssel>`) | dieses Haushaltsgerät |
 | Solarleistung, Haus ohne Auto und Wärmepumpe, Wärmepumpenleistung, Netzbezug / Einspeisung, Haus gesamt, Bezugspreis, Energiesteuerung (`control`), PV-Einspeisereserve (`reserve_w`), Regelintervall (`regulation_interval_s`), EOS-Plan aktuell, Reglerstörung, Gerätefreigabe ausstehend, Notstrombetrieb, alle übrigen Kachelsensoren | EOS Energiezentrale |
 
 Ohne Wallbox bleiben die Fahrzeugentitäten an EOS Energiezentrale, ohne Speicher in der Geräteliste
-die Speicherentitäten.
+die Speicherentitäten. Ein Fahrzeug ohne eigene Wallbox bekommt kein eigenes Gerät.
+
+Entitäten an einem Fahrzeuggerät wiederholen dessen Namen nicht: die Geräteseite zeigt „Ladeleistung“,
+„SoC“ oder „Kosten heute“ am Gerät „E-Auto“. Home Assistant setzt Geräte- und Entitätsnamen zum
+Anzeigenamen „E-Auto Ladeleistung“ zusammen. Bestehende Entity-IDs ändern sich dadurch nicht.
 
 Auf der Geräteseite stehen selten geänderte Einstellungen unter **Konfiguration**: Speicher Mindest-
 und Maximal-SoC, Speicherunterstützung beim PV-Laden, Speichergestützter PV-Ladestart mit
@@ -1138,8 +1178,9 @@ Allgemeine Einstellungen für Kosten/Bilanzierung, Hausspeicher, PV-Ladestart un
 Regelintervall stehen im Panel unter **Einstellungen**. Fahrzeugbezogene
 Ladeoptionen und Ladeziele stehen in der Detailansicht **Auto**.
 Native Entitäten ergänzen die Bedienung einzelner Parameter.
-Inbetriebnahme-Einstellungen findest du unter Geräte & Dienste → EOS Energiezentrale
-→ **Konfigurieren**. Nach deren Änderung wird die Integration neu geladen. Die
+Inbetriebnahme-Einstellungen findest du unter Geräte & Dienste → EOS Energiezentrale:
+Geräte auf der Seite der Integration, alles Übrige unter **Konfigurieren**. Nach einer
+Änderung wird die Integration neu geladen; Haushaltsgeräte ändern sich ohne Neuladen. Die
 gespeicherte Steuerfreigabe bleibt erhalten und wird nach Prüfung der Eingangsdaten wieder aktiv.
 
 Das eigene Panel ist Administratoren vorbehalten und verwendet die bestehende
@@ -1151,7 +1192,7 @@ Die Sprache folgt standardmäßig Home Assistant; Englisch ist der Rückfall.
 
 Mitgelieferte Treiber: **Fronius GEN24 / BYD über callifo/fronius_modbus** und
 **NRGkick**. Generische Treiberverträge und Registries ermöglichen weitere Geräte.
-Entitätszuordnungen lassen sich als JSON in den Hardware-Optionen überschreiben.
+Entitätszuordnungen lassen sich je Gerät unter **Neu konfigurieren → Messwerte** überschreiben.
 Siehe [Einrichtung und Betrieb](docs/DOCS.md) und [Contributing](CONTRIBUTING.md).
 
 InfluxDB 1.x ist optional und wird lesend angesprochen. Home Assistant installiert
