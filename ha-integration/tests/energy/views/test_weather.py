@@ -52,7 +52,7 @@ class WeatherDisplayTests(unittest.TestCase):
         import probatio
         from homeassistant.helpers.config_validation import custom_serializer
         from custom_components.eos_energiezentrale.config_flow import schema_for
-        schema = schema_for("sensors", DEFAULTS)
+        schema = schema_for("house_sensors", DEFAULTS)
         fields = probatio.to_field_list(schema, custom_serializer=custom_serializer)
         field = next(item for item in fields if item["name"] == "weather_entity")
         self.assertIn("entity", field["selector"])

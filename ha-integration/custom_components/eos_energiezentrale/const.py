@@ -49,25 +49,17 @@ DEFAULTS = {'display_transition_s': 30, 'sensor_alignment_s': 10, 'command_settl
  'influx_password_env': ''}
 # Panel languages offered in the options; HA dialogs use translations/<code>.json.
 LANGUAGES = ('auto', 'en', 'de', 'es')
-# Global settings per step of the setup and the options. Devices are subentries
+# Global settings, one short step per topic in the options. Devices are subentries
 # (``bridge/configuration.py``): their plugins, entities and EOS resources are not here.
-GROUPS = {'connection': ['eos_url', 'eos_timeout_s', 'language', 'battery_resource'],
- 'sensors': ['weather_entity', 'pv_entity',
-             'backup_mode_entity', 'backup_active_state', 'backup_inactive_state',
-             'house_entity',
-             'grid_entity',
-             'heat_entity',
-             'heat_load_entity',
-             'heat_load_scale',
-             'price_entity',
-             'co2_entity'],
- 'limits': ['pv_peak_w', 'display_transition_s', 'command_settle_s', 'display_hold_s',
-            'grid_limit_w',
-            'battery_charge_w',
-            'battery_discharge_w',
-            'allow_battery_export',
-            'allow_backup_ev_charging',
-            'phase_wait_s',
-            'vehicle_match_window_s',
-            'regulation_interval_s'],
- 'history': ['influx_url', 'influx_database', 'influx_user', 'influx_password', 'influx_password_env']}
+GROUPS = {'connection': ['eos_url', 'battery_resource'],
+ 'house_sensors': ['pv_entity', 'house_entity', 'grid_entity', 'price_entity', 'weather_entity',
+                   'heat_entity', 'heat_load_entity', 'heat_load_scale', 'co2_entity',
+                   'backup_mode_entity', 'backup_active_state', 'backup_inactive_state'],
+ 'grid_limits': ['grid_limit_w', 'pv_peak_w', 'battery_charge_w', 'battery_discharge_w',
+                 'allow_battery_export', 'allow_backup_ev_charging'],
+ 'regulation': ['regulation_interval_s', 'display_transition_s', 'command_settle_s', 'display_hold_s',
+                'phase_wait_s', 'vehicle_match_window_s'],
+ 'history': ['influx_url', 'influx_database', 'influx_user', 'influx_password', 'influx_password_env'],
+ 'language_timeout': ['language', 'eos_timeout_s']}
+# Topics for experts: their defaults work, so the setup does not ask them.
+EXPERT_GROUPS = ('regulation', 'language_timeout')

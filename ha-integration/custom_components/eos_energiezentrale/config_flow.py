@@ -7,7 +7,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .bridge.configuration import DEVICE_OPTIONS, ENTRY_VERSION, global_options
-from .const import DEFAULTS, DOMAIN, GROUPS, LANGUAGES
+from .const import DEFAULTS, DOMAIN, EXPERT_GROUPS, GROUPS, LANGUAGES
 from .energy.adapters.eos_api import EOS_TIMEOUT_S, eos_timeout
 from .energy.sdk.http import request
 from .flow.validation import validate_options
@@ -25,10 +25,17 @@ class OptionalWeatherSelector(selector.EntitySelector):
         return "" if value == "" else super().__call__(value)
 
 
-def schema_for(group, values):
+def schema_for(group, values, resources=None):
+    """Form of one topic; ``resources`` lists the EOS storages for ``battery_resource``."""
     fields = {}
     for key in GROUPS[group]:
         default = values[key]
+        if key == 'battery_resource':
+            # Picked from what EOS has, never typed: an unknown id would leave the storage without a plan.
+            choices = list(dict.fromkeys([default, *(resources or ())]))
+            fields[vol.Required(key, default=default)] = selector.SelectSelector(
+                selector.SelectSelectorConfig(options=choices, mode=selector.SelectSelectorMode.DROPDOWN))
+            continue
         if key.endswith("_entity"):
             field = (OptionalWeatherSelector(selector.EntitySelectorConfig(domain="weather"))
                      if key == 'weather_entity' else OptionalWeatherSelector(selector.EntitySelectorConfig(domain=['binary_sensor','sensor']))
@@ -55,6 +62,20 @@ def schema_for(group, values):
         else:
             fields[marker(key, **({} if omit_default else {"default": default}))] = field
     return vol.Schema(fields)
+
+
+def eos_batteries(values):
+    """Storage resources EOS has; none when EOS cannot be read (executor)."""
+    try:
+        configuration = request(values["eos_url"].rstrip("/") + "/v1/config", timeout=min(EOS_TIMEOUT_S, 5))
+    except (OSError, ValueError, TypeError):
+        return []
+    devices = configuration.get('devices') if isinstance(configuration, dict) else None
+    batteries = devices.get('batteries') if isinstance(devices, dict) else None
+    if isinstance(batteries, dict):
+        batteries = list(batteries)
+    names = [row.get('device_id') if isinstance(row, dict) else row for row in batteries or ()]
+    return [name for name in names if isinstance(name, str) and name.replace('_', '').replace('-', '').isalnum()]
 
 
 def without_devices(values):
@@ -98,7 +119,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def _step(self, group, user_input):
         errors = {}
         if user_input is not None:
-            if group == "sensors":
+            if group == "house_sensors":
                 user_input = {**dict.fromkeys((*SENSOR_OPTIONS,'backup_mode_entity'), ""), "weather_entity":"", **user_input}
             if group == "history" and user_input.get("influx_password_env") and not user_input.get("influx_password"):
                 user_input = {**user_input, "influx_password": ""}
@@ -106,7 +127,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors = await check(self.hass, values, group == "connection", stage=group)
             if not errors:
                 self.values = values
-                groups = list(GROUPS)
+                groups = [name for name in GROUPS if name not in EXPERT_GROUPS]
                 position = groups.index(group) + 1
                 if position == len(groups):
                     return self.async_create_entry(title="EOS Energiezentrale", data=without_devices(self.values))
@@ -115,11 +136,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                     data_schema=schema_for(group, {**self.values, **(user_input or {})}),
                                     errors=errors)
 
-    async def async_step_sensors(self, user_input=None):
-        return await self._step("sensors", user_input)
+    async def async_step_house_sensors(self, user_input=None):
+        return await self._step("house_sensors", user_input)
 
-    async def async_step_limits(self, user_input=None):
-        return await self._step("limits", user_input)
+    async def async_step_grid_limits(self, user_input=None):
+        return await self._step("grid_limits", user_input)
 
     async def async_step_history(self, user_input=None):
         return await self._step("history", user_input)
@@ -137,7 +158,7 @@ class OptionsFlow(config_entries.OptionsFlow):
         return await show_menu(self,'options','init',list(GROUPS))
 
     async def _step(self, group, user_input):
-        if group == "sensors" and user_input is not None:
+        if group == "house_sensors" and user_input is not None:
             user_input = {**dict.fromkeys((*SENSOR_OPTIONS,'backup_mode_entity'), ""), "weather_entity":"", **user_input}
         if group == "history" and user_input and user_input.get("influx_password_env") and not user_input.get("influx_password"):
             user_input = {**user_input, "influx_password": ""}
@@ -150,16 +171,23 @@ class OptionsFlow(config_entries.OptionsFlow):
             if not errors:
                 return self.async_create_entry(title="", data=without_devices(
                     {**global_options(self.config_entry), **user_input}))
-        return self.async_show_form(step_id=group, data_schema=schema_for(group, values), errors=errors)
+        resources = await self.hass.async_add_executor_job(eos_batteries, values) if group == 'connection' else None
+        return self.async_show_form(step_id=group, data_schema=schema_for(group, values, resources), errors=errors)
 
     async def async_step_connection(self, user_input=None):
         return await self._step("connection", user_input)
 
-    async def async_step_sensors(self, user_input=None):
-        return await self._step("sensors", user_input)
+    async def async_step_house_sensors(self, user_input=None):
+        return await self._step("house_sensors", user_input)
 
-    async def async_step_limits(self, user_input=None):
-        return await self._step("limits", user_input)
+    async def async_step_grid_limits(self, user_input=None):
+        return await self._step("grid_limits", user_input)
+
+    async def async_step_regulation(self, user_input=None):
+        return await self._step("regulation", user_input)
 
     async def async_step_history(self, user_input=None):
         return await self._step("history", user_input)
+
+    async def async_step_language_timeout(self, user_input=None):
+        return await self._step("language_timeout", user_input)

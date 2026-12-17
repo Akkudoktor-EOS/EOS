@@ -6,61 +6,56 @@
         "title": "EOS-Verbindung",
         "data": {
           "eos_url": "EOS-API-Basisadresse",
-          "eos_timeout_s": "Wartezeit auf EOS-Antworten (Sekunden, 3–60)",
-          "language": "Panel-Sprache",
           "battery_resource": "EOS-Speicherressource"
         },
-        "description": "Alle Fahrzeuge nutzen diese EOS-Verbindung. Fahrzeuge unter Inbetriebnahme → Geräte hinzufügen oder entfernen. Bei einer Fahrzeugliste hier jedem Fahrzeug eine eigene, bereits in EOS vorhandene Ressource zuordnen; die Zuordnung wird auch im Gerät gespeichert. Ohne Liste gilt die Einzelkonfiguration. EOS-Gerätedefinitionen werden nicht angelegt. Ohne E-Auto bzw. Wallbox (Typ none) darf die Fahrzeugressource leer bleiben. Jedes konfigurierte Fahrzeug benötigt weiterhin eine eigene EOS-Ressource."
-      },
-      "sensors": {
-        "title": "Quellsensoren",
-        "data": {
-          "pv_entity": "PV-Leistung",
-          "house_entity": "Gesamter Hausverbrauch einschließlich Auto und Wärmepumpe",
-          "grid_entity": "Netzleistung (positiv = Bezug)",
-          "heat_entity": "Wärmepumpe (optional; leer = nicht vorhanden)",
-          "price_entity": "Bezugspreis (optional; leer = Plugin oder EOS)",
-          "co2_entity": "CO2-Intensität Netzstrom (optional, z. B. Electricity Maps; leer = fester Faktor)",
-          "heat_load_entity": "Wärmepumpe: Leistungsauslastung (optional)",
-          "heat_load_scale": "Skalierung der Auslastung",
-          "weather_entity": "Wetter (optional; leer = automatische Auswahl)",
-          "backup_mode_entity": "Notstromstatus (optional; leer = automatisch)",
-          "backup_active_state": "Zustand für Notstrombetrieb",
-          "backup_inactive_state": "Zustand für Netzbetrieb"
-        },
-        "description": "Sensoren haben Vorrang. Leere Felder werden durch Messwerte eines eingerichteten Plugins versorgt, sofern dieses sie anbietet. Beim Bezugspreis wird ohne Sensor oder Plugin automatisch der aktuelle EOS-Preis einschließlich konfigurierter Aufschläge gelesen. Für andere fehlende Quellen zeigt das Panel einen Konfigurationshinweis. Wärmepumpe und Fahrzeug bleiben optional."
-      },
-      "limits": {
-        "title": "Technische Grenzen",
-        "data": {
-          "grid_limit_w": "Netzbezugsgrenze (W)",
-          "battery_charge_w": "Speicher-Ladebasis (W)",
-          "battery_discharge_w": "Speicher-Entladebasis (W)",
-          "allow_battery_export": "Speichereinspeisung erlauben",
-          "allow_backup_ev_charging": "Manuelles E-Auto-Laden im Notstrom erlauben (EOS bleibt pausiert)",
-          "phase_wait_s": "Stabilitätswartezeit Phasenwechsel (s)",
-          "regulation_interval_s": "Vorgabe Regelintervall (s)",
-          "display_hold_s": "Letzte Messwerte anzeigen für (Sekunden; nur Anzeige)",
-          "sensor_alignment_s": "Zeitversatz der Anzeige-Messwerte (Sekunden)",
-          "command_settle_s": "Wartefrist auf Messungen nach Ladebefehl (Sekunden)",
-          "display_transition_s": "Anzeigesprung bei verzögerter Autoleistung zurückhalten (Sekunden)",
-          "pv_peak_w": "PV-Bezugsleistung für den Ring (W)",
-          "vehicle_match_window_s": "Zeitfenster Fahrzeugerkennung (s)"
-        },
+        "description": "Alle Fahrzeuge nutzen diese EOS-Verbindung. Fahrzeuge unter Inbetriebnahme → Geräte hinzufügen oder entfernen. Bei einer Fahrzeugliste hier jedem Fahrzeug eine eigene, bereits in EOS vorhandene Ressource zuordnen; die Zuordnung wird auch im Gerät gespeichert. Ohne Liste gilt die Einzelkonfiguration. EOS-Gerätedefinitionen werden nicht angelegt. Ohne E-Auto bzw. Wallbox (Typ none) darf die Fahrzeugressource leer bleiben. Jedes konfigurierte Fahrzeug benötigt weiterhin eine eigene EOS-Ressource.",
         "data_description": {
-          "vehicle_match_window_s": "Höchster Abstand zwischen „eingesteckt“ an Wallbox und Fahrzeug für eine automatische Zuordnung.",
-          "battery_charge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Ladeleistungen der Geräte verwendet.",
-          "battery_discharge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Entladeleistungen der Geräte verwendet."
+          "battery_resource": "Die Liste zeigt die Speicher, die EOS kennt."
         }
       },
       "history": {
-        "title": "InfluxDB-Verlauf (optional)",
+        "title": "Verlauf (InfluxDB)",
+        "description": "Optional: Verlauf aus InfluxDB lesen.",
         "data": {
           "influx_url": "InfluxDB-Adresse (leer = deaktiviert)",
           "influx_database": "InfluxDB-Datenbank",
           "influx_user": "InfluxDB-Lesebenutzer",
           "influx_password": "InfluxDB-Passwort",
           "influx_password_env": "Umgebungsvariable für InfluxDB-Passwort (optional)"
+        }
+      },
+      "house_sensors": {
+        "title": "Messwerte des Hauses",
+        "description": "Diese Werte braucht EOS für den Plan. Leere Felder liest ein Gerät-Plugin, wenn es sie hat.",
+        "data": {
+          "pv_entity": "PV-Leistung",
+          "house_entity": "Gesamter Hausverbrauch einschließlich Auto und Wärmepumpe",
+          "grid_entity": "Netzleistung (positiv = Bezug)",
+          "price_entity": "Bezugspreis (optional; leer = Plugin oder EOS)",
+          "weather_entity": "Wetter (optional; leer = automatische Auswahl)",
+          "heat_entity": "Wärmepumpe (optional; leer = nicht vorhanden)",
+          "heat_load_entity": "Wärmepumpe: Leistungsauslastung (optional)",
+          "heat_load_scale": "Skalierung der Auslastung",
+          "co2_entity": "CO2-Intensität Netzstrom (optional, z. B. Electricity Maps; leer = fester Faktor)",
+          "backup_mode_entity": "Notstromstatus (optional; leer = automatisch)",
+          "backup_active_state": "Zustand für Notstrombetrieb",
+          "backup_inactive_state": "Zustand für Netzbetrieb"
+        }
+      },
+      "grid_limits": {
+        "title": "Netz & Grenzen",
+        "description": "Grenzen für die ganze Anlage. Geräte haben ihre eigenen Grenzen auf der Integrationsseite.",
+        "data": {
+          "grid_limit_w": "Netzbezugsgrenze (W)",
+          "pv_peak_w": "PV-Bezugsleistung für den Ring (W)",
+          "battery_charge_w": "Speicher-Ladebasis (W)",
+          "battery_discharge_w": "Speicher-Entladebasis (W)",
+          "allow_battery_export": "Speichereinspeisung erlauben",
+          "allow_backup_ev_charging": "Manuelles E-Auto-Laden im Notstrom erlauben (EOS bleibt pausiert)"
+        },
+        "data_description": {
+          "battery_charge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Ladeleistungen der Geräte verwendet.",
+          "battery_discharge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Entladeleistungen der Geräte verwendet."
         }
       }
     },
@@ -95,58 +90,68 @@
   "options": {
     "step": {
       "connection": {
-        "title": "EOS-Verbindung",
+        "title": "Verbindung",
+        "description": "Wo EOS läuft und welcher Speicher in EOS zu dieser Anlage gehört.",
         "data": {
           "eos_url": "EOS-API-Basisadresse",
-          "eos_timeout_s": "Wartezeit auf EOS-Antworten (Sekunden, 3–60)",
-          "language": "Panel-Sprache",
-          "battery_resource": "EOS-Speicherressource"
+          "battery_resource": "Speicher in EOS"
         },
-        "description": "Alle Fahrzeuge nutzen diese EOS-Verbindung. Fahrzeuge unter Inbetriebnahme → Geräte hinzufügen oder entfernen. Bei einer Fahrzeugliste hier jedem Fahrzeug eine eigene, bereits in EOS vorhandene Ressource zuordnen; die Zuordnung wird auch im Gerät gespeichert. Ohne Liste gilt die Einzelkonfiguration. EOS-Gerätedefinitionen werden nicht angelegt. Ohne E-Auto bzw. Wallbox (Typ none) darf die Fahrzeugressource leer bleiben. Jedes konfigurierte Fahrzeug benötigt weiterhin eine eigene EOS-Ressource."
+        "data_description": {
+          "battery_resource": "Die Liste zeigt die Speicher, die EOS kennt."
+        }
       },
-      "sensors": {
-        "title": "Quellsensoren",
+      "house_sensors": {
+        "title": "Messwerte des Hauses",
+        "description": "Diese Werte braucht EOS für den Plan. Leere Felder liest ein Gerät-Plugin, wenn es sie hat.",
         "data": {
           "pv_entity": "PV-Leistung",
           "house_entity": "Gesamter Hausverbrauch einschließlich Auto und Wärmepumpe",
           "grid_entity": "Netzleistung (positiv = Bezug)",
-          "heat_entity": "Wärmepumpe (optional; leer = nicht vorhanden)",
           "price_entity": "Bezugspreis (optional; leer = Plugin oder EOS)",
-          "co2_entity": "CO2-Intensität Netzstrom (optional, z. B. Electricity Maps; leer = fester Faktor)",
+          "weather_entity": "Wetter (optional; leer = automatische Auswahl)",
+          "heat_entity": "Wärmepumpe (optional; leer = nicht vorhanden)",
           "heat_load_entity": "Wärmepumpe: Leistungsauslastung (optional)",
           "heat_load_scale": "Skalierung der Auslastung",
-          "weather_entity": "Wetter (optional; leer = automatische Auswahl)",
+          "co2_entity": "CO2-Intensität Netzstrom (optional, z. B. Electricity Maps; leer = fester Faktor)",
           "backup_mode_entity": "Notstromstatus (optional; leer = automatisch)",
           "backup_active_state": "Zustand für Notstrombetrieb",
           "backup_inactive_state": "Zustand für Netzbetrieb"
-        },
-        "description": "Sensoren haben Vorrang. Leere Felder werden durch Messwerte eines eingerichteten Plugins versorgt, sofern dieses sie anbietet. Beim Bezugspreis wird ohne Sensor oder Plugin automatisch der aktuelle EOS-Preis einschließlich konfigurierter Aufschläge gelesen. Für andere fehlende Quellen zeigt das Panel einen Konfigurationshinweis. Wärmepumpe und Fahrzeug bleiben optional."
+        }
       },
-      "limits": {
-        "title": "Technische Grenzen",
+      "grid_limits": {
+        "title": "Netz & Grenzen",
+        "description": "Grenzen für die ganze Anlage. Geräte haben ihre eigenen Grenzen auf der Integrationsseite.",
         "data": {
           "grid_limit_w": "Netzbezugsgrenze (W)",
+          "pv_peak_w": "PV-Bezugsleistung für den Ring (W)",
           "battery_charge_w": "Speicher-Ladebasis (W)",
           "battery_discharge_w": "Speicher-Entladebasis (W)",
           "allow_battery_export": "Speichereinspeisung erlauben",
-          "allow_backup_ev_charging": "Manuelles E-Auto-Laden im Notstrom erlauben (EOS bleibt pausiert)",
-          "phase_wait_s": "Stabilitätswartezeit Phasenwechsel (s)",
-          "regulation_interval_s": "Vorgabe Regelintervall (s)",
-          "display_hold_s": "Letzte Messwerte anzeigen für (Sekunden; nur Anzeige)",
-          "sensor_alignment_s": "Zeitversatz der Anzeige-Messwerte (Sekunden)",
-          "command_settle_s": "Wartefrist auf Messungen nach Ladebefehl (Sekunden)",
-          "display_transition_s": "Anzeigesprung bei verzögerter Autoleistung zurückhalten (Sekunden)",
-          "pv_peak_w": "PV-Bezugsleistung für den Ring (W)",
-          "vehicle_match_window_s": "Zeitfenster Fahrzeugerkennung (s)"
+          "allow_backup_ev_charging": "Manuelles E-Auto-Laden im Notstrom erlauben (EOS bleibt pausiert)"
         },
         "data_description": {
-          "vehicle_match_window_s": "Höchster Abstand zwischen „eingesteckt“ an Wallbox und Fahrzeug für eine automatische Zuordnung.",
           "battery_charge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Ladeleistungen der Geräte verwendet.",
           "battery_discharge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Entladeleistungen der Geräte verwendet."
         }
       },
+      "regulation": {
+        "title": "Regelung (Experte)",
+        "description": "Nur ändern, wenn du weißt, warum. Die Standardwerte passen meist.",
+        "data": {
+          "regulation_interval_s": "Vorgabe Regelintervall (s)",
+          "display_transition_s": "Anzeigesprung bei verzögerter Autoleistung zurückhalten (Sekunden)",
+          "command_settle_s": "Wartefrist auf Messungen nach Ladebefehl (Sekunden)",
+          "display_hold_s": "Letzte Messwerte anzeigen für (Sekunden; nur Anzeige)",
+          "phase_wait_s": "Stabilitätswartezeit Phasenwechsel (s)",
+          "vehicle_match_window_s": "Zeitfenster Fahrzeugerkennung (s)"
+        },
+        "data_description": {
+          "vehicle_match_window_s": "Höchster Abstand zwischen „eingesteckt“ an Wallbox und Fahrzeug für eine automatische Zuordnung."
+        }
+      },
       "history": {
-        "title": "InfluxDB-Verlauf (optional)",
+        "title": "Verlauf (InfluxDB)",
+        "description": "Optional: Verlauf aus InfluxDB lesen.",
         "data": {
           "influx_url": "InfluxDB-Adresse (leer = deaktiviert)",
           "influx_database": "InfluxDB-Datenbank",
@@ -155,13 +160,24 @@
           "influx_password_env": "Umgebungsvariable für InfluxDB-Passwort (optional)"
         }
       },
+      "language_timeout": {
+        "title": "Sprache & Wartezeit (Experte)",
+        "description": "„auto“ nimmt die Sprache von Home Assistant.",
+        "data": {
+          "language": "Panel-Sprache",
+          "eos_timeout_s": "Wartezeit auf EOS-Antworten (Sekunden, 3–60)"
+        }
+      },
       "init": {
-        "title": "Inbetriebnahme",
+        "title": "Einstellungen",
+        "description": "Geräte richtest du auf der Integrationsseite ein.",
         "menu_options": {
-          "connection": "EOS-Verbindung",
-          "sensors": "Quellsensoren",
-          "limits": "Technische Grenzen",
-          "history": "InfluxDB-Verlauf (optional)"
+          "connection": "Verbindung",
+          "house_sensors": "Messwerte des Hauses",
+          "grid_limits": "Netz & Grenzen",
+          "regulation": "Regelung (Experte)",
+          "history": "Verlauf (InfluxDB)",
+          "language_timeout": "Sprache & Wartezeit (Experte)"
         }
       }
     },

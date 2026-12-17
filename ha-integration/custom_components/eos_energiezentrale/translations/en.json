@@ -6,61 +6,56 @@
         "title": "EOS connection",
         "data": {
           "eos_url": "EOS API base URL",
-          "eos_timeout_s": "EOS response timeout (seconds, 3–60)",
-          "language": "Panel language",
           "battery_resource": "EOS battery resource"
         },
-        "description": "All vehicles use this EOS connection. Add or remove vehicles under Commissioning → Devices. For a vehicle list, assign each vehicle its own existing EOS resource here; the assignment also updates the device configuration. Without a list, the single-vehicle configuration applies. EOS device definitions are not created. Without a vehicle or charger (type none), the vehicle resource may stay empty. Each configured vehicle still requires its own EOS resource."
-      },
-      "sensors": {
-        "title": "Source sensors",
-        "data": {
-          "pv_entity": "PV power",
-          "house_entity": "Total house power including car and heat pump",
-          "grid_entity": "Grid power (positive = import)",
-          "heat_entity": "Heat pump (optional; empty = not installed)",
-          "price_entity": "Import price (optional; empty = plugin or EOS)",
-          "co2_entity": "Grid CO2 intensity (optional, e.g. Electricity Maps; empty = fixed factor)",
-          "heat_load_entity": "Heat pump power utilization (optional)",
-          "heat_load_scale": "Utilization scale",
-          "weather_entity": "Weather (optional; empty = automatic selection)",
-          "backup_mode_entity": "Backup-mode status (optional; empty = automatic)",
-          "backup_active_state": "State for backup power",
-          "backup_inactive_state": "State for grid operation"
-        },
-        "description": "Sensors take priority. Empty fields use measurements from a configured plugin when supported. For import price, the current EOS price including configured fees is read automatically when no sensor or plugin provides it. Other missing sources produce a configuration notice. Heat pump and vehicle remain optional."
-      },
-      "limits": {
-        "title": "Technical limits",
-        "data": {
-          "grid_limit_w": "Grid import limit (W)",
-          "battery_charge_w": "Battery charging basis (W)",
-          "battery_discharge_w": "Battery discharging basis (W)",
-          "allow_battery_export": "Allow battery export",
-          "allow_backup_ev_charging": "Allow manual EV charging during backup (EOS remains paused)",
-          "phase_wait_s": "Phase change stability wait (s)",
-          "regulation_interval_s": "Default regulation interval (s)",
-          "display_hold_s": "Hold last readings for (seconds; display only)",
-          "sensor_alignment_s": "Display measurement alignment tolerance (seconds)",
-          "command_settle_s": "Measurement timeout after charging command (seconds)",
-          "display_transition_s": "Hold display jump while vehicle power is delayed (seconds)",
-          "pv_peak_w": "PV reference power for the ring (W)",
-          "vehicle_match_window_s": "Vehicle detection window (s)"
-        },
+        "description": "All vehicles use this EOS connection. Add or remove vehicles under Commissioning → Devices. For a vehicle list, assign each vehicle its own existing EOS resource here; the assignment also updates the device configuration. Without a list, the single-vehicle configuration applies. EOS device definitions are not created. Without a vehicle or charger (type none), the vehicle resource may stay empty. Each configured vehicle still requires its own EOS resource.",
         "data_description": {
-          "battery_charge_w": "Applies to a single battery. With several batteries, the sum of the devices' charging power is used.",
-          "battery_discharge_w": "Applies to a single battery. With several batteries, the sum of the devices' discharging power is used.",
-          "vehicle_match_window_s": "Maximum time between \"plugged in\" at the wallbox and at the vehicle for an automatic assignment."
+          "battery_resource": "The list shows the storages EOS knows."
         }
       },
       "history": {
-        "title": "InfluxDB history (optional)",
+        "title": "History (InfluxDB)",
+        "description": "Optional: read history from InfluxDB.",
         "data": {
           "influx_url": "InfluxDB URL (empty = disabled)",
           "influx_database": "InfluxDB database",
           "influx_user": "InfluxDB read-only user",
           "influx_password": "InfluxDB password",
           "influx_password_env": "InfluxDB password environment variable (optional)"
+        }
+      },
+      "house_sensors": {
+        "title": "House measurements",
+        "description": "EOS needs these values for the plan. A device plugin fills empty fields when it has them.",
+        "data": {
+          "pv_entity": "PV power",
+          "house_entity": "Total house power including car and heat pump",
+          "grid_entity": "Grid power (positive = import)",
+          "price_entity": "Import price (optional; empty = plugin or EOS)",
+          "weather_entity": "Weather (optional; empty = automatic selection)",
+          "heat_entity": "Heat pump (optional; empty = not installed)",
+          "heat_load_entity": "Heat pump power utilization (optional)",
+          "heat_load_scale": "Utilization scale",
+          "co2_entity": "Grid CO2 intensity (optional, e.g. Electricity Maps; empty = fixed factor)",
+          "backup_mode_entity": "Backup-mode status (optional; empty = automatic)",
+          "backup_active_state": "State for backup power",
+          "backup_inactive_state": "State for grid operation"
+        }
+      },
+      "grid_limits": {
+        "title": "Grid & limits",
+        "description": "Limits for the whole site. Devices have their own limits on the integration page.",
+        "data": {
+          "grid_limit_w": "Grid import limit (W)",
+          "pv_peak_w": "PV reference power for the ring (W)",
+          "battery_charge_w": "Battery charging basis (W)",
+          "battery_discharge_w": "Battery discharging basis (W)",
+          "allow_battery_export": "Allow battery export",
+          "allow_backup_ev_charging": "Allow manual EV charging during backup (EOS remains paused)"
+        },
+        "data_description": {
+          "battery_charge_w": "Applies to a single battery. With several batteries, the sum of the devices' charging power is used.",
+          "battery_discharge_w": "Applies to a single battery. With several batteries, the sum of the devices' discharging power is used."
         }
       }
     },
@@ -95,58 +90,68 @@
   "options": {
     "step": {
       "connection": {
-        "title": "EOS connection",
+        "title": "Connection",
+        "description": "Where EOS runs and which EOS storage belongs to this site.",
         "data": {
           "eos_url": "EOS API base URL",
-          "eos_timeout_s": "EOS response timeout (seconds, 3–60)",
-          "language": "Panel language",
-          "battery_resource": "EOS battery resource"
+          "battery_resource": "Storage in EOS"
         },
-        "description": "All vehicles use this EOS connection. Add or remove vehicles under Commissioning → Devices. For a vehicle list, assign each vehicle its own existing EOS resource here; the assignment also updates the device configuration. Without a list, the single-vehicle configuration applies. EOS device definitions are not created. Without a vehicle or charger (type none), the vehicle resource may stay empty. Each configured vehicle still requires its own EOS resource."
+        "data_description": {
+          "battery_resource": "The list shows the storages EOS knows."
+        }
       },
-      "sensors": {
-        "title": "Source sensors",
+      "house_sensors": {
+        "title": "House measurements",
+        "description": "EOS needs these values for the plan. A device plugin fills empty fields when it has them.",
         "data": {
           "pv_entity": "PV power",
           "house_entity": "Total house power including car and heat pump",
           "grid_entity": "Grid power (positive = import)",
-          "heat_entity": "Heat pump (optional; empty = not installed)",
           "price_entity": "Import price (optional; empty = plugin or EOS)",
-          "co2_entity": "Grid CO2 intensity (optional, e.g. Electricity Maps; empty = fixed factor)",
+          "weather_entity": "Weather (optional; empty = automatic selection)",
+          "heat_entity": "Heat pump (optional; empty = not installed)",
           "heat_load_entity": "Heat pump power utilization (optional)",
           "heat_load_scale": "Utilization scale",
-          "weather_entity": "Weather (optional; empty = automatic selection)",
+          "co2_entity": "Grid CO2 intensity (optional, e.g. Electricity Maps; empty = fixed factor)",
           "backup_mode_entity": "Backup-mode status (optional; empty = automatic)",
           "backup_active_state": "State for backup power",
           "backup_inactive_state": "State for grid operation"
-        },
-        "description": "Sensors take priority. Empty fields use measurements from a configured plugin when supported. For import price, the current EOS price including configured fees is read automatically when no sensor or plugin provides it. Other missing sources produce a configuration notice. Heat pump and vehicle remain optional."
+        }
       },
-      "limits": {
-        "title": "Technical limits",
+      "grid_limits": {
+        "title": "Grid & limits",
+        "description": "Limits for the whole site. Devices have their own limits on the integration page.",
         "data": {
           "grid_limit_w": "Grid import limit (W)",
+          "pv_peak_w": "PV reference power for the ring (W)",
           "battery_charge_w": "Battery charging basis (W)",
           "battery_discharge_w": "Battery discharging basis (W)",
           "allow_battery_export": "Allow battery export",
-          "allow_backup_ev_charging": "Allow manual EV charging during backup (EOS remains paused)",
-          "phase_wait_s": "Phase change stability wait (s)",
-          "regulation_interval_s": "Default regulation interval (s)",
-          "display_hold_s": "Hold last readings for (seconds; display only)",
-          "sensor_alignment_s": "Display measurement alignment tolerance (seconds)",
-          "command_settle_s": "Measurement timeout after charging command (seconds)",
-          "display_transition_s": "Hold display jump while vehicle power is delayed (seconds)",
-          "pv_peak_w": "PV reference power for the ring (W)",
-          "vehicle_match_window_s": "Vehicle detection window (s)"
+          "allow_backup_ev_charging": "Allow manual EV charging during backup (EOS remains paused)"
         },
         "data_description": {
           "battery_charge_w": "Applies to a single battery. With several batteries, the sum of the devices' charging power is used.",
-          "battery_discharge_w": "Applies to a single battery. With several batteries, the sum of the devices' discharging power is used.",
+          "battery_discharge_w": "Applies to a single battery. With several batteries, the sum of the devices' discharging power is used."
+        }
+      },
+      "regulation": {
+        "title": "Control (expert)",
+        "description": "Only change these if you know why. The defaults usually fit.",
+        "data": {
+          "regulation_interval_s": "Default regulation interval (s)",
+          "display_transition_s": "Hold display jump while vehicle power is delayed (seconds)",
+          "command_settle_s": "Measurement timeout after charging command (seconds)",
+          "display_hold_s": "Hold last readings for (seconds; display only)",
+          "phase_wait_s": "Phase change stability wait (s)",
+          "vehicle_match_window_s": "Vehicle detection window (s)"
+        },
+        "data_description": {
           "vehicle_match_window_s": "Maximum time between \"plugged in\" at the wallbox and at the vehicle for an automatic assignment."
         }
       },
       "history": {
-        "title": "InfluxDB history (optional)",
+        "title": "History (InfluxDB)",
+        "description": "Optional: read history from InfluxDB.",
         "data": {
           "influx_url": "InfluxDB URL (empty = disabled)",
           "influx_database": "InfluxDB database",
@@ -155,13 +160,24 @@
           "influx_password_env": "InfluxDB password environment variable (optional)"
         }
       },
+      "language_timeout": {
+        "title": "Language & timeout (expert)",
+        "description": "\"auto\" uses the Home Assistant language.",
+        "data": {
+          "language": "Panel language",
+          "eos_timeout_s": "EOS response timeout (seconds, 3–60)"
+        }
+      },
       "init": {
-        "title": "Commissioning",
+        "title": "Settings",
+        "description": "Devices are set up on the integration page.",
         "menu_options": {
-          "connection": "EOS connection",
-          "sensors": "Source sensors",
-          "limits": "Technical limits",
-          "history": "InfluxDB history (optional)"
+          "connection": "Connection",
+          "house_sensors": "House measurements",
+          "grid_limits": "Grid & limits",
+          "regulation": "Control (expert)",
+          "history": "History (InfluxDB)",
+          "language_timeout": "Language & timeout (expert)"
         }
       }
     },

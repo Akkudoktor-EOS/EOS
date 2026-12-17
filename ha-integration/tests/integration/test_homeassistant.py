@@ -366,16 +366,16 @@ class HomeAssistantRequirements(HomeAssistantCase):
     async def test_general_source_fields_can_be_explicitly_cleared_for_plugin_sources(self):
         from custom_components.eos_energiezentrale.config_flow import schema_for
         cleared={key:'' for key in ('pv_entity','grid_entity','house_entity','price_entity')}
-        checked=schema_for('sensors',DEFAULTS)(cleared)
+        checked=schema_for('house_sensors',DEFAULTS)(cleared)
         self.assertTrue(all(checked[key]=='' for key in cleared))
         flow=OptionsFlow();flow.hass=self.hass;flow.handler=self.entry.entry_id;flow.context={"entry_id":self.entry.entry_id}
-        result=await flow.async_step_sensors(cleared)
+        result=await flow.async_step_house_sensors(cleared)
         self.assertEqual(result['type'],'create_entry')
         self.assertTrue(all(result['data'][key]=='' for key in cleared))
 
     async def test_cleared_pv_house_and_grid_pickers_do_not_reinsert_previous_sensor_ids(self):
         from custom_components.eos_energiezentrale.config_flow import schema_for
-        schema=schema_for('sensors',DEFAULTS)
+        schema=schema_for('house_sensors',DEFAULTS)
         fields={str(key):key for key in schema.schema}
         for key in ('pv_entity','house_entity','grid_entity'):
             self.assertEqual(fields[key].description['suggested_value'],DEFAULTS[key])
@@ -383,7 +383,7 @@ class HomeAssistantRequirements(HomeAssistantCase):
         submitted=schema({'price_entity':DEFAULTS['price_entity']})
         self.assertFalse(any(key in submitted for key in ('pv_entity','house_entity','grid_entity')))
         flow=OptionsFlow();flow.hass=self.hass;flow.handler=self.entry.entry_id;flow.context={"entry_id":self.entry.entry_id}
-        result=await flow.async_step_sensors(submitted)
+        result=await flow.async_step_house_sensors(submitted)
         self.assertEqual(result['type'],'create_entry')
         self.assertTrue(all(result['data'][key]=='' for key in ('pv_entity','house_entity','grid_entity')))
         self.assertEqual(result['data']['price_entity'],DEFAULTS['price_entity'])
@@ -666,8 +666,8 @@ class HomeAssistantRequirements(HomeAssistantCase):
         validate_options(flow.values)
         config=Configuration(flow.values,Mock(),self.directory)
         self.assertEqual(config.wallbox.ids,{})
-        fields=schema_for("sensors",flow.values)
-        submitted={key:flow.values[key] for key in GROUPS["sensors"]
+        fields=schema_for("house_sensors",flow.values)
+        submitted={key:flow.values[key] for key in GROUPS["house_sensors"]
                    if key not in {"heat_entity","car_soc_entity","heat_load_entity"}}
         fields(submitted)
 
@@ -1188,10 +1188,10 @@ class HomeAssistantRequirements(HomeAssistantCase):
         flow.hass = self.hass
         flow.handler = self.entry.entry_id
         flow.context = {"entry_id": self.entry.entry_id}
-        result = await flow.async_step_limits({"phase_wait_s": 90})
+        result = await flow.async_step_grid_limits({"phase_wait_s": 90})
         self.assertEqual(result["data"]["phase_wait_s"], 90)
         self.assertEqual(result["data"]["grid_entity"], DEFAULTS["grid_entity"])
-        result = await flow.async_step_limits({"battery_min_soc": 101})
+        result = await flow.async_step_grid_limits({"battery_min_soc": 101})
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["errors"], {"base": "invalid_config"})
 

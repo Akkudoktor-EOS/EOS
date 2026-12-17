@@ -6,61 +6,56 @@
         "title": "Conexión con EOS",
         "data": {
           "eos_url": "URL base de la API de EOS",
-          "eos_timeout_s": "Tiempo de espera de respuesta de EOS (segundos, 3–60)",
-          "language": "Idioma del panel",
           "battery_resource": "Recurso de batería en EOS"
         },
-        "description": "Todos los vehículos usan esta conexión con EOS. Añade o elimina vehículos en Puesta en marcha → Dispositivos. Con una lista de vehículos, asigna aquí a cada vehículo su propio recurso EOS ya existente; la asignación también actualiza la configuración del dispositivo. Sin lista se aplica la configuración de un solo vehículo. No se crean definiciones de dispositivos en EOS. Sin vehículo ni cargador (tipo none), el recurso de vehículo puede quedar vacío. Cada vehículo configurado necesita igualmente su propio recurso EOS."
-      },
-      "sensors": {
-        "title": "Sensores de origen",
-        "data": {
-          "pv_entity": "Potencia PV",
-          "house_entity": "Potencia total de la casa, incluidos coche y bomba de calor",
-          "grid_entity": "Potencia de red (positiva = consumo de red)",
-          "heat_entity": "Bomba de calor (opcional; vacío = no instalada)",
-          "price_entity": "Precio de compra (opcional; vacío = plugin o EOS)",
-          "co2_entity": "Intensidad de CO2 de la red (opcional, p. ej. Electricity Maps; vacío = factor fijo)",
-          "heat_load_entity": "Grado de utilización de la bomba de calor (opcional)",
-          "heat_load_scale": "Escala de utilización",
-          "weather_entity": "Tiempo meteorológico (opcional; vacío = selección automática)",
-          "backup_mode_entity": "Estado del modo de respaldo (opcional; vacío = automático)",
-          "backup_active_state": "Estado para alimentación de respaldo",
-          "backup_inactive_state": "Estado para funcionamiento en red"
-        },
-        "description": "Los sensores tienen prioridad. Los campos vacíos usan las mediciones de un plugin configurado, si las ofrece. Para el precio de compra se lee automáticamente el precio actual de EOS, incluidas las tasas configuradas, si ningún sensor ni plugin lo proporciona. Las demás fuentes que falten generan un aviso de configuración. La bomba de calor y el vehículo siguen siendo opcionales."
-      },
-      "limits": {
-        "title": "Límites técnicos",
-        "data": {
-          "grid_limit_w": "Límite de consumo de red (W)",
-          "battery_charge_w": "Potencia base de carga de la batería (W)",
-          "battery_discharge_w": "Potencia base de descarga de la batería (W)",
-          "allow_battery_export": "Permitir inyección a red desde la batería",
-          "allow_backup_ev_charging": "Permitir carga manual del vehículo durante el respaldo (EOS sigue en pausa)",
-          "phase_wait_s": "Espera de estabilidad tras cambio de fases (s)",
-          "regulation_interval_s": "Intervalo de regulación predeterminado (s)",
-          "display_hold_s": "Mantener las últimas lecturas durante (segundos; solo visualización)",
-          "sensor_alignment_s": "Tolerancia de alineación de mediciones en la visualización (segundos)",
-          "command_settle_s": "Tiempo de espera de mediciones tras una orden de carga (segundos)",
-          "display_transition_s": "Retener saltos en la visualización mientras la potencia del vehículo llega con retraso (segundos)",
-          "pv_peak_w": "Potencia PV de referencia para el anillo (W)",
-          "vehicle_match_window_s": "Ventana de detección del vehículo (s)"
-        },
+        "description": "Todos los vehículos usan esta conexión con EOS. Añade o elimina vehículos en Puesta en marcha → Dispositivos. Con una lista de vehículos, asigna aquí a cada vehículo su propio recurso EOS ya existente; la asignación también actualiza la configuración del dispositivo. Sin lista se aplica la configuración de un solo vehículo. No se crean definiciones de dispositivos en EOS. Sin vehículo ni cargador (tipo none), el recurso de vehículo puede quedar vacío. Cada vehículo configurado necesita igualmente su propio recurso EOS.",
         "data_description": {
-          "battery_charge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de carga de los dispositivos.",
-          "battery_discharge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de descarga de los dispositivos.",
-          "vehicle_match_window_s": "Tiempo máximo entre \"enchufado\" en el wallbox y en el vehículo para una asignación automática."
+          "battery_resource": "La lista muestra las baterías que conoce EOS."
         }
       },
       "history": {
-        "title": "Historial de InfluxDB (opcional)",
+        "title": "Historial (InfluxDB)",
+        "description": "Opcional: leer el historial de InfluxDB.",
         "data": {
           "influx_url": "URL de InfluxDB (vacío = desactivado)",
           "influx_database": "Base de datos de InfluxDB",
           "influx_user": "Usuario de InfluxDB de solo lectura",
           "influx_password": "Contraseña de InfluxDB",
           "influx_password_env": "Variable de entorno con la contraseña de InfluxDB (opcional)"
+        }
+      },
+      "house_sensors": {
+        "title": "Mediciones de la casa",
+        "description": "EOS necesita estos valores para el plan. Un plugin de equipo rellena los campos vacíos si los tiene.",
+        "data": {
+          "pv_entity": "Potencia PV",
+          "house_entity": "Potencia total de la casa, incluidos coche y bomba de calor",
+          "grid_entity": "Potencia de red (positiva = consumo de red)",
+          "price_entity": "Precio de compra (opcional; vacío = plugin o EOS)",
+          "weather_entity": "Tiempo meteorológico (opcional; vacío = selección automática)",
+          "heat_entity": "Bomba de calor (opcional; vacío = no instalada)",
+          "heat_load_entity": "Grado de utilización de la bomba de calor (opcional)",
+          "heat_load_scale": "Escala de utilización",
+          "co2_entity": "Intensidad de CO2 de la red (opcional, p. ej. Electricity Maps; vacío = factor fijo)",
+          "backup_mode_entity": "Estado del modo de respaldo (opcional; vacío = automático)",
+          "backup_active_state": "Estado para alimentación de respaldo",
+          "backup_inactive_state": "Estado para funcionamiento en red"
+        }
+      },
+      "grid_limits": {
+        "title": "Red y límites",
+        "description": "Límites de toda la instalación. Los equipos tienen sus propios límites en la página de la integración.",
+        "data": {
+          "grid_limit_w": "Límite de consumo de red (W)",
+          "pv_peak_w": "Potencia PV de referencia para el anillo (W)",
+          "battery_charge_w": "Potencia base de carga de la batería (W)",
+          "battery_discharge_w": "Potencia base de descarga de la batería (W)",
+          "allow_battery_export": "Permitir inyección a red desde la batería",
+          "allow_backup_ev_charging": "Permitir carga manual del vehículo durante el respaldo (EOS sigue en pausa)"
+        },
+        "data_description": {
+          "battery_charge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de carga de los dispositivos.",
+          "battery_discharge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de descarga de los dispositivos."
         }
       }
     },
@@ -95,58 +90,68 @@
   "options": {
     "step": {
       "connection": {
-        "title": "Conexión con EOS",
+        "title": "Conexión",
+        "description": "Dónde funciona EOS y qué batería de EOS pertenece a esta instalación.",
         "data": {
           "eos_url": "URL base de la API de EOS",
-          "eos_timeout_s": "Tiempo de espera de respuesta de EOS (segundos, 3–60)",
-          "language": "Idioma del panel",
-          "battery_resource": "Recurso de batería en EOS"
+          "battery_resource": "Batería en EOS"
         },
-        "description": "Todos los vehículos usan esta conexión con EOS. Añade o elimina vehículos en Puesta en marcha → Dispositivos. Con una lista de vehículos, asigna aquí a cada vehículo su propio recurso EOS ya existente; la asignación también actualiza la configuración del dispositivo. Sin lista se aplica la configuración de un solo vehículo. No se crean definiciones de dispositivos en EOS. Sin vehículo ni cargador (tipo none), el recurso de vehículo puede quedar vacío. Cada vehículo configurado necesita igualmente su propio recurso EOS."
+        "data_description": {
+          "battery_resource": "La lista muestra las baterías que conoce EOS."
+        }
       },
-      "sensors": {
-        "title": "Sensores de origen",
+      "house_sensors": {
+        "title": "Mediciones de la casa",
+        "description": "EOS necesita estos valores para el plan. Un plugin de equipo rellena los campos vacíos si los tiene.",
         "data": {
           "pv_entity": "Potencia PV",
           "house_entity": "Potencia total de la casa, incluidos coche y bomba de calor",
           "grid_entity": "Potencia de red (positiva = consumo de red)",
-          "heat_entity": "Bomba de calor (opcional; vacío = no instalada)",
           "price_entity": "Precio de compra (opcional; vacío = plugin o EOS)",
-          "co2_entity": "Intensidad de CO2 de la red (opcional, p. ej. Electricity Maps; vacío = factor fijo)",
+          "weather_entity": "Tiempo meteorológico (opcional; vacío = selección automática)",
+          "heat_entity": "Bomba de calor (opcional; vacío = no instalada)",
           "heat_load_entity": "Grado de utilización de la bomba de calor (opcional)",
           "heat_load_scale": "Escala de utilización",
-          "weather_entity": "Tiempo meteorológico (opcional; vacío = selección automática)",
+          "co2_entity": "Intensidad de CO2 de la red (opcional, p. ej. Electricity Maps; vacío = factor fijo)",
           "backup_mode_entity": "Estado del modo de respaldo (opcional; vacío = automático)",
           "backup_active_state": "Estado para alimentación de respaldo",
           "backup_inactive_state": "Estado para funcionamiento en red"
-        },
-        "description": "Los sensores tienen prioridad. Los campos vacíos usan las mediciones de un plugin configurado, si las ofrece. Para el precio de compra se lee automáticamente el precio actual de EOS, incluidas las tasas configuradas, si ningún sensor ni plugin lo proporciona. Las demás fuentes que falten generan un aviso de configuración. La bomba de calor y el vehículo siguen siendo opcionales."
+        }
       },
-      "limits": {
-        "title": "Límites técnicos",
+      "grid_limits": {
+        "title": "Red y límites",
+        "description": "Límites de toda la instalación. Los equipos tienen sus propios límites en la página de la integración.",
         "data": {
           "grid_limit_w": "Límite de consumo de red (W)",
+          "pv_peak_w": "Potencia PV de referencia para el anillo (W)",
           "battery_charge_w": "Potencia base de carga de la batería (W)",
           "battery_discharge_w": "Potencia base de descarga de la batería (W)",
           "allow_battery_export": "Permitir inyección a red desde la batería",
-          "allow_backup_ev_charging": "Permitir carga manual del vehículo durante el respaldo (EOS sigue en pausa)",
-          "phase_wait_s": "Espera de estabilidad tras cambio de fases (s)",
-          "regulation_interval_s": "Intervalo de regulación predeterminado (s)",
-          "display_hold_s": "Mantener las últimas lecturas durante (segundos; solo visualización)",
-          "sensor_alignment_s": "Tolerancia de alineación de mediciones en la visualización (segundos)",
-          "command_settle_s": "Tiempo de espera de mediciones tras una orden de carga (segundos)",
-          "display_transition_s": "Retener saltos en la visualización mientras la potencia del vehículo llega con retraso (segundos)",
-          "pv_peak_w": "Potencia PV de referencia para el anillo (W)",
-          "vehicle_match_window_s": "Ventana de detección del vehículo (s)"
+          "allow_backup_ev_charging": "Permitir carga manual del vehículo durante el respaldo (EOS sigue en pausa)"
         },
         "data_description": {
           "battery_charge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de carga de los dispositivos.",
-          "battery_discharge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de descarga de los dispositivos.",
+          "battery_discharge_w": "Se aplica a una sola batería. Con varias baterías se usa la suma de las potencias de descarga de los dispositivos."
+        }
+      },
+      "regulation": {
+        "title": "Regulación (experto)",
+        "description": "Cámbialo solo si sabes por qué. Los valores por defecto suelen servir.",
+        "data": {
+          "regulation_interval_s": "Intervalo de regulación predeterminado (s)",
+          "display_transition_s": "Retener saltos en la visualización mientras la potencia del vehículo llega con retraso (segundos)",
+          "command_settle_s": "Tiempo de espera de mediciones tras una orden de carga (segundos)",
+          "display_hold_s": "Mantener las últimas lecturas durante (segundos; solo visualización)",
+          "phase_wait_s": "Espera de estabilidad tras cambio de fases (s)",
+          "vehicle_match_window_s": "Ventana de detección del vehículo (s)"
+        },
+        "data_description": {
           "vehicle_match_window_s": "Tiempo máximo entre \"enchufado\" en el wallbox y en el vehículo para una asignación automática."
         }
       },
       "history": {
-        "title": "Historial de InfluxDB (opcional)",
+        "title": "Historial (InfluxDB)",
+        "description": "Opcional: leer el historial de InfluxDB.",
         "data": {
           "influx_url": "URL de InfluxDB (vacío = desactivado)",
           "influx_database": "Base de datos de InfluxDB",
@@ -155,13 +160,24 @@
           "influx_password_env": "Variable de entorno con la contraseña de InfluxDB (opcional)"
         }
       },
+      "language_timeout": {
+        "title": "Idioma y espera (experto)",
+        "description": "«auto» usa el idioma de Home Assistant.",
+        "data": {
+          "language": "Idioma del panel",
+          "eos_timeout_s": "Tiempo de espera de respuesta de EOS (segundos, 3–60)"
+        }
+      },
       "init": {
-        "title": "Puesta en marcha",
+        "title": "Ajustes",
+        "description": "Los equipos se configuran en la página de la integración.",
         "menu_options": {
-          "connection": "Conexión con EOS",
-          "sensors": "Sensores de origen",
-          "limits": "Límites técnicos",
-          "history": "Historial de InfluxDB (opcional)"
+          "connection": "Conexión",
+          "house_sensors": "Mediciones de la casa",
+          "grid_limits": "Red y límites",
+          "regulation": "Regulación (experto)",
+          "history": "Historial (InfluxDB)",
+          "language_timeout": "Idioma y espera (experto)"
         }
       }
     },

@@ -224,11 +224,34 @@ class GlobalOptions(HomeAssistantCase):
         menu = await flow.async_step_init()
         self.assertNotIn('devices', menu['menu_options'])
         self.assertNotIn('hardware', menu['menu_options'])
-        form = await flow.async_step_limits()
+        form = await flow.async_step_grid_limits()
         self.assertFalse({'capacity_wh', 'max_current_a', 'max_phases'} & {str(key) for key in form['data_schema'].schema})
-        result = await flow.async_step_limits({'grid_limit_w': 11000})
+        result = await flow.async_step_grid_limits({'grid_limit_w': 11000})
         self.assertEqual(result['type'], 'create_entry')
         self.assertFalse({'devices', 'vehicles', 'battery_type', 'wallbox_type'} & set(result['data']))
         self.hass.config_entries.async_update_entry(self.entry, options=result['data'])
         options = entry_options(self.entry)
         self.assertEqual((options['grid_limit_w'], json.loads(options['devices'])), (11000, DEVICES[:1]))
+
+    async def test_one_short_step_per_topic_and_the_storage_is_picked_from_eos(self):
+        from custom_components.eos_energiezentrale.config_flow import OptionsFlow
+        flow = OptionsFlow()
+        flow.hass, flow.handler = self.hass, self.entry.entry_id
+        flow.context = {'entry_id': self.entry.entry_id, 'language': 'de'}
+        menu = await flow.async_step_init()
+        self.assertEqual(menu['menu_options'], {
+            'connection': 'Verbindung', 'house_sensors': 'Messwerte des Hauses', 'grid_limits': 'Netz & Grenzen',
+            'regulation': 'Regelung (Experte)', 'history': 'Verlauf (InfluxDB)',
+            'language_timeout': 'Sprache & Wartezeit (Experte)'})
+        eos = {'devices': {'batteries': {'battery1': {}, 'keller': {}, 'bad id': {}}}}
+        with patch('custom_components.eos_energiezentrale.config_flow.request', return_value=eos):
+            form = await flow.async_step_connection()
+        fields = {str(key): value for key, value in form['data_schema'].schema.items()}
+        self.assertEqual(set(fields), {'eos_url', 'battery_resource'})
+        self.assertEqual(fields['battery_resource'].config['options'], ['battery1', 'keller'])
+        with patch('custom_components.eos_energiezentrale.config_flow.request', side_effect=OSError('offline')):
+            form = await flow.async_step_connection()
+        fields = {str(key): value for key, value in form['data_schema'].schema.items()}
+        self.assertEqual(fields['battery_resource'].config['options'], [DEFAULTS['battery_resource']])
+        form = await flow.async_step_language_timeout()
+        self.assertEqual({str(key) for key in form['data_schema'].schema}, {'language', 'eos_timeout_s'})

@@ -273,8 +273,8 @@ def test_fronius_backup_status_survives_missing_smart_meter(mode, expected, capl
 def test_sensor_picker_can_be_cleared_and_accepts_binary_sensor():
     from custom_components.eos_energiezentrale.config_flow import schema_for
     options = {**DEFAULTS, 'backup_mode_entity':'binary_sensor.previous'}
-    assert schema_for('sensors', options)({'backup_mode_entity':''})['backup_mode_entity'] == ''
-    assert schema_for('sensors', DEFAULTS)({'backup_mode_entity':'binary_sensor.backup'})['backup_mode_entity'] == 'binary_sensor.backup'
+    assert schema_for('house_sensors', options)({'backup_mode_entity':''})['backup_mode_entity'] == ''
+    assert schema_for('house_sensors', DEFAULTS)({'backup_mode_entity':'binary_sensor.backup'})['backup_mode_entity'] == 'binary_sensor.backup'
 
 
 @pytest.mark.parametrize('state,stamp,expected', [
