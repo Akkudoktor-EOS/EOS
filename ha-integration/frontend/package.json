@@ -1,0 +1,30 @@
+{
+  "name": "eos-energiezentrale-frontend",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Vue panel of the EOS Energiezentrale Home Assistant integration",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "vue": "3.5.46"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "@vitejs/plugin-vue": "6.1.1",
+    "jsdom": "31.0.1",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.3.14"
+  }
+}

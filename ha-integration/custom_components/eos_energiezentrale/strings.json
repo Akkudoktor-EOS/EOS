@@ -1,0 +1,1541 @@
+{
+  "title": "EOS Energiezentrale",
+  "config": {
+    "step": {
+      "user": {
+        "title": "EOS connection",
+        "data": {
+          "eos_url": "EOS API base URL",
+          "eos_timeout_s": "EOS response timeout (seconds, 3–60)",
+          "language": "Panel language",
+          "battery_resource": "EOS battery resource",
+          "vehicle_resource": "EOS vehicle resource (required only with an EV)",
+          "vehicle_resources": "EOS resources of configured vehicles"
+        },
+        "description": "All vehicles use this EOS connection. Add or remove vehicles under Commissioning → Devices. For a vehicle list, assign each vehicle its own existing EOS resource here; the assignment also updates the device configuration. Without a list, the single-vehicle configuration applies. EOS device definitions are not created. Without a vehicle or charger (type none), the vehicle resource may stay empty. Each configured vehicle still requires its own EOS resource."
+      },
+      "sensors": {
+        "title": "Source sensors",
+        "data": {
+          "pv_entity": "PV power",
+          "house_entity": "Total house power including car and heat pump",
+          "grid_entity": "Grid power (positive = import)",
+          "heat_entity": "Heat pump (optional; empty = not installed)",
+          "price_entity": "Import price (optional; empty = plugin or EOS)",
+          "co2_entity": "Grid CO2 intensity (optional, e.g. Electricity Maps; empty = fixed factor)",
+          "car_soc_entity": "Vehicle SoC (optional)",
+          "car_soc_scale": "Vehicle SoC unit",
+          "car_range_entity": "Vehicle range (optional)",
+          "heat_load_entity": "Heat pump power utilization (optional)",
+          "heat_load_scale": "Utilization scale",
+          "weather_entity": "Weather (optional; empty = automatic selection)",
+          "backup_mode_entity": "Backup-mode status (optional; empty = automatic)",
+          "backup_active_state": "State for backup power",
+          "backup_inactive_state": "State for grid operation"
+        },
+        "description": "Sensors take priority. Empty fields use measurements from a configured plugin when supported. For import price, the current EOS price including configured fees is read automatically when no sensor or plugin provides it. Other missing sources produce a configuration notice. Heat pump and vehicle remain optional."
+      },
+      "hardware": {
+        "title": "Hardware drivers",
+        "data": {
+          "battery_type": "Battery driver",
+          "battery_parameters": "Battery entity overrides (JSON)",
+          "wallbox_type": "Charger type (none = no electric vehicle)",
+          "wallbox_parameters": "Wallbox entity overrides (JSON)",
+          "vehicle_name": "Vehicle name",
+          "vehicles": "Multiple vehicles / chargers (JSON list, [] = single-vehicle settings)"
+        }
+      },
+      "limits": {
+        "title": "Technical limits",
+        "data": {
+          "capacity_wh": "Vehicle battery capacity (Wh)",
+          "charging_efficiency": "Vehicle charging efficiency (0–1)",
+          "grid_limit_w": "Grid import limit (W)",
+          "battery_charge_w": "Battery charging basis (W)",
+          "battery_discharge_w": "Battery discharging basis (W)",
+          "allow_battery_export": "Allow battery export",
+          "allow_backup_ev_charging": "Allow manual EV charging during backup (EOS remains paused)",
+          "max_current_a": "Maximum charging current (A)",
+          "max_phases": "Vehicle charging phases (1 = single-phase on-board charger, 3)",
+          "phase_wait_s": "Phase change stability wait (s)",
+          "regulation_interval_s": "Default regulation interval (s)",
+          "display_hold_s": "Hold last readings for (seconds; display only)",
+          "sensor_alignment_s": "Display measurement alignment tolerance (seconds)",
+          "command_settle_s": "Measurement timeout after charging command (seconds)",
+          "display_transition_s": "Hold display jump while vehicle power is delayed (seconds)",
+          "pv_peak_w": "PV reference power for the ring (W)",
+          "vehicle_match_window_s": "Vehicle detection window (s)"
+        },
+        "data_description": {
+          "battery_charge_w": "Applies to a single battery. With several batteries, the sum of the devices' charging power is used.",
+          "battery_discharge_w": "Applies to a single battery. With several batteries, the sum of the devices' discharging power is used.",
+          "vehicle_match_window_s": "Maximum time between \"plugged in\" at the wallbox and at the vehicle for an automatic assignment."
+        }
+      },
+      "history": {
+        "title": "InfluxDB history (optional)",
+        "data": {
+          "influx_url": "InfluxDB URL (empty = disabled)",
+          "influx_database": "InfluxDB database",
+          "influx_user": "InfluxDB read-only user",
+          "influx_password": "InfluxDB password",
+          "influx_password_env": "InfluxDB password environment variable (optional)"
+        }
+      },
+      "hardware_parameters": {
+        "title": "Configure hardware plugins",
+        "description": "Fields are provided by the selected plugins.",
+        "data": {
+          "battery_parameters": "Battery / inverter",
+          "wallbox_parameters": "Wallbox"
+        }
+      },
+      "devices": {
+        "title": "Devices and plugins",
+        "description": "Select a configured device to edit it, or add another device.",
+        "menu_options": {
+          "device_add": "Add device",
+          "device_done": "Continue"
+        }
+      },
+      "device_add": {
+        "title": "Add device",
+        "data": {
+          "kind": "Device kind"
+        }
+      },
+      "device_edit": {
+        "title": "Edit device",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "device_remove": {
+        "title": "Remove device",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "device_plugin": {
+        "title": "Edit device",
+        "data": {
+          "plugin": "Plugin",
+          "remove_device": "Remove this device"
+        }
+      },
+      "device_parameters": {
+        "title": "Configure device",
+        "description": "Multiple batteries require capacity and power limits per device; EOS receives their sums as one battery. The storage group remains an approximation for EOS. Choose only one device as the shared grid meter source. Reopen this dialog to add further devices. Use a new ID when adding; preserve it when editing.",
+        "data": {
+          "id": "Stable device ID",
+          "name": "Device name",
+          "grid_source": "Use this device as the shared grid meter source",
+          "capacity_wh": "Battery capacity (Wh; 0: unknown / single battery only)",
+          "charge_w": "This battery's maximum charge power (W)",
+          "discharge_w": "This battery's maximum discharge power (W)",
+          "parameters": "Plugin settings"
+        }
+      },
+      "device_delete": {
+        "title": "Remove device",
+        "description": "Remove {device} from the configuration?",
+        "data": {
+          "confirm": "Confirm removal"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "EOS connection failed",
+      "invalid_config": "Check URLs, limits and driver parameters",
+      "victron_host": "GX hostname / IP: enter a valid hostname or IP address, without http://, path or port.",
+      "victron_port": "GX Modbus TCP port: enter an integer from 1 to 65535 (default: 502).",
+      "victron_phases": "System phases: select 1 or 3.",
+      "victron_max_charge_current": "Allowed charge current: enter a whole number from 1 to 32766 A DC.",
+      "victron_max_discharge_power": "Allowed inverter power: enter 10 to 327660 W in steps of 10 W.",
+      "victron_release_setpoint": "Native grid setpoint on release: enter a whole number from -1000000 to 1000000 W.",
+      "victron_release_charge_current": "Native charge current on release: required when ESS control is enabled. Enter a whole number from -1 to 32766 A DC; -1 means unlimited.",
+      "victron_release_discharge_power": "Native inverter limit on release: required when ESS control is enabled. Enter a finite value from 0 to 327660 W in steps of 10 W.",
+      "victron_charge_efficiency": "AC/DC charge efficiency: enter a number from 0.1 to 1 (for example 0.95 for 95%).",
+      "victron_discharge_efficiency": "DC/AC discharge efficiency: enter a number from 0.1 to 1 (for example 0.95 for 95%).",
+      "victron_parameters": "Victron parameters contain unknown fields or are not a valid configuration object.",
+      "victron_grid_meter_enabled": "Provide common grid / consumption measurements: use a valid on/off selection.",
+      "victron_read_consumption": "Read system AC consumption: use a valid on/off selection.",
+      "victron_dc_pv_enabled": "Read DC-coupled PV: use a valid on/off selection.",
+      "victron_ac_pv_input_enabled": "Read AC PV on grid input: use a valid on/off selection.",
+      "victron_ac_pv_output_enabled": "Read AC PV on inverter output: use a valid on/off selection.",
+      "victron_control_enabled": "Enable ESS Mode 2 control (requires DVCC): use a valid on/off selection.",
+      "victron_grid_discharge_supported": "Allow forced battery export: use a valid on/off selection.",
+      "victron_legacy_control_enabled": "Legacy ESS control: use a valid on/off selection and confirm Dynamic ESS is disabled on the GX.",
+      "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence."
+    },
+    "abort": {
+      "already_configured": "Already configured",
+      "invalid_plugin": "Plugin unavailable or invalid.",
+      "no_devices": "No devices configured.",
+      "use_device_manager": "This site uses the device list. Edit the selected device under Devices."
+    }
+  },
+  "options": {
+    "step": {
+      "connection": {
+        "title": "EOS connection",
+        "data": {
+          "eos_url": "EOS API base URL",
+          "eos_timeout_s": "EOS response timeout (seconds, 3–60)",
+          "language": "Panel language",
+          "battery_resource": "EOS battery resource",
+          "vehicle_resource": "EOS vehicle resource (required only with an EV)",
+          "vehicle_resources": "EOS resources of configured vehicles"
+        },
+        "description": "All vehicles use this EOS connection. Add or remove vehicles under Commissioning → Devices. For a vehicle list, assign each vehicle its own existing EOS resource here; the assignment also updates the device configuration. Without a list, the single-vehicle configuration applies. EOS device definitions are not created. Without a vehicle or charger (type none), the vehicle resource may stay empty. Each configured vehicle still requires its own EOS resource."
+      },
+      "sensors": {
+        "title": "Source sensors",
+        "data": {
+          "pv_entity": "PV power",
+          "house_entity": "Total house power including car and heat pump",
+          "grid_entity": "Grid power (positive = import)",
+          "heat_entity": "Heat pump (optional; empty = not installed)",
+          "price_entity": "Import price (optional; empty = plugin or EOS)",
+          "co2_entity": "Grid CO2 intensity (optional, e.g. Electricity Maps; empty = fixed factor)",
+          "car_soc_entity": "Vehicle SoC (optional)",
+          "car_soc_scale": "Vehicle SoC unit",
+          "car_range_entity": "Vehicle range (optional)",
+          "heat_load_entity": "Heat pump power utilization (optional)",
+          "heat_load_scale": "Utilization scale",
+          "weather_entity": "Weather (optional; empty = automatic selection)",
+          "backup_mode_entity": "Backup-mode status (optional; empty = automatic)",
+          "backup_active_state": "State for backup power",
+          "backup_inactive_state": "State for grid operation"
+        },
+        "description": "Sensors take priority. Empty fields use measurements from a configured plugin when supported. For import price, the current EOS price including configured fees is read automatically when no sensor or plugin provides it. Other missing sources produce a configuration notice. Heat pump and vehicle remain optional."
+      },
+      "hardware": {
+        "title": "Hardware drivers",
+        "data": {
+          "battery_type": "Battery driver",
+          "battery_parameters": "Battery entity overrides (JSON)",
+          "wallbox_type": "Charger type (none = no electric vehicle)",
+          "wallbox_parameters": "Wallbox entity overrides (JSON)",
+          "vehicle_name": "Vehicle name",
+          "vehicles": "Multiple vehicles / chargers (JSON list, [] = single-vehicle settings)"
+        }
+      },
+      "limits": {
+        "title": "Technical limits",
+        "data": {
+          "capacity_wh": "Vehicle battery capacity (Wh)",
+          "charging_efficiency": "Vehicle charging efficiency (0–1)",
+          "grid_limit_w": "Grid import limit (W)",
+          "battery_charge_w": "Battery charging basis (W)",
+          "battery_discharge_w": "Battery discharging basis (W)",
+          "allow_battery_export": "Allow battery export",
+          "allow_backup_ev_charging": "Allow manual EV charging during backup (EOS remains paused)",
+          "max_current_a": "Maximum charging current (A)",
+          "max_phases": "Vehicle charging phases (1 = single-phase on-board charger, 3)",
+          "phase_wait_s": "Phase change stability wait (s)",
+          "regulation_interval_s": "Default regulation interval (s)",
+          "display_hold_s": "Hold last readings for (seconds; display only)",
+          "sensor_alignment_s": "Display measurement alignment tolerance (seconds)",
+          "command_settle_s": "Measurement timeout after charging command (seconds)",
+          "display_transition_s": "Hold display jump while vehicle power is delayed (seconds)",
+          "pv_peak_w": "PV reference power for the ring (W)",
+          "vehicle_match_window_s": "Vehicle detection window (s)"
+        },
+        "data_description": {
+          "battery_charge_w": "Applies to a single battery. With several batteries, the sum of the devices' charging power is used.",
+          "battery_discharge_w": "Applies to a single battery. With several batteries, the sum of the devices' discharging power is used.",
+          "vehicle_match_window_s": "Maximum time between \"plugged in\" at the wallbox and at the vehicle for an automatic assignment."
+        }
+      },
+      "history": {
+        "title": "InfluxDB history (optional)",
+        "data": {
+          "influx_url": "InfluxDB URL (empty = disabled)",
+          "influx_database": "InfluxDB database",
+          "influx_user": "InfluxDB read-only user",
+          "influx_password": "InfluxDB password",
+          "influx_password_env": "InfluxDB password environment variable (optional)"
+        }
+      },
+      "init": {
+        "title": "Commissioning",
+        "menu_options": {
+          "connection": "EOS connection",
+          "sensors": "Source sensors",
+          "hardware": "Devices and plugins",
+          "limits": "Technical limits",
+          "history": "InfluxDB history (optional)",
+          "vehicles": "Vehicles and chargers",
+          "devices": "Devices"
+        }
+      },
+      "vehicles": {
+        "title": "Vehicles and chargers",
+        "menu_options": {
+          "vehicle_add": "Add",
+          "vehicle_edit": "Edit",
+          "vehicle_remove": "Remove"
+        }
+      },
+      "vehicle_add": {
+        "title": "Add vehicle",
+        "data": {
+          "vehicle_id": "Vehicle",
+          "id": "Stable vehicle ID",
+          "name": "Vehicle name",
+          "resource": "EOS resource",
+          "soc_entity": "SoC sensor (optional)",
+          "soc_scale": "SoC scale",
+          "range_entity": "Range sensor (optional)",
+          "capacity_wh": "Capacity (Wh)",
+          "charging_efficiency": "Charging efficiency",
+          "max_current_a": "Maximum current (A)",
+          "max_phases": "Vehicle charging phases (1 = single-phase on-board charger, 3)",
+          "wallbox_power": "Charger power",
+          "wallbox_status": "Charger status",
+          "wallbox_enable": "Charging enabled",
+          "wallbox_current": "Charging current",
+          "wallbox_phases": "Number of phases",
+          "wallbox_parameters": "Plugin settings",
+          "connected_entity": "Vehicle plugged-in sensor (optional)"
+        },
+        "description": "Each charger needs distinct entities and a resource already configured in EOS. Keep the stable ID when editing.",
+        "data_description": {
+          "connected_entity": "Reports whether the vehicle itself is plugged in. If it switches on within the detection window of a wallbox, the vehicle is assigned to that wallbox."
+        }
+      },
+      "vehicle_edit": {
+        "title": "Edit vehicle",
+        "data": {
+          "vehicle_id": "Vehicle",
+          "id": "Stable vehicle ID",
+          "name": "Vehicle name",
+          "resource": "EOS resource",
+          "soc_entity": "SoC sensor (optional)",
+          "soc_scale": "SoC scale",
+          "range_entity": "Range sensor (optional)",
+          "capacity_wh": "Capacity (Wh)",
+          "charging_efficiency": "Charging efficiency",
+          "max_current_a": "Maximum current (A)",
+          "max_phases": "Vehicle charging phases (1 = single-phase on-board charger, 3)",
+          "wallbox_power": "Charger power",
+          "wallbox_status": "Charger status",
+          "wallbox_enable": "Charging enabled",
+          "wallbox_current": "Charging current",
+          "wallbox_phases": "Number of phases",
+          "connected_entity": "Vehicle plugged-in sensor (optional)"
+        },
+        "description": "Each charger needs distinct entities and a resource already configured in EOS. Keep the stable ID when editing.",
+        "data_description": {
+          "connected_entity": "Reports whether the vehicle itself is plugged in. If it switches on within the detection window of a wallbox, the vehicle is assigned to that wallbox."
+        }
+      },
+      "vehicle_remove": {
+        "title": "Remove vehicle",
+        "data": {
+          "vehicle_id": "Vehicle",
+          "id": "Stable vehicle ID",
+          "name": "Vehicle name",
+          "resource": "EOS resource",
+          "soc_entity": "SoC sensor (optional)",
+          "soc_scale": "SoC scale",
+          "range_entity": "Range sensor (optional)",
+          "capacity_wh": "Capacity (Wh)",
+          "charging_efficiency": "Charging efficiency",
+          "max_current_a": "Maximum current (A)",
+          "max_phases": "Vehicle charging phases (1 = single-phase on-board charger, 3)",
+          "wallbox_power": "Charger power",
+          "wallbox_status": "Charger status",
+          "wallbox_enable": "Charging enabled",
+          "wallbox_current": "Charging current",
+          "wallbox_phases": "Number of phases",
+          "connected_entity": "Vehicle plugged-in sensor (optional)"
+        },
+        "description": "Each charger needs distinct entities and a resource already configured in EOS. Keep the stable ID when editing.",
+        "data_description": {
+          "connected_entity": "Reports whether the vehicle itself is plugged in. If it switches on within the detection window of a wallbox, the vehicle is assigned to that wallbox."
+        }
+      },
+      "hardware_parameters": {
+        "title": "Configure hardware plugins",
+        "description": "Fields are provided by the selected plugins.",
+        "data": {
+          "battery_parameters": "Battery / inverter",
+          "wallbox_parameters": "Wallbox"
+        }
+      },
+      "vehicle_plugin": {
+        "title": "Select wallbox plugin",
+        "data": {
+          "wallbox_type": "Wallbox-Plugin",
+          "remove_device": "Remove this device"
+        }
+      },
+      "vehicle_parameters": {
+        "title": "Add / edit vehicle and wallbox",
+        "data": {
+          "vehicle_id": "Vehicle",
+          "id": "Stable vehicle ID",
+          "name": "Vehicle name",
+          "resource": "EOS resource",
+          "soc_entity": "SoC sensor (optional)",
+          "soc_scale": "SoC scale",
+          "range_entity": "Range sensor (optional)",
+          "capacity_wh": "Capacity (Wh)",
+          "charging_efficiency": "Charging efficiency",
+          "max_current_a": "Maximum current (A)",
+          "max_phases": "Vehicle charging phases (1 = single-phase on-board charger, 3)",
+          "wallbox_power": "Charger power",
+          "wallbox_status": "Charger status",
+          "wallbox_enable": "Charging enabled",
+          "wallbox_current": "Charging current",
+          "wallbox_phases": "Number of phases",
+          "wallbox_parameters": "Plugin settings",
+          "connected_entity": "Vehicle plugged-in sensor (optional)"
+        },
+        "description": "Each charger needs distinct entities and a resource already configured in EOS. Keep the stable ID when editing.",
+        "data_description": {
+          "connected_entity": "Reports whether the vehicle itself is plugged in. If it switches on within the detection window of a wallbox, the vehicle is assigned to that wallbox."
+        }
+      },
+      "devices": {
+        "title": "Devices and plugins",
+        "description": "Select a configured device to edit it, or add another device.",
+        "menu_options": {
+          "device_add": "Add device"
+        }
+      },
+      "device_add": {
+        "title": "Add device",
+        "data": {
+          "kind": "Device kind"
+        }
+      },
+      "device_edit": {
+        "title": "Edit device",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "device_remove": {
+        "title": "Remove device",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "device_plugin": {
+        "title": "Edit device",
+        "data": {
+          "plugin": "Plugin",
+          "remove_device": "Remove this device"
+        }
+      },
+      "device_parameters": {
+        "title": "Configure device",
+        "description": "Multiple batteries require capacity and power limits per device; EOS receives their sums as one battery. The storage group remains an approximation for EOS. Choose only one device as the shared grid meter source. Reopen this dialog to add further devices. Use a new ID when adding; preserve it when editing.",
+        "data": {
+          "id": "Stable device ID",
+          "name": "Device name",
+          "grid_source": "Use this device as the shared grid meter source",
+          "capacity_wh": "Battery capacity (Wh; 0: unknown / single battery only)",
+          "charge_w": "This battery's maximum charge power (W)",
+          "discharge_w": "This battery's maximum discharge power (W)",
+          "parameters": "Plugin settings"
+        }
+      },
+      "device_delete": {
+        "title": "Remove device",
+        "description": "Remove {device} from the configuration?",
+        "data": {
+          "confirm": "Confirm removal"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "EOS connection failed",
+      "invalid_config": "Check URLs, limits and driver parameters",
+      "victron_host": "GX hostname / IP: enter a valid hostname or IP address, without http://, path or port.",
+      "victron_port": "GX Modbus TCP port: enter an integer from 1 to 65535 (default: 502).",
+      "victron_phases": "System phases: select 1 or 3.",
+      "victron_max_charge_current": "Allowed charge current: enter a whole number from 1 to 32766 A DC.",
+      "victron_max_discharge_power": "Allowed inverter power: enter 10 to 327660 W in steps of 10 W.",
+      "victron_release_setpoint": "Native grid setpoint on release: enter a whole number from -1000000 to 1000000 W.",
+      "victron_release_charge_current": "Native charge current on release: required when ESS control is enabled. Enter a whole number from -1 to 32766 A DC; -1 means unlimited.",
+      "victron_release_discharge_power": "Native inverter limit on release: required when ESS control is enabled. Enter a finite value from 0 to 327660 W in steps of 10 W.",
+      "victron_charge_efficiency": "AC/DC charge efficiency: enter a number from 0.1 to 1 (for example 0.95 for 95%).",
+      "victron_discharge_efficiency": "DC/AC discharge efficiency: enter a number from 0.1 to 1 (for example 0.95 for 95%).",
+      "victron_parameters": "Victron parameters contain unknown fields or are not a valid configuration object.",
+      "victron_grid_meter_enabled": "Provide common grid / consumption measurements: use a valid on/off selection.",
+      "victron_read_consumption": "Read system AC consumption: use a valid on/off selection.",
+      "victron_dc_pv_enabled": "Read DC-coupled PV: use a valid on/off selection.",
+      "victron_ac_pv_input_enabled": "Read AC PV on grid input: use a valid on/off selection.",
+      "victron_ac_pv_output_enabled": "Read AC PV on inverter output: use a valid on/off selection.",
+      "victron_control_enabled": "Enable ESS Mode 2 control (requires DVCC): use a valid on/off selection.",
+      "victron_grid_discharge_supported": "Allow forced battery export: use a valid on/off selection.",
+      "victron_legacy_control_enabled": "Legacy ESS control: use a valid on/off selection and confirm Dynamic ESS is disabled on the GX.",
+      "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence."
+    },
+    "abort": {
+      "no_vehicles": "No vehicle configured",
+      "invalid_plugin": "Plugin unavailable or invalid.",
+      "no_devices": "No devices configured.",
+      "use_device_manager": "This site uses the device list. Edit the selected device under Devices.",
+      "wallbox_required": "At least one vehicle needs a wallbox."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "solar": {
+        "name": "Solar power"
+      },
+      "house": {
+        "name": "House excluding car and heat pump"
+      },
+      "heat": {
+        "name": "Heat pump power"
+      },
+      "grid": {
+        "name": "Grid import / export"
+      },
+      "car": {
+        "name": "{vehicle} charging power"
+      },
+      "battery": {
+        "name": "Battery charge / discharge"
+      },
+      "battery_charge": {
+        "name": "Battery charging power"
+      },
+      "battery_discharge": {
+        "name": "Battery discharging power"
+      },
+      "battery_soc": {
+        "name": "Battery SoC"
+      },
+      "car_soc": {
+        "name": "{vehicle} SoC"
+      },
+      "car_soc_factor": {
+        "name": "{vehicle} SoC factor"
+      },
+      "price": {
+        "name": "Import price"
+      },
+      "battery_mode": {
+        "name": "EOS battery mode"
+      },
+      "car_mode": {
+        "name": "EOS mode {vehicle}"
+      },
+      "car_status": {
+        "name": "{vehicle} charger status"
+      },
+      "tile_consumption_day_total": {
+        "name": "Consumption today"
+      },
+      "tile_consumption_day_house": {
+        "name": "Consumption today household"
+      },
+      "tile_consumption_day_heat": {
+        "name": "Consumption today heat pump"
+      },
+      "tile_consumption_day_car": {
+        "name": "Consumption today EV"
+      },
+      "tile_consumption_day_vehicle": {
+        "name": "Consumption today {vehicle}"
+      },
+      "tile_consumption_month_total": {
+        "name": "Consumption this month"
+      },
+      "tile_consumption_month_house": {
+        "name": "Consumption this month household"
+      },
+      "tile_consumption_month_heat": {
+        "name": "Consumption this month heat pump"
+      },
+      "tile_consumption_month_car": {
+        "name": "Consumption this month EV"
+      },
+      "tile_consumption_month_vehicle": {
+        "name": "Consumption this month {vehicle}"
+      },
+      "tile_consumption_year_total": {
+        "name": "Consumption this year"
+      },
+      "tile_consumption_year_house": {
+        "name": "Consumption this year household"
+      },
+      "tile_consumption_year_heat": {
+        "name": "Consumption this year heat pump"
+      },
+      "tile_consumption_year_car": {
+        "name": "Consumption this year EV"
+      },
+      "tile_consumption_year_vehicle": {
+        "name": "Consumption this year {vehicle}"
+      },
+      "tile_cost_day_total": {
+        "name": "Cost today"
+      },
+      "tile_cost_day_house": {
+        "name": "Cost today household"
+      },
+      "tile_cost_day_heat": {
+        "name": "Cost today heat pump"
+      },
+      "tile_cost_day_car": {
+        "name": "Cost today EV"
+      },
+      "tile_cost_day_vehicle": {
+        "name": "Cost today {vehicle}"
+      },
+      "tile_cost_month_total": {
+        "name": "Cost this month"
+      },
+      "tile_cost_month_house": {
+        "name": "Cost this month household"
+      },
+      "tile_cost_month_heat": {
+        "name": "Cost this month heat pump"
+      },
+      "tile_cost_month_car": {
+        "name": "Cost this month EV"
+      },
+      "tile_cost_month_vehicle": {
+        "name": "Cost this month {vehicle}"
+      },
+      "tile_cost_year_total": {
+        "name": "Cost this year"
+      },
+      "tile_cost_year_house": {
+        "name": "Cost this year household"
+      },
+      "tile_cost_year_heat": {
+        "name": "Cost this year heat pump"
+      },
+      "tile_cost_year_car": {
+        "name": "Cost this year EV"
+      },
+      "tile_cost_year_vehicle": {
+        "name": "Cost this year {vehicle}"
+      },
+      "tile_savings_day_total": {
+        "name": "Savings today"
+      },
+      "tile_savings_day_house": {
+        "name": "Savings today household"
+      },
+      "tile_savings_day_heat": {
+        "name": "Savings today heat pump"
+      },
+      "tile_savings_day_car": {
+        "name": "Savings today EV"
+      },
+      "tile_savings_day_vehicle": {
+        "name": "Savings today {vehicle}"
+      },
+      "tile_savings_month_total": {
+        "name": "Savings this month"
+      },
+      "tile_savings_month_house": {
+        "name": "Savings this month household"
+      },
+      "tile_savings_month_heat": {
+        "name": "Savings this month heat pump"
+      },
+      "tile_savings_month_car": {
+        "name": "Savings this month EV"
+      },
+      "tile_savings_month_vehicle": {
+        "name": "Savings this month {vehicle}"
+      },
+      "tile_savings_year_total": {
+        "name": "Savings this year"
+      },
+      "tile_savings_year_house": {
+        "name": "Savings this year household"
+      },
+      "tile_savings_year_heat": {
+        "name": "Savings this year heat pump"
+      },
+      "tile_savings_year_car": {
+        "name": "Savings this year EV"
+      },
+      "tile_savings_year_vehicle": {
+        "name": "Savings this year {vehicle}"
+      },
+      "tile_pv_energy_day": {
+        "name": "PV generation today"
+      },
+      "tile_pv_energy_month": {
+        "name": "PV generation this month"
+      },
+      "tile_pv_energy_year": {
+        "name": "PV generation this year"
+      },
+      "tile_grid_energy_day": {
+        "name": "Grid import today"
+      },
+      "tile_grid_energy_month": {
+        "name": "Grid import this month"
+      },
+      "tile_grid_energy_year": {
+        "name": "Grid import this year"
+      },
+      "tile_grid_price_day": {
+        "name": "Average import price today"
+      },
+      "tile_grid_price_month": {
+        "name": "Average import price this month"
+      },
+      "tile_grid_price_year": {
+        "name": "Average import price this year"
+      },
+      "tile_grid_cost_day": {
+        "name": "Grid import cost today"
+      },
+      "tile_grid_cost_month": {
+        "name": "Grid import cost this month"
+      },
+      "tile_grid_cost_year": {
+        "name": "Grid import cost this year"
+      },
+      "tile_battery_energy_day": {
+        "name": "Energy from battery today"
+      },
+      "tile_battery_energy_month": {
+        "name": "Energy from battery this month"
+      },
+      "tile_battery_energy_year": {
+        "name": "Energy from battery this year"
+      },
+      "tile_battery_cost_day": {
+        "name": "Battery discharge cost today"
+      },
+      "tile_battery_cost_month": {
+        "name": "Battery discharge cost this month"
+      },
+      "tile_battery_cost_year": {
+        "name": "Battery discharge cost this year"
+      },
+      "tile_autarky_day": {
+        "name": "Self-sufficiency today"
+      },
+      "tile_autarky_month": {
+        "name": "Self-sufficiency this month"
+      },
+      "tile_autarky_year": {
+        "name": "Self-sufficiency this year"
+      },
+      "tile_self_consumption_day": {
+        "name": "Self-consumption rate today"
+      },
+      "tile_self_consumption_month": {
+        "name": "Self-consumption rate this month"
+      },
+      "tile_self_consumption_year": {
+        "name": "Self-consumption rate this year"
+      },
+      "tile_feed_in_day": {
+        "name": "Feed-in credit today"
+      },
+      "tile_feed_in_month": {
+        "name": "Feed-in credit this month"
+      },
+      "tile_feed_in_year": {
+        "name": "Feed-in credit this year"
+      },
+      "tile_net_cost_day": {
+        "name": "Net electricity cost today"
+      },
+      "tile_net_cost_month": {
+        "name": "Net electricity cost this month"
+      },
+      "tile_net_cost_year": {
+        "name": "Net electricity cost this year"
+      },
+      "tile_savings_split_day": {
+        "name": "Savings excluding EV today"
+      },
+      "tile_savings_split_month": {
+        "name": "Savings excluding EV this month"
+      },
+      "tile_savings_split_year": {
+        "name": "Savings excluding EV this year"
+      },
+      "tile_cost_forecast_month": {
+        "name": "Cost forecast this month"
+      },
+      "tile_cost_forecast_year": {
+        "name": "Cost forecast this year"
+      },
+      "tile_cost_compare_day": {
+        "name": "Cost yesterday"
+      },
+      "tile_cost_compare_month": {
+        "name": "Cost last month"
+      },
+      "tile_cost_compare_year": {
+        "name": "Cost last year"
+      },
+      "tile_pv_today": {
+        "name": "PV today"
+      },
+      "tile_cheapest_window": {
+        "name": "Cheapest grid window"
+      },
+      "tile_pv_tomorrow": {
+        "name": "PV forecast tomorrow"
+      },
+      "tile_next_event": {
+        "name": "Next EOS event"
+      },
+      "tile_battery_outlook": {
+        "name": "Battery full or empty at"
+      },
+      "tile_vehicle_range_km": {
+        "name": "{vehicle} range"
+      },
+      "tile_vehicle_reached_at": {
+        "name": "{vehicle} charging goal reached at"
+      },
+      "house_total": {
+        "name": "Total household load"
+      },
+      "tile_co2_savings_day": {
+        "name": "Avoided CO2 today"
+      },
+      "tile_co2_savings_month": {
+        "name": "Avoided CO2 this month"
+      },
+      "tile_co2_savings_year": {
+        "name": "Avoided CO2 this year"
+      }
+    },
+    "switch": {
+      "control": {
+        "name": "Energy control"
+      },
+      "control_battery": {
+        "name": "Storage control"
+      },
+      "control_vehicle": {
+        "name": "Vehicle charging control"
+      },
+      "pv": {
+        "name": "PV surplus charging"
+      },
+      "fast": {
+        "name": "Fast charging"
+      },
+      "battery_pv_start": {
+        "name": "Battery-assisted PV charging start"
+      },
+      "battery_pv_support": {
+        "name": "Battery support during PV charging"
+      },
+      "phase_auto": {
+        "name": "Automatic phases"
+      }
+    },
+    "number": {
+      "battery_pv_surplus_w": {
+        "name": "PV charging assistance surplus and deficit threshold"
+      },
+      "battery_pv_min_soc": {
+        "name": "Home battery minimum SoC for PV charging starts"
+      },
+      "battery_pv_wait_s": {
+        "name": "PV charging assistance surplus wait"
+      },
+      "target_soc": {
+        "name": "Default / fast charging target SoC"
+      },
+      "pv_target_soc": {
+        "name": "PV target SoC"
+      },
+      "reserve_w": {
+        "name": "PV export reserve"
+      },
+      "regulation_interval_s": {
+        "name": "Regulation interval"
+      },
+      "battery_min_soc": {
+        "name": "Battery minimum SoC"
+      },
+      "battery_max_soc": {
+        "name": "Battery maximum SoC"
+      }
+    },
+    "select": {
+      "schedule": {
+        "name": "Departure schedule",
+        "state": {
+          "off": "Off",
+          "once": "Once",
+          "weekly": "Weekly"
+        }
+      }
+    },
+    "text": {
+      "departure": {
+        "name": "One-time departure (ISO timestamp)"
+      },
+      "departure_time": {
+        "name": "Recurring departure (HH:MM)"
+      }
+    },
+    "binary_sensor": {
+      "backup_power": {
+        "name": "Backup power"
+      },
+      "plan_current": {
+        "name": "EOS plan current"
+      },
+      "problem": {
+        "name": "Controller problem"
+      },
+      "release_pending": {
+        "name": "Device release pending"
+      },
+      "battery_limits_confirmed": {
+        "name": "EOS battery limits confirmed"
+      }
+    }
+  },
+  "selector": {
+    "device_kind": {
+      "options": {
+        "battery": "Battery / hybrid inverter",
+        "inverter": "PV inverter without battery",
+        "wallbox": "Charger with vehicle"
+      }
+    },
+    "plugin_battery_deye_modbus": {
+      "fields": {
+        "host": {
+          "name": "RS485 gateway host / IP"
+        },
+        "port": {
+          "name": "Modbus TCP gateway port"
+        },
+        "unit_id": {
+          "name": "Inverter Modbus address"
+        },
+        "grid_meter_enabled": {
+          "name": "Provide common grid meter"
+        },
+        "grid_meter_invert": {
+          "name": "Invert grid meter sign"
+        },
+        "remote_control": {
+          "name": "Enable supported remote-control firmware"
+        },
+        "grid_discharge_supported": {
+          "name": "Allow forced battery export"
+        },
+        "minimum_soc": {
+          "name": "Additional device minimum SoC (%)"
+        },
+        "maximum_soc": {
+          "name": "Additional device maximum SoC (%)"
+        }
+      }
+    },
+    "plugin_battery_fronius": {
+      "fields": {
+        "mode": {
+          "name": "Mode"
+        },
+        "soc": {
+          "name": "Soc"
+        },
+        "charge_power": {
+          "name": "Charge Power"
+        },
+        "discharge_power": {
+          "name": "Discharge Power"
+        },
+        "pv_limit": {
+          "name": "Pv Limit"
+        },
+        "discharge_limit": {
+          "name": "Discharge Limit"
+        },
+        "grid_charge": {
+          "name": "Grid Charge"
+        },
+        "grid_discharge": {
+          "name": "Grid Discharge"
+        }
+      }
+    },
+    "plugin_battery_fronius_modbus": {
+      "fields": {
+        "host": {
+          "name": "Modbus host / IP"
+        },
+        "port": {
+          "name": "Modbus TCP port"
+        },
+        "unit_id": {
+          "name": "Modbus unit ID"
+        },
+        "grid_meter_enabled": {
+          "name": "Read grid connection meter"
+        },
+        "grid_meter_unit_id": {
+          "name": "Grid meter unit ID"
+        },
+        "grid_meter_host": {
+          "name": "Grid meter gateway host (empty: primary inverter)"
+        },
+        "grid_meter_port": {
+          "name": "Grid meter gateway port (0: primary inverter port)"
+        },
+        "grid_meter_invert": {
+          "name": "Invert grid meter sign"
+        },
+        "grid_discharge_supported": {
+          "name": "Allow forced grid export"
+        },
+        "battery_capacity_wh": {
+          "name": "Primary battery capacity (Wh; required with multiple batteries)"
+        },
+        "additional_inverters": {
+          "name": "Additional inverters (JSON object; see PLUGINS.md)"
+        },
+        "backup_detection_enabled": {
+          "name": "Detect backup power via Solar API"
+        },
+        "backup_api_url": {
+          "name": "Solar API URL (empty: http://Modbus host)"
+        }
+      }
+    },
+    "plugin_battery_generic": {
+      "fields": {
+        "soc": {
+          "name": "Battery SoC"
+        },
+        "soc_scale": {
+          "name": "SoC unit"
+        },
+        "charge_power": {
+          "name": "Charging power"
+        },
+        "discharge_power": {
+          "name": "Discharging power"
+        },
+        "mode": {
+          "name": "Control mode"
+        },
+        "charge_limit": {
+          "name": "Charge power limit"
+        },
+        "discharge_limit": {
+          "name": "Discharge power limit"
+        },
+        "solar": {
+          "name": "PV power (optional)"
+        },
+        "inverter_ac": {
+          "name": "Signed inverter AC power (optional)"
+        },
+        "grid": {
+          "name": "Signed grid power (optional)"
+        },
+        "grid_charge_supported": {
+          "name": "Supports forced grid charging"
+        },
+        "grid_discharge_supported": {
+          "name": "Supports forced grid export"
+        },
+        "mode_map": {
+          "name": "Mode mapping"
+        }
+      }
+    },
+    "plugin_battery_generic_soc_scale": {
+      "options": {
+        "percent": "Percent (0–100)",
+        "factor": "Factor (0–1)"
+      }
+    },
+    "plugin_battery_huawei_modbus": {
+      "fields": {
+        "host": {
+          "name": "SDongle host / IP"
+        },
+        "port": {
+          "name": "Modbus TCP port"
+        },
+        "unit_id": {
+          "name": "Inverter Modbus address"
+        },
+        "grid_meter_enabled": {
+          "name": "Provide common grid meter"
+        },
+        "grid_meter_invert": {
+          "name": "Invert grid meter sign"
+        },
+        "remote_control": {
+          "name": "Enable battery control"
+        },
+        "grid_discharge_supported": {
+          "name": "Allow forced battery export"
+        }
+      }
+    },
+    "plugin_battery_victron_gx": {
+      "fields": {
+        "soc": {
+          "name": "Battery SoC (%)"
+        },
+        "battery_power": {
+          "name": "Signed battery DC power (+ charging)"
+        },
+        "battery_voltage": {
+          "name": "Battery voltage (required for A-based charge limit)"
+        },
+        "grid": {
+          "name": "Total grid power (+ import)"
+        },
+        "solar": {
+          "name": "Total PV power (optional)"
+        },
+        "house_total": {
+          "name": "Total AC consumption including EV/heat (optional)"
+        },
+        "inverter_ac": {
+          "name": "Signed inverter AC output (+ generation, optional)"
+        },
+        "control_enabled": {
+          "name": "Enable ESS Mode 2 control"
+        },
+        "ess_mode": {
+          "name": "ESS user mode (optimized, not Hub4)"
+        },
+        "ess_mode_option": {
+          "name": "Required ESS user mode"
+        },
+        "grid_setpoint": {
+          "name": "ESS AC grid power setpoint (W)"
+        },
+        "charge_limit": {
+          "name": "ESS max charge current (A) or charge power (W)"
+        },
+        "discharge_limit": {
+          "name": "ESS max inverter power (W)"
+        },
+        "release_setpoint": {
+          "name": "Grid setpoint on release (W)"
+        },
+        "release_charge_limit": {
+          "name": "Native charge limit on release (A or W/kW)"
+        },
+        "release_discharge_limit": {
+          "name": "Native discharge limit on release (W/kW)"
+        },
+        "charge_efficiency": {
+          "name": "AC/DC charge efficiency"
+        },
+        "discharge_efficiency": {
+          "name": "DC/AC discharge efficiency"
+        },
+        "grid_discharge_supported": {
+          "name": "Allow forced grid export"
+        }
+      }
+    },
+    "plugin_battery_victron_gx_ess_mode_option": {
+      "options": {
+        "optimized_no_battery_life": "Optimized without BatteryLife",
+        "optimized_battery_life": "Optimized with BatteryLife"
+      }
+    },
+    "plugin_battery_victron_ha": {
+      "fields": {
+        "soc": {
+          "name": "Battery SoC (%)"
+        },
+        "battery_power": {
+          "name": "Signed battery DC power (+ charging)"
+        },
+        "battery_voltage": {
+          "name": "Battery voltage (required for A-based charge limit)"
+        },
+        "grid": {
+          "name": "Total grid power (+ import)"
+        },
+        "solar": {
+          "name": "Total PV power (optional)"
+        },
+        "house_total": {
+          "name": "Total AC consumption including EV/heat (optional)"
+        },
+        "inverter_ac": {
+          "name": "Signed inverter AC output (+ generation, optional)"
+        },
+        "control_enabled": {
+          "name": "Enable ESS Mode 2 control"
+        },
+        "ess_mode": {
+          "name": "ESS user mode (optimized, not Hub4)"
+        },
+        "ess_mode_option": {
+          "name": "Required ESS user mode"
+        },
+        "grid_setpoint": {
+          "name": "ESS AC grid power setpoint (W)"
+        },
+        "charge_limit": {
+          "name": "ESS max charge current (A) or charge power (W)"
+        },
+        "discharge_limit": {
+          "name": "ESS max inverter power (W)"
+        },
+        "release_setpoint": {
+          "name": "Grid setpoint on release (W)"
+        },
+        "release_charge_limit": {
+          "name": "Native charge limit on release (A or W/kW)"
+        },
+        "release_discharge_limit": {
+          "name": "Native discharge limit on release (W/kW)"
+        },
+        "charge_efficiency": {
+          "name": "AC/DC charge efficiency"
+        },
+        "discharge_efficiency": {
+          "name": "DC/AC discharge efficiency"
+        },
+        "grid_discharge_supported": {
+          "name": "Allow forced grid export"
+        }
+      }
+    },
+    "plugin_battery_victron_ha_ess_mode_option": {
+      "options": {
+        "optimized_no_battery_life": "Optimized without BatteryLife",
+        "optimized_battery_life": "Optimized with BatteryLife"
+      }
+    },
+    "plugin_battery_victron_modbus": {
+      "fields": {
+        "host": {
+          "name": "GX hostname / IP"
+        },
+        "port": {
+          "name": "GX Modbus TCP port"
+        },
+        "firmware_version": {
+          "name": "Venus OS version if automatic detection is unavailable (e.g. v3.66)"
+        },
+        "phases": {
+          "name": "System phases"
+        },
+        "grid_meter_enabled": {
+          "name": "Provide common grid / consumption measurements"
+        },
+        "read_consumption": {
+          "name": "Read system AC consumption"
+        },
+        "dc_pv_enabled": {
+          "name": "Read DC-coupled PV"
+        },
+        "ac_pv_input_enabled": {
+          "name": "Read AC PV on grid input"
+        },
+        "ac_pv_output_enabled": {
+          "name": "Read AC PV on inverter output"
+        },
+        "control_enabled": {
+          "name": "Enable ESS Mode 2 control (requires DVCC)"
+        },
+        "legacy_control_enabled": {
+          "name": "Allow ESS control before Venus OS 3.50 (persistent writes; confirm Dynamic ESS is off)"
+        },
+        "max_charge_current": {
+          "name": "Allowed system charge current (A DC)"
+        },
+        "max_discharge_power": {
+          "name": "Allowed inverter power (W, steps of 10)"
+        },
+        "release_setpoint": {
+          "name": "Native grid setpoint on release (W)"
+        },
+        "release_charge_current": {
+          "name": "Native charge current on release (A DC, -1 unlimited)"
+        },
+        "release_discharge_power": {
+          "name": "Native inverter limit on release (W, finite, steps of 10)"
+        },
+        "charge_efficiency": {
+          "name": "AC/DC charge efficiency"
+        },
+        "discharge_efficiency": {
+          "name": "DC/AC discharge efficiency"
+        },
+        "grid_discharge_supported": {
+          "name": "Allow forced battery export"
+        }
+      }
+    },
+    "plugin_battery_victron_modbus_phases": {
+      "options": {
+        "1": "Single phase",
+        "3": "Three phases"
+      }
+    },
+    "plugin_wallbox_generic": {
+      "fields": {
+        "power": {
+          "name": "Charging power"
+        },
+        "status": {
+          "name": "Wallbox status"
+        },
+        "plugged": {
+          "name": "Plug connected"
+        },
+        "enable": {
+          "name": "Charge enable"
+        },
+        "current": {
+          "name": "Charging current (A)"
+        },
+        "phases": {
+          "name": "Phase count"
+        },
+        "phase_feedback": {
+          "name": "Actual phase count (required with phase helpers)"
+        },
+        "phase_switching": {
+          "name": "Supports phase switching"
+        },
+        "status_map": {
+          "name": "Status mapping"
+        },
+        "soc": {
+          "name": "Vehicle SoC reported by the wallbox (%)"
+        }
+      }
+    },
+    "plugin_wallbox_goe_http_v2": {
+      "fields": {
+        "url": {
+          "name": "Local HTTP API v2 base URL"
+        },
+        "phase_switching": {
+          "name": "Enable supported 1-/3-phase switching"
+        },
+        "nominal_voltage": {
+          "name": "Nominal phase-to-neutral voltage (V)"
+        },
+        "simulate_unplugging": {
+          "name": "Simulate unplugging when a released vehicle does not resume charging"
+        }
+      }
+    },
+    "plugin_wallbox_nrgkick": {
+      "fields": {
+        "power": {
+          "name": "Power"
+        },
+        "status": {
+          "name": "Status"
+        },
+        "enable": {
+          "name": "Enable"
+        },
+        "current": {
+          "name": "Current"
+        },
+        "phases": {
+          "name": "Phases"
+        }
+      }
+    },
+    "plugin_wallbox_nrgkick_local": {
+      "fields": {
+        "url": {
+          "name": "Local API URL"
+        },
+        "phase_switching": {
+          "name": "Phase switching enabled in NRGkick app"
+        },
+        "username": {
+          "name": "Basic Auth username (optional)"
+        },
+        "password_env": {
+          "name": "Basic Auth password environment variable (optional)"
+        }
+      }
+    },
+    "plugin_wallbox_ocpp": {
+      "fields": {
+        "bind_address": {
+          "name": "Local HA IP address for the OCPP server"
+        },
+        "port": {
+          "name": "OCPP WebSocket port (one port per charge point)"
+        },
+        "charge_point_id": {
+          "name": "Charge point identity (URL and Basic Auth username)"
+        },
+        "password": {
+          "name": "OCPP password (at least 16 characters; re-enter when editing)"
+        },
+        "password_env": {
+          "name": "Alternative: environment variable with the OCPP password"
+        },
+        "connector": {
+          "name": "Connector ID"
+        },
+        "phases": {
+          "name": "Connected phases"
+        },
+        "max_current": {
+          "name": "Maximum permitted current per phase (A)"
+        },
+        "id_tag": {
+          "name": "Authorization tag for remote charging"
+        },
+        "configure_meter_values": {
+          "name": "Configure meter values in the charger automatically"
+        },
+        "tls_cert": {
+          "name": "Optional TLS certificate file"
+        },
+        "tls_key": {
+          "name": "Optional TLS private key file"
+        }
+      }
+    },
+    "plugin_wallbox_ocpp_phases": {
+      "options": {
+        "1": "Single-phase",
+        "3": "Three-phase"
+      }
+    },
+    "plugin_inverter_deye_modbus": {
+      "fields": {
+        "host": {
+          "name": "RS485 gateway host / IP"
+        },
+        "port": {
+          "name": "Modbus TCP gateway port"
+        },
+        "unit_id": {
+          "name": "Inverter Modbus address"
+        },
+        "grid_meter_enabled": {
+          "name": "Provide common grid meter"
+        },
+        "grid_meter_invert": {
+          "name": "Invert grid meter sign"
+        }
+      }
+    },
+    "plugin_inverter_fronius_modbus": {
+      "fields": {
+        "host": {
+          "name": "Modbus host / IP"
+        },
+        "port": {
+          "name": "Modbus TCP port"
+        },
+        "unit_id": {
+          "name": "Modbus unit ID"
+        },
+        "grid_meter_enabled": {
+          "name": "Read grid connection meter"
+        },
+        "grid_meter_unit_id": {
+          "name": "Grid meter unit ID"
+        },
+        "grid_meter_host": {
+          "name": "Grid meter gateway host (empty: primary inverter)"
+        },
+        "grid_meter_port": {
+          "name": "Grid meter gateway port (0: primary inverter port)"
+        },
+        "grid_meter_invert": {
+          "name": "Invert grid meter sign"
+        }
+      }
+    },
+    "plugin_inverter_generic": {
+      "fields": {
+        "solar": {
+          "name": "PV power (DC, W/kW)"
+        },
+        "inverter_ac": {
+          "name": "Signed inverter AC power (W/kW)"
+        },
+        "grid": {
+          "name": "Signed grid power (optional)"
+        }
+      }
+    },
+    "plugin_inverter_huawei_modbus": {
+      "fields": {
+        "host": {
+          "name": "SDongle host / IP"
+        },
+        "port": {
+          "name": "Modbus TCP port"
+        },
+        "unit_id": {
+          "name": "Inverter Modbus address"
+        },
+        "grid_meter_enabled": {
+          "name": "Provide common grid meter"
+        },
+        "grid_meter_invert": {
+          "name": "Invert grid meter sign"
+        }
+      }
+    },
+    "plugin_wallbox_switched_socket": {
+      "fields": {
+        "switch": {
+          "name": "Socket switch"
+        },
+        "power": {
+          "name": "Charging power"
+        },
+        "current": {
+          "name": "Fixed charging current set on the charger (A)"
+        },
+        "phases": {
+          "name": "Phases the charger uses"
+        },
+        "plugged": {
+          "name": "Plug connected (optional)"
+        },
+        "soc": {
+          "name": "Vehicle SoC (%) (optional)"
+        }
+      }
+    },
+    "plugin_wallbox_switched_socket_phases": {
+      "options": {
+        "1": "Single phase",
+        "3": "Three phases"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_settings": {
+      "message": "Settings rejected ({reason}): {fields}"
+    },
+    "invalid_report": {
+      "message": "Report request rejected ({reason}): {fields}"
+    }
+  }
+}

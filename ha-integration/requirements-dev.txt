@@ -1,0 +1,6 @@
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-xdist==3.9.0
+bandit==1.9.4
+pip-audit==2.10.1
+PyYAML==6.0.3
