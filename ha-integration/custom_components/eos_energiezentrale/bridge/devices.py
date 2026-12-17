@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import json
 
 from homeassistant.core import callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from ..const import DOMAIN
@@ -213,6 +213,19 @@ class DeviceSync:
             if unknown and any(domain == DOMAIN and value.startswith(unknown) for domain, value in entry.identifiers):
                 continue
             if not entry.identifiers & wanted:
-                # Every device belongs to this entry only; the entity registry removes its entities with it.
-                registry.async_remove_device(entry.id)
+                self.remove(registry, entry, hub)
         self.synced = expected
+
+    def remove(self, registry, device, hub):
+        """Remove a device with the entities that exist only for it, e.g. ``<device>_car_soc``.
+
+        Entities of the whole site or storage group keep their entity id: they wait on the hub until
+        their platform places them again, e.g. after a change from one wallbox to a vehicle list.
+        """
+        entities = er.async_get(self.hass)
+        owned = tuple(value + '_' for domain, value in device.identifiers if domain == DOMAIN)
+        for entity in er.async_entries_for_device(entities, device.id, include_disabled_entities=True):
+            if entity.config_entry_id == self.coordinator.entry.entry_id and not entity.unique_id.startswith(owned):
+                entities.async_update_entity(entity.entity_id, device_id=hub.id)
+        # Every device belongs to this entry only; the entity registry removes the rest with it.
+        registry.async_remove_device(device.id)

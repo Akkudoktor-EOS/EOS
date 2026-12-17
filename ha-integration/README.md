@@ -1069,7 +1069,9 @@ der Fahrzeugliste; als Modell steht das Plugin des Speichers bzw. der Wallbox de
 Speicher, der vor der Geräteliste eingerichtet wurde, heißt wie sein Plugin. Wechselrichter ohne
 Speicher erhalten kein eigenes Gerät. Ein neues Gerät übernimmt beim Anlegen den Bereich des Geräts
 EOS Energiezentrale. Wird ein Speicher oder Fahrzeug aus der Konfiguration entfernt, verschwindet
-sein Gerät beim Neuladen der Integration mit seinen Entitäten. Haushaltsgeräte erscheinen und
+sein Gerät beim Neuladen der Integration mit den Entitäten, die nur zu ihm gehören (etwa die Sensoren
+eines Fahrzeugs der Fahrzeugliste). Speicherwerte und Ladeeinstellungen behalten ihre Entity-ID und
+wechseln zum neuen Gerät, zum Beispiel beim Wechsel von einer Wallbox zur Fahrzeugliste. Haushaltsgeräte erscheinen und
 verschwinden mit ihren Entitäten sofort, wenn sie im Panel angelegt oder entfernt werden; ist die
 gespeicherte Geräteliste unlesbar, bleiben ihre Geräte und Entitäten bestehen.
 

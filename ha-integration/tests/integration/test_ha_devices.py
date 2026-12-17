@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EntityCategory
+from homeassistant.core import callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 
 from custom_components.eos_energiezentrale import async_setup_entry, async_unload_entry
@@ -42,9 +43,22 @@ class DeviceCase(HomeAssistantCase):
                             None) for row in vehicles if row.get('wallbox_type') != 'none']
 
     async def setup(self, coordinator):
-        """Devices, then the entities, in the order of the integration's setup."""
+        """Devices, then the entities, in the order of the integration's setup; again like a reload."""
+        for platform in getattr(self, 'platforms', {}).values():
+            await platform.async_reset()
         DeviceSync(self.hass, coordinator).update()
-        await self.add_platforms()
+        self.platforms = await self.add_platforms()
+
+    def removals(self):
+        """Entity ids the entity registry deletes from now on."""
+        removed = []
+
+        @callback
+        def listen(event):
+            if event.data['action'] == 'remove':
+                removed.append(event.data['entity_id'])
+        self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, listen)
+        return removed
 
     def device(self, identifier):
         return next((device for device in dr.async_entries_for_config_entry(dr.async_get(self.hass), self.entry.entry_id)
@@ -146,6 +160,40 @@ class SingleWallbox(DeviceCase):
         devices.async_update_device(self.device(self.key('vehicle')).id, area_id=garage)
         DeviceSync(self.hass, coordinator).update()
         self.assertEqual(self.device(self.key('vehicle')).area_id, garage)
+
+    async def test_a_change_to_a_vehicle_list_keeps_the_entity_ids_of_the_daily_settings(self):
+        coordinator, app = self.controller()
+        await self.setup(coordinator)
+        entities = er.async_get(self.hass)
+        before = {name: entities.async_get_entity_id(platform, DOMAIN, self.key(name)) for platform, name in
+                  (('number', 'target_soc'), ('switch', 'fast'), ('sensor', 'car_soc'))}
+        removed = self.removals()
+        # The single wallbox becomes the first vehicle of a vehicle list; the entry is reloaded.
+        self.fleet(app, [{'id': 'vehicle1', 'name': 'E-Auto', 'wallbox_type': 'nrgkick'}])
+        await self.setup(coordinator)
+        # Never deleted in between, not even for Home Assistant to restore them from its deleted entities.
+        self.assertFalse(set(before.values()) & set(removed))
+        self.assertIsNone(self.device(self.key('vehicle')))
+        placement = self.placement()
+        for name, entity_id in before.items():
+            with self.subTest(key=name):
+                self.assertEqual(entities.async_get_entity_id(entity_id.split('.')[0], DOMAIN, self.key(name)), entity_id)
+        self.assertEqual(placement[self.key('target_soc')], self.key('vehicle_vehicle1'))
+        self.assertEqual(placement[self.key('car_soc')], self.entry.entry_id)
+
+    async def test_a_replaced_storage_keeps_the_entity_ids_of_the_storage_values(self):
+        rows = [{'id': 'garage', 'name': 'Garage', 'kind': 'battery', 'plugin': 'victron_modbus'}]
+        coordinator, app = self.controller(devices=json.dumps(rows))
+        await self.setup(coordinator)
+        entities = er.async_get(self.hass)
+        soc = entities.async_get_entity_id('sensor', DOMAIN, self.key('battery_soc'))
+        removed = self.removals()
+        app.config.options['devices'] = json.dumps([{**rows[0], 'id': 'cellar', 'name': 'Cellar'}])
+        await self.setup(coordinator)
+        self.assertNotIn(soc, removed)
+        self.assertEqual(entities.async_get_entity_id('sensor', DOMAIN, self.key('battery_soc')), soc)
+        self.assertEqual(self.placement()[self.key('battery_soc')], self.key('storage_cellar'))
+        self.assertIsNone(self.device(self.key('storage_garage')))
 
     async def test_without_a_wallbox_the_vehicle_settings_stay_on_the_hub(self):
         coordinator, _ = self.controller(wallbox_type='none')
