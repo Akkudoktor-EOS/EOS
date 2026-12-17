@@ -247,7 +247,6 @@ class _Embedded:
 
 
 class SetupStorage(_Embedded, StorageFlow):
-    suggestions = None
     seeded = False
 
     async def async_step_device(self, user_input=None):

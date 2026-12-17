@@ -81,6 +81,8 @@ class GuidedSetup(HomeAssistantCase):
     async def add_storage(self, result):
         result = await self.step(result, {'next_step_id': 'storage_user'})
         self.assertEqual(result['step_id'], 'storage_user')
+        # The dashboard battery belongs to no known integration: the storage through Home Assistant.
+        self.assertEqual(next(key for key in result['data_schema'].schema if str(key) == 'plugin').default(), 'generic')
         result = await self.step(result, {'name': 'Keller', 'plugin': 'generic'})
         self.assertEqual(result['step_id'], 'storage_device')
         fields = {str(key): key for key in result['data_schema'].schema}

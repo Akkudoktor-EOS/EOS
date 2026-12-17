@@ -161,7 +161,12 @@ Unter **Einstellungen → Geräte & Dienste → EOS Energiezentrale → Konfigur
 
 1. **Geräte → Gerät hinzufügen:** Speicher/Hybrid-Wechselrichter, reinen
    PV-Wechselrichter oder Wallbox auswählen.
-2. Für genau dieses Gerät ein installiertes Plugin wählen. Anschließend erscheinen
+2. Für genau dieses Gerät ein installiertes Plugin wählen. Die Liste zeigt Hersteller und
+   Anbindung („Huawei SUN2000/LUNA2000 (Modbus)“, „Anderer Speicher über Home Assistant“ …)
+   alphabetisch. Vorgewählt ist beim Speicher das Plugin zur Integration des Akkus im
+   Energie-Dashboard, sonst zu einer vorhandenen Integration (`huawei_solar`, `victron_gx`,
+   `victron_mqtt`, `fronius_modbus`, `fronius`), sonst „Anderer Speicher über Home Assistant“;
+   bei der Wallbox „Keine eigene Wallbox“. Anschließend erscheinen
    dessen eigene Felder, einschließlich Entitätsauswahl, Auswahllisten und Schaltern.
    Jeder Plugin-Parameter ist ein eigenes Feld mit Beschriftung und kurzem Hilfetext:
    Entitätsauswahl nur mit passenden Domänen (Leistungssensoren nur mit Geräteklasse
@@ -1182,7 +1187,8 @@ die Erkennung in `energy/control/plugin_registry.py` definiert. API-Version 2 ve
   `sections.advanced`; derselbe Schlüssel hat bei allen Plugins einer Art denselben Text.
   `python tools/plugin_form_texts.py` kopiert sie in die übrigen Schritte; ein Test meldet
   fehlende oder veraltete Kopien. Auswahlwerte werden unter
-  `selector.plugin_<art>_<id>_<schlüssel>.options` übersetzt.
+  `selector.plugin_<art>_<id>_<schlüssel>.options` übersetzt, der Name in der Geräteauswahl
+  unter `selector.plugin_choice_<art>.options.<id>` (ohne Übersetzung gilt der Name aus `PluginInfo`).
 - Konstruktor `__init__(self, ha, params)` ohne zusätzliche Argumente.
 - Ein `ids`-Mapping mit den kanonischen Entitätsnamen (siehe vorhandene Implementierungen),
   das nach Konstruktion geprüft und schreibgeschützt wird.

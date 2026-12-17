@@ -27,10 +27,8 @@ from ..energy.control.drivers import WALLBOX_DRIVERS
 from ..energy.sdk.failures import BackendError
 from .config_logging import configuration_failure, configuration_success
 from .menus import show_menu
-from .translations import _translations, flow_language
-from .plugin_forms import (
-    configured, plugin_choices, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input,
-)
+from .plugin_choice import async_default_plugin, async_plugin_choices
+from .plugin_forms import configured, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input
 from .validation import validate_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -146,6 +144,8 @@ def _new_subentry(kind, row):
 class StorageFlow(DeviceFlow):
     """A storage (battery) of the device list; ``InverterFlow`` the same for a PV inverter."""
     kind = 'battery'
+    # Suggestions of the energy dashboard (``flow/energy_prefs.py``); read when the form opens if None.
+    suggestions = None
 
     def __init__(self):
         super().__init__()
@@ -184,10 +184,13 @@ class StorageFlow(DeviceFlow):
                     self.data.update(capacity_wh=0, charge_w=self.entry_value('battery_charge_w'),
                                      discharge_w=self.entry_value('battery_discharge_w'))
                 return await self.async_step_device()
+        shown = (user_input or {}).get('plugin')
+        if shown not in self.registry:
+            shown = await async_default_plugin(self.hass, self.kind, self.registry, self.suggestions)
         return self.async_show_form(step_id='user', errors=errors, data_schema=vol.Schema({
             vol.Required('name', default=(user_input or {}).get('name', '')): text(),
-            vol.Required('plugin', default=(user_input or {}).get('plugin', next(iter(self.registry)))):
-                choice(plugin_choices(self.registry, False))}))
+            vol.Required('plugin', default=shown):
+                choice(await async_plugin_choices(self, self.kind, self.registry, False))}))
 
     def entry_value(self, key):
         return global_options(self.entry)[key]
@@ -217,7 +220,8 @@ class StorageFlow(DeviceFlow):
                 if not errors:
                     return self.save(self.data, name, self.extra)
         fields = {vol.Required('name', default=self.data.get('name', '')): text(),
-                  vol.Required('plugin', default=self.data['plugin']): choice(plugin_choices(self.registry, False))}
+                  vol.Required('plugin', default=self.data['plugin']):
+                      choice(await async_plugin_choices(self, self.kind, self.registry, False))}
         if self.kind == 'battery':
             fields[vol.Required('capacity_kwh', default=self.data.get('capacity_wh', 0) / 1000)] = number(0, 1000, 0.1, 'kWh')
         return self.async_show_form(step_id='basics', data_schema=vol.Schema(fields), errors=errors)
@@ -303,9 +307,7 @@ class VehicleFlow(DeviceFlow):
             'name': 'E-Auto', 'wallbox_type': 'none', 'capacity_kwh': 60}))
 
     async def basics_schema(self, shown):
-        label = await self.hass.async_add_executor_job(_no_wallbox_label, flow_language(self))
-        choices = [{**item, 'label': label} if item['value'] == 'none' else item
-                   for item in plugin_choices(WALLBOX_DRIVERS, True)]
+        choices = await async_plugin_choices(self, 'wallbox', WALLBOX_DRIVERS)
         return vol.Schema({vol.Required('name', default=shown.get('name', '')): text(),
                            vol.Required('wallbox_type', default=shown.get('wallbox_type', 'none')): choice(choices),
                            vol.Required('capacity_kwh', default=shown.get('capacity_kwh', 60)): number(1, 300, 0.1, 'kWh')})
@@ -409,15 +411,6 @@ class VehicleFlow(DeviceFlow):
             self.hass.config_entries.async_update_subentry(
                 self.entry, single, data={key: value for key, value in single.data.items() if key != 'single'})
         return self.save(self.data, self.data['name'])
-
-
-def _no_wallbox_label(language):
-    """Label of the choice "no own wallbox" in the flow language (file access: executor)."""
-    for code in (language, 'en'):
-        label = _translations(code).get('selector', {}).get('wallbox_choice', {}).get('options', {}).get('none')
-        if label:
-            return label
-    return 'none'
 
 
 def _eos_vehicles(options):

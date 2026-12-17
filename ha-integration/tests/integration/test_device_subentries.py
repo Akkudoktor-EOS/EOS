@@ -80,6 +80,43 @@ class Storages(SubentryCase):
                                  'grid_source': False, 'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 4000}])
         validate_options(self.options())
 
+    async def test_devices_are_chosen_by_plain_names_in_alphabetical_order(self):
+        for kind, default, expected in (
+                ('storage', 'generic', ['Anderer Speicher über Home Assistant', 'Deye (Modbus)',
+                                        'Fronius GEN24 (Modbus)', 'Fronius GEN24 mit BYD (über Home Assistant)',
+                                        'Huawei SUN2000/LUNA2000 (Modbus)', 'Victron GX (Home-Assistant-Integration)',
+                                        'Victron GX (Modbus)', 'Victron GX (Venus MQTT, HACS)']),
+                ('inverter', 'generic', ['Anderer Wechselrichter über Home Assistant', 'Deye (Modbus)', 'Fronius (Modbus)',
+                                         'Huawei SUN2000 (Modbus)'])):
+            with self.subTest(kind=kind):
+                form = await self.flow(kind).async_step_user()
+                self.assertEqual([row['label'] for row in fields(form, 'plugin').config['options']], expected)
+                self.assertEqual(next(key for key in form['data_schema'].schema if str(key) == 'plugin').default(), default)
+        options = fields(await self.flow('storage', language='en').async_step_user(), 'plugin').config['options']
+        self.assertIn({'value': 'generic', 'label': 'Other storage through Home Assistant'}, options)
+        self.assertEqual([row['label'] for row in options], sorted((row['label'] for row in options), key=str.casefold))
+
+    async def test_a_storage_known_to_home_assistant_is_preselected(self):
+        from homeassistant.helpers import entity_registry as er
+        registry = er.async_get(self.hass)
+        registry.async_get_or_create('sensor', 'fronius', 'inverter-power', suggested_object_id='fronius_power')
+        preselected = lambda form: next(key for key in form['data_schema'].schema if str(key) == 'plugin').default()
+        # A known integration with entities.
+        self.assertEqual(preselected(await self.flow('storage').async_step_user()), 'fronius_modbus')
+        # The battery of the energy dashboard decides over other integrations.
+        soc = registry.async_get_or_create('sensor', 'huawei_solar', 'battery-soc', suggested_object_id='luna_soc')
+        flow = self.flow('storage')
+        flow.suggestions = {'battery_soc': soc.entity_id}
+        self.assertEqual(preselected(await flow.async_step_user()), 'huawei_modbus')
+        with patch('custom_components.eos_energiezentrale.flow.plugin_choice.async_suggestions',
+                   new=AsyncMock(return_value={'battery_soc': soc.entity_id})):
+            self.assertEqual(preselected(await self.flow('storage').async_step_user()), 'huawei_modbus')
+        # An unknown battery falls back to the known integration, then to the generic storage.
+        flow = self.flow('storage')
+        flow.suggestions = {'battery_soc': 'sensor.unknown_soc'}
+        registry.async_remove(soc.entity_id)
+        self.assertEqual(preselected(await flow.async_step_user()), 'fronius_modbus')
+
     async def test_plugin_forms_need_only_what_the_plugin_reads(self):
         cases = {'fronius_modbus': ({'host'}, {'soc'}, {'host': 'inverter.local'}),
                  'deye_modbus': ({'host', 'remote_control'}, {'soc'}, {'host': 'gateway.local'}),
@@ -232,7 +269,9 @@ class Vehicles(SubentryCase):
             form = await flow.async_step_user()
             choices = fields(form, 'wallbox_type').config['options']
             self.assertIn({'value': 'none', 'label': 'Keine eigene Wallbox'}, choices)
-            self.assertIn('v2', next(row['label'] for row in choices if row['value'] == 'goe_http_v2'))
+            self.assertEqual(next(row['label'] for row in choices if row['value'] == 'goe_http_v2'), 'go-e Charger')
+            self.assertEqual(fields(form, 'wallbox_type').config['options'], choices)
+            self.assertEqual(next(key for key in form['data_schema'].schema if str(key) == 'wallbox_type').default(), 'none')
             form = await flow.async_step_user({'name': 'Familienauto', 'wallbox_type': 'generic', 'capacity_kwh': 77})
             self.assertEqual(form['step_id'], 'measurements')
             form = await flow.async_step_measurements({'soc_entity': 'sensor.ev_soc', 'soc_scale': 'percent',

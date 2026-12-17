@@ -50,10 +50,6 @@ def plugin_configuration_error(plugin, error):
     return {'base':'invalid_config'}
 
 
-def plugin_choices(registry,include_none=True):
-    return [{"value":key,"label":factory.info.name} for key,factory in registry.items() if include_none or key!="none"]
-
-
 def entity_error(field):
     """The form error for an entity of the wrong kind, e.g. 'pick_select_sensor'."""
     categories = {ENTITY_CATEGORIES[domain] for domain in field.domains if domain in ENTITY_CATEGORIES}

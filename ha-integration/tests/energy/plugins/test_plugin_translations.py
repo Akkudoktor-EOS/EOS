@@ -202,3 +202,12 @@ def test_victron_parameter_errors_have_safe_messages_for_every_field_in_every_la
                 for path in ERRORS:
                     assert all(at(text, path)[value].strip() for value in shown.values())
     assert plugin_configuration_error('generic',ValueError('private'))=={'base':'invalid_config'}
+
+
+@pytest.mark.parametrize('language', ['de', 'en', 'es'])
+def test_every_bundled_plugin_has_a_plain_name_in_every_language(language):
+    resource = texts(language)['selector']
+    for kind, registry in REGISTRIES.items():
+        names = resource[f'plugin_choice_{kind}']['options']
+        assert set(names) == set(registry), kind
+        assert all(name.strip() and '_' not in name for name in names.values())

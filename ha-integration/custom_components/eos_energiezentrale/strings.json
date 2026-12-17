@@ -1204,11 +1204,6 @@
         "3": "Three phases"
       }
     },
-    "wallbox_choice": {
-      "options": {
-        "none": "No own wallbox"
-      }
-    },
     "soc_scale": {
       "options": {
         "percent": "Percent (0–100)",
@@ -1253,6 +1248,37 @@
       "options": {
         "fixed": "Fixed price",
         "dynamic": "Dynamic (exchange price)"
+      }
+    },
+    "plugin_choice_battery": {
+      "options": {
+        "deye_modbus": "Deye (Modbus)",
+        "fronius": "Fronius GEN24 with BYD (through Home Assistant)",
+        "fronius_modbus": "Fronius GEN24 (Modbus)",
+        "generic": "Other storage through Home Assistant",
+        "huawei_modbus": "Huawei SUN2000/LUNA2000 (Modbus)",
+        "victron_gx": "Victron GX (Home Assistant integration)",
+        "victron_ha": "Victron GX (Venus MQTT, HACS)",
+        "victron_modbus": "Victron GX (Modbus)"
+      }
+    },
+    "plugin_choice_inverter": {
+      "options": {
+        "deye_modbus": "Deye (Modbus)",
+        "fronius_modbus": "Fronius (Modbus)",
+        "generic": "Other inverter through Home Assistant",
+        "huawei_modbus": "Huawei SUN2000 (Modbus)"
+      }
+    },
+    "plugin_choice_wallbox": {
+      "options": {
+        "generic": "Other wallbox through Home Assistant",
+        "goe_http_v2": "go-e Charger",
+        "none": "No own wallbox",
+        "nrgkick": "NRGkick (through Home Assistant)",
+        "nrgkick_local": "NRGkick Gen2 (direct)",
+        "ocpp": "OCPP wallbox",
+        "switched_socket": "Switchable socket"
       }
     }
   },
