@@ -5,7 +5,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .bridge.devices import (appliance_device, appliance_identifier, appliance_rows, device_info, device_subentries,
-                             site_devices)
+                             names_device, site_devices)
 from .const import DOMAIN
 from .energy.sdk.failures import BackendError
 
@@ -18,6 +18,14 @@ CATEGORIES = {
     **dict.fromkeys(('battery_limits_confirmed', 'release_pending', 'plan_current', 'car_soc_factor'),
                     EntityCategory.DIAGNOSTIC),
 }
+
+# Entities whose name names the storage or the vehicle. On their own device they use the translation
+# ``own_<key>`` without it ("Ladestand" on "Hausakku"), on the hub ``<key>`` ("Speicher-SoC"). Only the
+# name changes: unique id and entity id stay.
+OWN_NAMES = frozenset({
+    'battery', 'battery_charge', 'battery_discharge', 'battery_soc', 'battery_mode', 'battery_limits_confirmed',
+    'control_battery', 'battery_pv_support', 'battery_pv_start', 'battery_min_soc', 'battery_max_soc',
+    'battery_pv_min_soc', 'control_vehicle', 'car', 'car_soc', 'car_soc_factor', 'car_mode', 'car_status'})
 
 
 class EnergyEntity(CoordinatorEntity):
@@ -33,6 +41,8 @@ class EnergyEntity(CoordinatorEntity):
         devices = site_devices(coordinator)
         device = device or devices.for_key(key)
         self._attr_device_info = device_info(device, devices.hub)
+        if key in OWN_NAMES and names_device(device, devices.hub):
+            self._attr_translation_key = f"own_{key}"
         # The subentry of its device; None on the hub (see ``add_entities``).
         self.subentry_id = device_subentries(coordinator.entry).get(device.identifier)
 

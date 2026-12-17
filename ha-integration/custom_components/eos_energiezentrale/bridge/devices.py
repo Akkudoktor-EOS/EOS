@@ -78,11 +78,12 @@ class SiteDevices:
         return self.hub
 
 
-def names_vehicle(device, hub):
-    """The device is a vehicle: its entities leave the vehicle name out of their own name.
+def names_device(device, hub):
+    """The device is a storage, vehicle or appliance of its own: its entities leave the device kind out.
 
-    Home Assistant puts the device name in front, so the page reads "Ladeleistung" on "E-Auto"."""
-    return device.identifier != hub.identifier and device.identifier.startswith(vehicle_identifier(hub.identifier))
+    Home Assistant puts the device name in front, so the page reads "Ladestand" on "Hausakku" and
+    "Ladeleistung" on "E-Auto". On the hub (a storage group, the sums of a fleet) the name keeps it."""
+    return device.identifier != hub.identifier
 
 
 def vehicle_identifier(entry_id, identity=None):

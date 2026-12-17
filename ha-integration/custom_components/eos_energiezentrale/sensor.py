@@ -3,7 +3,7 @@ from datetime import datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 
-from .bridge.devices import names_vehicle, site_devices
+from .bridge.devices import names_device, site_devices
 from .energy.sdk.values import instant
 from .energy.views.overview_layout import DEFAULT_ENTITIES, VEHICLE_TILE, entity_items, tile_key
 from .entity import ApplianceEntity, EnergyEntity, add_entities, track_appliances
@@ -109,11 +109,9 @@ class TileSensor(EnergyEntity, SensorEntity):
         self.spec = TILE_SENSORS[field or item["id"]]
         self._attr_translation_key = tile_translation_key(item, field)
         consumer = item.get("consumer") or ""
-        devices = site_devices(coordinator)
-        if names_vehicle(tile_device(coordinator, item), devices.hub):
-            # On the vehicle's own device the name leaves the vehicle out ("Kosten heute" on "E-Auto").
-            self._attr_translation_key = ("own_" + self._attr_translation_key if item["id"] == VEHICLE_TILE
-                                          else f"own_tile_{item['id']}_{item.get('period')}")
+        if names_device(tile_device(coordinator, item), site_devices(coordinator).hub):
+            # On the device it describes the name leaves storage or vehicle out ("Kosten heute" on "E-Auto").
+            self._attr_translation_key = "own_" + tile_translation_key({**item, "consumer": None}, field)
         elif consumer.startswith("car/") or item["id"] == "vehicle":
             names = {option.get("id"): option.get("name") for option in (coordinator.data or {}).get("vehicles") or []}
             self._attr_translation_placeholders = {"vehicle": str(names.get(consumer[4:]) or (coordinator.data or {}).get("vehicle_name")
@@ -165,14 +163,10 @@ class TileSensor(EnergyEntity, SensorEntity):
 class EnergySensor(EnergyEntity, SensorEntity):
     def __init__(self, coordinator, key, device=None):
         super().__init__(coordinator, key, device)
-        if key in VEHICLE_SENSOR_KEYS:
-            devices = site_devices(coordinator)
-            if names_vehicle(device or devices.for_key(key), devices.hub):
-                # On the vehicle's own device: "Ladeleistung" on "E-Auto", not "E-Auto E-Auto Ladeleistung".
-                self._attr_translation_key = "own_" + key
-            else:
-                self._attr_translation_placeholders = {
-                    "vehicle": "E-Autos" if isinstance(getattr(coordinator.app,"controllers",None),list) else coordinator.app.config.options.get("vehicle_name", "E-Auto").strip()}
+        if key in VEHICLE_SENSOR_KEYS and self._attr_translation_key == key:
+            # On the hub the name carries the vehicle; on its own device it is left out (``OWN_NAMES``).
+            self._attr_translation_placeholders = {
+                "vehicle": "E-Autos" if isinstance(getattr(coordinator.app,"controllers",None),list) else coordinator.app.config.options.get("vehicle_name", "E-Auto").strip()}
         unit, device_class = SENSORS[key]
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
@@ -238,7 +232,6 @@ class StorageSensor(EnergyEntity, SensorEntity):
         super().__init__(coordinator, key, device)
         self.storage = device.identifier.removeprefix(f"{coordinator.entry.entry_id}_storage_")
         self._attr_unique_id = f"{device.identifier}_{key}"
-        self._attr_translation_key = "storage_" + key
         self.field, unit, device_class = STORAGE_SENSORS[key]
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class

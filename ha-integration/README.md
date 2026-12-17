@@ -1152,7 +1152,7 @@ dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.
 | Standard-/Schnelllade-Ziel-SoC (`target_soc`), PV-Ziel-SoC (`pv_target_soc`), PV-Überschussladen (`pv`), Schnellladen (`fast`), Phasenautomatik (`phase_auto`), Abfahrtsplanung (`schedule`), Einmalige und Wiederkehrende Abfahrt (`departure`, `departure_time`) | das Fahrzeug der einzigen Wallbox; mit Fahrzeugliste das erste Fahrzeug mit Wallbox, dessen Einstellungen sie ändern |
 | Je Fahrzeug der Fahrzeugliste: Ladeleistung, SoC, SoC-Faktor, EOS-Modus, Ladestatus (`vehicle_<id>_<schlüssel>`) | dieses Fahrzeug |
 | Kachelsensoren Reichweite und Ladeziel (`tile_vehicle:…_range_km`, `…_reached_at`) | ihr Fahrzeug; mit mehreren Fahrzeugen ohne eigenes Fahrzeug EOS Energiezentrale |
-| Je Speicher einer Speichergruppe: SoC, Ladeleistung, Entladeleistung (`<gerät>_battery_soc`, `…_battery_charge`, `…_battery_discharge`), wie sein Plugin sie liest | dieser Speicher |
+| Je Speicher einer Speichergruppe: Ladestand, Ladeleistung, Entladeleistung (`<gerät>_battery_soc`, `…_battery_charge`, `…_battery_discharge`), wie sein Plugin sie liest | dieser Speicher |
 | Kachelsensoren Energie und Kosten aus dem Speicher, „Speicher voll oder leer um“ (`tile_…`) | der Speicher; bei mehreren Speichern EOS Energiezentrale |
 | Kachelsensoren Verbrauch, Kosten und Ersparnis eines Fahrzeugs und die Werte „E-Auto“ (`tile_…`) | dieses Fahrzeug; die „E-Auto“-Werte beim einzigen Fahrzeug, sonst EOS Energiezentrale |
 | Je Haushaltsgerät: Automatik erlauben, Status, Nächster geplanter Start, Verbrauch je Lauf, Laufzeit (`appliance_<id>_<schlüssel>`) | dieses Haushaltsgerät |
@@ -1161,9 +1161,13 @@ dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.
 Ohne Wallbox bleiben die Fahrzeugentitäten an EOS Energiezentrale, ohne Speicher in der Geräteliste
 die Speicherentitäten. Ein Fahrzeug ohne eigene Wallbox bekommt kein eigenes Gerät.
 
-Entitäten an einem Fahrzeuggerät wiederholen dessen Namen nicht: die Geräteseite zeigt „Ladeleistung“,
-„SoC“ oder „Kosten heute“ am Gerät „E-Auto“. Home Assistant setzt Geräte- und Entitätsnamen zum
-Anzeigenamen „E-Auto Ladeleistung“ zusammen. Bestehende Entity-IDs ändern sich dadurch nicht.
+Entitäten am Gerät eines Speichers oder Fahrzeugs wiederholen dessen Art nicht: die Geräteseite zeigt
+„Ladestand“, „Laden / Entladen“, „Steuerung“, „Mindest-Ladestand“, „Maximaler Ladestand“,
+„Untergrenze für PV-Ladestart“ oder „Voll oder leer um“ am Gerät „Hausakku“ und „Ladeleistung“,
+„SoC“, „Ladesteuerung“ oder „Kosten heute“ am Gerät „E-Auto“. Home Assistant setzt Geräte- und
+Entitätsnamen zum Anzeigenamen „Hausakku Ladestand“ zusammen. An EOS Energiezentrale (Speichergruppe,
+Summen der Fahrzeugliste) behalten die Namen Speicher bzw. Fahrzeug, etwa „Speicher-SoC“. Bestehende
+Entity-IDs ändern sich dadurch nicht; nur neu angelegte Entitäten erhalten die kürzere ID.
 
 Auf der Geräteseite stehen selten geänderte Einstellungen unter **Konfiguration**: Speicher Mindest-
 und Maximal-SoC, Speicherunterstützung beim PV-Laden, Speichergestützter PV-Ladestart mit

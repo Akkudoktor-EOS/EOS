@@ -1065,14 +1065,41 @@
       "own_tile_savings_year": {
         "name": "Ersparnis dieses Jahr"
       },
-      "storage_battery_soc": {
-        "name": "SoC"
+      "own_battery": {
+        "name": "Laden / Entladen"
       },
-      "storage_battery_charge": {
+      "own_battery_charge": {
         "name": "Ladeleistung"
       },
-      "storage_battery_discharge": {
+      "own_battery_discharge": {
         "name": "Entladeleistung"
+      },
+      "own_battery_soc": {
+        "name": "Ladestand"
+      },
+      "own_battery_mode": {
+        "name": "EOS-Modus"
+      },
+      "own_tile_battery_outlook": {
+        "name": "Voll oder leer um"
+      },
+      "own_tile_battery_energy_day": {
+        "name": "Abgegebene Energie heute"
+      },
+      "own_tile_battery_energy_month": {
+        "name": "Abgegebene Energie diesen Monat"
+      },
+      "own_tile_battery_energy_year": {
+        "name": "Abgegebene Energie dieses Jahr"
+      },
+      "own_tile_battery_cost_day": {
+        "name": "Kosten der Entladung heute"
+      },
+      "own_tile_battery_cost_month": {
+        "name": "Kosten der Entladung diesen Monat"
+      },
+      "own_tile_battery_cost_year": {
+        "name": "Kosten der Entladung dieses Jahr"
       }
     },
     "switch": {
@@ -1102,6 +1129,18 @@
       },
       "appliance_auto": {
         "name": "Automatik erlauben"
+      },
+      "own_control_battery": {
+        "name": "Steuerung"
+      },
+      "own_battery_pv_support": {
+        "name": "Unterstützung beim PV-Laden"
+      },
+      "own_battery_pv_start": {
+        "name": "Gestützter PV-Ladestart"
+      },
+      "own_control_vehicle": {
+        "name": "Ladesteuerung"
       }
     },
     "number": {
@@ -1137,6 +1176,15 @@
       },
       "appliance_duration": {
         "name": "Laufzeit"
+      },
+      "own_battery_min_soc": {
+        "name": "Mindest-Ladestand"
+      },
+      "own_battery_max_soc": {
+        "name": "Maximaler Ladestand"
+      },
+      "own_battery_pv_min_soc": {
+        "name": "Untergrenze für PV-Ladestart"
       }
     },
     "select": {
@@ -1172,6 +1220,9 @@
       },
       "battery_limits_confirmed": {
         "name": "EOS-Speichergrenzen bestätigt"
+      },
+      "own_battery_limits_confirmed": {
+        "name": "EOS-Grenzen bestätigt"
       }
     }
   },

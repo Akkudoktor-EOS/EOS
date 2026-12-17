@@ -1065,14 +1065,41 @@
       "own_tile_savings_year": {
         "name": "Savings this year"
       },
-      "storage_battery_soc": {
-        "name": "SoC"
+      "own_battery": {
+        "name": "Charge / discharge"
       },
-      "storage_battery_charge": {
+      "own_battery_charge": {
         "name": "Charging power"
       },
-      "storage_battery_discharge": {
+      "own_battery_discharge": {
         "name": "Discharging power"
+      },
+      "own_battery_soc": {
+        "name": "State of charge"
+      },
+      "own_battery_mode": {
+        "name": "EOS mode"
+      },
+      "own_tile_battery_outlook": {
+        "name": "Full or empty at"
+      },
+      "own_tile_battery_energy_day": {
+        "name": "Energy delivered today"
+      },
+      "own_tile_battery_energy_month": {
+        "name": "Energy delivered this month"
+      },
+      "own_tile_battery_energy_year": {
+        "name": "Energy delivered this year"
+      },
+      "own_tile_battery_cost_day": {
+        "name": "Discharge cost today"
+      },
+      "own_tile_battery_cost_month": {
+        "name": "Discharge cost this month"
+      },
+      "own_tile_battery_cost_year": {
+        "name": "Discharge cost this year"
       }
     },
     "switch": {
@@ -1102,6 +1129,18 @@
       },
       "appliance_auto": {
         "name": "Allow automatic start"
+      },
+      "own_control_battery": {
+        "name": "Control"
+      },
+      "own_battery_pv_support": {
+        "name": "Support during PV charging"
+      },
+      "own_battery_pv_start": {
+        "name": "Assisted PV charging start"
+      },
+      "own_control_vehicle": {
+        "name": "Charging control"
       }
     },
     "number": {
@@ -1137,6 +1176,15 @@
       },
       "appliance_duration": {
         "name": "Run time"
+      },
+      "own_battery_min_soc": {
+        "name": "Minimum state of charge"
+      },
+      "own_battery_max_soc": {
+        "name": "Maximum state of charge"
+      },
+      "own_battery_pv_min_soc": {
+        "name": "Minimum state of charge for PV charging starts"
       }
     },
     "select": {
@@ -1172,6 +1220,9 @@
       },
       "battery_limits_confirmed": {
         "name": "EOS battery limits confirmed"
+      },
+      "own_battery_limits_confirmed": {
+        "name": "EOS limits confirmed"
       }
     }
   },

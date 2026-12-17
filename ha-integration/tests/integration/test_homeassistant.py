@@ -1967,7 +1967,7 @@ class HomeAssistantRequirements(HomeAssistantCase):
         self.assertEqual(len({sensor.unique_id for sensor in sensors}), len(sensors))
         enabled = sorted(sensor.translation_key for sensor in sensors if sensor.entity_registry_enabled_default)
         self.assertEqual(enabled, sorted([
-            'tile_autarky_month', 'tile_battery_outlook', 'tile_cheapest_window', 'tile_co2_savings_month', 'tile_co2_savings_year',
+            'tile_autarky_month', 'own_tile_battery_outlook', 'tile_cheapest_window', 'tile_co2_savings_month', 'tile_co2_savings_year',
             'tile_cost_month_total', 'tile_feed_in_month',
             'tile_net_cost_month', 'tile_pv_today', 'tile_pv_tomorrow', 'tile_savings_day_total', 'tile_savings_month_total',
             'tile_savings_year_total', *['tile_vehicle_range_km', 'tile_vehicle_reached_at'] * 2]))

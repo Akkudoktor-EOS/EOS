@@ -346,21 +346,71 @@ class Categories(DeviceCase):
 class Names(DeviceCase):
     """Home Assistant puts the device name in front of the entity name (``has_entity_name``)."""
 
-    def strings(self, language='de'):
+    def strings(self, language='de', platform='sensor'):
         from helpers.common import ROOT
         path = ROOT / 'custom_components/eos_energiezentrale/translations' / f'{language}.json'
-        return json.loads(path.read_text(encoding='utf-8'))['entity']['sensor']
+        return json.loads(path.read_text(encoding='utf-8'))['entity'][platform]
 
-    def friendly(self, entity, device):
-        name = self.strings()[entity.translation_key]['name']
+    def friendly(self, entity, device, language='de'):
+        name = self.strings(language, entity.platform.domain if entity.platform else 'sensor')[entity.translation_key]['name']
         for key, value in (entity.translation_placeholders or {}).items():
             name = name.replace('{' + key + '}', value)
         return f'{device.name} {name}'
 
-    def sensor(self, unique_id):
-        found = [entity for entity in self.platforms['sensor'].entities.values() if entity.unique_id == unique_id]
-        self.assertEqual(len(found), 1, sorted(entity.unique_id for entity in self.platforms['sensor'].entities.values()))
+    def sensor(self, unique_id, platform='sensor'):
+        entities = self.platforms[platform].entities.values()
+        found = [entity for entity in entities if entity.unique_id == unique_id]
+        self.assertEqual(len(found), 1, sorted(entity.unique_id for entity in entities))
         return found[0]
+
+    # Names on the device of the only storage ("Fronius GEN24 / BYD" in the tests, e.g. "Hausakku").
+    STORAGE_NAMES = {
+        ('sensor', 'battery'): 'Laden / Entladen', ('sensor', 'battery_charge'): 'Ladeleistung',
+        ('sensor', 'battery_discharge'): 'Entladeleistung', ('sensor', 'battery_soc'): 'Ladestand',
+        ('sensor', 'battery_mode'): 'EOS-Modus', ('binary_sensor', 'battery_limits_confirmed'): 'EOS-Grenzen bestätigt',
+        ('switch', 'control_battery'): 'Steuerung', ('switch', 'battery_pv_support'): 'Unterstützung beim PV-Laden',
+        ('switch', 'battery_pv_start'): 'Gestützter PV-Ladestart', ('number', 'battery_min_soc'): 'Mindest-Ladestand',
+        ('number', 'battery_max_soc'): 'Maximaler Ladestand',
+        ('number', 'battery_pv_min_soc'): 'Untergrenze für PV-Ladestart',
+        ('sensor', 'tile_battery_outlook::'): 'Voll oder leer um',
+    }
+
+    async def test_entities_on_the_storage_device_do_not_repeat_the_device_kind(self):
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        storage = self.device(self.key('storage_primary'))
+        for (platform, key), expected in self.STORAGE_NAMES.items():
+            with self.subTest(key=key):
+                self.assertEqual(self.friendly(self.sensor(self.key(key), platform), storage), f'{storage.name} {expected}')
+        for item, expected in (({'id': 'battery_energy', 'period': 'day'}, 'Abgegebene Energie heute'),
+                               ({'id': 'battery_cost', 'period': 'month'}, 'Kosten der Entladung diesen Monat')):
+            with self.subTest(tile=item['id']):
+                self.assertEqual(self.friendly(TileSensor(coordinator, item), storage), f'{storage.name} {expected}')
+        # Every short name exists in all languages and differs from the name on the hub.
+        for (platform, key), _ in self.STORAGE_NAMES.items():
+            entity = self.sensor(self.key(key), platform)
+            for language in ('en', 'es'):
+                with self.subTest(key=key, language=language):
+                    strings = self.strings(language, platform)
+                    self.assertNotEqual(strings[entity.translation_key]['name'],
+                                        strings[entity.translation_key.removeprefix('own_')]['name'])
+
+    async def test_the_charging_control_on_the_vehicle_device_does_not_repeat_the_vehicle(self):
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        vehicle = self.device(self.key('vehicle'))
+        self.assertEqual(self.friendly(self.sensor(self.key('control_vehicle'), 'switch'), vehicle), 'E-Auto Ladesteuerung')
+
+    async def test_a_storage_group_on_the_hub_keeps_the_storage_in_its_names(self):
+        coordinator, _ = self.controller(devices=json.dumps(StorageGroup.ROWS))
+        await self.setup(coordinator)
+        hub, garage = self.device(self.entry.entry_id), self.device(self.key('storage_garage'))
+        self.assertEqual(self.friendly(self.sensor(self.key('battery_soc')), hub), 'EOS Energiezentrale Speicher-SoC')
+        self.assertEqual(self.friendly(self.sensor(self.key('battery_max_soc'), 'number'), hub),
+                         'EOS Energiezentrale Speicher Maximal-SoC')
+        self.assertEqual(self.friendly(self.sensor(self.key('control_battery'), 'switch'), hub),
+                         'EOS Energiezentrale Speichersteuerung')
+        self.assertEqual(self.friendly(self.sensor(self.key('storage_garage_battery_soc')), garage), 'Garage Ladestand')
 
     async def test_entities_on_a_vehicle_device_do_not_repeat_the_vehicle_name(self):
         coordinator, _ = self.controller()
@@ -394,6 +444,19 @@ class Names(DeviceCase):
         coordinator, _ = self.controller()
         await self.setup(coordinator)
         self.assertEqual(entities.async_get_entity_id('sensor', DOMAIN, self.key('car')), old)
+
+    async def test_storage_entities_named_before_keep_their_entity_ids(self):
+        entities = er.async_get(self.hass)
+        old = {(platform, key): entities.async_get_or_create(platform, DOMAIN, self.key(key), config_entry=self.entry,
+                                                             suggested_object_id=f'hausakku_speicher_{key}').entity_id
+               for platform, key in (('sensor', 'battery_soc'), ('number', 'battery_max_soc'),
+                                     ('switch', 'control_battery'))}
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        for (platform, key), entity_id in old.items():
+            with self.subTest(key=key):
+                self.assertEqual(entities.async_get_entity_id(platform, DOMAIN, self.key(key)), entity_id)
+                self.assertIsNotNone(self.hass.states.get(entity_id))
 
 
 class StorageGroup(DeviceCase):

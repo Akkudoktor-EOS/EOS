@@ -1065,14 +1065,41 @@
       "own_tile_savings_year": {
         "name": "Ahorro este año"
       },
-      "storage_battery_soc": {
-        "name": "SoC"
+      "own_battery": {
+        "name": "Carga / descarga"
       },
-      "storage_battery_charge": {
+      "own_battery_charge": {
         "name": "Potencia de carga"
       },
-      "storage_battery_discharge": {
+      "own_battery_discharge": {
         "name": "Potencia de descarga"
+      },
+      "own_battery_soc": {
+        "name": "Nivel de carga"
+      },
+      "own_battery_mode": {
+        "name": "Modo de EOS"
+      },
+      "own_tile_battery_outlook": {
+        "name": "Llena o vacía a las"
+      },
+      "own_tile_battery_energy_day": {
+        "name": "Energía entregada hoy"
+      },
+      "own_tile_battery_energy_month": {
+        "name": "Energía entregada este mes"
+      },
+      "own_tile_battery_energy_year": {
+        "name": "Energía entregada este año"
+      },
+      "own_tile_battery_cost_day": {
+        "name": "Coste de descarga hoy"
+      },
+      "own_tile_battery_cost_month": {
+        "name": "Coste de descarga este mes"
+      },
+      "own_tile_battery_cost_year": {
+        "name": "Coste de descarga este año"
       }
     },
     "switch": {
@@ -1102,6 +1129,18 @@
       },
       "appliance_auto": {
         "name": "Permitir inicio automático"
+      },
+      "own_control_battery": {
+        "name": "Control"
+      },
+      "own_battery_pv_support": {
+        "name": "Apoyo durante la carga PV"
+      },
+      "own_battery_pv_start": {
+        "name": "Inicio de carga PV asistido"
+      },
+      "own_control_vehicle": {
+        "name": "Control de carga"
       }
     },
     "number": {
@@ -1137,6 +1176,15 @@
       },
       "appliance_duration": {
         "name": "Duración"
+      },
+      "own_battery_min_soc": {
+        "name": "Nivel de carga mínimo"
+      },
+      "own_battery_max_soc": {
+        "name": "Nivel de carga máximo"
+      },
+      "own_battery_pv_min_soc": {
+        "name": "Nivel de carga mínimo para iniciar cargas PV"
       }
     },
     "select": {
@@ -1172,6 +1220,9 @@
       },
       "battery_limits_confirmed": {
         "name": "Límites de batería de EOS confirmados"
+      },
+      "own_battery_limits_confirmed": {
+        "name": "Límites de EOS confirmados"
       }
     }
   },
