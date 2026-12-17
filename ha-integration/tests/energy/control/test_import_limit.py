@@ -5,11 +5,12 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from custom_components.eos_energiezentrale.energy.adapters.native_forecast import planned_powers
 from custom_components.eos_energiezentrale.energy.control.fleet import MeterOnlyBattery
 from custom_components.eos_energiezentrale.energy.control.settings import daily_settings
 from custom_components.eos_energiezentrale.energy.control.storage_power import StoragePower
 from custom_components.eos_energiezentrale.energy.model.domain import (
-    GRID_CHARGE_HOLD_S, GRID_CHARGE_STEP_W, within_import_limit,
+    GRID_CHARGE_HOLD_S, GRID_CHARGE_STEP_W, Instruction, battery_command, plan_series, within_import_limit,
 )
 from custom_components.eos_energiezentrale.energy.sdk import BatteryReading
 from custom_components.eos_energiezentrale.energy.sdk.contracts import BatteryCommand, WallboxDriver
@@ -482,3 +483,141 @@ def test_a_wallbox_command_that_was_not_sent_reserves_nothing(case):
     case.box.charge.assert_called()
     assert case.app.commanded_car_w in (None, 0) and case.app.last_write is None
     assert case.app.vehicle_increase(reading(), NOW + timedelta(seconds=5)) == 0
+
+
+# EOS 0.4.0 (OHMRAKEL42): shares of the planned power and peak shaving -----------------------
+SETTINGS = {'battery_min_soc': 10, 'battery_max_soc': 90, 'battery_charge_w': 4760, 'battery_discharge_w': 4760,
+            'grid_limit_w': 17250, 'allow_battery_export': True}
+
+
+def order(mode, factor=1., **values):
+    return Instruction(NOW, mode, factor, **values)
+
+
+def native_cycle(case, seconds, grid, charge=0, **values):
+    """A control cycle with a native plan whose storage instruction carries ``values``."""
+    now = NOW + timedelta(seconds=seconds)
+    case.ha.states.return_value = case.states(grid=grid, when=now)
+    case.box.read.return_value = reading(sample=now)
+    case.battery.read.return_value = BatteryReading(50, charge, 0)
+    case.eos.plan.return_value = {'id': 'plan-ohmrakel42@1', 'generated_at': now.isoformat(), 'instructions': [
+        {**instruction(NOW - timedelta(minutes=5), 'FORCED_CHARGE', 1.), **values},
+        {**instruction(NOW - timedelta(minutes=5), 'IDLE'), 'resource_id': 'ev1'}]}
+    case.app.tick(now, seconds)
+    return case.battery.apply.call_args.args[0]
+
+
+def test_a_native_plan_names_its_peak_shaving_threshold():
+    plan = {'id': 'plan-ohmrakel42@1', 'instructions': [
+        {**instruction(NOW, 'NON_EXPORT'), 'peak_shaving_threshold_w': 3000}]}
+    assert plan_series(plan, 'battery1')[0].peak_shaving_w == 3000
+    assert plan_series(plan, 'battery1')[0].native
+    # Older optimizers and invalid values name none.
+    assert plan_series({**plan, 'id': 'plan-genetic@1'}, 'battery1')[0].peak_shaving_w is None
+    plan['instructions'][0]['peak_shaving_threshold_w'] = -1
+    assert plan_series(plan, 'battery1')[0].peak_shaving_w is None
+
+
+def test_the_controller_keeps_the_peak_shaving_threshold(case):
+    case.app.set_armed(True)
+    shaving = {'peak_shaving_threshold_w': 3000}
+    assert native_cycle(case, 0, 1000, **shaving).charge_w == 2000
+    # The storage reports its power before the grid meter does: it is not counted twice.
+    assert native_cycle(case, 5, 1000, charge=2000, **shaving).charge_w == 2000
+
+
+class TestPeakShaving:
+    """EOS names an import limit that the storage has to keep in every mode."""
+
+    def command(self, mode, grid, charge=0, soc=50, factor=1., **values):
+        return battery_command(order(mode, factor, native=True, peak_shaving_w=3000, **values), soc, SETTINGS,
+                               False, grid, 0, charge)
+
+    def test_a_held_storage_covers_the_import_above_the_threshold(self):
+        assert self.command('NON_EXPORT', 4900) == BatteryCommand('limits', 4760, 1900)
+
+    def test_below_the_threshold_the_mode_applies_unchanged(self):
+        assert self.command('NON_EXPORT', 2000).mode == 'block_discharge'
+
+    def test_grid_charging_is_reduced_to_the_threshold(self):
+        assert self.command('FORCED_CHARGE', 2000, 1000) == BatteryCommand('grid_charge', 2000)
+
+    def test_loads_under_way_count_against_the_threshold(self):
+        command = battery_command(order('FORCED_CHARGE', native=True, peak_shaving_w=5000), 50,
+                                  {**SETTINGS, 'import_reserve_w': 3680}, False, 1000, 0, 0)
+        assert command == BatteryCommand('grid_charge', 300)
+
+    def test_a_planned_discharge_into_the_grid_covers_at_least_the_peak(self):
+        assert self.command('GRID_SUPPORT_EXPORT', 7000, factor=.1) == BatteryCommand('grid_discharge', 0, 4000)
+
+    def test_the_lowest_charge_level_is_kept(self):
+        assert self.command('NON_EXPORT', 4900, soc=10).discharge_w == 0
+
+    def test_a_partial_discharge_limit_yields_to_the_peak(self):
+        assert self.command('SELF_CONSUMPTION', 7000, discharge_ceiling=.1).discharge_w == 4000
+
+
+def test_an_appliance_about_to_start_counts_against_the_peak_shaving_threshold(case):
+    case.app.appliance_reserve_w = 1500
+    assert case.app.import_reserve(500) == 2000
+
+
+def test_a_native_factor_refers_to_the_charging_power_eos_planned_with():
+    half = order('FORCED_CHARGE', .5, native=True)
+    planned = {**SETTINGS, 'eos_charge_w': 2000}
+    assert battery_command(half, 50, planned, False, 0, 0, 0).charge_w == 1000
+    # The local power stays the maximum and older plans keep their meaning.
+    assert battery_command(half, 50, {**planned, 'eos_charge_w': 20000}, False, 0, 0, 0).charge_w == 4760
+    assert battery_command(order('FORCED_CHARGE', .5), 50, planned, False, 0, 0, 0).charge_w == 2380
+
+
+def test_a_native_factor_refers_to_the_discharge_power_eos_planned_with():
+    export = order('FORCED_DISCHARGE', .5, native=True)
+    assert battery_command(export, 50, {**SETTINGS, 'eos_discharge_w': 2000}, False, 0, 0, 0).discharge_w == 1000
+    assert battery_command(order('FORCED_DISCHARGE', .5), 50, SETTINGS, False, 0, 0, 0).discharge_w == 2380
+
+
+def test_grid_charging_stays_within_the_inverter_power_eos_planned_with():
+    planned = {**SETTINGS, 'eos_charge_w': 4000, 'eos_grid_charge_w': 1500}
+    forced = order('FORCED_CHARGE', .75, native=True)
+    assert battery_command(forced, 50, planned, False, 0, 0, 0).charge_w == 1500
+    assert battery_command(forced, 50, {**planned, 'eos_grid_charge_w': 0}, False, 0, 0, 0) == BatteryCommand('limits')
+
+
+def test_the_planned_powers_come_from_the_native_solution():
+    solution = {'algorithm': 'OHMRAKEL42', 'native': {
+        'energy_management_plan_id': 'plan-ohmrakel42@1', 'vehicle_ids': ['ev1'], 'storage_limits': {
+            'battery1': {'max_charge_power_w': 3000, 'max_discharge_power_w': 2500, 'max_grid_charge_power_dc_w': 0},
+            'ev1': {'max_charge_power_w': 7360}}}}
+    assert planned_powers(solution, 'battery1') == {
+        'plan': 'plan-ohmrakel42@1', 'vehicles': {'ev1': 7360}, 'eos_charge_w': 3000, 'eos_discharge_w': 2500,
+        'eos_grid_charge_w': 0}
+    assert planned_powers({'algorithm': 'GENETIC'}, 'battery1') == {}
+
+
+def test_powers_of_an_older_solution_never_raise_the_base_of_a_newer_plan(case):
+    case.app.eos_powers = {'plan': 'a', 'eos_charge_w': 20000, 'eos_discharge_w': None, 'eos_grid_charge_w': None}
+    case.app.plan = {'id': 'a'}
+    assert case.app.planned_powers()['eos_charge_w'] == 20000
+    case.app.plan = {'id': 'b'}
+    assert case.app.planned_powers()['eos_charge_w'] == case.config.options['battery_charge_w']
+
+
+def test_a_new_plan_reads_the_solution_with_its_powers_at_once(case):
+    case.app.apply_eos_plan({'id': 'a', 'generated_at': NOW.isoformat(), 'instructions': [
+        instruction(NOW - timedelta(minutes=5), 'IDLE'), {**instruction(NOW - timedelta(minutes=5), 'IDLE'),
+                                                          'resource_id': 'ev1'}]}, NOW)
+    assert case.app.forecast_due(NOW, False)
+    case.app.apply_eos_forecast({'algorithm': 'OHMRAKEL42', 'native': {}}, NOW)
+    assert not case.app.forecast_due(NOW, False)
+
+
+def test_the_vehicle_factor_refers_to_the_power_eos_planned_with(case):
+    assert case.app.planned_vehicle_w(11040) is None
+    case.app.eos_powers = planned_powers({'algorithm': 'OHMRAKEL42', 'native': {
+        'vehicle_ids': ['ev1'], 'storage_limits': {'ev1': {'max_charge_power_w': 22080}}}}, 'battery1')
+    assert case.app.planned_vehicle_w(11040) == 22080
+    # The solution of another plan never raises the power.
+    case.app.plan = {'id': 'newer'}
+    assert case.app.planned_vehicle_w(11040) == 11040
+    assert case.app.planned_vehicle_w(22080) == 22080

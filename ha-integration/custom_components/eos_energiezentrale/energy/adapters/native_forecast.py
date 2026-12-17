@@ -55,6 +55,24 @@ def planned_discharge_w(solution, resource):
     return power if power is not None and power > 0 else None
 
 
+def planned_charge_w(solution, resource):
+    """Charging power behind the planned share of a storage or vehicle; None when unknown."""
+    power = number(storage_limits(solution, resource).get('max_charge_power_w'))
+    return power if power is not None and power > 0 else None
+
+
+def planned_powers(solution, resource):
+    """Powers [W] behind the factors of a native plan, with the id of that plan; empty for other solutions."""
+    if not is_native(solution) or not isinstance(solution.get('native'), dict):
+        return {}
+    ceiling = number(storage_limits(solution, resource).get('max_grid_charge_power_dc_w'))
+    return {'plan': solution['native'].get('energy_management_plan_id'),
+            'vehicles': {key: planned_charge_w(solution, key) for key in solution['native'].get('vehicle_ids') or []},
+            'eos_charge_w': planned_charge_w(solution, resource),
+            'eos_discharge_w': planned_discharge_w(solution, resource),
+            'eos_grid_charge_w': ceiling if ceiling is not None and ceiling >= 0 else None}
+
+
 def mean(intervals, start, end):
     """Time-weighted mean of a slot; None unless all of it is known."""
     parts = [((min(stop, end) - max(begin, start)).total_seconds(), value)

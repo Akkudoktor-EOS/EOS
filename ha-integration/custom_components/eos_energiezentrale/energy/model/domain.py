@@ -33,6 +33,10 @@ class Instruction:
     factor: float
     # Share of the discharge power EOS allows in SELF_CONSUMPTION (OHMRAKEL42 plans only).
     discharge_ceiling: float = 1.0
+    # Native plan: factors refer to the power EOS planned with.
+    native: bool = False
+    # Import above this power is to be covered from storage, whatever the mode (EOS peak shaving).
+    peak_shaving_w: float | None = None
 
 
 # Plan ids of EOS 0.4.0rc4 and newer. Older optimizers used the SELF_CONSUMPTION factor for
@@ -58,7 +62,9 @@ def plan_series(plan, resource):
         if (when and factor is not None and 0 <= factor <= 1 and isinstance(mode, str)
                 and item.get("type") in {"FRBCInstruction", "DDBCInstruction"}):
             mode = mode.strip().upper()
-            result.append(Instruction(when, mode, factor, factor if native and mode == "SELF_CONSUMPTION" else 1.0))
+            threshold = number(item.get("peak_shaving_threshold_w")) if native else None
+            result.append(Instruction(when, mode, factor, factor if native and mode == "SELF_CONSUMPTION" else 1.0, native,
+                                      threshold if threshold is not None and threshold >= 0 else None))
     return sorted(result, key=lambda item: item.when)
 
 
@@ -140,6 +146,31 @@ def within_import_limit(command, limit, grid, discharge, charge, reserved=0, cur
 
 
 def battery_command(order, soc, settings, pv_car, grid, discharge, charge):
+    """Storage command for an EOS instruction, including peak shaving requested with it.
+
+    ``import_reserve_w`` in ``settings`` is load switched on but not measured yet; it counts
+    against the peak shaving threshold.
+    """
+    command = mode_command(order, soc, settings, pv_car, grid, discharge, charge)
+    threshold = order.peak_shaving_w if order is not None else None
+    if (command is None or threshold is None
+            or any(value is None for value in (grid, discharge, charge))):
+        return command
+    excess = grid + discharge - charge - threshold
+    if excess <= 0:
+        # Only cut here: the hysteresis of a rise applies once, with the grid limit (Controller.limit_import).
+        return within_import_limit(command, threshold, grid, discharge, charge, settings.get("import_reserve_w", 0),
+                                   current=command.charge_w)
+    if command.mode == "grid_discharge":
+        return replace(command, discharge_w=max(command.discharge_w, min(settings["battery_discharge_w"], excess)))
+    if soc <= settings["battery_min_soc"]:
+        return BatteryCommand("limits", 0 if command.mode == "grid_charge" else command.charge_w)
+    return BatteryCommand("limits", 0 if command.mode == "grid_charge" else command.charge_w,
+                          max(command.discharge_w, min(settings["battery_discharge_w"], excess)))
+
+
+def mode_command(order, soc, settings, pv_car, grid, discharge, charge):
+    """Storage command for the mode and factor of an EOS instruction."""
     if order is None or soc is None or not 0 <= soc <= 100:
         return None
     mode = order.mode
@@ -163,14 +194,21 @@ def battery_command(order, soc, settings, pv_car, grid, discharge, charge):
             return None
         return BatteryCommand("limits", charging,
                               min(discharging, max(0, grid + discharge - charge - settings["grid_limit_w"])))
+    def share(local, rating):
+        # A native factor refers to the power EOS planned with; the local setting stays the maximum.
+        return min(local, (settings.get(rating) or local) * order.factor) if order.native else local * order.factor
     if mode in {"FORCED_CHARGE", "GRID_SUPPORT_IMPORT"}:
-        return (BatteryCommand("grid_charge", charging * order.factor)
-                if charging * order.factor > 0 else BatteryCommand("limits"))
+        power = share(charging, "eos_charge_w")
+        ceiling = settings.get("eos_grid_charge_w") if order.native else None
+        if ceiling is not None:
+            # Grid power EOS lets the inverter convert for this storage; 0 means none.
+            power = min(power, ceiling)
+        return BatteryCommand("grid_charge", power) if power > 0 else BatteryCommand("limits")
     if mode in {"FORCED_DISCHARGE", "GRID_SUPPORT_EXPORT"}:
         if not settings["allow_battery_export"]:
             return BatteryCommand("limits")
-        return (BatteryCommand("grid_discharge", discharge_w=discharging * order.factor)
-                if discharging * order.factor > 0 else BatteryCommand("limits"))
+        power = share(discharging, "eos_discharge_w")
+        return BatteryCommand("grid_discharge", discharge_w=power) if power > 0 else BatteryCommand("limits")
     return None
 
 

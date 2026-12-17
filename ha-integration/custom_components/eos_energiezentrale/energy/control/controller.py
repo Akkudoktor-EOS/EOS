@@ -18,7 +18,7 @@ from ..model.domain import (
 from ..sdk.values import instant
 from .charge_plans import next_departure
 from ..adapters.history import History, forecast_rows, forecast_vehicle_resource, other_vehicles, vehicle_forecast
-from ..adapters.native_forecast import planned_discharge_w
+from ..adapters.native_forecast import planned_powers
 from ..views.display import DisplayValues
 from ..views.presentation import daily_pv_forecast, heat_utilization, power_references, weather_display
 from .plugin_registry import describe
@@ -178,7 +178,10 @@ class Controller:
         self.car_trace = PowerTrace()
         # Time of the running cycle and the monotonic clock at its start, see command_time.
         self.cycle_at = self.cycle_started = None
-        self.eos_discharge_w = None
+        # Powers behind the factors of the native plan, see planned_powers.
+        self.eos_powers = {}
+        # A new plan arrived: its solution holds the powers its factors refer to, see forecast_due.
+        self.forecast_refresh = False
         self.forecast_vehicle_resource = None
         self.forecast_failure_since = None
         self.forecast_failure = None
@@ -761,6 +764,10 @@ class Controller:
         """Discharge in the grid reading that the last storage command no longer allows."""
         return self.storage_power.withdrawn(discharge, self.grid_sample())
 
+    def import_reserve(self, vehicles_w):
+        """Loads EOS's own import threshold has to leave room for, besides the measured ones."""
+        return vehicles_w + self.appliance_reserve_w
+
     def vehicle_increase(self, box, now):
         """Charging power released but not contained in the grid reading yet."""
         return self.unmeasured_increase(self.commanded_car_w or 0, self.metered_car(box, self.grid_sample()), self.last_write, now)
@@ -794,6 +801,34 @@ class Controller:
         if settled and reflects(self.grid_sample(), since):
             return 0
         return max(0, target - (metered or 0))
+
+    def planned_powers(self):
+        """Powers EOS planned the storage with, as settings of battery_command.
+
+        They belong to one plan. Until the solution of a newer plan is read, the smaller one of
+        planned and local power is the base of its factors.
+        """
+        options, powers = self.config.options, self.eos_powers
+        plan = self.resource_plans.get(options['battery_resource'], self.plan)
+        if powers.get('plan') is None or not isinstance(plan, dict) or plan.get('id') == powers['plan']:
+            return {key: value for key, value in powers.items() if key != 'vehicles'}
+        return {**{key: value for key, value in powers.items() if key != 'vehicles'},
+                **{key: min(powers[key], options[local]) for key, local in (
+                    ('eos_charge_w', 'battery_charge_w'), ('eos_discharge_w', 'battery_discharge_w'))
+                   if powers.get(key) is not None}}
+
+    def planned_vehicle_w(self, maximum_w):
+        """Charging power EOS planned this vehicle with; None when unknown.
+
+        As in planned_powers, the solution of another plan never raises it above ``maximum_w``,
+        the power this vehicle can charge with.
+        """
+        resource = self.config.options.get('vehicle_resource')
+        planned = self.eos_powers.get('vehicles', {}).get(resource)
+        plan = self.resource_plans.get(resource, self.plan)
+        if planned is None or not isinstance(plan, dict) or plan.get('id') == self.eos_powers.get('plan'):
+            return planned
+        return min(planned, maximum_w)
 
     def storage_absent(self):
         """The device list names no storage: its power is then known to be zero."""
@@ -870,7 +905,8 @@ class Controller:
         Only reads: the background polling asks from the event loop, while the state changes in
         apply_eos_health and apply_eos_forecast, serialised in the executor.
         """
-        return not self.eos_run.busy(now, EOS_RUN_HOLD_S) and (interval_over or self.eos_was_calculating)
+        return not self.eos_run.busy(now, EOS_RUN_HOLD_S) and (
+            interval_over or self.eos_was_calculating or self.forecast_refresh)
 
     def needs_eos_prices(self):
         if self.config.options.get('price_entity'):
@@ -963,6 +999,8 @@ class Controller:
                     self.eos_failure_since.setdefault(resource, now)
                     incomplete = True
             if accepted:
+                if self.plan is None or candidate.get("id") != self.plan.get("id"):
+                    self.forecast_refresh = True
                 self.plan = candidate
             self.plan_failure_since = (self.plan_failure_since or now) if incomplete and not resources else None
             if incomplete:
@@ -988,13 +1026,15 @@ class Controller:
             # Asked before or while EOS calculates: its solution is in flux. The finished forecast
             # stays, and the new one is read as soon as the run ends.
             return
+        # Read once for a new plan, also if this attempt fails; the interval repeats it.
+        self.forecast_refresh = False
         try:
             if error is not None:
                 raise error
             self.forecast = forecast_rows(solution, now, self.config.options.get("battery_resource"))
             self.forecast_vehicle_resource = forecast_vehicle_resource(solution)
             # Kept while the solution cannot be read: the plan and its shares stay in force.
-            self.eos_discharge_w = planned_discharge_w(solution, self.config.options.get("battery_resource"))
+            self.eos_powers = planned_powers(solution, self.config.options.get("battery_resource"))
             self.forecast_failure_since = None
             self.forecast_failure = None
             self.errors.pop("forecast", None)
@@ -1668,7 +1708,8 @@ class Controller:
         elif (plan_ready
               and car_order and car_order.mode in {"GRID_SUPPORT_IMPORT", "FORCED_CHARGE"}
               and self.soc is not None and self.soc < self.goal_target(now)):
-            planned = maximum_power * car_order.factor
+            # The factor refers to the power EOS planned this vehicle with.
+            planned = min(maximum_power, (self.planned_vehicle_w(maximum_power) or maximum_power) * car_order.factor)
         plan_pv = (self.soc is not None and not daily["fast"] and not daily["pv"] and plan_ready
                    and car_order and car_order.mode == "NON_EXPORT" and self.soc < self.goal_target(now))
         pv = (not daily["fast"] and ((daily["pv"] and (no_soc or self.soc is not None and self.soc < daily["pv_target_soc"]))
@@ -1707,7 +1748,8 @@ class Controller:
             self.error_details[VEHICLE_IDLE] = {'reason': reason}
         increase = self.vehicle_increase(box, now) if car_enabled else 0
         command = battery_command(battery_order, battery.soc,
-                                  {**opts, "eos_discharge_w": self.eos_discharge_w,
+                                  {**opts, **self.planned_powers(),
+                                   "import_reserve_w": self.import_reserve(increase),
                                    "battery_min_soc": daily["battery_min_soc"],
                                    "battery_max_soc": daily["battery_max_soc"]},
                                   daily["battery_pv_support"] and box.charging and self.pv_session,

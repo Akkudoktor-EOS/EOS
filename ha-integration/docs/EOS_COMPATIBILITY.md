@@ -120,8 +120,22 @@ Die Energiezentrale begrenzt den Speicher auf diese Leistung, höchstens auf
 `battery_discharge_w`. Ist die Angabe von EOS noch nicht gelesen, gilt der Anteil von
 `battery_discharge_w`. Frühere Optimierer
 meinten mit demselben Faktor das Laden aus PV; dort begrenzt er die Entladung nicht.
+Ein Anteil von 1 schränkt nicht ein: Dann gilt allein `battery_discharge_w`. Auch der Anteil
+beim Netzladen (`FORCED_CHARGE`, `GRID_SUPPORT_IMPORT`), bei der Entladung ins Netz und beim
+Laden eines Fahrzeugs bezieht sich auf die Leistung, mit der EOS geplant hat
+(`max_charge_power_w`, `max_discharge_power_w`), höchstens auf die lokale Einstellung.
+Netzladen bleibt außerdem unter der Leistung, die EOS dem Wechselrichter dafür zugrunde legt
+(`max_grid_charge_power_dc_w`). Solange die Lösung zu einem neuen Plan noch nicht gelesen ist,
+gilt als Bezug der kleinere Wert aus bisheriger Angabe und lokaler Einstellung; die Lösung wird
+nach einem neuen Plan sofort gelesen.
 Während der ausdrücklich erlaubten PV-Unterstützung des Fahrzeugs gilt weiter die
 eingestellte Entladeleistung.
+
+**Spitzenlast:** Ist für den Speicher in EOS `adapter_supports_peak_shaving` gesetzt, nennt jede
+Anweisung die Bezugsgrenze `peak_shaving_threshold_w`. Die Energiezentrale verringert dann das
+Netzladen bis zu dieser Grenze und deckt Bezug darüber in jedem Modus aus dem Speicher, soweit
+Ladestand und `battery_discharge_w` es zulassen. Gerade gestartete, am Zähler noch nicht sichtbare
+Fahrzeuge und Haushaltsgeräte zählen dabei mit. `grid_limit_w` gilt unabhängig davon weiter.
 
 Anonymisierte Antworten eines echten Laufs mit zwei Speichern und zwei Fahrzeugen liegen
 in `tests/fixtures/eos/` (`solution_OHMRAKEL42.json`, `solution.json`,
@@ -234,6 +248,13 @@ permitted share of the discharge power EOS planned with (`max_discharge_power_w`
 limited to it, except while the opt-in PV support of a vehicle is active. Until that figure has been
 read, the share applies to `battery_discharge_w`. Earlier optimizers used
 that factor for charging from PV; there it never limits the discharge.
+The shares of grid charging, of discharging into the grid and of vehicle charging also refer to the
+power EOS planned with (`max_charge_power_w`, `max_discharge_power_w`), at most the local setting;
+grid charging also stays below `max_grid_charge_power_dc_w`. Until the solution of a new plan has
+been read, the smaller one of the former figure and the local setting is the base; the solution is
+read at once after a new plan. If EOS names `peak_shaving_threshold_w` in an instruction
+(`adapter_supports_peak_shaving`), grid charging stays below it and import above it is covered from
+the storage in every mode, within its SoC and `battery_discharge_w`.
 
 ### Chart forecast from the GENETIC solution
 
