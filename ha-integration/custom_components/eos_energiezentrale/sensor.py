@@ -69,16 +69,26 @@ def tile_translation_key(item, field=None):
     return "_".join(part for part in parts if part)
 
 
+# Tiles about the storage: its energy, its cost and when it is full or empty.
+STORAGE_TILES = frozenset({"battery_energy", "battery_cost", "battery_outlook"})
+
+
 def tile_device(coordinator, item):
-    """Range and charging goal belong to their vehicle; the evaluations of the start page to the hub."""
+    """The device a tile describes: the storage, a vehicle, or the hub for the whole site.
+
+    Range, charging goal, consumption, cost and savings of a vehicle belong to that vehicle; the
+    storage tiles to the only storage (a group of several stays on the hub, like its values).
+    """
     devices = site_devices(coordinator)
-    if item["id"] != VEHICLE_TILE:
-        return devices.hub
+    if item["id"] in STORAGE_TILES:
+        return devices.storage
     consumer = item.get("consumer") or ""
     if consumer.startswith("car/"):
         return devices.vehicle(consumer[4:])
-    # The only vehicle: a single wallbox, or a fleet with one vehicle.
-    return devices.primary if devices.primary and len(devices.vehicles) == 1 else devices.hub
+    if item["id"] == VEHICLE_TILE or consumer == "car":
+        # The only vehicle: a single wallbox, or a fleet with one vehicle.
+        return devices.primary if devices.primary and len(devices.vehicles) == 1 else devices.hub
+    return devices.hub
 
 
 class TileSensor(EnergyEntity, SensorEntity):

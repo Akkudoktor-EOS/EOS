@@ -113,6 +113,7 @@ class SingleWallbox(DeviceCase):
 
     async def test_every_entity_is_on_the_device_it_describes(self):
         coordinator, _ = self.controller()
+        coordinator.data = {'features': {'car': True}}
         await self.setup(coordinator)
         placement = self.placement()
         expected = {**dict.fromkeys(STORAGE, self.key('storage_primary')), **dict.fromkeys(VEHICLE, self.key('vehicle')),
@@ -120,9 +121,18 @@ class SingleWallbox(DeviceCase):
         for name, device in expected.items():
             with self.subTest(key=name):
                 self.assertEqual(placement[self.key(name)], device)
-        tiles = {unique_id: device for unique_id, device in placement.items() if unique_id.startswith(self.key('tile_'))}
+        tiles = {unique_id[len(self.key('tile_')):]: device for unique_id, device in placement.items()
+                 if unique_id.startswith(self.key('tile_'))}
         self.assertTrue(tiles)
-        self.assertEqual(set(tiles.values()), {self.entry.entry_id})
+        # Tiles of the storage and of the vehicle sit on that device; the site evaluations on the hub.
+        for tile, device in tiles.items():
+            with self.subTest(tile=tile):
+                expected = (self.key('storage_primary') if tile.startswith(('battery_energy:', 'battery_cost:', 'battery_outlook:'))
+                            else self.key('vehicle') if tile.startswith('vehicle:') or tile.endswith(':car')
+                            else self.entry.entry_id)
+                self.assertEqual(device, expected)
+        self.assertEqual(tiles['battery_outlook::'], self.key('storage_primary'))
+        self.assertEqual(tiles['cost:day:car'], self.key('vehicle'))
 
     async def test_entities_of_an_existing_installation_move_without_a_new_entity_id(self):
         # Before devices per storage and vehicle, every entity hung on the hub.
@@ -238,11 +248,32 @@ class Fleet(DeviceCase):
         self.fleet(app, self.VEHICLES)
         await self.setup(coordinator)
         hub = self.device(self.entry.entry_id)
-        rows = {name: self.device(self.key(f'vehicle_{name}')) for name in ('ev1', 'ev2', 'guest')}
+        rows = {name: self.device(self.key(f'vehicle_{name}')) for name in ('ev1', 'ev2')}
         self.assertEqual({name: (device.name, device.model, device.via_device_id) for name, device in rows.items()},
-                         {'ev1': ('Leaf', 'NRGkick', hub.id), 'ev2': ('Zoe', 'go-e Charger – lokale HTTP-API v2', hub.id),
-                          'guest': ('Guest', None, hub.id)})
+                         {'ev1': ('Leaf', 'NRGkick', hub.id), 'ev2': ('Zoe', 'go-e Charger – lokale HTTP-API v2', hub.id)})
         self.assertIsNone(self.device(self.key('vehicle')))
+
+    async def test_a_vehicle_without_its_own_wallbox_gets_no_empty_device(self):
+        coordinator, app = self.controller()
+        self.fleet(app, self.VEHICLES)
+        await self.setup(coordinator)
+        self.assertIsNone(self.device(self.key('vehicle_guest')))
+        self.assertEqual(self.devices(), {self.entry.entry_id, self.key('storage_primary'), self.key('vehicle_ev1'),
+                                          self.key('vehicle_ev2')})
+
+    async def test_cost_and_consumption_of_each_vehicle_are_on_that_vehicle(self):
+        coordinator, app = self.controller()
+        self.fleet(app, self.VEHICLES)
+        coordinator.data = {'features': {'car': True}, 'vehicles': [{'id': 'ev1', 'name': 'Leaf'}, {'id': 'ev2', 'name': 'Zoe'}]}
+        await self.setup(coordinator)
+        placement = self.placement()
+        for identity in ('ev1', 'ev2'):
+            for kind in ('consumption', 'cost', 'savings'):
+                with self.subTest(vehicle=identity, tile=kind):
+                    self.assertEqual(placement[self.key(f'tile_{kind}:month:car/{identity}')], self.key(f'vehicle_{identity}'))
+        # All vehicles together, and the whole home, stay on the hub.
+        self.assertEqual(placement[self.key('tile_cost:month:car')], self.entry.entry_id)
+        self.assertEqual(placement[self.key('tile_cost:month:total')], self.entry.entry_id)
 
     async def test_vehicle_sensors_keep_their_ids_on_their_vehicle(self):
         coordinator, app = self.controller()
@@ -309,3 +340,4 @@ class Categories(DeviceCase):
         soc = registry.async_get_entity_id('sensor', DOMAIN, self.key('vehicle_ev2_car_soc'))
         self.assertEqual(registry.async_get(factor).entity_category, EntityCategory.DIAGNOSTIC)
         self.assertIsNone(registry.async_get(soc).entity_category)
+

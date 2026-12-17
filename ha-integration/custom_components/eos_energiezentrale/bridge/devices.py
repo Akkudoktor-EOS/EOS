@@ -128,13 +128,14 @@ def storage_devices(entry_id, options):
 def vehicle_devices(entry_id, app):
     """Every vehicle with its wallbox plugin as model, and the vehicle the daily settings change.
 
-    Returns ``(devices, primary, fleet)``. A vehicle without its own wallbox has no model."""
+    Returns ``(devices, primary, fleet)``. Vehicles without their own wallbox are left out."""
     controllers = getattr(app, 'controllers', None)
     if isinstance(controllers, list) and controllers:
+        # A vehicle without its own wallbox has no entities of its own: it gets no empty device.
         devices = tuple(Device(vehicle_identifier(entry_id, row['id']), str(row.get('name') or row['id']),
                                wallbox_model(row.get('wallbox_type', 'nrgkick')))
                         for row in _rows(site_options(app).get('vehicles', '[]')) or []
-                        if isinstance(row.get('id'), str))
+                        if isinstance(row.get('id'), str) and row.get('wallbox_type', 'nrgkick') != 'none')
         first = vehicle_identifier(entry_id, controllers[0][0])
         return devices, next((device for device in devices if device.identifier == first), None), True
     options = app.config.options
