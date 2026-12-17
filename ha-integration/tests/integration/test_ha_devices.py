@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EntityCategory
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 
 from custom_components.eos_energiezentrale import async_setup_entry, async_unload_entry
@@ -229,3 +230,34 @@ class Fleet(DeviceCase):
         self.assertIsNone(entities.async_get(removed))
         self.assertIsNotNone(entities.async_get(kept))
         self.assertIsNone(self.hass.states.get(removed))
+
+
+class Categories(DeviceCase):
+    CONFIG = {'battery_min_soc', 'battery_max_soc', 'battery_pv_support', 'battery_pv_start', 'battery_pv_min_soc',
+              'battery_pv_wait_s', 'battery_pv_surplus_w', 'reserve_w', 'regulation_interval_s', 'phase_auto'}
+    DIAGNOSTIC = {'battery_limits_confirmed', 'release_pending', 'plan_current', 'car_soc_factor'}
+
+    async def test_rare_settings_are_configuration_and_technical_status_is_diagnostic(self):
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        categories = {entry.unique_id[len(self.entry.entry_id) + 1:]: entry.entity_category for entry in
+                      er.async_entries_for_config_entry(er.async_get(self.hass), self.entry.entry_id)}
+        expected = {**dict.fromkeys(self.CONFIG, EntityCategory.CONFIG),
+                    **dict.fromkeys(self.DIAGNOSTIC, EntityCategory.DIAGNOSTIC)}
+        for key, category in categories.items():
+            with self.subTest(key=key):
+                self.assertEqual(category, expected.get(key))
+        # Daily controls stay on the device page as controls.
+        for key in ('control', 'control_battery', 'control_vehicle', 'target_soc', 'pv_target_soc', 'pv', 'fast',
+                    'schedule', 'departure', 'departure_time', 'problem'):
+            self.assertIsNone(categories[key], key)
+
+    async def test_vehicle_sensors_of_a_fleet_follow_the_same_categories(self):
+        coordinator, app = self.controller()
+        self.fleet(app, Fleet.VEHICLES)
+        await self.setup(coordinator)
+        registry = er.async_get(self.hass)
+        factor = registry.async_get_entity_id('sensor', DOMAIN, self.key('vehicle_ev2_car_soc_factor'))
+        soc = registry.async_get_entity_id('sensor', DOMAIN, self.key('vehicle_ev2_car_soc'))
+        self.assertEqual(registry.async_get(factor).entity_category, EntityCategory.DIAGNOSTIC)
+        self.assertIsNone(registry.async_get(soc).entity_category)

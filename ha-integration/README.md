@@ -1086,6 +1086,16 @@ dabei gleich; Verlauf, Statistiken und Automationen bleiben erhalten.
 Ohne Wallbox bleiben die Fahrzeugentitäten an EOS Energiezentrale, ohne Speicher in der Geräteliste
 die Speicherentitäten.
 
+Auf der Geräteseite stehen selten geänderte Einstellungen unter **Konfiguration**: Speicher Mindest-
+und Maximal-SoC, Speicherunterstützung beim PV-Laden, Speichergestützter PV-Ladestart mit
+Untergrenze, Wartezeit und Schwelle, PV-Einspeisereserve, Regelintervall und Phasenautomatik.
+Technische Zustände stehen unter **Diagnose**: EOS-Speichergrenzen bestätigt, Gerätefreigabe
+ausstehend, EOS-Plan aktuell und der SoC-Faktor für einen EOS-Eingang. Energiesteuerung, Speicher-
+und E-Auto-Ladesteuerung, Ziel-SoC, PV-Ziel-SoC, PV-Überschussladen, Schnellladen und die Abfahrt
+bleiben Steuerelemente, Reglerstörung ein Sensor. Home Assistant zeigt Entitäten unter
+Konfiguration und Diagnose nicht im automatisch erstellten Dashboard; in eigenen Dashboards und
+Automationen bleiben sie nutzbar.
+
 ### Kachelwerte als Sensoren
 
 Alle Werte der Übersichtskacheln stehen unabhängig von der gewählten Anordnung auch als
