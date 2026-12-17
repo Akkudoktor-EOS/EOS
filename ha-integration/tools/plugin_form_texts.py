@@ -4,6 +4,10 @@ Home Assistant translates a form field per step, so the texts of the plugin fiel
 per kind of plugin, in the step named in ``COPIES``, and copied to the other steps that show the
 same fields. The texts are shared by all plugins of that kind (``flow/plugin_forms.py``).
 
+The first setup shows the device pages of the integration page embedded, as steps
+``<type>_<step>`` of the config flow (``flow/guided_setup.py``); their texts are copies of the
+subentry steps (``EMBEDDED``), with the menu options named like those steps.
+
 Usage (project interpreter, from the repository root):
     python tools/plugin_form_texts.py          # copy into strings.json and translations/*.json
     python tools/plugin_form_texts.py --check  # exit 1 when a copy differs or a text is missing
@@ -18,15 +22,17 @@ ROOT = Path(__file__).resolve().parents[1]
 INTEGRATION = ROOT / 'custom_components' / 'eos_energiezentrale'
 FILES = ('strings.json', 'translations/de.json', 'translations/en.json', 'translations/es.json')
 # Kind of plugin: the step with the texts, then the steps that get a copy.
+STORAGE_CONTROL = tuple(('config_subentries', 'storage', 'step', f'control_{key}')
+                        for key in ('observe', 'modes', 'setpoint', 'remote', 'device'))
 COPIES = {
-    'battery': (('config_subentries', 'storage', 'step', 'device'),
-                (('config', 'step', 'storage_device'), ('config_subentries', 'storage', 'step', 'measurements'))),
-    'inverter': (('config_subentries', 'inverter', 'step', 'device'),
-                 (('config_subentries', 'inverter', 'step', 'measurements'),)),
-    'wallbox': (('config_subentries', 'vehicle', 'step', 'control'), (('config', 'step', 'vehicle_control'),)),
+    'battery': (('config_subentries', 'storage', 'step', 'measurements'), STORAGE_CONTROL),
+    'inverter': (('config_subentries', 'inverter', 'step', 'measurements'), ()),
+    'wallbox': (('config_subentries', 'vehicle', 'step', 'control'), ()),
 }
 ERRORS = (('config_subentries', 'storage', 'error'),
           (('config', 'error'), ('config_subentries', 'inverter', 'error'), ('config_subentries', 'vehicle', 'error')))
+# Subentry types whose pages the first setup embeds.
+EMBEDDED = ('storage', 'vehicle', 'appliance')
 
 
 def plugin_keys():
@@ -63,19 +69,44 @@ def synced(texts, keys, errors):
         if advanced and not all(str(source.get('sections', {}).get('advanced', {}).get('data', {}).get(key, '')).strip()
                                 for key in advanced):
             raise KeyError(f"{'.'.join(source_path)}.sections.advanced")
+        if not str(source.get('sections', {}).get('advanced', {}).get('name', '')).strip():
+            raise KeyError(f"{'.'.join(source_path)}.sections.advanced.name")
+        # Rarely changed plain fields are collapsed too; their labels live in the section.
+        section_texts = source.setdefault('sections', {}).setdefault('advanced', {})
+        for area in ('data', 'data_description'):
+            section_texts.setdefault(area, {}).update({key: source[area][key] for key in sorted(plain)})
         for target_path in targets:
             target = node(texts, target_path)
             for area in ('data', 'data_description'):
                 target.setdefault(area, {}).update({key: source[area][key] for key in sorted(plain)})
-            if advanced:
-                target.setdefault('sections', {})['advanced'] = deepcopy(source['sections']['advanced'])
+            target.setdefault('sections', {})['advanced'] = deepcopy(source['sections']['advanced'])
     source = node(texts, ERRORS[0])
     for key in sorted(errors):
         if not str(source.get(key, '')).strip():
             raise KeyError(f"{'.'.join(ERRORS[0])}.{key}")
     for target_path in ERRORS[1]:
         node(texts, target_path).update({key: source[key] for key in sorted(errors)})
+    embedded(texts)
     return texts
+
+
+def embedded(texts):
+    """The steps of the first setup that show device pages: copies of the subentry steps."""
+    steps = node(texts, ('config', 'step'))
+    for name in [name for name in steps if name.split('_', 1)[0] in EMBEDDED]:
+        steps.pop(name)
+    for kind in EMBEDDED:
+        subentry = node(texts, ('config_subentries', kind))
+        for step, text in subentry.get('step', {}).items():
+            if step == 'reconfigure':
+                continue
+            copy = deepcopy(text)
+            if 'menu_options' in copy:
+                copy['menu_options'] = {f'{kind}_{key}': label for key, label in copy['menu_options'].items()}
+            steps[f'{kind}_{step}'] = copy
+        errors = node(texts, ('config', 'error'))
+        for key, message in subentry.get('error', {}).items():
+            errors.setdefault(key, message)
 
 
 def main():

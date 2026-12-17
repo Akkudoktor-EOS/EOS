@@ -247,18 +247,7 @@ class _Embedded:
 
 
 class SetupStorage(_Embedded, StorageFlow):
-    seeded = False
-
-    async def async_step_device(self, user_input=None):
-        if user_input is None and not self.seeded:
-            # The battery of the energy dashboard, when it names one.
-            self.seeded = True
-            found = self.suggestions or {}
-            if self.data.get('plugin') == 'generic' and found.get('battery_soc') and not self.data.get('parameters'):
-                self.data['parameters'] = {'soc': found['battery_soc']}
-            if self.kind == 'battery' and found.get('battery_capacity_kwh'):
-                self.data['capacity_wh'] = round(found['battery_capacity_kwh'] * 1000)
-        return await super().async_step_device(user_input)
+    """A storage of the first setup; suggestions come from the dashboard the setup read."""
 
 
 class SetupVehicle(_Embedded, VehicleFlow):
@@ -268,11 +257,8 @@ class SetupVehicle(_Embedded, VehicleFlow):
 class SetupAppliance(_Embedded, ApplianceFlow):
     """Checked here, stored by the running integration (``bridge/appliance_entries.py``)."""
 
-    async def async_step_user(self, user_input=None):
-        self.config = {'name': '', 'kind': 'dishwasher', 'entity': '', 'power_entity': '', 'energy_wh': 1000,
-                       'duration_min': 120, 'window_start': '00:00', 'window_end': '00:00', 'repeat': 'request',
-                       'auto': False}
-        return await self.form('user', ('basics', 'measurements', 'control'), user_input)
+    def available(self):
+        return True
 
     async def store(self, config):
         try:
@@ -290,8 +276,7 @@ class SetupAppliance(_Embedded, ApplianceFlow):
         return self.async_create_entry(title=self.config['name'], data={'pending': dict(self.config)})
 
 
-EMBEDDED = {STORAGE: (SetupStorage, ('user', 'device')), VEHICLE: (SetupVehicle, ('user', 'measurements', 'control')),
-            APPLIANCE: (SetupAppliance, ('user',))}
+EMBEDDED = {STORAGE: SetupStorage, VEHICLE: SetupVehicle, APPLIANCE: SetupAppliance}
 
 
 class FirstSetupDevicesMixin:
@@ -307,9 +292,9 @@ class FirstSetupDevicesMixin:
     def __getattr__(self, name):
         if name.startswith('async_step_'):
             step = name[len('async_step_'):]
-            for kind, (_, steps) in EMBEDDED.items():
+            for kind, cls in EMBEDDED.items():
                 prefix = kind + '_'
-                if step.startswith(prefix) and step[len(prefix):] in steps:
+                if step.startswith(prefix) and step[len(prefix):] in cls.STEPS:
                     return partial(self.embedded_step, kind, step[len(prefix):])
         raise AttributeError(name)
 
@@ -322,15 +307,17 @@ class FirstSetupDevicesMixin:
                                placeholders={'devices': self.device_names() or '–'})
 
     async def embedded_step(self, kind, step, user_input=None):
-        cls = EMBEDDED[kind][0]
+        cls = EMBEDDED[kind]
         if step == 'user' and (user_input is None or not isinstance(self.inner, cls)):
             self.inner = cls()
             self.inner.hass, self.inner.flow_id = self.hass, self.flow_id
             self.inner.handler = ('setup', kind)
             self.inner.context = {'source': 'user', 'language': flow_language(self)}
             self.inner.setup_entry = _SetupEntry(self)
-            if isinstance(self.inner, SetupStorage):
-                self.inner.suggestions = self.suggestions
+            self.inner.suggestions = self.suggestions
+        if not isinstance(self.inner, cls):
+            # A page of a device that is no longer being added (e.g. the browser went back).
+            return await self.async_step_devices()
         result = await getattr(self.inner, f'async_step_{step}')(user_input)
         if result['type'] == 'create_entry':
             index = len(self.pending)
@@ -341,6 +328,10 @@ class FirstSetupDevicesMixin:
         if result['type'] == 'abort':
             self.inner = None
             return await self.async_step_devices()
+        if result['type'] == 'menu':
+            return self.async_show_menu(step_id=f"{kind}_{result['step_id']}",
+                                        menu_options={f'{kind}_{key}': label for key, label in result['menu_options'].items()},
+                                        description_placeholders=result.get('description_placeholders'))
         return self.async_show_form(step_id=f"{kind}_{result['step_id']}", data_schema=result.get('data_schema'),
                                     errors=result.get('errors'), description_placeholders=result.get('description_placeholders'))
 

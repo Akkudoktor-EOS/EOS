@@ -1,9 +1,10 @@
 """HA form fields generated from the configuration descriptors of the installed plugins.
 
 Every ``PluginField`` becomes its own form field: an entity picker filtered by its domains, a
-list for choices, a switch, a number or a text box. JSON fields (mappings of modes or states)
-sit in a collapsed section "Erweitert" with their valid default. The fields stay at the top
-level of the form because Home Assistant shows field errors only there, not inside a section.
+list for choices, a switch, a number or a text box. A device page shows only some fields of a
+plugin (``device_pages.py``). JSON fields (mappings of modes or states) and rarely changed fields
+with a valid default sit in a collapsed section "Erweitert". Home Assistant shows field errors only
+at the top level, so an error inside the section or on another page is named in the form error.
 
 Labels and help texts are translations of the step (``data`` and ``data_description``), shared
 by all plugins of a kind; ``tools/plugin_form_texts.py`` copies them to every step that shows
@@ -18,6 +19,7 @@ from homeassistant.helpers import selector
 from ..energy.control.drivers import BATTERY_DRIVERS
 from ..energy.sdk.failures import PluginParameterError
 from ..energy.sdk.parameters import parameters
+from .device_pages import advanced as collapsed
 
 ADVANCED = 'advanced'
 # Sensor fields that read a power (W/kW) or a voltage: the picker offers only such sensors.
@@ -32,7 +34,8 @@ ENTITY_ERRORS = frozenset({'pick_sensor', 'pick_select', 'pick_number', 'pick_sw
 KIND_ERRORS = {'number': 'enter_number', 'boolean': 'pick_on_off', 'choice': 'pick_choice', 'text': 'enter_text',
                'password': 'enter_text'}
 # Errors the plugin fields can show; every flow that shows plugin fields translates them.
-FIELD_ERRORS = ENTITY_ERRORS | set(KIND_ERRORS.values()) | {'pick_entity', 'value_rejected', 'advanced_invalid'}
+FIELD_ERRORS = ENTITY_ERRORS | set(KIND_ERRORS.values()) | {'pick_entity', 'value_rejected', 'advanced_invalid',
+                                                            'other_page_invalid'}
 
 
 class OptionalEntitySelector(selector.EntitySelector):
@@ -88,33 +91,46 @@ def _marker(field, value):
     return (vol.Required if field.required else vol.Optional)(field.key, description=description)
 
 
-def plugin_fields(factory, supplied=None):
-    """Form fields of a plugin's configuration, prefilled with ``supplied`` or the defaults."""
+def plugin_fields(factory, supplied=None, shown=None, suggestions=None):
+    """Form fields of a plugin's configuration, prefilled with ``supplied``, ``suggestions`` or the defaults.
+
+    ``shown`` limits the form to some fields of the plugin (a device page); default all.
+    """
     supplied = supplied or {}
+    suggestions = suggestions or {}
     if isinstance(supplied, str):
         supplied = json.loads(supplied)
-    fields, advanced = {}, {}
-    for field in factory.configuration:
+    fields, section_fields = {}, {}
+    for field in factory.configuration if shown is None else shown:
         value = supplied.get(field.key, field.default)
+        if value in (None, '') and suggestions.get(field.key):
+            value = suggestions[field.key]
         if field.kind == 'json':
             text = json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value or '')
-            advanced[vol.Required(field.key, default=text)] = _control(factory, field)
+            section_fields[vol.Required(field.key, default=text)] = _control(factory, field)
+        elif collapsed(field):
+            section_fields[_marker(field, value)] = _control(factory, field)
         else:
             fields[_marker(field, value)] = _control(factory, field)
-    if advanced:
-        fields[vol.Optional(ADVANCED, default={})] = section(vol.Schema(advanced), {'collapsed': True})
+    if section_fields:
+        fields[vol.Optional(ADVANCED, default={})] = section(vol.Schema(section_fields), {'collapsed': True})
     return fields
 
 
-def plugin_input(factory, user_input):
-    """The plugin parameters of a submitted form; an empty optional field is empty, not its default."""
-    advanced = user_input.get(ADVANCED) or {}
+def plugin_input(factory, user_input, shown=None):
+    """The plugin parameters of a submitted form; an empty optional field is empty, not its default.
+
+    A section the browser did not send leaves its fields as they were.
+    """
+    sent_section = isinstance(user_input.get(ADVANCED), dict)
+    section_values = user_input.get(ADVANCED) or {}
     values = {}
-    for field in factory.configuration:
-        source = advanced if field.kind == 'json' else user_input
+    for field in factory.configuration if shown is None else shown:
+        inside = collapsed(field)
+        source = section_values if inside else user_input
         if field.key in source:
             values[field.key] = source[field.key]
-        elif not field.required and field.kind in ('entity', 'text', 'password', 'number'):
+        elif (not inside or sent_section) and not field.required and field.kind in ('entity', 'text', 'password', 'number'):
             values[field.key] = None if field.kind == 'number' else ''
     return values
 
@@ -127,16 +143,22 @@ def _passes_type_check(field, value):
     return True
 
 
-def plugin_field_errors(factory, values, error):
-    """Form errors for a rejected plugin configuration, on the field it names where possible."""
+def plugin_field_errors(factory, values, error, shown=None):
+    """Form errors for a rejected plugin configuration, on the field it names where possible.
+
+    ``shown`` are the fields of the page; an error of a field elsewhere is a form error.
+    """
     fields = {field.key: field for field in factory.configuration}
     field = fields.get(getattr(error, 'parameter', None)) if isinstance(error, PluginParameterError) else None
     if field is None:
         return plugin_configuration_error(factory.info.identifier, error)
-    if field.kind == 'json':
+    victron = factory.info.identifier == 'victron_modbus'
+    if shown is not None and field.key not in {row.key for row in shown}:
+        return {'base': 'victron_' + field.key if victron else 'other_page_invalid'}
+    if collapsed(field):
         # The section of the field does not show errors of its own.
-        return {'base': 'advanced_invalid'}
-    if factory.info.identifier == 'victron_modbus':
+        return {'base': 'victron_' + field.key if victron and field.kind != 'json' else 'advanced_invalid'}
+    if victron:
         # Victron has its own messages with the allowed values of each field.
         return {field.key: 'victron_' + field.key}
     value = values.get(field.key, field.default)
@@ -144,6 +166,17 @@ def plugin_field_errors(factory, values, error):
     if value in (None, '') or not _passes_type_check(field, value):
         return {field.key: entity_error(field) if field.kind == 'entity' else KIND_ERRORS.get(field.kind, 'enter_text')}
     return {field.key: 'value_rejected'}
+
+
+def page_errors(factory, values, shown):
+    """Errors of the fields of one page on their own, before the whole device can be checked."""
+    for field in shown:
+        value = values.get(field.key, field.default)
+        if value in (None, '') and not field.required:
+            continue
+        if value in (None, '') or not _passes_type_check(field, value):
+            return plugin_field_errors(factory, values, PluginParameterError('Invalid ' + field.key, field.key), shown)
+    return {}
 
 
 def configured(factory,values):

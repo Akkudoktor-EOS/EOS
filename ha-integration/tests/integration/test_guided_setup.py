@@ -14,6 +14,7 @@ from custom_components.eos_energiezentrale.bridge.discovery import async_announc
 from custom_components.eos_energiezentrale.config_flow import ConfigFlow, URL_CANDIDATES
 from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.energy.eos import guided
+from custom_components.eos_energiezentrale.flow.device_pages import MODES
 from custom_components.eos_energiezentrale.flow.energy_prefs import suggestions
 from helpers.common import ROOT as PROJECT
 from helpers.eos_setup import Backend
@@ -109,32 +110,47 @@ class GuidedSetup(HomeAssistantCase):
         self.assertEqual(result['step_id'], 'storage_user')
         # The dashboard battery belongs to no known integration: the storage through Home Assistant.
         self.assertEqual(next(key for key in result['data_schema'].schema if str(key) == 'plugin').default(), 'generic')
-        result = await self.step(result, {'name': 'Keller', 'plugin': 'generic'})
-        self.assertEqual(result['step_id'], 'storage_device')
-        fields = {str(key): key for key in result['data_schema'].schema}
-        # Battery of the energy dashboard.
-        self.assertEqual(result['data_schema'].schema[fields['capacity_kwh']].__class__.__name__, 'NumberSelector')
-        self.assertEqual(fields['capacity_kwh'].default(), 10.2)
+        result = await self.step(result, {'plugin': 'generic'})
+        self.assertEqual(result['step_id'], 'storage_basics')
+        fields = form_fields(result)
+        # Battery of the energy dashboard; the name is offered.
+        self.assertEqual(suggested(fields['capacity_kwh'][0]), 10.2)
+        self.assertEqual(suggested(fields['name'][0]), 'Hausspeicher')
+        result = await self.step(result, {'name': 'Keller', 'capacity_kwh': 10.2, 'charge_kw': 5, 'discharge_kw': 5})
+        self.assertEqual(result['step_id'], 'storage_measurements')
         shown = form_fields(result)
         self.assertEqual(suggested(shown['soc'][0]), 'sensor.battery_soc')
-        # As the form sends it: its defaults with the entities picked, the optional ones left empty.
-        defaults = {key: suggested(marker) for key, (marker, _) in shown.items() if suggested(marker) is not None}
-        advanced = {key: defaults.pop(key) for key in ('mode_map',)}
-        return await self.step(result, {**defaults, **GENERIC, 'advanced': advanced, 'capacity_kwh': 10.2,
-                                        'grid_source': False, 'charge_w': 5000, 'discharge_w': 5000})
+        result = await self.step(result, {key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')}
+                                 | {'grid_source': False})
+        # The generic battery has one way of control: its page follows without a menu.
+        self.assertEqual(result['step_id'], 'storage_control_modes')
+        result = await self.step(result, {key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')}
+                                 | {'grid_charge_supported': True, 'grid_discharge_supported': False})
+        self.assertEqual(result['step_id'], 'storage_mode_map')
+        return await self.step(result, {mode: mode for mode in MODES})
 
     async def add_vehicle(self, result):
         result = await self.step(result, {'next_step_id': 'vehicle_user'})
-        result = await self.step(result, {'name': 'E-Auto', 'wallbox_type': 'goe_http_v2', 'capacity_kwh': 60})
+        result = await self.step(result, {'name': 'E-Auto', 'capacity_kwh': 60})
         self.assertEqual(result['step_id'], 'vehicle_measurements')
         result = await self.step(result, {'soc_scale': 'percent'})
+        self.assertEqual(result['step_id'], 'vehicle_wallbox')
+        result = await self.step(result, {'wallbox_type': 'goe_http_v2'})
         self.assertEqual(result['step_id'], 'vehicle_control')
         resource = next(value for key, value in result['data_schema'].schema.items() if str(key) == 'resource')
         self.assertEqual(resource.config['options'], ['ev1'])
-        defaults = {key: suggested(marker) for key, (marker, _) in form_fields(result).items()
-                    if suggested(marker) is not None}
-        return await self.step(result, {**defaults, 'url': 'http://charger.local', 'max_current_a': 16,
+        return await self.step(result, {'url': 'http://charger.local', 'max_current_a': 16,
                                         'max_phases': '3', 'resource': 'ev1'})
+
+    async def add_appliance(self, result):
+        result = await self.step(result, {'next_step_id': 'appliance_user'})
+        for step, values in (('appliance_user', {'kind': 'dishwasher', 'name': 'Spülmaschine'}),
+                             ('appliance_measurements', {'energy_kwh': 1.2, 'duration_min': 120}),
+                             ('appliance_window', {'window_start': '08:00:00', 'window_end': '20:00:00', 'repeat': 'request'}),
+                             ('appliance_control', {'entity': 'input_boolean.dishwasher', 'auto': False})):
+            self.assertEqual(result['step_id'], step)
+            result = await self.step(result, values)
+        return result
 
     async def apply(self, result):
         self.assertEqual(result['step_id'], 'summary')
@@ -218,21 +234,19 @@ class StorageCapacity(GuidedSetup):
         with patch(ROOT + 'flow.energy_prefs.async_preferences', new=AsyncMock(return_value=self.battery())):
             result = await self.through_tariff(await self.until_house())
             result = await self.step(result, {'next_step_id': 'storage_user'})
-            result = await self.step(result, {'name': 'Keller', 'plugin': 'generic'})
-        self.assertEqual(result['step_id'], 'storage_device')
+            result = await self.step(result, {'plugin': 'generic'})
+        self.assertEqual(result['step_id'], 'storage_basics')
         marker, _ = form_fields(result)['capacity_kwh']
         self.assertIsInstance(marker, vol.Required)
         self.assertIsNone(suggested(marker))
-        values = {key: suggested(marker) for key, (marker, _) in form_fields(result).items() if suggested(marker) is not None}
-        values.pop('mode_map', None)
         with self.assertRaises(InvalidData) as raised:
-            await self.step(result, {**values, **GENERIC, 'grid_source': False, 'charge_w': 5000, 'discharge_w': 5000})
+            await self.step(result, {'name': 'Keller', 'charge_kw': 5, 'discharge_kw': 5})
         self.assertEqual(set(raised.exception.schema_errors), {'capacity_kwh'})
         for language in ('de', 'en', 'es'):
             strings = json.loads((ROOT_DIR / f'{language}.json').read_text(encoding='utf-8'))
             with self.subTest(language=language):
-                for step in (strings['config']['step']['storage_device'],
-                             strings['config_subentries']['storage']['step']['device']):
+                for step in (strings['config']['step']['storage_basics'],
+                             strings['config_subentries']['storage']['step']['basics']):
                     self.assertIn('10 kWh', step['data_description']['capacity_kwh'])
 
 
@@ -429,10 +443,7 @@ class Plan(GuidedSetup):
         result = await self.add_storage(result)
         self.assertEqual((result['step_id'], result['description_placeholders']['devices']), ('devices', 'Keller'))
         result = await self.add_vehicle(result)
-        result = await self.step(result, {'next_step_id': 'appliance_user'})
-        result = await self.step(result, {'name': 'Spülmaschine', 'kind': 'dishwasher', 'energy_kwh': 1.2, 'duration_min': 120,
-                                          'entity': 'input_boolean.dishwasher', 'window_start': '08:00:00',
-                                          'window_end': '20:00:00', 'repeat': 'request', 'auto': False})
+        result = await self.add_appliance(result)
         self.assertEqual(result['description_placeholders']['devices'], 'Keller, E-Auto, Spülmaschine')
         result = await self.step(result, {'next_step_id': 'summary'})
         self.assertEqual(result['description_placeholders']['tariff'], '32.5 ct/kWh')

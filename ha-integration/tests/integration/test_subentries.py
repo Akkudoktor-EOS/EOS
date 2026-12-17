@@ -11,6 +11,7 @@ from custom_components.eos_energiezentrale import async_migrate_entry, async_set
 from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VERSION, entry_options
 from custom_components.eos_energiezentrale.const import DOMAIN
 from helpers.common import DEFAULTS
+from helpers.forms import form_fields, suggested
 from helpers.homeassistant import HomeAssistantCase
 
 DEVICES = [{'id': 'garage', 'name': 'Garage', 'kind': 'battery', 'plugin': 'generic', 'capacity_wh': 10000,
@@ -140,11 +141,43 @@ class ApplianceSubentries(HomeAssistantCase):
         return self.coordinator.data['appliances']
 
     async def add(self, **values):
-        result = await self.flow().async_step_user({
-            'name': 'Spülmaschine', 'kind': 'dishwasher', 'energy_kwh': 1.2, 'duration_min': 120,
-            'entity': 'input_boolean.dishwasher', 'window_start': '08:00:00', 'window_end': '20:00:00',
-            'repeat': 'request', 'auto': False, **values})
+        """Device, consumption, time window and switching, one page after the other."""
+        flow = self.flow()
+        pages = ((flow.async_step_user, 'measurements', ('kind', 'name')),
+                 (flow.async_step_measurements, 'window', ('power_entity', 'energy_kwh', 'duration_min')),
+                 (flow.async_step_window, 'control', ('window_start', 'window_end', 'repeat')),
+                 (flow.async_step_control, None, ('entity', 'auto')))
+        given = {'name': 'Spülmaschine', 'kind': 'dishwasher', 'energy_kwh': 1.2, 'duration_min': 120,
+                 'entity': 'input_boolean.dishwasher', 'window_start': '08:00:00', 'window_end': '20:00:00',
+                 'repeat': 'request', 'auto': False, **values}
+        self.assertEqual((await flow.async_step_user())['step_id'], 'user')
+        for step, following, keys in pages:
+            result = await step({key: given[key] for key in keys if key in given})
+            if following is not None:
+                self.assertEqual(result['step_id'], following, result.get('errors'))
         return result
+
+    async def test_the_pages_suggest_a_power_sensor_and_the_switch_of_its_device(self):
+        device = dr.async_get(self.hass).async_get_or_create(config_entry_id=self.entry.entry_id,
+                                                              identifiers={('test', 'dishwasher')})
+        entities = er.async_get(self.hass)
+        power = entities.async_get_or_create('sensor', 'test', 'dw-power', device_id=device.id,
+                                             suggested_object_id='geschirrspueler_leistung', original_device_class='power',
+                                             unit_of_measurement='W')
+        switch = entities.async_get_or_create('switch', 'test', 'dw-switch', device_id=device.id,
+                                              suggested_object_id='steckdose_kueche')
+        entities.async_get_or_create('sensor', 'test', 'tv-power', suggested_object_id='fernseher_leistung',
+                                     original_device_class='power', unit_of_measurement='W')
+        flow = self.flow()
+        await flow.async_step_user()
+        form = await flow.async_step_user({'kind': 'dishwasher'})
+        self.assertEqual(suggested(form_fields(form)['power_entity'][0]), power.entity_id)
+        await flow.async_step_measurements({'power_entity': power.entity_id, 'energy_kwh': 1, 'duration_min': 120})
+        form = await flow.async_step_window({'window_start': '00:00:00', 'window_end': '00:00:00', 'repeat': 'request'})
+        self.assertEqual(form['step_id'], 'control')
+        self.assertEqual(suggested(form_fields(form)['entity'][0]), switch.entity_id)
+        # Without a name the appliance is named after its kind.
+        self.assertEqual(flow.config['name'], 'Geschirrspüler')
 
     async def test_an_appliance_added_on_the_integration_page_is_stored_in_the_panel_file(self):
         result = await self.add()
@@ -171,7 +204,8 @@ class ApplianceSubentries(HomeAssistantCase):
         subentry = next(iter(self.entry.subentries.values()))
         flow = self.flow(subentry)
         menu = await flow.async_step_reconfigure()
-        self.assertEqual(menu['menu_options'], {'basics': 'Grunddaten', 'measurements': 'Messwerte', 'control': 'Steuerung'})
+        self.assertEqual(menu['menu_options'], {'basics': 'Gerät', 'measurements': 'Verbrauch', 'window': 'Zeitfenster',
+                                                'control': 'Schalten'})
         form = await flow.async_step_measurements()
         self.assertEqual({str(key) for key in form['data_schema'].schema}, {'power_entity', 'energy_kwh', 'duration_min'})
         result = await flow.async_step_measurements({'energy_kwh': 1.5, 'duration_min': 105})

@@ -1,0 +1,314 @@
+"""Which plugin field goes on which device page, the control styles of a plugin and suggestions.
+
+A device is added in small pages (as in the first proof of concept): which device, its key data,
+its measurements, then how it is controlled. The pages are built from the plugin descriptors, so
+a plugin needs no form code of its own:
+
+- ``measurements`` shows the fields a plugin reads (sensors, address of the device),
+- ``control`` is a menu of the control styles the plugin supports (``CONTROL_STYLES``); each style
+  page shows only its own fields and sets the switches that select it (e.g. ``control_enabled``),
+- rarely changed fields with valid defaults go into the collapsed section "Erweitert".
+
+Entities are suggested from what Home Assistant already has: entities of the same device as an
+anchor (the battery of the energy dashboard), else of the integration that belongs to the plugin,
+matched by domain, device class, unit and words of their id and name.
+"""
+from dataclasses import dataclass
+
+from homeassistant.helpers import entity_registry as er
+
+# Fields of the control page; every other field is read on the measurements page.
+CONTROL_KEYS = frozenset({
+    'mode', 'charge_limit', 'discharge_limit', 'pv_limit', 'grid_charge', 'grid_discharge', 'grid_charge_supported',
+    'grid_discharge_supported', 'mode_map', 'control_enabled', 'legacy_control_enabled', 'remote_control', 'ess_mode',
+    'ess_mode_option', 'grid_setpoint', 'release_setpoint', 'release_charge_limit', 'release_discharge_limit',
+    'release_charge_current', 'release_discharge_power', 'max_charge_current', 'max_discharge_power',
+    'charge_efficiency', 'discharge_efficiency', 'minimum_soc', 'maximum_soc',
+})
+# Fields with valid defaults that are rarely changed: collapsed under "Erweitert".
+ADVANCED_KEYS = frozenset({
+    'port', 'unit_id', 'grid_meter_unit_id', 'grid_meter_host', 'grid_meter_port', 'grid_meter_invert',
+    'firmware_version', 'read_consumption', 'dc_pv_enabled', 'ac_pv_input_enabled', 'ac_pv_output_enabled',
+    'backup_detection_enabled', 'backup_api_url', 'battery_capacity_wh', 'soc_scale', 'release_setpoint',
+    'charge_efficiency', 'discharge_efficiency', 'max_charge_current', 'max_discharge_power', 'legacy_control_enabled',
+    'minimum_soc', 'maximum_soc', 'nominal_voltage', 'tls_cert', 'tls_key', 'connector', 'configure_meter_values',
+    'id_tag', 'phase_feedback', 'bind_address', 'password_env', 'simulate_unplugging', 'status_map', 'phases',
+})
+# Derived from the "measures the grid connection" switch of the device row (``DeviceSite``).
+HIDDEN_KEYS = frozenset({'grid_meter_enabled'})
+# The mapping of the generic battery is edited on its own page, entry by entry.
+MAPPED = 'mode_map'
+MODES = ('auto', 'limits', 'block_discharge', 'grid_charge', 'grid_discharge')
+
+
+@dataclass(frozen=True)
+class ControlStyle:
+    """One way of controlling a device: switches it sets and the fields it asks for."""
+    key: str
+    fixed: tuple = ()
+    fields: tuple = ()
+
+
+VICTRON_SETPOINT = ('ess_mode', 'ess_mode_option', 'grid_setpoint', 'charge_limit', 'discharge_limit',
+                    'release_charge_limit', 'release_discharge_limit', 'grid_discharge_supported')
+# What each storage plugin (kind 'battery') can do, from its fields (``energy/plugins``). The generic battery needs
+# a mode selection and both power limits together; it cannot only observe or follow a grid setpoint.
+CONTROL_STYLES = {
+    'generic': (ControlStyle('modes', (), ('mode', 'charge_limit', 'discharge_limit', 'grid_charge_supported',
+                                           'grid_discharge_supported')),),
+    'fronius': (ControlStyle('modes', (), ('mode', 'pv_limit', 'discharge_limit', 'grid_charge', 'grid_discharge')),),
+    'victron_ha': (ControlStyle('observe', (('control_enabled', False),)),
+                   ControlStyle('setpoint', (('control_enabled', True),), VICTRON_SETPOINT)),
+    'victron_gx': (ControlStyle('observe', (('control_enabled', False),)),
+                   ControlStyle('setpoint', (('control_enabled', True),), VICTRON_SETPOINT)),
+    'victron_modbus': (ControlStyle('observe', (('control_enabled', False),)),
+                       ControlStyle('setpoint', (('control_enabled', True),),
+                                    ('release_charge_current', 'release_discharge_power', 'grid_discharge_supported'))),
+    'huawei_modbus': (ControlStyle('observe', (('remote_control', False),)),
+                      ControlStyle('remote', (('remote_control', True),), ('grid_discharge_supported',))),
+    'deye_modbus': (ControlStyle('observe', (('remote_control', False),)),
+                    ControlStyle('remote', (('remote_control', True),), ('grid_discharge_supported',))),
+    'fronius_modbus': (ControlStyle('remote', (), ('grid_discharge_supported',)),),
+}
+STYLE_KEYS = ('observe', 'modes', 'setpoint', 'remote', 'device')
+
+# Integration (entity platform) of each plugin, for suggestions; the reverse of ``plugin_choice``.
+PLUGIN_PLATFORMS = {'huawei_modbus': ('huawei_solar',), 'victron_gx': ('victron_gx',), 'victron_ha': ('victron_mqtt',),
+                    'fronius': ('fronius_modbus',), 'fronius_modbus': ('fronius',), 'nrgkick': ('nrgkick',),
+                    'goe_http_v2': ('goecharger_api2', 'goecharger')}
+# Integrations of cars: their sensors are the vehicle's own measurements.
+CAR_PLATFORMS = ('tesla_fleet', 'teslemetry', 'tessie', 'bmw_connected_drive', 'volkswagencarnet',
+                 'volkswagen_we_connect_id', 'myskoda', 'renault', 'kia_uvo', 'hyundai_kia_connect', 'mbapi2020',
+                 'polestar_api', 'audiconnect', 'smart', 'ford', 'nissan_leaf', 'zoe', 'leaf')
+
+
+@dataclass(frozen=True)
+class Hint:
+    """What an entity for a field looks like."""
+    device_class: str | None = None
+    units: tuple = ()
+    words: tuple = ()
+    avoid: tuple = ()
+
+
+DISCHARGE = ('discharg', 'entlad')
+HINTS = {
+    'soc': Hint('battery', ('%',), ('soc', 'state_of_charge', 'ladezustand', 'battery_level', 'level', 'batterie', 'akku')),
+    'charge_power': Hint('power', ('W', 'kW'), ('charg', 'lade', 'laden'), DISCHARGE),
+    'discharge_power': Hint('power', ('W', 'kW'), DISCHARGE),
+    'battery_power': Hint('power', ('W', 'kW'), ('battery', 'batterie', 'akku', 'storage', 'speicher')),
+    'battery_voltage': Hint('voltage', ('V',), ('battery', 'batterie', 'akku')),
+    'grid': Hint('power', ('W', 'kW'), ('grid', 'netz', 'meter', 'zaehler')),
+    'solar': Hint('power', ('W', 'kW'), ('pv', 'solar', 'dc')),
+    'inverter_ac': Hint('power', ('W', 'kW'), ('inverter', 'wechselrichter', 'ac_power', 'active_power', 'wirkleistung')),
+    'house_total': Hint('power', ('W', 'kW'), ('consumption', 'verbrauch', 'load', 'house', 'haus')),
+    'mode': Hint(None, (), ('mode', 'modus', 'control', 'steuer', 'betriebsart')),
+    'ess_mode': Hint(None, (), ('ess', 'mode', 'modus')),
+    'charge_limit': Hint(None, (), ('charge', 'lade', 'charging'), DISCHARGE),
+    'pv_limit': Hint(None, (), ('pv_charge', 'charge_limit', 'charge', 'lade'), DISCHARGE + ('grid',)),
+    'discharge_limit': Hint(None, (), DISCHARGE),
+    'grid_charge': Hint(None, (), ('grid_charge', 'netzlad', 'grid'), DISCHARGE),
+    'grid_discharge': Hint(None, (), ('grid_discharge', 'export', 'einspeis')),
+    'grid_setpoint': Hint(None, (), ('setpoint', 'sollwert', 'grid')),
+    # Wallboxes and vehicles
+    'power': Hint('power', ('W', 'kW'), ('power', 'leistung', 'charging', 'laden')),
+    'status': Hint(None, (), ('status', 'state', 'zustand', 'car')),
+    'plugged': Hint('plug', (), ('plug', 'connected', 'verbunden', 'angesteckt', 'cable', 'kabel', 'stecker')),
+    'enable': Hint(None, (), ('enable', 'charging', 'laden', 'allow', 'freigabe', 'aktiv')),
+    'current': Hint(None, (), ('current', 'strom', 'ampere', 'amp')),
+    'phases': Hint(None, (), ('phase',)),
+    'switch': Hint(None, (), ('wallbox', 'charger', 'lade', 'socket', 'steckdose')),
+    'soc_entity': Hint('battery', ('%',), ('soc', 'state_of_charge', 'ladezustand', 'battery_level', 'battery', 'akku')),
+    'range_entity': Hint('distance', ('km', 'mi'), ('range', 'reichweite')),
+    'connected_entity': Hint('plug', (), ('plug', 'connected', 'verbunden', 'angesteckt', 'cable', 'kabel', 'charging_cable')),
+}
+
+
+def page_of(key):
+    """Page of a storage or inverter field; a wallbox shows all its fields on its control page."""
+    return 'control' if key in CONTROL_KEYS else 'measurements'
+
+
+def page_fields(factory, page):
+    """The fields of a storage or inverter plugin on a page, without hidden ones."""
+    return tuple(field for field in factory.configuration if page_of(field.key) == page and field.key not in HIDDEN_KEYS)
+
+
+def advanced(field):
+    """Collapsed under "Erweitert": JSON fields and rarely changed fields with a valid default."""
+    if field.kind == 'json':
+        return True
+    return field.key in ADVANCED_KEYS and (field.default not in (None, '') or not field.required)
+
+
+def control_styles(factory):
+    """The control styles of a plugin; one style with all control fields for an unknown plugin."""
+    keys = {field.key for field in factory.configuration}
+    # PV inverter plugins share ids with storage plugins but control nothing.
+    known = CONTROL_STYLES.get(factory.info.identifier) if factory.info.kind == 'battery' else None
+    if known is not None:
+        return tuple(ControlStyle(style.key, tuple((key, value) for key, value in style.fixed if key in keys),
+                                  tuple(key for key in style.fields if key in keys)) for style in known)
+    fields = tuple(field.key for field in page_fields(factory, 'control') if not advanced(field))
+    return (ControlStyle('device', (), fields),) if page_fields(factory, 'control') else ()
+
+
+def current_style(factory, parameters):
+    """The style a stored device uses, or None."""
+    styles = control_styles(factory)
+    for style in styles:
+        if style.fixed and all(parameters.get(key, _default(factory, key)) == value for key, value in style.fixed):
+            return style
+    return next((style for style in styles if not style.fixed), None)
+
+
+def _default(factory, key):
+    return next((field.default for field in factory.configuration if field.key == key), None)
+
+
+def style_fields(factory, style):
+    """Fields of a style page: the style's own and, collapsed, the rarely changed control fields."""
+    fixed = {key for key, _ in style.fixed}
+    own = set(style.fields)
+    rows = []
+    for field in page_fields(factory, 'control'):
+        if field.key in fixed or field.key == MAPPED and 'mode' in own:
+            continue
+        if field.key in own or advanced(field) and style.key != 'observe':
+            rows.append(field)
+    return tuple(rows)
+
+
+def uses_mapping(factory, style):
+    """Whether the style continues with the mapping of the modes (generic battery)."""
+    return 'mode' in style.fields and any(field.key == MAPPED for field in factory.configuration)
+
+
+# Suggestions ----------------------------------------------------------------------------------
+def _attributes(hass, entity_id, registry_entry):
+    state = hass.states.get(entity_id)
+    attributes = dict(state.attributes) if state is not None else {}
+    if registry_entry is not None:
+        attributes.setdefault('device_class', registry_entry.device_class or registry_entry.original_device_class)
+        attributes.setdefault('unit_of_measurement', registry_entry.unit_of_measurement)
+        attributes.setdefault('friendly_name', registry_entry.name or registry_entry.original_name)
+    return attributes
+
+
+def _text(entity_id, attributes):
+    name = str(attributes.get('friendly_name') or '')
+    return (entity_id + ' ' + name).lower().replace(' ', '_').replace('-', '_').replace('ä', 'ae').replace('ö', 'oe') \
+        .replace('ü', 'ue')
+
+
+def candidates(hass, anchors=(), platforms=()):
+    """Entity ids to suggest from: the devices of ``anchors`` first, then the ``platforms``; else all."""
+    registry = er.async_get(hass)
+    devices = {entry.device_id for entity_id in anchors if (entry := registry.async_get(entity_id)) and entry.device_id}
+    chosen = []
+    if devices:
+        chosen += sorted(entry.entity_id for entry in registry.entities.values() if entry.device_id in devices)
+    if platforms:
+        chosen += sorted(entry.entity_id for entry in registry.entities.values()
+                         if entry.platform in platforms and entry.entity_id not in chosen)
+    if chosen:
+        return chosen
+    return sorted({*(entry.entity_id for entry in registry.entities.values()), *hass.states.async_entity_ids()})
+
+
+def best_entity(hass, hint, domains, pool, taken=()):
+    """The entity of ``pool`` that best fits ``hint``, or None."""
+    if hint is None:
+        return None
+    registry = er.async_get(hass)
+    best, best_score = None, 0
+    for entity_id in pool:
+        if entity_id in taken or entity_id.split('.', 1)[0] not in domains:
+            continue
+        attributes = _attributes(hass, entity_id, registry.async_get(entity_id))
+        text = _text(entity_id, attributes)
+        if any(word in text for word in hint.avoid):
+            continue
+        score = 0
+        if hint.device_class:
+            if attributes.get('device_class') == hint.device_class:
+                score += 2
+            elif attributes.get('device_class'):
+                continue
+        if hint.units:
+            if attributes.get('unit_of_measurement') in hint.units:
+                score += 1
+            elif attributes.get('unit_of_measurement'):
+                continue
+        words = sum(1 for word in hint.words if word in text)
+        if hint.words and not words and not (hint.device_class and score >= 2):
+            continue
+        score += 2 * words
+        if score > best_score:
+            best, best_score = entity_id, score
+    return best
+
+
+def suggest_fields(hass, fields, values, pool, taken=()):
+    """Values for the empty entity fields ``fields``, each entity suggested once."""
+    used = set(taken) | {value for value in values.values() if isinstance(value, str) and '.' in value}
+    found = {}
+    for field in fields:
+        if field.kind != 'entity' or values.get(field.key) not in (None, ''):
+            continue
+        entity_id = best_entity(hass, HINTS.get(field.key), field.domains, pool, used)
+        if entity_id is not None:
+            found[field.key] = entity_id
+            used.add(entity_id)
+    return found
+
+
+def sibling(hass, anchor, domains, hint=None, taken=()):
+    """An entity of ``domains`` on the device of ``anchor``: the best match of ``hint``, else the only one."""
+    registry = er.async_get(hass)
+    entry = registry.async_get(anchor) if anchor else None
+    if entry is None or not entry.device_id:
+        return None
+    pool = sorted(row.entity_id for row in registry.entities.values()
+                  if row.device_id == entry.device_id and row.entity_id.split('.', 1)[0] in domains
+                  and row.entity_id not in taken)
+    found = best_entity(hass, hint, domains, pool, taken) if hint is not None else None
+    return found or (pool[0] if len(pool) == 1 else None)
+
+
+# Words of the kinds of household appliances, for their power sensor and switch.
+APPLIANCE_WORDS = {'dishwasher': ('spuel', 'geschirr', 'dishwasher', 'dish'), 'washer': ('wasch', 'washer', 'washing'),
+                   'dryer': ('trockn', 'dryer'), 'water_heater': ('boiler', 'warmwasser', 'water_heater', 'heizstab'),
+                   'pump': ('pump', 'pumpe'), 'other': ()}
+
+
+def appliance_hint(kind, device_class=None):
+    words = APPLIANCE_WORDS.get(kind) or ()
+    return Hint(device_class, ('W', 'kW') if device_class == 'power' else (), words) if words else None
+
+
+MODE_WORDS = (
+    # "Entladesperre" blocks discharging; checked before the words of discharging.
+    ('block_discharge', ('block', 'sperr', 'hold', 'halten', 'no_discharge', 'standby', 'idle', 'pause', 'backup',
+                         'reserve'), ()),
+    ('grid_discharge', ('zwangsentlad', 'force_discharg', 'forced_discharg', 'grid_discharg', 'export', 'einspeis',
+                        'discharg', 'entlad'), ()),
+    ('grid_charge', ('zwangslad', 'force_charg', 'forced_charg', 'grid_charg', 'netzlad', 'charg', 'laden', 'lade',
+                     'import'), DISCHARGE),
+    ('limits', ('limit', 'grenz', 'begrenz', 'custom', 'manual', 'manuell', 'remote', 'extern'), ()),
+    ('auto', ('auto', 'eigenverbrauch', 'self', 'normal', 'standard', 'maximal', 'max_self', 'default'), ()),
+)
+
+
+def suggest_mode_map(options):
+    """The options of a mode selection for the five battery modes, by their words; unknown modes stay out."""
+    result = {}
+    for mode, words, avoid in MODE_WORDS:
+        for option in options:
+            low = str(option).lower().replace(' ', '_').replace('-', '_')
+            if option in result.values() or any(word in low for word in avoid):
+                continue
+            if any(word in low for word in words):
+                result[mode] = option
+                break
+    return result

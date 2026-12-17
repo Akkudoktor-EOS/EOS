@@ -9,6 +9,7 @@ from homeassistant.helpers import selector
 
 from custom_components.eos_energiezentrale.energy.control.drivers import BATTERY_DRIVERS, INVERTER_DRIVERS, WALLBOX_DRIVERS
 from custom_components.eos_energiezentrale.energy.sdk.failures import PluginParameterError
+from custom_components.eos_energiezentrale.flow.device_pages import advanced as collapsed
 from custom_components.eos_energiezentrale.flow.plugin_forms import (
     ADVANCED, ENTITY_ERRORS, FIELD_ERRORS, configured, entity_error, plugin_configuration_error, plugin_field_errors,
     plugin_fields, plugin_input,
@@ -20,10 +21,10 @@ INTEGRATION = ROOT / 'custom_components' / 'eos_energiezentrale'
 REGISTRIES = {'battery': BATTERY_DRIVERS, 'inverter': INVERTER_DRIVERS, 'wallbox': WALLBOX_DRIVERS}
 PLUGINS = [(kind, key, factory) for kind, registry in REGISTRIES.items() for key, factory in registry.items()]
 # Steps that show the plugin fields of a kind, as Home Assistant looks up their texts.
-STEPS = {'battery': (('config', 'step', 'storage_device'), ('config_subentries', 'storage', 'step', 'device'),
-                     ('config_subentries', 'storage', 'step', 'measurements')),
-         'inverter': (('config_subentries', 'inverter', 'step', 'device'),
-                      ('config_subentries', 'inverter', 'step', 'measurements')),
+STORAGE_STEPS = ('measurements', 'control_observe', 'control_modes', 'control_setpoint', 'control_remote', 'control_device')
+STEPS = {'battery': (*(('config', 'step', f'storage_{step}') for step in STORAGE_STEPS),
+                     *(('config_subentries', 'storage', 'step', step) for step in STORAGE_STEPS)),
+         'inverter': (('config_subentries', 'inverter', 'step', 'measurements'),),
          'wallbox': (('config', 'step', 'vehicle_control'), ('config_subentries', 'vehicle', 'step', 'control'))}
 ERRORS = (('config', 'error'), ('config_subentries', 'storage', 'error'), ('config_subentries', 'inverter', 'error'),
           ('config_subentries', 'vehicle', 'error'))
@@ -60,7 +61,9 @@ def test_every_plugin_parameter_is_its_own_field_never_one_object(kind, plugin, 
     assert set(shown) == {field.key for field in factory.configuration}
     for field in factory.configuration:
         marker, control, advanced = shown[field.key]
-        assert advanced is (field.kind == 'json')
+        # Mappings and rarely changed fields with a valid default are collapsed under "Erweitert".
+        assert advanced is collapsed(field)
+        assert not advanced or field.kind == 'json' or field.default not in (None, '') or not field.required
         assert isinstance(marker, vol.Required) is (field.required or field.kind == 'json')
         if field.kind == 'entity':
             assert isinstance(control, selector.EntitySelector)
@@ -105,7 +108,7 @@ def test_every_field_has_a_label_and_a_help_text_in_every_step_that_shows_it(lan
             for field in factory.configuration:
                 for path in steps:
                     step = at(resource, path)
-                    if field.kind == 'json':
+                    if collapsed(field):
                         step = step['sections'][ADVANCED]
                         assert step['name'].strip()
                     assert step['data'][field.key].strip(), (path, field.key)
@@ -134,8 +137,11 @@ def test_an_empty_optional_entity_is_accepted_and_stays_empty():
     with pytest.raises(vol.Invalid):
         fields['power'][1]('')
     values = plugin_input(factory, {'power': 'sensor.ev_w', 'enable': 'switch.ev', 'current': 'number.ev_a',
-                                    'phases': 'sensor.ev_phases', 'phase_switching': False, 'plugged': 'binary_sensor.ev'})
+                                    'phases': 'sensor.ev_phases', 'phase_switching': False, 'plugged': 'binary_sensor.ev',
+                                    'advanced': {}})
     assert (values['status'], values['soc'], values['phase_feedback']) == ('', '', '')
+    # A collapsed section the browser did not send keeps what was stored.
+    assert 'phase_feedback' not in plugin_input(factory, {'power': 'sensor.ev_w'})
     checked = configured(factory, values)
     status_map = next(field.default for field in factory.configuration if field.key == 'status_map')
     assert checked['status'] == '' and checked['status_map'] == status_map
@@ -149,7 +155,9 @@ def test_a_wrong_entity_is_named_on_its_field_in_plain_words(kind, plugin, facto
         error = entity_error(field)
         assert error in ENTITY_ERRORS, (plugin, field.key, error)
         wrong = 'weather.wrong_kind'
-        assert plugin_field_errors(factory, {field.key: wrong}, PluginParameterError('x', field.key)) == {field.key: error}
+        # Home Assistant shows no field errors inside a section: the form error points there.
+        expected = {'base': 'advanced_invalid'} if collapsed(field) else {field.key: error}
+        assert plugin_field_errors(factory, {field.key: wrong}, PluginParameterError('x', field.key)) == expected
 
 
 def test_the_wallbox_status_asks_for_a_sensor_or_a_select_entity():
@@ -168,13 +176,20 @@ def test_the_wallbox_status_asks_for_a_sensor_or_a_select_entity():
 
 def test_other_wrong_values_name_their_field_and_mappings_point_to_the_advanced_section():
     factory = BATTERY_DRIVERS['generic']
-    assert plugin_field_errors(factory, {'soc_scale': 'kWh'}, PluginParameterError('x', 'soc_scale')) == {'soc_scale': 'pick_choice'}
+    assert plugin_field_errors(factory, {'mode': 'sensor.x'}, PluginParameterError('x', 'mode')) == {'mode': 'pick_select'}
+    assert plugin_field_errors(factory, {'soc_scale': 'kWh'}, PluginParameterError('x', 'soc_scale')) == \
+        {'base': 'advanced_invalid'}
     assert plugin_field_errors(factory, {'mode_map': '{"auto": 1}'}, PluginParameterError('x', 'mode_map')) == \
         {'base': 'advanced_invalid'}
     ocpp = WALLBOX_DRIVERS['ocpp']
-    assert plugin_field_errors(ocpp, {'port': 'abc'}, PluginParameterError('x', 'port')) == {'port': 'enter_number'}
+    assert plugin_field_errors(ocpp, {'max_current': 'abc'}, PluginParameterError('x', 'max_current')) == \
+        {'max_current': 'enter_number'}
     # A value of the right type that the plugin still rejects.
-    assert plugin_field_errors(ocpp, {'port': 70000}, PluginParameterError('x', 'port')) == {'port': 'value_rejected'}
+    assert plugin_field_errors(ocpp, {'max_current': 70000}, PluginParameterError('x', 'max_current')) == \
+        {'max_current': 'value_rejected'}
+    # A field of another page of the device.
+    shown = [field for field in factory.configuration if field.key == 'mode']
+    assert plugin_field_errors(factory, {}, PluginParameterError('x', 'soc'), shown) == {'base': 'other_page_invalid'}
     assert plugin_field_errors(factory, {}, ValueError('private')) == {'base': 'invalid_config'}
 
 

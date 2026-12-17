@@ -299,8 +299,8 @@ mit einem Plan von EOS; danach gibt es drei Orte für Änderungen:
 - **Geräte** (Speicher, PV-Wechselrichter, Fahrzeuge, Haushaltsgeräte) auf der Seite
   der Integration: **Speicher hinzufügen**, **PV-Wechselrichter hinzufügen**,
   **Fahrzeug hinzufügen**, **Haushaltsgerät hinzufügen**. Je Gerät öffnet
-  **Neu konfigurieren** ein Menü mit **Grunddaten**, **Messwerte** und **Steuerung**;
-  **Löschen** entfernt es.
+  **Neu konfigurieren** ein Menü „Was willst du ändern?“ mit den Seiten des Geräts
+  (siehe [Geräte Seite für Seite](#geräte-seite-für-seite)); **Löschen** entfernt es.
 - **Optionen** (**Konfigurieren**): nur Einstellungen der ganzen Anlage, je Thema ein
   kurzer Schritt: Verbindung, Messwerte des Hauses, Netz & Grenzen, Regelung (Experte),
   Verlauf (InfluxDB), Sprache & Wartezeit (Experte) und **Einrichtung erneut ausführen**.
@@ -318,12 +318,48 @@ Experten fragt die Einrichtung nicht; ihre Standardwerte passen für EOS.
 | Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
 | PV-Anlage | je Fläche kWp, Ausrichtung, Neigung | 0 kWp ohne PV. Ausrichtung als Himmelsrichtung (Süd = 180°). |
 | Strompreis | fest oder dynamisch, Einspeisevergütung | Fest: Preis mit allen Abgaben. Dynamisch: Börsenpreis (Preiszone) mit Aufschlag und Mehrwertsteuer. Die Einspeisevergütung kommt aus dem Energie-Dashboard, wenn dort eine steht. |
-| Geräte | Speicher, Fahrzeug, Haushaltsgerät | Dieselben Formulare wie auf der Integrationsseite. Geräte stehen mit Hersteller in der Liste; vorgewählt ist ein Speicher, der zu einer vorhandenen Integration oder zum Akku im Energie-Dashboard passt, sonst „Anderer Speicher über Home Assistant“. Die Speichergröße schlägt die Einrichtung nur vor, wenn das Energie-Dashboard sie für den Akku kennt (Größe in kWh oder Sensor der nutzbaren Kapazität, 0,5–200 kWh); sonst bleibt das Pflichtfeld leer, die Größe steht im Datenblatt. Jeder Wert des gewählten Geräts ist ein eigenes Feld mit kurzer Erklärung; Zuordnungen für Experten stehen eingeklappt unter **Erweitert**. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
+| Geräte | Speicher, Fahrzeug, Haushaltsgerät | Dieselben kleinen Seiten wie auf der Integrationsseite (siehe [Geräte Seite für Seite](#geräte-seite-für-seite)). Geräte stehen mit Hersteller in der Liste; vorgewählt ist ein Speicher, der zu einer vorhandenen Integration oder zum Akku im Energie-Dashboard passt, sonst „Anderer Speicher über Home Assistant“. Die Speichergröße schlägt die Einrichtung nur vor, wenn das Energie-Dashboard sie für den Akku kennt (Größe in kWh oder Sensor der nutzbaren Kapazität, 0,5–200 kWh); sonst bleibt das Pflichtfeld leer, die Größe steht im Datenblatt. Jeder Wert des gewählten Geräts ist ein eigenes Feld mit kurzer Erklärung; Zuordnungen für Experten stehen eingeklappt unter **Erweitert**. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
 | Zusammenfassung | – | Zeigt, was in EOS eingetragen wird. |
 | Ergebnis | – | Die Einrichtung schreibt die Einstellungen über den [EOS-Einrichtungsassistenten](docs/EOS_SETUP.md) in EOS, lässt EOS einmal planen und prüft, ob jeder Speicher und jedes Fahrzeug Anweisungen hat. Sie meldet **Plan ist gültig** oder nennt, was fehlt, und bietet den passenden Schritt zum Ändern an. **Trotzdem fertigstellen** legt die Integration auch ohne gültigen Plan an. |
 
 Panelsprache (`auto`: Sprache von Home Assistant) und Wartezeit auf EOS (10 s)
 stehen nur in den Optionen unter **Sprache & Wartezeit (Experte)**.
+
+#### Geräte Seite für Seite
+
+Ein Gerät wird in kleinen Seiten angelegt, jede mit ein, zwei Sätzen, wozu sie dient.
+Ersteinrichtung und Integrationsseite zeigen dieselben Seiten. Passende Entitäten sind
+vorgeschlagen: aus dem Energie-Dashboard, sonst Entitäten desselben Geräts wie der Akku
+im Dashboard bzw. der Integration des gewählten Geräts (nach Gerätetyp, Einheit und
+Namen); eine Entität, die schon ein anderes Gerät nutzt, wird nicht vorgeschlagen.
+Optionale Messwerte bleiben leer, damit nichts doppelt zählt.
+
+| Gerät | Seiten |
+|---|---|
+| Speicher | **Welcher Speicher?** (Gerät, vorgewählt wie oben) → **Eckdaten** (Name, nutzbare Größe, größte Lade-/Entladeleistung in kW; den Mindest-Ladestand stellt man auf der Geräteseite ein) → **Messwerte** (Ladestand, Leistungen oder Adresse des Geräts; „Misst den Netzanschluss“) → **Steuerung**: ein Menü nur mit den Arten, die das Gerät kann, danach eine Seite nur mit deren Feldern. |
+| PV-Wechselrichter | **Welcher Wechselrichter?** → **Eckdaten** (Name) → **Messwerte**. Er steuert nichts. |
+| Fahrzeug | **Eckdaten** (Name, Akkugröße) → **Datenquelle** (Ladestand, Reichweite, eingesteckt; vorgeschlagen aus einer Auto-Integration, nie der Hausakku) → **Wallbox** (vorgewählt aus einer vorhandenen NRGkick- oder go-e-Integration, sonst „Keine eigene Wallbox“) → **Steuerung der Wallbox** (Felder der Wallbox, Ladestrom, Phasen, EOS-Ressource). |
+| Haushaltsgerät | **Gerät** (Art; ohne Namen heißt es wie die Art) → **Verbrauch** (Leistungssensor nach der Art vorgeschlagen, Energie, Dauer) → **Zeitfenster** → **Schalten** (Schalter desselben Geräts wie der Leistungssensor vorgeschlagen, Automatik). |
+
+Steuerarten der Speicher, wie die Plugins sie brauchen:
+
+| Gerät | Steuerarten |
+|---|---|
+| Anderer Speicher über Home Assistant | **Über Betriebsmodus und Lade-/Entladegrenzen** (das Plugin braucht die Modus-Auswahl und beide Grenzen; nur beobachten kann es nicht). Danach **Modi zuordnen**: welche Option der Auswahl-Entität zu Normalbetrieb, Grenzen von EOS, Entladen sperren, aus dem Netz laden und ins Netz entladen gehört, vorgeschlagen aus den Namen der Optionen (z. B. „Entladesperre“, „Zwangsladen“). |
+| Fronius GEN24 mit BYD (über Home Assistant) | **Über Betriebsmodus und Lade-/Entladegrenzen**. |
+| Victron GX (Integration, Venus MQTT, Modbus) | **Nur beobachten** oder **Über den Netz-Sollwert (ESS)**; die Werte bei Rückgabe sind mit dem heutigen Wert der Grenze vorbelegt. |
+| Huawei, Deye (Modbus) | **Nur beobachten** oder **Speicher steuern**. |
+| Fronius GEN24 (Modbus) | **Speicher steuern**. |
+
+Selten geänderte Felder mit gültigem Standard (Port, Modbus-Adresse, Wirkungsgrade,
+Zuordnungen …) stehen eingeklappt unter **Erweitert**. Ein falscher Wert wird am Feld
+erklärt; liegt er unter **Erweitert** oder auf einer anderen Seite, nennt die Meldung
+diesen Ort. **Neu konfigurieren** öffnet die Seiten einzeln: Speicher **Eckdaten /
+Messwerte / Steuerung** (bei einem PV-Wechselrichter ohne Steuerung), Fahrzeug
+**Eckdaten / Datenquelle / Wallbox / Steuerung der Wallbox**, Haushaltsgerät **Gerät /
+Verbrauch / Zeitfenster / Schalten**; jede Seite speichert für sich, ein anderes Gerät
+führt durch seine Messwerte und Steuerung. Gespeicherte Geräte behalten ihr Format,
+ihre IDs und Entitäten.
 
 #### EOS automatisch finden
 
@@ -379,7 +415,7 @@ Add-on-Build `0.3.0.dev2611122196862169`.
 | Speicher in EOS / `battery_resource` | `battery1` | Ressourcen-ID des Hausspeichers im EOS-Plan; in den Optionen aus der Liste der Speicher gewählt, die EOS kennt. |
 
 Die EOS-Ressource eines Fahrzeugs gehört zum Fahrzeug: **Fahrzeug hinzufügen** bzw.
-**Neu konfigurieren → Steuerung** bietet eine neue ID oder ein in EOS vorhandenes
+**Neu konfigurieren → Steuerung der Wallbox** bietet eine neue ID oder ein in EOS vorhandenes
 Fahrzeug zur Auswahl.
 
 Die Adresse enthält nur Schema, Host und gegebenenfalls Port, beispielsweise

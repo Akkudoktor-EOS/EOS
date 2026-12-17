@@ -56,29 +56,139 @@ class SubentryCase(HomeAssistantCase):
     def options(self):
         return entry_options(self.entry)
 
+    async def through_basics(self, kind, plugin, name='Keller', **basics):
+        """A new device up to its measurements page."""
+        flow = self.flow(kind)
+        result = await flow.async_step_user({'plugin': plugin})
+        self.assertEqual(result['step_id'], 'basics')
+        values = {'name': name, **({'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 4} if kind == 'storage' else {}),
+                  **basics}
+        result = await flow.async_step_basics(values)
+        self.assertEqual(result['step_id'], 'measurements', result.get('errors'))
+        return flow, result
+
 
 class Storages(SubentryCase):
     async def test_the_integration_page_offers_each_kind_of_device(self):
         self.assertEqual(set(ConfigFlow.async_get_supported_subentry_types(self.entry)),
                          {'storage', 'inverter', 'vehicle', 'appliance'})
 
-    async def test_a_storage_is_added_from_its_plugin_form_without_network_access(self):
+    async def test_a_storage_is_added_page_by_page_without_network_access(self):
+        self.hass.states.async_set('input_select.battery', 'Automatisch', {'options': [
+            'Automatisch', 'Manuell', 'Entladesperre', 'Zwangsladen', 'Zwangsentladen']})
         with patch('socket.create_connection') as connect:
-            flow = self.flow('storage')
-            form = await flow.async_step_user({'name': 'Keller', 'plugin': 'generic'})
-            self.assertEqual(form['step_id'], 'device')
-            self.assertIn('soc_scale', form_fields(form))
-            result = await flow.async_step_device({'capacity_kwh': 10, **GENERIC, 'grid_source': False,
-                                                   'charge_w': 5000, 'discharge_w': 4000})
+            flow, form = await self.through_basics('storage', 'generic', charge_kw=5, discharge_kw=4)
+            self.assertEqual(set(form_fields(form)), {'soc', 'soc_scale', 'charge_power', 'discharge_power', 'solar',
+                                                      'inverter_ac', 'grid', 'grid_source'})
+            # Rarely changed: collapsed with its valid default.
+            self.assertIn('soc_scale', {str(key) for key in fields(form, 'advanced').schema.schema})
+            form = await flow.async_step_measurements({key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')}
+                                                      | {'grid_source': False})
+            # One way of control: its page without a menu, only its own fields.
+            self.assertEqual(form['step_id'], 'control_modes')
+            self.assertEqual(set(form_fields(form)), {'mode', 'charge_limit', 'discharge_limit', 'grid_charge_supported',
+                                                      'grid_discharge_supported'})
+            form = await flow.async_step_control_modes({key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')}
+                                                       | {'grid_charge_supported': True, 'grid_discharge_supported': False})
+            self.assertEqual((form['step_id'], form['description_placeholders']), ('mode_map', {'entity': 'input_select.battery'}))
+            shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+            self.assertEqual(shown, {'auto': 'Automatisch', 'limits': 'Manuell', 'block_discharge': 'Entladesperre',
+                                     'grid_charge': 'Zwangsladen', 'grid_discharge': 'Zwangsentladen'})
+            result = await flow.async_step_mode_map({**shown, 'grid_discharge': 'Gibt es nicht'})
+            self.assertEqual(result['errors'], {'grid_discharge': 'pick_choice'})
+            result = await flow.async_step_mode_map(shown)
             subentry = self.saved('storage', result)
             connect.assert_not_called()
         self.assertEqual((subentry.title, subentry.unique_id), ('Keller', 'storage:keller'))
-        rows = json.loads(self.options()['devices'])
-        self.assertEqual(rows, [{'id': 'keller', 'name': 'Keller', 'kind': 'battery', 'plugin': 'generic',
-                                 'parameters': {**GENERIC, **{key: value for key, value in rows[0]['parameters'].items()
-                                                              if key not in GENERIC}},
-                                 'grid_source': False, 'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 4000}])
+        (row,) = json.loads(self.options()['devices'])
+        self.assertEqual({key: row[key] for key in ('id', 'kind', 'plugin', 'capacity_wh', 'charge_w', 'discharge_w', 'grid_source')},
+                         {'id': 'keller', 'kind': 'battery', 'plugin': 'generic', 'capacity_wh': 10000, 'charge_w': 5000,
+                          'discharge_w': 4000, 'grid_source': False})
+        self.assertEqual({key: row['parameters'][key] for key in GENERIC}, GENERIC)
+        self.assertEqual(row['parameters']['mode_map'], shown)
         validate_options(self.options())
+
+    async def test_measurements_and_controls_are_suggested_from_the_device_of_the_dashboard_battery(self):
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+        device = dr.async_get(self.hass).async_get_or_create(config_entry_id=self.entry.entry_id,
+                                                              identifiers={('test', 'speicher')})
+        registry = er.async_get(self.hass)
+
+        def add(domain, object_id, device_class=None, unit=None, on_device=True):
+            return registry.async_get_or_create(domain, 'test', object_id, suggested_object_id=object_id,
+                                                device_id=device.id if on_device else None,
+                                                original_device_class=device_class, unit_of_measurement=unit).entity_id
+        soc = add('sensor', 'speicher_ladezustand', 'battery', '%')
+        charge = add('sensor', 'speicher_ladeleistung', 'power', 'W')
+        discharge = add('sensor', 'speicher_entladeleistung', 'power', 'W')
+        add('sensor', 'speicher_pv_leistung', 'power', 'W')
+        mode = add('select', 'speicher_betriebsmodus')
+        charge_limit = add('number', 'speicher_ladegrenze')
+        discharge_limit = add('number', 'speicher_entladegrenze')
+        add('sensor', 'waermepumpe_leistung', 'power', 'W', on_device=False)
+        flow = self.flow('storage')
+        flow.suggestions = {'battery_soc': soc, 'battery_capacity_kwh': 9.6}
+        await flow.async_step_user({'plugin': 'generic'})
+        form = await flow.async_step_basics({'name': 'Speicher', 'capacity_kwh': 9.6, 'charge_kw': 5, 'discharge_kw': 5})
+        shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+        self.assertEqual({key: shown[key] for key in ('soc', 'charge_power', 'discharge_power')},
+                         {'soc': soc, 'charge_power': charge, 'discharge_power': discharge})
+        # Optional fields stay empty: the device would report them twice.
+        self.assertEqual((shown['solar'], shown['grid']), (None, None))
+        form = await flow.async_step_measurements({'soc': soc, 'charge_power': charge, 'discharge_power': discharge,
+                                                   'grid_source': False})
+        shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+        self.assertEqual({key: shown[key] for key in ('mode', 'charge_limit', 'discharge_limit')},
+                         {'mode': mode, 'charge_limit': charge_limit, 'discharge_limit': discharge_limit})
+
+    async def test_an_entity_another_device_uses_is_not_suggested(self):
+        self.add('storage', {'id': 'main', 'name': 'Main', 'kind': 'battery', 'plugin': 'generic', 'grid_source': False,
+                             'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 5000, 'parameters': GENERIC})
+        flow = self.flow('storage')
+        flow.suggestions = {'battery_soc': GENERIC['soc']}
+        _, form = await self.through_basics('storage', 'generic', name='Zweiter')
+        self.assertIsNone(suggested(form_fields(form)['soc'][0]))
+
+    async def test_victron_is_observed_or_follows_a_grid_setpoint(self):
+        self.hass.states.async_set('number.victron_charge', '70', {'min': 0, 'max': 100, 'step': 1})
+        measured = {'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power', 'grid': 'sensor.victron_grid',
+                    'grid_source': False}
+        flow, _ = await self.through_basics('storage', 'victron_ha')
+        menu = await flow.async_step_measurements(measured)
+        self.assertEqual((menu['type'], menu['step_id']), ('menu', 'control'))
+        self.assertEqual(menu['menu_options'], {'control_observe': 'Nur beobachten: EOS plant, schaltet aber nichts',
+                                                'control_setpoint': 'Über den Netz-Sollwert (ESS)'})
+        form = await flow.async_step_control_observe()
+        self.assertEqual(form_fields(form), {})
+        result = await flow.async_step_control_observe({})
+        self.assertIs(result['data']['parameters']['control_enabled'], False)
+        flow, _ = await self.through_basics('storage', 'victron_ha', name='GX')
+        await flow.async_step_measurements(measured)
+        form = await flow.async_step_control_setpoint()
+        shown = form_fields(form)
+        self.assertNotIn('control_enabled', shown)
+        self.assertTrue({'ess_mode', 'grid_setpoint', 'charge_limit', 'discharge_limit', 'release_charge_limit'} <= set(shown))
+        setpoint = {'ess_mode': 'select.victron_ess', 'grid_setpoint': 'number.victron_setpoint',
+                    'charge_limit': 'number.victron_charge', 'discharge_limit': 'number.victron_discharge'}
+        result = await flow.async_step_control_setpoint(setpoint)
+        # The release values are needed to give control back; today's value of the limit is offered.
+        self.assertEqual(result['errors'], {'release_charge_limit': 'enter_number'})
+        self.assertEqual(suggested(form_fields(result)['release_charge_limit'][0]), 70.0)
+        result = await flow.async_step_control_setpoint({**setpoint, 'release_charge_limit': 70,
+                                                         'release_discharge_limit': 5000})
+        self.assertEqual(result['type'], 'create_entry', result.get('errors'))
+        self.assertIs(result['data']['parameters']['control_enabled'], True)
+
+    async def test_a_value_missing_on_another_page_is_named_in_the_form(self):
+        flow, _ = await self.through_basics('storage', 'victron_ha')
+        await flow.async_step_measurements({'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power',
+                                            'grid_source': False})
+        result = await flow.async_step_control_setpoint({
+            'ess_mode': 'select.victron_ess', 'grid_setpoint': 'number.victron_setpoint', 'charge_limit': 'number.c',
+            'discharge_limit': 'number.d', 'release_charge_limit': 70, 'release_discharge_limit': 5000})
+        # ESS control needs the grid power, which belongs on the measurements page.
+        self.assertEqual(result['errors'], {'base': 'other_page_invalid'})
+        self.assertEqual(self.entry.subentries, {})
 
     async def test_devices_are_chosen_by_plain_names_in_alphabetical_order(self):
         for kind, default, expected in (
@@ -118,27 +228,33 @@ class Storages(SubentryCase):
         self.assertEqual(preselected(await flow.async_step_user()), 'fronius_modbus')
 
     async def test_plugin_forms_need_only_what_the_plugin_reads(self):
-        cases = {'fronius_modbus': ({'host'}, {'soc'}, {'host': 'inverter.local'}),
-                 'deye_modbus': ({'host', 'remote_control'}, {'soc'}, {'host': 'gateway.local'}),
-                 'victron_modbus': ({'host'}, {'soc'}, {'host': 'gx.local'}),
-                 'victron_ha': ({'soc', 'charge_limit'}, set(), {'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power',
-                                                                 'grid': 'sensor.victron_grid'}),
-                 'victron_gx': ({'soc', 'charge_limit'}, set(), {'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power',
-                                                                 'grid': 'sensor.victron_grid'})}
-        for plugin, (present, absent, parameters) in cases.items():
+        # Plugin: measurement fields, control styles and the switch each style sets.
+        cases = {'fronius_modbus': ({'host': 'inverter.local'}, ['remote'], {}),
+                 'deye_modbus': ({'host': 'gateway.local'}, ['observe', 'remote'], {'remote_control': False}),
+                 'huawei_modbus': ({'host': 'inverter.local'}, ['observe', 'remote'], {'remote_control': False}),
+                 'victron_modbus': ({'host': 'gx.local'}, ['observe', 'setpoint'], {'control_enabled': False}),
+                 'victron_ha': ({'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power',
+                                 'grid': 'sensor.victron_grid'}, ['observe', 'setpoint'], {'control_enabled': False}),
+                 'victron_gx': ({'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power',
+                                 'grid': 'sensor.victron_grid'}, ['observe', 'setpoint'], {'control_enabled': False})}
+        for plugin, (measured, styles, fixed) in cases.items():
             with self.subTest(plugin=plugin), patch('socket.create_connection') as connect:
-                flow = self.flow('storage')
-                form = await flow.async_step_user({'name': plugin, 'plugin': plugin})
-                control = form_fields(form)
-                self.assertTrue(present <= set(control), set(control))
-                self.assertFalse(absent & set(control))
-                if 'control_enabled' in control:
-                    self.assertIs(suggested(control['control_enabled'][0]), False)
-                if 'soc' in control:
-                    self.assertEqual(control['soc'][1].config['domain'], ['sensor'])
-                result = await flow.async_step_device({'capacity_kwh': 10, 'charge_w': 5000, 'discharge_w': 5000,
-                                                       'grid_source': True, **parameters})
+                flow, form = await self.through_basics('storage', plugin)
+                top = {str(key) for key in form['data_schema'].schema}
+                self.assertTrue(set(measured) - {'grid'} <= top, top)
+                if 'host' in measured:
+                    # The address is asked; port and Modbus address keep their defaults under "Erweitert".
+                    self.assertIn('port', {str(key) for key in fields(form, 'advanced').schema.schema})
+                self.assertFalse({'control_enabled', 'remote_control', 'grid_meter_enabled'} & set(form_fields(form)))
+                result = await flow.async_step_measurements({**measured, 'grid_source': True})
+                if len(styles) > 1:
+                    self.assertEqual(list(result['menu_options']), [f'control_{style}' for style in styles])
+                    result = await getattr(flow, f'async_step_control_{styles[0]}')({})
+                else:
+                    self.assertEqual(result['step_id'], f'control_{styles[0]}')
+                    result = await getattr(flow, f'async_step_control_{styles[0]}')({'grid_discharge_supported': False})
                 self.assertEqual(result['type'], 'create_entry', result.get('errors'))
+                self.assertEqual({key: result['data']['parameters'][key] for key in fixed}, fixed)
                 subentry = self.saved('storage', result)
                 values = self.options()
                 self.hass.config_entries.async_remove_subentry(self.entry, subentry.subentry_id)
@@ -146,35 +262,37 @@ class Storages(SubentryCase):
                 driver = Configuration(values, Mock(), self.directory).battery.batteries[0][1]
                 self.assertEqual(driver.info.identifier, plugin)
                 if plugin != 'fronius_modbus':
-                    # Victron and Deye only charge from the grid once remote control is enabled.
+                    # Victron, Huawei and Deye only charge from the grid once control is enabled.
                     self.assertFalse(driver.features.grid_charge)
                 connect.assert_not_called()
 
-    async def test_victron_parameter_errors_are_shown_on_the_field_and_save_nothing(self):
-        for params, key in (({'port': 502.5}, 'port'), ({'host': 'http://private-host'}, 'host'),
-                            ({'charge_efficiency': 95}, 'charge_efficiency'), ({'discharge_efficiency': 0}, 'discharge_efficiency'),
-                            ({'control_enabled': True}, 'release_charge_current'),
-                            ({'control_enabled': True, 'release_charge_current': -1}, 'release_discharge_power'),
-                            ({'max_discharge_power': 4501}, 'max_discharge_power')):
-            with self.subTest(params=params), patch('socket.create_connection') as connect:
-                flow = self.flow('storage')
-                await flow.async_step_user({'name': 'Victron', 'plugin': 'victron_modbus'})
-                result = await flow.async_step_device({'capacity_kwh': 32, 'charge_w': 5000, 'discharge_w': 5000,
-                                                       'grid_source': True, 'host': 'gx.test', **params})
+    async def test_victron_parameter_errors_name_the_field_and_save_nothing(self):
+        for measured, control, error in (({'advanced': {'port': 502.5}}, {}, {'base': 'victron_port'}),
+                                         ({'host': 'http://private-host'}, {}, {'base': 'victron_host'}),
+                                         ({}, {'advanced': {'charge_efficiency': 95}}, {'base': 'victron_charge_efficiency'}),
+                                         ({}, {}, {'release_charge_current': 'victron_release_charge_current'}),
+                                         ({}, {'release_charge_current': -1}, {'release_discharge_power': 'victron_release_discharge_power'}),
+                                         ({}, {'release_charge_current': 10, 'release_discharge_power': 1000,
+                                               'advanced': {'max_discharge_power': 4501}}, {'base': 'victron_max_discharge_power'})):
+            with self.subTest(measured=measured, control=control), patch('socket.create_connection') as connect:
+                flow, _ = await self.through_basics('storage', 'victron_modbus', capacity_kwh=32)
+                await flow.async_step_measurements({'host': 'gx.test', 'grid_source': True, **measured})
+                result = await flow.async_step_control_setpoint(control)
                 connect.assert_not_called()
-                self.assertEqual((result['type'], result['errors']), ('form', {key: 'victron_' + key}))
+                self.assertEqual((result['type'], result['errors']), ('form', error))
         self.assertEqual(self.entry.subentries, {})
 
     async def test_a_second_device_gets_its_own_id_and_two_grid_meters_are_refused(self):
         self.add('storage', {'id': 'main', 'name': 'Main', 'kind': 'battery', 'plugin': 'fronius_modbus', 'grid_source': True,
                              'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 5000, 'parameters': {'host': 'main.local'}})
-        flow = self.flow('inverter')
-        await flow.async_step_user({'name': 'Main', 'plugin': 'generic'})
+        flow, form = await self.through_basics('inverter', 'generic', name='Main')
         self.assertEqual(flow.data['id'], 'main_2')
-        result = await flow.async_step_device({'grid_source': True, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac',
-                                               'grid': 'sensor.grid'})
+        self.assertEqual(set(form_fields(form)), {'solar', 'inverter_ac', 'grid', 'grid_source'})
+        result = await flow.async_step_measurements({'grid_source': True, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac',
+                                                     'grid': 'sensor.grid'})
         self.assertEqual(result['errors'], {'base': 'invalid_config'})
-        result = await flow.async_step_device({'grid_source': False, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'})
+        # A PV inverter has nothing to control: saved with its measurements.
+        result = await flow.async_step_measurements({'grid_source': False, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'})
         self.saved('inverter', result)
         config = Configuration(self.options(), Mock(), self.directory)
         self.assertEqual(len(config.battery.devices), 2)
@@ -184,16 +302,23 @@ class Storages(SubentryCase):
                                        'grid_source': False, 'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 5000,
                                        'parameters': GENERIC})
         menu = await self.flow('storage', storage).async_step_reconfigure()
-        self.assertEqual(menu['menu_options'], {'basics': 'Grunddaten', 'measurements': 'Messwerte', 'control': 'Steuerung'})
+        self.assertEqual(menu['menu_options'], {'basics': 'Eckdaten', 'measurements': 'Messwerte', 'control': 'Steuerung'})
         flow = self.flow('storage', storage)
         await flow.async_step_reconfigure()
-        form = await flow.async_step_control()
-        self.assertEqual({str(key) for key in form['data_schema'].schema}, {'grid_source', 'charge_w', 'discharge_w'})
+        form = await flow.async_step_basics()
+        self.assertEqual({str(key) for key in form['data_schema'].schema},
+                         {'name', 'plugin', 'capacity_kwh', 'charge_kw', 'discharge_kw'})
         with patch.object(flow, 'async_update_and_abort', wraps=flow.async_update_and_abort) as update:
-            result = await flow.async_step_control({'grid_source': False, 'charge_w': 3000, 'discharge_w': 2500})
+            result = await flow.async_step_basics({'name': 'Keller', 'plugin': 'generic', 'capacity_kwh': 10,
+                                                   'charge_kw': 3, 'discharge_kw': 2.5})
         self.assertEqual((result['type'], result['reason']), ('abort', 'reconfigure_successful'))
         data = update.call_args.kwargs['data']
         self.assertEqual((data['charge_w'], data['discharge_w'], data['parameters'], data['id']), (3000, 2500, GENERIC, 'keller'))
+        # A PV inverter offers no control.
+        inverter = self.add('inverter', {'id': 'roof', 'name': 'Roof', 'kind': 'inverter', 'plugin': 'generic',
+                                         'grid_source': False, 'parameters': {'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'}})
+        menu = await self.flow('inverter', inverter).async_step_reconfigure()
+        self.assertEqual(list(menu['menu_options']), ['basics', 'measurements'])
 
     async def test_another_plugin_asks_for_its_own_parameters(self):
         inverter = self.add('inverter', {'id': 'roof', 'name': 'Roof', 'kind': 'inverter', 'plugin': 'generic',
@@ -221,7 +346,7 @@ class Storages(SubentryCase):
         flow = self.flow('storage', legacy)
         await flow.async_step_reconfigure()
         with patch('socket.create_connection') as connect:
-            result = await flow.async_step_control({'grid_source': True, 'charge_w': 5000, 'discharge_w': 5000})
+            result = await flow.async_step_control_remote({'grid_discharge_supported': False})
             connect.assert_not_called()
         self.assertEqual(result['reason'], 'reconfigure_successful')
         kinds = sorted((subentry.subentry_type, subentry.unique_id) for subentry in self.entry.subentries.values())
@@ -232,19 +357,23 @@ class Storages(SubentryCase):
     async def test_stored_parameters_are_shown_in_their_own_fields(self):
         row = {'id': 'gx', 'name': 'GX', 'kind': 'battery', 'plugin': 'victron_modbus', 'grid_source': True,
                'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 5000,
-               'parameters': {'host': 'gx.local', 'phases': '1', 'dc_pv_enabled': False, 'ac_pv_output_enabled': True}}
+               'parameters': {'host': 'gx.local', 'phases': '1', 'dc_pv_enabled': False, 'ac_pv_output_enabled': True,
+                              'control_enabled': True, 'release_charge_current': 10, 'release_discharge_power': 1000}}
         flow = self.flow('storage', self.add('storage', row))
         await flow.async_step_reconfigure()
         form = form_fields(await flow.async_step_measurements())
         self.assertEqual({key: suggested(form[key][0]) for key in ('host', 'phases', 'dc_pv_enabled', 'ac_pv_output_enabled')},
                          {'host': 'gx.local', 'phases': '1', 'dc_pv_enabled': False, 'ac_pv_output_enabled': True})
         self.assertEqual(form['phases'][1].config['translation_key'], 'plugin_battery_victron_modbus_phases')
+        # The style in use is offered first.
+        menu = await flow.async_step_control()
+        self.assertEqual(list(menu['menu_options']), ['control_setpoint', 'control_observe'])
 
     async def test_plugin_labels_resolve_through_native_ha_translations_with_english_fallback(self):
         from homeassistant.helpers.translation import async_get_translations
         integration = SimpleNamespace(file_path=ROOT / 'custom_components' / DOMAIN, has_translations=True,
                                       name='EOS Energiezentrale')
-        step = f'component.{DOMAIN}.config_subentries.storage.step.measurements'
+        step = f'component.{DOMAIN}.config_subentries.storage.step.measurements.sections.advanced'
         with patch('homeassistant.helpers.translation.async_get_integrations', new=AsyncMock(return_value={DOMAIN: integration})):
             for language, label, option in (('de', 'Phasen der Anlage', 'Dreiphasig'), ('en', 'System phases', 'Three phases'),
                                             ('fr', 'System phases', 'Three phases')):
@@ -267,15 +396,18 @@ class Vehicles(SubentryCase):
         with patch(EOS_CONFIG, side_effect=OSError('offline')):
             flow = self.flow('vehicle')
             form = await flow.async_step_user()
-            choices = fields(form, 'wallbox_type').config['options']
-            self.assertIn({'value': 'none', 'label': 'Keine eigene Wallbox'}, choices)
-            self.assertEqual(next(row['label'] for row in choices if row['value'] == 'goe_http_v2'), 'go-e Charger')
-            self.assertEqual(fields(form, 'wallbox_type').config['options'], choices)
-            self.assertEqual(next(key for key in form['data_schema'].schema if str(key) == 'wallbox_type').default(), 'none')
-            form = await flow.async_step_user({'name': 'Familienauto', 'wallbox_type': 'generic', 'capacity_kwh': 77})
+            self.assertEqual(set(form_fields(form)), {'name', 'capacity_kwh'})
+            self.assertEqual(suggested(form_fields(form)['name'][0]), 'E-Auto')
+            form = await flow.async_step_user({'name': 'Familienauto', 'capacity_kwh': 77})
             self.assertEqual(form['step_id'], 'measurements')
             form = await flow.async_step_measurements({'soc_entity': 'sensor.ev_soc', 'soc_scale': 'percent',
                                                        'range_entity': 'sensor.ev_range'})
+            self.assertEqual(form['step_id'], 'wallbox')
+            choices = fields(form, 'wallbox_type').config['options']
+            self.assertIn({'value': 'none', 'label': 'Keine eigene Wallbox'}, choices)
+            self.assertEqual(next(row['label'] for row in choices if row['value'] == 'goe_http_v2'), 'go-e Charger')
+            self.assertEqual(next(key for key in form['data_schema'].schema if str(key) == 'wallbox_type').default(), 'none')
+            form = await flow.async_step_wallbox({'wallbox_type': 'generic'})
             self.assertEqual(form['step_id'], 'control')
             wallbox = form_fields(form)
             self.assertIn('input_boolean', wallbox['enable'][1].config['domain'])
@@ -288,10 +420,34 @@ class Vehicles(SubentryCase):
                          [('familienauto', 'ev1', 1, 77000, 'sensor.ev_range')])
         validate_options(self.options())
 
+    async def test_the_car_and_its_wallbox_are_suggested_from_their_integrations(self):
+        from homeassistant.helpers import entity_registry as er
+        registry = er.async_get(self.hass)
+        car = {key: registry.async_get_or_create(domain, 'tesla_fleet', key, suggested_object_id=name,
+                                                 original_device_class=device_class, unit_of_measurement=unit).entity_id
+               for key, domain, name, device_class, unit in (
+                   ('soc', 'sensor', 'model_y_battery_level', 'battery', '%'),
+                   ('range', 'sensor', 'model_y_battery_range', 'distance', 'km'),
+                   ('plug', 'binary_sensor', 'model_y_charge_cable', 'plug', None))}
+        registry.async_get_or_create('sensor', 'nrgkick', 'power', suggested_object_id='nrgkick_ladeleistung',
+                                     original_device_class='power', unit_of_measurement='W')
+        flow = self.flow('vehicle')
+        # The house battery of the energy dashboard is never the car's state of charge.
+        flow.suggestions = {'battery_soc': 'sensor.house_battery_soc'}
+        self.hass.states.async_set('sensor.house_battery_soc', '50', {'device_class': 'battery', 'unit_of_measurement': '%'})
+        await flow.async_step_user({'name': 'Model Y', 'capacity_kwh': 75})
+        form = await flow.async_step_measurements()
+        shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+        self.assertEqual((shown['soc_entity'], shown['range_entity'], shown['connected_entity']),
+                         (car['soc'], car['range'], car['plug']))
+        form = await flow.async_step_measurements({'soc_entity': car['soc'], 'soc_scale': 'percent'})
+        self.assertEqual(next(key for key in form['data_schema'].schema if str(key) == 'wallbox_type').default(), 'nrgkick')
+
     async def wallbox_form(self):
         flow = self.flow('vehicle')
-        await flow.async_step_user({'name': 'Auto', 'wallbox_type': 'generic', 'capacity_kwh': 60})
+        await flow.async_step_user({'name': 'Auto', 'capacity_kwh': 60})
         await flow.async_step_measurements({'soc_scale': 'percent'})
+        await flow.async_step_wallbox({'wallbox_type': 'generic'})
         return flow
 
     async def test_a_wrong_or_missing_wallbox_entity_is_named_on_its_field(self):
@@ -330,8 +486,9 @@ class Vehicles(SubentryCase):
         eos = {'devices': {'electric_vehicles': {'ev1': {}, 'garage_ev': {}, 'bad/id': {}}}}
         with patch(EOS_CONFIG, return_value=eos) as request:
             flow = self.flow('vehicle')
-            await flow.async_step_user({'name': 'Second', 'wallbox_type': 'goe_http_v2', 'capacity_kwh': 60})
-            form = await flow.async_step_measurements({'soc_scale': 'percent'})
+            await flow.async_step_user({'name': 'Second', 'capacity_kwh': 60})
+            await flow.async_step_measurements({'soc_scale': 'percent'})
+            form = await flow.async_step_wallbox({'wallbox_type': 'goe_http_v2'})
             # A new resource for this vehicle first, then those EOS has that no other vehicle uses.
             self.assertEqual(fields(form, 'resource').config['options'], ['ev2', 'garage_ev'])
             self.assertEqual(request.call_args.args[0], self.entry.data['eos_url'] + '/v1/config')
@@ -348,9 +505,10 @@ class Vehicles(SubentryCase):
     async def test_a_vehicle_without_own_wallbox_has_no_eos_resource(self):
         self.add('vehicle', {'id': 'home', 'name': 'Home', 'resource': 'ev1', 'wallbox_type': 'nrgkick', 'wallbox_parameters': {}})
         flow = self.flow('vehicle')
-        await flow.async_step_user({'name': 'Zoe', 'wallbox_type': 'none', 'capacity_kwh': 52})
-        result = await flow.async_step_measurements({'soc_entity': 'sensor.soc_zoe', 'connected_entity': 'binary_sensor.zoe_plug',
-                                                     'soc_scale': 'percent'})
+        await flow.async_step_user({'name': 'Zoe', 'capacity_kwh': 52})
+        await flow.async_step_measurements({'soc_entity': 'sensor.soc_zoe', 'connected_entity': 'binary_sensor.zoe_plug',
+                                            'soc_scale': 'percent'})
+        result = await flow.async_step_wallbox({'wallbox_type': 'none'})
         self.saved('vehicle', result)
         zoe = json.loads(self.options()['vehicles'])[1]
         self.assertEqual((zoe['wallbox_type'], zoe['connected_entity']), ('none', 'binary_sensor.zoe_plug'))
@@ -364,8 +522,9 @@ class Vehicles(SubentryCase):
             with self.subTest(plugin=plugin), patch('urllib.request.OpenerDirector.open') as opened, \
                     patch('socket.create_connection') as connect, patch(EOS_CONFIG, side_effect=OSError('offline')):
                 flow = self.flow('vehicle')
-                await flow.async_step_user({'name': plugin, 'wallbox_type': plugin, 'capacity_kwh': 60})
-                form = await flow.async_step_measurements({'soc_scale': 'percent'})
+                await flow.async_step_user({'name': plugin, 'capacity_kwh': 60})
+                await flow.async_step_measurements({'soc_scale': 'percent'})
+                form = await flow.async_step_wallbox({'wallbox_type': plugin})
                 if absent:
                     self.assertNotIn(absent, form_fields(form))
                 result = await flow.async_step_control({**parameters, 'max_current_a': 16,
@@ -382,8 +541,9 @@ class Vehicles(SubentryCase):
         self.assertEqual(self.options()['vehicle_resource'], 'ev1')
         with patch(EOS_CONFIG, side_effect=OSError('offline')):
             flow = self.flow('vehicle')
-            await flow.async_step_user({'name': 'Second', 'wallbox_type': 'generic', 'capacity_kwh': 60})
+            await flow.async_step_user({'name': 'Second', 'capacity_kwh': 60})
             await flow.async_step_measurements({'soc_scale': 'percent'})
+            await flow.async_step_wallbox({'wallbox_type': 'generic'})
             params, _ = generic_wallbox()
             result = await flow.async_step_control({**params, 'max_current_a': 16, 'max_phases': '3',
                                                     'resource': 'ev2'})
@@ -398,7 +558,7 @@ class Vehicles(SubentryCase):
         flow = self.flow('vehicle', vehicle)
         await flow.async_step_reconfigure()
         with patch.object(flow, 'async_update_and_abort', wraps=flow.async_update_and_abort) as update:
-            result = await flow.async_step_basics({'name': 'Familienauto', 'wallbox_type': 'nrgkick', 'capacity_kwh': 77})
+            result = await flow.async_step_basics({'name': 'Familienauto', 'capacity_kwh': 77})
         self.assertEqual(result['reason'], 'reconfigure_successful')
         self.assertEqual(update.call_args.kwargs['title'], 'Familienauto')
         data = update.call_args.kwargs['data']
@@ -412,9 +572,11 @@ class Vehicles(SubentryCase):
         validate_options(options)
 
     async def test_an_unknown_wallbox_plugin_is_aborted(self):
-        result = await self.flow('vehicle').async_step_user({'name': 'Forged', 'wallbox_type': 'forged', 'capacity_kwh': 60})
+        flow = self.flow('vehicle')
+        await flow.async_step_user({'name': 'Forged', 'capacity_kwh': 60})
+        result = await flow.async_step_wallbox({'wallbox_type': 'forged'})
         self.assertEqual((result['type'], result['reason']), ('abort', 'invalid_plugin'))
-        result = await self.flow('storage').async_step_user({'name': 'Forged', 'plugin': 'forged'})
+        result = await self.flow('storage').async_step_user({'plugin': 'forged'})
         self.assertEqual((result['type'], result['reason']), ('abort', 'invalid_plugin'))
 
 
@@ -426,7 +588,8 @@ class RealFlowManager(SubentryCase):
         with patch('homeassistant.config_entries._async_get_flow_handler', new=AsyncMock(return_value=ConfigFlow)), \
                 patch('socket.create_connection') as connect:
             result = await manager.async_init((self.entry.entry_id, 'inverter'), context={'source': 'user'})
-            result = await manager.async_configure(result['flow_id'], {'name': 'Dach', 'plugin': 'generic'})
+            result = await manager.async_configure(result['flow_id'], {'plugin': 'generic'})
+            result = await manager.async_configure(result['flow_id'], {'name': 'Dach'})
             result = await manager.async_configure(result['flow_id'], {
                 'grid_source': False, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'})
             self.assertEqual(result['type'], 'create_entry')
@@ -447,9 +610,9 @@ class RealFlowManager(SubentryCase):
         with patch('homeassistant.config_entries._async_get_flow_handler', new=AsyncMock(return_value=ConfigFlow)), \
                 patch(EOS_CONFIG, side_effect=OSError('offline')):
             result = await manager.async_init((self.entry.entry_id, 'vehicle'), context={'source': 'user'})
-            result = await manager.async_configure(result['flow_id'], {'name': 'Auto', 'wallbox_type': 'generic',
-                                                                       'capacity_kwh': 60})
+            result = await manager.async_configure(result['flow_id'], {'name': 'Auto', 'capacity_kwh': 60})
             result = await manager.async_configure(result['flow_id'], {'soc_scale': 'percent'})
+            result = await manager.async_configure(result['flow_id'], {'wallbox_type': 'generic'})
             self.assertEqual(result['step_id'], 'control')
             # Cleared by the browser ('') or not sent at all.
             result = await manager.async_configure(result['flow_id'], {**params, 'status': '', 'max_current_a': 16,

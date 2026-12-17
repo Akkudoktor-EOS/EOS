@@ -3,7 +3,8 @@
 Names come from the translations (``selector.plugin_choice_<kind>``), with the plugin's own
 name for plugins without a translation. A storage is preselected best effort from what Home
 Assistant already has: the integration of the energy dashboard battery, else a known
-integration with entities; otherwise the plugin for any storage through Home Assistant.
+integration with entities; otherwise the plugin for any storage through Home Assistant. A
+wallbox is preselected from a known wallbox integration, otherwise "no own wallbox".
 """
 import logging
 
@@ -16,6 +17,8 @@ _LOGGER = logging.getLogger(__name__)
 # Integration (entity platform) -> storage plugin for that hardware.
 STORAGE_PLATFORMS = {'huawei_solar': 'huawei_modbus', 'victron_gx': 'victron_gx', 'victron_mqtt': 'victron_ha',
                      'fronius_modbus': 'fronius', 'fronius': 'fronius_modbus'}
+# Integration -> wallbox plugin for that charger.
+WALLBOX_PLATFORMS = {'nrgkick': 'nrgkick', 'goecharger_api2': 'goe_http_v2', 'goecharger': 'goe_http_v2'}
 DEFAULTS = {'battery': 'generic', 'inverter': 'generic', 'wallbox': 'none'}
 
 
@@ -47,9 +50,18 @@ def detected_storage(hass, suggestions, registry):
                  if platform in platforms and plugin in registry), None)
 
 
+def detected_wallbox(hass, registry):
+    """The wallbox plugin of a charger integration of this Home Assistant, or None."""
+    platforms = {row.platform for row in er.async_get(hass).entities.values()}
+    return next((plugin for platform, plugin in WALLBOX_PLATFORMS.items()
+                 if platform in platforms and plugin in registry), None)
+
+
 async def async_default_plugin(hass, kind, registry, suggestions=None):
     """The preselected plugin of a new device."""
     fallback = DEFAULTS[kind] if DEFAULTS[kind] in registry else next(iter(registry))
+    if kind == 'wallbox':
+        return detected_wallbox(hass, registry) or fallback
     if kind != 'battery':
         return fallback
     if suggestions is None:

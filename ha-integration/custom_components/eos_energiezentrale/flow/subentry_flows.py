@@ -1,10 +1,20 @@
 """Add, change and remove devices on the integration page (config subentries).
 
 Each storage, PV inverter, vehicle and household appliance is a subentry
-(``bridge/configuration.py``). Adding asks only what the device needs; "reconfigure" opens a
-small menu: basics, measurements and control. Every change is checked against the whole
-configuration, as the setup of the entry would check it, before anything is saved. Device ids
-derive from the name once and never change, so devices and entities keep their identity.
+(``bridge/configuration.py``). A device is added in small pages, each with one or two sentences
+what it is for; the first setup runs the same pages embedded (``guided_setup.py``):
+
+- storage / PV inverter: which device → key data → measurements → control (a menu of the control
+  styles the plugin supports, then a page with only that style's fields; for the generic battery
+  the mapping of its modes),
+- vehicle: key data → data source → wallbox → control of the wallbox,
+- household appliance: device → consumption → time window → switching.
+
+Entities are suggested from the energy dashboard and from the devices of the matching
+integration (``device_pages.py``). "Reconfigure" opens a menu of the same pages; each page saves
+on its own. Every change is checked against the whole configuration, as the setup of the entry
+would check it, before anything is saved. Device ids derive from the name once and never change,
+so devices and entities keep their identity; the stored data keeps its format.
 """
 import json
 import logging
@@ -25,10 +35,19 @@ from ..energy.control.appliances import (
 from ..energy.control.devices import DeviceSite, REGISTRIES, device_rows
 from ..energy.control.drivers import WALLBOX_DRIVERS
 from ..energy.sdk.failures import BackendError
+from ..energy.sdk.values import number as numeric
 from .config_logging import configuration_failure, configuration_success
+from .device_pages import (
+    CAR_PLATFORMS, HINTS, MAPPED, Hint, MODES, PLUGIN_PLATFORMS, STYLE_KEYS, appliance_hint, best_entity, candidates,
+    control_styles, current_style, page_fields, sibling, style_fields, suggest_fields, suggest_mode_map, uses_mapping,
+)
+from .energy_prefs import async_suggestions
 from .menus import show_menu
 from .plugin_choice import async_default_plugin, async_plugin_choices
-from .plugin_forms import configured, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input
+from .plugin_forms import (
+    configured, page_errors, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input,
+)
+from .translations import _translations, flow_language
 from .validation import validate_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,6 +57,10 @@ APPLIANCE_ERRORS = frozenset({'invalid_appliance', 'invalid_entity', 'entity_req
                               'window_too_short', 'entity_in_use', 'too_many_appliances', 'appliance_running',
                               'appliances_unreadable'})
 RECONFIGURE = ('basics', 'measurements', 'control')
+# Plugins whose optional fields are suggested too, because a control style needs them.
+SUGGESTED_OPTIONAL = {'victron_ha': ('grid',), 'victron_gx': ('grid',)}
+# Release limits of a Victron: today's value of the limit entity they restore.
+RELEASE_FROM = {'release_charge_limit': 'charge_limit', 'release_discharge_limit': 'discharge_limit'}
 
 
 def slug(name, taken, fallback):
@@ -71,13 +94,41 @@ def optional(key, value):
     return vol.Optional(key, description={'suggested_value': value} if value else {})
 
 
+def default_name(language, kind):
+    """The name a new device of ``kind`` is offered (file access: executor)."""
+    for code in (language, 'en'):
+        label = _translations(code).get('selector', {}).get('device_default_name', {}).get('options', {}).get(kind)
+        if label:
+            return label
+    return ''
+
+
+def entities_of(rows):
+    """Entity ids a list of device rows uses (plugin parameters and vehicle sensors)."""
+    found = set()
+    for row in rows:
+        for key in ('parameters', 'wallbox_parameters'):
+            values = row.get(key) if isinstance(row.get(key), dict) else {}
+            found |= {value for value in values.values() if isinstance(value, str) and '.' in value}
+        found |= {row[key] for key in ('soc_entity', 'range_entity', 'connected_entity')
+                  if isinstance(row.get(key), str) and row[key]}
+    return found
+
+
 class DeviceFlow(ConfigSubentryFlow):
-    """Common steps of the device subentries; ``self.data`` is the row being edited."""
+    """Common steps of the device subentries; ``self.data`` is the row being edited.
+
+    ``sequence`` is set while the pages are gone through in order (adding a device, or after
+    another plugin was chosen); otherwise each page saves on its own.
+    """
     kind = None
+    # Suggestions of the energy dashboard (``flow/energy_prefs.py``); read when first needed if None.
+    suggestions = None
 
     def __init__(self):
         self.data = {}
         self.subentry = None
+        self.sequence = False
 
     # Configuration ------------------------------------------------------------------------------
     @property
@@ -117,11 +168,28 @@ class DeviceFlow(ConfigSubentryFlow):
     def taken_ids(self, kinds):
         return {row.get('id') for kind in kinds for row in subentry_rows(self.others(), kind)}
 
+    def taken_entities(self):
+        """Entities other devices already use; they are not suggested again."""
+        rows = [dict(subentry.data) for subentry in self.others().values()]
+        return entities_of(rows)
+
+    async def dashboard(self):
+        if self.suggestions is None:
+            self.suggestions = await async_suggestions(self.hass)
+        return self.suggestions or {}
+
+    async def name_suggestion(self, kind):
+        return await self.hass.async_add_executor_job(default_name, flow_language(self), kind)
+
     # Reconfigure --------------------------------------------------------------------------------
     async def async_step_reconfigure(self, user_input=None):
         self.subentry = self._get_reconfigure_subentry()
         self.data = self.loaded(dict(self.subentry.data))
-        return await show_menu(self, ('config_subentries', self._subentry_type), 'reconfigure', list(RECONFIGURE))
+        return await show_menu(self, ('config_subentries', self._subentry_type), 'reconfigure',
+                               list(self.reconfigure_options()))
+
+    def reconfigure_options(self):
+        return RECONFIGURE
 
     def loaded(self, data):
         return data
@@ -144,8 +212,7 @@ def _new_subentry(kind, row):
 class StorageFlow(DeviceFlow):
     """A storage (battery) of the device list; ``InverterFlow`` the same for a PV inverter."""
     kind = 'battery'
-    # Suggestions of the energy dashboard (``flow/energy_prefs.py``); read when the form opens if None.
-    suggestions = None
+    STEPS = ('user', 'basics', 'measurements', 'control', *(f'control_{key}' for key in STYLE_KEYS), 'mode_map')
 
     def __init__(self):
         super().__init__()
@@ -154,6 +221,10 @@ class StorageFlow(DeviceFlow):
     @property
     def registry(self):
         return REGISTRIES[self.kind]
+
+    @property
+    def factory(self):
+        return self.registry[self.data['plugin']]
 
     def loaded(self, data):
         legacy = legacy_storage(data)
@@ -167,114 +238,235 @@ class StorageFlow(DeviceFlow):
         self.extra = tuple((STORAGE if row['kind'] == 'battery' else INVERTER, row) for row in rows[1:])
         return first
 
-    async def async_step_user(self, user_input=None):
-        errors = {}
-        if user_input is not None:
-            plugin, name = user_input.get('plugin'), str(user_input.get('name', '')).strip()
-            if plugin not in self.registry:
-                configuration_failure(self, 'device_plugin', ValueError('Invalid plugin selection'))
-                return self.async_abort(reason='invalid_plugin')
-            if not 1 <= len(name) <= 60:
-                errors['name'] = 'invalid_name'
-            else:
-                taken = self.taken_ids((STORAGE, INVERTER))
-                self.data = {'id': slug(name, taken, 'device'), 'name': name, 'kind': self.kind, 'plugin': plugin,
-                             'parameters': {}, 'grid_source': False}
-                if self.kind == 'battery':
-                    self.data.update(capacity_wh=0, charge_w=self.entry_value('battery_charge_w'),
-                                     discharge_w=self.entry_value('battery_discharge_w'))
-                return await self.async_step_device()
-        shown = (user_input or {}).get('plugin')
-        if shown not in self.registry:
-            shown = await async_default_plugin(self.hass, self.kind, self.registry, self.suggestions)
-        return self.async_show_form(step_id='user', errors=errors, data_schema=vol.Schema({
-            vol.Required('name', default=(user_input or {}).get('name', '')): text(),
-            vol.Required('plugin', default=shown):
-                choice(await async_plugin_choices(self, self.kind, self.registry, False))}))
+    def reconfigure_options(self):
+        return RECONFIGURE if control_styles(self.factory) else RECONFIGURE[:2]
 
     def entry_value(self, key):
         return global_options(self.entry)[key]
 
-    async def async_step_device(self, user_input=None):
-        """Everything else of a new device in one form."""
-        return await self.edit('device', ('capacity', 'parameters', 'control'), user_input)
+    # 1. Which device ----------------------------------------------------------------------------
+    async def async_step_user(self, user_input=None):
+        if user_input is not None:
+            plugin = user_input.get('plugin')
+            if plugin not in self.registry:
+                configuration_failure(self, 'device_plugin', ValueError('Invalid plugin selection'))
+                return self.async_abort(reason='invalid_plugin')
+            self.data = {'id': '', 'name': '', 'kind': self.kind, 'plugin': plugin, 'parameters': {}, 'grid_source': False}
+            if self.kind == 'battery':
+                self.data.update(capacity_wh=0, charge_w=self.entry_value('battery_charge_w'),
+                                 discharge_w=self.entry_value('battery_discharge_w'))
+            self.sequence = True
+            return await self.async_step_basics()
+        shown = await async_default_plugin(self.hass, self.kind, self.registry, await self.dashboard())
+        return self.async_show_form(step_id='user', data_schema=vol.Schema({
+            vol.Required('plugin', default=shown): choice(await async_plugin_choices(self, self.kind, self.registry, False))}))
 
+    # 2. Key data --------------------------------------------------------------------------------
     async def async_step_basics(self, user_input=None):
         errors = {}
         if user_input is not None:
-            plugin, name = user_input.get('plugin'), str(user_input.get('name', '')).strip()
+            plugin = user_input.get('plugin', self.data['plugin']) if self.subentry is not None else self.data['plugin']
+            name = str(user_input.get('name', '')).strip()
             if plugin not in self.registry:
                 return self.async_abort(reason='invalid_plugin')
             if not 1 <= len(name) <= 60:
                 errors['name'] = 'invalid_name'
             else:
-                changed = plugin != self.data['plugin']
-                self.data = {**self.data, 'name': name, 'plugin': plugin,
-                             **({'parameters': {}} if changed else {})}
-                if self.kind == 'battery':
-                    self.data['capacity_wh'] = round(user_input.get('capacity_kwh', 0) * 1000)
-                if changed:
+                data = {**self.data, 'name': name}
+                if not data.get('id'):
+                    data['id'] = slug(name, self.taken_ids((STORAGE, INVERTER)), 'device')
+                if plugin != data['plugin']:
                     # Another plugin needs its own connection and entities.
-                    return await self.async_step_measurements()
-                errors = await self.checked(self.data, 'device_basics', plugin, self.extra)
-                if not errors:
-                    return self.save(self.data, name, self.extra)
-        fields = {vol.Required('name', default=self.data.get('name', '')): text(),
-                  vol.Required('plugin', default=self.data['plugin']):
-                      choice(await async_plugin_choices(self, self.kind, self.registry, False))}
-        if self.kind == 'battery':
-            fields[vol.Required('capacity_kwh', default=self.data.get('capacity_wh', 0) / 1000)] = number(0, 1000, 0.1, 'kWh')
-        return self.async_show_form(step_id='basics', data_schema=vol.Schema(fields), errors=errors)
-
-    async def async_step_measurements(self, user_input=None):
-        return await self.edit('measurements', ('parameters',), user_input)
-
-    async def async_step_control(self, user_input=None):
-        return await self.edit('control', ('control',), user_input)
-
-    async def edit(self, step, parts, user_input):
-        factory = self.registry[self.data['plugin']]
-        errors = {}
-        submitted = {}
-        if user_input is not None:
-            data = dict(self.data)
-            try:
-                if 'capacity' in parts and self.kind == 'battery':
-                    data['capacity_wh'] = round(user_input.get('capacity_kwh', 0) * 1000)
-                if 'parameters' in parts:
-                    submitted = plugin_input(factory, user_input)
-                    data['parameters'] = configured(factory, submitted)
-                if 'control' in parts:
-                    data['grid_source'] = user_input.get('grid_source', False) is True
-                    if self.kind == 'battery':
-                        data.update(charge_w=user_input['charge_w'], discharge_w=user_input['discharge_w'])
-                DeviceSite(None, json.loads(self.candidate(data, self.extra)['devices']))
-            except (ValueError, TypeError, KeyError) as error:
-                configuration_failure(self, 'device_parameters', error, factory.info.identifier)
-                errors = plugin_field_errors(factory, submitted, error)
-            if not errors:
-                errors = await self.checked(data, 'device_parameters', factory.info.identifier, self.extra)
-            if not errors:
+                    data.update(plugin=plugin, parameters={})
+                    self.sequence = True
+                if self.kind == 'battery':
+                    data.update(capacity_wh=round(float(user_input.get('capacity_kwh', 0) or 0) * 1000),
+                                charge_w=round(float(user_input.get('charge_kw', 0) or 0) * 1000),
+                                discharge_w=round(float(user_input.get('discharge_kw', 0) or 0) * 1000))
                 self.data = data
-                return self.save(data, data['name'], self.extra)
+                if self.sequence:
+                    return await self.async_step_measurements()
+                errors = await self.checked(data, 'device_basics', plugin, self.extra)
+                if not errors:
+                    return self.save(data, name, self.extra)
         shown = {**self.data, **(user_input or {})}
-        fields = {}
-        if 'capacity' in parts and self.kind == 'battery':
+        name = shown.get('name') or await self.name_suggestion(self.kind)
+        fields = {vol.Required('name', default=name): text()}
+        if self.subentry is not None:
+            fields[vol.Required('plugin', default=self.data['plugin'])] = choice(
+                await async_plugin_choices(self, self.kind, self.registry, False))
+        if self.kind == 'battery':
             size = shown.get('capacity_kwh', self.data.get('capacity_wh', 0) / 1000)
-            if step == 'device' and not size:
-                # A new storage of unknown size: no made-up default, the data sheet names it.
-                fields[vol.Required('capacity_kwh')] = number(0.1, 1000, 0.1, 'kWh')
+            if not size and self.subentry is None:
+                # A new storage of unknown size: no made-up default, the dashboard or the data sheet names it.
+                found = (await self.dashboard()).get('battery_capacity_kwh')
+                fields[vol.Required('capacity_kwh', description={'suggested_value': found} if found else {})] = \
+                    number(0.1, 1000, 0.1, 'kWh')
             else:
                 fields[vol.Required('capacity_kwh', default=size)] = number(0, 1000, 0.1, 'kWh')
-        if 'parameters' in parts:
-            fields.update(plugin_fields(factory, submitted if user_input is not None else self.data['parameters']))
-        if 'control' in parts:
-            fields[vol.Required('grid_source', default=shown.get('grid_source', False))] = selector.BooleanSelector()
-            if self.kind == 'battery':
-                for key in ('charge_w', 'discharge_w'):
-                    fields[vol.Required(key, default=shown.get(key, 0))] = number(0, 1000000, 1, 'W')
-        return self.async_show_form(step_id=step, data_schema=vol.Schema(fields), errors=errors)
+            for key in ('charge', 'discharge'):
+                value = shown.get(f'{key}_kw', (self.data.get(f'{key}_w') or 0) / 1000)
+                fields[vol.Required(f'{key}_kw', default=value)] = number(0, 1000, 0.1, 'kW')
+        return self.async_show_form(step_id='basics', data_schema=vol.Schema(fields), errors=errors)
 
+    # 3. Measurements ----------------------------------------------------------------------------
+    async def async_step_measurements(self, user_input=None):
+        factory = self.factory
+        shown = page_fields(factory, 'measurements')
+        errors, submitted = {}, None
+        if user_input is not None:
+            submitted = plugin_input(factory, user_input, shown)
+            data = {**self.data, 'parameters': {**self.data['parameters'], **submitted},
+                    'grid_source': user_input.get('grid_source', False) is True}
+            if self.sequence and control_styles(factory):
+                errors = page_errors(factory, data['parameters'], shown)
+                if not errors:
+                    self.data = data
+                    return await self.async_step_control()
+            else:
+                errors, result = await self.complete(data, shown)
+                if result is not None:
+                    return result
+        values = submitted if submitted is not None else self.data['parameters']
+        suggestions = await self.entity_suggestions(shown, values) if self.sequence else {}
+        fields = plugin_fields(factory, values, shown, suggestions)
+        grid = (user_input or {}).get('grid_source', self.data.get('grid_source', False))
+        fields[vol.Required('grid_source', default=grid is True)] = selector.BooleanSelector()
+        return self.async_show_form(step_id='measurements', data_schema=vol.Schema(fields), errors=errors)
+
+    # 4. Control ---------------------------------------------------------------------------------
+    async def async_step_control(self, user_input=None):
+        styles = control_styles(self.factory)
+        if not styles:
+            return self.async_abort(reason='no_control')
+        if len(styles) == 1:
+            return await self.style_step(styles[0].key)
+        current = current_style(self.factory, self.data['parameters']) if self.subentry is not None else None
+        options = [f'control_{style.key}' for style in styles]
+        if current is not None:
+            # The style in use comes first.
+            options.sort(key=lambda option: option != f'control_{current.key}')
+        return await show_menu(self, ('config_subentries', self._subentry_type), 'control', options)
+
+    async def async_step_control_observe(self, user_input=None):
+        return await self.style_step('observe', user_input)
+
+    async def async_step_control_modes(self, user_input=None):
+        return await self.style_step('modes', user_input)
+
+    async def async_step_control_setpoint(self, user_input=None):
+        return await self.style_step('setpoint', user_input)
+
+    async def async_step_control_remote(self, user_input=None):
+        return await self.style_step('remote', user_input)
+
+    async def async_step_control_device(self, user_input=None):
+        return await self.style_step('device', user_input)
+
+    async def style_step(self, key, user_input=None):
+        factory = self.factory
+        style = next((row for row in control_styles(factory) if row.key == key), None)
+        if style is None:
+            return self.async_abort(reason='invalid_plugin')
+        shown = style_fields(factory, style)
+        errors, submitted = {}, None
+        if user_input is not None:
+            submitted = plugin_input(factory, user_input, shown)
+            data = {**self.data, 'parameters': {**self.data['parameters'], **dict(style.fixed), **submitted}}
+            if uses_mapping(factory, style):
+                errors = page_errors(factory, data['parameters'], shown)
+                if not errors:
+                    self.data = data
+                    return await self.async_step_mode_map()
+            else:
+                errors, result = await self.complete(data, shown)
+                if result is not None:
+                    return result
+        values = submitted if submitted is not None else self.data['parameters']
+        suggestions = await self.entity_suggestions(shown, values, style.fields) if self.sequence else {}
+        for target, source in RELEASE_FROM.items():
+            if any(field.key == target for field in shown) and values.get(target) is None:
+                state = self.hass.states.get(values.get(source) or suggestions.get(source) or '')
+                if state is not None and numeric(state.state) is not None:
+                    suggestions[target] = float(state.state)
+        return self.async_show_form(step_id=f'control_{key}', errors=errors,
+                                    data_schema=vol.Schema(plugin_fields(factory, values, shown, suggestions)))
+
+    async def async_step_mode_map(self, user_input=None):
+        """Which option of the mode selection stands for which battery mode (generic battery)."""
+        factory = self.factory
+        parameters = self.data['parameters']
+        entity_id = parameters.get('mode') or ''
+        state = self.hass.states.get(entity_id)
+        options = [str(option) for option in (state.attributes.get('options') or [])] if state is not None else []
+        current = parameters.get(MAPPED)
+        if isinstance(current, str):
+            try:
+                current = json.loads(current)
+            except ValueError:
+                current = None
+        if not isinstance(current, dict):
+            current = next(field.default for field in factory.configuration if field.key == MAPPED)
+        errors = {}
+        if user_input is not None:
+            mapping = {mode: str(user_input.get(mode) or '').strip() for mode in MODES}
+            wrong = next((mode for mode in MODES if not mapping[mode] or options and mapping[mode] not in options), None)
+            if wrong is not None:
+                errors[wrong] = 'pick_choice'
+            else:
+                errors, result = await self.complete({**self.data, 'parameters': {**parameters, MAPPED: mapping}}, ())
+                if result is not None:
+                    return result
+            current = mapping
+        if options:
+            shown = current if set(current.values()) <= set(options) else suggest_mode_map(options)
+            control = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=options, mode=selector.SelectSelectorMode.DROPDOWN))
+        else:
+            # The selection cannot be read now: its option names are typed as they are shown in Home Assistant.
+            shown, control = current, text()
+        fields = {vol.Required(mode, description={'suggested_value': shown[mode]} if shown.get(mode) else {}): control
+                  for mode in MODES}
+        return self.async_show_form(step_id='mode_map', data_schema=vol.Schema(fields), errors=errors,
+                                    description_placeholders={'entity': entity_id or '–'})
+
+    # Checking and suggestions -------------------------------------------------------------------
+    async def complete(self, data, shown):
+        """Check the whole device and save it: (errors, None) or ({}, result)."""
+        factory = self.registry[data['plugin']]
+        try:
+            data = {**data, 'parameters': configured(factory, data['parameters'])}
+            DeviceSite(None, json.loads(self.candidate(data, self.extra)['devices']))
+        except (ValueError, TypeError, KeyError) as error:
+            configuration_failure(self, 'device_parameters', error, factory.info.identifier)
+            return plugin_field_errors(factory, data['parameters'], error, shown), None
+        errors = await self.checked(data, 'device_parameters', factory.info.identifier, self.extra)
+        if errors:
+            return errors, None
+        self.data = data
+        return {}, self.save(data, data['name'], self.extra)
+
+    async def entity_suggestions(self, shown, values, needed=()):
+        """Entities for the empty fields of a page that the device needs (required or for the style)."""
+        found = await self.dashboard()
+        plugin = self.data['plugin']
+        wanted = [field for field in shown if field.kind == 'entity' and (
+            field.required or field.key in needed or field.key in SUGGESTED_OPTIONAL.get(plugin, ()))]
+        if not wanted:
+            return {}
+        anchors = [found[key] for key in ('battery_soc', 'battery_power') if found.get(key)] if self.kind == 'battery' else []
+        taken = self.taken_entities()
+        preset = {}
+        soc = found.get('battery_soc')
+        if self.kind == 'battery' and soc and soc not in taken and any(field.key == 'soc' for field in wanted) \
+                and not values.get('soc'):
+            preset['soc'] = soc
+        if 'grid' in SUGGESTED_OPTIONAL.get(plugin, ()) and not values.get('grid'):
+            grid = global_options(self.entry).get('grid_entity')
+            if grid and grid not in taken:
+                preset['grid'] = grid
+        pool = candidates(self.hass, anchors, PLUGIN_PLATFORMS.get(plugin, ()))
+        return {**suggest_fields(self.hass, wanted, {**values, **preset}, pool, taken), **preset}
 
 
 class InverterFlow(StorageFlow):
@@ -283,38 +475,117 @@ class InverterFlow(StorageFlow):
 
 class VehicleFlow(DeviceFlow):
     """A vehicle: with its own wallbox it is a charging point, without one it charges at another."""
+    STEPS = ('user', 'basics', 'measurements', 'wallbox', 'control')
 
-    def __init__(self):
-        super().__init__()
-        self.adding = False
+    def reconfigure_options(self):
+        return ('basics', 'measurements', 'wallbox', *(('control',) if self.data.get('wallbox_type', 'none') != 'none' else ()))
 
+    # 1. Key data --------------------------------------------------------------------------------
     async def async_step_user(self, user_input=None):
+        if not self.sequence:
+            self.data = {'id': '', 'name': '', 'wallbox_type': 'none', 'wallbox_parameters': {}, 'capacity_wh': 60000,
+                         'charging_efficiency': 0.9, 'max_current_a': 16, 'max_phases': 3,
+                         'soc_entity': '', 'soc_scale': 'percent', 'range_entity': '', 'connected_entity': ''}
+            self.sequence = True
+        return await self.basics('user', user_input)
+
+    async def async_step_basics(self, user_input=None):
+        return await self.basics('basics', user_input)
+
+    async def basics(self, step, user_input):
         errors = {}
         if user_input is not None:
-            name, wallbox = str(user_input.get('name', '')).strip(), user_input.get('wallbox_type')
-            if wallbox not in WALLBOX_DRIVERS:
-                configuration_failure(self, 'vehicle_plugin', ValueError('Invalid wallbox selection'))
-                return self.async_abort(reason='invalid_plugin')
+            name = str(user_input.get('name', '')).strip()
             if not 1 <= len(name) <= 60:
                 errors['name'] = 'invalid_name'
             else:
-                taken = self.taken_ids((VEHICLE,))
-                self.data = {'id': slug(name, taken, 'vehicle'), 'name': name, 'wallbox_type': wallbox,
-                             'wallbox_parameters': {}, 'capacity_wh': round(user_input.get('capacity_kwh', 60) * 1000),
-                             'charging_efficiency': 0.9, 'max_current_a': 16, 'max_phases': 3,
-                             'soc_entity': '', 'soc_scale': 'percent', 'range_entity': '', 'connected_entity': ''}
-                if wallbox != 'none':
-                    self.data['resource'] = self.new_resource()
-                self.adding = True
-                return await self.async_step_measurements()
-        return self.async_show_form(step_id='user', errors=errors, data_schema=await self.basics_schema(user_input or {
-            'name': 'E-Auto', 'wallbox_type': 'none', 'capacity_kwh': 60}))
+                data = {**self.data, 'name': name, 'capacity_wh': round(float(user_input.get('capacity_kwh', 60)) * 1000)}
+                if not data.get('id'):
+                    data['id'] = slug(name, self.taken_ids((VEHICLE,)), 'vehicle')
+                self.data = data
+                if self.sequence:
+                    return await self.async_step_measurements()
+                errors = await self.checked(data, 'vehicle_basics', data.get('wallbox_type'))
+                if not errors:
+                    return self.save_vehicle()
+        name = (user_input or {}).get('name') or self.data.get('name') or await self.name_suggestion('vehicle')
+        capacity = (user_input or {}).get('capacity_kwh', self.data.get('capacity_wh', 60000) / 1000)
+        return self.async_show_form(step_id=step, errors=errors, data_schema=vol.Schema({
+            vol.Required('name', default=name): text(),
+            vol.Required('capacity_kwh', default=capacity): number(1, 300, 0.1, 'kWh')}))
 
-    async def basics_schema(self, shown):
+    # 2. Data source -----------------------------------------------------------------------------
+    async def async_step_measurements(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            data = {**self.data, **{key: user_input.get(key, '') or '' for key in ('soc_entity', 'range_entity', 'connected_entity')},
+                    'soc_scale': user_input.get('soc_scale', self.data.get('soc_scale', 'percent'))}
+            if self.sequence:
+                self.data = data
+                return await self.async_step_wallbox()
+            errors = await self.checked(data, 'vehicle_measurements', data.get('wallbox_type'))
+            if not errors:
+                self.data = data
+                return self.save_vehicle()
+        shown = dict(self.data)
+        if self.sequence:
+            shown.update({key: value for key, value in (await self.car_suggestions()).items() if not shown.get(key)})
+        return self.async_show_form(step_id='measurements', errors=errors, data_schema=vol.Schema({
+            optional('soc_entity', shown.get('soc_entity')): entity(('sensor',)),
+            vol.Required('soc_scale', default=shown.get('soc_scale', 'percent')): choice(['percent', 'factor'], 'soc_scale'),
+            optional('range_entity', shown.get('range_entity')): entity(('sensor',)),
+            optional('connected_entity', shown.get('connected_entity')): entity(('binary_sensor', 'sensor', 'input_boolean')),
+        }))
+
+    async def car_suggestions(self):
+        """State of charge, range and plug of a car integration; never the house battery."""
+        found = await self.dashboard()
+        taken = self.taken_entities() | {value for key, value in found.items() if key.startswith('battery_') and isinstance(value, str)}
+        pool = candidates(self.hass, (), CAR_PLATFORMS)
+        result = {}
+        for key, domains in (('soc_entity', ('sensor',)), ('range_entity', ('sensor',)),
+                             ('connected_entity', ('binary_sensor',))):
+            hint = HINTS[key]
+            if key == 'soc_entity' and not any(entry.split('.', 1)[0] == 'sensor' and self._car(entry) for entry in pool):
+                # Without a car integration only sensors named for a vehicle are suggested.
+                hint = Hint('battery', ('%',), ('fahrzeug', 'vehicle', 'car', 'auto', 'ev_'))
+            entity_id = best_entity(self.hass, hint, domains, pool, taken | set(result.values()))
+            if entity_id is not None:
+                result[key] = entity_id
+        return result
+
+    def _car(self, entity_id):
+        from homeassistant.helpers import entity_registry as er
+        entry = er.async_get(self.hass).async_get(entity_id)
+        return entry is not None and entry.platform in CAR_PLATFORMS
+
+    # 3. Wallbox ---------------------------------------------------------------------------------
+    async def async_step_wallbox(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            wallbox = user_input.get('wallbox_type')
+            if wallbox not in WALLBOX_DRIVERS:
+                configuration_failure(self, 'vehicle_plugin', ValueError('Invalid wallbox selection'))
+                return self.async_abort(reason='invalid_plugin')
+            data = dict(self.data)
+            if wallbox != data.get('wallbox_type'):
+                data.update(wallbox_type=wallbox, wallbox_parameters={})
+            if wallbox == 'none':
+                data.pop('resource', None)
+                errors = await self.checked(data, 'vehicle_basics', wallbox)
+                if not errors:
+                    self.data = data
+                    return self.save_vehicle()
+            else:
+                self.data = data
+                self.data.setdefault('resource', self.new_resource())
+                return await self.async_step_control()
+        shown = self.data.get('wallbox_type', 'none')
+        if self.subentry is None and shown == 'none':
+            shown = await async_default_plugin(self.hass, 'wallbox', WALLBOX_DRIVERS)
         choices = await async_plugin_choices(self, 'wallbox', WALLBOX_DRIVERS)
-        return vol.Schema({vol.Required('name', default=shown.get('name', '')): text(),
-                           vol.Required('wallbox_type', default=shown.get('wallbox_type', 'none')): choice(choices),
-                           vol.Required('capacity_kwh', default=shown.get('capacity_kwh', 60)): number(1, 300, 0.1, 'kWh')})
+        return self.async_show_form(step_id='wallbox', errors=errors, data_schema=vol.Schema({
+            vol.Required('wallbox_type', default=shown): choice(choices)}))
 
     def new_resource(self):
         """A new EOS resource id for this vehicle; the setup creates it in EOS."""
@@ -322,51 +593,7 @@ class VehicleFlow(DeviceFlow):
         taken = {options.get('battery_resource')} | {row.get('resource') for row in subentry_rows(self.others(), VEHICLE)}
         return next(f'ev{index}' for index in range(1, 100) if f'ev{index}' not in taken)
 
-    async def async_step_basics(self, user_input=None):
-        errors = {}
-        if user_input is not None:
-            name, wallbox = str(user_input.get('name', '')).strip(), user_input.get('wallbox_type')
-            if wallbox not in WALLBOX_DRIVERS:
-                return self.async_abort(reason='invalid_plugin')
-            if not 1 <= len(name) <= 60:
-                errors['name'] = 'invalid_name'
-            else:
-                changed = wallbox != self.data.get('wallbox_type')
-                self.data = {**self.data, 'name': name, 'wallbox_type': wallbox,
-                             'capacity_wh': round(user_input.get('capacity_kwh', 60) * 1000)}
-                if changed:
-                    self.data['wallbox_parameters'] = {}
-                    if wallbox == 'none':
-                        self.data.pop('resource', None)
-                    else:
-                        self.data.setdefault('resource', self.new_resource())
-                        return await self.async_step_control()
-                errors = await self.checked(self.data, 'vehicle_basics', wallbox)
-                if not errors:
-                    return self.save_vehicle()
-        shown = {'name': self.data.get('name', ''), 'wallbox_type': self.data.get('wallbox_type', 'none'),
-                 'capacity_kwh': self.data.get('capacity_wh', 60000) / 1000}
-        return self.async_show_form(step_id='basics', errors=errors, data_schema=await self.basics_schema(shown))
-
-    async def async_step_measurements(self, user_input=None):
-        errors = {}
-        if user_input is not None:
-            data = {**self.data, **{key: user_input.get(key, '') or '' for key in ('soc_entity', 'range_entity', 'connected_entity')},
-                    'soc_scale': user_input.get('soc_scale', self.data.get('soc_scale', 'percent'))}
-            if self.adding and data['wallbox_type'] != 'none':
-                self.data = data
-                return await self.async_step_control()
-            errors = await self.checked(data, 'vehicle_measurements', data.get('wallbox_type'))
-            if not errors:
-                self.data = data
-                return self.save_vehicle()
-        return self.async_show_form(step_id='measurements', errors=errors, data_schema=vol.Schema({
-            optional('soc_entity', self.data.get('soc_entity')): entity(('sensor',)),
-            vol.Required('soc_scale', default=self.data.get('soc_scale', 'percent')): choice(['percent', 'factor'], 'soc_scale'),
-            optional('range_entity', self.data.get('range_entity')): entity(('sensor',)),
-            optional('connected_entity', self.data.get('connected_entity')): entity(('binary_sensor', 'sensor', 'input_boolean')),
-        }))
-
+    # 4. Control of the wallbox ------------------------------------------------------------------
     async def async_step_control(self, user_input=None):
         wallbox = self.data.get('wallbox_type', 'none')
         if wallbox == 'none':
@@ -393,7 +620,13 @@ class VehicleFlow(DeviceFlow):
             if not errors:
                 self.data = data
                 return self.save_vehicle()
-        fields = plugin_fields(factory, submitted if submitted is not None else self.data.get('wallbox_parameters', {}))
+        values = submitted if submitted is not None else self.data.get('wallbox_parameters', {})
+        suggestions = {}
+        if self.sequence:
+            wanted = [field for field in factory.configuration if field.kind == 'entity' and field.required]
+            pool = candidates(self.hass, (), PLUGIN_PLATFORMS.get(wallbox, ()))
+            suggestions = suggest_fields(self.hass, wanted, values, pool, self.taken_entities())
+        fields = plugin_fields(factory, values, None, suggestions)
         fields[vol.Required('max_current_a', default=self.data.get('max_current_a', 16))] = number(6, 32, 1, 'A')
         fields[vol.Required('max_phases', default=str(self.data.get('max_phases', 3)))] = choice(['1', '3'], 'phases')
         fields[vol.Required('resource', default=self.data.get('resource', resources[0]))] = choice(resources)
@@ -430,17 +663,26 @@ def _eos_vehicles(options):
     return [name for name in vehicles if isinstance(name, str) and DEVICE_ID.fullmatch(name)] if isinstance(vehicles, dict) else []
 
 
+# Pages of a household appliance and the order they are gone through when it is added.
+APPLIANCE_PAGES = ('basics', 'measurements', 'window', 'control')
+
+
 class ApplianceFlow(ConfigSubentryFlow):
     """A household appliance; its settings are stored by the running integration (panel file)."""
+    STEPS = ('user', 'basics', 'measurements', 'window', 'control')
 
     def __init__(self):
         self.config = {}
         self.subentry = None
+        self.sequence = False
 
     @property
     def coordinator(self):
         coordinator = getattr(self._get_entry(), 'runtime_data', None)
         return coordinator if getattr(coordinator, 'appliance_entries', None) is not None else None
+
+    def available(self):
+        return self.coordinator is not None
 
     def stored(self, identity):
         coordinator = self.coordinator
@@ -448,13 +690,18 @@ class ApplianceFlow(ConfigSubentryFlow):
         return next((row for row in appliance_rows(coordinator.data if coordinator else None) or ()
                      if row['id'] == identity), None)
 
+    @staticmethod
+    def defaults():
+        return {'name': '', 'kind': 'dishwasher', 'entity': '', 'power_entity': '', 'energy_wh': 1000,
+                'duration_min': 120, 'window_start': '00:00', 'window_end': '00:00', 'repeat': 'request', 'auto': False}
+
     async def async_step_user(self, user_input=None):
-        if self.coordinator is None:
+        if not self.available():
             return self.async_abort(reason='not_loaded')
-        self.config = {'name': '', 'kind': 'dishwasher', 'entity': '', 'power_entity': '', 'energy_wh': 1000,
-                       'duration_min': 120, 'window_start': '00:00', 'window_end': '00:00', 'repeat': 'request',
-                       'auto': False}
-        return await self.form('user', ('basics', 'measurements', 'control'), user_input)
+        if not self.sequence:
+            self.config = self.defaults()
+            self.sequence = True
+        return await self.page('user', 'basics', user_input)
 
     async def async_step_reconfigure(self, user_input=None):
         if self.coordinator is None:
@@ -464,52 +711,89 @@ class ApplianceFlow(ConfigSubentryFlow):
         if row is None:
             return self.async_abort(reason='appliance_missing')
         self.config = {key: row[key] for key in APPLIANCE_FIELDS if key in row}
-        return await show_menu(self, ('config_subentries', APPLIANCE), 'reconfigure', list(RECONFIGURE))
+        return await show_menu(self, ('config_subentries', APPLIANCE), 'reconfigure', list(APPLIANCE_PAGES))
 
     async def async_step_basics(self, user_input=None):
-        return await self.form('basics', ('basics',), user_input)
+        return await self.page('basics', 'basics', user_input)
 
     async def async_step_measurements(self, user_input=None):
-        return await self.form('measurements', ('measurements',), user_input)
+        return await self.page('measurements', 'measurements', user_input)
+
+    async def async_step_window(self, user_input=None):
+        return await self.page('window', 'window', user_input)
 
     async def async_step_control(self, user_input=None):
-        return await self.form('control', ('control',), user_input)
+        return await self.page('control', 'control', user_input)
 
-    async def form(self, step, parts, user_input):
+    @staticmethod
+    def read(config, part, user_input):
+        config = dict(config)
+        if part == 'basics':
+            config.update(name=str(user_input.get('name', '')).strip(), kind=user_input.get('kind'))
+        elif part == 'measurements':
+            config.update(power_entity=user_input.get('power_entity') or '',
+                          energy_wh=round(float(user_input.get('energy_kwh', 1)) * 1000),
+                          duration_min=int(user_input.get('duration_min', 120)))
+        elif part == 'window':
+            config.update(window_start=str(user_input.get('window_start', '00:00'))[:5],
+                          window_end=str(user_input.get('window_end', '00:00'))[:5], repeat=user_input.get('repeat'))
+        else:
+            config.update(entity=user_input.get('entity') or '', auto=user_input.get('auto') is True)
+        return config
+
+    async def page(self, step, part, user_input):
         errors = {}
         if user_input is not None:
-            config = dict(self.config)
-            if 'basics' in parts:
-                config.update(name=str(user_input.get('name', '')).strip(), kind=user_input.get('kind'))
-            if 'measurements' in parts:
-                config.update(power_entity=user_input.get('power_entity') or '',
-                              energy_wh=round(float(user_input.get('energy_kwh', 1)) * 1000),
-                              duration_min=int(user_input.get('duration_min', 120)))
-            if 'control' in parts:
-                config.update(entity=user_input.get('entity') or '', repeat=user_input.get('repeat'),
-                              auto=user_input.get('auto') is True,
-                              window_start=str(user_input.get('window_start', '00:00'))[:5],
-                              window_end=str(user_input.get('window_end', '00:00'))[:5])
-            errors = await self.store(config)
-            if not errors:
-                return self.saved()
+            config = self.read(self.config, part, user_input)
+            if part == 'basics' and not config['name'] and config['kind'] in APPLIANCE_KINDS:
+                # Without a name the appliance is called after its kind.
+                config['name'] = await self.hass.async_add_executor_job(_appliance_name, flow_language(self), config['kind'])
+            if part == 'basics' and not 1 <= len(config['name']) <= 60:
+                errors['name'] = 'invalid_name'
+            elif part == 'basics' and config['kind'] not in APPLIANCE_KINDS:
+                errors['kind'] = 'pick_choice'
+            elif self.sequence and part != APPLIANCE_PAGES[-1]:
+                self.config = config
+                following = APPLIANCE_PAGES[APPLIANCE_PAGES.index(part) + 1]
+                return await getattr(self, f'async_step_{following}')()
+            else:
+                errors = await self.store(config)
+                if not errors:
+                    return self.saved()
             self.config = config
-        c = self.config
+        c = dict(self.config)
+        if self.sequence:
+            c.update({key: value for key, value in (await self.appliance_suggestions(part)).items() if not c.get(key)})
         fields = {}
-        if 'basics' in parts:
-            fields[vol.Required('name', default=c['name'])] = text()
+        if part == 'basics':
             fields[vol.Required('kind', default=c['kind'])] = choice(list(APPLIANCE_KINDS), 'appliance_kind')
-        if 'measurements' in parts:
+            fields[optional('name', c['name'])] = text()
+        elif part == 'measurements':
             fields[optional('power_entity', c.get('power_entity'))] = entity(('sensor',), 'power')
             fields[vol.Required('energy_kwh', default=c['energy_wh'] / 1000)] = number(0.01, 50, 0.01, 'kWh')
             fields[vol.Required('duration_min', default=c['duration_min'])] = number(STEP_MIN, MAX_DURATION_MIN, STEP_MIN, 'min')
-        if 'control' in parts:
-            fields[optional('entity', c.get('entity'))] = entity(('switch', 'input_boolean', 'button', 'input_button'))
+        elif part == 'window':
             fields[vol.Required('window_start', default=c['window_start'])] = selector.TimeSelector()
             fields[vol.Required('window_end', default=c['window_end'])] = selector.TimeSelector()
             fields[vol.Required('repeat', default=c['repeat'])] = choice(list(REPEATS), 'appliance_repeat')
+        else:
+            fields[optional('entity', c.get('entity'))] = entity(('switch', 'input_boolean', 'button', 'input_button'))
             fields[vol.Required('auto', default=c['auto'])] = selector.BooleanSelector()
         return self.async_show_form(step_id=step, data_schema=vol.Schema(fields), errors=errors)
+
+    async def appliance_suggestions(self, part):
+        """A power sensor named for the kind of appliance, and a switch on the same device."""
+        if part == 'measurements' and not self.config.get('power_entity'):
+            hint = appliance_hint(self.config.get('kind'), 'power')
+            found = best_entity(self.hass, hint, ('sensor',), candidates(self.hass)) if hint else None
+            return {'power_entity': found} if found else {}
+        if part == 'control' and not self.config.get('entity'):
+            domains = ('switch', 'input_boolean', 'button', 'input_button')
+            found = sibling(self.hass, self.config.get('power_entity'), domains, appliance_hint(self.config.get('kind')))
+            if found is None and (hint := appliance_hint(self.config.get('kind'))) is not None:
+                found = best_entity(self.hass, hint, domains, candidates(self.hass))
+            return {'entity': found} if found else {}
+        return {}
 
     async def store(self, config):
         """Save through the appliance service, like the panel; errors carry fixed reasons only."""
@@ -550,6 +834,15 @@ class ApplianceFlow(ConfigSubentryFlow):
             return self.async_abort(reason='appliance_added')
         return self.async_create_entry(title=self.config['name'], data={'appliance_id': identity},
                                        unique_id=unique_id(APPLIANCE, identity))
+
+
+def _appliance_name(language, kind):
+    """The translated name of an appliance kind as the name of a new appliance (executor)."""
+    for code in (language, 'en'):
+        label = _translations(code).get('selector', {}).get('appliance_kind', {}).get('options', {}).get(kind)
+        if label:
+            return label
+    return ''
 
 
 SUBENTRY_FLOWS = {STORAGE: StorageFlow, INVERTER: InverterFlow, VEHICLE: VehicleFlow, APPLIANCE: ApplianceFlow}
