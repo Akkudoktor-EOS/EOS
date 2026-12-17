@@ -6,8 +6,9 @@ This folder is the Home Assistant integration for EOS. It is based on
 [rafasalsa75](https://github.com/rafasalsa75). The device drivers, the control, the accounting, the
 panel, the translations and the tests are their work. Thank you!
 
-- Imported unchanged from commit `fbd76e24ba95c239cd3c076460a397b0d0fdbf4a` (2026-12-14, includes
-  release v1.1.0). The development history up to there is in the original repository.
+- Imported unchanged from commit `987eb286e4908fcc61026fad448e65a21fe0869a` (2026-12-16, after the
+  corrections of #157 to #163 and #141). The development history up to there is in the original
+  repository.
 - License: Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - Changes made here are the commits of the EOS repository that touch `ha-integration/`.
 
