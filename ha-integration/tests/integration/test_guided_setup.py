@@ -12,6 +12,7 @@ from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.energy.eos import guided
 from custom_components.eos_energiezentrale.flow.energy_prefs import suggestions
 from helpers.eos_setup import Backend
+from helpers.forms import form_fields, suggested
 from helpers.homeassistant import HomeAssistantCase
 
 ROOT = 'custom_components.eos_energiezentrale.'
@@ -86,11 +87,13 @@ class GuidedSetup(HomeAssistantCase):
         # Battery of the energy dashboard.
         self.assertEqual(result['data_schema'].schema[fields['capacity_kwh']].__class__.__name__, 'NumberSelector')
         self.assertEqual(fields['capacity_kwh'].default(), 10.2)
-        self.assertEqual(fields['parameters'].default()['soc'], 'sensor.battery_soc')
-        # As the form sends it: its defaults with the entities picked.
-        parameters = {**fields['parameters'].default(), **GENERIC}
-        return await self.step(result, {'capacity_kwh': 10.2, 'parameters': parameters, 'grid_source': False,
-                                        'charge_w': 5000, 'discharge_w': 5000})
+        shown = form_fields(result)
+        self.assertEqual(suggested(shown['soc'][0]), 'sensor.battery_soc')
+        # As the form sends it: its defaults with the entities picked, the optional ones left empty.
+        defaults = {key: suggested(marker) for key, (marker, _) in shown.items() if suggested(marker) is not None}
+        advanced = {key: defaults.pop(key) for key in ('mode_map',)}
+        return await self.step(result, {**defaults, **GENERIC, 'advanced': advanced, 'capacity_kwh': 10.2,
+                                        'grid_source': False, 'charge_w': 5000, 'discharge_w': 5000})
 
     async def add_vehicle(self, result):
         result = await self.step(result, {'next_step_id': 'vehicle_user'})
@@ -100,8 +103,9 @@ class GuidedSetup(HomeAssistantCase):
         self.assertEqual(result['step_id'], 'vehicle_control')
         resource = next(value for key, value in result['data_schema'].schema.items() if str(key) == 'resource')
         self.assertEqual(resource.config['options'], ['ev1'])
-        wallbox = next(key for key in result['data_schema'].schema if str(key) == 'wallbox_parameters')
-        return await self.step(result, {'wallbox_parameters': {**wallbox.default(), 'url': 'http://charger.local'}, 'max_current_a': 16,
+        defaults = {key: suggested(marker) for key, (marker, _) in form_fields(result).items()
+                    if suggested(marker) is not None}
+        return await self.step(result, {**defaults, 'url': 'http://charger.local', 'max_current_a': 16,
                                         'max_phases': '3', 'resource': 'ev1'})
 
     async def apply(self, result):

@@ -28,7 +28,9 @@ from ..energy.sdk.failures import BackendError
 from .config_logging import configuration_failure, configuration_success
 from .menus import show_menu
 from .translations import _translations, flow_language
-from .plugin_forms import async_plugin_object, configured, plugin_choices, plugin_configuration_error
+from .plugin_forms import (
+    configured, plugin_choices, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input,
+)
 from .validation import validate_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -229,13 +231,15 @@ class StorageFlow(DeviceFlow):
     async def edit(self, step, parts, user_input):
         factory = self.registry[self.data['plugin']]
         errors = {}
+        submitted = {}
         if user_input is not None:
             data = dict(self.data)
             try:
                 if 'capacity' in parts and self.kind == 'battery':
                     data['capacity_wh'] = round(user_input.get('capacity_kwh', 0) * 1000)
                 if 'parameters' in parts:
-                    data['parameters'] = configured(factory, user_input.get('parameters', {}))
+                    submitted = plugin_input(factory, user_input)
+                    data['parameters'] = configured(factory, submitted)
                 if 'control' in parts:
                     data['grid_source'] = user_input.get('grid_source', False) is True
                     if self.kind == 'battery':
@@ -243,7 +247,7 @@ class StorageFlow(DeviceFlow):
                 DeviceSite(None, json.loads(self.candidate(data, self.extra)['devices']))
             except (ValueError, TypeError, KeyError) as error:
                 configuration_failure(self, 'device_parameters', error, factory.info.identifier)
-                errors = plugin_configuration_error(factory.info.identifier, error)
+                errors = plugin_field_errors(factory, submitted, error)
             if not errors:
                 errors = await self.checked(data, 'device_parameters', factory.info.identifier, self.extra)
             if not errors:
@@ -254,9 +258,8 @@ class StorageFlow(DeviceFlow):
         if 'capacity' in parts and self.kind == 'battery':
             fields[vol.Required('capacity_kwh', default=shown.get('capacity_kwh', self.data.get('capacity_wh', 0) / 1000))] = \
                 number(0, 1000, 0.1, 'kWh')
-        if 'parameters' in parts and factory.configuration:
-            control, values = await async_plugin_object(self, factory, (user_input or {}).get('parameters', self.data['parameters']))
-            fields[vol.Required('parameters', default=values)] = control
+        if 'parameters' in parts:
+            fields.update(plugin_fields(factory, submitted if user_input is not None else self.data['parameters']))
         if 'control' in parts:
             fields[vol.Required('grid_source', default=shown.get('grid_source', False))] = selector.BooleanSelector()
             if self.kind == 'battery':
@@ -365,27 +368,26 @@ class VehicleFlow(DeviceFlow):
         factory = WALLBOX_DRIVERS[wallbox]
         errors = {}
         resources = await self.resources()
+        submitted = None
         if user_input is not None:
             data = dict(self.data)
+            submitted = plugin_input(factory, user_input)
             try:
                 if user_input.get('resource', data.get('resource')) not in resources:
                     raise ValueError('Unknown EOS resource')
-                data.update(wallbox_parameters=configured(factory, user_input.get('wallbox_parameters', {})),
+                data.update(wallbox_parameters=configured(factory, submitted),
                             max_current_a=int(user_input.get('max_current_a', data['max_current_a'])),
                             max_phases=int(user_input.get('max_phases', data['max_phases'])),
                             resource=user_input.get('resource', data.get('resource')))
             except (ValueError, TypeError, KeyError) as error:
                 configuration_failure(self, 'vehicle_parameters', error, wallbox)
-                errors = {'base': 'invalid_config'}
+                errors = plugin_field_errors(factory, submitted, error)
             if not errors:
                 errors = await self.checked(data, 'vehicle_parameters', wallbox)
             if not errors:
                 self.data = data
                 return self.save_vehicle()
-        fields = {}
-        if factory.configuration:
-            control, values = await async_plugin_object(self, factory, self.data.get('wallbox_parameters', {}))
-            fields[vol.Required('wallbox_parameters', default=values)] = control
+        fields = plugin_fields(factory, submitted if submitted is not None else self.data.get('wallbox_parameters', {}))
         fields[vol.Required('max_current_a', default=self.data.get('max_current_a', 16))] = number(6, 32, 1, 'A')
         fields[vol.Required('max_phases', default=str(self.data.get('max_phases', 3)))] = choice(['1', '3'], 'phases')
         fields[vol.Required('resource', default=self.data.get('resource', resources[0]))] = choice(resources)

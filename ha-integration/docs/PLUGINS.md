@@ -163,10 +163,16 @@ Unter **Einstellungen → Geräte & Dienste → EOS Energiezentrale → Konfigur
    PV-Wechselrichter oder Wallbox auswählen.
 2. Für genau dieses Gerät ein installiertes Plugin wählen. Anschließend erscheinen
    dessen eigene Felder, einschließlich Entitätsauswahl, Auswahllisten und Schaltern.
-   Die Plugin-Felder und Auswahltexte folgen der Home-Assistant-Oberflächensprache
-   (Deutsch/Englisch, Englisch als Rückfall), unabhängig von der Panel-Sprache.
-   Die übersetzten Beschriftungen werden auch direkt an den inneren Dialog
-   **Plugin-Einstellungen** übergeben, falls dort die HA-Übersetzungsauflösung fehlt.
+   Jeder Plugin-Parameter ist ein eigenes Feld mit Beschriftung und kurzem Hilfetext:
+   Entitätsauswahl nur mit passenden Domänen (Leistungssensoren nur mit Geräteklasse
+   Leistung), Auswahlliste, Schalter, Zahl oder Text. Optionale Entitäten dürfen leer
+   bleiben. Zuordnungen als JSON (`mode_map`, `status_map`, `additional_inverters`)
+   stehen eingeklappt unter **Erweitert** und sind mit einem gültigen Standard
+   vorbelegt. Ein falscher oder fehlender Wert wird am Feld erklärt, etwa „Bitte einen
+   Sensor oder eine Auswahlliste wählen.“; Fehler unter **Erweitert** erscheinen über
+   dem Formular, weil Home Assistant in eingeklappten Bereichen keine Feldfehler zeigt.
+   Texte folgen der Home-Assistant-Oberflächensprache (Deutsch, Englisch, Spanisch;
+   Englisch als Rückfall), unabhängig von der Panel-Sprache.
 3. Namen und stabile ID vergeben, Plugin konfigurieren und speichern. Die Seite
    **Geräte** zeigt alle bereits eingerichteten Geräte mit ihrem Namen und einem
    Pfeil zum Öffnen; neue Installationen starten mit leerer Liste. Unter der Liste
@@ -1168,7 +1174,15 @@ die Erkennung in `energy/control/plugin_registry.py` definiert. API-Version 2 ve
   im Konstruktor gesetzt werden; es sind echte boolesche Werte erforderlich.
 - `configuration`: ein Tupel aus `PluginField`-Deskriptoren. Jeder beschreibt Schlüssel,
   Label, Typ (`entity`, `boolean`, `number`, `choice`, `json`, `text`), Pflichtfeld,
-  Standardwert und gegebenenfalls Entitätsdomänen/Auswahlwerte.
+  Standardwert und gegebenenfalls Entitätsdomänen/Auswahlwerte. Das Formular zeigt jedes
+  Feld einzeln (`flow/plugin_forms.py`). Beschriftung und Hilfetext stehen je Art einmal in
+  `strings.json` und `translations/*.json` unter `data`/`data_description` des Schritts
+  `config_subentries.storage.step.device` (Speicher), `config_subentries.inverter.step.device`
+  (PV-Wechselrichter) bzw. `config_subentries.vehicle.step.control` (Wallbox), JSON-Felder unter
+  `sections.advanced`; derselbe Schlüssel hat bei allen Plugins einer Art denselben Text.
+  `python tools/plugin_form_texts.py` kopiert sie in die übrigen Schritte; ein Test meldet
+  fehlende oder veraltete Kopien. Auswahlwerte werden unter
+  `selector.plugin_<art>_<id>_<schlüssel>.options` übersetzt.
 - Konstruktor `__init__(self, ha, params)` ohne zusätzliche Argumente.
 - Ein `ids`-Mapping mit den kanonischen Entitätsnamen (siehe vorhandene Implementierungen),
   das nach Konstruktion geprüft und schreibgeschützt wird.

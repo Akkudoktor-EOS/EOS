@@ -130,15 +130,16 @@ class HomeAssistantRequirements(HomeAssistantCase):
         app.close_resources.assert_not_called()
 
     async def test_ocpp_configuration_has_translated_labels_and_does_not_start_a_server(self):
-        from custom_components.eos_energiezentrale.flow.plugin_forms import async_plugin_object, configured
+        from custom_components.eos_energiezentrale.flow.plugin_forms import plugin_fields, configured
         from custom_components.eos_energiezentrale.energy.control.drivers import WALLBOX_DRIVERS
-        flow=OptionsFlow();flow.hass=self.hass;flow.context={'language':'de'}
         with patch('socket.socket.bind',side_effect=AssertionError('Listener in configuration')):
             configured(WALLBOX_DRIVERS['ocpp'],{'password':'test-only-password'})
-            control,defaults=await async_plugin_object(flow,WALLBOX_DRIVERS['ocpp'],{'password':'test-only-password'})
-        self.assertIn('Ladepunkt',control.config['fields']['charge_point_id']['label'])
-        self.assertIn('Messwerte',control.config['fields']['configure_meter_values']['label'])
-        self.assertNotIn('password',defaults)
+            fields=plugin_fields(WALLBOX_DRIVERS['ocpp'],{'password':'test-only-password'})
+        self.assertNotIn('test-only-password',str([key.description for key in fields]))
+        labels=json.loads((ROOT/'custom_components/eos_energiezentrale/translations/de.json').read_text(encoding='utf-8'))
+        step=labels['config_subentries']['vehicle']['step']['control']['data']
+        self.assertIn('Ladepunkt',step['charge_point_id'])
+        self.assertIn('Messwerte',step['configure_meter_values'])
 
     async def test_slow_history_database_does_not_block_control_changes(self):
         from threading import Event

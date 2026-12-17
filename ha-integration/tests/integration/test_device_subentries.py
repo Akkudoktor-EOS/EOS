@@ -1,7 +1,6 @@
 """Storages, inverters and vehicles as subentries: forms built from the plugins, checks of the whole
 configuration, the reconfigure menu, and what the energy core reads afterwards."""
 import json
-from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -14,6 +13,7 @@ from custom_components.eos_energiezentrale.energy.control.settings import Config
 from custom_components.eos_energiezentrale.flow.subentry_flows import InverterFlow, StorageFlow, VehicleFlow
 from custom_components.eos_energiezentrale.flow.validation import validate_options
 from helpers.common import ROOT
+from helpers.forms import form_fields, suggested
 from helpers.homeassistant import HomeAssistantCase
 from helpers.plugins import generic_wallbox
 
@@ -67,9 +67,8 @@ class Storages(SubentryCase):
             flow = self.flow('storage')
             form = await flow.async_step_user({'name': 'Keller', 'plugin': 'generic'})
             self.assertEqual(form['step_id'], 'device')
-            control = fields(form, 'parameters')
-            self.assertIn('soc_scale', control.config['fields'])
-            result = await flow.async_step_device({'capacity_kwh': 10, 'parameters': GENERIC, 'grid_source': False,
+            self.assertIn('soc_scale', form_fields(form))
+            result = await flow.async_step_device({'capacity_kwh': 10, **GENERIC, 'grid_source': False,
                                                    'charge_w': 5000, 'discharge_w': 4000})
             subentry = self.saved('storage', result)
             connect.assert_not_called()
@@ -93,15 +92,15 @@ class Storages(SubentryCase):
             with self.subTest(plugin=plugin), patch('socket.create_connection') as connect:
                 flow = self.flow('storage')
                 form = await flow.async_step_user({'name': plugin, 'plugin': plugin})
-                control = fields(form, 'parameters').config['fields']
+                control = form_fields(form)
                 self.assertTrue(present <= set(control), set(control))
                 self.assertFalse(absent & set(control))
                 if 'control_enabled' in control:
-                    self.assertFalse(control['control_enabled']['default'])
+                    self.assertIs(suggested(control['control_enabled'][0]), False)
                 if 'soc' in control:
-                    self.assertEqual(control['soc']['selector'].config['domain'], ['sensor'])
+                    self.assertEqual(control['soc'][1].config['domain'], ['sensor'])
                 result = await flow.async_step_device({'capacity_kwh': 10, 'charge_w': 5000, 'discharge_w': 5000,
-                                                       'grid_source': True, 'parameters': parameters})
+                                                       'grid_source': True, **parameters})
                 self.assertEqual(result['type'], 'create_entry', result.get('errors'))
                 subentry = self.saved('storage', result)
                 values = self.options()
@@ -114,7 +113,7 @@ class Storages(SubentryCase):
                     self.assertFalse(driver.features.grid_charge)
                 connect.assert_not_called()
 
-    async def test_victron_parameter_errors_name_the_field_and_save_nothing(self):
+    async def test_victron_parameter_errors_are_shown_on_the_field_and_save_nothing(self):
         for params, key in (({'port': 502.5}, 'port'), ({'host': 'http://private-host'}, 'host'),
                             ({'charge_efficiency': 95}, 'charge_efficiency'), ({'discharge_efficiency': 0}, 'discharge_efficiency'),
                             ({'control_enabled': True}, 'release_charge_current'),
@@ -124,9 +123,9 @@ class Storages(SubentryCase):
                 flow = self.flow('storage')
                 await flow.async_step_user({'name': 'Victron', 'plugin': 'victron_modbus'})
                 result = await flow.async_step_device({'capacity_kwh': 32, 'charge_w': 5000, 'discharge_w': 5000,
-                                                       'grid_source': True, 'parameters': {'host': 'gx.test', **params}})
+                                                       'grid_source': True, 'host': 'gx.test', **params})
                 connect.assert_not_called()
-                self.assertEqual((result['type'], result['errors']), ('form', {'base': 'victron_' + key}))
+                self.assertEqual((result['type'], result['errors']), ('form', {key: 'victron_' + key}))
         self.assertEqual(self.entry.subentries, {})
 
     async def test_a_second_device_gets_its_own_id_and_two_grid_meters_are_refused(self):
@@ -135,10 +134,10 @@ class Storages(SubentryCase):
         flow = self.flow('inverter')
         await flow.async_step_user({'name': 'Main', 'plugin': 'generic'})
         self.assertEqual(flow.data['id'], 'main_2')
-        result = await flow.async_step_device({'grid_source': True, 'parameters': {
-            'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac', 'grid': 'sensor.grid'}})
+        result = await flow.async_step_device({'grid_source': True, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac',
+                                               'grid': 'sensor.grid'})
         self.assertEqual(result['errors'], {'base': 'invalid_config'})
-        result = await flow.async_step_device({'grid_source': False, 'parameters': {'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'}})
+        result = await flow.async_step_device({'grid_source': False, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'})
         self.saved('inverter', result)
         config = Configuration(self.options(), Mock(), self.directory)
         self.assertEqual(len(config.battery.devices), 2)
@@ -166,11 +165,11 @@ class Storages(SubentryCase):
         await flow.async_step_reconfigure()
         form = await flow.async_step_basics({'name': 'Roof', 'plugin': 'fronius_modbus'})
         self.assertEqual(form['step_id'], 'measurements')
-        control = fields(form, 'parameters').config['fields']
+        control = form_fields(form)
         self.assertIn('host', control)
         self.assertNotIn('solar', control)
         with patch('socket.create_connection') as connect:
-            result = await flow.async_step_measurements({'parameters': {'host': 'roof.local'}})
+            result = await flow.async_step_measurements({'host': 'roof.local'})
             connect.assert_not_called()
         self.assertEqual(result['reason'], 'reconfigure_successful')
         row = json.loads(self.options()['devices'])[0]
@@ -193,44 +192,30 @@ class Storages(SubentryCase):
         # The device identifier of the primary storage stays <entry>_storage_primary.
         self.assertEqual(flow.data['id'], 'primary')
 
-    async def test_plugin_labels_are_translated_in_the_form_without_frontend_lookup(self):
-        from threading import get_ident
-        from custom_components.eos_energiezentrale.flow.translations import _translations
-        _translations.cache_clear()
-        main, read, threads = get_ident(), Path.read_text, []
-
-        def checked(path, *args, **kwargs):
-            threads.append(get_ident())
-            self.assertNotEqual(get_ident(), main)
-            return read(path, *args, **kwargs)
+    async def test_stored_parameters_are_shown_in_their_own_fields(self):
         row = {'id': 'gx', 'name': 'GX', 'kind': 'battery', 'plugin': 'victron_modbus', 'grid_source': True,
                'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 5000,
                'parameters': {'host': 'gx.local', 'phases': '1', 'dc_pv_enabled': False, 'ac_pv_output_enabled': True}}
-        storage = self.add('storage', row)
-        with patch.object(Path, 'read_text', checked):
-            for language, label, option in (('de', 'Phasenanzahl der Anlage', 'Dreiphasig'), ('en', 'System phases', 'Three phases'),
-                                            ('fr', 'System phases', 'Three phases'), ('de-DE', 'Phasenanzahl der Anlage', 'Dreiphasig')):
-                with self.subTest(language=language):
-                    flow = self.flow('storage', storage, language)
-                    await flow.async_step_reconfigure()
-                    form = await flow.async_step_measurements()
-                    payload = json.loads(json.dumps(fields(form, 'parameters').serialize()))['selector']['object']['fields']
-                    self.assertEqual(payload['phases']['label'], label)
-                    self.assertEqual(payload['phases']['selector']['select']['options'][1], {'value': '3', 'label': option})
-                    self.assertEqual((payload['host']['default'], payload['phases']['default']), ('gx.local', '1'))
-        self.assertTrue(threads)
+        flow = self.flow('storage', self.add('storage', row))
+        await flow.async_step_reconfigure()
+        form = form_fields(await flow.async_step_measurements())
+        self.assertEqual({key: suggested(form[key][0]) for key in ('host', 'phases', 'dc_pv_enabled', 'ac_pv_output_enabled')},
+                         {'host': 'gx.local', 'phases': '1', 'dc_pv_enabled': False, 'ac_pv_output_enabled': True})
+        self.assertEqual(form['phases'][1].config['translation_key'], 'plugin_battery_victron_modbus_phases')
 
     async def test_plugin_labels_resolve_through_native_ha_translations_with_english_fallback(self):
         from homeassistant.helpers.translation import async_get_translations
         integration = SimpleNamespace(file_path=ROOT / 'custom_components' / DOMAIN, has_translations=True,
                                       name='EOS Energiezentrale')
-        form = await self.flow('storage').async_step_user({'name': 'GX', 'plugin': 'victron_modbus'})
-        config = fields(form, 'parameters').serialize()['selector']['object']
-        prefix = f"component.{DOMAIN}.selector.{config['translation_key']}"
+        step = f'component.{DOMAIN}.config_subentries.storage.step.measurements'
         with patch('homeassistant.helpers.translation.async_get_integrations', new=AsyncMock(return_value={DOMAIN: integration})):
-            for language, label in (('de', 'Phasenanzahl der Anlage'), ('en', 'System phases'), ('fr', 'System phases')):
-                translated = await async_get_translations(self.hass, language, 'selector', {DOMAIN})
-                self.assertEqual(translated[f'{prefix}.fields.phases.name'], label)
+            for language, label, option in (('de', 'Phasen der Anlage', 'Dreiphasig'), ('en', 'System phases', 'Three phases'),
+                                            ('fr', 'System phases', 'Three phases')):
+                translated = await async_get_translations(self.hass, language, 'config_subentries', {DOMAIN})
+                self.assertEqual(translated[f'{step}.data.phases'], label)
+                self.assertTrue(translated[f'{step}.data_description.phases'])
+                options = await async_get_translations(self.hass, language, 'selector', {DOMAIN})
+                self.assertEqual(options[f'component.{DOMAIN}.selector.plugin_battery_victron_modbus_phases.options.3'], option)
             for language in ('de', 'en', 'es'):
                 translated = await async_get_translations(self.hass, language, 'config_subentries', {DOMAIN})
                 for kind in ('storage', 'inverter', 'vehicle', 'appliance'):
@@ -253,16 +238,53 @@ class Vehicles(SubentryCase):
             form = await flow.async_step_measurements({'soc_entity': 'sensor.ev_soc', 'soc_scale': 'percent',
                                                        'range_entity': 'sensor.ev_range'})
             self.assertEqual(form['step_id'], 'control')
-            wallbox = fields(form, 'wallbox_parameters').config['fields']
-            self.assertIn('input_boolean', wallbox['enable']['selector'].config['domain'])
+            wallbox = form_fields(form)
+            self.assertIn('input_boolean', wallbox['enable'][1].config['domain'])
             self.assertEqual(fields(form, 'resource').config['options'], ['ev1'])
-            result = await flow.async_step_control({'wallbox_parameters': params, 'max_current_a': 16, 'max_phases': '1',
+            result = await flow.async_step_control({**params, 'max_current_a': 16, 'max_phases': '1',
                                                     'resource': 'ev1'})
         self.saved('vehicle', result)
         rows = json.loads(self.options()['vehicles'])
         self.assertEqual([(row['id'], row['resource'], row['max_phases'], row['capacity_wh'], row['range_entity']) for row in rows],
                          [('familienauto', 'ev1', 1, 77000, 'sensor.ev_range')])
         validate_options(self.options())
+
+    async def wallbox_form(self):
+        flow = self.flow('vehicle')
+        await flow.async_step_user({'name': 'Auto', 'wallbox_type': 'generic', 'capacity_kwh': 60})
+        await flow.async_step_measurements({'soc_scale': 'percent'})
+        return flow
+
+    async def test_a_wrong_or_missing_wallbox_entity_is_named_on_its_field(self):
+        params, _ = generic_wallbox()
+        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+            flow = await self.wallbox_form()
+            for change, errors in (({'status': 'select.wallbox_mode'}, {'status': 'pick_select_sensor'}),
+                                   ({'plugged': '', 'status': ''}, {'status': 'pick_select_sensor'}),
+                                   ({'enable': 'sensor.not_a_switch'}, {'enable': 'pick_switch'})):
+                with self.subTest(change=change):
+                    result = await flow.async_step_control({**params, **change, 'max_current_a': 16, 'max_phases': '3',
+                                                            'resource': 'ev1'})
+                    self.assertEqual((result['type'], result['errors']), ('form', errors))
+                    # The form keeps what was entered.
+                    shown = form_fields(result)
+                    self.assertEqual(suggested(shown['power'][0]), params['power'])
+        self.assertEqual(self.entry.subentries, {})
+        german = json.loads((ROOT / 'custom_components' / DOMAIN / 'translations/de.json').read_text(encoding='utf-8'))
+        self.assertEqual(german['config_subentries']['vehicle']['error']['pick_select_sensor'],
+                         'Bitte einen Sensor oder eine Auswahlliste wählen.')
+
+    async def test_mappings_are_prefilled_in_a_collapsed_section_and_checked(self):
+        params, _ = generic_wallbox()
+        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+            flow = await self.wallbox_form()
+            form = await flow.async_step_control()
+            advanced = fields(form, 'advanced')
+            self.assertTrue(advanced.options['collapsed'])
+            self.assertEqual(set(form_fields(form)) & {'status_map'}, {'status_map'})
+            result = await flow.async_step_control({**params, 'advanced': {'status_map': '{"charging": 1}'},
+                                                    'max_current_a': 16, 'max_phases': '3', 'resource': 'ev1'})
+            self.assertEqual(result['errors'], {'base': 'advanced_invalid'})
 
     async def test_eos_resources_come_from_a_list_never_from_free_text(self):
         self.add('vehicle', {'id': 'first', 'name': 'First', 'resource': 'ev1', 'wallbox_type': 'nrgkick', 'wallbox_parameters': {}})
@@ -276,10 +298,10 @@ class Vehicles(SubentryCase):
             self.assertEqual(request.call_args.args[0], self.entry.data['eos_url'] + '/v1/config')
             for forged in ('ev1', 'battery1', 'typed-by-hand'):
                 with self.subTest(resource=forged):
-                    result = await flow.async_step_control({'wallbox_parameters': {'url': 'http://charger.local'},
+                    result = await flow.async_step_control({'url': 'http://charger.local',
                                                             'max_current_a': 16, 'max_phases': '3', 'resource': forged})
                     self.assertEqual(result['errors'], {'base': 'invalid_config'})
-            result = await flow.async_step_control({'wallbox_parameters': {'url': 'http://charger.local'},
+            result = await flow.async_step_control({'url': 'http://charger.local',
                                                     'max_current_a': 32, 'max_phases': '3', 'resource': 'garage_ev'})
         self.saved('vehicle', result)
         self.assertEqual([row['resource'] for row in json.loads(self.options()['vehicles'])], ['ev1', 'garage_ev'])
@@ -306,8 +328,8 @@ class Vehicles(SubentryCase):
                 await flow.async_step_user({'name': plugin, 'wallbox_type': plugin, 'capacity_kwh': 60})
                 form = await flow.async_step_measurements({'soc_scale': 'percent'})
                 if absent:
-                    self.assertNotIn(absent, fields(form, 'wallbox_parameters').config['fields'])
-                result = await flow.async_step_control({'wallbox_parameters': parameters, 'max_current_a': 16,
+                    self.assertNotIn(absent, form_fields(form))
+                result = await flow.async_step_control({**parameters, 'max_current_a': 16,
                                                         'max_phases': '1', 'resource': 'ev1'})
                 self.assertEqual(result['type'], 'create_entry', result.get('errors'))
                 self.assertEqual(result['data']['wallbox_type'], plugin)
@@ -324,7 +346,7 @@ class Vehicles(SubentryCase):
             await flow.async_step_user({'name': 'Second', 'wallbox_type': 'generic', 'capacity_kwh': 60})
             await flow.async_step_measurements({'soc_scale': 'percent'})
             params, _ = generic_wallbox()
-            result = await flow.async_step_control({'wallbox_parameters': params, 'max_current_a': 16, 'max_phases': '3',
+            result = await flow.async_step_control({**params, 'max_current_a': 16, 'max_phases': '3',
                                                     'resource': 'ev2'})
         self.saved('vehicle', result)
         self.assertNotIn('single', self.entry.subentries[single.subentry_id].data)
@@ -367,7 +389,7 @@ class RealFlowManager(SubentryCase):
             result = await manager.async_init((self.entry.entry_id, 'inverter'), context={'source': 'user'})
             result = await manager.async_configure(result['flow_id'], {'name': 'Dach', 'plugin': 'generic'})
             result = await manager.async_configure(result['flow_id'], {
-                'grid_source': False, 'parameters': {'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'}})
+                'grid_source': False, 'solar': 'sensor.pv', 'inverter_ac': 'sensor.ac'})
             self.assertEqual(result['type'], 'create_entry')
             subentry = next(iter(self.entry.subentries.values()))
             self.assertEqual((subentry.subentry_type, subentry.title, subentry.unique_id), ('inverter', 'Dach', 'inverter:dach'))
@@ -375,7 +397,24 @@ class RealFlowManager(SubentryCase):
                                               context={'source': 'reconfigure', 'subentry_id': subentry.subentry_id})
             self.assertEqual(result['type'], 'menu')
             result = await manager.async_configure(result['flow_id'], {'next_step_id': 'measurements'})
-            result = await manager.async_configure(result['flow_id'], {'parameters': {'solar': 'sensor.pv2', 'inverter_ac': 'sensor.ac'}})
+            result = await manager.async_configure(result['flow_id'], {'solar': 'sensor.pv2', 'inverter_ac': 'sensor.ac'})
             self.assertEqual(result['reason'], 'reconfigure_successful')
             connect.assert_not_called()
         self.assertEqual(json.loads(self.options()['devices'])[0]['parameters']['solar'], 'sensor.pv2')
+
+    async def test_optional_wallbox_entities_may_stay_empty_in_the_real_form(self):
+        params, _ = generic_wallbox()
+        manager = self.hass.config_entries.subentries
+        with patch('homeassistant.config_entries._async_get_flow_handler', new=AsyncMock(return_value=ConfigFlow)), \
+                patch(EOS_CONFIG, side_effect=OSError('offline')):
+            result = await manager.async_init((self.entry.entry_id, 'vehicle'), context={'source': 'user'})
+            result = await manager.async_configure(result['flow_id'], {'name': 'Auto', 'wallbox_type': 'generic',
+                                                                       'capacity_kwh': 60})
+            result = await manager.async_configure(result['flow_id'], {'soc_scale': 'percent'})
+            self.assertEqual(result['step_id'], 'control')
+            # Cleared by the browser ('') or not sent at all.
+            result = await manager.async_configure(result['flow_id'], {**params, 'status': '', 'max_current_a': 16,
+                                                                       'max_phases': '3', 'resource': 'ev1'})
+        self.assertEqual(result['type'], 'create_entry', result.get('errors'))
+        row = json.loads(self.options()['vehicles'])[0]['wallbox_parameters']
+        self.assertEqual((row['status'], row['soc'], row['plugged']), ('', '', params['plugged']))

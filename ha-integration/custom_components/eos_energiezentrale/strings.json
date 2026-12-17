@@ -117,14 +117,131 @@
         "description": "EOS needs its measurements and limits to plan the storage.",
         "data": {
           "capacity_kwh": "Storage size (kWh)",
-          "parameters": "Connection and measurements",
           "grid_source": "Provides the grid connection value",
           "charge_w": "Maximum charge power (W)",
-          "discharge_w": "Maximum discharge power (W)"
+          "discharge_w": "Maximum discharge power (W)",
+          "ac_pv_input_enabled": "Read PV on the grid input",
+          "ac_pv_output_enabled": "Read PV on the output",
+          "backup_api_url": "Solar API address (optional)",
+          "backup_detection_enabled": "Detect backup power",
+          "battery_capacity_wh": "Size of the first storage (Wh)",
+          "battery_power": "Storage power",
+          "battery_voltage": "Storage voltage (optional)",
+          "charge_efficiency": "Charging efficiency",
+          "charge_limit": "Charge limit",
+          "charge_power": "Charging power",
+          "control_enabled": "Allow control",
+          "dc_pv_enabled": "Read PV on the charge controller",
+          "discharge_efficiency": "Discharging efficiency",
+          "discharge_limit": "Discharge limit",
+          "discharge_power": "Discharging power",
+          "ess_mode": "ESS mode (optional)",
+          "ess_mode_option": "Required ESS mode",
+          "firmware_version": "Venus OS version (optional)",
+          "grid": "Grid power",
+          "grid_charge": "Grid charging power",
+          "grid_charge_supported": "Can charge from the grid",
+          "grid_discharge": "Storage export power (optional)",
+          "grid_discharge_supported": "Allow discharging to the grid",
+          "grid_meter_enabled": "Read the grid meter",
+          "grid_meter_host": "Grid meter address (optional)",
+          "grid_meter_invert": "Invert the grid meter sign",
+          "grid_meter_port": "Grid meter port",
+          "grid_meter_unit_id": "Modbus address of the grid meter",
+          "grid_setpoint": "Grid setpoint (optional)",
+          "host": "Device address",
+          "house_total": "Total house consumption (optional)",
+          "inverter_ac": "Inverter power (AC)",
+          "legacy_control_enabled": "Allow control before Venus OS 3.50",
+          "max_charge_current": "Maximum charge current (A DC)",
+          "max_discharge_power": "Maximum inverter power (W)",
+          "maximum_soc": "Upper limit in the device (%)",
+          "minimum_soc": "Lower limit in the device (%)",
+          "mode": "Operating mode",
+          "phases": "System phases",
+          "port": "Port",
+          "pv_limit": "PV charge limit",
+          "read_consumption": "Read house consumption",
+          "release_charge_current": "Charge current on release (A DC)",
+          "release_charge_limit": "Charge limit on release (optional)",
+          "release_discharge_limit": "Discharge limit on release (optional)",
+          "release_discharge_power": "Inverter power on release (W)",
+          "release_setpoint": "Grid setpoint on release (W)",
+          "remote_control": "Allow control",
+          "soc": "State of charge (%)",
+          "soc_scale": "State of charge unit",
+          "solar": "PV power",
+          "unit_id": "Modbus address"
         },
         "data_description": {
           "grid_source": "Only one device may provide the grid meter. Leave it off if you have your own grid sensor.",
-          "capacity_kwh": "0 = unknown. Please enter it when you have several storages."
+          "capacity_kwh": "0 = unknown. Please enter it when you have several storages.",
+          "ac_pv_input_enabled": "On if a PV inverter is connected to the grid input.",
+          "ac_pv_output_enabled": "On if a PV inverter is connected to the output.",
+          "backup_api_url": "Empty = the same address as above.",
+          "backup_detection_enabled": "Detects through the Solar API when the house runs on backup power.",
+          "battery_capacity_wh": "Only needed with several storages; 0 = unknown.",
+          "battery_power": "Positive when charging, negative when discharging (W or kW).",
+          "battery_voltage": "Needed when the charge limit is set in amperes.",
+          "charge_efficiency": "Fraction from 0.1 to 1, e.g. 0.95.",
+          "charge_limit": "Number entity that limits the charging power or current.",
+          "charge_power": "Sensor with the current charging power (W or kW).",
+          "control_enabled": "Turn on once the measurements are right. Off = EOS only reads.",
+          "dc_pv_enabled": "On if solar panels are connected through a charge controller (DC).",
+          "discharge_efficiency": "Fraction from 0.1 to 1, e.g. 0.95.",
+          "discharge_limit": "Number entity that limits the discharging power.",
+          "discharge_power": "Sensor with the current discharging power (W or kW).",
+          "ess_mode": "Select entity of the ESS mode; only needed for control.",
+          "ess_mode_option": "The mode in which the system may be controlled.",
+          "firmware_version": "Only needed if it is not detected, e.g. v3.66.",
+          "grid": "Positive when importing, negative when exporting (W or kW).",
+          "grid_charge": "Number entity for charging from the grid.",
+          "grid_charge_supported": "On if the storage can charge from the grid on purpose.",
+          "grid_discharge": "Number entity for discharging into the grid. Empty = not used.",
+          "grid_discharge_supported": "Lets EOS discharge the storage into the grid on purpose. Usually off.",
+          "grid_meter_enabled": "On if the grid meter is connected to the device and no grid sensor of your own is set.",
+          "grid_meter_host": "Leave empty if the meter is read through the inverter.",
+          "grid_meter_invert": "Only turn on if import and export are shown the wrong way round.",
+          "grid_meter_port": "0 = the same port as the inverter.",
+          "grid_meter_unit_id": "Usually 200 for the Fronius Smart Meter.",
+          "grid_setpoint": "Number entity for the ESS grid setpoint (W); only needed for control.",
+          "host": "IP address or network name, without http:// and without port.",
+          "house_total": "All consumers together, including car and heat pump (W or kW).",
+          "inverter_ac": "Positive when the inverter supplies power (W or kW).",
+          "legacy_control_enabled": "Writes permanently to the GX. Only with Dynamic ESS off.",
+          "max_charge_current": "The most the system may use for charging.",
+          "max_discharge_power": "In steps of 10 W.",
+          "maximum_soc": "The storage is not charged above this.",
+          "minimum_soc": "The storage is not discharged below this.",
+          "mode": "Select entity that sets the storage mode.",
+          "phases": "Connected single-phase or three-phase.",
+          "port": "Usually 502 for Modbus TCP. Change it only if the device uses another one.",
+          "pv_limit": "Number entity that limits charging from PV.",
+          "read_consumption": "Reads the total consumption at the output of the system.",
+          "release_charge_current": "Needed with control; -1 = unlimited.",
+          "release_charge_limit": "Value the system gets when EOS hands back control.",
+          "release_discharge_limit": "Value the system gets when EOS hands back control.",
+          "release_discharge_power": "Needed with control; in steps of 10 W.",
+          "release_setpoint": "Value the system gets when EOS hands back control.",
+          "remote_control": "Turn on once the measurements are right. Off = EOS only reads.",
+          "soc": "Sensor with the state of charge of the storage.",
+          "soc_scale": "Percent (0–100) or fraction (0–1), as the sensor reports it.",
+          "solar": "Sensor with the current power of the solar system (W or kW).",
+          "unit_id": "Usually 1. You find it in the Modbus settings of the inverter."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "description": "Only change this if your device uses other values. The default usually fits.",
+            "data": {
+              "mode_map": "Mode mapping",
+              "additional_inverters": "Additional inverters"
+            },
+            "data_description": {
+              "mode_map": "Which option of the select entity belongs to which mode.",
+              "additional_inverters": "JSON object, see PLUGINS.md. Leave it empty ({}) for one device."
+            }
+          }
         }
       },
       "vehicle_user": {
@@ -156,14 +273,75 @@
         "title": "Control",
         "description": "How is the wallbox controlled? The setup creates the EOS resource in EOS.",
         "data": {
-          "wallbox_parameters": "Wallbox connection",
           "max_current_a": "Maximum charge current (A)",
           "max_phases": "Charging phases",
-          "resource": "EOS resource"
+          "resource": "EOS resource",
+          "bind_address": "Home Assistant address",
+          "charge_point_id": "Wallbox name (charge point ID)",
+          "configure_meter_values": "Set up meter values",
+          "connector": "Connector number",
+          "current": "Charging current (A)",
+          "enable": "Enable charging",
+          "id_tag": "Tag for starting a charge",
+          "max_current": "Maximum wallbox current (A)",
+          "nominal_voltage": "Mains voltage (V)",
+          "password": "Password (optional)",
+          "password_env": "Environment variable with password (optional)",
+          "phase_feedback": "Actual phases (optional)",
+          "phase_switching": "Use phase switching",
+          "phases": "Phases",
+          "plugged": "Plug connected (optional)",
+          "port": "Port",
+          "power": "Charging power",
+          "simulate_unplugging": "Simulate unplugging",
+          "soc": "Car state of charge (optional)",
+          "status": "Wallbox status",
+          "switch": "Socket switch",
+          "tls_cert": "TLS certificate (optional)",
+          "tls_key": "TLS key (optional)",
+          "url": "Wallbox address",
+          "username": "User name (optional)"
         },
         "data_description": {
           "resource": "Name of the vehicle in EOS. A new one is preselected; vehicles EOS already has are in the list.",
-          "max_phases": "1 if the car charges on one phase only."
+          "max_phases": "1 if the car charges on one phase only.",
+          "bind_address": "IP address at which the wallbox reaches Home Assistant.",
+          "charge_point_id": "As set in the wallbox; also the login user name.",
+          "configure_meter_values": "Sets which meter values the wallbox sends.",
+          "connector": "Usually 1.",
+          "current": "For a wallbox through Home Assistant the entity that sets the current; for a socket the fixed current.",
+          "enable": "Switch that turns charging on and off.",
+          "id_tag": "Sent to the wallbox when charging is started remotely.",
+          "max_current": "The most the wallbox may supply per phase.",
+          "nominal_voltage": "Voltage per phase, usually 230 V.",
+          "password": "At least 16 characters. Enter it again when editing.",
+          "password_env": "Name of a Home Assistant environment variable that holds the password.",
+          "phase_feedback": "Reports how many phases are in use. Needed with phase helpers.",
+          "phase_switching": "On if the wallbox can switch between one and three phases.",
+          "phases": "How many phases are used for charging, or the entity that sets them.",
+          "plugged": "On/off sensor that reports whether the car is plugged in.",
+          "port": "One port per wallbox, e.g. 9000.",
+          "power": "Sensor with the current charging power (W or kW).",
+          "simulate_unplugging": "Helps cars that do not resume charging after a pause.",
+          "soc": "Wallbox sensor with the state of charge in %.",
+          "status": "Sensor or select entity that reports e.g. \"charging\" or \"connected\".",
+          "switch": "Switch that turns the socket on and off.",
+          "tls_cert": "Path to the certificate file for an encrypted connection.",
+          "tls_key": "Path to the file with the private key.",
+          "url": "e.g. http://192.0.2.20 or its network name.",
+          "username": "Only if the wallbox asks for a login."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "description": "Only change this if your device uses other values. The default usually fits.",
+            "data": {
+              "status_map": "Status mapping"
+            },
+            "data_description": {
+              "status_map": "Which status value of the wallbox belongs to which state."
+            }
+          }
         }
       },
       "appliance_user": {
@@ -239,7 +417,21 @@
       "reason_prices": "The electricity price is missing. Please choose a tariff.",
       "reason_inverter": "A device has no inverter in EOS.",
       "reason_weather": "The weather forecast is missing.",
-      "reason_load": "The consumption forecast is missing. Please enter the yearly consumption."
+      "reason_load": "The consumption forecast is missing. Please enter the yearly consumption.",
+      "advanced_invalid": "A mapping under \"Advanced\" is not valid. The default works.",
+      "enter_number": "Please enter a number.",
+      "enter_text": "Please enter 1 to 200 characters.",
+      "pick_binary_sensor": "Please choose an on/off sensor.",
+      "pick_choice": "Please choose an entry from the list.",
+      "pick_entity": "Please choose a matching entity.",
+      "pick_number": "Please choose a number entity (number or input_number).",
+      "pick_number_select_sensor": "Please choose a sensor, a number entity or a select entity.",
+      "pick_on_off": "Please choose on or off.",
+      "pick_select": "Please choose a select entity.",
+      "pick_select_sensor": "Please choose a sensor or a select entity.",
+      "pick_sensor": "Please choose a sensor.",
+      "pick_switch": "Please choose a switch.",
+      "value_rejected": "This value does not fit the device. Please check it."
     },
     "abort": {
       "already_configured": "Already configured",
@@ -976,241 +1168,10 @@
     }
   },
   "selector": {
-    "plugin_battery_deye_modbus": {
-      "fields": {
-        "host": {
-          "name": "RS485 gateway host / IP"
-        },
-        "port": {
-          "name": "Modbus TCP gateway port"
-        },
-        "unit_id": {
-          "name": "Inverter Modbus address"
-        },
-        "grid_meter_enabled": {
-          "name": "Provide common grid meter"
-        },
-        "grid_meter_invert": {
-          "name": "Invert grid meter sign"
-        },
-        "remote_control": {
-          "name": "Enable supported remote-control firmware"
-        },
-        "grid_discharge_supported": {
-          "name": "Allow forced battery export"
-        },
-        "minimum_soc": {
-          "name": "Additional device minimum SoC (%)"
-        },
-        "maximum_soc": {
-          "name": "Additional device maximum SoC (%)"
-        }
-      }
-    },
-    "plugin_battery_fronius": {
-      "fields": {
-        "mode": {
-          "name": "Mode"
-        },
-        "soc": {
-          "name": "Soc"
-        },
-        "charge_power": {
-          "name": "Charge Power"
-        },
-        "discharge_power": {
-          "name": "Discharge Power"
-        },
-        "pv_limit": {
-          "name": "Pv Limit"
-        },
-        "discharge_limit": {
-          "name": "Discharge Limit"
-        },
-        "grid_charge": {
-          "name": "Grid Charge"
-        },
-        "grid_discharge": {
-          "name": "Grid Discharge"
-        }
-      }
-    },
-    "plugin_battery_fronius_modbus": {
-      "fields": {
-        "host": {
-          "name": "Modbus host / IP"
-        },
-        "port": {
-          "name": "Modbus TCP port"
-        },
-        "unit_id": {
-          "name": "Modbus unit ID"
-        },
-        "grid_meter_enabled": {
-          "name": "Read grid connection meter"
-        },
-        "grid_meter_unit_id": {
-          "name": "Grid meter unit ID"
-        },
-        "grid_meter_host": {
-          "name": "Grid meter gateway host (empty: primary inverter)"
-        },
-        "grid_meter_port": {
-          "name": "Grid meter gateway port (0: primary inverter port)"
-        },
-        "grid_meter_invert": {
-          "name": "Invert grid meter sign"
-        },
-        "grid_discharge_supported": {
-          "name": "Allow forced grid export"
-        },
-        "battery_capacity_wh": {
-          "name": "Primary battery capacity (Wh; required with multiple batteries)"
-        },
-        "additional_inverters": {
-          "name": "Additional inverters (JSON object; see PLUGINS.md)"
-        },
-        "backup_detection_enabled": {
-          "name": "Detect backup power via Solar API"
-        },
-        "backup_api_url": {
-          "name": "Solar API URL (empty: http://Modbus host)"
-        }
-      }
-    },
-    "plugin_battery_generic": {
-      "fields": {
-        "soc": {
-          "name": "Battery SoC"
-        },
-        "soc_scale": {
-          "name": "SoC unit"
-        },
-        "charge_power": {
-          "name": "Charging power"
-        },
-        "discharge_power": {
-          "name": "Discharging power"
-        },
-        "mode": {
-          "name": "Control mode"
-        },
-        "charge_limit": {
-          "name": "Charge power limit"
-        },
-        "discharge_limit": {
-          "name": "Discharge power limit"
-        },
-        "solar": {
-          "name": "PV power (optional)"
-        },
-        "inverter_ac": {
-          "name": "Signed inverter AC power (optional)"
-        },
-        "grid": {
-          "name": "Signed grid power (optional)"
-        },
-        "grid_charge_supported": {
-          "name": "Supports forced grid charging"
-        },
-        "grid_discharge_supported": {
-          "name": "Supports forced grid export"
-        },
-        "mode_map": {
-          "name": "Mode mapping"
-        }
-      }
-    },
     "plugin_battery_generic_soc_scale": {
       "options": {
         "percent": "Percent (0–100)",
         "factor": "Factor (0–1)"
-      }
-    },
-    "plugin_battery_huawei_modbus": {
-      "fields": {
-        "host": {
-          "name": "SDongle host / IP"
-        },
-        "port": {
-          "name": "Modbus TCP port"
-        },
-        "unit_id": {
-          "name": "Inverter Modbus address"
-        },
-        "grid_meter_enabled": {
-          "name": "Provide common grid meter"
-        },
-        "grid_meter_invert": {
-          "name": "Invert grid meter sign"
-        },
-        "remote_control": {
-          "name": "Enable battery control"
-        },
-        "grid_discharge_supported": {
-          "name": "Allow forced battery export"
-        }
-      }
-    },
-    "plugin_battery_victron_gx": {
-      "fields": {
-        "soc": {
-          "name": "Battery SoC (%)"
-        },
-        "battery_power": {
-          "name": "Signed battery DC power (+ charging)"
-        },
-        "battery_voltage": {
-          "name": "Battery voltage (required for A-based charge limit)"
-        },
-        "grid": {
-          "name": "Total grid power (+ import)"
-        },
-        "solar": {
-          "name": "Total PV power (optional)"
-        },
-        "house_total": {
-          "name": "Total AC consumption including EV/heat (optional)"
-        },
-        "inverter_ac": {
-          "name": "Signed inverter AC output (+ generation, optional)"
-        },
-        "control_enabled": {
-          "name": "Enable ESS Mode 2 control"
-        },
-        "ess_mode": {
-          "name": "ESS user mode (optimized, not Hub4)"
-        },
-        "ess_mode_option": {
-          "name": "Required ESS user mode"
-        },
-        "grid_setpoint": {
-          "name": "ESS AC grid power setpoint (W)"
-        },
-        "charge_limit": {
-          "name": "ESS max charge current (A) or charge power (W)"
-        },
-        "discharge_limit": {
-          "name": "ESS max inverter power (W)"
-        },
-        "release_setpoint": {
-          "name": "Grid setpoint on release (W)"
-        },
-        "release_charge_limit": {
-          "name": "Native charge limit on release (A or W/kW)"
-        },
-        "release_discharge_limit": {
-          "name": "Native discharge limit on release (W/kW)"
-        },
-        "charge_efficiency": {
-          "name": "AC/DC charge efficiency"
-        },
-        "discharge_efficiency": {
-          "name": "DC/AC discharge efficiency"
-        },
-        "grid_discharge_supported": {
-          "name": "Allow forced grid export"
-        }
       }
     },
     "plugin_battery_victron_gx_ess_mode_option": {
@@ -1219,132 +1180,10 @@
         "optimized_battery_life": "Optimized with BatteryLife"
       }
     },
-    "plugin_battery_victron_ha": {
-      "fields": {
-        "soc": {
-          "name": "Battery SoC (%)"
-        },
-        "battery_power": {
-          "name": "Signed battery DC power (+ charging)"
-        },
-        "battery_voltage": {
-          "name": "Battery voltage (required for A-based charge limit)"
-        },
-        "grid": {
-          "name": "Total grid power (+ import)"
-        },
-        "solar": {
-          "name": "Total PV power (optional)"
-        },
-        "house_total": {
-          "name": "Total AC consumption including EV/heat (optional)"
-        },
-        "inverter_ac": {
-          "name": "Signed inverter AC output (+ generation, optional)"
-        },
-        "control_enabled": {
-          "name": "Enable ESS Mode 2 control"
-        },
-        "ess_mode": {
-          "name": "ESS user mode (optimized, not Hub4)"
-        },
-        "ess_mode_option": {
-          "name": "Required ESS user mode"
-        },
-        "grid_setpoint": {
-          "name": "ESS AC grid power setpoint (W)"
-        },
-        "charge_limit": {
-          "name": "ESS max charge current (A) or charge power (W)"
-        },
-        "discharge_limit": {
-          "name": "ESS max inverter power (W)"
-        },
-        "release_setpoint": {
-          "name": "Grid setpoint on release (W)"
-        },
-        "release_charge_limit": {
-          "name": "Native charge limit on release (A or W/kW)"
-        },
-        "release_discharge_limit": {
-          "name": "Native discharge limit on release (W/kW)"
-        },
-        "charge_efficiency": {
-          "name": "AC/DC charge efficiency"
-        },
-        "discharge_efficiency": {
-          "name": "DC/AC discharge efficiency"
-        },
-        "grid_discharge_supported": {
-          "name": "Allow forced grid export"
-        }
-      }
-    },
     "plugin_battery_victron_ha_ess_mode_option": {
       "options": {
         "optimized_no_battery_life": "Optimized without BatteryLife",
         "optimized_battery_life": "Optimized with BatteryLife"
-      }
-    },
-    "plugin_battery_victron_modbus": {
-      "fields": {
-        "host": {
-          "name": "GX hostname / IP"
-        },
-        "port": {
-          "name": "GX Modbus TCP port"
-        },
-        "firmware_version": {
-          "name": "Venus OS version if automatic detection is unavailable (e.g. v3.66)"
-        },
-        "phases": {
-          "name": "System phases"
-        },
-        "grid_meter_enabled": {
-          "name": "Provide common grid / consumption measurements"
-        },
-        "read_consumption": {
-          "name": "Read system AC consumption"
-        },
-        "dc_pv_enabled": {
-          "name": "Read DC-coupled PV"
-        },
-        "ac_pv_input_enabled": {
-          "name": "Read AC PV on grid input"
-        },
-        "ac_pv_output_enabled": {
-          "name": "Read AC PV on inverter output"
-        },
-        "control_enabled": {
-          "name": "Enable ESS Mode 2 control (requires DVCC)"
-        },
-        "legacy_control_enabled": {
-          "name": "Allow ESS control before Venus OS 3.50 (persistent writes; confirm Dynamic ESS is off)"
-        },
-        "max_charge_current": {
-          "name": "Allowed system charge current (A DC)"
-        },
-        "max_discharge_power": {
-          "name": "Allowed inverter power (W, steps of 10)"
-        },
-        "release_setpoint": {
-          "name": "Native grid setpoint on release (W)"
-        },
-        "release_charge_current": {
-          "name": "Native charge current on release (A DC, -1 unlimited)"
-        },
-        "release_discharge_power": {
-          "name": "Native inverter limit on release (W, finite, steps of 10)"
-        },
-        "charge_efficiency": {
-          "name": "AC/DC charge efficiency"
-        },
-        "discharge_efficiency": {
-          "name": "DC/AC discharge efficiency"
-        },
-        "grid_discharge_supported": {
-          "name": "Allow forced battery export"
-        }
       }
     },
     "plugin_battery_victron_modbus_phases": {
@@ -1353,236 +1192,10 @@
         "3": "Three phases"
       }
     },
-    "plugin_wallbox_generic": {
-      "fields": {
-        "power": {
-          "name": "Charging power"
-        },
-        "status": {
-          "name": "Wallbox status"
-        },
-        "plugged": {
-          "name": "Plug connected"
-        },
-        "enable": {
-          "name": "Charge enable"
-        },
-        "current": {
-          "name": "Charging current (A)"
-        },
-        "phases": {
-          "name": "Phase count"
-        },
-        "phase_feedback": {
-          "name": "Actual phase count (required with phase helpers)"
-        },
-        "phase_switching": {
-          "name": "Supports phase switching"
-        },
-        "status_map": {
-          "name": "Status mapping"
-        },
-        "soc": {
-          "name": "Vehicle SoC reported by the wallbox (%)"
-        }
-      }
-    },
-    "plugin_wallbox_goe_http_v2": {
-      "fields": {
-        "url": {
-          "name": "Local HTTP API v2 base URL"
-        },
-        "phase_switching": {
-          "name": "Enable supported 1-/3-phase switching"
-        },
-        "nominal_voltage": {
-          "name": "Nominal phase-to-neutral voltage (V)"
-        },
-        "simulate_unplugging": {
-          "name": "Simulate unplugging when a released vehicle does not resume charging"
-        }
-      }
-    },
-    "plugin_wallbox_nrgkick": {
-      "fields": {
-        "power": {
-          "name": "Power"
-        },
-        "status": {
-          "name": "Status"
-        },
-        "enable": {
-          "name": "Enable"
-        },
-        "current": {
-          "name": "Current"
-        },
-        "phases": {
-          "name": "Phases"
-        }
-      }
-    },
-    "plugin_wallbox_nrgkick_local": {
-      "fields": {
-        "url": {
-          "name": "Local API URL"
-        },
-        "phase_switching": {
-          "name": "Phase switching enabled in NRGkick app"
-        },
-        "username": {
-          "name": "Basic Auth username (optional)"
-        },
-        "password_env": {
-          "name": "Basic Auth password environment variable (optional)"
-        }
-      }
-    },
-    "plugin_wallbox_ocpp": {
-      "fields": {
-        "bind_address": {
-          "name": "Local HA IP address for the OCPP server"
-        },
-        "port": {
-          "name": "OCPP WebSocket port (one port per charge point)"
-        },
-        "charge_point_id": {
-          "name": "Charge point identity (URL and Basic Auth username)"
-        },
-        "password": {
-          "name": "OCPP password (at least 16 characters; re-enter when editing)"
-        },
-        "password_env": {
-          "name": "Alternative: environment variable with the OCPP password"
-        },
-        "connector": {
-          "name": "Connector ID"
-        },
-        "phases": {
-          "name": "Connected phases"
-        },
-        "max_current": {
-          "name": "Maximum permitted current per phase (A)"
-        },
-        "id_tag": {
-          "name": "Authorization tag for remote charging"
-        },
-        "configure_meter_values": {
-          "name": "Configure meter values in the charger automatically"
-        },
-        "tls_cert": {
-          "name": "Optional TLS certificate file"
-        },
-        "tls_key": {
-          "name": "Optional TLS private key file"
-        }
-      }
-    },
     "plugin_wallbox_ocpp_phases": {
       "options": {
         "1": "Single-phase",
         "3": "Three-phase"
-      }
-    },
-    "plugin_inverter_deye_modbus": {
-      "fields": {
-        "host": {
-          "name": "RS485 gateway host / IP"
-        },
-        "port": {
-          "name": "Modbus TCP gateway port"
-        },
-        "unit_id": {
-          "name": "Inverter Modbus address"
-        },
-        "grid_meter_enabled": {
-          "name": "Provide common grid meter"
-        },
-        "grid_meter_invert": {
-          "name": "Invert grid meter sign"
-        }
-      }
-    },
-    "plugin_inverter_fronius_modbus": {
-      "fields": {
-        "host": {
-          "name": "Modbus host / IP"
-        },
-        "port": {
-          "name": "Modbus TCP port"
-        },
-        "unit_id": {
-          "name": "Modbus unit ID"
-        },
-        "grid_meter_enabled": {
-          "name": "Read grid connection meter"
-        },
-        "grid_meter_unit_id": {
-          "name": "Grid meter unit ID"
-        },
-        "grid_meter_host": {
-          "name": "Grid meter gateway host (empty: primary inverter)"
-        },
-        "grid_meter_port": {
-          "name": "Grid meter gateway port (0: primary inverter port)"
-        },
-        "grid_meter_invert": {
-          "name": "Invert grid meter sign"
-        }
-      }
-    },
-    "plugin_inverter_generic": {
-      "fields": {
-        "solar": {
-          "name": "PV power (DC, W/kW)"
-        },
-        "inverter_ac": {
-          "name": "Signed inverter AC power (W/kW)"
-        },
-        "grid": {
-          "name": "Signed grid power (optional)"
-        }
-      }
-    },
-    "plugin_inverter_huawei_modbus": {
-      "fields": {
-        "host": {
-          "name": "SDongle host / IP"
-        },
-        "port": {
-          "name": "Modbus TCP port"
-        },
-        "unit_id": {
-          "name": "Inverter Modbus address"
-        },
-        "grid_meter_enabled": {
-          "name": "Provide common grid meter"
-        },
-        "grid_meter_invert": {
-          "name": "Invert grid meter sign"
-        }
-      }
-    },
-    "plugin_wallbox_switched_socket": {
-      "fields": {
-        "switch": {
-          "name": "Socket switch"
-        },
-        "power": {
-          "name": "Charging power"
-        },
-        "current": {
-          "name": "Fixed charging current set on the charger (A)"
-        },
-        "phases": {
-          "name": "Phases the charger uses"
-        },
-        "plugged": {
-          "name": "Plug connected (optional)"
-        },
-        "soc": {
-          "name": "Vehicle SoC (%) (optional)"
-        }
       }
     },
     "plugin_wallbox_switched_socket_phases": {
@@ -1672,14 +1285,131 @@
           "description": "EOS needs its measurements and limits to plan the storage.",
           "data": {
             "capacity_kwh": "Storage size (kWh)",
-            "parameters": "Connection and measurements",
             "grid_source": "Provides the grid connection value",
             "charge_w": "Maximum charge power (W)",
-            "discharge_w": "Maximum discharge power (W)"
+            "discharge_w": "Maximum discharge power (W)",
+            "host": "Device address",
+            "port": "Port",
+            "unit_id": "Modbus address",
+            "grid_meter_enabled": "Read the grid meter",
+            "grid_meter_invert": "Invert the grid meter sign",
+            "grid_meter_unit_id": "Modbus address of the grid meter",
+            "grid_meter_host": "Grid meter address (optional)",
+            "grid_meter_port": "Grid meter port",
+            "solar": "PV power",
+            "inverter_ac": "Inverter power (AC)",
+            "grid": "Grid power",
+            "remote_control": "Allow control",
+            "grid_discharge_supported": "Allow discharging to the grid",
+            "minimum_soc": "Lower limit in the device (%)",
+            "maximum_soc": "Upper limit in the device (%)",
+            "mode": "Operating mode",
+            "soc": "State of charge (%)",
+            "soc_scale": "State of charge unit",
+            "charge_power": "Charging power",
+            "discharge_power": "Discharging power",
+            "pv_limit": "PV charge limit",
+            "discharge_limit": "Discharge limit",
+            "grid_charge": "Grid charging power",
+            "grid_discharge": "Storage export power (optional)",
+            "battery_capacity_wh": "Size of the first storage (Wh)",
+            "backup_detection_enabled": "Detect backup power",
+            "backup_api_url": "Solar API address (optional)",
+            "charge_limit": "Charge limit",
+            "grid_charge_supported": "Can charge from the grid",
+            "battery_power": "Storage power",
+            "battery_voltage": "Storage voltage (optional)",
+            "house_total": "Total house consumption (optional)",
+            "control_enabled": "Allow control",
+            "ess_mode": "ESS mode (optional)",
+            "ess_mode_option": "Required ESS mode",
+            "grid_setpoint": "Grid setpoint (optional)",
+            "release_setpoint": "Grid setpoint on release (W)",
+            "release_charge_limit": "Charge limit on release (optional)",
+            "release_discharge_limit": "Discharge limit on release (optional)",
+            "charge_efficiency": "Charging efficiency",
+            "discharge_efficiency": "Discharging efficiency",
+            "firmware_version": "Venus OS version (optional)",
+            "phases": "System phases",
+            "read_consumption": "Read house consumption",
+            "dc_pv_enabled": "Read PV on the charge controller",
+            "ac_pv_input_enabled": "Read PV on the grid input",
+            "ac_pv_output_enabled": "Read PV on the output",
+            "legacy_control_enabled": "Allow control before Venus OS 3.50",
+            "max_charge_current": "Maximum charge current (A DC)",
+            "max_discharge_power": "Maximum inverter power (W)",
+            "release_charge_current": "Charge current on release (A DC)",
+            "release_discharge_power": "Inverter power on release (W)"
           },
           "data_description": {
             "grid_source": "Only one device may provide the grid meter. Leave it off if you have your own grid sensor.",
-            "capacity_kwh": "0 = unknown. Please enter it when you have several storages."
+            "capacity_kwh": "0 = unknown. Please enter it when you have several storages.",
+            "host": "IP address or network name, without http:// and without port.",
+            "port": "Usually 502 for Modbus TCP. Change it only if the device uses another one.",
+            "unit_id": "Usually 1. You find it in the Modbus settings of the inverter.",
+            "grid_meter_enabled": "On if the grid meter is connected to the device and no grid sensor of your own is set.",
+            "grid_meter_invert": "Only turn on if import and export are shown the wrong way round.",
+            "grid_meter_unit_id": "Usually 200 for the Fronius Smart Meter.",
+            "grid_meter_host": "Leave empty if the meter is read through the inverter.",
+            "grid_meter_port": "0 = the same port as the inverter.",
+            "solar": "Sensor with the current power of the solar system (W or kW).",
+            "inverter_ac": "Positive when the inverter supplies power (W or kW).",
+            "grid": "Positive when importing, negative when exporting (W or kW).",
+            "remote_control": "Turn on once the measurements are right. Off = EOS only reads.",
+            "grid_discharge_supported": "Lets EOS discharge the storage into the grid on purpose. Usually off.",
+            "minimum_soc": "The storage is not discharged below this.",
+            "maximum_soc": "The storage is not charged above this.",
+            "mode": "Select entity that sets the storage mode.",
+            "soc": "Sensor with the state of charge of the storage.",
+            "soc_scale": "Percent (0–100) or fraction (0–1), as the sensor reports it.",
+            "charge_power": "Sensor with the current charging power (W or kW).",
+            "discharge_power": "Sensor with the current discharging power (W or kW).",
+            "pv_limit": "Number entity that limits charging from PV.",
+            "discharge_limit": "Number entity that limits the discharging power.",
+            "grid_charge": "Number entity for charging from the grid.",
+            "grid_discharge": "Number entity for discharging into the grid. Empty = not used.",
+            "battery_capacity_wh": "Only needed with several storages; 0 = unknown.",
+            "backup_detection_enabled": "Detects through the Solar API when the house runs on backup power.",
+            "backup_api_url": "Empty = the same address as above.",
+            "charge_limit": "Number entity that limits the charging power or current.",
+            "grid_charge_supported": "On if the storage can charge from the grid on purpose.",
+            "battery_power": "Positive when charging, negative when discharging (W or kW).",
+            "battery_voltage": "Needed when the charge limit is set in amperes.",
+            "house_total": "All consumers together, including car and heat pump (W or kW).",
+            "control_enabled": "Turn on once the measurements are right. Off = EOS only reads.",
+            "ess_mode": "Select entity of the ESS mode; only needed for control.",
+            "ess_mode_option": "The mode in which the system may be controlled.",
+            "grid_setpoint": "Number entity for the ESS grid setpoint (W); only needed for control.",
+            "release_setpoint": "Value the system gets when EOS hands back control.",
+            "release_charge_limit": "Value the system gets when EOS hands back control.",
+            "release_discharge_limit": "Value the system gets when EOS hands back control.",
+            "charge_efficiency": "Fraction from 0.1 to 1, e.g. 0.95.",
+            "discharge_efficiency": "Fraction from 0.1 to 1, e.g. 0.95.",
+            "firmware_version": "Only needed if it is not detected, e.g. v3.66.",
+            "phases": "Connected single-phase or three-phase.",
+            "read_consumption": "Reads the total consumption at the output of the system.",
+            "dc_pv_enabled": "On if solar panels are connected through a charge controller (DC).",
+            "ac_pv_input_enabled": "On if a PV inverter is connected to the grid input.",
+            "ac_pv_output_enabled": "On if a PV inverter is connected to the output.",
+            "legacy_control_enabled": "Writes permanently to the GX. Only with Dynamic ESS off.",
+            "max_charge_current": "The most the system may use for charging.",
+            "max_discharge_power": "In steps of 10 W.",
+            "release_charge_current": "Needed with control; -1 = unlimited.",
+            "release_discharge_power": "Needed with control; in steps of 10 W."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced",
+              "description": "Only change this if your device uses other values. The default usually fits.",
+              "data": {
+                "mode_map": "Mode mapping",
+                "additional_inverters": "Additional inverters"
+              },
+              "data_description": {
+                "mode_map": "Which option of the select entity belongs to which mode.",
+                "additional_inverters": "JSON object, see PLUGINS.md. Leave it empty ({}) for one device."
+              }
+            }
           }
         },
         "reconfigure": {
@@ -1707,7 +1437,126 @@
           "title": "Measurements",
           "description": "Where do the measurements come from?",
           "data": {
-            "parameters": "Connection and measurements"
+            "ac_pv_input_enabled": "Read PV on the grid input",
+            "ac_pv_output_enabled": "Read PV on the output",
+            "backup_api_url": "Solar API address (optional)",
+            "backup_detection_enabled": "Detect backup power",
+            "battery_capacity_wh": "Size of the first storage (Wh)",
+            "battery_power": "Storage power",
+            "battery_voltage": "Storage voltage (optional)",
+            "charge_efficiency": "Charging efficiency",
+            "charge_limit": "Charge limit",
+            "charge_power": "Charging power",
+            "control_enabled": "Allow control",
+            "dc_pv_enabled": "Read PV on the charge controller",
+            "discharge_efficiency": "Discharging efficiency",
+            "discharge_limit": "Discharge limit",
+            "discharge_power": "Discharging power",
+            "ess_mode": "ESS mode (optional)",
+            "ess_mode_option": "Required ESS mode",
+            "firmware_version": "Venus OS version (optional)",
+            "grid": "Grid power",
+            "grid_charge": "Grid charging power",
+            "grid_charge_supported": "Can charge from the grid",
+            "grid_discharge": "Storage export power (optional)",
+            "grid_discharge_supported": "Allow discharging to the grid",
+            "grid_meter_enabled": "Read the grid meter",
+            "grid_meter_host": "Grid meter address (optional)",
+            "grid_meter_invert": "Invert the grid meter sign",
+            "grid_meter_port": "Grid meter port",
+            "grid_meter_unit_id": "Modbus address of the grid meter",
+            "grid_setpoint": "Grid setpoint (optional)",
+            "host": "Device address",
+            "house_total": "Total house consumption (optional)",
+            "inverter_ac": "Inverter power (AC)",
+            "legacy_control_enabled": "Allow control before Venus OS 3.50",
+            "max_charge_current": "Maximum charge current (A DC)",
+            "max_discharge_power": "Maximum inverter power (W)",
+            "maximum_soc": "Upper limit in the device (%)",
+            "minimum_soc": "Lower limit in the device (%)",
+            "mode": "Operating mode",
+            "phases": "System phases",
+            "port": "Port",
+            "pv_limit": "PV charge limit",
+            "read_consumption": "Read house consumption",
+            "release_charge_current": "Charge current on release (A DC)",
+            "release_charge_limit": "Charge limit on release (optional)",
+            "release_discharge_limit": "Discharge limit on release (optional)",
+            "release_discharge_power": "Inverter power on release (W)",
+            "release_setpoint": "Grid setpoint on release (W)",
+            "remote_control": "Allow control",
+            "soc": "State of charge (%)",
+            "soc_scale": "State of charge unit",
+            "solar": "PV power",
+            "unit_id": "Modbus address"
+          },
+          "data_description": {
+            "ac_pv_input_enabled": "On if a PV inverter is connected to the grid input.",
+            "ac_pv_output_enabled": "On if a PV inverter is connected to the output.",
+            "backup_api_url": "Empty = the same address as above.",
+            "backup_detection_enabled": "Detects through the Solar API when the house runs on backup power.",
+            "battery_capacity_wh": "Only needed with several storages; 0 = unknown.",
+            "battery_power": "Positive when charging, negative when discharging (W or kW).",
+            "battery_voltage": "Needed when the charge limit is set in amperes.",
+            "charge_efficiency": "Fraction from 0.1 to 1, e.g. 0.95.",
+            "charge_limit": "Number entity that limits the charging power or current.",
+            "charge_power": "Sensor with the current charging power (W or kW).",
+            "control_enabled": "Turn on once the measurements are right. Off = EOS only reads.",
+            "dc_pv_enabled": "On if solar panels are connected through a charge controller (DC).",
+            "discharge_efficiency": "Fraction from 0.1 to 1, e.g. 0.95.",
+            "discharge_limit": "Number entity that limits the discharging power.",
+            "discharge_power": "Sensor with the current discharging power (W or kW).",
+            "ess_mode": "Select entity of the ESS mode; only needed for control.",
+            "ess_mode_option": "The mode in which the system may be controlled.",
+            "firmware_version": "Only needed if it is not detected, e.g. v3.66.",
+            "grid": "Positive when importing, negative when exporting (W or kW).",
+            "grid_charge": "Number entity for charging from the grid.",
+            "grid_charge_supported": "On if the storage can charge from the grid on purpose.",
+            "grid_discharge": "Number entity for discharging into the grid. Empty = not used.",
+            "grid_discharge_supported": "Lets EOS discharge the storage into the grid on purpose. Usually off.",
+            "grid_meter_enabled": "On if the grid meter is connected to the device and no grid sensor of your own is set.",
+            "grid_meter_host": "Leave empty if the meter is read through the inverter.",
+            "grid_meter_invert": "Only turn on if import and export are shown the wrong way round.",
+            "grid_meter_port": "0 = the same port as the inverter.",
+            "grid_meter_unit_id": "Usually 200 for the Fronius Smart Meter.",
+            "grid_setpoint": "Number entity for the ESS grid setpoint (W); only needed for control.",
+            "host": "IP address or network name, without http:// and without port.",
+            "house_total": "All consumers together, including car and heat pump (W or kW).",
+            "inverter_ac": "Positive when the inverter supplies power (W or kW).",
+            "legacy_control_enabled": "Writes permanently to the GX. Only with Dynamic ESS off.",
+            "max_charge_current": "The most the system may use for charging.",
+            "max_discharge_power": "In steps of 10 W.",
+            "maximum_soc": "The storage is not charged above this.",
+            "minimum_soc": "The storage is not discharged below this.",
+            "mode": "Select entity that sets the storage mode.",
+            "phases": "Connected single-phase or three-phase.",
+            "port": "Usually 502 for Modbus TCP. Change it only if the device uses another one.",
+            "pv_limit": "Number entity that limits charging from PV.",
+            "read_consumption": "Reads the total consumption at the output of the system.",
+            "release_charge_current": "Needed with control; -1 = unlimited.",
+            "release_charge_limit": "Value the system gets when EOS hands back control.",
+            "release_discharge_limit": "Value the system gets when EOS hands back control.",
+            "release_discharge_power": "Needed with control; in steps of 10 W.",
+            "release_setpoint": "Value the system gets when EOS hands back control.",
+            "remote_control": "Turn on once the measurements are right. Off = EOS only reads.",
+            "soc": "Sensor with the state of charge of the storage.",
+            "soc_scale": "Percent (0–100) or fraction (0–1), as the sensor reports it.",
+            "solar": "Sensor with the current power of the solar system (W or kW).",
+            "unit_id": "Usually 1. You find it in the Modbus settings of the inverter."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced",
+              "description": "Only change this if your device uses other values. The default usually fits.",
+              "data": {
+                "mode_map": "Mode mapping",
+                "additional_inverters": "Additional inverters"
+              },
+              "data_description": {
+                "mode_map": "Which option of the select entity belongs to which mode.",
+                "additional_inverters": "JSON object, see PLUGINS.md. Leave it empty ({}) for one device."
+              }
+            }
           }
         },
         "control": {
@@ -1746,7 +1595,21 @@
         "victron_control_enabled": "Enable ESS Mode 2 control (requires DVCC): use a valid on/off selection.",
         "victron_grid_discharge_supported": "Allow forced battery export: use a valid on/off selection.",
         "victron_legacy_control_enabled": "Legacy ESS control: use a valid on/off selection and confirm Dynamic ESS is disabled on the GX.",
-        "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence."
+        "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence.",
+        "pick_sensor": "Please choose a sensor.",
+        "pick_select": "Please choose a select entity.",
+        "pick_number": "Please choose a number entity (number or input_number).",
+        "pick_switch": "Please choose a switch.",
+        "pick_binary_sensor": "Please choose an on/off sensor.",
+        "pick_select_sensor": "Please choose a sensor or a select entity.",
+        "pick_number_select_sensor": "Please choose a sensor, a number entity or a select entity.",
+        "pick_entity": "Please choose a matching entity.",
+        "enter_number": "Please enter a number.",
+        "pick_on_off": "Please choose on or off.",
+        "pick_choice": "Please choose an entry from the list.",
+        "enter_text": "Please enter 1 to 200 characters.",
+        "value_rejected": "This value does not fit the device. Please check it.",
+        "advanced_invalid": "A mapping under \"Advanced\" is not valid. The default works."
       },
       "abort": {
         "invalid_plugin": "This plugin does not exist.",
@@ -1772,11 +1635,32 @@
           "title": "PV inverter",
           "description": "Where do the PV values come from?",
           "data": {
-            "parameters": "Connection and measurements",
-            "grid_source": "Provides the grid connection value"
+            "grid_source": "Provides the grid connection value",
+            "host": "Device address",
+            "port": "Port",
+            "unit_id": "Modbus address",
+            "grid_meter_enabled": "Read the grid meter",
+            "grid_meter_invert": "Invert the grid meter sign",
+            "grid_meter_unit_id": "Modbus address of the grid meter",
+            "grid_meter_host": "Grid meter address (optional)",
+            "grid_meter_port": "Grid meter port",
+            "solar": "PV power",
+            "inverter_ac": "Inverter power (AC)",
+            "grid": "Grid power"
           },
           "data_description": {
-            "grid_source": "Only one device may provide the grid meter. Leave it off if you have your own grid sensor."
+            "grid_source": "Only one device may provide the grid meter. Leave it off if you have your own grid sensor.",
+            "host": "IP address or network name, without http:// and without port.",
+            "port": "Usually 502 for Modbus TCP. Change it only if the device uses another one.",
+            "unit_id": "Usually 1. You find it in the Modbus settings of the inverter.",
+            "grid_meter_enabled": "On if the grid meter is connected to the device and no grid sensor of your own is set.",
+            "grid_meter_invert": "Only turn on if import and export are shown the wrong way round.",
+            "grid_meter_unit_id": "Usually 200 for the Fronius Smart Meter.",
+            "grid_meter_host": "Leave empty if the meter is read through the inverter.",
+            "grid_meter_port": "0 = the same port as the inverter.",
+            "solar": "Sensor with the current power of the solar system (W or kW).",
+            "inverter_ac": "Positive when the inverter supplies power (W or kW).",
+            "grid": "Positive when importing, negative when exporting (W or kW)."
           }
         },
         "reconfigure": {
@@ -1800,7 +1684,30 @@
           "title": "Measurements",
           "description": "Where do the PV values come from?",
           "data": {
-            "parameters": "Connection and measurements"
+            "grid": "Grid power",
+            "grid_meter_enabled": "Read the grid meter",
+            "grid_meter_host": "Grid meter address (optional)",
+            "grid_meter_invert": "Invert the grid meter sign",
+            "grid_meter_port": "Grid meter port",
+            "grid_meter_unit_id": "Modbus address of the grid meter",
+            "host": "Device address",
+            "inverter_ac": "Inverter power (AC)",
+            "port": "Port",
+            "solar": "PV power",
+            "unit_id": "Modbus address"
+          },
+          "data_description": {
+            "grid": "Positive when importing, negative when exporting (W or kW).",
+            "grid_meter_enabled": "On if the grid meter is connected to the device and no grid sensor of your own is set.",
+            "grid_meter_host": "Leave empty if the meter is read through the inverter.",
+            "grid_meter_invert": "Only turn on if import and export are shown the wrong way round.",
+            "grid_meter_port": "0 = the same port as the inverter.",
+            "grid_meter_unit_id": "Usually 200 for the Fronius Smart Meter.",
+            "host": "IP address or network name, without http:// and without port.",
+            "inverter_ac": "Positive when the inverter supplies power (W or kW).",
+            "port": "Usually 502 for Modbus TCP. Change it only if the device uses another one.",
+            "solar": "Sensor with the current power of the solar system (W or kW).",
+            "unit_id": "Usually 1. You find it in the Modbus settings of the inverter."
           }
         },
         "control": {
@@ -1837,7 +1744,21 @@
         "victron_control_enabled": "Enable ESS Mode 2 control (requires DVCC): use a valid on/off selection.",
         "victron_grid_discharge_supported": "Allow forced battery export: use a valid on/off selection.",
         "victron_legacy_control_enabled": "Legacy ESS control: use a valid on/off selection and confirm Dynamic ESS is disabled on the GX.",
-        "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence."
+        "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence.",
+        "advanced_invalid": "A mapping under \"Advanced\" is not valid. The default works.",
+        "enter_number": "Please enter a number.",
+        "enter_text": "Please enter 1 to 200 characters.",
+        "pick_binary_sensor": "Please choose an on/off sensor.",
+        "pick_choice": "Please choose an entry from the list.",
+        "pick_entity": "Please choose a matching entity.",
+        "pick_number": "Please choose a number entity (number or input_number).",
+        "pick_number_select_sensor": "Please choose a sensor, a number entity or a select entity.",
+        "pick_on_off": "Please choose on or off.",
+        "pick_select": "Please choose a select entity.",
+        "pick_select_sensor": "Please choose a sensor or a select entity.",
+        "pick_sensor": "Please choose a sensor.",
+        "pick_switch": "Please choose a switch.",
+        "value_rejected": "This value does not fit the device. Please check it."
       },
       "abort": {
         "invalid_plugin": "This plugin does not exist.",
@@ -1901,14 +1822,75 @@
           "title": "Control",
           "description": "How is the wallbox controlled? The setup creates the EOS resource in EOS.",
           "data": {
-            "wallbox_parameters": "Wallbox connection",
             "max_current_a": "Maximum charge current (A)",
             "max_phases": "Charging phases",
-            "resource": "EOS resource"
+            "resource": "EOS resource",
+            "power": "Charging power",
+            "status": "Wallbox status",
+            "plugged": "Plug connected (optional)",
+            "enable": "Enable charging",
+            "current": "Charging current (A)",
+            "phases": "Phases",
+            "phase_feedback": "Actual phases (optional)",
+            "phase_switching": "Use phase switching",
+            "soc": "Car state of charge (optional)",
+            "url": "Wallbox address",
+            "nominal_voltage": "Mains voltage (V)",
+            "simulate_unplugging": "Simulate unplugging",
+            "username": "User name (optional)",
+            "password_env": "Environment variable with password (optional)",
+            "bind_address": "Home Assistant address",
+            "port": "Port",
+            "charge_point_id": "Wallbox name (charge point ID)",
+            "password": "Password (optional)",
+            "connector": "Connector number",
+            "max_current": "Maximum wallbox current (A)",
+            "id_tag": "Tag for starting a charge",
+            "configure_meter_values": "Set up meter values",
+            "tls_cert": "TLS certificate (optional)",
+            "tls_key": "TLS key (optional)",
+            "switch": "Socket switch"
           },
           "data_description": {
             "resource": "Name of the vehicle in EOS. A new one is preselected; vehicles EOS already has are in the list.",
-            "max_phases": "1 if the car charges on one phase only."
+            "max_phases": "1 if the car charges on one phase only.",
+            "power": "Sensor with the current charging power (W or kW).",
+            "status": "Sensor or select entity that reports e.g. \"charging\" or \"connected\".",
+            "plugged": "On/off sensor that reports whether the car is plugged in.",
+            "enable": "Switch that turns charging on and off.",
+            "current": "For a wallbox through Home Assistant the entity that sets the current; for a socket the fixed current.",
+            "phases": "How many phases are used for charging, or the entity that sets them.",
+            "phase_feedback": "Reports how many phases are in use. Needed with phase helpers.",
+            "phase_switching": "On if the wallbox can switch between one and three phases.",
+            "soc": "Wallbox sensor with the state of charge in %.",
+            "url": "e.g. http://192.0.2.20 or its network name.",
+            "nominal_voltage": "Voltage per phase, usually 230 V.",
+            "simulate_unplugging": "Helps cars that do not resume charging after a pause.",
+            "username": "Only if the wallbox asks for a login.",
+            "password_env": "Name of a Home Assistant environment variable that holds the password.",
+            "bind_address": "IP address at which the wallbox reaches Home Assistant.",
+            "port": "One port per wallbox, e.g. 9000.",
+            "charge_point_id": "As set in the wallbox; also the login user name.",
+            "password": "At least 16 characters. Enter it again when editing.",
+            "connector": "Usually 1.",
+            "max_current": "The most the wallbox may supply per phase.",
+            "id_tag": "Sent to the wallbox when charging is started remotely.",
+            "configure_meter_values": "Sets which meter values the wallbox sends.",
+            "tls_cert": "Path to the certificate file for an encrypted connection.",
+            "tls_key": "Path to the file with the private key.",
+            "switch": "Switch that turns the socket on and off."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced",
+              "description": "Only change this if your device uses other values. The default usually fits.",
+              "data": {
+                "status_map": "Status mapping"
+              },
+              "data_description": {
+                "status_map": "Which status value of the wallbox belongs to which state."
+              }
+            }
           }
         }
       },
@@ -1935,7 +1917,21 @@
         "victron_control_enabled": "Enable ESS Mode 2 control (requires DVCC): use a valid on/off selection.",
         "victron_grid_discharge_supported": "Allow forced battery export: use a valid on/off selection.",
         "victron_legacy_control_enabled": "Legacy ESS control: use a valid on/off selection and confirm Dynamic ESS is disabled on the GX.",
-        "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence."
+        "victron_firmware_version": "Enter a valid Venus OS version, e.g. v3.66 or v3.70~42. Leave empty for automatic detection or the assumed default 3.50–3.69. A detected version always takes precedence.",
+        "advanced_invalid": "A mapping under \"Advanced\" is not valid. The default works.",
+        "enter_number": "Please enter a number.",
+        "enter_text": "Please enter 1 to 200 characters.",
+        "pick_binary_sensor": "Please choose an on/off sensor.",
+        "pick_choice": "Please choose an entry from the list.",
+        "pick_entity": "Please choose a matching entity.",
+        "pick_number": "Please choose a number entity (number or input_number).",
+        "pick_number_select_sensor": "Please choose a sensor, a number entity or a select entity.",
+        "pick_on_off": "Please choose on or off.",
+        "pick_select": "Please choose a select entity.",
+        "pick_select_sensor": "Please choose a sensor or a select entity.",
+        "pick_sensor": "Please choose a sensor.",
+        "pick_switch": "Please choose a switch.",
+        "value_rejected": "This value does not fit the device. Please check it."
       },
       "abort": {
         "invalid_plugin": "This plugin does not exist.",

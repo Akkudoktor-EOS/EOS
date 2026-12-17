@@ -117,14 +117,131 @@
         "description": "Damit EOS den Speicher plant, braucht es seine Messwerte und Grenzen.",
         "data": {
           "capacity_kwh": "Speichergröße (kWh)",
-          "parameters": "Verbindung und Messwerte",
           "grid_source": "Liefert den Wert am Netzanschluss",
           "charge_w": "Größte Ladeleistung (W)",
-          "discharge_w": "Größte Entladeleistung (W)"
+          "discharge_w": "Größte Entladeleistung (W)",
+          "ac_pv_input_enabled": "PV am Netzeingang lesen",
+          "ac_pv_output_enabled": "PV am Ausgang lesen",
+          "backup_api_url": "Adresse der Solar API (optional)",
+          "backup_detection_enabled": "Notstrom erkennen",
+          "battery_capacity_wh": "Größe des ersten Speichers (Wh)",
+          "battery_power": "Speicherleistung",
+          "battery_voltage": "Speicherspannung (optional)",
+          "charge_efficiency": "Wirkungsgrad beim Laden",
+          "charge_limit": "Ladegrenze",
+          "charge_power": "Ladeleistung",
+          "control_enabled": "Steuerung erlauben",
+          "dc_pv_enabled": "PV am Laderegler lesen",
+          "discharge_efficiency": "Wirkungsgrad beim Entladen",
+          "discharge_limit": "Entladegrenze",
+          "discharge_power": "Entladeleistung",
+          "ess_mode": "ESS-Modus (optional)",
+          "ess_mode_option": "Nötiger ESS-Modus",
+          "firmware_version": "Venus-OS-Version (optional)",
+          "grid": "Netzleistung",
+          "grid_charge": "Netzladeleistung",
+          "grid_charge_supported": "Laden aus dem Netz möglich",
+          "grid_discharge": "Einspeiseleistung des Speichers (optional)",
+          "grid_discharge_supported": "Entladen ins Netz erlauben",
+          "grid_meter_enabled": "Netzzähler mitlesen",
+          "grid_meter_host": "Adresse des Netzzählers (optional)",
+          "grid_meter_invert": "Vorzeichen des Netzzählers umkehren",
+          "grid_meter_port": "Port des Netzzählers",
+          "grid_meter_unit_id": "Modbus-Adresse des Netzzählers",
+          "grid_setpoint": "Netz-Sollwert (optional)",
+          "host": "Adresse des Geräts",
+          "house_total": "Gesamtverbrauch des Hauses (optional)",
+          "inverter_ac": "Wechselrichter-Leistung (AC)",
+          "legacy_control_enabled": "Steuerung vor Venus OS 3.50 erlauben",
+          "max_charge_current": "Größter Ladestrom (A DC)",
+          "max_discharge_power": "Größte Wechselrichterleistung (W)",
+          "maximum_soc": "Obergrenze im Gerät (%)",
+          "minimum_soc": "Untergrenze im Gerät (%)",
+          "mode": "Betriebsmodus",
+          "phases": "Phasen der Anlage",
+          "port": "Port",
+          "pv_limit": "PV-Ladegrenze",
+          "read_consumption": "Hausverbrauch lesen",
+          "release_charge_current": "Ladestrom bei Rückgabe (A DC)",
+          "release_charge_limit": "Ladegrenze bei Rückgabe (optional)",
+          "release_discharge_limit": "Entladegrenze bei Rückgabe (optional)",
+          "release_discharge_power": "Wechselrichterleistung bei Rückgabe (W)",
+          "release_setpoint": "Netz-Sollwert bei Rückgabe (W)",
+          "remote_control": "Steuerung erlauben",
+          "soc": "Ladestand (%)",
+          "soc_scale": "Einheit des Ladestands",
+          "solar": "PV-Leistung",
+          "unit_id": "Modbus-Adresse"
         },
         "data_description": {
           "grid_source": "Nur ein Gerät darf den Netzzähler liefern. Hast du einen eigenen Netzsensor, bleibt das aus.",
-          "capacity_kwh": "0 = unbekannt. Bei mehreren Speichern bitte angeben."
+          "capacity_kwh": "0 = unbekannt. Bei mehreren Speichern bitte angeben.",
+          "ac_pv_input_enabled": "An, wenn ein PV-Wechselrichter am Netzeingang hängt.",
+          "ac_pv_output_enabled": "An, wenn ein PV-Wechselrichter am Ausgang hängt.",
+          "backup_api_url": "Leer = dieselbe Adresse wie oben.",
+          "backup_detection_enabled": "Erkennt über die Solar API, wenn das Haus im Notstrombetrieb läuft.",
+          "battery_capacity_wh": "Nur bei mehreren Speichern nötig; 0 = unbekannt.",
+          "battery_power": "Positiv beim Laden, negativ beim Entladen (W oder kW).",
+          "battery_voltage": "Nötig, wenn die Ladegrenze in Ampere eingestellt wird.",
+          "charge_efficiency": "Anteil von 0,1 bis 1, z. B. 0,95.",
+          "charge_limit": "Zahl-Entität, mit der die Ladeleistung oder der Ladestrom begrenzt wird.",
+          "charge_power": "Sensor mit der aktuellen Ladeleistung (W oder kW).",
+          "control_enabled": "Erst einschalten, wenn die Messwerte stimmen. Aus = EOS liest nur.",
+          "dc_pv_enabled": "An, wenn Solarmodule über einen Laderegler (DC) angeschlossen sind.",
+          "discharge_efficiency": "Anteil von 0,1 bis 1, z. B. 0,95.",
+          "discharge_limit": "Zahl-Entität, mit der die Entladeleistung begrenzt wird.",
+          "discharge_power": "Sensor mit der aktuellen Entladeleistung (W oder kW).",
+          "ess_mode": "Auswahlliste des ESS-Modus; nur für die Steuerung nötig.",
+          "ess_mode_option": "Der Modus, in dem die Anlage gesteuert werden darf.",
+          "firmware_version": "Nur nötig, wenn sie nicht erkannt wird, z. B. v3.66.",
+          "grid": "Positiv bei Bezug, negativ bei Einspeisung (W oder kW).",
+          "grid_charge": "Zahl-Entität für das Laden aus dem Netz.",
+          "grid_charge_supported": "An, wenn der Speicher gezielt aus dem Netz laden kann.",
+          "grid_discharge": "Zahl-Entität für das Entladen ins Netz. Leer = nicht genutzt.",
+          "grid_discharge_supported": "Erlaubt EOS, den Speicher gezielt ins Netz zu entladen. Meist aus.",
+          "grid_meter_enabled": "An, wenn der Netzzähler am Gerät hängt und kein eigener Netzsensor eingetragen ist.",
+          "grid_meter_host": "Leer lassen, wenn der Zähler über den Wechselrichter gelesen wird.",
+          "grid_meter_invert": "Nur einschalten, wenn Bezug und Einspeisung vertauscht angezeigt werden.",
+          "grid_meter_port": "0 = derselbe Port wie beim Wechselrichter.",
+          "grid_meter_unit_id": "Meist 200 beim Fronius Smart Meter.",
+          "grid_setpoint": "Zahl-Entität für den ESS-Sollwert am Netz (W); nur für die Steuerung nötig.",
+          "host": "IP-Adresse oder Name im Netz, ohne http:// und ohne Port.",
+          "house_total": "Alle Verbraucher zusammen, auch Auto und Wärmepumpe (W oder kW).",
+          "inverter_ac": "Positiv, wenn der Wechselrichter Strom abgibt (W oder kW).",
+          "legacy_control_enabled": "Schreibt dauerhaft in den GX. Nur mit ausgeschaltetem Dynamic ESS.",
+          "max_charge_current": "Was die Anlage höchstens zum Laden nutzen darf.",
+          "max_discharge_power": "In Schritten von 10 W.",
+          "maximum_soc": "Der Speicher wird nicht weiter geladen.",
+          "minimum_soc": "Der Speicher wird nicht weiter entladen.",
+          "mode": "Auswahlliste, mit der der Speicher-Modus eingestellt wird.",
+          "phases": "Einphasig oder dreiphasig angeschlossen.",
+          "port": "Meist 502 bei Modbus TCP. Nur ändern, wenn das Gerät einen anderen nutzt.",
+          "pv_limit": "Zahl-Entität, die die Ladeleistung aus PV begrenzt.",
+          "read_consumption": "Liest den gesamten Verbrauch am Ausgang der Anlage.",
+          "release_charge_current": "Nötig mit Steuerung; -1 = unbegrenzt.",
+          "release_charge_limit": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+          "release_discharge_limit": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+          "release_discharge_power": "Nötig mit Steuerung; in Schritten von 10 W.",
+          "release_setpoint": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+          "remote_control": "Erst einschalten, wenn die Messwerte stimmen. Aus = EOS liest nur.",
+          "soc": "Sensor mit dem Ladestand des Speichers.",
+          "soc_scale": "Prozent (0–100) oder Anteil (0–1), wie der Sensor ihn meldet.",
+          "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
+          "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Erweitert",
+            "description": "Nur ändern, wenn dein Gerät andere Werte verwendet. Die Vorgabe passt meist.",
+            "data": {
+              "mode_map": "Zuordnung der Modi",
+              "additional_inverters": "Weitere Wechselrichter"
+            },
+            "data_description": {
+              "mode_map": "Welcher Wert der Auswahlliste zu welchem Modus gehört.",
+              "additional_inverters": "JSON-Objekt, siehe PLUGINS.md. Leer lassen ({}) bei einem Gerät."
+            }
+          }
         }
       },
       "vehicle_user": {
@@ -156,14 +273,75 @@
         "title": "Steuerung",
         "description": "Wie wird die Wallbox gesteuert? Die EOS-Ressource legt die Einrichtung in EOS an.",
         "data": {
-          "wallbox_parameters": "Wallbox-Verbindung",
           "max_current_a": "Größter Ladestrom (A)",
           "max_phases": "Ladephasen",
-          "resource": "EOS-Ressource"
+          "resource": "EOS-Ressource",
+          "bind_address": "Adresse von Home Assistant",
+          "charge_point_id": "Name der Wallbox (Ladepunkt-ID)",
+          "configure_meter_values": "Messwerte selbst einrichten",
+          "connector": "Anschluss-Nummer",
+          "current": "Ladestrom (A)",
+          "enable": "Laden freigeben",
+          "id_tag": "Kennung für den Ladestart",
+          "max_current": "Größter Strom der Wallbox (A)",
+          "nominal_voltage": "Netzspannung (V)",
+          "password": "Passwort (optional)",
+          "password_env": "Umgebungsvariable mit Passwort (optional)",
+          "phase_feedback": "Tatsächliche Phasen (optional)",
+          "phase_switching": "Phasenumschaltung nutzen",
+          "phases": "Phasen",
+          "plugged": "Stecker verbunden (optional)",
+          "port": "Port",
+          "power": "Ladeleistung",
+          "simulate_unplugging": "Ausstecken nachahmen",
+          "soc": "Ladestand des Autos (optional)",
+          "status": "Status der Wallbox",
+          "switch": "Schalter der Steckdose",
+          "tls_cert": "TLS-Zertifikat (optional)",
+          "tls_key": "TLS-Schlüssel (optional)",
+          "url": "Adresse der Wallbox",
+          "username": "Benutzername (optional)"
         },
         "data_description": {
           "resource": "Name des Fahrzeugs in EOS. Neu ist vorausgewählt; vorhandene Fahrzeuge aus EOS stehen in der Liste.",
-          "max_phases": "1, wenn das Auto nur einphasig lädt."
+          "max_phases": "1, wenn das Auto nur einphasig lädt.",
+          "bind_address": "IP-Adresse, unter der die Wallbox Home Assistant erreicht.",
+          "charge_point_id": "Wie in der Wallbox eingetragen; auch der Benutzername der Anmeldung.",
+          "configure_meter_values": "Stellt in der Wallbox ein, welche Messwerte sie sendet.",
+          "connector": "Meist 1.",
+          "current": "Bei einer Wallbox über Home Assistant die Entität, die den Strom einstellt; bei einer Steckdose der fest eingestellte Strom.",
+          "enable": "Schalter, der das Laden an- und ausschaltet.",
+          "id_tag": "Wird beim Start aus der Ferne an die Wallbox gesendet.",
+          "max_current": "Was die Wallbox je Phase höchstens liefern darf.",
+          "nominal_voltage": "Spannung je Phase, meist 230 V.",
+          "password": "Mindestens 16 Zeichen. Beim Bearbeiten neu eingeben.",
+          "password_env": "Name einer Umgebungsvariablen von Home Assistant, die das Passwort enthält.",
+          "phase_feedback": "Meldet, mit wie vielen Phasen gerade geladen wird. Nötig bei Phasen-Helfern.",
+          "phase_switching": "An, wenn die Wallbox zwischen einer und drei Phasen umschalten kann.",
+          "phases": "Mit wie vielen Phasen geladen wird, oder die Entität, die sie einstellt.",
+          "plugged": "Ein/Aus-Sensor, der meldet, ob das Auto angesteckt ist.",
+          "port": "Ein eigener Port je Wallbox, z. B. 9000.",
+          "power": "Sensor mit der aktuellen Ladeleistung (W oder kW).",
+          "simulate_unplugging": "Hilft Autos, die nach einer Pause nicht weiterladen.",
+          "soc": "Sensor der Wallbox mit dem Ladestand in %.",
+          "status": "Sensor oder Auswahlliste, die z. B. „lädt“ oder „verbunden“ meldet.",
+          "switch": "Schalter, der die Steckdose an- und ausschaltet.",
+          "tls_cert": "Pfad zur Zertifikatsdatei für eine verschlüsselte Verbindung.",
+          "tls_key": "Pfad zur Datei mit dem privaten Schlüssel.",
+          "url": "z. B. http://192.0.2.20 oder der Name im Netz.",
+          "username": "Nur, wenn die Wallbox eine Anmeldung verlangt."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Erweitert",
+            "description": "Nur ändern, wenn dein Gerät andere Werte verwendet. Die Vorgabe passt meist.",
+            "data": {
+              "status_map": "Zuordnung der Statuswerte"
+            },
+            "data_description": {
+              "status_map": "Welcher Statuswert der Wallbox zu welchem Zustand gehört."
+            }
+          }
         }
       },
       "appliance_user": {
@@ -239,7 +417,21 @@
       "reason_prices": "Der Strompreis fehlt. Bitte einen Tarif wählen.",
       "reason_inverter": "Ein Gerät hat keinen Wechselrichter in EOS.",
       "reason_weather": "Die Wettervorhersage fehlt.",
-      "reason_load": "Die Verbrauchsprognose fehlt. Bitte den Jahresverbrauch angeben."
+      "reason_load": "Die Verbrauchsprognose fehlt. Bitte den Jahresverbrauch angeben.",
+      "advanced_invalid": "Unter „Erweitert“ ist eine Zuordnung ungültig. Die Vorgabe funktioniert.",
+      "enter_number": "Bitte eine Zahl eingeben.",
+      "enter_text": "Bitte 1 bis 200 Zeichen eingeben.",
+      "pick_binary_sensor": "Bitte einen Ein/Aus-Sensor wählen.",
+      "pick_choice": "Bitte einen Eintrag aus der Liste wählen.",
+      "pick_entity": "Bitte eine passende Entität wählen.",
+      "pick_number": "Bitte eine Zahl-Entität wählen (number oder input_number).",
+      "pick_number_select_sensor": "Bitte einen Sensor, eine Zahl-Entität oder eine Auswahlliste wählen.",
+      "pick_on_off": "Bitte ein oder aus wählen.",
+      "pick_select": "Bitte eine Auswahlliste wählen.",
+      "pick_select_sensor": "Bitte einen Sensor oder eine Auswahlliste wählen.",
+      "pick_sensor": "Bitte einen Sensor wählen.",
+      "pick_switch": "Bitte einen Schalter wählen.",
+      "value_rejected": "Dieser Wert passt nicht zum Gerät. Bitte prüfen."
     },
     "abort": {
       "already_configured": "Bereits eingerichtet",
@@ -976,241 +1168,10 @@
     }
   },
   "selector": {
-    "plugin_battery_deye_modbus": {
-      "fields": {
-        "host": {
-          "name": "RS485-Gateway: Hostname / IP"
-        },
-        "port": {
-          "name": "Modbus-TCP-Gateway-Port"
-        },
-        "unit_id": {
-          "name": "Modbus-Adresse des Wechselrichters"
-        },
-        "grid_meter_enabled": {
-          "name": "Gemeinsamen Netzzähler bereitstellen"
-        },
-        "grid_meter_invert": {
-          "name": "Vorzeichen des Netzzählers umkehren"
-        },
-        "remote_control": {
-          "name": "Steuerung mit unterstützter Fernsteuerungs-Firmware aktivieren"
-        },
-        "grid_discharge_supported": {
-          "name": "Erzwungene Speichereinspeisung erlauben"
-        },
-        "minimum_soc": {
-          "name": "Zusätzlicher minimaler Geräte-SoC (%)"
-        },
-        "maximum_soc": {
-          "name": "Zusätzlicher maximaler Geräte-SoC (%)"
-        }
-      }
-    },
-    "plugin_battery_fronius": {
-      "fields": {
-        "mode": {
-          "name": "Betriebsmodus"
-        },
-        "soc": {
-          "name": "Speicher-SoC"
-        },
-        "charge_power": {
-          "name": "Ladeleistung"
-        },
-        "discharge_power": {
-          "name": "Entladeleistung"
-        },
-        "pv_limit": {
-          "name": "PV-Ladegrenze"
-        },
-        "discharge_limit": {
-          "name": "Entladegrenze"
-        },
-        "grid_charge": {
-          "name": "Netzladung"
-        },
-        "grid_discharge": {
-          "name": "Speichereinspeisung"
-        }
-      }
-    },
-    "plugin_battery_fronius_modbus": {
-      "fields": {
-        "host": {
-          "name": "Modbus-Hostname / IP"
-        },
-        "port": {
-          "name": "Modbus-TCP-Port"
-        },
-        "unit_id": {
-          "name": "Modbus-Unit-ID"
-        },
-        "grid_meter_enabled": {
-          "name": "Netzanschlusszähler auslesen"
-        },
-        "grid_meter_unit_id": {
-          "name": "Unit-ID des Netzzählers"
-        },
-        "grid_meter_host": {
-          "name": "Gateway-Hostname des Netzzählers (leer: Hauptwechselrichter)"
-        },
-        "grid_meter_port": {
-          "name": "Gateway-Port des Netzzählers (0: Port des Hauptwechselrichters)"
-        },
-        "grid_meter_invert": {
-          "name": "Vorzeichen des Netzzählers umkehren"
-        },
-        "grid_discharge_supported": {
-          "name": "Erzwungene Netzeinspeisung erlauben"
-        },
-        "battery_capacity_wh": {
-          "name": "Kapazität des Hauptspeichers (Wh; bei mehreren Speichern erforderlich)"
-        },
-        "additional_inverters": {
-          "name": "Weitere Wechselrichter (JSON-Objekt; siehe PLUGINS.md)"
-        },
-        "backup_detection_enabled": {
-          "name": "Notstrombetrieb über Solar API erkennen"
-        },
-        "backup_api_url": {
-          "name": "Solar-API-URL (leer: http://Modbus-Host)"
-        }
-      }
-    },
-    "plugin_battery_generic": {
-      "fields": {
-        "soc": {
-          "name": "Speicher-SoC"
-        },
-        "soc_scale": {
-          "name": "SoC-Einheit"
-        },
-        "charge_power": {
-          "name": "Ladeleistung"
-        },
-        "discharge_power": {
-          "name": "Entladeleistung"
-        },
-        "mode": {
-          "name": "Regelmodus"
-        },
-        "charge_limit": {
-          "name": "Ladeleistungsgrenze"
-        },
-        "discharge_limit": {
-          "name": "Entladeleistungsgrenze"
-        },
-        "solar": {
-          "name": "PV-Leistung (optional)"
-        },
-        "inverter_ac": {
-          "name": "Wechselrichter-AC-Leistung mit Vorzeichen (optional)"
-        },
-        "grid": {
-          "name": "Netzleistung mit Vorzeichen (optional)"
-        },
-        "grid_charge_supported": {
-          "name": "Erzwungene Netzladung unterstützen"
-        },
-        "grid_discharge_supported": {
-          "name": "Erzwungene Netzeinspeisung unterstützen"
-        },
-        "mode_map": {
-          "name": "Zuordnung der Betriebsmodi"
-        }
-      }
-    },
     "plugin_battery_generic_soc_scale": {
       "options": {
         "percent": "Prozent (0–100)",
         "factor": "Faktor (0–1)"
-      }
-    },
-    "plugin_battery_huawei_modbus": {
-      "fields": {
-        "host": {
-          "name": "SDongle: Hostname / IP"
-        },
-        "port": {
-          "name": "Modbus-TCP-Port"
-        },
-        "unit_id": {
-          "name": "Modbus-Adresse des Wechselrichters"
-        },
-        "grid_meter_enabled": {
-          "name": "Gemeinsamen Netzzähler bereitstellen"
-        },
-        "grid_meter_invert": {
-          "name": "Vorzeichen des Netzzählers umkehren"
-        },
-        "remote_control": {
-          "name": "Akkusteuerung aktivieren"
-        },
-        "grid_discharge_supported": {
-          "name": "Erzwungene Speichereinspeisung erlauben"
-        }
-      }
-    },
-    "plugin_battery_victron_gx": {
-      "fields": {
-        "soc": {
-          "name": "Speicher-SoC (%)"
-        },
-        "battery_power": {
-          "name": "Speicher-DC-Leistung mit Vorzeichen (+ Laden)"
-        },
-        "battery_voltage": {
-          "name": "Akkuspannung (für Ladestromgrenze in A erforderlich)"
-        },
-        "grid": {
-          "name": "Gesamte Netzleistung (+ Bezug)"
-        },
-        "solar": {
-          "name": "Gesamte PV-Leistung (optional)"
-        },
-        "house_total": {
-          "name": "Gesamter AC-Verbrauch einschließlich Auto/Wärmepumpe (optional)"
-        },
-        "inverter_ac": {
-          "name": "Wechselrichter-AC-Ausgangsleistung (+ Erzeugung, optional)"
-        },
-        "control_enabled": {
-          "name": "ESS-Mode-2-Steuerung aktivieren"
-        },
-        "ess_mode": {
-          "name": "ESS-Benutzermodus (optimiert, kein Hub4-Modus)"
-        },
-        "ess_mode_option": {
-          "name": "Erforderlicher ESS-Benutzermodus"
-        },
-        "grid_setpoint": {
-          "name": "ESS-Netzleistungssollwert (W AC)"
-        },
-        "charge_limit": {
-          "name": "ESS: maximaler Ladestrom (A) oder maximale Ladeleistung (W)"
-        },
-        "discharge_limit": {
-          "name": "ESS: maximale Wechselrichterleistung (W)"
-        },
-        "release_setpoint": {
-          "name": "Netzsollwert bei Rückgabe (W)"
-        },
-        "release_charge_limit": {
-          "name": "Native Ladegrenze bei Rückgabe (A oder W/kW)"
-        },
-        "release_discharge_limit": {
-          "name": "Native Entladegrenze bei Rückgabe (W/kW)"
-        },
-        "charge_efficiency": {
-          "name": "AC/DC-Ladewirkungsgrad"
-        },
-        "discharge_efficiency": {
-          "name": "DC/AC-Entladewirkungsgrad"
-        },
-        "grid_discharge_supported": {
-          "name": "Erzwungene Netzeinspeisung erlauben"
-        }
       }
     },
     "plugin_battery_victron_gx_ess_mode_option": {
@@ -1219,132 +1180,10 @@
         "optimized_battery_life": "Optimiert mit BatteryLife"
       }
     },
-    "plugin_battery_victron_ha": {
-      "fields": {
-        "soc": {
-          "name": "Speicher-SoC (%)"
-        },
-        "battery_power": {
-          "name": "Speicher-DC-Leistung mit Vorzeichen (+ Laden)"
-        },
-        "battery_voltage": {
-          "name": "Akkuspannung (für Ladestromgrenze in A erforderlich)"
-        },
-        "grid": {
-          "name": "Gesamte Netzleistung (+ Bezug)"
-        },
-        "solar": {
-          "name": "Gesamte PV-Leistung (optional)"
-        },
-        "house_total": {
-          "name": "Gesamter AC-Verbrauch einschließlich Auto/Wärmepumpe (optional)"
-        },
-        "inverter_ac": {
-          "name": "Wechselrichter-AC-Ausgangsleistung (+ Erzeugung, optional)"
-        },
-        "control_enabled": {
-          "name": "ESS-Mode-2-Steuerung aktivieren"
-        },
-        "ess_mode": {
-          "name": "ESS-Benutzermodus (optimiert, kein Hub4-Modus)"
-        },
-        "ess_mode_option": {
-          "name": "Erforderlicher ESS-Benutzermodus"
-        },
-        "grid_setpoint": {
-          "name": "ESS-Netzleistungssollwert (W AC)"
-        },
-        "charge_limit": {
-          "name": "ESS: maximaler Ladestrom (A) oder maximale Ladeleistung (W)"
-        },
-        "discharge_limit": {
-          "name": "ESS: maximale Wechselrichterleistung (W)"
-        },
-        "release_setpoint": {
-          "name": "Netzsollwert bei Rückgabe (W)"
-        },
-        "release_charge_limit": {
-          "name": "Native Ladegrenze bei Rückgabe (A oder W/kW)"
-        },
-        "release_discharge_limit": {
-          "name": "Native Entladegrenze bei Rückgabe (W/kW)"
-        },
-        "charge_efficiency": {
-          "name": "AC/DC-Ladewirkungsgrad"
-        },
-        "discharge_efficiency": {
-          "name": "DC/AC-Entladewirkungsgrad"
-        },
-        "grid_discharge_supported": {
-          "name": "Erzwungene Netzeinspeisung erlauben"
-        }
-      }
-    },
     "plugin_battery_victron_ha_ess_mode_option": {
       "options": {
         "optimized_no_battery_life": "Optimiert ohne BatteryLife",
         "optimized_battery_life": "Optimiert mit BatteryLife"
-      }
-    },
-    "plugin_battery_victron_modbus": {
-      "fields": {
-        "host": {
-          "name": "GX-Hostname / IP"
-        },
-        "port": {
-          "name": "GX-Modbus-TCP-Port"
-        },
-        "firmware_version": {
-          "name": "Venus-OS-Version bei fehlender automatischer Erkennung (z. B. v3.66)"
-        },
-        "phases": {
-          "name": "Phasenanzahl der Anlage"
-        },
-        "grid_meter_enabled": {
-          "name": "Gemeinsame Netz- und Verbrauchsmessungen bereitstellen"
-        },
-        "read_consumption": {
-          "name": "Gesamten AC-Verbrauch auslesen"
-        },
-        "dc_pv_enabled": {
-          "name": "DC-gekoppelte PV auslesen"
-        },
-        "ac_pv_input_enabled": {
-          "name": "AC-PV am Netzeingang auslesen"
-        },
-        "ac_pv_output_enabled": {
-          "name": "AC-PV am Wechselrichterausgang auslesen"
-        },
-        "control_enabled": {
-          "name": "ESS-Mode-2-Steuerung aktivieren (DVCC erforderlich)"
-        },
-        "legacy_control_enabled": {
-          "name": "ESS-Steuerung vor Venus OS 3.50 erlauben (dauerhafte Schreibzugriffe; Dynamic ESS als ausgeschaltet bestätigen)"
-        },
-        "max_charge_current": {
-          "name": "Zulässiger Gesamtladestrom (A DC)"
-        },
-        "max_discharge_power": {
-          "name": "Zulässige Wechselrichterleistung (W, in 10-W-Schritten)"
-        },
-        "release_setpoint": {
-          "name": "Nativer Netzsollwert bei Rückgabe (W)"
-        },
-        "release_charge_current": {
-          "name": "Nativer Ladestrom bei Rückgabe (A DC, -1: unbegrenzt)"
-        },
-        "release_discharge_power": {
-          "name": "Native Wechselrichtergrenze bei Rückgabe (W, endlich, in 10-W-Schritten)"
-        },
-        "charge_efficiency": {
-          "name": "AC/DC-Ladewirkungsgrad"
-        },
-        "discharge_efficiency": {
-          "name": "DC/AC-Entladewirkungsgrad"
-        },
-        "grid_discharge_supported": {
-          "name": "Erzwungene Speichereinspeisung erlauben"
-        }
       }
     },
     "plugin_battery_victron_modbus_phases": {
@@ -1353,236 +1192,10 @@
         "3": "Dreiphasig"
       }
     },
-    "plugin_wallbox_generic": {
-      "fields": {
-        "power": {
-          "name": "Ladeleistung"
-        },
-        "status": {
-          "name": "Wallbox-Status"
-        },
-        "plugged": {
-          "name": "Ladestecker angeschlossen"
-        },
-        "enable": {
-          "name": "Ladefreigabe"
-        },
-        "current": {
-          "name": "Ladestrom (A)"
-        },
-        "phases": {
-          "name": "Phasenanzahl"
-        },
-        "phase_feedback": {
-          "name": "Tatsächliche Phasenanzahl (bei Phasen-Helfern erforderlich)"
-        },
-        "phase_switching": {
-          "name": "Phasenumschaltung unterstützen"
-        },
-        "status_map": {
-          "name": "Zuordnung der Statuswerte"
-        },
-        "soc": {
-          "name": "Fahrzeug-SoC der Wallbox (%)"
-        }
-      }
-    },
-    "plugin_wallbox_goe_http_v2": {
-      "fields": {
-        "url": {
-          "name": "Lokale Basisadresse der HTTP-API v2"
-        },
-        "phase_switching": {
-          "name": "Unterstützte Umschaltung zwischen einer und drei Phasen aktivieren"
-        },
-        "nominal_voltage": {
-          "name": "Nennspannung zwischen Phase und Neutralleiter (V)"
-        },
-        "simulate_unplugging": {
-          "name": "Ausstecken simulieren, wenn ein freigegebenes Fahrzeug nicht weiterlädt"
-        }
-      }
-    },
-    "plugin_wallbox_nrgkick": {
-      "fields": {
-        "power": {
-          "name": "Ladeleistung"
-        },
-        "status": {
-          "name": "Status"
-        },
-        "enable": {
-          "name": "Ladefreigabe"
-        },
-        "current": {
-          "name": "Ladestrom"
-        },
-        "phases": {
-          "name": "Phasenanzahl"
-        }
-      }
-    },
-    "plugin_wallbox_nrgkick_local": {
-      "fields": {
-        "url": {
-          "name": "Lokale API-Adresse"
-        },
-        "phase_switching": {
-          "name": "Phasenumschaltung in der NRGkick-App aktiviert"
-        },
-        "username": {
-          "name": "Benutzername für HTTP-Basisauthentifizierung (optional)"
-        },
-        "password_env": {
-          "name": "Umgebungsvariable für das HTTP-Basisauthentifizierungs-Passwort (optional)"
-        }
-      }
-    },
-    "plugin_wallbox_ocpp": {
-      "fields": {
-        "bind_address": {
-          "name": "Lokale HA-IP-Adresse für den OCPP-Server"
-        },
-        "port": {
-          "name": "OCPP-WebSocket-Port (ein Port je Ladepunkt)"
-        },
-        "charge_point_id": {
-          "name": "Ladepunktkennung (URL und Benutzername der Anmeldung)"
-        },
-        "password": {
-          "name": "OCPP-Passwort (mindestens 16 Zeichen; beim Bearbeiten erneut eingeben)"
-        },
-        "password_env": {
-          "name": "Alternativ: Umgebungsvariable mit dem OCPP-Passwort"
-        },
-        "connector": {
-          "name": "Anschluss-ID (Connector ID)"
-        },
-        "phases": {
-          "name": "Angeschlossene Phasen"
-        },
-        "max_current": {
-          "name": "Maximal zulässiger Strom je Phase (A)"
-        },
-        "id_tag": {
-          "name": "Autorisierungskennung für den Fernstart"
-        },
-        "configure_meter_values": {
-          "name": "Messwerte in der Wallbox automatisch einrichten"
-        },
-        "tls_cert": {
-          "name": "Optionale TLS-Zertifikatdatei"
-        },
-        "tls_key": {
-          "name": "Optionale Datei des privaten TLS-Schlüssels"
-        }
-      }
-    },
     "plugin_wallbox_ocpp_phases": {
       "options": {
         "1": "Einphasig",
         "3": "Dreiphasig"
-      }
-    },
-    "plugin_inverter_deye_modbus": {
-      "fields": {
-        "host": {
-          "name": "RS485-Gateway: Hostname / IP"
-        },
-        "port": {
-          "name": "Modbus-TCP-Gateway-Port"
-        },
-        "unit_id": {
-          "name": "Modbus-Adresse des Wechselrichters"
-        },
-        "grid_meter_enabled": {
-          "name": "Gemeinsamen Netzzähler bereitstellen"
-        },
-        "grid_meter_invert": {
-          "name": "Vorzeichen des Netzzählers umkehren"
-        }
-      }
-    },
-    "plugin_inverter_fronius_modbus": {
-      "fields": {
-        "host": {
-          "name": "Modbus-Hostname / IP"
-        },
-        "port": {
-          "name": "Modbus-TCP-Port"
-        },
-        "unit_id": {
-          "name": "Modbus-Unit-ID"
-        },
-        "grid_meter_enabled": {
-          "name": "Netzanschlusszähler auslesen"
-        },
-        "grid_meter_unit_id": {
-          "name": "Unit-ID des Netzzählers"
-        },
-        "grid_meter_host": {
-          "name": "Gateway-Hostname des Netzzählers (leer: Hauptwechselrichter)"
-        },
-        "grid_meter_port": {
-          "name": "Gateway-Port des Netzzählers (0: Port des Hauptwechselrichters)"
-        },
-        "grid_meter_invert": {
-          "name": "Vorzeichen des Netzzählers umkehren"
-        }
-      }
-    },
-    "plugin_inverter_generic": {
-      "fields": {
-        "solar": {
-          "name": "PV-Leistung (DC, W/kW)"
-        },
-        "inverter_ac": {
-          "name": "Wechselrichter-AC-Leistung mit Vorzeichen (W/kW)"
-        },
-        "grid": {
-          "name": "Netzleistung mit Vorzeichen (optional)"
-        }
-      }
-    },
-    "plugin_inverter_huawei_modbus": {
-      "fields": {
-        "host": {
-          "name": "SDongle: Hostname / IP"
-        },
-        "port": {
-          "name": "Modbus-TCP-Port"
-        },
-        "unit_id": {
-          "name": "Modbus-Adresse des Wechselrichters"
-        },
-        "grid_meter_enabled": {
-          "name": "Gemeinsamen Netzzähler bereitstellen"
-        },
-        "grid_meter_invert": {
-          "name": "Vorzeichen des Netzzählers umkehren"
-        }
-      }
-    },
-    "plugin_wallbox_switched_socket": {
-      "fields": {
-        "switch": {
-          "name": "Schalter der Steckdose"
-        },
-        "power": {
-          "name": "Ladeleistung"
-        },
-        "current": {
-          "name": "Fester Ladestrom am Ladegerät (A)"
-        },
-        "phases": {
-          "name": "Vom Ladegerät genutzte Phasen"
-        },
-        "plugged": {
-          "name": "Stecker verbunden (optional)"
-        },
-        "soc": {
-          "name": "Fahrzeug-SoC (%) (optional)"
-        }
       }
     },
     "plugin_wallbox_switched_socket_phases": {
@@ -1672,14 +1285,131 @@
           "description": "Damit EOS den Speicher plant, braucht es seine Messwerte und Grenzen.",
           "data": {
             "capacity_kwh": "Speichergröße (kWh)",
-            "parameters": "Verbindung und Messwerte",
             "grid_source": "Liefert den Wert am Netzanschluss",
             "charge_w": "Größte Ladeleistung (W)",
-            "discharge_w": "Größte Entladeleistung (W)"
+            "discharge_w": "Größte Entladeleistung (W)",
+            "host": "Adresse des Geräts",
+            "port": "Port",
+            "unit_id": "Modbus-Adresse",
+            "grid_meter_enabled": "Netzzähler mitlesen",
+            "grid_meter_invert": "Vorzeichen des Netzzählers umkehren",
+            "grid_meter_unit_id": "Modbus-Adresse des Netzzählers",
+            "grid_meter_host": "Adresse des Netzzählers (optional)",
+            "grid_meter_port": "Port des Netzzählers",
+            "solar": "PV-Leistung",
+            "inverter_ac": "Wechselrichter-Leistung (AC)",
+            "grid": "Netzleistung",
+            "remote_control": "Steuerung erlauben",
+            "grid_discharge_supported": "Entladen ins Netz erlauben",
+            "minimum_soc": "Untergrenze im Gerät (%)",
+            "maximum_soc": "Obergrenze im Gerät (%)",
+            "mode": "Betriebsmodus",
+            "soc": "Ladestand (%)",
+            "soc_scale": "Einheit des Ladestands",
+            "charge_power": "Ladeleistung",
+            "discharge_power": "Entladeleistung",
+            "pv_limit": "PV-Ladegrenze",
+            "discharge_limit": "Entladegrenze",
+            "grid_charge": "Netzladeleistung",
+            "grid_discharge": "Einspeiseleistung des Speichers (optional)",
+            "battery_capacity_wh": "Größe des ersten Speichers (Wh)",
+            "backup_detection_enabled": "Notstrom erkennen",
+            "backup_api_url": "Adresse der Solar API (optional)",
+            "charge_limit": "Ladegrenze",
+            "grid_charge_supported": "Laden aus dem Netz möglich",
+            "battery_power": "Speicherleistung",
+            "battery_voltage": "Speicherspannung (optional)",
+            "house_total": "Gesamtverbrauch des Hauses (optional)",
+            "control_enabled": "Steuerung erlauben",
+            "ess_mode": "ESS-Modus (optional)",
+            "ess_mode_option": "Nötiger ESS-Modus",
+            "grid_setpoint": "Netz-Sollwert (optional)",
+            "release_setpoint": "Netz-Sollwert bei Rückgabe (W)",
+            "release_charge_limit": "Ladegrenze bei Rückgabe (optional)",
+            "release_discharge_limit": "Entladegrenze bei Rückgabe (optional)",
+            "charge_efficiency": "Wirkungsgrad beim Laden",
+            "discharge_efficiency": "Wirkungsgrad beim Entladen",
+            "firmware_version": "Venus-OS-Version (optional)",
+            "phases": "Phasen der Anlage",
+            "read_consumption": "Hausverbrauch lesen",
+            "dc_pv_enabled": "PV am Laderegler lesen",
+            "ac_pv_input_enabled": "PV am Netzeingang lesen",
+            "ac_pv_output_enabled": "PV am Ausgang lesen",
+            "legacy_control_enabled": "Steuerung vor Venus OS 3.50 erlauben",
+            "max_charge_current": "Größter Ladestrom (A DC)",
+            "max_discharge_power": "Größte Wechselrichterleistung (W)",
+            "release_charge_current": "Ladestrom bei Rückgabe (A DC)",
+            "release_discharge_power": "Wechselrichterleistung bei Rückgabe (W)"
           },
           "data_description": {
             "grid_source": "Nur ein Gerät darf den Netzzähler liefern. Hast du einen eigenen Netzsensor, bleibt das aus.",
-            "capacity_kwh": "0 = unbekannt. Bei mehreren Speichern bitte angeben."
+            "capacity_kwh": "0 = unbekannt. Bei mehreren Speichern bitte angeben.",
+            "host": "IP-Adresse oder Name im Netz, ohne http:// und ohne Port.",
+            "port": "Meist 502 bei Modbus TCP. Nur ändern, wenn das Gerät einen anderen nutzt.",
+            "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters.",
+            "grid_meter_enabled": "An, wenn der Netzzähler am Gerät hängt und kein eigener Netzsensor eingetragen ist.",
+            "grid_meter_invert": "Nur einschalten, wenn Bezug und Einspeisung vertauscht angezeigt werden.",
+            "grid_meter_unit_id": "Meist 200 beim Fronius Smart Meter.",
+            "grid_meter_host": "Leer lassen, wenn der Zähler über den Wechselrichter gelesen wird.",
+            "grid_meter_port": "0 = derselbe Port wie beim Wechselrichter.",
+            "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
+            "inverter_ac": "Positiv, wenn der Wechselrichter Strom abgibt (W oder kW).",
+            "grid": "Positiv bei Bezug, negativ bei Einspeisung (W oder kW).",
+            "remote_control": "Erst einschalten, wenn die Messwerte stimmen. Aus = EOS liest nur.",
+            "grid_discharge_supported": "Erlaubt EOS, den Speicher gezielt ins Netz zu entladen. Meist aus.",
+            "minimum_soc": "Der Speicher wird nicht weiter entladen.",
+            "maximum_soc": "Der Speicher wird nicht weiter geladen.",
+            "mode": "Auswahlliste, mit der der Speicher-Modus eingestellt wird.",
+            "soc": "Sensor mit dem Ladestand des Speichers.",
+            "soc_scale": "Prozent (0–100) oder Anteil (0–1), wie der Sensor ihn meldet.",
+            "charge_power": "Sensor mit der aktuellen Ladeleistung (W oder kW).",
+            "discharge_power": "Sensor mit der aktuellen Entladeleistung (W oder kW).",
+            "pv_limit": "Zahl-Entität, die die Ladeleistung aus PV begrenzt.",
+            "discharge_limit": "Zahl-Entität, mit der die Entladeleistung begrenzt wird.",
+            "grid_charge": "Zahl-Entität für das Laden aus dem Netz.",
+            "grid_discharge": "Zahl-Entität für das Entladen ins Netz. Leer = nicht genutzt.",
+            "battery_capacity_wh": "Nur bei mehreren Speichern nötig; 0 = unbekannt.",
+            "backup_detection_enabled": "Erkennt über die Solar API, wenn das Haus im Notstrombetrieb läuft.",
+            "backup_api_url": "Leer = dieselbe Adresse wie oben.",
+            "charge_limit": "Zahl-Entität, mit der die Ladeleistung oder der Ladestrom begrenzt wird.",
+            "grid_charge_supported": "An, wenn der Speicher gezielt aus dem Netz laden kann.",
+            "battery_power": "Positiv beim Laden, negativ beim Entladen (W oder kW).",
+            "battery_voltage": "Nötig, wenn die Ladegrenze in Ampere eingestellt wird.",
+            "house_total": "Alle Verbraucher zusammen, auch Auto und Wärmepumpe (W oder kW).",
+            "control_enabled": "Erst einschalten, wenn die Messwerte stimmen. Aus = EOS liest nur.",
+            "ess_mode": "Auswahlliste des ESS-Modus; nur für die Steuerung nötig.",
+            "ess_mode_option": "Der Modus, in dem die Anlage gesteuert werden darf.",
+            "grid_setpoint": "Zahl-Entität für den ESS-Sollwert am Netz (W); nur für die Steuerung nötig.",
+            "release_setpoint": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+            "release_charge_limit": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+            "release_discharge_limit": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+            "charge_efficiency": "Anteil von 0,1 bis 1, z. B. 0,95.",
+            "discharge_efficiency": "Anteil von 0,1 bis 1, z. B. 0,95.",
+            "firmware_version": "Nur nötig, wenn sie nicht erkannt wird, z. B. v3.66.",
+            "phases": "Einphasig oder dreiphasig angeschlossen.",
+            "read_consumption": "Liest den gesamten Verbrauch am Ausgang der Anlage.",
+            "dc_pv_enabled": "An, wenn Solarmodule über einen Laderegler (DC) angeschlossen sind.",
+            "ac_pv_input_enabled": "An, wenn ein PV-Wechselrichter am Netzeingang hängt.",
+            "ac_pv_output_enabled": "An, wenn ein PV-Wechselrichter am Ausgang hängt.",
+            "legacy_control_enabled": "Schreibt dauerhaft in den GX. Nur mit ausgeschaltetem Dynamic ESS.",
+            "max_charge_current": "Was die Anlage höchstens zum Laden nutzen darf.",
+            "max_discharge_power": "In Schritten von 10 W.",
+            "release_charge_current": "Nötig mit Steuerung; -1 = unbegrenzt.",
+            "release_discharge_power": "Nötig mit Steuerung; in Schritten von 10 W."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Erweitert",
+              "description": "Nur ändern, wenn dein Gerät andere Werte verwendet. Die Vorgabe passt meist.",
+              "data": {
+                "mode_map": "Zuordnung der Modi",
+                "additional_inverters": "Weitere Wechselrichter"
+              },
+              "data_description": {
+                "mode_map": "Welcher Wert der Auswahlliste zu welchem Modus gehört.",
+                "additional_inverters": "JSON-Objekt, siehe PLUGINS.md. Leer lassen ({}) bei einem Gerät."
+              }
+            }
           }
         },
         "reconfigure": {
@@ -1707,7 +1437,126 @@
           "title": "Messwerte",
           "description": "Woher kommen die Messwerte?",
           "data": {
-            "parameters": "Verbindung und Messwerte"
+            "ac_pv_input_enabled": "PV am Netzeingang lesen",
+            "ac_pv_output_enabled": "PV am Ausgang lesen",
+            "backup_api_url": "Adresse der Solar API (optional)",
+            "backup_detection_enabled": "Notstrom erkennen",
+            "battery_capacity_wh": "Größe des ersten Speichers (Wh)",
+            "battery_power": "Speicherleistung",
+            "battery_voltage": "Speicherspannung (optional)",
+            "charge_efficiency": "Wirkungsgrad beim Laden",
+            "charge_limit": "Ladegrenze",
+            "charge_power": "Ladeleistung",
+            "control_enabled": "Steuerung erlauben",
+            "dc_pv_enabled": "PV am Laderegler lesen",
+            "discharge_efficiency": "Wirkungsgrad beim Entladen",
+            "discharge_limit": "Entladegrenze",
+            "discharge_power": "Entladeleistung",
+            "ess_mode": "ESS-Modus (optional)",
+            "ess_mode_option": "Nötiger ESS-Modus",
+            "firmware_version": "Venus-OS-Version (optional)",
+            "grid": "Netzleistung",
+            "grid_charge": "Netzladeleistung",
+            "grid_charge_supported": "Laden aus dem Netz möglich",
+            "grid_discharge": "Einspeiseleistung des Speichers (optional)",
+            "grid_discharge_supported": "Entladen ins Netz erlauben",
+            "grid_meter_enabled": "Netzzähler mitlesen",
+            "grid_meter_host": "Adresse des Netzzählers (optional)",
+            "grid_meter_invert": "Vorzeichen des Netzzählers umkehren",
+            "grid_meter_port": "Port des Netzzählers",
+            "grid_meter_unit_id": "Modbus-Adresse des Netzzählers",
+            "grid_setpoint": "Netz-Sollwert (optional)",
+            "host": "Adresse des Geräts",
+            "house_total": "Gesamtverbrauch des Hauses (optional)",
+            "inverter_ac": "Wechselrichter-Leistung (AC)",
+            "legacy_control_enabled": "Steuerung vor Venus OS 3.50 erlauben",
+            "max_charge_current": "Größter Ladestrom (A DC)",
+            "max_discharge_power": "Größte Wechselrichterleistung (W)",
+            "maximum_soc": "Obergrenze im Gerät (%)",
+            "minimum_soc": "Untergrenze im Gerät (%)",
+            "mode": "Betriebsmodus",
+            "phases": "Phasen der Anlage",
+            "port": "Port",
+            "pv_limit": "PV-Ladegrenze",
+            "read_consumption": "Hausverbrauch lesen",
+            "release_charge_current": "Ladestrom bei Rückgabe (A DC)",
+            "release_charge_limit": "Ladegrenze bei Rückgabe (optional)",
+            "release_discharge_limit": "Entladegrenze bei Rückgabe (optional)",
+            "release_discharge_power": "Wechselrichterleistung bei Rückgabe (W)",
+            "release_setpoint": "Netz-Sollwert bei Rückgabe (W)",
+            "remote_control": "Steuerung erlauben",
+            "soc": "Ladestand (%)",
+            "soc_scale": "Einheit des Ladestands",
+            "solar": "PV-Leistung",
+            "unit_id": "Modbus-Adresse"
+          },
+          "data_description": {
+            "ac_pv_input_enabled": "An, wenn ein PV-Wechselrichter am Netzeingang hängt.",
+            "ac_pv_output_enabled": "An, wenn ein PV-Wechselrichter am Ausgang hängt.",
+            "backup_api_url": "Leer = dieselbe Adresse wie oben.",
+            "backup_detection_enabled": "Erkennt über die Solar API, wenn das Haus im Notstrombetrieb läuft.",
+            "battery_capacity_wh": "Nur bei mehreren Speichern nötig; 0 = unbekannt.",
+            "battery_power": "Positiv beim Laden, negativ beim Entladen (W oder kW).",
+            "battery_voltage": "Nötig, wenn die Ladegrenze in Ampere eingestellt wird.",
+            "charge_efficiency": "Anteil von 0,1 bis 1, z. B. 0,95.",
+            "charge_limit": "Zahl-Entität, mit der die Ladeleistung oder der Ladestrom begrenzt wird.",
+            "charge_power": "Sensor mit der aktuellen Ladeleistung (W oder kW).",
+            "control_enabled": "Erst einschalten, wenn die Messwerte stimmen. Aus = EOS liest nur.",
+            "dc_pv_enabled": "An, wenn Solarmodule über einen Laderegler (DC) angeschlossen sind.",
+            "discharge_efficiency": "Anteil von 0,1 bis 1, z. B. 0,95.",
+            "discharge_limit": "Zahl-Entität, mit der die Entladeleistung begrenzt wird.",
+            "discharge_power": "Sensor mit der aktuellen Entladeleistung (W oder kW).",
+            "ess_mode": "Auswahlliste des ESS-Modus; nur für die Steuerung nötig.",
+            "ess_mode_option": "Der Modus, in dem die Anlage gesteuert werden darf.",
+            "firmware_version": "Nur nötig, wenn sie nicht erkannt wird, z. B. v3.66.",
+            "grid": "Positiv bei Bezug, negativ bei Einspeisung (W oder kW).",
+            "grid_charge": "Zahl-Entität für das Laden aus dem Netz.",
+            "grid_charge_supported": "An, wenn der Speicher gezielt aus dem Netz laden kann.",
+            "grid_discharge": "Zahl-Entität für das Entladen ins Netz. Leer = nicht genutzt.",
+            "grid_discharge_supported": "Erlaubt EOS, den Speicher gezielt ins Netz zu entladen. Meist aus.",
+            "grid_meter_enabled": "An, wenn der Netzzähler am Gerät hängt und kein eigener Netzsensor eingetragen ist.",
+            "grid_meter_host": "Leer lassen, wenn der Zähler über den Wechselrichter gelesen wird.",
+            "grid_meter_invert": "Nur einschalten, wenn Bezug und Einspeisung vertauscht angezeigt werden.",
+            "grid_meter_port": "0 = derselbe Port wie beim Wechselrichter.",
+            "grid_meter_unit_id": "Meist 200 beim Fronius Smart Meter.",
+            "grid_setpoint": "Zahl-Entität für den ESS-Sollwert am Netz (W); nur für die Steuerung nötig.",
+            "host": "IP-Adresse oder Name im Netz, ohne http:// und ohne Port.",
+            "house_total": "Alle Verbraucher zusammen, auch Auto und Wärmepumpe (W oder kW).",
+            "inverter_ac": "Positiv, wenn der Wechselrichter Strom abgibt (W oder kW).",
+            "legacy_control_enabled": "Schreibt dauerhaft in den GX. Nur mit ausgeschaltetem Dynamic ESS.",
+            "max_charge_current": "Was die Anlage höchstens zum Laden nutzen darf.",
+            "max_discharge_power": "In Schritten von 10 W.",
+            "maximum_soc": "Der Speicher wird nicht weiter geladen.",
+            "minimum_soc": "Der Speicher wird nicht weiter entladen.",
+            "mode": "Auswahlliste, mit der der Speicher-Modus eingestellt wird.",
+            "phases": "Einphasig oder dreiphasig angeschlossen.",
+            "port": "Meist 502 bei Modbus TCP. Nur ändern, wenn das Gerät einen anderen nutzt.",
+            "pv_limit": "Zahl-Entität, die die Ladeleistung aus PV begrenzt.",
+            "read_consumption": "Liest den gesamten Verbrauch am Ausgang der Anlage.",
+            "release_charge_current": "Nötig mit Steuerung; -1 = unbegrenzt.",
+            "release_charge_limit": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+            "release_discharge_limit": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+            "release_discharge_power": "Nötig mit Steuerung; in Schritten von 10 W.",
+            "release_setpoint": "Wert, den die Anlage erhält, wenn EOS die Steuerung abgibt.",
+            "remote_control": "Erst einschalten, wenn die Messwerte stimmen. Aus = EOS liest nur.",
+            "soc": "Sensor mit dem Ladestand des Speichers.",
+            "soc_scale": "Prozent (0–100) oder Anteil (0–1), wie der Sensor ihn meldet.",
+            "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
+            "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Erweitert",
+              "description": "Nur ändern, wenn dein Gerät andere Werte verwendet. Die Vorgabe passt meist.",
+              "data": {
+                "mode_map": "Zuordnung der Modi",
+                "additional_inverters": "Weitere Wechselrichter"
+              },
+              "data_description": {
+                "mode_map": "Welcher Wert der Auswahlliste zu welchem Modus gehört.",
+                "additional_inverters": "JSON-Objekt, siehe PLUGINS.md. Leer lassen ({}) bei einem Gerät."
+              }
+            }
           }
         },
         "control": {
@@ -1746,7 +1595,21 @@
         "victron_control_enabled": "ESS-Mode-2-Steuerung aktivieren (DVCC erforderlich): eine gültige Ein-/Aus-Auswahl verwenden.",
         "victron_grid_discharge_supported": "Erzwungene Speichereinspeisung erlauben: eine gültige Ein-/Aus-Auswahl verwenden.",
         "victron_legacy_control_enabled": "Legacy-ESS-Steuerung: Eine gültige Ein-/Aus-Auswahl verwenden und Dynamic ESS am GX als ausgeschaltet bestätigen.",
-        "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang."
+        "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang.",
+        "pick_sensor": "Bitte einen Sensor wählen.",
+        "pick_select": "Bitte eine Auswahlliste wählen.",
+        "pick_number": "Bitte eine Zahl-Entität wählen (number oder input_number).",
+        "pick_switch": "Bitte einen Schalter wählen.",
+        "pick_binary_sensor": "Bitte einen Ein/Aus-Sensor wählen.",
+        "pick_select_sensor": "Bitte einen Sensor oder eine Auswahlliste wählen.",
+        "pick_number_select_sensor": "Bitte einen Sensor, eine Zahl-Entität oder eine Auswahlliste wählen.",
+        "pick_entity": "Bitte eine passende Entität wählen.",
+        "enter_number": "Bitte eine Zahl eingeben.",
+        "pick_on_off": "Bitte ein oder aus wählen.",
+        "pick_choice": "Bitte einen Eintrag aus der Liste wählen.",
+        "enter_text": "Bitte 1 bis 200 Zeichen eingeben.",
+        "value_rejected": "Dieser Wert passt nicht zum Gerät. Bitte prüfen.",
+        "advanced_invalid": "Unter „Erweitert“ ist eine Zuordnung ungültig. Die Vorgabe funktioniert."
       },
       "abort": {
         "invalid_plugin": "Dieses Plugin gibt es nicht.",
@@ -1772,11 +1635,32 @@
           "title": "PV-Wechselrichter",
           "description": "Woher kommen die PV-Werte?",
           "data": {
-            "parameters": "Verbindung und Messwerte",
-            "grid_source": "Liefert den Wert am Netzanschluss"
+            "grid_source": "Liefert den Wert am Netzanschluss",
+            "host": "Adresse des Geräts",
+            "port": "Port",
+            "unit_id": "Modbus-Adresse",
+            "grid_meter_enabled": "Netzzähler mitlesen",
+            "grid_meter_invert": "Vorzeichen des Netzzählers umkehren",
+            "grid_meter_unit_id": "Modbus-Adresse des Netzzählers",
+            "grid_meter_host": "Adresse des Netzzählers (optional)",
+            "grid_meter_port": "Port des Netzzählers",
+            "solar": "PV-Leistung",
+            "inverter_ac": "Wechselrichter-Leistung (AC)",
+            "grid": "Netzleistung"
           },
           "data_description": {
-            "grid_source": "Nur ein Gerät darf den Netzzähler liefern. Hast du einen eigenen Netzsensor, bleibt das aus."
+            "grid_source": "Nur ein Gerät darf den Netzzähler liefern. Hast du einen eigenen Netzsensor, bleibt das aus.",
+            "host": "IP-Adresse oder Name im Netz, ohne http:// und ohne Port.",
+            "port": "Meist 502 bei Modbus TCP. Nur ändern, wenn das Gerät einen anderen nutzt.",
+            "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters.",
+            "grid_meter_enabled": "An, wenn der Netzzähler am Gerät hängt und kein eigener Netzsensor eingetragen ist.",
+            "grid_meter_invert": "Nur einschalten, wenn Bezug und Einspeisung vertauscht angezeigt werden.",
+            "grid_meter_unit_id": "Meist 200 beim Fronius Smart Meter.",
+            "grid_meter_host": "Leer lassen, wenn der Zähler über den Wechselrichter gelesen wird.",
+            "grid_meter_port": "0 = derselbe Port wie beim Wechselrichter.",
+            "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
+            "inverter_ac": "Positiv, wenn der Wechselrichter Strom abgibt (W oder kW).",
+            "grid": "Positiv bei Bezug, negativ bei Einspeisung (W oder kW)."
           }
         },
         "reconfigure": {
@@ -1800,7 +1684,30 @@
           "title": "Messwerte",
           "description": "Woher kommen die PV-Werte?",
           "data": {
-            "parameters": "Verbindung und Messwerte"
+            "grid": "Netzleistung",
+            "grid_meter_enabled": "Netzzähler mitlesen",
+            "grid_meter_host": "Adresse des Netzzählers (optional)",
+            "grid_meter_invert": "Vorzeichen des Netzzählers umkehren",
+            "grid_meter_port": "Port des Netzzählers",
+            "grid_meter_unit_id": "Modbus-Adresse des Netzzählers",
+            "host": "Adresse des Geräts",
+            "inverter_ac": "Wechselrichter-Leistung (AC)",
+            "port": "Port",
+            "solar": "PV-Leistung",
+            "unit_id": "Modbus-Adresse"
+          },
+          "data_description": {
+            "grid": "Positiv bei Bezug, negativ bei Einspeisung (W oder kW).",
+            "grid_meter_enabled": "An, wenn der Netzzähler am Gerät hängt und kein eigener Netzsensor eingetragen ist.",
+            "grid_meter_host": "Leer lassen, wenn der Zähler über den Wechselrichter gelesen wird.",
+            "grid_meter_invert": "Nur einschalten, wenn Bezug und Einspeisung vertauscht angezeigt werden.",
+            "grid_meter_port": "0 = derselbe Port wie beim Wechselrichter.",
+            "grid_meter_unit_id": "Meist 200 beim Fronius Smart Meter.",
+            "host": "IP-Adresse oder Name im Netz, ohne http:// und ohne Port.",
+            "inverter_ac": "Positiv, wenn der Wechselrichter Strom abgibt (W oder kW).",
+            "port": "Meist 502 bei Modbus TCP. Nur ändern, wenn das Gerät einen anderen nutzt.",
+            "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
+            "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters."
           }
         },
         "control": {
@@ -1837,7 +1744,21 @@
         "victron_control_enabled": "ESS-Mode-2-Steuerung aktivieren (DVCC erforderlich): eine gültige Ein-/Aus-Auswahl verwenden.",
         "victron_grid_discharge_supported": "Erzwungene Speichereinspeisung erlauben: eine gültige Ein-/Aus-Auswahl verwenden.",
         "victron_legacy_control_enabled": "Legacy-ESS-Steuerung: Eine gültige Ein-/Aus-Auswahl verwenden und Dynamic ESS am GX als ausgeschaltet bestätigen.",
-        "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang."
+        "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang.",
+        "advanced_invalid": "Unter „Erweitert“ ist eine Zuordnung ungültig. Die Vorgabe funktioniert.",
+        "enter_number": "Bitte eine Zahl eingeben.",
+        "enter_text": "Bitte 1 bis 200 Zeichen eingeben.",
+        "pick_binary_sensor": "Bitte einen Ein/Aus-Sensor wählen.",
+        "pick_choice": "Bitte einen Eintrag aus der Liste wählen.",
+        "pick_entity": "Bitte eine passende Entität wählen.",
+        "pick_number": "Bitte eine Zahl-Entität wählen (number oder input_number).",
+        "pick_number_select_sensor": "Bitte einen Sensor, eine Zahl-Entität oder eine Auswahlliste wählen.",
+        "pick_on_off": "Bitte ein oder aus wählen.",
+        "pick_select": "Bitte eine Auswahlliste wählen.",
+        "pick_select_sensor": "Bitte einen Sensor oder eine Auswahlliste wählen.",
+        "pick_sensor": "Bitte einen Sensor wählen.",
+        "pick_switch": "Bitte einen Schalter wählen.",
+        "value_rejected": "Dieser Wert passt nicht zum Gerät. Bitte prüfen."
       },
       "abort": {
         "invalid_plugin": "Dieses Plugin gibt es nicht.",
@@ -1901,14 +1822,75 @@
           "title": "Steuerung",
           "description": "Wie wird die Wallbox gesteuert? Die EOS-Ressource legt die Einrichtung in EOS an.",
           "data": {
-            "wallbox_parameters": "Wallbox-Verbindung",
             "max_current_a": "Größter Ladestrom (A)",
             "max_phases": "Ladephasen",
-            "resource": "EOS-Ressource"
+            "resource": "EOS-Ressource",
+            "power": "Ladeleistung",
+            "status": "Status der Wallbox",
+            "plugged": "Stecker verbunden (optional)",
+            "enable": "Laden freigeben",
+            "current": "Ladestrom (A)",
+            "phases": "Phasen",
+            "phase_feedback": "Tatsächliche Phasen (optional)",
+            "phase_switching": "Phasenumschaltung nutzen",
+            "soc": "Ladestand des Autos (optional)",
+            "url": "Adresse der Wallbox",
+            "nominal_voltage": "Netzspannung (V)",
+            "simulate_unplugging": "Ausstecken nachahmen",
+            "username": "Benutzername (optional)",
+            "password_env": "Umgebungsvariable mit Passwort (optional)",
+            "bind_address": "Adresse von Home Assistant",
+            "port": "Port",
+            "charge_point_id": "Name der Wallbox (Ladepunkt-ID)",
+            "password": "Passwort (optional)",
+            "connector": "Anschluss-Nummer",
+            "max_current": "Größter Strom der Wallbox (A)",
+            "id_tag": "Kennung für den Ladestart",
+            "configure_meter_values": "Messwerte selbst einrichten",
+            "tls_cert": "TLS-Zertifikat (optional)",
+            "tls_key": "TLS-Schlüssel (optional)",
+            "switch": "Schalter der Steckdose"
           },
           "data_description": {
             "resource": "Name des Fahrzeugs in EOS. Neu ist vorausgewählt; vorhandene Fahrzeuge aus EOS stehen in der Liste.",
-            "max_phases": "1, wenn das Auto nur einphasig lädt."
+            "max_phases": "1, wenn das Auto nur einphasig lädt.",
+            "power": "Sensor mit der aktuellen Ladeleistung (W oder kW).",
+            "status": "Sensor oder Auswahlliste, die z. B. „lädt“ oder „verbunden“ meldet.",
+            "plugged": "Ein/Aus-Sensor, der meldet, ob das Auto angesteckt ist.",
+            "enable": "Schalter, der das Laden an- und ausschaltet.",
+            "current": "Bei einer Wallbox über Home Assistant die Entität, die den Strom einstellt; bei einer Steckdose der fest eingestellte Strom.",
+            "phases": "Mit wie vielen Phasen geladen wird, oder die Entität, die sie einstellt.",
+            "phase_feedback": "Meldet, mit wie vielen Phasen gerade geladen wird. Nötig bei Phasen-Helfern.",
+            "phase_switching": "An, wenn die Wallbox zwischen einer und drei Phasen umschalten kann.",
+            "soc": "Sensor der Wallbox mit dem Ladestand in %.",
+            "url": "z. B. http://192.0.2.20 oder der Name im Netz.",
+            "nominal_voltage": "Spannung je Phase, meist 230 V.",
+            "simulate_unplugging": "Hilft Autos, die nach einer Pause nicht weiterladen.",
+            "username": "Nur, wenn die Wallbox eine Anmeldung verlangt.",
+            "password_env": "Name einer Umgebungsvariablen von Home Assistant, die das Passwort enthält.",
+            "bind_address": "IP-Adresse, unter der die Wallbox Home Assistant erreicht.",
+            "port": "Ein eigener Port je Wallbox, z. B. 9000.",
+            "charge_point_id": "Wie in der Wallbox eingetragen; auch der Benutzername der Anmeldung.",
+            "password": "Mindestens 16 Zeichen. Beim Bearbeiten neu eingeben.",
+            "connector": "Meist 1.",
+            "max_current": "Was die Wallbox je Phase höchstens liefern darf.",
+            "id_tag": "Wird beim Start aus der Ferne an die Wallbox gesendet.",
+            "configure_meter_values": "Stellt in der Wallbox ein, welche Messwerte sie sendet.",
+            "tls_cert": "Pfad zur Zertifikatsdatei für eine verschlüsselte Verbindung.",
+            "tls_key": "Pfad zur Datei mit dem privaten Schlüssel.",
+            "switch": "Schalter, der die Steckdose an- und ausschaltet."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Erweitert",
+              "description": "Nur ändern, wenn dein Gerät andere Werte verwendet. Die Vorgabe passt meist.",
+              "data": {
+                "status_map": "Zuordnung der Statuswerte"
+              },
+              "data_description": {
+                "status_map": "Welcher Statuswert der Wallbox zu welchem Zustand gehört."
+              }
+            }
           }
         }
       },
@@ -1935,7 +1917,21 @@
         "victron_control_enabled": "ESS-Mode-2-Steuerung aktivieren (DVCC erforderlich): eine gültige Ein-/Aus-Auswahl verwenden.",
         "victron_grid_discharge_supported": "Erzwungene Speichereinspeisung erlauben: eine gültige Ein-/Aus-Auswahl verwenden.",
         "victron_legacy_control_enabled": "Legacy-ESS-Steuerung: Eine gültige Ein-/Aus-Auswahl verwenden und Dynamic ESS am GX als ausgeschaltet bestätigen.",
-        "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang."
+        "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang.",
+        "advanced_invalid": "Unter „Erweitert“ ist eine Zuordnung ungültig. Die Vorgabe funktioniert.",
+        "enter_number": "Bitte eine Zahl eingeben.",
+        "enter_text": "Bitte 1 bis 200 Zeichen eingeben.",
+        "pick_binary_sensor": "Bitte einen Ein/Aus-Sensor wählen.",
+        "pick_choice": "Bitte einen Eintrag aus der Liste wählen.",
+        "pick_entity": "Bitte eine passende Entität wählen.",
+        "pick_number": "Bitte eine Zahl-Entität wählen (number oder input_number).",
+        "pick_number_select_sensor": "Bitte einen Sensor, eine Zahl-Entität oder eine Auswahlliste wählen.",
+        "pick_on_off": "Bitte ein oder aus wählen.",
+        "pick_select": "Bitte eine Auswahlliste wählen.",
+        "pick_select_sensor": "Bitte einen Sensor oder eine Auswahlliste wählen.",
+        "pick_sensor": "Bitte einen Sensor wählen.",
+        "pick_switch": "Bitte einen Schalter wählen.",
+        "value_rejected": "Dieser Wert passt nicht zum Gerät. Bitte prüfen."
       },
       "abort": {
         "invalid_plugin": "Dieses Plugin gibt es nicht.",

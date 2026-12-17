@@ -441,15 +441,17 @@ def test_listener_port_is_released_on_close_and_close_is_idempotent():
 
 
 def test_direct_password_is_not_echoed_in_plugin_form_or_diagnostics(caplog):
-    from custom_components.eos_energiezentrale.flow.plugin_forms import plugin_object, configured
+    import probatio as vol
+    from custom_components.eos_energiezentrale.flow.plugin_forms import plugin_fields, configured
     values={'password':PASSWORD}
     with patch.dict('os.environ',{},clear=True):
         checked=configured(WALLBOX_DRIVERS['ocpp'],values)
-        control,defaults=plugin_object(WALLBOX_DRIVERS['ocpp'],checked)
-        descriptor=control.serialize()['selector']['object']['fields']['password']
-        assert descriptor['selector']['text']['type']=='password'
-        assert 'default' not in descriptor and 'password' not in defaults
-        assert PASSWORD not in str(control.serialize())
+        fields=plugin_fields(WALLBOX_DRIVERS['ocpp'],checked)
+        marker,control=next((key,value) for key,value in fields.items() if str(key)=='password')
+        assert control.serialize()['selector']['text']['type']=='password'
+        assert marker.default is vol.UNDEFINED and not marker.description
+        assert PASSWORD not in str([(str(key),key.description,key.default() if callable(key.default) else None)
+                                    for key in fields])
     assert PASSWORD not in caplog.text
 
 
