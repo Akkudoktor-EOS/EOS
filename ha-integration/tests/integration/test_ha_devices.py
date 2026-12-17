@@ -395,3 +395,42 @@ class Names(DeviceCase):
         await self.setup(coordinator)
         self.assertEqual(entities.async_get_entity_id('sensor', DOMAIN, self.key('car')), old)
 
+
+class StorageGroup(DeviceCase):
+    ROWS = [{'id': 'garage', 'name': 'Garage', 'kind': 'battery', 'plugin': 'victron_modbus'},
+            {'id': 'cellar', 'name': 'Cellar', 'kind': 'battery', 'plugin': 'huawei_modbus'}]
+
+    async def test_each_storage_of_a_group_shows_its_own_soc_and_power_on_its_device(self):
+        coordinator, _ = self.controller(devices=json.dumps(self.ROWS))
+        coordinator.data = {'battery_group': {'devices': [
+            {'id': 'garage', 'soc': 40.0, 'charge': 1500, 'discharge': 0},
+            {'id': 'cellar', 'soc': None, 'charge': 0, 'discharge': 800}]}}
+        await self.setup(coordinator)
+        placement = self.placement()
+        for storage in ('garage', 'cellar'):
+            for key in ('battery_soc', 'battery_charge', 'battery_discharge'):
+                with self.subTest(storage=storage, key=key):
+                    self.assertEqual(placement[self.key(f'storage_{storage}_{key}')], self.key(f'storage_{storage}'))
+        values = {entity.unique_id: entity.native_value for entity in self.platforms['sensor'].entities.values()}
+        self.assertEqual(values[self.key('storage_garage_battery_soc')], 40.0)
+        self.assertEqual(values[self.key('storage_garage_battery_charge')], 1.5)
+        self.assertEqual(values[self.key('storage_cellar_battery_discharge')], 0.8)
+        # An unreadable value stays unknown, never zero.
+        self.assertIsNone(values[self.key('storage_cellar_battery_soc')])
+        # The group values stay on the hub.
+        self.assertEqual(placement[self.key('battery_soc')], self.entry.entry_id)
+
+    async def test_a_single_storage_has_only_the_values_it_always_had(self):
+        coordinator, _ = self.controller(devices=json.dumps(self.ROWS[:1]))
+        await self.setup(coordinator)
+        self.assertFalse([unique_id for unique_id in self.placement() if unique_id.startswith(self.key('storage_'))])
+
+    async def test_a_removed_storage_loses_its_own_values(self):
+        coordinator, app = self.controller(devices=json.dumps(self.ROWS))
+        await self.setup(coordinator)
+        entities = er.async_get(self.hass)
+        soc = entities.async_get_entity_id('sensor', DOMAIN, self.key('storage_cellar_battery_soc'))
+        self.assertIsNotNone(soc)
+        app.config.options['devices'] = json.dumps(self.ROWS[:1])
+        await self.setup(coordinator)
+        self.assertIsNone(entities.async_get(soc))

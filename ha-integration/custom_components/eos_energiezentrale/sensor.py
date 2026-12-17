@@ -28,6 +28,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     for item in entity_items(data.get("features"), data.get("vehicles")):
         fields = ("range_km", "reached_at") if item["id"] == "vehicle" else (None,)
         entities.extend(TileSensor(coordinator, item, field) for field in fields)
+    devices = site_devices(coordinator)
+    if len(devices.storages) > 1:
+        # The group values stay on the hub; each storage shows its own reading on its device.
+        entities.extend(StorageSensor(coordinator, device, key) for device in devices.storages for key in STORAGE_SENSORS)
     async_add_entities(entities)
     track_appliances(coordinator, entry, async_add_entities,
                      lambda row: [ApplianceState(coordinator, row, "state"), ApplianceNextStart(coordinator, row, "next_start")])
@@ -220,6 +224,40 @@ class VehicleSensor(EnergySensor):
     @property
     def extra_state_attributes(self):
         return {"vehicle_id":self.identity,"source":self.vehicle_live.get("soc_source")}
+
+
+# Own reading of one storage of a group: key of the device row in ``battery_group`` and unit.
+STORAGE_SENSORS = {"battery_soc": ("soc", "%", "battery"), "battery_charge": ("charge", "kW", "power"),
+                   "battery_discharge": ("discharge", "kW", "power")}
+
+
+class StorageSensor(EnergyEntity, SensorEntity):
+    """SoC and power of one storage of a group, read by its own plugin; unknown while unreadable."""
+
+    def __init__(self, coordinator, device, key):
+        super().__init__(coordinator, key, device)
+        self.storage = device.identifier.removeprefix(f"{coordinator.entry.entry_id}_storage_")
+        self._attr_unique_id = f"{device.identifier}_{key}"
+        self._attr_translation_key = "storage_" + key
+        self.field, unit, device_class = STORAGE_SENSORS[key]
+        self._attr_native_unit_of_measurement = unit
+        self._attr_device_class = device_class
+        self._attr_state_class = SensorStateClass.MEASUREMENT
+        self._attr_suggested_display_precision = 2 if unit == "kW" else 1
+
+    @property
+    def reading(self):
+        group = (self.coordinator.data or {}).get("battery_group")
+        rows = group.get("devices") if isinstance(group, dict) else None
+        return next((row for row in rows or () if isinstance(row, dict) and row.get("id") == self.storage), None)
+
+    @property
+    def native_value(self):
+        row = self.reading
+        value = row.get(self.field) if row is not None else None
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return None
+        return value / 1000 if self.native_unit_of_measurement == "kW" else value
 
 
 # States of an appliance as the panel shows them (energy/control/appliances.py, ``Appliances._view``).

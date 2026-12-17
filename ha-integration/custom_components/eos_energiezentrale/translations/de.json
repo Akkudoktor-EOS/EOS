@@ -878,6 +878,15 @@
       },
       "own_tile_savings_year": {
         "name": "Ersparnis dieses Jahr"
+      },
+      "storage_battery_soc": {
+        "name": "SoC"
+      },
+      "storage_battery_charge": {
+        "name": "Ladeleistung"
+      },
+      "storage_battery_discharge": {
+        "name": "Entladeleistung"
       }
     },
     "switch": {
