@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Docker
+
+- **Upgrade note: the shipped Docker setup uses the host network.** `docker-compose.yaml`
+  sets `network_mode: host` and the `docker run` examples use `--network host`, so multicast
+  and broadcast based integrations, e.g. LAN discovery via mDNS, reach the local network. EOS
+  listens directly on the host ports `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT` (`.env`,
+  default 8503 and 8504); ports are no longer mapped. If you mapped other host ports, set these
+  two variables to them. The ports must be free on the host. The compose network `eos` is no
+  longer created; containers that joined it or reached EOS by its container name there need a
+  network of their own. For a bridge network with port mapping as before, add
+  `-f docker-compose.bridge.yaml` (Docker's default bridge network); `docker-compose.ps1` does
+  that on Windows, where Docker Desktop's host network does not reach the local network.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an

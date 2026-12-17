@@ -68,8 +68,7 @@ docker pull akkudoktor/eos:latest
 # Run the application
 docker run -d \
   --name akkudoktoreos \
-  -p 8503:8503 \
-  -p 8504:8504 \
+  --network host \
   -e OPENBLAS_NUM_THREADS=1 \
   -e OMP_NUM_THREADS=1 \
   -e MKL_NUM_THREADS=1 \
