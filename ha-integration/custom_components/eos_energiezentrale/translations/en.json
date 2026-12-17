@@ -1794,21 +1794,37 @@
       },
       "tariff_windows": {
         "title": "Prices and times",
-        "description": "The default price applies outside the windows. Enter start, end and price of each window from your contract (with all taxes and levies). A window may cross midnight.",
-        "data": {
-          "default_ct": "Default price (ct/kWh)",
-          "window1_start": "Window 1: start",
-          "window1_end": "Window 1: end",
-          "window1_ct": "Window 1: price (ct/kWh)",
-          "window2_start": "Window 2: start",
-          "window2_end": "Window 2: end",
-          "window2_ct": "Window 2: price (ct/kWh)",
-          "window3_start": "Window 3: start",
-          "window3_end": "Window 3: end",
-          "window3_ct": "Window 3: price (ct/kWh)",
-          "window4_start": "Window 4: start",
-          "window4_end": "Window 4: end",
-          "window4_ct": "Window 4: price (ct/kWh)"
+        "description": "Enter the prices from your contract (with all taxes and levies). Times as ranges, e.g. `10-14` or `10:00-14:00, 22-24`; a range may cross midnight (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Normal price",
+            "description": "Applies at all times you do not enter below.",
+            "data": {
+              "default_ct": "Normal price (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Cheap times",
+            "description": "Leave empty if there are none.",
+            "data": {
+              "cheap_ct": "Price (ct/kWh)",
+              "cheap_times": "Times"
+            },
+            "data_description": {
+              "cheap_times": "One or more ranges, e.g. 0-6 or 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Expensive times",
+            "description": "Leave empty if there are none.",
+            "data": {
+              "expensive_ct": "Price (ct/kWh)",
+              "expensive_times": "Times"
+            },
+            "data_description": {
+              "expensive_times": "One or more ranges, e.g. 17-21."
+            }
+          }
         }
       },
       "feedin": {
@@ -1871,19 +1887,37 @@
       },
       "grid_fee_windows": {
         "title": "Time-variable grid fee",
-        "description": "Enter the three grid fees net (without VAT) from the price sheet and the times of HT and NT; ST applies otherwise. Your electricity price already holds the standard grid fee: EOS only adds the difference to HT and NT, with VAT, so nothing counts twice.",
-        "data": {
-          "st_ct": "Standard ST (ct/kWh net)",
-          "ht_ct": "High HT (ct/kWh net)",
-          "nt_ct": "Low NT (ct/kWh net)",
-          "ht1_start": "HT time 1: start",
-          "ht1_end": "HT time 1: end",
-          "ht2_start": "HT time 2: start",
-          "ht2_end": "HT time 2: end",
-          "nt1_start": "NT time 1: start",
-          "nt1_end": "NT time 1: end",
-          "nt2_start": "NT time 2: start",
-          "nt2_end": "NT time 2: end"
+        "description": "Enter the grid fees net (without VAT) from the price sheet of your grid operator. Your electricity price already holds the standard fee: EOS only adds the difference to NT and HT, with VAT, so nothing counts twice.",
+        "sections": {
+          "st": {
+            "name": "Standard tariff (ST)",
+            "description": "Applies at all times without a window below.",
+            "data": {
+              "st_ct": "Standard ST (ct/kWh net)"
+            }
+          },
+          "nt": {
+            "name": "Low tariff",
+            "description": "Leave empty if there is none.",
+            "data": {
+              "nt_ct": "Low NT (ct/kWh net)",
+              "nt_times": "Times"
+            },
+            "data_description": {
+              "nt_times": "One or more ranges, e.g. 10-14 or 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "High tariff",
+            "description": "Leave empty if there is none.",
+            "data": {
+              "ht_ct": "High HT (ct/kWh net)",
+              "ht_times": "Times"
+            },
+            "data_description": {
+              "ht_times": "One or more ranges, e.g. 17-21."
+            }
+          }
         }
       }
     },
@@ -1957,14 +1991,17 @@
       "tibber_token_invalid": "This does not look like a Tibber token. Copy it without spaces.",
       "tibber_token_missing": "Please enter your Tibber token.",
       "tibber_home_invalid": "The home ID consists of letters, digits and hyphens only.",
-      "window_incomplete": "Please enter start, end and price of this window, or clear all three.",
       "no_windows": "Enter at least one time window, otherwise choose \"Fixed price\".",
       "window_empty": "A window ends where it starts. Please check the times.",
       "window_overlap": "Two windows overlap. Please check the times.",
       "too_many_windows": "Too many price changes per day. Please enter fewer windows.",
       "window_time": "Please enter a time.",
       "reason_tibber": "The Tibber token is missing, or EOS did not accept it.",
-      "grid_fee_below_zero": "With these values the price would fall below 0. Please check: ST is the grid fee that is already part of your electricity price."
+      "grid_fee_below_zero": "With these values the price would fall below 0. Please check: ST is the grid fee that is already part of your electricity price.",
+      "times_format": "These times are not understood. Please enter them like 10-14 or 10:00-14:00, 22-24.",
+      "times_missing": "Please enter times, e.g. 10-14, or clear the price.",
+      "price_missing": "Please enter a price for these times or clear the times.",
+      "band_overlap": "These times overlap with the times above. An hour can only have one price."
     },
     "abort": {
       "already_configured": "Already configured",
@@ -2186,21 +2223,37 @@
       },
       "tariff_windows": {
         "title": "Prices and times",
-        "description": "The default price applies outside the windows. Enter start, end and price of each window from your contract (with all taxes and levies). A window may cross midnight.",
-        "data": {
-          "default_ct": "Default price (ct/kWh)",
-          "window1_start": "Window 1: start",
-          "window1_end": "Window 1: end",
-          "window1_ct": "Window 1: price (ct/kWh)",
-          "window2_start": "Window 2: start",
-          "window2_end": "Window 2: end",
-          "window2_ct": "Window 2: price (ct/kWh)",
-          "window3_start": "Window 3: start",
-          "window3_end": "Window 3: end",
-          "window3_ct": "Window 3: price (ct/kWh)",
-          "window4_start": "Window 4: start",
-          "window4_end": "Window 4: end",
-          "window4_ct": "Window 4: price (ct/kWh)"
+        "description": "Enter the prices from your contract (with all taxes and levies). Times as ranges, e.g. `10-14` or `10:00-14:00, 22-24`; a range may cross midnight (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Normal price",
+            "description": "Applies at all times you do not enter below.",
+            "data": {
+              "default_ct": "Normal price (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Cheap times",
+            "description": "Leave empty if there are none.",
+            "data": {
+              "cheap_ct": "Price (ct/kWh)",
+              "cheap_times": "Times"
+            },
+            "data_description": {
+              "cheap_times": "One or more ranges, e.g. 0-6 or 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Expensive times",
+            "description": "Leave empty if there are none.",
+            "data": {
+              "expensive_ct": "Price (ct/kWh)",
+              "expensive_times": "Times"
+            },
+            "data_description": {
+              "expensive_times": "One or more ranges, e.g. 17-21."
+            }
+          }
         }
       },
       "feedin": {
@@ -2263,19 +2316,37 @@
       },
       "grid_fee_windows": {
         "title": "Time-variable grid fee",
-        "description": "Enter the three grid fees net (without VAT) from the price sheet and the times of HT and NT; ST applies otherwise. Your electricity price already holds the standard grid fee: EOS only adds the difference to HT and NT, with VAT, so nothing counts twice.",
-        "data": {
-          "st_ct": "Standard ST (ct/kWh net)",
-          "ht_ct": "High HT (ct/kWh net)",
-          "nt_ct": "Low NT (ct/kWh net)",
-          "ht1_start": "HT time 1: start",
-          "ht1_end": "HT time 1: end",
-          "ht2_start": "HT time 2: start",
-          "ht2_end": "HT time 2: end",
-          "nt1_start": "NT time 1: start",
-          "nt1_end": "NT time 1: end",
-          "nt2_start": "NT time 2: start",
-          "nt2_end": "NT time 2: end"
+        "description": "Enter the grid fees net (without VAT) from the price sheet of your grid operator. Your electricity price already holds the standard fee: EOS only adds the difference to NT and HT, with VAT, so nothing counts twice.",
+        "sections": {
+          "st": {
+            "name": "Standard tariff (ST)",
+            "description": "Applies at all times without a window below.",
+            "data": {
+              "st_ct": "Standard ST (ct/kWh net)"
+            }
+          },
+          "nt": {
+            "name": "Low tariff",
+            "description": "Leave empty if there is none.",
+            "data": {
+              "nt_ct": "Low NT (ct/kWh net)",
+              "nt_times": "Times"
+            },
+            "data_description": {
+              "nt_times": "One or more ranges, e.g. 10-14 or 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "High tariff",
+            "description": "Leave empty if there is none.",
+            "data": {
+              "ht_ct": "High HT (ct/kWh net)",
+              "ht_times": "Times"
+            },
+            "data_description": {
+              "ht_times": "One or more ranges, e.g. 17-21."
+            }
+          }
         }
       }
     },
@@ -2323,14 +2394,17 @@
       "tibber_token_invalid": "This does not look like a Tibber token. Copy it without spaces.",
       "tibber_token_missing": "Please enter your Tibber token.",
       "tibber_home_invalid": "The home ID consists of letters, digits and hyphens only.",
-      "window_incomplete": "Please enter start, end and price of this window, or clear all three.",
       "no_windows": "Enter at least one time window, otherwise choose \"Fixed price\".",
       "window_empty": "A window ends where it starts. Please check the times.",
       "window_overlap": "Two windows overlap. Please check the times.",
       "too_many_windows": "Too many price changes per day. Please enter fewer windows.",
       "window_time": "Please enter a time.",
       "reason_tibber": "The Tibber token is missing, or EOS did not accept it.",
-      "grid_fee_below_zero": "With these values the price would fall below 0. Please check: ST is the grid fee that is already part of your electricity price."
+      "grid_fee_below_zero": "With these values the price would fall below 0. Please check: ST is the grid fee that is already part of your electricity price.",
+      "times_format": "These times are not understood. Please enter them like 10-14 or 10:00-14:00, 22-24.",
+      "times_missing": "Please enter times, e.g. 10-14, or clear the price.",
+      "price_missing": "Please enter a price for these times or clear the times.",
+      "band_overlap": "These times overlap with the times above. An hour can only have one price."
     },
     "abort": {
       "not_loaded": "The integration is not running right now.",

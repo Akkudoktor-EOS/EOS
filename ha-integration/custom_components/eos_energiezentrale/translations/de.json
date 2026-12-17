@@ -1794,21 +1794,37 @@
       },
       "tariff_windows": {
         "title": "Preise und Zeiten",
-        "description": "Der Standardpreis gilt außerhalb der Fenster. Trag für jedes Fenster Beginn, Ende und Preis aus deinem Vertrag ein (mit allen Steuern und Abgaben). Ein Fenster darf über Mitternacht gehen.",
-        "data": {
-          "default_ct": "Standardpreis (ct/kWh)",
-          "window1_start": "Fenster 1: Beginn",
-          "window1_end": "Fenster 1: Ende",
-          "window1_ct": "Fenster 1: Preis (ct/kWh)",
-          "window2_start": "Fenster 2: Beginn",
-          "window2_end": "Fenster 2: Ende",
-          "window2_ct": "Fenster 2: Preis (ct/kWh)",
-          "window3_start": "Fenster 3: Beginn",
-          "window3_end": "Fenster 3: Ende",
-          "window3_ct": "Fenster 3: Preis (ct/kWh)",
-          "window4_start": "Fenster 4: Beginn",
-          "window4_end": "Fenster 4: Ende",
-          "window4_ct": "Fenster 4: Preis (ct/kWh)"
+        "description": "Trag die Preise aus deinem Vertrag ein (mit allen Steuern und Abgaben). Zeiten als Bereiche, z. B. `10-14` oder `10:00-14:00, 22-24`; ein Bereich darf über Mitternacht gehen (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Normalpreis",
+            "description": "Gilt zu allen Zeiten, für die du unten keine Zeit einträgst.",
+            "data": {
+              "default_ct": "Normalpreis (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Günstige Zeiten",
+            "description": "Leer lassen, wenn es keine gibt.",
+            "data": {
+              "cheap_ct": "Preis (ct/kWh)",
+              "cheap_times": "Zeiten"
+            },
+            "data_description": {
+              "cheap_times": "Ein oder mehrere Bereiche, z. B. 0-6 oder 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Teure Zeiten",
+            "description": "Leer lassen, wenn es keine gibt.",
+            "data": {
+              "expensive_ct": "Preis (ct/kWh)",
+              "expensive_times": "Zeiten"
+            },
+            "data_description": {
+              "expensive_times": "Ein oder mehrere Bereiche, z. B. 17-21."
+            }
+          }
         }
       },
       "feedin": {
@@ -1871,19 +1887,37 @@
       },
       "grid_fee_windows": {
         "title": "Zeitvariables Netzentgelt",
-        "description": "Trag die drei Netzentgelte netto (ohne Mehrwertsteuer) aus dem Preisblatt ein und die Zeiten für HT und NT; sonst gilt ST. Dein Strompreis enthält schon das Standard-Netzentgelt: EOS rechnet nur den Unterschied zu HT und NT dazu, mit Mehrwertsteuer, damit nichts doppelt zählt.",
-        "data": {
-          "st_ct": "Standardtarif ST (ct/kWh netto)",
-          "ht_ct": "Hochtarif HT (ct/kWh netto)",
-          "nt_ct": "Niedertarif NT (ct/kWh netto)",
-          "ht1_start": "HT-Zeit 1: Beginn",
-          "ht1_end": "HT-Zeit 1: Ende",
-          "ht2_start": "HT-Zeit 2: Beginn",
-          "ht2_end": "HT-Zeit 2: Ende",
-          "nt1_start": "NT-Zeit 1: Beginn",
-          "nt1_end": "NT-Zeit 1: Ende",
-          "nt2_start": "NT-Zeit 2: Beginn",
-          "nt2_end": "NT-Zeit 2: Ende"
+        "description": "Trag die Netzentgelte netto (ohne Mehrwertsteuer) aus dem Preisblatt deines Netzbetreibers ein. Dein Strompreis enthält schon den Normaltarif: EOS rechnet nur den Unterschied zu NT und HT dazu, mit Mehrwertsteuer, damit nichts doppelt zählt.",
+        "sections": {
+          "st": {
+            "name": "Normaltarif (Standardtarif)",
+            "description": "Gilt zu allen Zeiten, für die du unten kein Fenster einträgst.",
+            "data": {
+              "st_ct": "Normaltarif ST (ct/kWh netto)"
+            }
+          },
+          "nt": {
+            "name": "Niedertarif",
+            "description": "Leer lassen, wenn es keinen gibt.",
+            "data": {
+              "nt_ct": "Niedertarif NT (ct/kWh netto)",
+              "nt_times": "Zeiten"
+            },
+            "data_description": {
+              "nt_times": "Ein oder mehrere Bereiche, z. B. 10-14 oder 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "Hochtarif",
+            "description": "Leer lassen, wenn es keinen gibt.",
+            "data": {
+              "ht_ct": "Hochtarif HT (ct/kWh netto)",
+              "ht_times": "Zeiten"
+            },
+            "data_description": {
+              "ht_times": "Ein oder mehrere Bereiche, z. B. 17-21."
+            }
+          }
         }
       }
     },
@@ -1957,14 +1991,17 @@
       "tibber_token_invalid": "Das sieht nicht wie ein Tibber-Token aus. Kopiere ihn ohne Leerzeichen.",
       "tibber_token_missing": "Bitte deinen Tibber-Token eintragen.",
       "tibber_home_invalid": "Die Zuhause-ID besteht nur aus Buchstaben, Ziffern und Bindestrichen.",
-      "window_incomplete": "Bitte Beginn, Ende und Preis dieses Fensters eintragen oder alle drei leeren.",
       "no_windows": "Trag mindestens ein Zeitfenster ein, sonst wähle „Fester Preis“.",
       "window_empty": "Ein Fenster endet, wo es beginnt. Bitte die Zeiten prüfen.",
       "window_overlap": "Zwei Fenster überschneiden sich. Bitte die Zeiten prüfen.",
       "too_many_windows": "Zu viele Preiswechsel am Tag. Bitte weniger Fenster eintragen.",
       "window_time": "Bitte eine Uhrzeit eintragen.",
       "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen.",
-      "grid_fee_below_zero": "Mit diesen Werten fiele der Preis unter 0. Bitte prüfen: ST ist das Netzentgelt, das schon in deinem Strompreis steckt."
+      "grid_fee_below_zero": "Mit diesen Werten fiele der Preis unter 0. Bitte prüfen: ST ist das Netzentgelt, das schon in deinem Strompreis steckt.",
+      "times_format": "Diese Zeiten verstehe ich nicht. Bitte so eintragen: 10-14 oder 10:00-14:00, 22-24.",
+      "times_missing": "Bitte Zeiten eintragen, z. B. 10-14, oder den Preis leeren.",
+      "price_missing": "Bitte einen Preis für diese Zeiten eintragen oder die Zeiten leeren.",
+      "band_overlap": "Diese Zeiten überschneiden sich mit den Zeiten darüber. Eine Stunde kann nur einen Preis haben."
     },
     "abort": {
       "already_configured": "Bereits eingerichtet",
@@ -2186,21 +2223,37 @@
       },
       "tariff_windows": {
         "title": "Preise und Zeiten",
-        "description": "Der Standardpreis gilt außerhalb der Fenster. Trag für jedes Fenster Beginn, Ende und Preis aus deinem Vertrag ein (mit allen Steuern und Abgaben). Ein Fenster darf über Mitternacht gehen.",
-        "data": {
-          "default_ct": "Standardpreis (ct/kWh)",
-          "window1_start": "Fenster 1: Beginn",
-          "window1_end": "Fenster 1: Ende",
-          "window1_ct": "Fenster 1: Preis (ct/kWh)",
-          "window2_start": "Fenster 2: Beginn",
-          "window2_end": "Fenster 2: Ende",
-          "window2_ct": "Fenster 2: Preis (ct/kWh)",
-          "window3_start": "Fenster 3: Beginn",
-          "window3_end": "Fenster 3: Ende",
-          "window3_ct": "Fenster 3: Preis (ct/kWh)",
-          "window4_start": "Fenster 4: Beginn",
-          "window4_end": "Fenster 4: Ende",
-          "window4_ct": "Fenster 4: Preis (ct/kWh)"
+        "description": "Trag die Preise aus deinem Vertrag ein (mit allen Steuern und Abgaben). Zeiten als Bereiche, z. B. `10-14` oder `10:00-14:00, 22-24`; ein Bereich darf über Mitternacht gehen (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Normalpreis",
+            "description": "Gilt zu allen Zeiten, für die du unten keine Zeit einträgst.",
+            "data": {
+              "default_ct": "Normalpreis (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Günstige Zeiten",
+            "description": "Leer lassen, wenn es keine gibt.",
+            "data": {
+              "cheap_ct": "Preis (ct/kWh)",
+              "cheap_times": "Zeiten"
+            },
+            "data_description": {
+              "cheap_times": "Ein oder mehrere Bereiche, z. B. 0-6 oder 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Teure Zeiten",
+            "description": "Leer lassen, wenn es keine gibt.",
+            "data": {
+              "expensive_ct": "Preis (ct/kWh)",
+              "expensive_times": "Zeiten"
+            },
+            "data_description": {
+              "expensive_times": "Ein oder mehrere Bereiche, z. B. 17-21."
+            }
+          }
         }
       },
       "feedin": {
@@ -2263,19 +2316,37 @@
       },
       "grid_fee_windows": {
         "title": "Zeitvariables Netzentgelt",
-        "description": "Trag die drei Netzentgelte netto (ohne Mehrwertsteuer) aus dem Preisblatt ein und die Zeiten für HT und NT; sonst gilt ST. Dein Strompreis enthält schon das Standard-Netzentgelt: EOS rechnet nur den Unterschied zu HT und NT dazu, mit Mehrwertsteuer, damit nichts doppelt zählt.",
-        "data": {
-          "st_ct": "Standardtarif ST (ct/kWh netto)",
-          "ht_ct": "Hochtarif HT (ct/kWh netto)",
-          "nt_ct": "Niedertarif NT (ct/kWh netto)",
-          "ht1_start": "HT-Zeit 1: Beginn",
-          "ht1_end": "HT-Zeit 1: Ende",
-          "ht2_start": "HT-Zeit 2: Beginn",
-          "ht2_end": "HT-Zeit 2: Ende",
-          "nt1_start": "NT-Zeit 1: Beginn",
-          "nt1_end": "NT-Zeit 1: Ende",
-          "nt2_start": "NT-Zeit 2: Beginn",
-          "nt2_end": "NT-Zeit 2: Ende"
+        "description": "Trag die Netzentgelte netto (ohne Mehrwertsteuer) aus dem Preisblatt deines Netzbetreibers ein. Dein Strompreis enthält schon den Normaltarif: EOS rechnet nur den Unterschied zu NT und HT dazu, mit Mehrwertsteuer, damit nichts doppelt zählt.",
+        "sections": {
+          "st": {
+            "name": "Normaltarif (Standardtarif)",
+            "description": "Gilt zu allen Zeiten, für die du unten kein Fenster einträgst.",
+            "data": {
+              "st_ct": "Normaltarif ST (ct/kWh netto)"
+            }
+          },
+          "nt": {
+            "name": "Niedertarif",
+            "description": "Leer lassen, wenn es keinen gibt.",
+            "data": {
+              "nt_ct": "Niedertarif NT (ct/kWh netto)",
+              "nt_times": "Zeiten"
+            },
+            "data_description": {
+              "nt_times": "Ein oder mehrere Bereiche, z. B. 10-14 oder 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "Hochtarif",
+            "description": "Leer lassen, wenn es keinen gibt.",
+            "data": {
+              "ht_ct": "Hochtarif HT (ct/kWh netto)",
+              "ht_times": "Zeiten"
+            },
+            "data_description": {
+              "ht_times": "Ein oder mehrere Bereiche, z. B. 17-21."
+            }
+          }
         }
       }
     },
@@ -2323,14 +2394,17 @@
       "tibber_token_invalid": "Das sieht nicht wie ein Tibber-Token aus. Kopiere ihn ohne Leerzeichen.",
       "tibber_token_missing": "Bitte deinen Tibber-Token eintragen.",
       "tibber_home_invalid": "Die Zuhause-ID besteht nur aus Buchstaben, Ziffern und Bindestrichen.",
-      "window_incomplete": "Bitte Beginn, Ende und Preis dieses Fensters eintragen oder alle drei leeren.",
       "no_windows": "Trag mindestens ein Zeitfenster ein, sonst wähle „Fester Preis“.",
       "window_empty": "Ein Fenster endet, wo es beginnt. Bitte die Zeiten prüfen.",
       "window_overlap": "Zwei Fenster überschneiden sich. Bitte die Zeiten prüfen.",
       "too_many_windows": "Zu viele Preiswechsel am Tag. Bitte weniger Fenster eintragen.",
       "window_time": "Bitte eine Uhrzeit eintragen.",
       "reason_tibber": "Für Tibber fehlt der Token, oder EOS hat ihn nicht angenommen.",
-      "grid_fee_below_zero": "Mit diesen Werten fiele der Preis unter 0. Bitte prüfen: ST ist das Netzentgelt, das schon in deinem Strompreis steckt."
+      "grid_fee_below_zero": "Mit diesen Werten fiele der Preis unter 0. Bitte prüfen: ST ist das Netzentgelt, das schon in deinem Strompreis steckt.",
+      "times_format": "Diese Zeiten verstehe ich nicht. Bitte so eintragen: 10-14 oder 10:00-14:00, 22-24.",
+      "times_missing": "Bitte Zeiten eintragen, z. B. 10-14, oder den Preis leeren.",
+      "price_missing": "Bitte einen Preis für diese Zeiten eintragen oder die Zeiten leeren.",
+      "band_overlap": "Diese Zeiten überschneiden sich mit den Zeiten darüber. Eine Stunde kann nur einen Preis haben."
     },
     "abort": {
       "not_loaded": "Die Integration läuft gerade nicht.",

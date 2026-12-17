@@ -1794,21 +1794,37 @@
       },
       "tariff_windows": {
         "title": "Precios y horas",
-        "description": "El precio estándar se aplica fuera de las franjas. Introduce inicio, fin y precio de cada franja según tu contrato (con todos los impuestos). Una franja puede pasar de medianoche.",
-        "data": {
-          "default_ct": "Precio estándar (ct/kWh)",
-          "window1_start": "Franja 1: inicio",
-          "window1_end": "Franja 1: fin",
-          "window1_ct": "Franja 1: precio (ct/kWh)",
-          "window2_start": "Franja 2: inicio",
-          "window2_end": "Franja 2: fin",
-          "window2_ct": "Franja 2: precio (ct/kWh)",
-          "window3_start": "Franja 3: inicio",
-          "window3_end": "Franja 3: fin",
-          "window3_ct": "Franja 3: precio (ct/kWh)",
-          "window4_start": "Franja 4: inicio",
-          "window4_end": "Franja 4: fin",
-          "window4_ct": "Franja 4: precio (ct/kWh)"
+        "description": "Introduce los precios de tu contrato (con todos los impuestos y cargos). Horas como rangos, p. ej. `10-14` o `10:00-14:00, 22-24`; un rango puede pasar la medianoche (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Precio normal",
+            "description": "Rige en todas las horas que no indiques abajo.",
+            "data": {
+              "default_ct": "Precio normal (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Horas baratas",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "cheap_ct": "Precio (ct/kWh)",
+              "cheap_times": "Horas"
+            },
+            "data_description": {
+              "cheap_times": "Uno o varios rangos, p. ej. 0-6 o 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Horas caras",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "expensive_ct": "Precio (ct/kWh)",
+              "expensive_times": "Horas"
+            },
+            "data_description": {
+              "expensive_times": "Uno o varios rangos, p. ej. 17-21."
+            }
+          }
         }
       },
       "feedin": {
@@ -1871,19 +1887,37 @@
       },
       "grid_fee_windows": {
         "title": "Peaje de red por horas",
-        "description": "Introduce los tres peajes netos (sin IVA) de la hoja de precios y las horas de HT y NT; en el resto rige ST. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con HT y NT, con IVA, para que nada cuente dos veces.",
-        "data": {
-          "st_ct": "Estándar ST (ct/kWh neto)",
-          "ht_ct": "Alto HT (ct/kWh neto)",
-          "nt_ct": "Bajo NT (ct/kWh neto)",
-          "ht1_start": "Horario HT 1: inicio",
-          "ht1_end": "Horario HT 1: fin",
-          "ht2_start": "Horario HT 2: inicio",
-          "ht2_end": "Horario HT 2: fin",
-          "nt1_start": "Horario NT 1: inicio",
-          "nt1_end": "Horario NT 1: fin",
-          "nt2_start": "Horario NT 2: inicio",
-          "nt2_end": "Horario NT 2: fin"
+        "description": "Introduce los peajes netos (sin IVA) de la hoja de precios de tu distribuidora. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con NT y HT, con IVA, para que nada cuente dos veces.",
+        "sections": {
+          "st": {
+            "name": "Tarifa normal (ST)",
+            "description": "Rige en todas las horas sin ventana abajo.",
+            "data": {
+              "st_ct": "Normal ST (ct/kWh neto)"
+            }
+          },
+          "nt": {
+            "name": "Tarifa baja",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "nt_ct": "Baja NT (ct/kWh neto)",
+              "nt_times": "Horas"
+            },
+            "data_description": {
+              "nt_times": "Uno o varios rangos, p. ej. 10-14 o 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "Tarifa alta",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "ht_ct": "Alta HT (ct/kWh neto)",
+              "ht_times": "Horas"
+            },
+            "data_description": {
+              "ht_times": "Uno o varios rangos, p. ej. 17-21."
+            }
+          }
         }
       }
     },
@@ -1957,14 +1991,17 @@
       "tibber_token_invalid": "Esto no parece un token de Tibber. Cópialo sin espacios.",
       "tibber_token_missing": "Introduce tu token de Tibber.",
       "tibber_home_invalid": "El ID del hogar solo tiene letras, cifras y guiones.",
-      "window_incomplete": "Introduce inicio, fin y precio de esta franja, o deja los tres vacíos.",
       "no_windows": "Introduce al menos una franja; si no, elige «Precio fijo».",
       "window_empty": "Una franja termina donde empieza. Revisa las horas.",
       "window_overlap": "Dos franjas se solapan. Revisa las horas.",
       "too_many_windows": "Demasiados cambios de precio al día. Introduce menos franjas.",
       "window_time": "Introduce una hora.",
       "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó.",
-      "grid_fee_below_zero": "Con estos valores el precio bajaría de 0. Revisa: ST es el peaje que ya incluye tu precio de electricidad."
+      "grid_fee_below_zero": "Con estos valores el precio bajaría de 0. Revisa: ST es el peaje que ya incluye tu precio de electricidad.",
+      "times_format": "No entiendo estas horas. Escríbelas así: 10-14 o 10:00-14:00, 22-24.",
+      "times_missing": "Introduce las horas, p. ej. 10-14, o borra el precio.",
+      "price_missing": "Introduce un precio para estas horas o borra las horas.",
+      "band_overlap": "Estas horas se solapan con las de arriba. Una hora solo puede tener un precio."
     },
     "abort": {
       "already_configured": "Ya configurado",
@@ -2186,21 +2223,37 @@
       },
       "tariff_windows": {
         "title": "Precios y horas",
-        "description": "El precio estándar se aplica fuera de las franjas. Introduce inicio, fin y precio de cada franja según tu contrato (con todos los impuestos). Una franja puede pasar de medianoche.",
-        "data": {
-          "default_ct": "Precio estándar (ct/kWh)",
-          "window1_start": "Franja 1: inicio",
-          "window1_end": "Franja 1: fin",
-          "window1_ct": "Franja 1: precio (ct/kWh)",
-          "window2_start": "Franja 2: inicio",
-          "window2_end": "Franja 2: fin",
-          "window2_ct": "Franja 2: precio (ct/kWh)",
-          "window3_start": "Franja 3: inicio",
-          "window3_end": "Franja 3: fin",
-          "window3_ct": "Franja 3: precio (ct/kWh)",
-          "window4_start": "Franja 4: inicio",
-          "window4_end": "Franja 4: fin",
-          "window4_ct": "Franja 4: precio (ct/kWh)"
+        "description": "Introduce los precios de tu contrato (con todos los impuestos y cargos). Horas como rangos, p. ej. `10-14` o `10:00-14:00, 22-24`; un rango puede pasar la medianoche (`22-6`).",
+        "sections": {
+          "normal": {
+            "name": "Precio normal",
+            "description": "Rige en todas las horas que no indiques abajo.",
+            "data": {
+              "default_ct": "Precio normal (ct/kWh)"
+            }
+          },
+          "cheap": {
+            "name": "Horas baratas",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "cheap_ct": "Precio (ct/kWh)",
+              "cheap_times": "Horas"
+            },
+            "data_description": {
+              "cheap_times": "Uno o varios rangos, p. ej. 0-6 o 10-14, 22-24."
+            }
+          },
+          "expensive": {
+            "name": "Horas caras",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "expensive_ct": "Precio (ct/kWh)",
+              "expensive_times": "Horas"
+            },
+            "data_description": {
+              "expensive_times": "Uno o varios rangos, p. ej. 17-21."
+            }
+          }
         }
       },
       "feedin": {
@@ -2263,19 +2316,37 @@
       },
       "grid_fee_windows": {
         "title": "Peaje de red por horas",
-        "description": "Introduce los tres peajes netos (sin IVA) de la hoja de precios y las horas de HT y NT; en el resto rige ST. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con HT y NT, con IVA, para que nada cuente dos veces.",
-        "data": {
-          "st_ct": "Estándar ST (ct/kWh neto)",
-          "ht_ct": "Alto HT (ct/kWh neto)",
-          "nt_ct": "Bajo NT (ct/kWh neto)",
-          "ht1_start": "Horario HT 1: inicio",
-          "ht1_end": "Horario HT 1: fin",
-          "ht2_start": "Horario HT 2: inicio",
-          "ht2_end": "Horario HT 2: fin",
-          "nt1_start": "Horario NT 1: inicio",
-          "nt1_end": "Horario NT 1: fin",
-          "nt2_start": "Horario NT 2: inicio",
-          "nt2_end": "Horario NT 2: fin"
+        "description": "Introduce los peajes netos (sin IVA) de la hoja de precios de tu distribuidora. Tu precio ya incluye el peaje estándar: EOS solo suma la diferencia con NT y HT, con IVA, para que nada cuente dos veces.",
+        "sections": {
+          "st": {
+            "name": "Tarifa normal (ST)",
+            "description": "Rige en todas las horas sin ventana abajo.",
+            "data": {
+              "st_ct": "Normal ST (ct/kWh neto)"
+            }
+          },
+          "nt": {
+            "name": "Tarifa baja",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "nt_ct": "Baja NT (ct/kWh neto)",
+              "nt_times": "Horas"
+            },
+            "data_description": {
+              "nt_times": "Uno o varios rangos, p. ej. 10-14 o 0:00-6:00, 22-24."
+            }
+          },
+          "ht": {
+            "name": "Tarifa alta",
+            "description": "Déjalo vacío si no hay.",
+            "data": {
+              "ht_ct": "Alta HT (ct/kWh neto)",
+              "ht_times": "Horas"
+            },
+            "data_description": {
+              "ht_times": "Uno o varios rangos, p. ej. 17-21."
+            }
+          }
         }
       }
     },
@@ -2323,14 +2394,17 @@
       "tibber_token_invalid": "Esto no parece un token de Tibber. Cópialo sin espacios.",
       "tibber_token_missing": "Introduce tu token de Tibber.",
       "tibber_home_invalid": "El ID del hogar solo tiene letras, cifras y guiones.",
-      "window_incomplete": "Introduce inicio, fin y precio de esta franja, o deja los tres vacíos.",
       "no_windows": "Introduce al menos una franja; si no, elige «Precio fijo».",
       "window_empty": "Una franja termina donde empieza. Revisa las horas.",
       "window_overlap": "Dos franjas se solapan. Revisa las horas.",
       "too_many_windows": "Demasiados cambios de precio al día. Introduce menos franjas.",
       "window_time": "Introduce una hora.",
       "reason_tibber": "Falta el token de Tibber o EOS no lo aceptó.",
-      "grid_fee_below_zero": "Con estos valores el precio bajaría de 0. Revisa: ST es el peaje que ya incluye tu precio de electricidad."
+      "grid_fee_below_zero": "Con estos valores el precio bajaría de 0. Revisa: ST es el peaje que ya incluye tu precio de electricidad.",
+      "times_format": "No entiendo estas horas. Escríbelas así: 10-14 o 10:00-14:00, 22-24.",
+      "times_missing": "Introduce las horas, p. ej. 10-14, o borra el precio.",
+      "price_missing": "Introduce un precio para estas horas o borra las horas.",
+      "band_overlap": "Estas horas se solapan con las de arriba. Una hora solo puede tener un precio."
     },
     "abort": {
       "not_loaded": "La integración no está en marcha.",

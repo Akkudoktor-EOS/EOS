@@ -15,6 +15,7 @@ import re
 from types import MappingProxyType
 
 import probatio as vol
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
 from ..bridge.configuration import APPLIANCE, ENTRY_VERSION, GUIDED_TARIFF, STORAGE, VEHICLE, options_from
@@ -38,7 +39,6 @@ EXAMPLE_KINDS = ('night', 'heat')
 # Tariff answers kept in the entry (never the Tibber token), to show them again.
 STORED_ANSWERS = ('tariff', 'feedin', 'grid_fee')
 GRID_FEE_MODULES = ('none', 'modul1', 'modul2', 'modul3')
-GRID_FEE_WINDOWS = 2
 # EOS price provider of each kind of tariff; stored answers count while EOS still has that provider.
 PROVIDER_KINDS = {'ElecPriceFixed': ('fixed', 'timed'), 'ElecPriceEnergyCharts': ('dynamic',), 'ElecPriceTibber': ('tibber',)}
 TIBBER_TOKEN = re.compile(r'[A-Za-z0-9_.:+/=-]{8,512}\Z')
@@ -324,22 +324,18 @@ class GuidedSetupMixin:
             vol.Optional('expensive_ct'): number(0, 200, 0.01, 'ct/kWh')}))
 
     async def async_step_tariff_windows(self, user_input=None):
+        """Normal price, and the cheap and expensive times of a time-variable tariff, each in its section."""
         timed = getattr(self, 'timed', None) or {'kind': 'timed', 'default_ct': None, 'windows': []}
         errors = {}
         if user_input is not None:
-            windows = []
-            for index in range(1, guided.MAX_WINDOWS + 1):
-                values = [user_input.get(f'window{index}_{part}') for part in ('start', 'end', 'ct')]
-                if all(value in (None, '') for value in values):
-                    continue
-                if any(value in (None, '') for value in values):
-                    errors[f'window{index}_start'] = 'window_incomplete'
-                    continue
-                windows.append({'start': values[0][:5], 'end': values[1][:5], 'price_ct': float(values[2])})
-            if not windows and not errors:
+            default = (user_input.get('normal') or {}).get('default_ct')
+            bands, errors = read_bands(user_input, TARIFF_BANDS)
+            if not errors and not bands:
                 errors['base'] = 'no_windows'
             if not errors:
-                tariff = {'kind': 'timed', 'default_ct': float(user_input['default_ct']), 'windows': windows}
+                windows = [{**row, 'price_ct': price} for band in TARIFF_BANDS for price, rows in bands.get(band, ())
+                           for row in rows]
+                tariff = {'kind': 'timed', 'default_ct': float(default), 'windows': windows}
                 try:
                     guided.timed_zones(tariff)
                 except ValueError as error:
@@ -347,14 +343,13 @@ class GuidedSetupMixin:
                 else:
                     self.answers['tariff'] = tariff
                     return await self.after_price()
-        fields = {vol.Required('default_ct', **suggest(timed.get('default_ct'))): number(0, 200, 0.01, 'ct/kWh')}
-        rows = timed.get('windows') or []
-        for index in range(1, guided.MAX_WINDOWS + 1):
-            row = rows[index - 1] if index <= len(rows) else {}
-            fields[vol.Optional(f'window{index}_start', **suggest(clock(row.get('start'))))] = selector.TimeSelector()
-            fields[vol.Optional(f'window{index}_end', **suggest(clock(row.get('end'))))] = selector.TimeSelector()
-            fields[vol.Optional(f'window{index}_ct', **suggest(row.get('price_ct')))] = number(0, 200, 0.01, 'ct/kWh')
-        return self.async_show_form(step_id='tariff_windows', last_step=False, data_schema=vol.Schema(fields), errors=errors)
+        default = timed.get('default_ct')
+        shown = tariff_bands(timed.get('windows') or [], default)
+        schema = {vol.Required('normal'): section(vol.Schema({
+            vol.Required('default_ct', **suggest(default)): number(0, 200, 0.01, 'ct/kWh')}))}
+        schema.update(band_sections(TARIFF_BANDS, shown, 200))
+        return self.async_show_form(step_id='tariff_windows', last_step=False, data_schema=vol.Schema(schema),
+                                    errors=errors)
 
     async def after_price(self):
         return await self.async_step_grid_fee()
@@ -399,27 +394,21 @@ class GuidedSetupMixin:
         return await self.async_step_grid_fee_windows()
 
     async def async_step_grid_fee_windows(self, user_input=None):
-        """The three grid fees of module 3 and the HT and NT times from the price sheet of the grid operator."""
+        """The grid fees of module 3 from the price sheet of the grid operator: ST, and NT and HT with their times."""
         grid = self.answers.get('grid_fee') or {}
         grid = grid if grid.get('module') == 'modul3' and not grid.get('later') else {}
         errors = {}
         if user_input is not None:
-            rows = {}
-            for band in ('ht', 'nt'):
-                rows[band] = []
-                for index in range(1, GRID_FEE_WINDOWS + 1):
-                    start, end = user_input.get(f'{band}{index}_start'), user_input.get(f'{band}{index}_end')
-                    if not start and not end:
-                        continue
-                    if not start or not end:
-                        errors[f'{band}{index}_start'] = 'window_incomplete'
-                        continue
-                    rows[band].append({'start': start[:5], 'end': end[:5]})
-            if not errors and not rows['ht'] and not rows['nt']:
+            bands, errors = read_bands(user_input, FEE_BANDS)
+            if not errors and not bands:
                 errors['base'] = 'no_windows'
             if not errors:
-                candidate = {'module': 'modul3', 'st_ct': float(user_input['st_ct']), 'ht_ct': float(user_input['ht_ct']),
-                             'nt_ct': float(user_input['nt_ct']), 'ht_windows': rows['ht'], 'nt_windows': rows['nt']}
+                st = float((user_input.get('st') or {}).get('st_ct'))
+                # A band that is not used keeps the standard fee: it adds nothing.
+                candidate = {'module': 'modul3', 'st_ct': st}
+                for band in FEE_BANDS:
+                    price, rows = (bands.get(band) or [(st, [])])[0]
+                    candidate.update({f'{band}_ct': price, f'{band}_windows': rows})
                 try:
                     guided.grid_fee_patch({**self.answers, 'grid_fee': candidate})
                 except ValueError as error:
@@ -427,15 +416,12 @@ class GuidedSetupMixin:
                 else:
                     self.answers['grid_fee'] = candidate
                     return await self.async_step_feedin()
-        fields = {vol.Required(key, **suggest(grid.get(key))): number(0, 100, 0.01, 'ct/kWh')
-                  for key in ('st_ct', 'ht_ct', 'nt_ct')}
-        for band in ('ht', 'nt'):
-            rows = grid.get(f'{band}_windows') or []
-            for index in range(1, GRID_FEE_WINDOWS + 1):
-                row = rows[index - 1] if index <= len(rows) else {}
-                fields[vol.Optional(f'{band}{index}_start', **suggest(clock(row.get('start'))))] = selector.TimeSelector()
-                fields[vol.Optional(f'{band}{index}_end', **suggest(clock(row.get('end'))))] = selector.TimeSelector()
-        return self.async_show_form(step_id='grid_fee_windows', last_step=False, data_schema=vol.Schema(fields), errors=errors)
+        shown = {band: (grid.get(f'{band}_ct'), grid.get(f'{band}_windows') or []) for band in FEE_BANDS}
+        schema = {vol.Required('st'): section(vol.Schema({
+            vol.Required('st_ct', **suggest(grid.get('st_ct'))): number(0, 100, 0.01, 'ct/kWh')}))}
+        schema.update(band_sections(FEE_BANDS, shown, 100))
+        return self.async_show_form(step_id='grid_fee_windows', last_step=False, data_schema=vol.Schema(schema),
+                                    errors=errors)
 
     async def async_step_feedin(self, user_input=None):
         """What a kWh fed into the grid earns."""
@@ -520,9 +506,65 @@ class GuidedSetupMixin:
         return await self.finish()
 
 
-def clock(value):
-    """'HH:MM' as Home Assistant's time selector shows it."""
-    return f'{value}:00' if isinstance(value, str) and len(value) == 5 else value
+# Sections of the price pages with a price and its times: (section, price field, times field).
+TARIFF_BANDS = ('cheap', 'expensive')
+FEE_BANDS = ('nt', 'ht')
+
+
+def band_sections(bands, shown, highest):
+    """An expanded section per band with its price and its times as text ('10-14, 22-24')."""
+    result = {}
+    for band in bands:
+        price, rows = shown.get(band) or (None, [])
+        result[vol.Optional(band)] = section(vol.Schema({
+            vol.Optional(f'{band}_ct', **suggest(price if rows else None)): number(0, highest, 0.01, 'ct/kWh'),
+            vol.Optional(f'{band}_times', **suggest(guided.times_text(rows) if rows else None)): selector.TextSelector(),
+        }))
+    return result
+
+
+def read_bands(user_input, bands):
+    """({band: [(price, rows)]}, errors) of the band sections; an empty section is not used.
+
+    Errors name the section: a price without times or times without a price, a wrong time format and
+    windows overlapping within a band or with another band."""
+    found, errors, taken = {}, {}, set()
+    for band in bands:
+        values = user_input.get(band) or {}
+        price, text = values.get(f'{band}_ct'), str(values.get(f'{band}_times') or '').strip()
+        if price in (None, '') and not text:
+            continue
+        if not text:
+            errors[band] = 'times_missing'
+            continue
+        if price in (None, ''):
+            errors[band] = 'price_missing'
+            continue
+        try:
+            rows = guided.parse_times(text)
+            minutes = guided.covered(rows)
+        except ValueError as error:
+            errors[band] = str(error)
+            continue
+        if taken & minutes:
+            errors[band] = 'band_overlap'
+            continue
+        taken |= minutes
+        found[band] = [(float(price), rows)]
+    return found, errors
+
+
+def tariff_bands(windows, default):
+    """Stored windows of a time-variable tariff as the cheap and expensive band of the page.
+
+    Older answers may hold windows with several prices; each band shows its windows with the price
+    of its first window."""
+    bands = {}
+    for row in windows:
+        band = 'cheap' if default is None or row['price_ct'] <= default else 'expensive'
+        price, rows = bands.get(band, (row['price_ct'], []))
+        bands[band] = (price, [*rows, {'start': row['start'], 'end': row['end']}])
+    return bands
 
 
 def suggest(value):

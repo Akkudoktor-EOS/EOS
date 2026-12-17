@@ -780,14 +780,20 @@ class Tariffs(GuidedSetup):
         self.assertEqual(set(result['menu_options']), {'tariff_timed_custom', 'tariff_timed_later'})
         result = await self.step(result, {'next_step_id': 'tariff_timed_custom'})
         self.assertEqual(result['step_id'], 'tariff_windows')
-        result = await self.step(result, {'default_ct': 30})
+        normal = {'normal': {'default_ct': 30}}
+        self.assertEqual({str(key) for key in result['data_schema'].schema}, {'normal', 'cheap', 'expensive'})
+        result = await self.step(result, normal)
         self.assertEqual(result['errors'], {'base': 'no_windows'})
-        result = await self.step(result, {'default_ct': 30, 'window1_start': '00:00:00'})
-        self.assertEqual(result['errors'], {'window1_start': 'window_incomplete'})
-        result = await self.step(result, {'default_ct': 30, 'window1_start': '00:00:00', 'window1_end': '06:00:00', 'window1_ct': 20,
-                                          'window2_start': '05:00:00', 'window2_end': '07:00:00', 'window2_ct': 25})
-        self.assertEqual(result['errors'], {'base': 'window_overlap'})
-        result = await self.step(result, {'default_ct': 30, 'window1_start': '23:00:00', 'window1_end': '05:00:00', 'window1_ct': 20})
+        result = await self.step(result, {**normal, 'cheap': {'cheap_ct': 20}})
+        self.assertEqual(result['errors'], {'cheap': 'times_missing'})
+        result = await self.step(result, {**normal, 'cheap': {'cheap_ct': 20, 'cheap_times': 'nachts'}})
+        self.assertEqual(result['errors'], {'cheap': 'times_format'})
+        result = await self.step(result, {**normal, 'cheap': {'cheap_ct': 20, 'cheap_times': '0-6, 5-7'}})
+        self.assertEqual(result['errors'], {'cheap': 'window_overlap'})
+        result = await self.step(result, {**normal, 'cheap': {'cheap_ct': 20, 'cheap_times': '0-6'},
+                                          'expensive': {'expensive_ct': 40, 'expensive_times': '5-7'}})
+        self.assertEqual(result['errors'], {'expensive': 'band_overlap'})
+        result = await self.step(result, {**normal, 'cheap': {'cheap_ct': 20, 'cheap_times': '23–5'}})
         self.assertEqual(result['step_id'], 'grid_fee')
         result = await self.step(result, {'next_step_id': 'grid_fee_none'})
         self.assertEqual(result['step_id'], 'feedin')
@@ -925,22 +931,29 @@ class GridFee(Tariffs):
         result = await self.summary(await self.step(result, {'next_step_id': 'grid_fee_modul3_later'}))
         self.assertIn('noch nicht eingerichtet', result['description_placeholders']['grid_fee'])
 
+    def test_windows_of_the_former_time_pickers_open_as_cheap_and_expensive_times(self):
+        from custom_components.eos_energiezentrale.flow.guided_setup import tariff_bands
+        from custom_components.eos_energiezentrale.energy.eos.guided import EXAMPLES, times_text
+        windows = [{'start': start, 'end': end, 'price_ct': 30 + offset} for start, end, offset in EXAMPLES['heat']]
+        shown = {band: (price, times_text(rows)) for band, (price, rows) in tariff_bands(windows, 30).items()}
+        self.assertEqual(shown, {'cheap': (20, '2-6, 12-16'), 'expensive': (40, '17-21')})
+
     async def test_module_3_windows_are_checked_on_the_page(self):
         result = await self.step(await self.until_grid_fee(), {'next_step_id': 'grid_fee_modul3'})
         result = await self.step(result, {'next_step_id': 'grid_fee_modul3_windows'})
         self.assertEqual(result['step_id'], 'grid_fee_windows')
-        fees = {'st_ct': 8, 'ht_ct': 12, 'nt_ct': 2}
-        result = await self.step(result, fees)
+        self.assertEqual([str(key) for key in result['data_schema'].schema], ['st', 'nt', 'ht'])
+        st = {'st': {'st_ct': 8}}
+        result = await self.step(result, st)
         self.assertEqual(result['errors'], {'base': 'no_windows'})
-        result = await self.step(result, {**fees, 'ht1_start': '17:00:00'})
-        self.assertEqual(result['errors'], {'ht1_start': 'window_incomplete'})
-        result = await self.step(result, {**fees, 'ht1_start': '17:00:00', 'ht1_end': '21:00:00',
-                                          'nt1_start': '20:00:00', 'nt1_end': '06:00:00'})
-        self.assertEqual(result['errors'], {'base': 'window_overlap'})
-        result = await self.step(result, {**fees, 'nt_ct': 0, 'st_ct': 40, 'nt1_start': '00:00:00', 'nt1_end': '06:00:00'})
+        result = await self.step(result, {**st, 'ht': {'ht_times': '17-21'}})
+        self.assertEqual(result['errors'], {'ht': 'price_missing'})
+        result = await self.step(result, {**st, 'ht': {'ht_ct': 12, 'ht_times': '17:00-21:00'},
+                                          'nt': {'nt_ct': 2, 'nt_times': '20-6'}})
+        self.assertEqual(result['errors'], {'ht': 'band_overlap'})
+        result = await self.step(result, {'st': {'st_ct': 40}, 'nt': {'nt_ct': 0, 'nt_times': '0-6'}})
         self.assertEqual(result['errors'], {'base': 'grid_fee_below_zero'})
-        result = await self.step(result, {**fees, 'ht1_start': '17:00:00', 'ht1_end': '21:00:00',
-                                          'nt1_start': '00:00:00', 'nt1_end': '06:00:00'})
+        result = await self.step(result, {**st, 'ht': {'ht_ct': 12, 'ht_times': '17-21'}, 'nt': {'nt_ct': 2, 'nt_times': '0-6'}})
         result = await self.summary(result)
         self.assertEqual(result['description_placeholders']['grid_fee'], 'Modul 3: HT 12 / ST 8 / NT 2 ct/kWh netto')
         await self.apply(result)

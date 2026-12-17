@@ -9,6 +9,7 @@ EOS gives for a failed planning is shown as it is, as a detail.
 from datetime import datetime
 import json
 import logging
+import re
 from time import monotonic, sleep
 from urllib.error import HTTPError
 
@@ -74,6 +75,55 @@ def minutes(text):
     if hour > 23 or minute > 59:
         raise ValueError('window_time')
     return hour * 60 + minute
+
+
+TIME_RANGE = re.compile(r'(\d{1,2})(?::(\d{2}))?-(\d{1,2})(?::(\d{2}))?\Z')
+
+
+def parse_times(text):
+    """Time ranges of a text such as ``10-14`` or ``10:00-14:00, 22-24``: a list of ``{start, end}`` 'HH:MM'.
+
+    Ranges are separated by commas, semicolons or spaces; an en dash works like ``-``. ``24`` (``24:00``)
+    ends the day and is stored as 00:00; a range may run over midnight (``22-06``), as ``day_values``
+    reads it. Raises ValueError('times_format') for anything else and 'window_empty' for e.g. ``10-10``.
+    """
+    normal = re.sub(r'\s*[-\u2013\u2014]\s*', '-', str(text or '').strip())
+    rows = []
+    for part in (piece for piece in re.split(r'[,;\s]+', normal) if piece):
+        match = TIME_RANGE.match(part)
+        if match is None:
+            raise ValueError('times_format')
+        start_hour, start_minute, end_hour, end_minute = (int(value or 0) for value in match.groups())
+        if start_hour > 23 or end_hour > 24 or start_minute > 59 or end_minute > 59 or end_hour == 24 and end_minute:
+            raise ValueError('times_format')
+        start, end = start_hour * 60 + start_minute, end_hour % 24 * 60 + end_minute
+        if start == end and not (start == 0 and end_hour == 24):
+            raise ValueError('window_empty')
+        if start == end:
+            raise ValueError('times_format')  # 0-24 is the whole day: that is the normal price.
+        rows.append({'start': f'{start // 60:02d}:{start % 60:02d}', 'end': f'{end // 60:02d}:{end % 60:02d}'})
+    return rows
+
+
+def times_text(rows):
+    """``parse_times`` backwards: '10-14, 22-24' of ``{start, end}`` rows."""
+    def short(value, end=False):
+        hour, minute = (int(part) for part in str(value)[:5].split(':'))
+        hour = 24 if end and hour == minute == 0 else hour
+        return f'{hour}' if not minute else f'{hour}:{minute:02d}'
+    return ', '.join(f"{short(row['start'])}-{short(row['end'], True)}" for row in rows)
+
+
+def covered(rows):
+    """Minutes of the day the windows ``{start, end}`` hold; ValueError('window_overlap') when two overlap."""
+    taken = set()
+    for row in rows:
+        span = day_values(False, [(row['start'], row['end'], True)])
+        minutes_of = {minute for minute, inside in enumerate(span) if inside}
+        if taken & minutes_of:
+            raise ValueError('window_overlap')
+        taken |= minutes_of
+    return taken
 
 
 def day_values(default, windows):
