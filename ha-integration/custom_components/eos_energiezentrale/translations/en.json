@@ -366,6 +366,22 @@
               "solar": "Sensor with the current power of the solar system (W or kW).",
               "unit_id": "Usually 1. You find it in the Modbus settings of the inverter."
             }
+          },
+          "inverter_values": {
+            "name": "Advanced: values of the storage inverter",
+            "description": "Only needed if PV or grid values should come directly from this inverter instead of the house values. Otherwise leave empty.",
+            "data": {
+              "solar": "PV power",
+              "inverter_ac": "Inverter power (AC)",
+              "grid": "Grid power",
+              "grid_source": "Measures the grid connection"
+            },
+            "data_description": {
+              "solar": "Sensor with the current power of the solar system (W or kW).",
+              "inverter_ac": "Positive when the inverter supplies power (W or kW).",
+              "grid": "Positive when importing, negative when exporting (W or kW).",
+              "grid_source": "Only turn on if this device reads the meter at the house connection."
+            }
           }
         }
       },
@@ -3423,6 +3439,22 @@
                 "soc_scale": "Percent (0–100) or fraction (0–1), as the sensor reports it.",
                 "solar": "Sensor with the current power of the solar system (W or kW).",
                 "unit_id": "Usually 1. You find it in the Modbus settings of the inverter."
+              }
+            },
+            "inverter_values": {
+              "name": "Advanced: values of the storage inverter",
+              "description": "Only needed if PV or grid values should come directly from this inverter instead of the house values. Otherwise leave empty.",
+              "data": {
+                "solar": "PV power",
+                "inverter_ac": "Inverter power (AC)",
+                "grid": "Grid power",
+                "grid_source": "Measures the grid connection"
+              },
+              "data_description": {
+                "solar": "Sensor with the current power of the solar system (W or kW).",
+                "inverter_ac": "Positive when the inverter supplies power (W or kW).",
+                "grid": "Positive when importing, negative when exporting (W or kW).",
+                "grid_source": "Only turn on if this device reads the meter at the house connection."
               }
             }
           }

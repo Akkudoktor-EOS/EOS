@@ -130,14 +130,22 @@ def _rows(value):
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
 
 
+# Plain models of storages whose plugin name says little on a device card.
+STORAGE_MODELS = {'generic': 'Speicher über Home Assistant'}
+
+
+def storage_model(identifier):
+    return STORAGE_MODELS.get(identifier) or plugin_name(BATTERY_DRIVERS, identifier)
+
+
 def storage_devices(entry_id, options):
     rows = _rows(options.get('devices', 'null'))
     if rows is None:
         # A single storage configured before the device list; the device list later keeps this id.
-        model = plugin_name(BATTERY_DRIVERS, options.get('battery_type'))
+        model = storage_model(options.get('battery_type'))
         return (Device(f'{entry_id}_storage_primary', model or 'Storage', model),)
     return tuple(Device(f"{entry_id}_storage_{row['id']}", str(row.get('name') or row['id']),
-                        plugin_name(BATTERY_DRIVERS, row.get('plugin')))
+                        storage_model(row.get('plugin')))
                  for row in rows if row.get('kind') == 'battery' and isinstance(row.get('id'), str))
 
 

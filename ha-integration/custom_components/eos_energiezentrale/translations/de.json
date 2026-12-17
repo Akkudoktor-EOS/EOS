@@ -366,6 +366,22 @@
               "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
               "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters."
             }
+          },
+          "inverter_values": {
+            "name": "Erweitert: Werte vom Speicher-Wechselrichter",
+            "description": "Nur nötig, wenn PV- oder Netzwerte direkt von diesem Wechselrichter kommen sollen statt aus den Hauswerten. Sonst leer lassen.",
+            "data": {
+              "solar": "PV-Leistung",
+              "inverter_ac": "Wechselrichter-Leistung (AC)",
+              "grid": "Netzleistung",
+              "grid_source": "Misst den Netzanschluss"
+            },
+            "data_description": {
+              "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
+              "inverter_ac": "Positiv, wenn der Wechselrichter Strom abgibt (W oder kW).",
+              "grid": "Positiv bei Bezug, negativ bei Einspeisung (W oder kW).",
+              "grid_source": "Nur einschalten, wenn dieses Gerät den Zähler am Hausanschluss ausliest."
+            }
           }
         }
       },
@@ -3423,6 +3439,22 @@
                 "soc_scale": "Prozent (0–100) oder Anteil (0–1), wie der Sensor ihn meldet.",
                 "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
                 "unit_id": "Meist 1. Steht in den Modbus-Einstellungen des Wechselrichters."
+              }
+            },
+            "inverter_values": {
+              "name": "Erweitert: Werte vom Speicher-Wechselrichter",
+              "description": "Nur nötig, wenn PV- oder Netzwerte direkt von diesem Wechselrichter kommen sollen statt aus den Hauswerten. Sonst leer lassen.",
+              "data": {
+                "solar": "PV-Leistung",
+                "inverter_ac": "Wechselrichter-Leistung (AC)",
+                "grid": "Netzleistung",
+                "grid_source": "Misst den Netzanschluss"
+              },
+              "data_description": {
+                "solar": "Sensor mit der aktuellen Leistung der Solaranlage (W oder kW).",
+                "inverter_ac": "Positiv, wenn der Wechselrichter Strom abgibt (W oder kW).",
+                "grid": "Positiv bei Bezug, negativ bei Einspeisung (W oder kW).",
+                "grid_source": "Nur einschalten, wenn dieses Gerät den Zähler am Hausanschluss ausliest."
               }
             }
           }

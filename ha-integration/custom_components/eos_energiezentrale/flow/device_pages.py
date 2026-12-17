@@ -36,6 +36,11 @@ ADVANCED_KEYS = frozenset({
     'minimum_soc', 'maximum_soc', 'nominal_voltage', 'tls_cert', 'tls_key', 'connector', 'configure_meter_values',
     'id_tag', 'phase_feedback', 'bind_address', 'password_env', 'simulate_unplugging', 'status_map', 'phases',
 })
+# Values a storage's own inverter may report instead of the house values (PV, AC output, grid); collapsed on the
+# measurements page of a storage and never suggested. A Victron following a grid setpoint needs its grid sensor.
+INVERTER_SECTION = 'inverter_values'
+INVERTER_KEYS = ('solar', 'inverter_ac', 'grid')
+CONTROL_NEEDS = {'victron_ha': ('grid',), 'victron_gx': ('grid',)}
 # Derived from the "measures the grid connection" switch of the device row (``DeviceSite``).
 HIDDEN_KEYS = frozenset({'grid_meter_enabled'})
 # The mapping of the generic battery is edited on its own page, entry by entry.
@@ -134,6 +139,15 @@ def page_of(key):
 def page_fields(factory, page):
     """The fields of a storage or inverter plugin on a page, without hidden ones."""
     return tuple(field for field in factory.configuration if page_of(field.key) == page and field.key not in HIDDEN_KEYS)
+
+
+def inverter_fields(factory):
+    """Fields of a storage plugin for the values of its own inverter (``INVERTER_KEYS``); none for a PV inverter."""
+    if factory.info.kind != 'battery':
+        return ()
+    needed = CONTROL_NEEDS.get(factory.info.identifier, ())
+    return tuple(field for field in page_fields(factory, 'measurements')
+                 if field.key in INVERTER_KEYS and field.key not in needed)
 
 
 def advanced(field):

@@ -366,6 +366,22 @@
               "solar": "Sensor con la potencia actual de la instalación solar (W o kW).",
               "unit_id": "Normalmente 1. Está en los ajustes Modbus del inversor."
             }
+          },
+          "inverter_values": {
+            "name": "Avanzado: valores del inversor de la batería",
+            "description": "Solo hace falta si los valores de FV o de red deben venir directamente de este inversor en lugar de los valores de la casa. Si no, déjalo vacío.",
+            "data": {
+              "solar": "Potencia FV",
+              "inverter_ac": "Potencia del inversor (CA)",
+              "grid": "Potencia de red",
+              "grid_source": "Mide la conexión a la red"
+            },
+            "data_description": {
+              "solar": "Sensor con la potencia actual de la instalación solar (W o kW).",
+              "inverter_ac": "Positiva cuando el inversor entrega energía (W o kW).",
+              "grid": "Positiva al consumir de la red, negativa al inyectar (W o kW).",
+              "grid_source": "Actívalo solo si este equipo lee el contador de la acometida."
+            }
           }
         }
       },
@@ -3423,6 +3439,22 @@
                 "soc_scale": "Porcentaje (0–100) o fracción (0–1), según el sensor.",
                 "solar": "Sensor con la potencia actual de la instalación solar (W o kW).",
                 "unit_id": "Normalmente 1. Está en los ajustes Modbus del inversor."
+              }
+            },
+            "inverter_values": {
+              "name": "Avanzado: valores del inversor de la batería",
+              "description": "Solo hace falta si los valores de FV o de red deben venir directamente de este inversor en lugar de los valores de la casa. Si no, déjalo vacío.",
+              "data": {
+                "solar": "Potencia FV",
+                "inverter_ac": "Potencia del inversor (CA)",
+                "grid": "Potencia de red",
+                "grid_source": "Mide la conexión a la red"
+              },
+              "data_description": {
+                "solar": "Sensor con la potencia actual de la instalación solar (W o kW).",
+                "inverter_ac": "Positiva cuando el inversor entrega energía (W o kW).",
+                "grid": "Positiva al consumir de la red, negativa al inyectar (W o kW).",
+                "grid_source": "Actívalo solo si este equipo lee el contador de la acometida."
               }
             }
           }

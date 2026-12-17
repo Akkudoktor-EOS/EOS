@@ -23,6 +23,7 @@ import unicodedata
 
 import probatio as vol
 from homeassistant.config_entries import ConfigSubentryFlow
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
 from ..bridge.configuration import (
@@ -38,9 +39,9 @@ from ..energy.sdk.failures import BackendError
 from ..energy.sdk.values import number as numeric
 from .config_logging import configuration_failure, configuration_success
 from .device_pages import (
-    CAR_PLATFORMS, HINTS, MAPPED, Hint, MODES, PLUGIN_PLATFORMS, STYLE_KEYS, affinity, appliance_hint, best_entity,
-    candidates, control_styles, current_style, entity_values, page_fields, sibling, style_fields, suggest_fields,
-    suggest_mode_map, uses_mapping,
+    CAR_PLATFORMS, CONTROL_NEEDS, HINTS, INVERTER_SECTION, MAPPED, Hint, MODES, PLUGIN_PLATFORMS, STYLE_KEYS, affinity,
+    appliance_hint, best_entity, candidates, control_styles, current_style, entity_values, inverter_fields, page_fields,
+    sibling, style_fields, suggest_fields, suggest_mode_map, uses_mapping,
 )
 from .energy_prefs import async_suggestions
 from .menus import show_menu
@@ -59,7 +60,7 @@ APPLIANCE_ERRORS = frozenset({'invalid_appliance', 'invalid_entity', 'entity_req
                               'appliances_unreadable'})
 RECONFIGURE = ('basics', 'measurements', 'control')
 # Plugins whose optional fields are suggested too, because a control style needs them.
-SUGGESTED_OPTIONAL = {'victron_ha': ('grid',), 'victron_gx': ('grid',)}
+SUGGESTED_OPTIONAL = CONTROL_NEEDS
 # Release limits of a Victron: today's value of the limit entity they restore.
 RELEASE_FROM = {'release_charge_limit': 'charge_limit', 'release_discharge_limit': 'discharge_limit'}
 
@@ -116,6 +117,13 @@ def entities_of(rows):
                                                    (appliance, ('entity', 'power_entity')))
                   for key in keys if isinstance(source.get(key), str) and '.' in source[key]}
     return found
+
+
+def section_errors(errors, inside):
+    """A field error inside a collapsed section is shown as a form error: the section shows none of its own."""
+    keys = {field.key for field in inside}
+    return {**{key: value for key, value in errors.items() if key not in keys},
+            **({'base': 'advanced_invalid'} if keys & set(errors) else {})}
 
 
 def house_entities(entry, dashboard):
@@ -339,26 +347,39 @@ class StorageFlow(DeviceFlow):
     # 3. Measurements ----------------------------------------------------------------------------
     async def async_step_measurements(self, user_input=None):
         factory = self.factory
-        shown = page_fields(factory, 'measurements')
+        inverter = inverter_fields(factory)
+        shown = tuple(field for field in page_fields(factory, 'measurements') if field not in inverter)
         errors, submitted = {}, None
+        grid = self.data.get('grid_source', False)
         if user_input is not None:
+            # The values of the storage's own inverter sit in a collapsed section; one not sent stays as it was.
+            extra = user_input.get(INVERTER_SECTION)
             submitted = plugin_input(factory, user_input, shown)
-            data = {**self.data, 'parameters': {**self.data['parameters'], **submitted},
-                    'grid_source': user_input.get('grid_source', False) is True}
+            if isinstance(extra, dict):
+                submitted.update(plugin_input(factory, extra, inverter))
+                grid = extra.get('grid_source', grid) is True
+            elif self.kind != 'battery':
+                grid = user_input.get('grid_source', grid) is True
+            data = {**self.data, 'parameters': {**self.data['parameters'], **submitted}, 'grid_source': grid}
             if self.sequence and control_styles(factory):
-                errors = page_errors(factory, data['parameters'], shown)
+                errors = page_errors(factory, data['parameters'], (*shown, *inverter))
                 if not errors:
                     self.data = data
                     return await self.async_step_control()
             else:
-                errors, result = await self.complete(data, shown)
+                errors, result = await self.complete(data, (*shown, *inverter))
                 if result is not None:
                     return result
-        values = submitted if submitted is not None else self.data['parameters']
+            errors = section_errors(errors, inverter)
+        values = {**self.data['parameters'], **(submitted or {})}
         suggestions = await self.entity_suggestions(shown, values) if self.sequence else {}
         fields = plugin_fields(factory, values, shown, suggestions)
-        grid = (user_input or {}).get('grid_source', self.data.get('grid_source', False))
-        fields[vol.Required('grid_source', default=grid is True)] = selector.BooleanSelector()
+        if self.kind == 'battery':
+            extra = plugin_fields(factory, values, inverter)
+            extra[vol.Required('grid_source', default=grid is True)] = selector.BooleanSelector()
+            fields[vol.Optional(INVERTER_SECTION)] = section(vol.Schema(extra), {'collapsed': True})
+        else:
+            fields[vol.Required('grid_source', default=grid is True)] = selector.BooleanSelector()
         return self.async_show_form(step_id='measurements', data_schema=vol.Schema(fields), errors=errors,
                                     last_step=not (self.sequence and control_styles(factory)))
 

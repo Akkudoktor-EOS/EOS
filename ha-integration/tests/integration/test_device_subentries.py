@@ -112,10 +112,16 @@ class Storages(SubentryCase):
             flow, form = await self.through_basics('storage', 'generic', charge_kw=5, discharge_kw=4)
             self.assertEqual(set(form_fields(form)), {'soc', 'soc_scale', 'charge_power', 'discharge_power', 'solar',
                                                       'inverter_ac', 'grid', 'grid_source'})
-            # Rarely changed: collapsed with its valid default.
+            # Rarely changed: collapsed with its valid default. The page shows what belongs to the battery; values of
+            # its own inverter are collapsed, they would duplicate the house values.
             self.assertIn('soc_scale', {str(key) for key in fields(form, 'advanced').schema.schema})
+            self.assertEqual({str(key) for key in form['data_schema'].schema},
+                             {'soc', 'charge_power', 'discharge_power', 'advanced', 'inverter_values'})
+            inverter = fields(form, 'inverter_values')
+            self.assertEqual(({str(key) for key in inverter.schema.schema}, inverter.options['collapsed']),
+                             ({'solar', 'inverter_ac', 'grid', 'grid_source'}, True))
             form = await flow.async_step_measurements({key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')}
-                                                      | {'grid_source': False})
+                                                      | {'inverter_values': {'grid_source': False}})
             # One way of control: its page without a menu, only its own fields.
             self.assertEqual(form['step_id'], 'control_modes')
             self.assertEqual(set(form_fields(form)), {'mode', 'charge_limit', 'discharge_limit', 'grid_charge_supported',
@@ -168,10 +174,43 @@ class Storages(SubentryCase):
         # Optional fields stay empty: the device would report them twice.
         self.assertEqual((shown['solar'], shown['grid']), (None, None))
         form = await flow.async_step_measurements({'soc': soc, 'charge_power': charge, 'discharge_power': discharge,
-                                                   'grid_source': False})
+                                                   'inverter_values': {'grid_source': False}})
         shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
         self.assertEqual({key: shown[key] for key in ('mode', 'charge_limit', 'discharge_limit')},
                          {'mode': mode, 'charge_limit': charge_limit, 'discharge_limit': discharge_limit})
+
+    async def test_values_of_the_storage_inverter_are_never_suggested_and_stay_empty_or_as_stored(self):
+        self.house()
+        self.hass.states.async_set('sensor.ez_akku_pv_leistung', '900', {'device_class': 'power', 'unit_of_measurement': 'W'})
+        measured = {key: HOUSE_STORAGE[key] for key in ('soc', 'charge_power', 'discharge_power')}
+        rows = []
+        for sent in ({}, {'inverter_values': {'solar': '', 'inverter_ac': '', 'grid': '', 'grid_source': False}}):
+            flow, form = await self.through_basics('storage', 'generic', name='Akku')
+            shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+            self.assertEqual({key: shown[key] for key in ('solar', 'inverter_ac', 'grid', 'grid_source')},
+                             {'solar': None, 'inverter_ac': None, 'grid': None, 'grid_source': False})
+            await flow.async_step_measurements({**measured, **sent})
+            rows.append((flow.data['grid_source'], {key: flow.data['parameters'].get(key) or ''
+                                                    for key in ('solar', 'inverter_ac', 'grid')}))
+        self.assertEqual(rows, [(False, dict.fromkeys(('solar', 'inverter_ac', 'grid'), ''))] * 2)
+        stored = self.add('storage', {'id': 'akku', 'name': 'Akku', 'kind': 'battery', 'plugin': 'generic', 'grid_source': False,
+                                      'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 5000,
+                                      'parameters': {**HOUSE_STORAGE, 'solar': 'sensor.ez_akku_pv_leistung'}})
+        flow = self.flow('storage', stored)
+        await flow.async_step_reconfigure()
+        form = await flow.async_step_measurements()
+        self.assertEqual(suggested(form_fields(form)['solar'][0]), 'sensor.ez_akku_pv_leistung')
+        # A browser that did not send the collapsed section keeps what was stored.
+        result = await flow.async_step_measurements(measured)
+        self.assertEqual(result['type'], 'abort', result.get('errors'))
+        (row,) = json.loads(self.options()['devices'])
+        self.assertEqual((row['grid_source'], row['parameters']['solar']), (False, 'sensor.ez_akku_pv_leistung'))
+
+    def test_the_storage_through_home_assistant_has_a_plain_model(self):
+        from custom_components.eos_energiezentrale.bridge.devices import storage_devices
+        (device,) = storage_devices('entry', {'devices': json.dumps([{'id': 'akku', 'name': 'Akku', 'kind': 'battery',
+                                                                      'plugin': 'generic'}])})
+        self.assertEqual(device.model, 'Speicher über Home Assistant')
 
     async def test_an_entity_another_device_uses_is_not_suggested(self):
         self.add('storage', {'id': 'main', 'name': 'Main', 'kind': 'battery', 'plugin': 'generic', 'grid_source': False,
@@ -186,7 +225,7 @@ class Storages(SubentryCase):
         flow, form = await self.through_basics('storage', 'generic', name='Akku')
         flow.suggestions = {'battery_soc': 'sensor.dvhub_batterie_soc'}
         measured = {key: HOUSE_STORAGE[key] for key in ('soc', 'charge_power', 'discharge_power')}
-        form = await flow.async_step_measurements({**measured, 'grid_source': False})
+        form = await flow.async_step_measurements({**measured, 'inverter_values': {'grid_source': False}})
         self.assertEqual(form['step_id'], 'control_modes')
         shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
         self.assertEqual({key: shown[key] for key in ('mode', 'charge_limit', 'discharge_limit')},
@@ -200,7 +239,7 @@ class Storages(SubentryCase):
         for step, values in ((flow.async_step_user, {'plugin': 'generic'}),
                              (flow.async_step_basics, {'name': 'Keller', 'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 4}),
                              (flow.async_step_measurements, {key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')}
-                              | {'grid_source': False}),
+                              | {'inverter_values': {'grid_source': False}}),
                              (flow.async_step_control_modes, {key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')}
                               | {'grid_charge_supported': True, 'grid_discharge_supported': False})):
             form = await step(values)
@@ -218,7 +257,7 @@ class Storages(SubentryCase):
     async def test_victron_is_observed_or_follows_a_grid_setpoint(self):
         self.hass.states.async_set('number.victron_charge', '70', {'min': 0, 'max': 100, 'step': 1})
         measured = {'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power', 'grid': 'sensor.victron_grid',
-                    'grid_source': False}
+                    'inverter_values': {'grid_source': False}}
         flow, _ = await self.through_basics('storage', 'victron_ha')
         menu = await flow.async_step_measurements(measured)
         self.assertEqual((menu['type'], menu['step_id']), ('menu', 'control'))
@@ -248,7 +287,7 @@ class Storages(SubentryCase):
     async def test_a_value_missing_on_another_page_is_named_in_the_form(self):
         flow, _ = await self.through_basics('storage', 'victron_ha')
         await flow.async_step_measurements({'soc': 'sensor.victron_soc', 'battery_power': 'sensor.victron_power',
-                                            'grid_source': False})
+                                            'inverter_values': {'grid_source': False}})
         result = await flow.async_step_control_setpoint({
             'ess_mode': 'select.victron_ess', 'grid_setpoint': 'number.victron_setpoint', 'charge_limit': 'number.c',
             'discharge_limit': 'number.d', 'release_charge_limit': 70, 'release_discharge_limit': 5000})
@@ -312,7 +351,7 @@ class Storages(SubentryCase):
                     # The address is asked; port and Modbus address keep their defaults under "Erweitert".
                     self.assertIn('port', {str(key) for key in fields(form, 'advanced').schema.schema})
                 self.assertFalse({'control_enabled', 'remote_control', 'grid_meter_enabled'} & set(form_fields(form)))
-                result = await flow.async_step_measurements({**measured, 'grid_source': True})
+                result = await flow.async_step_measurements({**measured, 'inverter_values': {'grid_source': True}})
                 if len(styles) > 1:
                     self.assertEqual(list(result['menu_options']), [f'control_{style}' for style in styles])
                     result = await getattr(flow, f'async_step_control_{styles[0]}')({})
@@ -342,7 +381,7 @@ class Storages(SubentryCase):
                                                'advanced': {'max_discharge_power': 4501}}, {'base': 'victron_max_discharge_power'})):
             with self.subTest(measured=measured, control=control), patch('socket.create_connection') as connect:
                 flow, _ = await self.through_basics('storage', 'victron_modbus', capacity_kwh=32)
-                await flow.async_step_measurements({'host': 'gx.test', 'grid_source': True, **measured})
+                await flow.async_step_measurements({'host': 'gx.test', 'inverter_values': {'grid_source': True}, **measured})
                 result = await flow.async_step_control_setpoint(control)
                 connect.assert_not_called()
                 self.assertEqual((result['type'], result['errors']), ('form', error))

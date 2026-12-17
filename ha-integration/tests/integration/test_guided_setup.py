@@ -128,8 +128,13 @@ class GuidedSetup(HomeAssistantCase):
         self.assertEqual(result['step_id'], 'storage_measurements')
         shown = form_fields(result)
         self.assertEqual(suggested(shown['soc'][0]), 'sensor.battery_soc')
+        # Only the battery at the top; PV and grid come from the house page, the storage inverter's are collapsed.
+        self.assertEqual({str(key) for key in result['data_schema'].schema},
+                         {'soc', 'charge_power', 'discharge_power', 'advanced', 'inverter_values'})
+        self.assertEqual({key: suggested(shown[key][0]) for key in ('solar', 'inverter_ac', 'grid')},
+                         dict.fromkeys(('solar', 'inverter_ac', 'grid')))
         result = await self.step(result, {key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')}
-                                 | {'grid_source': False})
+                                 | {'inverter_values': {'grid_source': False}})
         # The generic battery has one way of control: its page follows without a menu.
         self.assertEqual(result['step_id'], 'storage_control_modes')
         result = await self.step(result, {key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')}
