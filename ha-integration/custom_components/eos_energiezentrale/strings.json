@@ -830,6 +830,54 @@
       },
       "appliance_next_start": {
         "name": "Next planned start"
+      },
+      "own_car": {
+        "name": "Charging power"
+      },
+      "own_car_soc": {
+        "name": "SoC"
+      },
+      "own_car_soc_factor": {
+        "name": "SoC factor"
+      },
+      "own_car_mode": {
+        "name": "EOS mode"
+      },
+      "own_car_status": {
+        "name": "Charger status"
+      },
+      "own_tile_vehicle_range_km": {
+        "name": "Range"
+      },
+      "own_tile_vehicle_reached_at": {
+        "name": "Charging goal reached at"
+      },
+      "own_tile_consumption_day": {
+        "name": "Consumption today"
+      },
+      "own_tile_consumption_month": {
+        "name": "Consumption this month"
+      },
+      "own_tile_consumption_year": {
+        "name": "Consumption this year"
+      },
+      "own_tile_cost_day": {
+        "name": "Cost today"
+      },
+      "own_tile_cost_month": {
+        "name": "Cost this month"
+      },
+      "own_tile_cost_year": {
+        "name": "Cost this year"
+      },
+      "own_tile_savings_day": {
+        "name": "Savings today"
+      },
+      "own_tile_savings_month": {
+        "name": "Savings this month"
+      },
+      "own_tile_savings_year": {
+        "name": "Savings this year"
       }
     },
     "switch": {

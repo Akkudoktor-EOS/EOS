@@ -2557,11 +2557,15 @@ class HomeAssistantRequirements(HomeAssistantCase):
     async def test_native_vehicle_sensor_names_use_configured_name_with_stable_identity(self):
         coordinator,app = self.controller()
         before = EnergySensor(coordinator,"car")
-        self.assertEqual(before.translation_placeholders["vehicle"],"E-Auto")
+        # On the vehicle's own device the configured name is the device name.
+        self.assertEqual((before.device_info["name"],before.translation_key),("E-Auto","own_car"))
         app.config.options["vehicle_name"] = "Familienauto"
         renamed = EnergySensor(coordinator,"car")
-        self.assertEqual(renamed.translation_placeholders["vehicle"],"Familienauto")
+        self.assertEqual(renamed.device_info["name"],"Familienauto")
         self.assertEqual(before.unique_id,renamed.unique_id)
+        # Without a wallbox of its own the vehicle has no device: the hub entity carries the name.
+        app.config.options["wallbox_type"] = "none"
+        self.assertEqual(EnergySensor(coordinator,"car").translation_placeholders["vehicle"],"Familienauto")
 
 
     async def test_start_page_layout_is_saved_via_the_api_and_its_tiles_get_their_values(self):

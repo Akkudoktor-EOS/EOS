@@ -12,6 +12,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 from custom_components.eos_energiezentrale import async_setup_entry, async_unload_entry
 from custom_components.eos_energiezentrale.bridge.devices import DeviceSync
 from custom_components.eos_energiezentrale.const import DOMAIN
+from custom_components.eos_energiezentrale.sensor import TileSensor
 from helpers.homeassistant import HomeAssistantCase
 
 STORAGE = {'battery', 'battery_charge', 'battery_discharge', 'battery_soc', 'battery_mode', 'battery_limits_confirmed',
@@ -340,4 +341,57 @@ class Categories(DeviceCase):
         soc = registry.async_get_entity_id('sensor', DOMAIN, self.key('vehicle_ev2_car_soc'))
         self.assertEqual(registry.async_get(factor).entity_category, EntityCategory.DIAGNOSTIC)
         self.assertIsNone(registry.async_get(soc).entity_category)
+
+
+class Names(DeviceCase):
+    """Home Assistant puts the device name in front of the entity name (``has_entity_name``)."""
+
+    def strings(self, language='de'):
+        from helpers.common import ROOT
+        path = ROOT / 'custom_components/eos_energiezentrale/translations' / f'{language}.json'
+        return json.loads(path.read_text(encoding='utf-8'))['entity']['sensor']
+
+    def friendly(self, entity, device):
+        name = self.strings()[entity.translation_key]['name']
+        for key, value in (entity.translation_placeholders or {}).items():
+            name = name.replace('{' + key + '}', value)
+        return f'{device.name} {name}'
+
+    def sensor(self, unique_id):
+        found = [entity for entity in self.platforms['sensor'].entities.values() if entity.unique_id == unique_id]
+        self.assertEqual(len(found), 1, sorted(entity.unique_id for entity in self.platforms['sensor'].entities.values()))
+        return found[0]
+
+    async def test_entities_on_a_vehicle_device_do_not_repeat_the_vehicle_name(self):
+        coordinator, _ = self.controller()
+        coordinator.data = {'features': {'car': True}}
+        await self.setup(coordinator)
+        vehicle = self.device(self.key('vehicle'))
+        for key, expected in (('car', 'E-Auto Ladeleistung'), ('car_soc', 'E-Auto SoC'), ('car_mode', 'E-Auto EOS-Modus'),
+                              ('tile_vehicle::car_range_km', 'E-Auto Reichweite')):
+            with self.subTest(key=key):
+                self.assertEqual(self.friendly(self.sensor(self.key(key)), vehicle), expected)
+        # Disabled by default, so built here as the platform would build it.
+        cost = TileSensor(coordinator, {'id': 'cost', 'period': 'day', 'consumer': 'car'})
+        self.assertEqual(self.friendly(cost, vehicle), 'E-Auto Kosten heute')
+
+    async def test_each_vehicle_of_a_fleet_is_named_once_and_the_group_on_the_hub_keeps_its_name(self):
+        coordinator, app = self.controller()
+        self.fleet(app, Fleet.VEHICLES)
+        coordinator.data = {'features': {'car': True}, 'vehicles': [{'id': 'ev1', 'name': 'Leaf', 'live': {}},
+                                                                     {'id': 'ev2', 'name': 'Zoe', 'live': {}}]}
+        await self.setup(coordinator)
+        leaf, hub = self.device(self.key('vehicle_ev1')), self.device(self.entry.entry_id)
+        self.assertEqual(self.friendly(self.sensor(self.key('vehicle_ev1_car')), leaf), 'Leaf Ladeleistung')
+        cost = TileSensor(coordinator, {'id': 'cost', 'period': 'month', 'consumer': 'car/ev1'})
+        self.assertEqual(self.friendly(cost, leaf), 'Leaf Kosten diesen Monat')
+        self.assertEqual(self.friendly(self.sensor(self.key('car')), hub), 'EOS Energiezentrale E-Autos Ladeleistung')
+
+    async def test_renamed_entities_keep_their_entity_ids(self):
+        entities = er.async_get(self.hass)
+        old = entities.async_get_or_create('sensor', DOMAIN, self.key('car'), config_entry=self.entry,
+                                           suggested_object_id='e_auto_e_auto_ladeleistung').entity_id
+        coordinator, _ = self.controller()
+        await self.setup(coordinator)
+        self.assertEqual(entities.async_get_entity_id('sensor', DOMAIN, self.key('car')), old)
 

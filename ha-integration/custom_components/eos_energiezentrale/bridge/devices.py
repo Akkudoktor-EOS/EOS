@@ -70,6 +70,13 @@ class SiteDevices:
         return self.hub
 
 
+def names_vehicle(device, hub):
+    """The device is a vehicle: its entities leave the vehicle name out of their own name.
+
+    Home Assistant puts the device name in front, so the page reads "Ladeleistung" on "E-Auto"."""
+    return device.identifier != hub.identifier and device.identifier.startswith(vehicle_identifier(hub.identifier))
+
+
 def vehicle_identifier(entry_id, identity=None):
     return f'{entry_id}_vehicle' if identity is None else f'{entry_id}_vehicle_{identity}'
 

@@ -830,6 +830,54 @@
       },
       "appliance_next_start": {
         "name": "Nächster geplanter Start"
+      },
+      "own_car": {
+        "name": "Ladeleistung"
+      },
+      "own_car_soc": {
+        "name": "SoC"
+      },
+      "own_car_soc_factor": {
+        "name": "SoC-Faktor"
+      },
+      "own_car_mode": {
+        "name": "EOS-Modus"
+      },
+      "own_car_status": {
+        "name": "Ladestatus"
+      },
+      "own_tile_vehicle_range_km": {
+        "name": "Reichweite"
+      },
+      "own_tile_vehicle_reached_at": {
+        "name": "Ladeziel erreicht um"
+      },
+      "own_tile_consumption_day": {
+        "name": "Verbrauch heute"
+      },
+      "own_tile_consumption_month": {
+        "name": "Verbrauch diesen Monat"
+      },
+      "own_tile_consumption_year": {
+        "name": "Verbrauch dieses Jahr"
+      },
+      "own_tile_cost_day": {
+        "name": "Kosten heute"
+      },
+      "own_tile_cost_month": {
+        "name": "Kosten diesen Monat"
+      },
+      "own_tile_cost_year": {
+        "name": "Kosten dieses Jahr"
+      },
+      "own_tile_savings_day": {
+        "name": "Ersparnis heute"
+      },
+      "own_tile_savings_month": {
+        "name": "Ersparnis diesen Monat"
+      },
+      "own_tile_savings_year": {
+        "name": "Ersparnis dieses Jahr"
       }
     },
     "switch": {

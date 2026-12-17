@@ -3,7 +3,7 @@ from datetime import datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 
-from .bridge.devices import site_devices
+from .bridge.devices import names_vehicle, site_devices
 from .energy.sdk.values import instant
 from .energy.views.overview_layout import DEFAULT_ENTITIES, VEHICLE_TILE, entity_items, tile_key
 from .entity import ApplianceEntity, EnergyEntity, track_appliances
@@ -31,6 +31,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(entities)
     track_appliances(coordinator, entry, async_add_entities,
                      lambda row: [ApplianceState(coordinator, row, "state"), ApplianceNextStart(coordinator, row, "next_start")])
+
+
+# Values of a vehicle; on the hub their name carries the vehicle name.
+VEHICLE_SENSOR_KEYS = frozenset({"car", "car_soc", "car_soc_factor", "car_mode", "car_status"})
 
 
 # Main value, unit, device class and state class of each tile kind; other fields become attributes.
@@ -101,7 +105,12 @@ class TileSensor(EnergyEntity, SensorEntity):
         self.spec = TILE_SENSORS[field or item["id"]]
         self._attr_translation_key = tile_translation_key(item, field)
         consumer = item.get("consumer") or ""
-        if consumer.startswith("car/") or item["id"] == "vehicle":
+        devices = site_devices(coordinator)
+        if names_vehicle(tile_device(coordinator, item), devices.hub):
+            # On the vehicle's own device the name leaves the vehicle out ("Kosten heute" on "E-Auto").
+            self._attr_translation_key = ("own_" + self._attr_translation_key if item["id"] == VEHICLE_TILE
+                                          else f"own_tile_{item['id']}_{item.get('period')}")
+        elif consumer.startswith("car/") or item["id"] == "vehicle":
             names = {option.get("id"): option.get("name") for option in (coordinator.data or {}).get("vehicles") or []}
             self._attr_translation_placeholders = {"vehicle": str(names.get(consumer[4:]) or (coordinator.data or {}).get("vehicle_name")
                                                                   or coordinator.app.config.options.get("vehicle_name") or "E-Auto")}
@@ -152,9 +161,14 @@ class TileSensor(EnergyEntity, SensorEntity):
 class EnergySensor(EnergyEntity, SensorEntity):
     def __init__(self, coordinator, key, device=None):
         super().__init__(coordinator, key, device)
-        if key in {"car", "car_soc", "car_soc_factor", "car_mode", "car_status"}:
-            self._attr_translation_placeholders = {
-                "vehicle": "E-Autos" if isinstance(getattr(coordinator.app,"controllers",None),list) else coordinator.app.config.options.get("vehicle_name", "E-Auto").strip()}
+        if key in VEHICLE_SENSOR_KEYS:
+            devices = site_devices(coordinator)
+            if names_vehicle(device or devices.for_key(key), devices.hub):
+                # On the vehicle's own device: "Ladeleistung" on "E-Auto", not "E-Auto E-Auto Ladeleistung".
+                self._attr_translation_key = "own_" + key
+            else:
+                self._attr_translation_placeholders = {
+                    "vehicle": "E-Autos" if isinstance(getattr(coordinator.app,"controllers",None),list) else coordinator.app.config.options.get("vehicle_name", "E-Auto").strip()}
         unit, device_class = SENSORS[key]
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
@@ -185,7 +199,9 @@ class VehicleSensor(EnergySensor):
         super().__init__(coordinator,key,site_devices(coordinator).vehicle(identity))
         self.identity=identity
         self._attr_unique_id=f"{coordinator.entry.entry_id}_vehicle_{identity}_{key}"
-        self._attr_translation_placeholders={"vehicle":name}
+        if self._attr_translation_key==key:
+            # Without a device of its own the vehicle stays named on the hub.
+            self._attr_translation_placeholders={"vehicle":name}
 
     @property
     def vehicle_live(self):
