@@ -21,6 +21,31 @@ FLOWS = {'storage': StorageFlow, 'inverter': InverterFlow, 'vehicle': VehicleFlo
 EOS_CONFIG = 'custom_components.eos_energiezentrale.energy.sdk.http.request'
 GENERIC = {'soc': 'sensor.soc', 'charge_power': 'sensor.charge', 'discharge_power': 'sensor.discharge',
            'mode': 'input_select.battery', 'charge_limit': 'input_number.charge', 'discharge_limit': 'input_number.discharge'}
+# A house as clicked through live: helpers of the device ("ez_"), demo helpers of another setup that fit as
+# well and sort first, and the house battery of a DVhub that the energy dashboard names.
+HOUSE = {
+    'sensor.dvhub_batterie_soc': ('55', 'battery', '%', 'DVhub Batterie SoC'),
+    'sensor.dvhub_batterie_leistung': ('-300', 'power', 'W', 'DVhub Batterie Leistung'),
+    'sensor.ez_akku_ladeleistung': ('0', 'power', 'W', 'EZ Akku Ladeleistung'),
+    'sensor.ez_akku_entladeleistung': ('300', 'power', 'W', 'EZ Akku Entladeleistung'),
+    'input_select.demo_wechselrichter_modus': ('Auto', None, None, 'Wechselrichter-Modus (Demo)'),
+    'input_select.ez_akku_modus': ('Auto', None, None, 'EZ Akku Modus'),
+    'input_number.demo_akku_sollwert': ('0', None, 'W', 'Akku Ladesollwert (Demo)'),
+    'input_number.ez_akku_ladegrenze': ('0', None, 'W', 'EZ Akku Ladegrenze'),
+    'input_number.ez_akku_entladegrenze': ('0', None, 'W', 'EZ Akku Entladegrenze'),
+    'sensor.ez_auto_ladestand': ('40', 'battery', '%', 'EZ Auto Ladestand'),
+    'input_boolean.ez_auto_angesteckt': ('on', None, None, 'EZ Auto angesteckt'),
+    'sensor.ez_wallbox_ladeleistung': ('0', 'power', 'W', 'EZ Wallbox Ladeleistung'),
+    'input_boolean.demo_wallbox_freigabe': ('off', None, None, 'Wallbox-Freigabe (Demo)'),
+    'input_boolean.ez_wallbox_freigabe': ('off', None, None, 'EZ Wallbox Freigabe'),
+    'input_number.demo_wallbox_ladestrom': ('6', None, 'A', 'Wallbox-Ladestrom (Demo)'),
+    'input_number.ez_wallbox_ladestrom': ('6', None, 'A', 'EZ Wallbox Ladestrom'),
+    'sensor.ez_wallbox_phasen': ('3', None, None, 'EZ Wallbox Phasen'),
+}
+HOUSE_STORAGE = {'soc': 'sensor.dvhub_batterie_soc', 'charge_power': 'sensor.ez_akku_ladeleistung',
+                 'discharge_power': 'sensor.ez_akku_entladeleistung', 'mode': 'input_select.ez_akku_modus',
+                 'charge_limit': 'input_number.ez_akku_ladegrenze',
+                 'discharge_limit': 'input_number.ez_akku_entladegrenze'}
 
 
 def fields(result, key):
@@ -55,6 +80,11 @@ class SubentryCase(HomeAssistantCase):
 
     def options(self):
         return entry_options(self.entry)
+
+    def house(self):
+        for entity_id, (state, device_class, unit, name) in HOUSE.items():
+            self.hass.states.async_set(entity_id, state, {key: value for key, value in (
+                ('device_class', device_class), ('unit_of_measurement', unit), ('friendly_name', name)) if value})
 
     async def through_basics(self, kind, plugin, name='Keller', **basics):
         """A new device up to its measurements page."""
@@ -148,6 +178,17 @@ class Storages(SubentryCase):
         flow.suggestions = {'battery_soc': GENERIC['soc']}
         _, form = await self.through_basics('storage', 'generic', name='Zweiter')
         self.assertIsNone(suggested(form_fields(form)['soc'][0]))
+
+    async def test_controls_are_suggested_next_to_the_measurements_of_the_storage_not_from_a_demo(self):
+        self.house()
+        flow, form = await self.through_basics('storage', 'generic', name='Akku')
+        flow.suggestions = {'battery_soc': 'sensor.dvhub_batterie_soc'}
+        measured = {key: HOUSE_STORAGE[key] for key in ('soc', 'charge_power', 'discharge_power')}
+        form = await flow.async_step_measurements({**measured, 'grid_source': False})
+        self.assertEqual(form['step_id'], 'control_modes')
+        shown = {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+        self.assertEqual({key: shown[key] for key in ('mode', 'charge_limit', 'discharge_limit')},
+                         {key: HOUSE_STORAGE[key] for key in ('mode', 'charge_limit', 'discharge_limit')})
 
     async def test_victron_is_observed_or_follows_a_grid_setpoint(self):
         self.hass.states.async_set('number.victron_charge', '70', {'min': 0, 'max': 100, 'step': 1})
@@ -442,6 +483,38 @@ class Vehicles(SubentryCase):
                          (car['soc'], car['range'], car['plug']))
         form = await flow.async_step_measurements({'soc_entity': car['soc'], 'soc_scale': 'percent'})
         self.assertEqual(next(key for key in form['data_schema'].schema if str(key) == 'wallbox_type').default(), 'nrgkick')
+
+    def house_with_storage(self):
+        self.house()
+        self.add('storage', {'id': 'akku', 'name': 'Akku', 'kind': 'battery', 'plugin': 'generic', 'grid_source': False,
+                             'capacity_wh': 10000, 'charge_w': 5000, 'discharge_w': 5000, 'parameters': HOUSE_STORAGE})
+
+    async def house_wallbox_form(self, dashboard):
+        flow = self.flow('vehicle')
+        flow.suggestions = dashboard
+        await flow.async_step_user({'name': 'Auto', 'capacity_kwh': 60})
+        await flow.async_step_measurements({'soc_entity': 'sensor.ez_auto_ladestand', 'soc_scale': 'percent',
+                                            'connected_entity': 'input_boolean.ez_auto_angesteckt'})
+        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+            form = await flow.async_step_wallbox({'wallbox_type': 'generic'})
+        self.assertEqual(form['step_id'], 'control')
+        return {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
+
+    async def test_the_wallbox_is_suggested_next_to_the_car_never_the_house_battery_or_a_demo(self):
+        self.house_with_storage()
+        shown = await self.house_wallbox_form({'battery_soc': 'sensor.dvhub_batterie_soc'})
+        self.assertEqual({key: shown[key] for key in ('power', 'enable', 'current', 'phases')},
+                         {'power': 'sensor.ez_wallbox_ladeleistung', 'enable': 'input_boolean.ez_wallbox_freigabe',
+                          'current': 'input_number.ez_wallbox_ladestrom', 'phases': 'sensor.ez_wallbox_phasen'})
+
+    async def test_a_sensor_of_the_house_is_never_suggested_for_a_wallbox(self):
+        self.house_with_storage()
+        self.hass.states.async_remove('sensor.ez_wallbox_ladeleistung')
+        # The dashboard names the house battery's power only in ``power_config``; it is still the house's.
+        shown = await self.house_wallbox_form({'battery_soc': 'sensor.dvhub_batterie_soc',
+                                               'house_entities': ['sensor.dvhub_batterie_leistung',
+                                                                  'sensor.dvhub_batterie_soc']})
+        self.assertIsNone(shown['power'])
 
     async def wallbox_form(self):
         flow = self.flow('vehicle')

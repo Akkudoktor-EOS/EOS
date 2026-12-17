@@ -203,7 +203,9 @@ class Address(GuidedSetup):
         found = suggestions(self.hass, DASHBOARD)
         self.assertEqual(found, {'grid_entity': 'sensor.grid_power', 'feedin_ct': 8.2, 'pv_entity': 'sensor.pv_power',
                                  'battery_power': 'sensor.battery_power', 'battery_soc': 'sensor.battery_soc',
-                                 'battery_capacity_kwh': 10.2, 'house_entity': 'sensor.home_power'})
+                                 'battery_capacity_kwh': 10.2, 'house_entity': 'sensor.home_power',
+                                 'house_entities': ['sensor.battery_power', 'sensor.battery_soc', 'sensor.grid_power',
+                                                    'sensor.home_power', 'sensor.pv_power']})
         result = await self.until_house()
         self.assertEqual(result['step_id'], 'house')
         fields = {str(key): key for key in result['data_schema'].schema}
@@ -219,6 +221,11 @@ class StorageCapacity(GuidedSetup):
         source = {'type': 'battery', 'stat_energy_from': 'sensor.bat_out', 'stat_energy_to': 'sensor.bat_in',
                   'stat_rate': 'sensor.battery_power', 'stat_soc': 'sensor.battery_soc', **fields}
         return {'energy_sources': [source]}
+
+    def test_every_sensor_of_a_dashboard_source_belongs_to_the_house(self):
+        self.hass.states.async_set('sensor.bat_rate', '-300', {'unit_of_measurement': 'W'})
+        found = suggestions(self.hass, self.battery(stat_rate=None, power_config={'stat_rate_inverted': 'sensor.bat_rate'}))
+        self.assertEqual(found['house_entities'], ['sensor.bat_rate', 'sensor.battery_soc'])
 
     def test_the_capacity_is_the_one_the_energy_dashboard_names(self):
         self.hass.states.async_set('sensor.bat_capacity', '10240', {'unit_of_measurement': 'Wh'})

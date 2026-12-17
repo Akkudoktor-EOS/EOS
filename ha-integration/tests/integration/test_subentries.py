@@ -179,6 +179,17 @@ class ApplianceSubentries(HomeAssistantCase):
         # Without a name the appliance is named after its kind.
         self.assertEqual(flow.config['name'], 'Geschirrspüler')
 
+    async def test_a_power_sensor_another_appliance_uses_is_not_suggested_again(self):
+        entities = er.async_get(self.hass)
+        power = entities.async_get_or_create('sensor', 'test', 'dw-power', suggested_object_id='geschirrspueler_leistung',
+                                             original_device_class='power', unit_of_measurement='W')
+        self.assertEqual((await self.add(power_entity=power.entity_id))['type'], 'create_entry')
+        await self.settle()
+        flow = self.flow()
+        await flow.async_step_user()
+        form = await flow.async_step_user({'kind': 'dishwasher', 'name': 'Zweite'})
+        self.assertIsNone(suggested(form_fields(form)['power_entity'][0]))
+
     async def test_an_appliance_added_on_the_integration_page_is_stored_in_the_panel_file(self):
         result = await self.add()
         self.assertEqual(result['type'], 'create_entry', result.get('errors'))

@@ -52,11 +52,24 @@ async def async_preferences(hass):
     return manager.data
 
 
+def _source_sensors(hass, source):
+    """Every existing sensor a dashboard source names, also in ``power_config`` and older ``power`` rows."""
+    rows = [source, *(row for row in source.get('power') or () if isinstance(row, dict))]
+    if isinstance(source.get('power_config'), dict):
+        rows.append(source['power_config'])
+    return {sensor for row in rows for value in row.values() if (sensor := _sensor(hass, value))}
+
+
 def suggestions(hass, preferences):
     """Entity suggestions: ``pv_entity``, ``grid_entity``, ``house_entity``, ``battery_soc``,
-    ``battery_power``, ``battery_capacity_kwh`` and ``feedin_ct``."""
+    ``battery_power``, ``battery_capacity_kwh`` and ``feedin_ct``; ``house_entities`` lists every sensor
+    of the dashboard's sources (house battery, grid, PV), which no vehicle or appliance is offered."""
     found = {}
+    house = set()
     for source in (preferences or {}).get('energy_sources', []) or []:
+        if not isinstance(source, dict):
+            continue
+        house |= _source_sensors(hass, source)
         kind = source.get('type')
         rate = _sensor(hass, source.get('stat_rate'))
         if kind == 'grid':
@@ -83,6 +96,8 @@ def suggestions(hass, preferences):
                 found.setdefault('battery_soc', soc)
             if (capacity := _capacity(hass, source)) is not None:
                 found.setdefault('battery_capacity_kwh', capacity)
+    if house:
+        found['house_entities'] = sorted(house)
     return found
 
 

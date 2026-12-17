@@ -38,8 +38,9 @@ from ..energy.sdk.failures import BackendError
 from ..energy.sdk.values import number as numeric
 from .config_logging import configuration_failure, configuration_success
 from .device_pages import (
-    CAR_PLATFORMS, HINTS, MAPPED, Hint, MODES, PLUGIN_PLATFORMS, STYLE_KEYS, appliance_hint, best_entity, candidates,
-    control_styles, current_style, page_fields, sibling, style_fields, suggest_fields, suggest_mode_map, uses_mapping,
+    CAR_PLATFORMS, HINTS, MAPPED, Hint, MODES, PLUGIN_PLATFORMS, STYLE_KEYS, affinity, appliance_hint, best_entity,
+    candidates, control_styles, current_style, entity_values, page_fields, sibling, style_fields, suggest_fields,
+    suggest_mode_map, uses_mapping,
 )
 from .energy_prefs import async_suggestions
 from .menus import show_menu
@@ -104,15 +105,26 @@ def default_name(language, kind):
 
 
 def entities_of(rows):
-    """Entity ids a list of device rows uses (plugin parameters and vehicle sensors)."""
+    """Entity ids a list of device rows uses (plugin parameters, vehicle sensors, appliances of the first setup)."""
     found = set()
     for row in rows:
         for key in ('parameters', 'wallbox_parameters'):
             values = row.get(key) if isinstance(row.get(key), dict) else {}
-            found |= {value for value in values.values() if isinstance(value, str) and '.' in value}
-        found |= {row[key] for key in ('soc_entity', 'range_entity', 'connected_entity')
-                  if isinstance(row.get(key), str) and row[key]}
+            found |= set(entity_values(values))
+        appliance = row.get('pending') if isinstance(row.get('pending'), dict) else row
+        found |= {source[key] for source, keys in ((row, ('soc_entity', 'range_entity', 'connected_entity')),
+                                                   (appliance, ('entity', 'power_entity')))
+                  for key in keys if isinstance(source.get(key), str) and '.' in source[key]}
     return found
+
+
+def house_entities(entry, dashboard):
+    """Entities of the whole house: the site settings and the sources of the energy dashboard.
+
+    A vehicle, its wallbox or an appliance is never offered them (the house battery is no car)."""
+    site = {value for key, value in global_options(entry).items()
+            if key.endswith('_entity') and isinstance(value, str) and '.' in value}
+    return site | set(entity_values(dashboard)) | set(dashboard.get('house_entities') or ())
 
 
 class DeviceFlow(ConfigSubentryFlow):
@@ -171,6 +183,20 @@ class DeviceFlow(ConfigSubentryFlow):
     def taken_entities(self):
         """Entities other devices already use; they are not suggested again."""
         rows = [dict(subentry.data) for subentry in self.others().values()]
+        return entities_of(rows)
+
+    async def reserved_entities(self):
+        """Entities never suggested for this device: those of other devices and, for a vehicle, of the house."""
+        taken = self.taken_entities()
+        return taken if self.kind in ('battery', 'inverter') else taken | house_entities(self.entry, await self.dashboard())
+
+    def foreign_entities(self):
+        """Entities of devices of another sort; one closer to them than to this device is suggested last.
+
+        A storage and an inverter may share an HA device (hybrid inverter), a vehicle shares none with them."""
+        consumer = self.kind not in ('battery', 'inverter')
+        rows = [dict(subentry.data) for subentry in self.others().values()
+                if consumer or subentry.subentry_type in (VEHICLE, APPLIANCE)]
         return entities_of(rows)
 
     async def dashboard(self):
@@ -455,7 +481,7 @@ class StorageFlow(DeviceFlow):
         if not wanted:
             return {}
         anchors = [found[key] for key in ('battery_soc', 'battery_power') if found.get(key)] if self.kind == 'battery' else []
-        taken = self.taken_entities()
+        taken = await self.reserved_entities()
         preset = {}
         soc = found.get('battery_soc')
         if self.kind == 'battery' and soc and soc not in taken and any(field.key == 'soc' for field in wanted) \
@@ -465,8 +491,9 @@ class StorageFlow(DeviceFlow):
             grid = global_options(self.entry).get('grid_entity')
             if grid and grid not in taken:
                 preset['grid'] = grid
-        pool = candidates(self.hass, anchors, PLUGIN_PLATFORMS.get(plugin, ()))
-        return {**suggest_fields(self.hass, wanted, {**values, **preset}, pool, taken), **preset}
+        own = [*anchors, *entity_values(self.data.get('parameters') or {})]
+        return {**suggest_fields(self.hass, wanted, {**values, **preset}, candidates(self.hass), taken, own,
+                                 self.foreign_entities(), PLUGIN_PLATFORMS.get(plugin, ())), **preset}
 
 
 class InverterFlow(StorageFlow):
@@ -539,9 +566,9 @@ class VehicleFlow(DeviceFlow):
 
     async def car_suggestions(self):
         """State of charge, range and plug of a car integration; never the house battery."""
-        found = await self.dashboard()
-        taken = self.taken_entities() | {value for key, value in found.items() if key.startswith('battery_') and isinstance(value, str)}
-        pool = candidates(self.hass, (), CAR_PLATFORMS)
+        taken = await self.reserved_entities()
+        pool = candidates(self.hass, CAR_PLATFORMS)
+        others = affinity(self.hass, self.foreign_entities() | taken)
         result = {}
         for key, domains in (('soc_entity', ('sensor',)), ('range_entity', ('sensor',)),
                              ('connected_entity', ('binary_sensor',))):
@@ -549,7 +576,8 @@ class VehicleFlow(DeviceFlow):
             if key == 'soc_entity' and not any(entry.split('.', 1)[0] == 'sensor' and self._car(entry) for entry in pool):
                 # Without a car integration only sensors named for a vehicle are suggested.
                 hint = Hint('battery', ('%',), ('fahrzeug', 'vehicle', 'car', 'auto', 'ev_'))
-            entity_id = best_entity(self.hass, hint, domains, pool, taken | set(result.values()))
+            entity_id = best_entity(self.hass, hint, domains, pool, taken | set(result.values()),
+                                    affinity(self.hass, result.values(), CAR_PLATFORMS), others)
             if entity_id is not None:
                 result[key] = entity_id
         return result
@@ -624,8 +652,11 @@ class VehicleFlow(DeviceFlow):
         suggestions = {}
         if self.sequence:
             wanted = [field for field in factory.configuration if field.kind == 'entity' and field.required]
-            pool = candidates(self.hass, (), PLUGIN_PLATFORMS.get(wallbox, ()))
-            suggestions = suggest_fields(self.hass, wanted, values, pool, self.taken_entities())
+            taken = await self.reserved_entities()
+            # The vehicle's own sensors tell which wallbox it is (``ez_auto_`` next to ``ez_wallbox_``).
+            own = [self.data.get(key) for key in ('soc_entity', 'range_entity', 'connected_entity')]
+            suggestions = suggest_fields(self.hass, wanted, values, candidates(self.hass), taken, own,
+                                         self.foreign_entities() | taken, PLUGIN_PLATFORMS.get(wallbox, ()))
         fields = plugin_fields(factory, values, None, suggestions)
         fields[vol.Required('max_current_a', default=self.data.get('max_current_a', 16))] = number(6, 32, 1, 'A')
         fields[vol.Required('max_phases', default=str(self.data.get('max_phases', 3)))] = choice(['1', '3'], 'phases')
@@ -670,6 +701,8 @@ APPLIANCE_PAGES = ('basics', 'measurements', 'window', 'control')
 class ApplianceFlow(ConfigSubentryFlow):
     """A household appliance; its settings are stored by the running integration (panel file)."""
     STEPS = ('user', 'basics', 'measurements', 'window', 'control')
+    # Suggestions of the energy dashboard (``flow/energy_prefs.py``); read when first needed if None.
+    suggestions = None
 
     def __init__(self):
         self.config = {}
@@ -781,17 +814,34 @@ class ApplianceFlow(ConfigSubentryFlow):
             fields[vol.Required('auto', default=c['auto'])] = selector.BooleanSelector()
         return self.async_show_form(step_id=step, data_schema=vol.Schema(fields), errors=errors)
 
+    async def reserved_entities(self):
+        """Entities never suggested for this appliance: those of the devices, other appliances and the house."""
+        entry = self._get_entry()
+        rows = [dict(subentry.data) for key, subentry in entry.subentries.items()
+                if self.subentry is None or key != self.subentry.subentry_id]
+        coordinator = getattr(entry, 'runtime_data', None)
+        stored = getattr(coordinator, 'data', None) if getattr(coordinator, 'appliance_entries', None) is not None else None
+        from ..bridge.devices import appliance_rows
+        rows += [row for row in appliance_rows(stored) or () if row.get('id') != self.config.get('id')]
+        if self.suggestions is None:
+            self.suggestions = await async_suggestions(self.hass)
+        return entities_of(rows) | house_entities(entry, self.suggestions or {})
+
     async def appliance_suggestions(self, part):
         """A power sensor named for the kind of appliance, and a switch on the same device."""
+        taken = await self.reserved_entities()
+        others = affinity(self.hass, taken)
         if part == 'measurements' and not self.config.get('power_entity'):
             hint = appliance_hint(self.config.get('kind'), 'power')
-            found = best_entity(self.hass, hint, ('sensor',), candidates(self.hass)) if hint else None
+            found = best_entity(self.hass, hint, ('sensor',), candidates(self.hass), taken, foreign=others) if hint else None
             return {'power_entity': found} if found else {}
         if part == 'control' and not self.config.get('entity'):
             domains = ('switch', 'input_boolean', 'button', 'input_button')
-            found = sibling(self.hass, self.config.get('power_entity'), domains, appliance_hint(self.config.get('kind')))
+            power = self.config.get('power_entity')
+            found = sibling(self.hass, power, domains, appliance_hint(self.config.get('kind')), taken)
             if found is None and (hint := appliance_hint(self.config.get('kind'))) is not None:
-                found = best_entity(self.hass, hint, domains, candidates(self.hass))
+                found = best_entity(self.hass, hint, domains, candidates(self.hass), taken | {power},
+                                    affinity(self.hass, (power,)), others)
             return {'entity': found} if found else {}
         return {}
 

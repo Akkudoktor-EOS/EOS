@@ -368,9 +368,14 @@ lässt.
 
 Ein Gerät wird in kleinen Seiten angelegt, jede mit ein, zwei Sätzen, wozu sie dient.
 Ersteinrichtung und Integrationsseite zeigen dieselben Seiten. Passende Entitäten sind
-vorgeschlagen: aus dem Energie-Dashboard, sonst Entitäten desselben Geräts wie der Akku
-im Dashboard bzw. der Integration des gewählten Geräts (nach Gerätetyp, Einheit und
-Namen); eine Entität, die schon ein anderes Gerät nutzt, wird nicht vorgeschlagen.
+vorgeschlagen: aus dem Energie-Dashboard, sonst nach Gerätetyp, Einheit und Namen. Von
+den passenden gewinnt die, die am besten zu den schon gewählten Entitäten dieses Geräts
+passt: dasselbe Gerät in Home Assistant (z. B. der Akku im Dashboard), dann die Integration
+des gewählten Geräts, dann der gemeinsame Anfang der Entity-ID (etwa `ez_akku_` oder
+`ez_wallbox_` neben `ez_auto_`), dann gemeinsame Wörter. Eine Entität, die schon ein
+anderes Gerät nutzt, wird nicht vorgeschlagen, einem Fahrzeug, seiner Wallbox oder einem
+Haushaltsgerät auch keine Entität des Hauses (Messwerte des Hauses, Quellen im
+Energie-Dashboard wie der Hausakku); eine, die näher an einem anderen Gerät liegt, kommt zuletzt.
 Optionale Messwerte bleiben leer, damit nichts doppelt zählt.
 
 | Gerät | Seiten |

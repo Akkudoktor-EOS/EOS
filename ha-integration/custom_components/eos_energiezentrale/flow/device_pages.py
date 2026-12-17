@@ -9,9 +9,11 @@ a plugin needs no form code of its own:
   page shows only its own fields and sets the switches that select it (e.g. ``control_enabled``),
 - rarely changed fields with valid defaults go into the collapsed section "Erweitert".
 
-Entities are suggested from what Home Assistant already has: entities of the same device as an
-anchor (the battery of the energy dashboard), else of the integration that belongs to the plugin,
-matched by domain, device class, unit and words of their id and name.
+Entities are suggested from what Home Assistant already has, matched by domain, device class, unit
+and words of their id and name. An entity another device or the house already uses is never suggested.
+Of the entities that fit, the one closest to what the device already uses wins: the same HA device
+(e.g. of the dashboard battery), the integration of the plugin, the leading words of the entity ids
+(``ez_akku_``), shared words; one closer to another device comes last (``best_entity``).
 """
 from dataclasses import dataclass
 
@@ -185,6 +187,60 @@ def uses_mapping(factory, style):
 
 
 # Suggestions ----------------------------------------------------------------------------------
+# Integrations whose entities belong to no particular device (helpers, templates, generic bridges): sharing one
+# of them says nothing about two entities belonging together.
+GENERIC_PLATFORMS = frozenset({
+    'input_boolean', 'input_button', 'input_datetime', 'input_number', 'input_select', 'input_text', 'counter',
+    'timer', 'template', 'group', 'homeassistant', 'derivative', 'integration', 'utility_meter', 'statistics',
+    'min_max', 'filter', 'threshold', 'trend', 'switch_as_x', 'mqtt', 'modbus', 'rest', 'command_line',
+})
+
+
+@dataclass(frozen=True)
+class Affinity:
+    """What a device already has in Home Assistant: HA devices, integrations and the words of its entity ids."""
+    devices: frozenset = frozenset()
+    platforms: frozenset = frozenset()
+    names: tuple = ()
+
+
+def _tokens(entity_id):
+    return tuple(token for token in entity_id.split('.', 1)[-1].lower().split('_') if token)
+
+
+def affinity(hass, entity_ids=(), platforms=()):
+    """The affinity of a device from the entities it uses and the integrations of its plugin."""
+    registry = er.async_get(hass)
+    devices, found, names = set(), set(platforms), []
+    for entity_id in entity_ids:
+        if not isinstance(entity_id, str) or '.' not in entity_id:
+            continue
+        entry = registry.async_get(entity_id)
+        if entry is not None:
+            if entry.device_id:
+                devices.add(entry.device_id)
+            if entry.platform not in GENERIC_PLATFORMS:
+                found.add(entry.platform)
+        names.append(_tokens(entity_id))
+    return Affinity(frozenset(devices), frozenset(found), tuple(names))
+
+
+def closeness(entity_id, registry_entry, of):
+    """How close an entity is to a device: same HA device, same integration, shared leading words of the id
+    (``ez_akku_``), shared words; compared in this order."""
+    tokens = _tokens(entity_id)
+    prefix = shared = 0
+    for name in of.names:
+        common = 0
+        for mine, theirs in zip(tokens, name):
+            if mine != theirs:
+                break
+            common += 1
+        prefix, shared = max(prefix, common), max(shared, len(set(tokens) & set(name)))
+    return (registry_entry is not None and registry_entry.device_id is not None and registry_entry.device_id in of.devices,
+            registry_entry is not None and registry_entry.platform in of.platforms, prefix, shared)
+
+
 def _attributes(hass, entity_id, registry_entry):
     state = hass.states.get(entity_id)
     attributes = dict(state.attributes) if state is not None else {}
@@ -201,65 +257,87 @@ def _text(entity_id, attributes):
         .replace('ü', 'ue')
 
 
-def candidates(hass, anchors=(), platforms=()):
-    """Entity ids to suggest from: the devices of ``anchors`` first, then the ``platforms``; else all."""
+def candidates(hass, platforms=()):
+    """Entity ids to suggest from: those of ``platforms`` when Home Assistant has any, else all."""
     registry = er.async_get(hass)
-    devices = {entry.device_id for entity_id in anchors if (entry := registry.async_get(entity_id)) and entry.device_id}
-    chosen = []
-    if devices:
-        chosen += sorted(entry.entity_id for entry in registry.entities.values() if entry.device_id in devices)
     if platforms:
-        chosen += sorted(entry.entity_id for entry in registry.entities.values()
-                         if entry.platform in platforms and entry.entity_id not in chosen)
-    if chosen:
-        return chosen
+        chosen = sorted(entry.entity_id for entry in registry.entities.values() if entry.platform in platforms)
+        if chosen:
+            return chosen
     return sorted({*(entry.entity_id for entry in registry.entities.values()), *hass.states.async_entity_ids()})
 
 
-def best_entity(hass, hint, domains, pool, taken=()):
-    """The entity of ``pool`` that best fits ``hint``, or None."""
+def _fit(hint, attributes, text):
+    """Score of an entity for ``hint`` (domain checked before); 0 when it does not fit."""
+    if any(word in text for word in hint.avoid):
+        return 0
+    score = 0
+    if hint.device_class:
+        if attributes.get('device_class') == hint.device_class:
+            score += 2
+        elif attributes.get('device_class'):
+            return 0
+    if hint.units:
+        if attributes.get('unit_of_measurement') in hint.units:
+            score += 1
+        elif attributes.get('unit_of_measurement'):
+            return 0
+    words = sum(1 for word in hint.words if word in text)
+    if hint.words and not words and not (hint.device_class and score >= 2):
+        return 0
+    return score + 2 * words
+
+
+def best_entity(hass, hint, domains, pool, taken=(), own=Affinity(), foreign=Affinity()):
+    """The entity of ``pool`` that best fits ``hint`` and belongs to the device, or None.
+
+    ``taken`` is never suggested. Of the entities that fit domain, device class and unit, the one closest to
+    ``own`` wins (``closeness``), then the one matching more words; an entity closer to ``foreign`` (what other
+    devices use) than to ``own`` comes last.
+    """
     if hint is None:
         return None
     registry = er.async_get(hass)
-    best, best_score = None, 0
+    best, best_rank = None, None
     for entity_id in pool:
         if entity_id in taken or entity_id.split('.', 1)[0] not in domains:
             continue
-        attributes = _attributes(hass, entity_id, registry.async_get(entity_id))
-        text = _text(entity_id, attributes)
-        if any(word in text for word in hint.avoid):
+        entry = registry.async_get(entity_id)
+        attributes = _attributes(hass, entity_id, entry)
+        score = _fit(hint, attributes, _text(entity_id, attributes))
+        if score <= 0:
             continue
-        score = 0
-        if hint.device_class:
-            if attributes.get('device_class') == hint.device_class:
-                score += 2
-            elif attributes.get('device_class'):
-                continue
-        if hint.units:
-            if attributes.get('unit_of_measurement') in hint.units:
-                score += 1
-            elif attributes.get('unit_of_measurement'):
-                continue
-        words = sum(1 for word in hint.words if word in text)
-        if hint.words and not words and not (hint.device_class and score >= 2):
-            continue
-        score += 2 * words
-        if score > best_score:
-            best, best_score = entity_id, score
+        mine = closeness(entity_id, entry, own)
+        rank = (mine >= closeness(entity_id, entry, foreign), *mine, score)
+        if best_rank is None or rank > best_rank:
+            best, best_rank = entity_id, rank
     return best
 
 
-def suggest_fields(hass, fields, values, pool, taken=()):
-    """Values for the empty entity fields ``fields``, each entity suggested once."""
-    used = set(taken) | {value for value in values.values() if isinstance(value, str) and '.' in value}
+def entity_values(values):
+    """Entity ids among the values of a form or a device row."""
+    return [value for value in values.values() if isinstance(value, str) and '.' in value]
+
+
+def suggest_fields(hass, fields, values, pool, taken=(), own=(), foreign=(), platforms=()):
+    """Values for the empty entity fields ``fields``, each entity suggested once.
+
+    ``own`` are the entities the device already uses (with those in ``values`` and the suggestions so far),
+    ``foreign`` those of other devices and of the house, ``platforms`` the integrations of the plugin.
+    """
+    chosen = [*own, *entity_values(values)]
+    used = set(taken) | set(chosen)
+    others = affinity(hass, foreign)
     found = {}
     for field in fields:
         if field.kind != 'entity' or values.get(field.key) not in (None, ''):
             continue
-        entity_id = best_entity(hass, HINTS.get(field.key), field.domains, pool, used)
+        entity_id = best_entity(hass, HINTS.get(field.key), field.domains, pool, used,
+                                affinity(hass, chosen, platforms), others)
         if entity_id is not None:
             found[field.key] = entity_id
             used.add(entity_id)
+            chosen.append(entity_id)
     return found
 
 
