@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### REST API and EOSdash
+
+- EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
+  invalid JSON body or an unknown provider. It still logs one for an error of EOS (5xx).
+- The routes under `/v1/admin/cache` and `/v1/admin/database` answer 500 instead of 400 when EOS
+  fails, for example when the disk is full.
+
 ## 0.4.1
 
 - **Removed devices stay removed.** Devices left out of a group set with
