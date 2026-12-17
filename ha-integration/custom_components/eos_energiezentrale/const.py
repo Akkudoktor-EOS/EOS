@@ -49,7 +49,9 @@ DEFAULTS = {'display_transition_s': 30, 'sensor_alignment_s': 10, 'command_settl
  'influx_password_env': ''}
 # Panel languages offered in the options; HA dialogs use translations/<code>.json.
 LANGUAGES = ('auto', 'en', 'de', 'es')
-GROUPS = {'connection': ['eos_url', 'eos_timeout_s', 'language', 'battery_resource', 'vehicle_resource'],
+# Global settings per step of the setup and the options. Devices are subentries
+# (``bridge/configuration.py``): their plugins, entities and EOS resources are not here.
+GROUPS = {'connection': ['eos_url', 'eos_timeout_s', 'language', 'battery_resource'],
  'sensors': ['weather_entity', 'pv_entity',
              'backup_mode_entity', 'backup_active_state', 'backup_inactive_state',
              'house_entity',
@@ -58,24 +60,13 @@ GROUPS = {'connection': ['eos_url', 'eos_timeout_s', 'language', 'battery_resour
              'heat_load_entity',
              'heat_load_scale',
              'price_entity',
-             'co2_entity',
-             'car_soc_entity',
-             'car_soc_scale',
-             'car_range_entity'],
- 'hardware': ['vehicles', 'vehicle_name',
-              'battery_type',
-              'battery_parameters',
-              'wallbox_type',
-              'wallbox_parameters'],
- 'limits': ['pv_peak_w', 'display_transition_s', 'command_settle_s', 'display_hold_s', 'capacity_wh',
-            'charging_efficiency',
+             'co2_entity'],
+ 'limits': ['pv_peak_w', 'display_transition_s', 'command_settle_s', 'display_hold_s',
             'grid_limit_w',
             'battery_charge_w',
             'battery_discharge_w',
             'allow_battery_export',
             'allow_backup_ev_charging',
-            'max_current_a',
-            'max_phases',
             'phase_wait_s',
             'vehicle_match_window_s',
             'regulation_interval_s'],

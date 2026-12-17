@@ -8,9 +8,7 @@
           "eos_url": "URL base de la API de EOS",
           "eos_timeout_s": "Tiempo de espera de respuesta de EOS (segundos, 3–60)",
           "language": "Idioma del panel",
-          "battery_resource": "Recurso de batería en EOS",
-          "vehicle_resource": "Recurso de vehículo en EOS (solo necesario con un vehículo eléctrico)",
-          "vehicle_resources": "Recursos EOS de los vehículos configurados"
+          "battery_resource": "Recurso de batería en EOS"
         },
         "description": "Todos los vehículos usan esta conexión con EOS. Añade o elimina vehículos en Puesta en marcha → Dispositivos. Con una lista de vehículos, asigna aquí a cada vehículo su propio recurso EOS ya existente; la asignación también actualiza la configuración del dispositivo. Sin lista se aplica la configuración de un solo vehículo. No se crean definiciones de dispositivos en EOS. Sin vehículo ni cargador (tipo none), el recurso de vehículo puede quedar vacío. Cada vehículo configurado necesita igualmente su propio recurso EOS."
       },
@@ -23,9 +21,6 @@
           "heat_entity": "Bomba de calor (opcional; vacío = no instalada)",
           "price_entity": "Precio de compra (opcional; vacío = plugin o EOS)",
           "co2_entity": "Intensidad de CO2 de la red (opcional, p. ej. Electricity Maps; vacío = factor fijo)",
-          "car_soc_entity": "SoC del vehículo (opcional)",
-          "car_soc_scale": "Unidad del SoC del vehículo",
-          "car_range_entity": "Autonomía del vehículo (opcional)",
           "heat_load_entity": "Grado de utilización de la bomba de calor (opcional)",
           "heat_load_scale": "Escala de utilización",
           "weather_entity": "Tiempo meteorológico (opcional; vacío = selección automática)",
@@ -35,29 +30,14 @@
         },
         "description": "Los sensores tienen prioridad. Los campos vacíos usan las mediciones de un plugin configurado, si las ofrece. Para el precio de compra se lee automáticamente el precio actual de EOS, incluidas las tasas configuradas, si ningún sensor ni plugin lo proporciona. Las demás fuentes que falten generan un aviso de configuración. La bomba de calor y el vehículo siguen siendo opcionales."
       },
-      "hardware": {
-        "title": "Controladores de hardware",
-        "data": {
-          "battery_type": "Controlador de batería",
-          "battery_parameters": "Entidades alternativas de la batería (JSON)",
-          "wallbox_type": "Tipo de cargador (none = sin vehículo eléctrico)",
-          "wallbox_parameters": "Entidades alternativas del wallbox (JSON)",
-          "vehicle_name": "Nombre del vehículo",
-          "vehicles": "Varios vehículos / cargadores (lista JSON, [] = configuración de un solo vehículo)"
-        }
-      },
       "limits": {
         "title": "Límites técnicos",
         "data": {
-          "capacity_wh": "Capacidad de la batería del vehículo (Wh)",
-          "charging_efficiency": "Eficiencia de carga del vehículo (0–1)",
           "grid_limit_w": "Límite de consumo de red (W)",
           "battery_charge_w": "Potencia base de carga de la batería (W)",
           "battery_discharge_w": "Potencia base de descarga de la batería (W)",
           "allow_battery_export": "Permitir inyección a red desde la batería",
           "allow_backup_ev_charging": "Permitir carga manual del vehículo durante el respaldo (EOS sigue en pausa)",
-          "max_current_a": "Corriente de carga máxima (A)",
-          "max_phases": "Fases de carga del vehículo (1 = cargador de a bordo monofásico, 3)",
           "phase_wait_s": "Espera de estabilidad tras cambio de fases (s)",
           "regulation_interval_s": "Intervalo de regulación predeterminado (s)",
           "display_hold_s": "Mantener las últimas lecturas durante (segundos; solo visualización)",
@@ -81,67 +61,6 @@
           "influx_user": "Usuario de InfluxDB de solo lectura",
           "influx_password": "Contraseña de InfluxDB",
           "influx_password_env": "Variable de entorno con la contraseña de InfluxDB (opcional)"
-        }
-      },
-      "hardware_parameters": {
-        "title": "Configurar plugins de hardware",
-        "description": "Los campos los proporcionan los plugins seleccionados.",
-        "data": {
-          "battery_parameters": "Batería / inversor",
-          "wallbox_parameters": "Wallbox"
-        }
-      },
-      "devices": {
-        "title": "Dispositivos y plugins",
-        "description": "Selecciona un dispositivo configurado para editarlo o añade otro dispositivo.",
-        "menu_options": {
-          "device_add": "Añadir dispositivo",
-          "device_done": "Continuar"
-        }
-      },
-      "device_add": {
-        "title": "Añadir dispositivo",
-        "data": {
-          "kind": "Tipo de dispositivo"
-        }
-      },
-      "device_edit": {
-        "title": "Editar dispositivo",
-        "data": {
-          "device_id": "Dispositivo"
-        }
-      },
-      "device_remove": {
-        "title": "Eliminar dispositivo",
-        "data": {
-          "device_id": "Dispositivo"
-        }
-      },
-      "device_plugin": {
-        "title": "Editar dispositivo",
-        "data": {
-          "plugin": "Plugin",
-          "remove_device": "Eliminar este dispositivo"
-        }
-      },
-      "device_parameters": {
-        "title": "Configurar dispositivo",
-        "description": "Varias baterías requieren capacidad y límites de potencia por dispositivo; EOS recibe sus sumas como una sola batería. El grupo de almacenamiento sigue siendo una aproximación para EOS. Elige un solo dispositivo como fuente común del contador de red. Vuelve a abrir este diálogo para añadir más dispositivos. Usa un ID nuevo al añadir y consérvalo al editar.",
-        "data": {
-          "id": "ID estable del dispositivo",
-          "name": "Nombre del dispositivo",
-          "grid_source": "Usar este dispositivo como fuente común del contador de red",
-          "capacity_wh": "Capacidad de la batería (Wh; 0: desconocida / solo una batería)",
-          "charge_w": "Potencia máxima de carga de esta batería (W)",
-          "discharge_w": "Potencia máxima de descarga de esta batería (W)",
-          "parameters": "Ajustes del plugin"
-        }
-      },
-      "device_delete": {
-        "title": "Eliminar dispositivo",
-        "description": "¿Eliminar {device} de la configuración?",
-        "data": {
-          "confirm": "Confirmar eliminación"
         }
       }
     },
@@ -170,10 +89,7 @@
       "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad."
     },
     "abort": {
-      "already_configured": "Ya configurado",
-      "invalid_plugin": "Plugin no disponible o no válido.",
-      "no_devices": "No hay dispositivos configurados.",
-      "use_device_manager": "Esta instalación usa la lista de dispositivos. Edita el dispositivo seleccionado en Dispositivos."
+      "already_configured": "Ya configurado"
     }
   },
   "options": {
@@ -184,9 +100,7 @@
           "eos_url": "URL base de la API de EOS",
           "eos_timeout_s": "Tiempo de espera de respuesta de EOS (segundos, 3–60)",
           "language": "Idioma del panel",
-          "battery_resource": "Recurso de batería en EOS",
-          "vehicle_resource": "Recurso de vehículo en EOS (solo necesario con un vehículo eléctrico)",
-          "vehicle_resources": "Recursos EOS de los vehículos configurados"
+          "battery_resource": "Recurso de batería en EOS"
         },
         "description": "Todos los vehículos usan esta conexión con EOS. Añade o elimina vehículos en Puesta en marcha → Dispositivos. Con una lista de vehículos, asigna aquí a cada vehículo su propio recurso EOS ya existente; la asignación también actualiza la configuración del dispositivo. Sin lista se aplica la configuración de un solo vehículo. No se crean definiciones de dispositivos en EOS. Sin vehículo ni cargador (tipo none), el recurso de vehículo puede quedar vacío. Cada vehículo configurado necesita igualmente su propio recurso EOS."
       },
@@ -199,9 +113,6 @@
           "heat_entity": "Bomba de calor (opcional; vacío = no instalada)",
           "price_entity": "Precio de compra (opcional; vacío = plugin o EOS)",
           "co2_entity": "Intensidad de CO2 de la red (opcional, p. ej. Electricity Maps; vacío = factor fijo)",
-          "car_soc_entity": "SoC del vehículo (opcional)",
-          "car_soc_scale": "Unidad del SoC del vehículo",
-          "car_range_entity": "Autonomía del vehículo (opcional)",
           "heat_load_entity": "Grado de utilización de la bomba de calor (opcional)",
           "heat_load_scale": "Escala de utilización",
           "weather_entity": "Tiempo meteorológico (opcional; vacío = selección automática)",
@@ -211,29 +122,14 @@
         },
         "description": "Los sensores tienen prioridad. Los campos vacíos usan las mediciones de un plugin configurado, si las ofrece. Para el precio de compra se lee automáticamente el precio actual de EOS, incluidas las tasas configuradas, si ningún sensor ni plugin lo proporciona. Las demás fuentes que falten generan un aviso de configuración. La bomba de calor y el vehículo siguen siendo opcionales."
       },
-      "hardware": {
-        "title": "Controladores de hardware",
-        "data": {
-          "battery_type": "Controlador de batería",
-          "battery_parameters": "Entidades alternativas de la batería (JSON)",
-          "wallbox_type": "Tipo de cargador (none = sin vehículo eléctrico)",
-          "wallbox_parameters": "Entidades alternativas del wallbox (JSON)",
-          "vehicle_name": "Nombre del vehículo",
-          "vehicles": "Varios vehículos / cargadores (lista JSON, [] = configuración de un solo vehículo)"
-        }
-      },
       "limits": {
         "title": "Límites técnicos",
         "data": {
-          "capacity_wh": "Capacidad de la batería del vehículo (Wh)",
-          "charging_efficiency": "Eficiencia de carga del vehículo (0–1)",
           "grid_limit_w": "Límite de consumo de red (W)",
           "battery_charge_w": "Potencia base de carga de la batería (W)",
           "battery_discharge_w": "Potencia base de descarga de la batería (W)",
           "allow_battery_export": "Permitir inyección a red desde la batería",
           "allow_backup_ev_charging": "Permitir carga manual del vehículo durante el respaldo (EOS sigue en pausa)",
-          "max_current_a": "Corriente de carga máxima (A)",
-          "max_phases": "Fases de carga del vehículo (1 = cargador de a bordo monofásico, 3)",
           "phase_wait_s": "Espera de estabilidad tras cambio de fases (s)",
           "regulation_interval_s": "Intervalo de regulación predeterminado (s)",
           "display_hold_s": "Mantener las últimas lecturas durante (segundos; solo visualización)",
@@ -264,192 +160,8 @@
         "menu_options": {
           "connection": "Conexión con EOS",
           "sensors": "Sensores de origen",
-          "hardware": "Dispositivos y plugins",
           "limits": "Límites técnicos",
-          "history": "Historial de InfluxDB (opcional)",
-          "vehicles": "Vehículos y cargadores",
-          "devices": "Dispositivos"
-        }
-      },
-      "vehicles": {
-        "title": "Vehículos y cargadores",
-        "menu_options": {
-          "vehicle_add": "Añadir",
-          "vehicle_edit": "Editar",
-          "vehicle_remove": "Eliminar"
-        }
-      },
-      "vehicle_add": {
-        "title": "Añadir vehículo",
-        "data": {
-          "vehicle_id": "Vehículo",
-          "id": "ID estable del vehículo",
-          "name": "Nombre del vehículo",
-          "resource": "Recurso EOS",
-          "soc_entity": "Sensor de SoC (opcional)",
-          "soc_scale": "Escala del SoC",
-          "range_entity": "Sensor de autonomía (opcional)",
-          "capacity_wh": "Capacidad (Wh)",
-          "charging_efficiency": "Eficiencia de carga",
-          "max_current_a": "Corriente máxima (A)",
-          "max_phases": "Fases de carga del vehículo (1 = cargador de a bordo monofásico, 3)",
-          "wallbox_power": "Potencia del cargador",
-          "wallbox_status": "Estado del cargador",
-          "wallbox_enable": "Carga habilitada",
-          "wallbox_current": "Corriente de carga",
-          "wallbox_phases": "Número de fases",
-          "wallbox_parameters": "Ajustes del plugin",
-          "connected_entity": "Sensor de vehículo enchufado (opcional)"
-        },
-        "description": "Cada cargador necesita entidades propias y un recurso ya configurado en EOS. Conserva el ID estable al editar.",
-        "data_description": {
-          "connected_entity": "Indica si el propio vehículo está enchufado. Si se activa dentro de la ventana de detección de un wallbox, el vehículo se asigna a ese wallbox."
-        }
-      },
-      "vehicle_edit": {
-        "title": "Editar vehículo",
-        "data": {
-          "vehicle_id": "Vehículo",
-          "id": "ID estable del vehículo",
-          "name": "Nombre del vehículo",
-          "resource": "Recurso EOS",
-          "soc_entity": "Sensor de SoC (opcional)",
-          "soc_scale": "Escala del SoC",
-          "range_entity": "Sensor de autonomía (opcional)",
-          "capacity_wh": "Capacidad (Wh)",
-          "charging_efficiency": "Eficiencia de carga",
-          "max_current_a": "Corriente máxima (A)",
-          "max_phases": "Fases de carga del vehículo (1 = cargador de a bordo monofásico, 3)",
-          "wallbox_power": "Potencia del cargador",
-          "wallbox_status": "Estado del cargador",
-          "wallbox_enable": "Carga habilitada",
-          "wallbox_current": "Corriente de carga",
-          "wallbox_phases": "Número de fases",
-          "connected_entity": "Sensor de vehículo enchufado (opcional)"
-        },
-        "description": "Cada cargador necesita entidades propias y un recurso ya configurado en EOS. Conserva el ID estable al editar.",
-        "data_description": {
-          "connected_entity": "Indica si el propio vehículo está enchufado. Si se activa dentro de la ventana de detección de un wallbox, el vehículo se asigna a ese wallbox."
-        }
-      },
-      "vehicle_remove": {
-        "title": "Eliminar vehículo",
-        "data": {
-          "vehicle_id": "Vehículo",
-          "id": "ID estable del vehículo",
-          "name": "Nombre del vehículo",
-          "resource": "Recurso EOS",
-          "soc_entity": "Sensor de SoC (opcional)",
-          "soc_scale": "Escala del SoC",
-          "range_entity": "Sensor de autonomía (opcional)",
-          "capacity_wh": "Capacidad (Wh)",
-          "charging_efficiency": "Eficiencia de carga",
-          "max_current_a": "Corriente máxima (A)",
-          "max_phases": "Fases de carga del vehículo (1 = cargador de a bordo monofásico, 3)",
-          "wallbox_power": "Potencia del cargador",
-          "wallbox_status": "Estado del cargador",
-          "wallbox_enable": "Carga habilitada",
-          "wallbox_current": "Corriente de carga",
-          "wallbox_phases": "Número de fases",
-          "connected_entity": "Sensor de vehículo enchufado (opcional)"
-        },
-        "description": "Cada cargador necesita entidades propias y un recurso ya configurado en EOS. Conserva el ID estable al editar.",
-        "data_description": {
-          "connected_entity": "Indica si el propio vehículo está enchufado. Si se activa dentro de la ventana de detección de un wallbox, el vehículo se asigna a ese wallbox."
-        }
-      },
-      "hardware_parameters": {
-        "title": "Configurar plugins de hardware",
-        "description": "Los campos los proporcionan los plugins seleccionados.",
-        "data": {
-          "battery_parameters": "Batería / inversor",
-          "wallbox_parameters": "Wallbox"
-        }
-      },
-      "vehicle_plugin": {
-        "title": "Seleccionar plugin de wallbox",
-        "data": {
-          "wallbox_type": "Plugin de wallbox",
-          "remove_device": "Eliminar este dispositivo"
-        }
-      },
-      "vehicle_parameters": {
-        "title": "Añadir / editar vehículo y wallbox",
-        "data": {
-          "vehicle_id": "Vehículo",
-          "id": "ID estable del vehículo",
-          "name": "Nombre del vehículo",
-          "resource": "Recurso EOS",
-          "soc_entity": "Sensor de SoC (opcional)",
-          "soc_scale": "Escala del SoC",
-          "range_entity": "Sensor de autonomía (opcional)",
-          "capacity_wh": "Capacidad (Wh)",
-          "charging_efficiency": "Eficiencia de carga",
-          "max_current_a": "Corriente máxima (A)",
-          "max_phases": "Fases de carga del vehículo (1 = cargador de a bordo monofásico, 3)",
-          "wallbox_power": "Potencia del cargador",
-          "wallbox_status": "Estado del cargador",
-          "wallbox_enable": "Carga habilitada",
-          "wallbox_current": "Corriente de carga",
-          "wallbox_phases": "Número de fases",
-          "wallbox_parameters": "Ajustes del plugin",
-          "connected_entity": "Sensor de vehículo enchufado (opcional)"
-        },
-        "description": "Cada cargador necesita entidades propias y un recurso ya configurado en EOS. Conserva el ID estable al editar.",
-        "data_description": {
-          "connected_entity": "Indica si el propio vehículo está enchufado. Si se activa dentro de la ventana de detección de un wallbox, el vehículo se asigna a ese wallbox."
-        }
-      },
-      "devices": {
-        "title": "Dispositivos y plugins",
-        "description": "Selecciona un dispositivo configurado para editarlo o añade otro dispositivo.",
-        "menu_options": {
-          "device_add": "Añadir dispositivo"
-        }
-      },
-      "device_add": {
-        "title": "Añadir dispositivo",
-        "data": {
-          "kind": "Tipo de dispositivo"
-        }
-      },
-      "device_edit": {
-        "title": "Editar dispositivo",
-        "data": {
-          "device_id": "Dispositivo"
-        }
-      },
-      "device_remove": {
-        "title": "Eliminar dispositivo",
-        "data": {
-          "device_id": "Dispositivo"
-        }
-      },
-      "device_plugin": {
-        "title": "Editar dispositivo",
-        "data": {
-          "plugin": "Plugin",
-          "remove_device": "Eliminar este dispositivo"
-        }
-      },
-      "device_parameters": {
-        "title": "Configurar dispositivo",
-        "description": "Varias baterías requieren capacidad y límites de potencia por dispositivo; EOS recibe sus sumas como una sola batería. El grupo de almacenamiento sigue siendo una aproximación para EOS. Elige un solo dispositivo como fuente común del contador de red. Vuelve a abrir este diálogo para añadir más dispositivos. Usa un ID nuevo al añadir y consérvalo al editar.",
-        "data": {
-          "id": "ID estable del dispositivo",
-          "name": "Nombre del dispositivo",
-          "grid_source": "Usar este dispositivo como fuente común del contador de red",
-          "capacity_wh": "Capacidad de la batería (Wh; 0: desconocida / solo una batería)",
-          "charge_w": "Potencia máxima de carga de esta batería (W)",
-          "discharge_w": "Potencia máxima de descarga de esta batería (W)",
-          "parameters": "Ajustes del plugin"
-        }
-      },
-      "device_delete": {
-        "title": "Eliminar dispositivo",
-        "description": "¿Eliminar {device} de la configuración?",
-        "data": {
-          "confirm": "Confirmar eliminación"
+          "history": "Historial de InfluxDB (opcional)"
         }
       }
     },
@@ -476,13 +188,6 @@
       "victron_grid_discharge_supported": "Permitir inyección a red forzada desde la batería: usa una selección de activado/desactivado válida.",
       "victron_legacy_control_enabled": "Control ESS heredado: usa una selección de activado/desactivado válida y confirma que Dynamic ESS está desactivado en el GX.",
       "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad."
-    },
-    "abort": {
-      "no_vehicles": "No hay ningún vehículo configurado",
-      "invalid_plugin": "Plugin no disponible o no válido.",
-      "no_devices": "No hay dispositivos configurados.",
-      "use_device_manager": "Esta instalación usa la lista de dispositivos. Edita el dispositivo seleccionado en Dispositivos.",
-      "wallbox_required": "Al menos un vehículo necesita un wallbox."
     }
   },
   "entity": {
@@ -990,13 +695,6 @@
     }
   },
   "selector": {
-    "device_kind": {
-      "options": {
-        "battery": "Batería / inversor híbrido",
-        "inverter": "Inversor PV sin batería",
-        "wallbox": "Cargador con vehículo"
-      }
-    },
     "plugin_battery_deye_modbus": {
       "fields": {
         "host": {
@@ -1611,6 +1309,39 @@
         "1": "Monofásico",
         "3": "Trifásico"
       }
+    },
+    "wallbox_choice": {
+      "options": {
+        "none": "Sin wallbox propia"
+      }
+    },
+    "soc_scale": {
+      "options": {
+        "percent": "Porcentaje (0–100)",
+        "factor": "Fracción (0–1)"
+      }
+    },
+    "phases": {
+      "options": {
+        "1": "Monofásica",
+        "3": "Trifásica"
+      }
+    },
+    "appliance_kind": {
+      "options": {
+        "dishwasher": "Lavavajillas",
+        "washer": "Lavadora",
+        "dryer": "Secadora",
+        "water_heater": "Calentador de agua",
+        "pump": "Bomba",
+        "other": "Otro electrodoméstico"
+      }
+    },
+    "appliance_repeat": {
+      "options": {
+        "request": "Solo a petición",
+        "daily": "Cada día"
+      }
     }
   },
   "exceptions": {
@@ -1619,6 +1350,392 @@
     },
     "invalid_report": {
       "message": "Solicitud de informe rechazada ({reason}): {fields}"
+    }
+  },
+  "config_subentries": {
+    "storage": {
+      "initiate_flow": {
+        "user": "Añadir batería",
+        "reconfigure": "Batería"
+      },
+      "entry_type": "Batería",
+      "step": {
+        "user": {
+          "title": "Añadir batería",
+          "description": "¿Cómo se llama la batería y qué equipo es?",
+          "data": {
+            "name": "Nombre",
+            "plugin": "Equipo / plugin"
+          }
+        },
+        "device": {
+          "title": "Batería",
+          "description": "EOS necesita sus mediciones y límites para planificar la batería.",
+          "data": {
+            "capacity_kwh": "Tamaño de la batería (kWh)",
+            "parameters": "Conexión y mediciones",
+            "grid_source": "Da el valor de la conexión a red",
+            "charge_w": "Potencia máxima de carga (W)",
+            "discharge_w": "Potencia máxima de descarga (W)"
+          },
+          "data_description": {
+            "grid_source": "Solo un equipo puede dar el contador de red. Déjalo desactivado si tienes tu propio sensor de red.",
+            "capacity_kwh": "0 = desconocido. Indícalo si tienes varias baterías."
+          }
+        },
+        "reconfigure": {
+          "title": "Batería",
+          "description": "¿Qué quieres cambiar?",
+          "menu_options": {
+            "basics": "Datos básicos",
+            "measurements": "Mediciones",
+            "control": "Control"
+          }
+        },
+        "basics": {
+          "title": "Datos básicos",
+          "description": "Nombre, equipo y tamaño.",
+          "data": {
+            "name": "Nombre",
+            "plugin": "Equipo / plugin",
+            "capacity_kwh": "Tamaño de la batería (kWh)"
+          },
+          "data_description": {
+            "capacity_kwh": "0 = desconocido. Indícalo si tienes varias baterías."
+          }
+        },
+        "measurements": {
+          "title": "Mediciones",
+          "description": "¿De dónde vienen las mediciones?",
+          "data": {
+            "parameters": "Conexión y mediciones"
+          }
+        },
+        "control": {
+          "title": "Control",
+          "description": "Límites que respeta la regulación.",
+          "data": {
+            "grid_source": "Da el valor de la conexión a red",
+            "charge_w": "Potencia máxima de carga (W)",
+            "discharge_w": "Potencia máxima de descarga (W)"
+          },
+          "data_description": {
+            "grid_source": "Solo un equipo puede dar el contador de red. Déjalo desactivado si tienes tu propio sensor de red."
+          }
+        }
+      },
+      "error": {
+        "invalid_name": "Escribe un nombre de 1 a 60 caracteres.",
+        "invalid_config": "Esto aún no encaja. Revisa los datos.",
+        "not_loaded": "La integración no está en marcha. Inténtalo más tarde.",
+        "victron_host": "Nombre de host / IP del GX: introduce un nombre de host o una dirección IP válidos, sin http://, ruta ni puerto.",
+        "victron_port": "Puerto Modbus TCP del GX: introduce un número entero de 1 a 65535 (predeterminado: 502).",
+        "victron_phases": "Fases del sistema: selecciona 1 o 3.",
+        "victron_max_charge_current": "Corriente de carga permitida: introduce un número entero de 1 a 32766 A CC.",
+        "victron_max_discharge_power": "Potencia de inversor permitida: introduce de 10 a 327660 W en pasos de 10 W.",
+        "victron_release_setpoint": "Consigna de red nativa al liberar: introduce un número entero de -1000000 a 1000000 W.",
+        "victron_release_charge_current": "Corriente de carga nativa al liberar: obligatoria con el control ESS activado. Introduce un número entero de -1 a 32766 A CC; -1 significa sin límite.",
+        "victron_release_discharge_power": "Límite nativo del inversor al liberar: obligatorio con el control ESS activado. Introduce un valor finito de 0 a 327660 W en pasos de 10 W.",
+        "victron_charge_efficiency": "Eficiencia de carga CA/CC: introduce un número de 0,1 a 1 (por ejemplo 0,95 para 95 %).",
+        "victron_discharge_efficiency": "Eficiencia de descarga CC/CA: introduce un número de 0,1 a 1 (por ejemplo 0,95 para 95 %).",
+        "victron_parameters": "Los parámetros de Victron contienen campos desconocidos o no son un objeto de configuración válido.",
+        "victron_grid_meter_enabled": "Proporcionar mediciones comunes de red / consumo: usa una selección de activado/desactivado válida.",
+        "victron_read_consumption": "Leer el consumo CA del sistema: usa una selección de activado/desactivado válida.",
+        "victron_dc_pv_enabled": "Leer PV acoplada en CC: usa una selección de activado/desactivado válida.",
+        "victron_ac_pv_input_enabled": "Leer PV en CA en la entrada de red: usa una selección de activado/desactivado válida.",
+        "victron_ac_pv_output_enabled": "Leer PV en CA en la salida del inversor: usa una selección de activado/desactivado válida.",
+        "victron_control_enabled": "Activar el control ESS modo 2 (requiere DVCC): usa una selección de activado/desactivado válida.",
+        "victron_grid_discharge_supported": "Permitir inyección a red forzada desde la batería: usa una selección de activado/desactivado válida.",
+        "victron_legacy_control_enabled": "Control ESS heredado: usa una selección de activado/desactivado válida y confirma que Dynamic ESS está desactivado en el GX.",
+        "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad."
+      },
+      "abort": {
+        "invalid_plugin": "Este plugin no existe.",
+        "reconfigure_successful": "Guardado."
+      }
+    },
+    "inverter": {
+      "initiate_flow": {
+        "user": "Añadir inversor FV",
+        "reconfigure": "Inversor FV"
+      },
+      "entry_type": "Inversor FV",
+      "step": {
+        "user": {
+          "title": "Añadir inversor FV",
+          "description": "Un inversor sin batería. Da los valores FV.",
+          "data": {
+            "name": "Nombre",
+            "plugin": "Equipo / plugin"
+          }
+        },
+        "device": {
+          "title": "Inversor FV",
+          "description": "¿De dónde vienen los valores FV?",
+          "data": {
+            "parameters": "Conexión y mediciones",
+            "grid_source": "Da el valor de la conexión a red"
+          },
+          "data_description": {
+            "grid_source": "Solo un equipo puede dar el contador de red. Déjalo desactivado si tienes tu propio sensor de red."
+          }
+        },
+        "reconfigure": {
+          "title": "Inversor FV",
+          "description": "¿Qué quieres cambiar?",
+          "menu_options": {
+            "basics": "Datos básicos",
+            "measurements": "Mediciones",
+            "control": "Control"
+          }
+        },
+        "basics": {
+          "title": "Datos básicos",
+          "description": "Nombre y equipo.",
+          "data": {
+            "name": "Nombre",
+            "plugin": "Equipo / plugin"
+          }
+        },
+        "measurements": {
+          "title": "Mediciones",
+          "description": "¿De dónde vienen los valores FV?",
+          "data": {
+            "parameters": "Conexión y mediciones"
+          }
+        },
+        "control": {
+          "title": "Control",
+          "description": "¿Da el valor de la conexión a red?",
+          "data": {
+            "grid_source": "Da el valor de la conexión a red"
+          },
+          "data_description": {
+            "grid_source": "Solo un equipo puede dar el contador de red. Déjalo desactivado si tienes tu propio sensor de red."
+          }
+        }
+      },
+      "error": {
+        "invalid_name": "Escribe un nombre de 1 a 60 caracteres.",
+        "invalid_config": "Esto aún no encaja. Revisa los datos.",
+        "not_loaded": "La integración no está en marcha. Inténtalo más tarde.",
+        "victron_host": "Nombre de host / IP del GX: introduce un nombre de host o una dirección IP válidos, sin http://, ruta ni puerto.",
+        "victron_port": "Puerto Modbus TCP del GX: introduce un número entero de 1 a 65535 (predeterminado: 502).",
+        "victron_phases": "Fases del sistema: selecciona 1 o 3.",
+        "victron_max_charge_current": "Corriente de carga permitida: introduce un número entero de 1 a 32766 A CC.",
+        "victron_max_discharge_power": "Potencia de inversor permitida: introduce de 10 a 327660 W en pasos de 10 W.",
+        "victron_release_setpoint": "Consigna de red nativa al liberar: introduce un número entero de -1000000 a 1000000 W.",
+        "victron_release_charge_current": "Corriente de carga nativa al liberar: obligatoria con el control ESS activado. Introduce un número entero de -1 a 32766 A CC; -1 significa sin límite.",
+        "victron_release_discharge_power": "Límite nativo del inversor al liberar: obligatorio con el control ESS activado. Introduce un valor finito de 0 a 327660 W en pasos de 10 W.",
+        "victron_charge_efficiency": "Eficiencia de carga CA/CC: introduce un número de 0,1 a 1 (por ejemplo 0,95 para 95 %).",
+        "victron_discharge_efficiency": "Eficiencia de descarga CC/CA: introduce un número de 0,1 a 1 (por ejemplo 0,95 para 95 %).",
+        "victron_parameters": "Los parámetros de Victron contienen campos desconocidos o no son un objeto de configuración válido.",
+        "victron_grid_meter_enabled": "Proporcionar mediciones comunes de red / consumo: usa una selección de activado/desactivado válida.",
+        "victron_read_consumption": "Leer el consumo CA del sistema: usa una selección de activado/desactivado válida.",
+        "victron_dc_pv_enabled": "Leer PV acoplada en CC: usa una selección de activado/desactivado válida.",
+        "victron_ac_pv_input_enabled": "Leer PV en CA en la entrada de red: usa una selección de activado/desactivado válida.",
+        "victron_ac_pv_output_enabled": "Leer PV en CA en la salida del inversor: usa una selección de activado/desactivado válida.",
+        "victron_control_enabled": "Activar el control ESS modo 2 (requiere DVCC): usa una selección de activado/desactivado válida.",
+        "victron_grid_discharge_supported": "Permitir inyección a red forzada desde la batería: usa una selección de activado/desactivado válida.",
+        "victron_legacy_control_enabled": "Control ESS heredado: usa una selección de activado/desactivado válida y confirma que Dynamic ESS está desactivado en el GX.",
+        "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad."
+      },
+      "abort": {
+        "invalid_plugin": "Este plugin no existe.",
+        "reconfigure_successful": "Guardado."
+      }
+    },
+    "vehicle": {
+      "initiate_flow": {
+        "user": "Añadir vehículo",
+        "reconfigure": "Vehículo"
+      },
+      "entry_type": "Vehículo",
+      "step": {
+        "user": {
+          "title": "Añadir vehículo",
+          "description": "EOS planifica la carga. Necesita el nombre, el tamaño de la batería y la wallbox.",
+          "data": {
+            "name": "Nombre",
+            "wallbox_type": "Wallbox",
+            "capacity_kwh": "Tamaño de la batería (kWh)"
+          },
+          "data_description": {
+            "wallbox_type": "«Sin wallbox propia»: el coche carga en la wallbox de otro vehículo."
+          }
+        },
+        "reconfigure": {
+          "title": "Vehículo",
+          "description": "¿Qué quieres cambiar?",
+          "menu_options": {
+            "basics": "Datos básicos",
+            "measurements": "Mediciones",
+            "control": "Control"
+          }
+        },
+        "basics": {
+          "title": "Datos básicos",
+          "description": "Nombre, wallbox y tamaño de la batería.",
+          "data": {
+            "name": "Nombre",
+            "wallbox_type": "Wallbox",
+            "capacity_kwh": "Tamaño de la batería (kWh)"
+          },
+          "data_description": {
+            "wallbox_type": "«Sin wallbox propia»: el coche carga en la wallbox de otro vehículo."
+          }
+        },
+        "measurements": {
+          "title": "Mediciones",
+          "description": "Opcional: estado de carga y autonomía desde Home Assistant. Sin estado de carga EOS usa una estimación.",
+          "data": {
+            "soc_entity": "Estado de carga (opcional)",
+            "soc_scale": "Unidad del estado de carga",
+            "range_entity": "Autonomía (opcional)",
+            "connected_entity": "Sensor de enchufado (opcional)"
+          },
+          "data_description": {
+            "connected_entity": "Indica si el coche está enchufado, para saber en qué wallbox carga."
+          }
+        },
+        "control": {
+          "title": "Control",
+          "description": "¿Cómo se controla la wallbox? La configuración crea el recurso en EOS.",
+          "data": {
+            "wallbox_parameters": "Conexión de la wallbox",
+            "max_current_a": "Corriente máxima de carga (A)",
+            "max_phases": "Fases de carga",
+            "resource": "Recurso de EOS"
+          },
+          "data_description": {
+            "resource": "Nombre del vehículo en EOS. Uno nuevo está preseleccionado; los vehículos que EOS ya tiene están en la lista.",
+            "max_phases": "1 si el coche solo carga en una fase."
+          }
+        }
+      },
+      "error": {
+        "invalid_name": "Escribe un nombre de 1 a 60 caracteres.",
+        "invalid_config": "Esto aún no encaja. Revisa los datos.",
+        "not_loaded": "La integración no está en marcha. Inténtalo más tarde.",
+        "victron_host": "Nombre de host / IP del GX: introduce un nombre de host o una dirección IP válidos, sin http://, ruta ni puerto.",
+        "victron_port": "Puerto Modbus TCP del GX: introduce un número entero de 1 a 65535 (predeterminado: 502).",
+        "victron_phases": "Fases del sistema: selecciona 1 o 3.",
+        "victron_max_charge_current": "Corriente de carga permitida: introduce un número entero de 1 a 32766 A CC.",
+        "victron_max_discharge_power": "Potencia de inversor permitida: introduce de 10 a 327660 W en pasos de 10 W.",
+        "victron_release_setpoint": "Consigna de red nativa al liberar: introduce un número entero de -1000000 a 1000000 W.",
+        "victron_release_charge_current": "Corriente de carga nativa al liberar: obligatoria con el control ESS activado. Introduce un número entero de -1 a 32766 A CC; -1 significa sin límite.",
+        "victron_release_discharge_power": "Límite nativo del inversor al liberar: obligatorio con el control ESS activado. Introduce un valor finito de 0 a 327660 W en pasos de 10 W.",
+        "victron_charge_efficiency": "Eficiencia de carga CA/CC: introduce un número de 0,1 a 1 (por ejemplo 0,95 para 95 %).",
+        "victron_discharge_efficiency": "Eficiencia de descarga CC/CA: introduce un número de 0,1 a 1 (por ejemplo 0,95 para 95 %).",
+        "victron_parameters": "Los parámetros de Victron contienen campos desconocidos o no son un objeto de configuración válido.",
+        "victron_grid_meter_enabled": "Proporcionar mediciones comunes de red / consumo: usa una selección de activado/desactivado válida.",
+        "victron_read_consumption": "Leer el consumo CA del sistema: usa una selección de activado/desactivado válida.",
+        "victron_dc_pv_enabled": "Leer PV acoplada en CC: usa una selección de activado/desactivado válida.",
+        "victron_ac_pv_input_enabled": "Leer PV en CA en la entrada de red: usa una selección de activado/desactivado válida.",
+        "victron_ac_pv_output_enabled": "Leer PV en CA en la salida del inversor: usa una selección de activado/desactivado válida.",
+        "victron_control_enabled": "Activar el control ESS modo 2 (requiere DVCC): usa una selección de activado/desactivado válida.",
+        "victron_grid_discharge_supported": "Permitir inyección a red forzada desde la batería: usa una selección de activado/desactivado válida.",
+        "victron_legacy_control_enabled": "Control ESS heredado: usa una selección de activado/desactivado válida y confirma que Dynamic ESS está desactivado en el GX.",
+        "victron_firmware_version": "Introduce una versión válida de Venus OS, p. ej. v3.66 o v3.70~42. Déjalo vacío para la detección automática o el valor supuesto 3.50–3.69. Una versión detectada siempre tiene prioridad."
+      },
+      "abort": {
+        "invalid_plugin": "Este plugin no existe.",
+        "reconfigure_successful": "Guardado.",
+        "no_wallbox": "Este vehículo no tiene wallbox propia."
+      }
+    },
+    "appliance": {
+      "initiate_flow": {
+        "user": "Añadir electrodoméstico",
+        "reconfigure": "Electrodoméstico"
+      },
+      "entry_type": "Electrodoméstico",
+      "step": {
+        "user": {
+          "title": "Añadir electrodoméstico",
+          "description": "EOS busca la hora más barata para un ciclo. Necesita la energía, la duración y una franja horaria.",
+          "data": {
+            "name": "Nombre",
+            "kind": "Tipo",
+            "power_entity": "Sensor de potencia (opcional)",
+            "energy_kwh": "Energía por ciclo (kWh)",
+            "duration_min": "Duración (minutos)",
+            "entity": "Interruptor o botón (opcional)",
+            "window_start": "Puede funcionar desde",
+            "window_end": "Debe terminar a las",
+            "repeat": "Repetir",
+            "auto": "Iniciar solo"
+          },
+          "data_description": {
+            "entity": "Sin interruptor EOS solo muestra la mejor hora de inicio.",
+            "auto": "Inicia el electrodoméstico a la hora planificada con el interruptor.",
+            "window_end": "Misma hora que «desde»: todo el día."
+          }
+        },
+        "reconfigure": {
+          "title": "Electrodoméstico",
+          "description": "¿Qué quieres cambiar?",
+          "menu_options": {
+            "basics": "Datos básicos",
+            "measurements": "Mediciones",
+            "control": "Control"
+          }
+        },
+        "basics": {
+          "title": "Datos básicos",
+          "description": "Nombre y tipo.",
+          "data": {
+            "name": "Nombre",
+            "kind": "Tipo"
+          }
+        },
+        "measurements": {
+          "title": "Mediciones",
+          "description": "¿Cuánto necesita un ciclo?",
+          "data": {
+            "power_entity": "Sensor de potencia (opcional)",
+            "energy_kwh": "Energía por ciclo (kWh)",
+            "duration_min": "Duración (minutos)"
+          }
+        },
+        "control": {
+          "title": "Control",
+          "description": "¿Cuándo puede funcionar y cómo se inicia?",
+          "data": {
+            "entity": "Interruptor o botón (opcional)",
+            "window_start": "Puede funcionar desde",
+            "window_end": "Debe terminar a las",
+            "repeat": "Repetir",
+            "auto": "Iniciar solo"
+          },
+          "data_description": {
+            "entity": "Sin interruptor EOS solo muestra la mejor hora de inicio.",
+            "auto": "Inicia el electrodoméstico a la hora planificada con el interruptor.",
+            "window_end": "Misma hora que «desde»: todo el día."
+          }
+        }
+      },
+      "error": {
+        "invalid_name": "Escribe un nombre de 1 a 60 caracteres.",
+        "invalid_config": "Esto aún no encaja. Revisa los datos.",
+        "not_loaded": "La integración no está en marcha. Inténtalo más tarde.",
+        "invalid_appliance": "Los datos no son válidos.",
+        "invalid_entity": "Esta entidad no encaja.",
+        "entity_required": "Para iniciar solo hace falta un interruptor.",
+        "out_of_range": "Un valor está fuera de rango.",
+        "window_too_short": "La franja horaria es más corta que un ciclo.",
+        "entity_in_use": "Otro electrodoméstico ya usa esta entidad.",
+        "too_many_appliances": "Ya hay demasiados electrodomésticos.",
+        "appliance_running": "El electrodoméstico está funcionando. Cámbialo después.",
+        "appliances_unreadable": "No se pudieron leer los electrodomésticos guardados."
+      },
+      "abort": {
+        "reconfigure_successful": "Guardado.",
+        "not_loaded": "La integración no está en marcha. Iníciala primero.",
+        "appliance_missing": "Este electrodoméstico ya no existe.",
+        "appliance_added": "El electrodoméstico ya está.",
+        "invalid_config": "No ha funcionado. Inténtalo de nuevo."
+      }
     }
   }
 }

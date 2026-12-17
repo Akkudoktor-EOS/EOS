@@ -1,13 +1,10 @@
 """HA forms generated exclusively from installed plugin configuration descriptors."""
 import json
-import probatio as vol
 from homeassistant.helpers import selector
 
-from ..const import DEFAULTS
-from ..energy.control.drivers import BATTERY_DRIVERS, WALLBOX_DRIVERS
+from ..energy.control.drivers import BATTERY_DRIVERS
 from ..energy.sdk.parameters import parameters
 from .translations import _translations, flow_language
-from .config_logging import configuration_failure, configuration_success
 from ..energy.sdk.failures import PluginParameterError
 
 
@@ -86,60 +83,3 @@ def configured(factory,values):
     checked = parameters(factory.configuration,values)
     factory(None,checked)  # Constructor and entity-map validation, no device access.
     return checked
-
-
-class PluginFormMixin:
-    def _fleet_configured(self):
-        return not hasattr(self,"values") and bool(json.loads(self._vehicle_values().get("vehicles","[]")))
-
-    async def _hardware_selection(self,user_input=None):
-        base = self.values if hasattr(self,"values") else self._vehicle_values()
-        if user_input is not None:
-            # Existing options/service clients can still submit direct edits.
-            if "battery_type" not in user_input:
-                return await self._step("hardware",user_input)
-            selected = {**base,**user_input}
-            # Compatibility for existing clients submitting the single-device form.
-            # A legacy edit must never silently discard a configured device list.
-            if json.loads(base.get('devices','null')):
-                return self.async_abort(reason='use_device_manager')
-            selected['devices']='null'
-            if selected["battery_type"] not in BATTERY_DRIVERS or selected["wallbox_type"] not in WALLBOX_DRIVERS:
-                configuration_failure(self, 'hardware_selection', ValueError('Invalid plugin selection'))
-                return self.async_abort(reason="invalid_plugin")
-            configuration_success(self, 'hardware_selection')
-            for kind in ("battery","wallbox"):
-                if selected[kind+"_type"]!=base[kind+"_type"]: selected[kind+"_parameters"]="{}"
-            self._hardware_values = selected
-            return await self.async_step_hardware_parameters()
-        fields = {vol.Required("battery_type",default=base["battery_type"]):selector.SelectSelector(selector.SelectSelectorConfig(options=plugin_choices(BATTERY_DRIVERS)))}
-        if not self._fleet_configured():
-            fields[vol.Required("wallbox_type",default=base["wallbox_type"])] = selector.SelectSelector(selector.SelectSelectorConfig(options=plugin_choices(WALLBOX_DRIVERS)))
-            fields[vol.Required("vehicle_name",default=base["vehicle_name"])] = str
-        return self.async_show_form(step_id="hardware",data_schema=vol.Schema(fields))
-
-    async def async_step_hardware_parameters(self,user_input=None):
-        values = self._hardware_values
-        errors = {}
-        if user_input is not None:
-            selected_plugin = None
-            try:
-                payload = {key:values[key] for key in ("battery_type","wallbox_type","vehicle_name","devices")}
-                for kind,registry in (("battery",BATTERY_DRIVERS),("wallbox",WALLBOX_DRIVERS)):
-                    if kind=="wallbox" and self._fleet_configured():
-                        payload[kind+"_parameters"] = values[kind+"_parameters"]
-                        continue
-                    selected_plugin = registry[values[kind+"_type"]].info.identifier
-                    payload[kind+"_parameters"] = json.dumps(configured(registry[values[kind+"_type"]],user_input.get(kind+"_parameters",{})))
-                configuration_success(self, 'hardware_parameters')
-                return await self._step("hardware",payload)
-            except (ValueError,KeyError,TypeError) as error:
-                configuration_failure(self, 'hardware_parameters', error, selected_plugin)
-                errors=plugin_configuration_error(selected_plugin,error)
-        fields = {}
-        for kind,registry in (("battery",BATTERY_DRIVERS),("wallbox",WALLBOX_DRIVERS)):
-            if kind=="wallbox" and self._fleet_configured(): continue
-            if not registry[values[kind+"_type"]].configuration: continue
-            control,defaults = await async_plugin_object(self,registry[values[kind+"_type"]],values[kind+"_parameters"])
-            fields[vol.Required(kind+"_parameters",default=defaults)] = control
-        return self.async_show_form(step_id="hardware_parameters",data_schema=vol.Schema(fields),errors=errors)

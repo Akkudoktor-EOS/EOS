@@ -14,6 +14,7 @@ from time import monotonic
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .bridge.accounting import AccountingService
+from .bridge.appliance_entries import ApplianceEntries
 from .bridge.appliances import ApplianceService
 from .bridge.commissioning import Commissioning
 from .bridge.eos_sync import EOSSync, desired_goal, sync_failure
@@ -57,6 +58,7 @@ class EnergyCoordinator(DataUpdateCoordinator):
         self.overview = OverviewService(self)
         self.history = HistoryService(self)
         self.appliances = ApplianceService(self)
+        self.appliance_entries = ApplianceEntries(self)
         self.eos_sync.take_over()
 
     def _tick(self):
