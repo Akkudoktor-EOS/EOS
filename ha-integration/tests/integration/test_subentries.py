@@ -205,6 +205,19 @@ class ApplianceSubentries(HomeAssistantCase):
         self.entries.sync()
         self.assertEqual(self.appliances(), [])
 
+    async def test_an_appliance_of_the_first_setup_is_stored_once_the_integration_runs(self):
+        from homeassistant.config_entries import ConfigSubentry
+        pending = {'name': 'Trockner', 'kind': 'dryer', 'entity': '', 'power_entity': '', 'energy_wh': 2000,
+                   'duration_min': 90, 'window_start': '00:00', 'window_end': '00:00', 'repeat': 'request', 'auto': False}
+        self.hass.config_entries.async_add_subentry(self.entry, ConfigSubentry(
+            data=MappingProxyType({'pending': pending}), subentry_type='appliance', title='Trockner', unique_id=None))
+        self.assertEqual(len(self.entries.pending()), 1)
+        await self.entries.async_entry_changed()
+        (row,) = self.stored()
+        self.assertEqual((row['name'], row['energy_wh']), ('Trockner', 2000))
+        self.assertEqual(self.appliances(), [('Trockner', {'appliance_id': row['id']})])
+        self.assertEqual(self.entries.pending(), [])
+
     async def test_without_a_running_integration_appliances_cannot_be_added(self):
         self.entry.runtime_data = None
         self.assertEqual((await self.flow().async_step_user())['reason'], 'not_loaded')
