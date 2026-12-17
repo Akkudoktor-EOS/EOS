@@ -1,5 +1,5 @@
 
-  #eos-energy-design { color-scheme: light dark; --bg:light-dark(#eef2f6,#10151d); --surface:light-dark(#fff,#181f2a); --surface2:light-dark(#f4f7fb,#202938); --ink:light-dark(#162231,#eef4fc); --dim:light-dark(#4f6075,#a7b6ca); --edge:light-dark(#d4dee9,#303c50); --accent:light-dark(#185da4,#8ec5ff); --solar:light-dark(#956400,#ffcb62); --grid:light-dark(#52677e,#9bacc3); --battery:light-dark(#277448,#75dba0); --house:light-dark(#216da7,#7bc9fc); --car:light-dark(#7252aa,#c6a7ff); --heat:light-dark(#a54723,#ffac83); font: 15px/1.45 system-ui,sans-serif; color:var(--ink); }
+  #eos-energy-design { color-scheme: light dark; --bg:light-dark(#eef2f6,#10151d); --surface:light-dark(#fff,#181f2a); --surface2:light-dark(#f4f7fb,#202938); --ink:light-dark(#162231,#eef4fc); --dim:light-dark(#4f6075,#a7b6ca); --edge:light-dark(#d4dee9,#303c50); --accent:light-dark(#185da4,#8ec5ff); --brand:light-dark(#237a31,#00ea3d); --solar:light-dark(#956400,#ffcb62); --grid:light-dark(#52677e,#9bacc3); --battery:light-dark(#277448,#75dba0); --house:light-dark(#216da7,#7bc9fc); --car:light-dark(#7252aa,#c6a7ff); --heat:light-dark(#a54723,#ffac83); font: 15px/1.45 system-ui,sans-serif; color:var(--ink); }
   #eos-energy-design * { box-sizing:border-box; }
   #eos-energy-design [hidden] { display:none !important; }
   /* clip instead of hidden: the title bar below can stay sticky. */
@@ -231,10 +231,10 @@
 #eos-energy-design #startup-details,#eos-energy-design .startup-details {margin-bottom:16px;overflow-wrap:anywhere;}
 #eos-energy-design #startup-details code,#eos-energy-design .startup-details code {display:block;white-space:pre-wrap;padding:10px;}
 
-/* Approved EOS identity: energy orbit, central E and solar accent. */
+/* Akkudoktor-EOS mark (logo.svg#mark, fixed colours) and the translatable wordmark. */
 #eos-energy-design .brand .energy-logo {width:38px;height:38px;flex-shrink:0;color:var(--ink);}
 #eos-energy-design .brand-wordmark {display:grid;gap:1px;line-height:1.1;}
-#eos-energy-design .brand-wordmark strong {font-size:20px;font-weight:750;letter-spacing:.035em;}
+#eos-energy-design .brand-wordmark strong {font-size:20px;font-weight:750;letter-spacing:.035em;color:var(--brand);}
 #eos-energy-design .brand-wordmark > span {font-size:10px;letter-spacing:.13em;text-transform:uppercase;}
 #eos-energy-design .hub .energy-logo {width:45px;height:45px;display:block;color:var(--ink);}
 #eos-energy-design .hub > span {font-size:10px;line-height:1.2;}

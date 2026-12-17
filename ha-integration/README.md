@@ -1,4 +1,4 @@
-<p><img src="custom_components/eos_energiezentrale/panel/web/logo.svg" width="96" alt="EOS Energiezentrale Logo"></p>
+<p><img src="custom_components/eos_energiezentrale/panel/web/logo.svg" width="96" alt="Akkudoktor-EOS Logo"></p>
 
 # EOS Energiezentrale
 
