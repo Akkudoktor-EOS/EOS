@@ -1,0 +1,588 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mountOverview } from '@/test/mount'
+import { backend } from '@/test/backend'
+import { flush, languagePack, testContext } from '@/test/host'
+import type { BackendRequest, PanelSnapshot } from '@/types/host'
+
+const NOW = Date.parse('2026-11-11T12:00:00Z')
+const HOUR = 3_600_000
+const at = (hours: number) => new Date(NOW + hours * HOUR).toISOString()
+const MOUNT_ID = 'overview-root'
+let root: HTMLElement
+
+function reset() {
+  root?.remove()
+  root = document.createElement('div')
+  root.id = MOUNT_ID
+  document.body.append(root)
+}
+beforeEach(reset)
+afterEach(() => root.remove())
+
+function open(data: Record<string, unknown>, code: 'de' | 'en' = 'de', request: BackendRequest = (async () => ({})) as BackendRequest) {
+  const context = testContext({ code, snapshot: data as PanelSnapshot, request, now: NOW })
+  const view = mountOverview(context, MOUNT_ID)
+  view.show()
+  const node = (id: string) => root.querySelector<HTMLAnchorElement>(`.node[data-node="${id}"]`)
+  const pulse = (index: number) => root.querySelectorAll<SVGPathElement>('.pulse')[index]
+  /** Next panel refresh: app.js receives a new snapshot object from the backend. */
+  const update = async (values: Record<string, unknown>) => {
+    context.snapshot = { ...context.snapshot, ...values } as PanelSnapshot
+    view.show()
+    await flush()
+  }
+  /** Route change between #overview and #overview/edit. */
+  const edit = async (on: boolean) => {
+    view.show({ edit: on })
+    await flush()
+  }
+  return { node, pulse, update, edit, messages: languagePack(code).messages, text: (selector: string) => root.querySelector(selector)?.textContent?.replace(/\s+/g, ' ').trim() ?? '' }
+}
+
+/** Tile values of the real backend (overview_layout.tile_values) for the given layout and reports. */
+const tileValues = (layout: readonly Record<string, string>[], reports: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  ({ values: backend<Record<string, unknown>>('overviewValues', layout, { reports, now: NOW, ...extra }) })
+
+const car = (id: string, soc: number | null, watts: number | null, extra: Record<string, unknown> = {}) =>
+  ({ id, name: `Auto ${id}`, live: { car_soc: soc, car: watts, car_connected: true }, power_reference: { car: (watts ?? 0) * 2 }, ...extra })
+const base = (values: Record<string, unknown> = {}) => ({
+  zone: 'Europe/Berlin',
+  live: { time: at(0), solar: 1000, grid: 2000, battery: 0, battery_soc: 60, house: 1000, heat: 0, car: 9000 },
+  settings: { battery_min_soc: 20 },
+  features: { car: true, heat: true },
+  power_reference: { car: 22000 },
+  ...values,
+})
+
+describe('energy flow', () => {
+  it('links PV to its report and the weather symbol to PV and weather', async () => {
+    const { node } = open(base({ live: { ...base().live, weather: { condition: 'sunny', temperature: 7, unit: '°C' } } }))
+    await flush()
+    expect(node('solar')?.getAttribute('href')).toBe('#usage/pv')
+    root.querySelector<HTMLButtonElement>('.flow-weather')?.click()
+    expect(location.hash).toBe('#pv')
+    expect(root.querySelector('.flow-weather')?.textContent).toContain('7 °C')
+  })
+
+  it('greys the grid in backup mode and stops even retained pulses until grid operation returns', async () => {
+    for (const code of ['de', 'en'] as const) {
+      reset()
+      const { node, pulse, update, messages } = open(base({ power_supply: { state: 'backup', grid_active: false }, flow_display: { grid: { value: 5000, aligned: true, age_s: 20 } } }), code)
+      await flush()
+      const grid = node('grid')!
+      expect(grid.classList.contains('grid-disconnected')).toBe(true)
+      expect(grid.querySelector('.backup-indicator')?.getAttribute('title')).toBe(messages['power_supply.backup'])
+      expect(grid.querySelector('.backup-bolt')).not.toBeNull()
+      expect(pulse(1)?.classList.contains('inactive')).toBe(true)
+      expect(grid.querySelector('strong')?.textContent).toBe('—')
+      expect(grid.getAttribute('aria-label')).toContain(messages['power_supply.backup'])
+      await update({ power_supply: { state: 'grid', grid_active: true }, flow_display: {} })
+      expect(grid.classList.contains('grid-disconnected')).toBe(false)
+      expect(grid.querySelector('.backup-indicator')).toBeNull()
+      expect(pulse(1)?.classList.contains('inactive')).toBe(false)
+      expect(grid.querySelector('strong')?.textContent).toMatch(/^2(,00)? kW$/)
+    }
+  })
+
+  it('creates no backup state from zero or missing grid watts', async () => {
+    for (const grid of [0, null]) {
+      reset()
+      const { node } = open(base({ live: { ...base().live, grid } }))
+      await flush()
+      expect(node('grid')?.classList.contains('grid-disconnected')).toBe(false)
+      expect(node('grid')?.querySelector('.backup-indicator')).toBeNull()
+    }
+  })
+
+  it('shows one configured vehicle with its own SoC and link instead of the generic car node', async () => {
+    const { node } = open(base({ vehicles: [car('first', 20, 1380)] }))
+    await flush()
+    const vehicle = node('car/first')!
+    expect(vehicle.getAttribute('href')).toBe('#car/first')
+    expect(vehicle.querySelector('span:not(.orb)')?.textContent).toBe('Auto first · 20 %')
+    expect(vehicle.querySelector('strong')?.textContent).toBe('1,38 kW')
+    expect(vehicle.querySelectorAll('.car-soc-bar.filled')).toHaveLength(1)
+    expect(node('car')).toBeNull()
+  })
+
+  it('gives two cars independent values, SoCs, rows, wires and power references', async () => {
+    const vehicles = [car('first', 20, 1380), car('second', 80, 11040)]
+    const { node } = open(base({ vehicles }))
+    await flush()
+    const nodes = vehicles.map(vehicle => node(`car/${vehicle.id}`)!)
+    expect(nodes.map(item => item.querySelectorAll('.car-soc-bar.filled').length)).toEqual([1, 4])
+    expect(nodes.map(item => item.querySelector('.power-ring')?.getAttribute('data-fraction'))).toEqual(['0.5', '0.5'])
+    expect(nodes[0]!.style.getPropertyValue('--y')).not.toBe(nodes[1]!.style.getPropertyValue('--y'))
+    const wires = root.querySelector('.wire')?.getAttribute('d') ?? ''
+    const pulses = [...root.querySelectorAll('.pulse.car')].map(path => path.getAttribute('d'))
+    expect(pulses).toHaveLength(2)
+    expect(new Set(pulses).size).toBe(2)
+    for (const d of pulses) expect(wires).toContain(d)
+  })
+
+  it('greys offline and unplugged cars independently and never animates their retained power', async () => {
+    const { node, messages } = open(base({ vehicles: [car('active', 40, 7000),
+      car('offline', 70, 7000, { live: { car: 7000, car_soc: 70, car_connected: false, car_available: false } }),
+      car('unplugged', 10, 7000, { live: { car: 7000, car_connected: false, car_available: true } })] }))
+    await flush()
+    expect(node('car/active')?.classList.contains('vehicle-inactive')).toBe(false)
+    for (const id of ['offline', 'unplugged']) {
+      const item = node(`car/${id}`)!
+      expect(item.classList.contains('vehicle-inactive')).toBe(true)
+      expect(item.querySelector('strong')?.hidden).toBe(true)
+      expect(item.querySelector('.power-ring')?.getAttribute('data-fraction')).toBe('')
+    }
+    expect([...root.querySelectorAll('.pulse.car')].map(path => path.classList.contains('inactive'))).toEqual([false, true, true])
+    expect(node('car/offline')?.title).not.toBe(node('car/unplugged')?.title)
+    expect(node('car/offline')?.getAttribute('aria-label')).toContain(messages['vehicle.unavailable'])
+  })
+
+  it('never borrows a missing SoC or power from another vehicle and shows retained values with their age', async () => {
+    const { node } = open(base({ vehicles: [car('known', 100, 7000), car('missing', null, null),
+      car('retained', null, null, { display: { car_soc: { value: 0 }, car: { value: 1400, estimated: true, age_s: 120 } } })] }))
+    await flush()
+    const missing = node('car/missing')!
+    expect(missing.querySelector('strong')?.textContent).toBe('—')
+    expect(missing.querySelector('span:not(.orb)')?.textContent).toBe('Auto missing')
+    expect(missing.querySelector('.car-soc')?.hasAttribute('hidden')).toBe(true)
+    const retained = node('car/retained')!
+    expect(retained.querySelector('strong')?.textContent).toBe('≈ 1,4 kW')
+    expect(retained.querySelector('span:not(.orb)')?.textContent).toBe('Auto retained · 0 %')
+    expect(retained.title).toMatch(/2/)
+  })
+
+  it('fits eight vehicles in separate rows, keeps nodes between refreshes and drops removed ones', async () => {
+    const { node, update } = open(base({ vehicles: Array.from({ length: 8 }, (_, index) => car(`ev${index}`, index * 10, 0)) }))
+    await flush()
+    const nodes = [...root.querySelectorAll<HTMLElement>('.node.car')]
+    expect(new Set(nodes.map(item => item.style.getPropertyValue('--y'))).size).toBe(8)
+    expect(root.querySelector<HTMLElement>('.flow')?.style.height).toBe(`${10 * 144}px`)
+    const first = node('car/ev0')
+    await update({ live: { ...base().live, solar: 2000 } })
+    expect(node('car/ev0')).toBe(first)
+    await update({ vehicles: [car('ev7', 70, 0)] })
+    expect(root.querySelectorAll('.node.car')).toHaveLength(1)
+    expect(root.querySelectorAll('.pulse.car')).toHaveLength(1)
+    await update({ features: { car: false, heat: false } })
+    expect(root.querySelectorAll('.node.car')).toHaveLength(0)
+    expect(node('heat')).toBeNull()
+  })
+
+  it('keeps the single-car node and SoC of an installation without a vehicle list', async () => {
+    const { node } = open(base({ live: { ...base().live, car_soc: 60 } }))
+    await flush()
+    expect(node('car')?.querySelector('span:not(.orb)')?.textContent).toMatch(/60 %/)
+  })
+
+  it('shows vehicle names as text and restores the power after plugging in again', async () => {
+    const vehicle = car('ev', 30, 1400, { name: '<img src=x onerror=alert(1)>' })
+    const { node, update } = open(base({ vehicles: [vehicle] }))
+    await flush()
+    expect(node('car/ev')?.querySelector('span:not(.orb)')?.textContent).toBe('<img src=x onerror=alert(1)> · 30 %')
+    expect(root.querySelector('img')).toBeNull()
+    await update({ vehicles: [{ ...vehicle, live: { ...vehicle.live, car_connected: false } }] })
+    expect(node('car/ev')?.querySelector('strong')?.hidden).toBe(true)
+    await update({ vehicles: [vehicle] })
+    expect(node('car/ev')?.querySelector('strong')?.textContent).toBe('1,4 kW')
+    expect(node('car/ev')?.classList.contains('vehicle-inactive')).toBe(false)
+  })
+
+  it('marks the nodes the backend maps open notices to, including one vehicle of a fleet', async () => {
+    const { node, update, messages } = open(base({ vehicles: [car('a', 40, 3700), car('b', 50, 0)], node_problems: { 'car/b': 'error', battery: 'warning' } }))
+    await flush()
+    expect(node('car/b')?.classList.contains('problem-error')).toBe(true)
+    expect(node('car/a')?.classList.contains('problem-error')).toBe(false)
+    expect(node('battery')?.classList.contains('problem-warning')).toBe(true)
+    expect(node('car/b')?.querySelector('.flag')).not.toBeNull()
+    expect(node('car/b')?.getAttribute('aria-label')).toContain(messages['flow.problem_error'])
+    await update({ node_problems: {} })
+    expect(node('car/b')?.querySelector('.flag')).toBeNull()
+  })
+})
+
+describe('overview figures and EOS plan', () => {
+  it('show PV today, grid direction, battery state and the savings of today on the right', async () => {
+    const { text } = open(base({ pv_today_kwh: 12.4, pv_daily_forecast: [{ kwh: 6 }], live: { ...base().live, grid: -800, price: 31.2, battery: 1500 } }))
+    await flush()
+    const cards = [...root.querySelectorAll('#overview-kpis > div')].map(card => [...card.children].map(item => item.textContent))
+    expect(cards).toEqual([
+      ['PV heute', '12,4 kWh', 'Restprognose 6 kWh'],
+      ['Netzanschluss', '0,8 kW', 'Einspeisung'],
+      ['Speicher', '60 %', 'Lädt · 1,5 kW'],
+      ['Ersparnis heute', '—', 'noch keine Werte für heute'],
+    ])
+    expect(text('.flow-footer .tag')).toMatch(/13:00/)
+  })
+
+  it.each([
+    [1.25, 12.4, '+1,25 €', '12 % günstiger als ohne Steuerung'],
+    [-0.3, -4, '−0,30 €', '4 % teurer als ohne Steuerung'],
+    [0.5, null, '+0,50 €', 'gegenüber einem Haus ohne Steuerung'],
+  ])('show the savings of today with their percentage instead of the price (%s €)', async (saving, percent, value, context) => {
+    open(base({ overview: tileValues([{ id: 'savings', period: 'day', consumer: 'total' }], { day: { savings: { saving_eur: saving, percent, estimated: false, comparison_eur: 10, actual_eur: 10 - saving } } }) }))
+    await flush()
+    const card = [...root.querySelectorAll('#overview-kpis > div')].at(-1)
+    expect([...(card?.children ?? [])].map(item => item.textContent?.replace(/\u00a0/g, ' '))).toEqual(['Ersparnis heute', value, context])
+  })
+
+  it('arranges tiles and full-width blocks in the configured order and loads month and year values', async () => {
+    const layout = [{ id: 'flow' }, { id: 'price_now' }, { id: 'consumption', period: 'month', consumer: 'heat' }, { id: 'cost', period: 'year', consumer: 'total' },
+      { id: 'plan' }, { id: 'savings', period: 'day', consumer: 'total' }]
+    const reports = {
+      month: { consumers: { heat: { total: { kwh: 120.5, cost_eur: 30, cost_available: true } } } },
+      year: { total: { total: { kwh: 4000, cost_eur: 1100.4, cost_available: true, average_price_ct: 27.5 } } },
+      day: { savings: { saving_eur: 0.5, percent: 3, estimated: false } },
+    }
+    const { values } = tileValues(layout, reports)
+    const request = vi.fn(async () => ({ layout, values }))
+    const today = { 'savings:day:total': values['savings:day:total'] }
+    open(base({ live: { ...base().live, price: 31.2 }, overview: { layout, consumers: [{ key: 'total' }, { key: 'house' }, { key: 'heat' }], values: today } }), 'de',
+      request as unknown as BackendRequest)
+    await flush()
+    expect(request).toHaveBeenCalledWith('overview', {})
+    const parts = [...root.querySelectorAll('.overview-kpis, .overview-grid')].map(element => element.classList.contains('overview-grid')
+      ? (element.querySelector('#plan-panel') ? 'plan' : 'flow')
+      : [...element.children].map(card => [...card.children].map(item => item.textContent?.replace(/ /g, ' '))))
+    expect(parts).toEqual([
+      'flow',
+      [['Strompreis jetzt', '31,2 ct/kWh', 'Bezug'], ['Verbrauch diesen Monat · Wärmepumpe', '120,5 kWh', 'Wärmepumpe'],
+        ['Kosten dieses Jahr', '1.100,40 €', 'Ø 27,5 ct/kWh']],
+      'plan',
+      [['Ersparnis heute', '+0,50 €', '3 % günstiger als ohne Steuerung']],
+    ])
+    // Every tile group shares the fixed-size grid; only the first keeps the historical id.
+    expect([...root.querySelectorAll('.overview-kpis')].map(element => element.id)).toEqual(['overview-kpis', ''])
+  })
+
+  it('shows grid import, the average price of the period and the energy from the battery', async () => {
+    const layout = [{ id: 'grid_energy', period: 'year' }, { id: 'grid_price', period: 'month' }, { id: 'battery_energy', period: 'year' }]
+    const year = { balance: { grid_import_kwh: 900.5, export_kwh: 1200 }, total: { total: { kwh: 4000, sources: { battery: { kwh: 850, average_price_ct: 9.5 } } } } }
+    const month = { balance: { grid_import_price_ct: 28.44, grid_import_cost_eur: 25.6, cost_partial: false } }
+    const request = vi.fn(async () => tileValues(layout, { year, month }))
+    open(base({ overview: { layout } }), 'de', request as unknown as BackendRequest)
+    await flush()
+    const cards = [...root.querySelectorAll('.overview-kpis > div')].map(card => [...card.children].map(item => item.textContent?.replace(/ /g, ' ')))
+    expect(cards).toEqual([
+      ['Netzbezug dieses Jahr', '900,5 kWh', 'Einspeisung 1.200 kWh'],
+      ['Ø Strompreis diesen Monat', '28,4 ct/kWh', 'Bezugskosten 25,60 €'],
+      ['Aus Akku dieses Jahr', '850 kWh', 'an die Verbraucher · Ø 9,5 ct/kWh'],
+    ])
+  })
+
+  it('shows the costs of grid import, battery discharge and one consumer for a period', async () => {
+    const layout = [{ id: 'grid_cost', period: 'month' }, { id: 'battery_cost', period: 'month' }, { id: 'cost', period: 'month', consumer: 'car' }]
+    const month = {
+      balance: { grid_import_cost_eur: 61.2, grid_import_price_ct: 27.1, cost_partial: false },
+      total: { total: { kwh: 400, sources: { battery: { kwh: 80, cost_eur: 7.6, average_price_ct: 9.5 } } } },
+      consumers: { car: { total: { kwh: 150, cost_eur: 21.3, cost_available: true, average_price_ct: 14.2 } } },
+    }
+    const request = vi.fn(async () => tileValues(layout, { month }))
+    open(base({ overview: { layout, consumers: [{ key: 'total' }, { key: 'car' }] } }), 'de', request as unknown as BackendRequest)
+    await flush()
+    const cards = [...root.querySelectorAll('.overview-kpis > div')].map(card => [...card.children].map(item => item.textContent?.replace(/ /g, ' ')))
+    expect(cards).toEqual([
+      ['Kosten Netzbezug diesen Monat', '61,20 €', 'Ø 27,1 ct/kWh'],
+      ['Kosten Speicher diesen Monat', '7,60 €', 'Ø 9,5 ct/kWh'],
+      ['Kosten diesen Monat · E-Auto', '21,30 €', 'Ø 14,2 ct/kWh'],
+    ])
+  })
+
+  it('shows the home ratios, feed-in, net cost, savings split, comparison and projection of a period', async () => {
+    const layout = [{ id: 'autarky', period: 'month' }, { id: 'self_consumption', period: 'month' }, { id: 'feed_in', period: 'month' },
+      { id: 'net_cost', period: 'month' }, { id: 'savings_split', period: 'month' }, { id: 'cost_compare', period: 'month' }, { id: 'cost_forecast', period: 'month' }]
+    const month = {
+      date: '2026-11-01', end: '2026-12-01', total: { total: { kwh: 300, cost_eur: 40 } },
+      balance: { autarky_percent: 71.5, self_consumption_percent: 64.2, pv_kwh: 410, export_kwh: 120, export_eur: 9.6, feed_in_price_ct: 8, net_eur: 48.3, base_eur: 12 },
+      savings: { saving_eur: 18.4, car_eur: 11.1, other_eur: 7.3, estimated: false },
+    }
+    // 11 November, 13:00 in Berlin: 253 of 720 hours of the month have passed.
+    const values = tileValues(layout, { month }, { previous: { month: { total: { total: { kwh: 900, cost_eur: 110 } } } } })
+    open(base({ overview: { layout } }), 'de', vi.fn(async () => values) as unknown as BackendRequest)
+    await flush()
+    const cards = [...root.querySelectorAll('.overview-kpis > div')].map(card => [...card.children].map(item => item.textContent?.replace(/ /g, ' ')))
+    expect(cards).toEqual([
+      ['Autarkie diesen Monat', '71,5 %', 'aus eigener PV und Speicher'],
+      ['Eigenverbrauch diesen Monat', '64,2 %', 'von 410 kWh PV selbst genutzt'],
+      ['Einspeisung diesen Monat', '+9,60 €', '120 kWh · Ø 8 ct/kWh'],
+      ['Netto-Stromkosten diesen Monat', '48,30 €', 'inkl. Grundpreis 12,00 €, abzüglich Einspeisung'],
+      ['Ersparnis diesen Monat · Auto/Rest', '+18,40 €', 'Auto +11,10 € · Rest +7,30 €'],
+      ['Kosten diesen Monat im Vergleich', '40,00 €', 'Vormonat 110,00 €'],
+      ['Kostenprognose diesen Monat', '≈ 113,83 €', 'Hochrechnung · bisher 40,00 €'],
+    ])
+  })
+
+  it('marks a comparison and a projection that know only a part of the costs', async () => {
+    const layout = [{ id: 'cost_compare', period: 'month' }, { id: 'cost_forecast', period: 'month' }]
+    const month = { date: '2026-11-01', end: '2026-12-01', total: { total: { kwh: 300, cost_eur: 40, cost_partial: true } } }
+    const previous = { month: { total: { total: { kwh: 900, cost_eur: 110, cost_partial: true } } } }
+    open(base({ overview: { layout } }), 'de', vi.fn(async () => tileValues(layout, { month }, { previous })) as unknown as BackendRequest)
+    await flush()
+    const known = languagePack('de').messages['billing.known_portion']
+    const cards = [...root.querySelectorAll('.overview-kpis > div')].map(card => card.children[2]?.textContent?.replace(/[\u00a0\u202f]/g, ' '))
+    expect(cards).toEqual([`Vormonat 110,00 € (${known}) · ${known}`, `Hochrechnung · bisher 40,00 € · ${known}`])
+  })
+
+  it('shows the cheapest grid window, PV tomorrow, the battery outlook, the next EOS event and the vehicle', async () => {
+    const half = 30 * 60_000
+    const forecast = [30, 31, 29, 20, 18, 26].map((price, index) => ({
+      time: new Date(NOW - half + index * half).toISOString(), end: new Date(NOW + index * half).toISOString(), price, battery_soc: [60, 70, 80, 90, 90, 80][index],
+    }))
+    const snapshot = {
+      forecast, settings: { battery_min_soc: 20, battery_max_soc: 90 }, live: { battery_soc: 60, car_soc: 57, car_range: 210, car_connected: true, car: 3600 },
+      pv_forecast_totals: [{ kwh: 2, total_kwh: 5.5 }, { kwh: 9.2 }], features: { car: true }, vehicle_name: 'Leapmotor',
+      charge_plan: { target_soc: 80, reached_at: at(18), state: 'active' },
+    }
+    const layout = [{ id: 'cheapest_window' }, { id: 'pv_tomorrow' }, { id: 'battery_outlook' }, { id: 'next_event' }, { id: 'vehicle', consumer: 'car' }, { id: 'heat_power' }]
+    const data = base({
+      ...snapshot, live: { ...base().live, ...snapshot.live, heat: 1200 },
+      plan_events: [{ time: at(2), device: 'battery', kind: 'mode', mode: 'FORCED_CHARGE', effect: 'charge_grid', price_ct: 18 }],
+      overview: { layout, ...tileValues(layout, {}, { snapshot }) },
+    })
+    open(data)
+    await flush()
+    const cards = [...root.querySelectorAll('.overview-kpis > div')].map(card => [...card.children].map(item => item.textContent?.replace(/ /g, ' ')))
+    // 13:00–14:00 UTC is 14:00–15:00 in Berlin; now (12:00 UTC) costs 31 ct.
+    expect(cards[0]).toEqual(['Günstigstes Netzfenster', '14:00–15:00', 'Ø 19 ct/kWh · jetzt 31 ct/kWh'])
+    expect(cards[1]).toEqual(['PV-Prognose morgen', '9,2 kWh', 'heute 5,5 kWh'])
+    expect(cards[2]).toEqual(['Speicher voll/leer um', '14:00', 'voll (90 %) laut Plan'])
+    expect(cards[3]?.[0]).toBe('Nächstes EOS-Ereignis')
+    expect(cards[3]?.[1]).toMatch(/15:00/)
+    expect(cards[4]?.slice(0, 2)).toEqual(['Leapmotor', '57 % · 210 km'])
+    expect(cards[4]?.[2]).toMatch(/^lädt · 3,6 kW · Ziel 80 % um .*07:00$/)
+    expect(cards[5]).toEqual(['Wärmepumpe jetzt', '1,2 kW', 'Wärmepumpe'])
+  })
+
+  it('shows the avoided CO2 with its basis: fixed factor, measured or partly measured', async () => {
+    const layout = [{ id: 'co2_savings', period: 'day' }, { id: 'co2_savings', period: 'month' }, { id: 'co2_savings', period: 'year' }]
+    const co2 = (kg: number, kwh: number, share: number | null, average: number | null) => ({ co2: { avoided_kg: kg, avoided_kwh: kwh, factor_g: 380, measured_share: share, average_g: average } })
+    const values = tileValues(layout, { day: co2(4.56, 12, null, null), month: co2(120.4, 330, 1, 365), year: co2(1520, 4100, 0.42, 371) })
+    open(base({ overview: { layout } }), 'de', vi.fn(async () => values) as unknown as BackendRequest)
+    await flush()
+    const cards = [...root.querySelectorAll('.overview-kpis > div')].map(card => [...card.children].map(item => item.textContent?.replace(/ /g, ' ')))
+    expect(cards).toEqual([
+      ['CO₂-Einsparung heute', '4,6 kg', '12 kWh · Faktor 380 g/kWh'],
+      ['CO₂-Einsparung diesen Monat', '120,4 kg', '330 kWh · gemessen, Ø 365 g/kWh'],
+      ['CO₂-Einsparung dieses Jahr', '1,52 t', '4.100 kWh · 42 % gemessen, Rest Faktor'],
+    ])
+  })
+
+  it('loads month values again once the backend answers after a failed request instead of waiting five minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(NOW)
+      const layout = [{ id: 'consumption', period: 'month', consumer: 'total' }]
+      const { values } = tileValues(layout, { month: { total: { total: { kwh: 80, cost_eur: 20, cost_available: true } } } })
+      let fail = true
+      const request = vi.fn(async () => { if (fail) throw new Error('timeout'); return { layout, values } })
+      const page = open(base({ overview: { layout } }), 'de', request as unknown as BackendRequest)
+      await flush()
+      const tile = () => [...root.querySelectorAll('.overview-kpis > div > *')].map(item => item.textContent)
+      expect(tile()).toEqual(['Verbrauch diesen Monat', '—', 'Noch keine Werte'])
+      // Snapshots right after the failure do not repeat the request at once.
+      fail = false
+      vi.setSystemTime(NOW + 5_000)
+      await page.update({ live: { ...base().live, time: at(0.01) } })
+      expect(request).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(NOW + 20_000)
+      await page.update({ live: { ...base().live, time: at(0.02) } })
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(tile()).toEqual(['Verbrauch diesen Monat', '80 kWh', 'Gesamtverbrauch'])
+      // After a successful load, further snapshots leave the five-minute reload in charge.
+      vi.setSystemTime(NOW + 60_000)
+      await page.update({ live: { ...base().live, time: at(0.03) } })
+      expect(request).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("shows missing month values without guessing and asks nothing for a layout of today's tiles", async () => {
+    const failing = vi.fn(async () => { throw new Error('report_unavailable') })
+    open(base({ overview: { layout: [{ id: 'consumption', period: 'month', consumer: 'total' }] } }), 'de', failing as unknown as BackendRequest)
+    await flush()
+    expect([...root.querySelectorAll('.overview-kpis > div > *')].map(item => item.textContent)).toEqual(['Verbrauch diesen Monat', '—', 'Noch keine Werte'])
+    expect(root.querySelector('#flow-panel, .flow-panel')).toBeNull()
+    reset()
+    const quiet = vi.fn(async () => ({}))
+    open(base({ overview: { layout: [{ id: 'grid' }, { id: 'savings', period: 'day', consumer: 'total' }] } }), 'de', quiet as unknown as BackendRequest)
+    await flush()
+    expect(quiet).not.toHaveBeenCalled()
+  })
+
+  it('places plan segments by time, so many short EOS changes cannot push the plan before now', async () => {
+    const timeline = [{ start: NOW - 3 * HOUR, end: NOW, mode: 'SELF_CONSUMPTION', kind: 'history' }]
+    for (let index = 0; index < 48; index++) timeline.push({ start: NOW + index * 15 * 60_000, end: NOW + (index + 1) * 15 * 60_000, mode: index % 2 ? 'NON_EXPORT' : 'FORCED_CHARGE', kind: 'plan' })
+    open(base({ mode_timeline: { battery: timeline } }))
+    await flush()
+    const span = 15 * HOUR
+    const segments = [...root.querySelectorAll<HTMLElement>('.plan-track .mode-segment')].map(item => [Number(item.style.getPropertyValue('--start')), Number(item.style.getPropertyValue('--duration'))])
+    expect(segments).toHaveLength(49)
+    expect(segments[0]).toEqual([0, 3 * HOUR / span])
+    segments.slice(1).forEach(([start, duration], index) => {
+      expect(Math.abs(start! - (3 * HOUR + index * 15 * 60_000) / span)).toBeLessThan(1e-12)
+      expect(Math.abs(duration! - 15 * 60_000 / span)).toBeLessThan(1e-12)
+    })
+    expect(parseFloat(root.querySelector<HTMLElement>('.plan-now')?.style.left ?? '')).toBe(20)
+    root.querySelectorAll<HTMLButtonElement>('.plan-track .mode-segment')[0]?.click()
+    await flush()
+    expect(root.querySelector('#plan-panel .mode-detail')?.textContent).toMatch(/Eigenverbrauch$/)
+  })
+
+  it('names a planned interval by what the battery does, not by the EOS mode alone (#146)', async () => {
+    // NON_EXPORT at night only forbids export: the forecast shows no PV and no battery power.
+    open(base({ mode_timeline: { battery: [
+      { start: NOW - 3 * HOUR, end: NOW, mode: 'SELF_CONSUMPTION', kind: 'history' },
+      { start: NOW, end: NOW + 6 * HOUR, mode: 'NON_EXPORT', kind: 'plan', effect: 'hold' },
+      { start: NOW + 6 * HOUR, end: NOW + 8 * HOUR, mode: 'FORCED_CHARGE', kind: 'plan', effect: 'charge_grid' },
+    ] } }))
+    await flush()
+    const labels = [...root.querySelectorAll('.plan-track .mode-segment')].map(item => item.textContent?.trim())
+    expect(labels).toEqual(['Eigenverbrauch', 'Hält Ladestand', 'Netzladen'])
+    // The legend still explains the colours, i.e. the EOS modes.
+    expect([...root.querySelectorAll('#plan-panel .mode-legend span')].map(item => item.textContent)).toEqual(['Eigenverbrauch', 'PV-Laden', 'Netzladen'])
+    root.querySelectorAll<HTMLButtonElement>('.plan-track .mode-segment')[1]?.click()
+    await flush()
+    expect(root.querySelector('#plan-panel .mode-detail')?.textContent).toMatch(/^Plan · .* · Speicher hält seinen Ladestand \(EOS-Modus: PV-Laden\)$/)
+  })
+
+  it('reads upcoming battery and car changes as everyday sentences with time and price', async () => {
+    for (const code of ['de', 'en'] as const) {
+      reset()
+      const data = { live: { battery_mode: 'NON_EXPORT', car_mode: 'IDLE' }, features: { car: true }, vehicle_name: 'E-Auto',
+        forecast: [{ time: at(0), end: at(6), price: 30.4 }, { time: at(6), end: at(30), price: 24.1 }],
+        plan: { battery: [{ time: at(1), mode: 'SELF_CONSUMPTION' }, { time: at(2), mode: 'SELF_CONSUMPTION' }, { time: at(8), mode: 'FORCED_CHARGE' }], car: [{ time: at(9), mode: 'FORCED_CHARGE' }] } }
+      const { messages } = open(base({ ...data, plan_events: backend('planEvents', data, { now: NOW }) }), code)
+      await flush()
+      const rows = [...root.querySelectorAll('.next-details .row')].map(row => row.textContent ?? '')
+      expect(rows).toHaveLength(3)
+      expect(rows[0]).toContain(messages['plan_event.battery_SELF_CONSUMPTION'])
+      expect(rows[0]).toContain(code === 'de' ? '30,4 ct/kWh' : '30.4 ct/kWh')
+      expect(rows[1]).toContain(messages['plan_event.battery_FORCED_CHARGE'])
+      expect(rows[2]).toContain('E-Auto')
+      expect(root.querySelector('.next-details summary .tag')?.textContent).toBe('3')
+    }
+  })
+
+  it('names what the battery does from the forecast and keeps the EOS mode as detail', async () => {
+    const forecast = [{ time: at(0), end: at(1), price: 28.1, battery: 2600, solar: 0 }, { time: at(1), end: at(3), price: 28.4, battery: 0, solar: 0 }]
+    const data = { live: { battery_mode: 'FORCED_CHARGE' }, features: { car: true }, forecast, plan: { battery: [{ time: at(1), mode: 'NON_EXPORT' }] } }
+    const { messages, text } = open(base({ ...data, plan_events: backend('planEvents', data, { now: NOW }) }))
+    await flush()
+    expect(text('.next-details .row b')).toBe(messages['plan_event.effect_hold'])
+    expect(text('.next-details .row small')).toContain('PV-Laden')
+  })
+
+  it('stays calm without a plan and remembers a collapsed event list per viewer', async () => {
+    const { text, messages } = open(base({ plan_events: [] }))
+    await flush()
+    expect(text('#plan-panel > .footnote')).toBe(messages['plan.no_valid'])
+    expect(text('.next-details .list')).toBe(messages['status.no_next_mode'])
+    const details = root.querySelector<HTMLDetailsElement>('.next-details')!
+    expect(details.open).toBe(true)
+    details.open = false
+    details.dispatchEvent(new Event('toggle'))
+    await flush()
+    expect(localStorage.getItem('eos-energiezentrale.next-events-open')).toBe('0')
+    reset()
+    open(base())
+    await flush()
+    expect(root.querySelector<HTMLDetailsElement>('.next-details')?.open).toBe(false)
+    localStorage.clear()
+  })
+
+  it('keeps working when the browser blocks storage', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })
+    open(base())
+    await flush()
+    const details = root.querySelector<HTMLDetailsElement>('.next-details')!
+    expect(details.open).toBe(true)
+    details.open = false
+    expect(() => details.dispatchEvent(new Event('toggle'))).not.toThrow()
+  })
+})
+
+describe('arranging the overview in place', () => {
+  const layout = [{ id: 'pv_today' }, { id: 'flow' }, { id: 'grid' }]
+  const consumers = [{ key: 'total' }, { key: 'house' }, { key: 'heat' }]
+  const month = { consumers: { heat: { total: { kwh: 120, cost_eur: 30, cost_available: true, average_price_ct: 25 } } } }
+  const items = () => [...root.querySelectorAll<HTMLElement>('[data-item]')].map(item => item.dataset['item'])
+  const click = async (selector: string) => {
+    root.querySelector<HTMLElement>(selector)?.click()
+    await flush()
+  }
+  const choose = async (name: string, value: string) => {
+    const select = root.querySelector<HTMLSelectElement>(`[name="${name}"]`)!
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flush()
+  }
+  const fire = async (key: string, type: string) => {
+    [...root.querySelectorAll<HTMLElement>('[data-item]')].find(item => item.dataset['item'] === key)?.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))
+    await flush()
+  }
+
+  it('shows the real tiles and blocks with tools, previews a new tile and saves the arrangement', async () => {
+    const calls: [string, Record<string, unknown>][] = []
+    const request = vi.fn(async (action: string, values: Record<string, unknown> = {}) => {
+      calls.push([action, values])
+      if (values['preview']) return tileValues(values['preview'] as Record<string, string>[], { month })
+      return values['layout'] ? { layout: values['layout'] } : {}
+    })
+    const page = open(base({ pv_today_kwh: 3, overview: { layout, default: layout, consumers } }), 'de', request as unknown as BackendRequest)
+    await flush()
+    // A pencil as in Home Assistant dashboards, named for screen readers and as tooltip.
+    const pencil = root.querySelector('[data-layout-action="edit"]')
+    expect(pencil?.getAttribute('href')).toBe('#overview/edit')
+    expect([pencil?.getAttribute('aria-label'), pencil?.getAttribute('title'), pencil?.textContent?.trim()]).toEqual(['Übersicht bearbeiten', 'Übersicht bearbeiten', ''])
+    expect(pencil?.querySelector('svg')).not.toBeNull()
+    expect(items()).toEqual([])
+    await page.edit(true)
+    expect(root.querySelector('[data-layout-action="edit"]')).toBeNull()
+    expect(items()).toEqual(['pv_today::', 'flow::', 'grid::'])
+    // The blocks show the real energy flow, but its links cannot be used while arranging.
+    expect(root.querySelector('.edit-block .flow-panel')).not.toBeNull()
+    expect(root.querySelector('.edit-block-body')?.hasAttribute('inert')).toBe(true)
+    expect(root.querySelector<HTMLButtonElement>('[data-layout-action="save"]')?.disabled).toBe(true)
+    // Moving with the keyboard: the grid tile moves before the flow and joins the first tile row.
+    await click('[data-item="grid::"] [data-layout-action="up"]')
+    expect(items()).toEqual(['pv_today::', 'grid::', 'flow::'])
+    expect([...root.querySelectorAll('.overview-kpis')][0]?.querySelectorAll('[data-item]')).toHaveLength(2)
+    // Dragging the flow onto the first tile places it at the top.
+    await fire('flow::', 'dragstart')
+    await fire('pv_today::', 'drop')
+    expect(items()).toEqual(['flow::', 'pv_today::', 'grid::'])
+    // A new tile shows its real value before saving.
+    await click('[data-layout-action="open-picker"]')
+    await choose('overview_kind', 'cost')
+    await choose('overview_period', 'month')
+    await choose('overview_consumer', 'heat')
+    await click('[data-layout-action="add"]')
+    await flush()
+    expect(calls.at(-1)).toEqual(['overview', { preview: [{ id: 'flow' }, { id: 'pv_today' }, { id: 'grid' }, { id: 'cost', period: 'month', consumer: 'heat' }] }])
+    const added = [...root.querySelectorAll<HTMLElement>('[data-item]')].find(item => item.dataset['item'] === 'cost:month:heat')
+    expect([...(added?.children ?? [])].slice(0, 3).map(item => item.textContent?.replace(/ /g, ' '))).toEqual(['Kosten diesen Monat · Wärmepumpe', '30,00 €', 'Ø 25 ct/kWh'])
+    expect(root.querySelector('[data-layout-action="open-picker"]')).not.toBeNull()
+    await click('[data-item="pv_today::"] [data-layout-action="remove"]')
+    expect(root.querySelector('#overview-layout-status')?.textContent).toBe('Ungespeicherte Änderungen an der Anordnung.')
+    await click('[data-layout-action="save"]')
+    expect(calls.find(([, values]) => values['layout'])).toEqual(['overview', { layout: [{ id: 'flow' }, { id: 'grid' }, { id: 'cost', period: 'month', consumer: 'heat' }] }])
+    expect(location.hash).toBe('#overview')
+  })
+
+  it('cancels without saving and restores the stored arrangement', async () => {
+    const request = vi.fn(async () => ({}))
+    const page = open(base({ overview: { layout, default: [{ id: 'flow' }], consumers } }), 'de', request as unknown as BackendRequest)
+    await page.edit(true)
+    await click('[data-item="flow::"] [data-layout-action="remove"]')
+    expect(items()).toEqual(['pv_today::', 'grid::'])
+    await click('[data-layout-action="reset"]')
+    expect(items()).toEqual(['flow::'])
+    await click('[data-layout-action="cancel"]')
+    expect(location.hash).toBe('#overview')
+    await page.edit(false)
+    expect(request).not.toHaveBeenCalledWith('overview', expect.objectContaining({ layout: expect.anything() }))
+    await page.edit(true)
+    expect(items()).toEqual(['pv_today::', 'flow::', 'grid::'])
+  })
+})

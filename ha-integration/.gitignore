@@ -1,0 +1,20 @@
+.venv/
+.semgrep-native/
+__pycache__/
+*/__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.test-*/
+release-notes.md
+.venv-before-repair-*/
+
+.security-results/
+
+# Frontend: dependencies and the built Vue bundle (npm run build in frontend/)
+frontend/node_modules/
+custom_components/eos_energiezentrale/panel/web/vue/
+
+# Local Claude Code settings may contain personal permissions
+.claude/settings.local.json

@@ -1,0 +1,10 @@
+{
+ "status": "alive",
+ "pid": 1234,
+ "started_at": "2026-12-13T09:16:39.876417Z",
+ "version": "0.4.0.dev2612121932233840",
+ "energy-management": {
+  "start_datetime": "2026-12-14T00:00:00Z",
+  "last_run_datetime": "2026-12-14T00:18:48.088333Z"
+ }
+}

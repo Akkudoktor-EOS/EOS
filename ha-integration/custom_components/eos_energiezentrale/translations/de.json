@@ -1,0 +1,1541 @@
+{
+  "title": "EOS Energiezentrale",
+  "config": {
+    "step": {
+      "user": {
+        "title": "EOS-Verbindung",
+        "data": {
+          "eos_url": "EOS-API-Basisadresse",
+          "eos_timeout_s": "Wartezeit auf EOS-Antworten (Sekunden, 3–60)",
+          "language": "Panel-Sprache",
+          "battery_resource": "EOS-Speicherressource",
+          "vehicle_resource": "EOS-Fahrzeugressource (nur mit E-Auto erforderlich)",
+          "vehicle_resources": "EOS-Ressourcen der konfigurierten Fahrzeuge"
+        },
+        "description": "Alle Fahrzeuge nutzen diese EOS-Verbindung. Fahrzeuge unter Inbetriebnahme → Geräte hinzufügen oder entfernen. Bei einer Fahrzeugliste hier jedem Fahrzeug eine eigene, bereits in EOS vorhandene Ressource zuordnen; die Zuordnung wird auch im Gerät gespeichert. Ohne Liste gilt die Einzelkonfiguration. EOS-Gerätedefinitionen werden nicht angelegt. Ohne E-Auto bzw. Wallbox (Typ none) darf die Fahrzeugressource leer bleiben. Jedes konfigurierte Fahrzeug benötigt weiterhin eine eigene EOS-Ressource."
+      },
+      "sensors": {
+        "title": "Quellsensoren",
+        "data": {
+          "pv_entity": "PV-Leistung",
+          "house_entity": "Gesamter Hausverbrauch einschließlich Auto und Wärmepumpe",
+          "grid_entity": "Netzleistung (positiv = Bezug)",
+          "heat_entity": "Wärmepumpe (optional; leer = nicht vorhanden)",
+          "price_entity": "Bezugspreis (optional; leer = Plugin oder EOS)",
+          "co2_entity": "CO2-Intensität Netzstrom (optional, z. B. Electricity Maps; leer = fester Faktor)",
+          "car_soc_entity": "E-Auto-SoC (optional)",
+          "car_soc_scale": "Fahrzeug-SoC-Einheit",
+          "car_range_entity": "E-Auto-Reichweite (optional)",
+          "heat_load_entity": "Wärmepumpe: Leistungsauslastung (optional)",
+          "heat_load_scale": "Skalierung der Auslastung",
+          "weather_entity": "Wetter (optional; leer = automatische Auswahl)",
+          "backup_mode_entity": "Notstromstatus (optional; leer = automatisch)",
+          "backup_active_state": "Zustand für Notstrombetrieb",
+          "backup_inactive_state": "Zustand für Netzbetrieb"
+        },
+        "description": "Sensoren haben Vorrang. Leere Felder werden durch Messwerte eines eingerichteten Plugins versorgt, sofern dieses sie anbietet. Beim Bezugspreis wird ohne Sensor oder Plugin automatisch der aktuelle EOS-Preis einschließlich konfigurierter Aufschläge gelesen. Für andere fehlende Quellen zeigt das Panel einen Konfigurationshinweis. Wärmepumpe und Fahrzeug bleiben optional."
+      },
+      "hardware": {
+        "title": "Hardware-Treiber",
+        "data": {
+          "battery_type": "Speichertreiber",
+          "battery_parameters": "Speicher-Entitäten (JSON)",
+          "wallbox_type": "Wallbox-Typ (none = kein E-Auto)",
+          "wallbox_parameters": "Wallbox-Entitäten (JSON)",
+          "vehicle_name": "Fahrzeugname",
+          "vehicles": "Mehrere Fahrzeuge / Wallboxen (JSON-Liste, [] = Einzelkonfiguration)"
+        }
+      },
+      "limits": {
+        "title": "Technische Grenzen",
+        "data": {
+          "capacity_wh": "Fahrzeugkapazität (Wh)",
+          "charging_efficiency": "Fahrzeug-Ladewirkungsgrad (0–1)",
+          "grid_limit_w": "Netzbezugsgrenze (W)",
+          "battery_charge_w": "Speicher-Ladebasis (W)",
+          "battery_discharge_w": "Speicher-Entladebasis (W)",
+          "allow_battery_export": "Speichereinspeisung erlauben",
+          "allow_backup_ev_charging": "Manuelles E-Auto-Laden im Notstrom erlauben (EOS bleibt pausiert)",
+          "max_current_a": "Maximaler Ladestrom (A)",
+          "max_phases": "Ladephasen des Fahrzeugs (1 = einphasiges Ladegerät im Auto, 3)",
+          "phase_wait_s": "Stabilitätswartezeit Phasenwechsel (s)",
+          "regulation_interval_s": "Vorgabe Regelintervall (s)",
+          "display_hold_s": "Letzte Messwerte anzeigen für (Sekunden; nur Anzeige)",
+          "sensor_alignment_s": "Zeitversatz der Anzeige-Messwerte (Sekunden)",
+          "command_settle_s": "Wartefrist auf Messungen nach Ladebefehl (Sekunden)",
+          "display_transition_s": "Anzeigesprung bei verzögerter Autoleistung zurückhalten (Sekunden)",
+          "pv_peak_w": "PV-Bezugsleistung für den Ring (W)",
+          "vehicle_match_window_s": "Zeitfenster Fahrzeugerkennung (s)"
+        },
+        "data_description": {
+          "vehicle_match_window_s": "Höchster Abstand zwischen „eingesteckt“ an Wallbox und Fahrzeug für eine automatische Zuordnung.",
+          "battery_charge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Ladeleistungen der Geräte verwendet.",
+          "battery_discharge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Entladeleistungen der Geräte verwendet."
+        }
+      },
+      "history": {
+        "title": "InfluxDB-Verlauf (optional)",
+        "data": {
+          "influx_url": "InfluxDB-Adresse (leer = deaktiviert)",
+          "influx_database": "InfluxDB-Datenbank",
+          "influx_user": "InfluxDB-Lesebenutzer",
+          "influx_password": "InfluxDB-Passwort",
+          "influx_password_env": "Umgebungsvariable für InfluxDB-Passwort (optional)"
+        }
+      },
+      "hardware_parameters": {
+        "title": "Plugin konfigurieren",
+        "description": "Die Felder werden von den ausgewählten Plugins definiert.",
+        "data": {
+          "battery_parameters": "Speicher / Wechselrichter",
+          "wallbox_parameters": "Wallbox"
+        }
+      },
+      "devices": {
+        "title": "Geräte und Plugins",
+        "description": "Vorhandene Geräte zum Bearbeiten auswählen oder ein weiteres Gerät hinzufügen.",
+        "menu_options": {
+          "device_add": "Gerät hinzufügen",
+          "device_done": "Weiter"
+        }
+      },
+      "device_add": {
+        "title": "Gerät hinzufügen",
+        "data": {
+          "kind": "Geräteart"
+        }
+      },
+      "device_edit": {
+        "title": "Gerät bearbeiten",
+        "data": {
+          "device_id": "Gerät"
+        }
+      },
+      "device_remove": {
+        "title": "Gerät entfernen",
+        "data": {
+          "device_id": "Gerät"
+        }
+      },
+      "device_plugin": {
+        "title": "Gerät bearbeiten",
+        "data": {
+          "plugin": "Plugin",
+          "remove_device": "Dieses Gerät entfernen"
+        }
+      },
+      "device_parameters": {
+        "title": "Gerät konfigurieren",
+        "description": "Bei mehreren Speichern sind Kapazität und Leistungsgrenzen je Gerät erforderlich; EOS erhält deren Summen als einen Speicher. Die Speichergruppe bleibt eine Näherung für EOS. Nur ein Gerät darf den gemeinsamen Netzzähler liefern. Für weitere Geräte den Dialog erneut öffnen. Eine neue ID beim Hinzufügen vergeben; beim Bearbeiten beibehalten.",
+        "data": {
+          "id": "Stabile Geräte-ID",
+          "name": "Gerätename",
+          "grid_source": "Dieses Gerät liefert den gemeinsamen Netzanschlusswert",
+          "capacity_wh": "Speicherkapazität (Wh; 0: unbekannt / nur Einzelspeicher)",
+          "charge_w": "Maximale Ladeleistung dieses Speichers (W)",
+          "discharge_w": "Maximale Entladeleistung dieses Speichers (W)",
+          "parameters": "Plugin-Einstellungen"
+        }
+      },
+      "device_delete": {
+        "title": "Gerät entfernen",
+        "description": "Soll {device} aus der Konfiguration entfernt werden?",
+        "data": {
+          "confirm": "Entfernen bestätigen"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "EOS-Verbindung fehlgeschlagen",
+      "invalid_config": "Adressen, Grenzen und Treiberparameter prüfen",
+      "victron_host": "GX-Hostname / IP: einen gültigen Hostnamen oder eine IP-Adresse ohne http://, Pfad oder Port eingeben.",
+      "victron_port": "GX-Modbus-TCP-Port: eine ganze Zahl von 1 bis 65535 eingeben (Standard: 502).",
+      "victron_phases": "Systemphasen: 1 oder 3 auswählen.",
+      "victron_max_charge_current": "Erlaubter Ladestrom: eine ganze Zahl von 1 bis 32766 A DC eingeben.",
+      "victron_max_discharge_power": "Erlaubte Wechselrichterleistung: 10 bis 327660 W in 10-W-Schritten eingeben.",
+      "victron_release_setpoint": "Nativer Netzsollwert bei Rückgabe: eine ganze Zahl von -1000000 bis 1000000 W eingeben.",
+      "victron_release_charge_current": "Nativer Ladestrom bei Rückgabe: bei aktivierter ESS-Steuerung erforderlich. Eine ganze Zahl von -1 bis 32766 A DC eingeben; -1 bedeutet unbegrenzt.",
+      "victron_release_discharge_power": "Native Wechselrichtergrenze bei Rückgabe: bei aktivierter ESS-Steuerung erforderlich. Einen endlichen Wert von 0 bis 327660 W in 10-W-Schritten eingeben.",
+      "victron_charge_efficiency": "AC/DC-Ladewirkungsgrad: eine Zahl von 0,1 bis 1 eingeben (z. B. 0,95 für 95 %).",
+      "victron_discharge_efficiency": "DC/AC-Entladewirkungsgrad: eine Zahl von 0,1 bis 1 eingeben (z. B. 0,95 für 95 %).",
+      "victron_parameters": "Victron-Parameter enthalten unbekannte Felder oder sind kein gültiges Konfigurationsobjekt.",
+      "victron_grid_meter_enabled": "Gemeinsame Netz- und Verbrauchsmessungen bereitstellen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_read_consumption": "Gesamten AC-Verbrauch auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_dc_pv_enabled": "DC-gekoppelte PV auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_ac_pv_input_enabled": "AC-PV am Netzeingang auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_ac_pv_output_enabled": "AC-PV am Wechselrichterausgang auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_control_enabled": "ESS-Mode-2-Steuerung aktivieren (DVCC erforderlich): eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_grid_discharge_supported": "Erzwungene Speichereinspeisung erlauben: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_legacy_control_enabled": "Legacy-ESS-Steuerung: Eine gültige Ein-/Aus-Auswahl verwenden und Dynamic ESS am GX als ausgeschaltet bestätigen.",
+      "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang."
+    },
+    "abort": {
+      "already_configured": "Bereits eingerichtet",
+      "invalid_plugin": "Plugin nicht verfügbar oder ungültig.",
+      "no_devices": "Keine Geräte eingerichtet.",
+      "use_device_manager": "Diese Anlage nutzt die Geräteliste. Bitte unter Geräte das gewünschte Gerät bearbeiten."
+    }
+  },
+  "options": {
+    "step": {
+      "connection": {
+        "title": "EOS-Verbindung",
+        "data": {
+          "eos_url": "EOS-API-Basisadresse",
+          "eos_timeout_s": "Wartezeit auf EOS-Antworten (Sekunden, 3–60)",
+          "language": "Panel-Sprache",
+          "battery_resource": "EOS-Speicherressource",
+          "vehicle_resource": "EOS-Fahrzeugressource (nur mit E-Auto erforderlich)",
+          "vehicle_resources": "EOS-Ressourcen der konfigurierten Fahrzeuge"
+        },
+        "description": "Alle Fahrzeuge nutzen diese EOS-Verbindung. Fahrzeuge unter Inbetriebnahme → Geräte hinzufügen oder entfernen. Bei einer Fahrzeugliste hier jedem Fahrzeug eine eigene, bereits in EOS vorhandene Ressource zuordnen; die Zuordnung wird auch im Gerät gespeichert. Ohne Liste gilt die Einzelkonfiguration. EOS-Gerätedefinitionen werden nicht angelegt. Ohne E-Auto bzw. Wallbox (Typ none) darf die Fahrzeugressource leer bleiben. Jedes konfigurierte Fahrzeug benötigt weiterhin eine eigene EOS-Ressource."
+      },
+      "sensors": {
+        "title": "Quellsensoren",
+        "data": {
+          "pv_entity": "PV-Leistung",
+          "house_entity": "Gesamter Hausverbrauch einschließlich Auto und Wärmepumpe",
+          "grid_entity": "Netzleistung (positiv = Bezug)",
+          "heat_entity": "Wärmepumpe (optional; leer = nicht vorhanden)",
+          "price_entity": "Bezugspreis (optional; leer = Plugin oder EOS)",
+          "co2_entity": "CO2-Intensität Netzstrom (optional, z. B. Electricity Maps; leer = fester Faktor)",
+          "car_soc_entity": "E-Auto-SoC (optional)",
+          "car_soc_scale": "Fahrzeug-SoC-Einheit",
+          "car_range_entity": "E-Auto-Reichweite (optional)",
+          "heat_load_entity": "Wärmepumpe: Leistungsauslastung (optional)",
+          "heat_load_scale": "Skalierung der Auslastung",
+          "weather_entity": "Wetter (optional; leer = automatische Auswahl)",
+          "backup_mode_entity": "Notstromstatus (optional; leer = automatisch)",
+          "backup_active_state": "Zustand für Notstrombetrieb",
+          "backup_inactive_state": "Zustand für Netzbetrieb"
+        },
+        "description": "Sensoren haben Vorrang. Leere Felder werden durch Messwerte eines eingerichteten Plugins versorgt, sofern dieses sie anbietet. Beim Bezugspreis wird ohne Sensor oder Plugin automatisch der aktuelle EOS-Preis einschließlich konfigurierter Aufschläge gelesen. Für andere fehlende Quellen zeigt das Panel einen Konfigurationshinweis. Wärmepumpe und Fahrzeug bleiben optional."
+      },
+      "hardware": {
+        "title": "Hardware-Treiber",
+        "data": {
+          "battery_type": "Speichertreiber",
+          "battery_parameters": "Speicher-Entitäten (JSON)",
+          "wallbox_type": "Wallbox-Typ (none = kein E-Auto)",
+          "wallbox_parameters": "Wallbox-Entitäten (JSON)",
+          "vehicle_name": "Fahrzeugname",
+          "vehicles": "Mehrere Fahrzeuge / Wallboxen (JSON-Liste, [] = Einzelkonfiguration)"
+        }
+      },
+      "limits": {
+        "title": "Technische Grenzen",
+        "data": {
+          "capacity_wh": "Fahrzeugkapazität (Wh)",
+          "charging_efficiency": "Fahrzeug-Ladewirkungsgrad (0–1)",
+          "grid_limit_w": "Netzbezugsgrenze (W)",
+          "battery_charge_w": "Speicher-Ladebasis (W)",
+          "battery_discharge_w": "Speicher-Entladebasis (W)",
+          "allow_battery_export": "Speichereinspeisung erlauben",
+          "allow_backup_ev_charging": "Manuelles E-Auto-Laden im Notstrom erlauben (EOS bleibt pausiert)",
+          "max_current_a": "Maximaler Ladestrom (A)",
+          "max_phases": "Ladephasen des Fahrzeugs (1 = einphasiges Ladegerät im Auto, 3)",
+          "phase_wait_s": "Stabilitätswartezeit Phasenwechsel (s)",
+          "regulation_interval_s": "Vorgabe Regelintervall (s)",
+          "display_hold_s": "Letzte Messwerte anzeigen für (Sekunden; nur Anzeige)",
+          "sensor_alignment_s": "Zeitversatz der Anzeige-Messwerte (Sekunden)",
+          "command_settle_s": "Wartefrist auf Messungen nach Ladebefehl (Sekunden)",
+          "display_transition_s": "Anzeigesprung bei verzögerter Autoleistung zurückhalten (Sekunden)",
+          "pv_peak_w": "PV-Bezugsleistung für den Ring (W)",
+          "vehicle_match_window_s": "Zeitfenster Fahrzeugerkennung (s)"
+        },
+        "data_description": {
+          "vehicle_match_window_s": "Höchster Abstand zwischen „eingesteckt“ an Wallbox und Fahrzeug für eine automatische Zuordnung.",
+          "battery_charge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Ladeleistungen der Geräte verwendet.",
+          "battery_discharge_w": "Gilt für einen einzelnen Speicher. Bei mehreren Speichern wird die Summe der Entladeleistungen der Geräte verwendet."
+        }
+      },
+      "history": {
+        "title": "InfluxDB-Verlauf (optional)",
+        "data": {
+          "influx_url": "InfluxDB-Adresse (leer = deaktiviert)",
+          "influx_database": "InfluxDB-Datenbank",
+          "influx_user": "InfluxDB-Lesebenutzer",
+          "influx_password": "InfluxDB-Passwort",
+          "influx_password_env": "Umgebungsvariable für InfluxDB-Passwort (optional)"
+        }
+      },
+      "init": {
+        "title": "Inbetriebnahme",
+        "menu_options": {
+          "connection": "EOS-Verbindung",
+          "sensors": "Quellsensoren",
+          "hardware": "Geräte und Plugins",
+          "limits": "Technische Grenzen",
+          "history": "InfluxDB-Verlauf (optional)",
+          "vehicles": "Fahrzeuge und Wallboxen",
+          "devices": "Geräte"
+        }
+      },
+      "vehicles": {
+        "title": "Fahrzeuge und Wallboxen",
+        "menu_options": {
+          "vehicle_add": "Hinzufügen",
+          "vehicle_edit": "Bearbeiten",
+          "vehicle_remove": "Entfernen"
+        }
+      },
+      "vehicle_add": {
+        "title": "Fahrzeug hinzufügen",
+        "data": {
+          "vehicle_id": "Fahrzeug",
+          "id": "Stabile Fahrzeug-ID",
+          "name": "Fahrzeugname",
+          "resource": "EOS-Ressource",
+          "soc_entity": "SoC-Sensor (optional)",
+          "soc_scale": "SoC-Skalierung",
+          "range_entity": "Reichweitensensor (optional)",
+          "capacity_wh": "Kapazität (Wh)",
+          "charging_efficiency": "Ladewirkungsgrad",
+          "max_current_a": "Maximalstrom (A)",
+          "max_phases": "Ladephasen des Fahrzeugs (1 = einphasiges Ladegerät im Auto, 3)",
+          "wallbox_power": "Wallbox-Leistung",
+          "wallbox_status": "Wallbox-Status",
+          "wallbox_enable": "Ladefreigabe",
+          "wallbox_current": "Ladestromvorgabe",
+          "wallbox_phases": "Phasenanzahl",
+          "wallbox_parameters": "Plugin-Einstellungen",
+          "connected_entity": "Sensor „Fahrzeug eingesteckt“ (optional)"
+        },
+        "description": "Jeder Ladepunkt benötigt eigene Entitäten und eine bereits in EOS angelegte Ressource. Die stabile ID beim Bearbeiten beibehalten.",
+        "data_description": {
+          "connected_entity": "Meldet, ob das Fahrzeug selbst eingesteckt ist. Schaltet er innerhalb des Zeitfensters einer Wallbox ein, wird das Fahrzeug dieser Wallbox zugeordnet."
+        }
+      },
+      "vehicle_edit": {
+        "title": "Fahrzeug bearbeiten",
+        "data": {
+          "vehicle_id": "Fahrzeug",
+          "id": "Stabile Fahrzeug-ID",
+          "name": "Fahrzeugname",
+          "resource": "EOS-Ressource",
+          "soc_entity": "SoC-Sensor (optional)",
+          "soc_scale": "SoC-Skalierung",
+          "range_entity": "Reichweitensensor (optional)",
+          "capacity_wh": "Kapazität (Wh)",
+          "charging_efficiency": "Ladewirkungsgrad",
+          "max_current_a": "Maximalstrom (A)",
+          "max_phases": "Ladephasen des Fahrzeugs (1 = einphasiges Ladegerät im Auto, 3)",
+          "wallbox_power": "Wallbox-Leistung",
+          "wallbox_status": "Wallbox-Status",
+          "wallbox_enable": "Ladefreigabe",
+          "wallbox_current": "Ladestromvorgabe",
+          "wallbox_phases": "Phasenanzahl",
+          "connected_entity": "Sensor „Fahrzeug eingesteckt“ (optional)"
+        },
+        "description": "Jeder Ladepunkt benötigt eigene Entitäten und eine bereits in EOS angelegte Ressource. Die stabile ID beim Bearbeiten beibehalten.",
+        "data_description": {
+          "connected_entity": "Meldet, ob das Fahrzeug selbst eingesteckt ist. Schaltet er innerhalb des Zeitfensters einer Wallbox ein, wird das Fahrzeug dieser Wallbox zugeordnet."
+        }
+      },
+      "vehicle_remove": {
+        "title": "Fahrzeug entfernen",
+        "data": {
+          "vehicle_id": "Fahrzeug",
+          "id": "Stabile Fahrzeug-ID",
+          "name": "Fahrzeugname",
+          "resource": "EOS-Ressource",
+          "soc_entity": "SoC-Sensor (optional)",
+          "soc_scale": "SoC-Skalierung",
+          "range_entity": "Reichweitensensor (optional)",
+          "capacity_wh": "Kapazität (Wh)",
+          "charging_efficiency": "Ladewirkungsgrad",
+          "max_current_a": "Maximalstrom (A)",
+          "max_phases": "Ladephasen des Fahrzeugs (1 = einphasiges Ladegerät im Auto, 3)",
+          "wallbox_power": "Wallbox-Leistung",
+          "wallbox_status": "Wallbox-Status",
+          "wallbox_enable": "Ladefreigabe",
+          "wallbox_current": "Ladestromvorgabe",
+          "wallbox_phases": "Phasenanzahl",
+          "connected_entity": "Sensor „Fahrzeug eingesteckt“ (optional)"
+        },
+        "description": "Jeder Ladepunkt benötigt eigene Entitäten und eine bereits in EOS angelegte Ressource. Die stabile ID beim Bearbeiten beibehalten.",
+        "data_description": {
+          "connected_entity": "Meldet, ob das Fahrzeug selbst eingesteckt ist. Schaltet er innerhalb des Zeitfensters einer Wallbox ein, wird das Fahrzeug dieser Wallbox zugeordnet."
+        }
+      },
+      "hardware_parameters": {
+        "title": "Plugin konfigurieren",
+        "description": "Die Felder werden von den ausgewählten Plugins definiert.",
+        "data": {
+          "battery_parameters": "Speicher / Wechselrichter",
+          "wallbox_parameters": "Wallbox"
+        }
+      },
+      "vehicle_plugin": {
+        "title": "Wallbox-Plugin auswählen",
+        "data": {
+          "wallbox_type": "Wallbox-Plugin",
+          "remove_device": "Dieses Gerät entfernen"
+        }
+      },
+      "vehicle_parameters": {
+        "title": "Fahrzeug und Wallbox hinzufügen / bearbeiten",
+        "data": {
+          "vehicle_id": "Fahrzeug",
+          "id": "Stabile Fahrzeug-ID",
+          "name": "Fahrzeugname",
+          "resource": "EOS-Ressource",
+          "soc_entity": "SoC-Sensor (optional)",
+          "soc_scale": "SoC-Skalierung",
+          "range_entity": "Reichweitensensor (optional)",
+          "capacity_wh": "Kapazität (Wh)",
+          "charging_efficiency": "Ladewirkungsgrad",
+          "max_current_a": "Maximalstrom (A)",
+          "max_phases": "Ladephasen des Fahrzeugs (1 = einphasiges Ladegerät im Auto, 3)",
+          "wallbox_power": "Wallbox-Leistung",
+          "wallbox_status": "Wallbox-Status",
+          "wallbox_enable": "Ladefreigabe",
+          "wallbox_current": "Ladestromvorgabe",
+          "wallbox_phases": "Phasenanzahl",
+          "wallbox_parameters": "Plugin-Einstellungen",
+          "connected_entity": "Sensor „Fahrzeug eingesteckt“ (optional)"
+        },
+        "description": "Jeder Ladepunkt benötigt eigene Entitäten und eine bereits in EOS angelegte Ressource. Die stabile ID beim Bearbeiten beibehalten.",
+        "data_description": {
+          "connected_entity": "Meldet, ob das Fahrzeug selbst eingesteckt ist. Schaltet er innerhalb des Zeitfensters einer Wallbox ein, wird das Fahrzeug dieser Wallbox zugeordnet."
+        }
+      },
+      "devices": {
+        "title": "Geräte und Plugins",
+        "description": "Vorhandene Geräte zum Bearbeiten auswählen oder ein weiteres Gerät hinzufügen.",
+        "menu_options": {
+          "device_add": "Gerät hinzufügen"
+        }
+      },
+      "device_add": {
+        "title": "Gerät hinzufügen",
+        "data": {
+          "kind": "Geräteart"
+        }
+      },
+      "device_edit": {
+        "title": "Gerät bearbeiten",
+        "data": {
+          "device_id": "Gerät"
+        }
+      },
+      "device_remove": {
+        "title": "Gerät entfernen",
+        "data": {
+          "device_id": "Gerät"
+        }
+      },
+      "device_plugin": {
+        "title": "Gerät bearbeiten",
+        "data": {
+          "plugin": "Plugin",
+          "remove_device": "Dieses Gerät entfernen"
+        }
+      },
+      "device_parameters": {
+        "title": "Gerät konfigurieren",
+        "description": "Bei mehreren Speichern sind Kapazität und Leistungsgrenzen je Gerät erforderlich; EOS erhält deren Summen als einen Speicher. Die Speichergruppe bleibt eine Näherung für EOS. Nur ein Gerät darf den gemeinsamen Netzzähler liefern. Für weitere Geräte den Dialog erneut öffnen. Eine neue ID beim Hinzufügen vergeben; beim Bearbeiten beibehalten.",
+        "data": {
+          "id": "Stabile Geräte-ID",
+          "name": "Gerätename",
+          "grid_source": "Dieses Gerät liefert den gemeinsamen Netzanschlusswert",
+          "capacity_wh": "Speicherkapazität (Wh; 0: unbekannt / nur Einzelspeicher)",
+          "charge_w": "Maximale Ladeleistung dieses Speichers (W)",
+          "discharge_w": "Maximale Entladeleistung dieses Speichers (W)",
+          "parameters": "Plugin-Einstellungen"
+        }
+      },
+      "device_delete": {
+        "title": "Gerät entfernen",
+        "description": "Soll {device} aus der Konfiguration entfernt werden?",
+        "data": {
+          "confirm": "Entfernen bestätigen"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "EOS-Verbindung fehlgeschlagen",
+      "invalid_config": "Adressen, Grenzen und Treiberparameter prüfen",
+      "victron_host": "GX-Hostname / IP: einen gültigen Hostnamen oder eine IP-Adresse ohne http://, Pfad oder Port eingeben.",
+      "victron_port": "GX-Modbus-TCP-Port: eine ganze Zahl von 1 bis 65535 eingeben (Standard: 502).",
+      "victron_phases": "Systemphasen: 1 oder 3 auswählen.",
+      "victron_max_charge_current": "Erlaubter Ladestrom: eine ganze Zahl von 1 bis 32766 A DC eingeben.",
+      "victron_max_discharge_power": "Erlaubte Wechselrichterleistung: 10 bis 327660 W in 10-W-Schritten eingeben.",
+      "victron_release_setpoint": "Nativer Netzsollwert bei Rückgabe: eine ganze Zahl von -1000000 bis 1000000 W eingeben.",
+      "victron_release_charge_current": "Nativer Ladestrom bei Rückgabe: bei aktivierter ESS-Steuerung erforderlich. Eine ganze Zahl von -1 bis 32766 A DC eingeben; -1 bedeutet unbegrenzt.",
+      "victron_release_discharge_power": "Native Wechselrichtergrenze bei Rückgabe: bei aktivierter ESS-Steuerung erforderlich. Einen endlichen Wert von 0 bis 327660 W in 10-W-Schritten eingeben.",
+      "victron_charge_efficiency": "AC/DC-Ladewirkungsgrad: eine Zahl von 0,1 bis 1 eingeben (z. B. 0,95 für 95 %).",
+      "victron_discharge_efficiency": "DC/AC-Entladewirkungsgrad: eine Zahl von 0,1 bis 1 eingeben (z. B. 0,95 für 95 %).",
+      "victron_parameters": "Victron-Parameter enthalten unbekannte Felder oder sind kein gültiges Konfigurationsobjekt.",
+      "victron_grid_meter_enabled": "Gemeinsame Netz- und Verbrauchsmessungen bereitstellen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_read_consumption": "Gesamten AC-Verbrauch auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_dc_pv_enabled": "DC-gekoppelte PV auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_ac_pv_input_enabled": "AC-PV am Netzeingang auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_ac_pv_output_enabled": "AC-PV am Wechselrichterausgang auslesen: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_control_enabled": "ESS-Mode-2-Steuerung aktivieren (DVCC erforderlich): eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_grid_discharge_supported": "Erzwungene Speichereinspeisung erlauben: eine gültige Ein-/Aus-Auswahl verwenden.",
+      "victron_legacy_control_enabled": "Legacy-ESS-Steuerung: Eine gültige Ein-/Aus-Auswahl verwenden und Dynamic ESS am GX als ausgeschaltet bestätigen.",
+      "victron_firmware_version": "Eine gültige Venus-OS-Version eintragen, z. B. v3.66 oder v3.70~42. Leer lassen für automatische Erkennung bzw. die Standardannahme 3.50–3.69. Eine gelesene Version hat immer Vorrang."
+    },
+    "abort": {
+      "no_vehicles": "Kein Fahrzeug vorhanden",
+      "invalid_plugin": "Plugin nicht verfügbar oder ungültig.",
+      "no_devices": "Keine Geräte eingerichtet.",
+      "use_device_manager": "Diese Anlage nutzt die Geräteliste. Bitte unter Geräte das gewünschte Gerät bearbeiten.",
+      "wallbox_required": "Mindestens ein Fahrzeug braucht eine Wallbox."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "solar": {
+        "name": "Solarleistung"
+      },
+      "house": {
+        "name": "Haus ohne Auto und Wärmepumpe"
+      },
+      "heat": {
+        "name": "Wärmepumpenleistung"
+      },
+      "grid": {
+        "name": "Netzbezug / Einspeisung"
+      },
+      "car": {
+        "name": "{vehicle} Ladeleistung"
+      },
+      "battery": {
+        "name": "Speicher Laden / Entladen"
+      },
+      "battery_charge": {
+        "name": "Speicher-Ladeleistung"
+      },
+      "battery_discharge": {
+        "name": "Speicher-Entladeleistung"
+      },
+      "battery_soc": {
+        "name": "Speicher-SoC"
+      },
+      "car_soc": {
+        "name": "{vehicle} SoC"
+      },
+      "car_soc_factor": {
+        "name": "{vehicle} SoC-Faktor"
+      },
+      "price": {
+        "name": "Bezugspreis"
+      },
+      "battery_mode": {
+        "name": "EOS-Speichermodus"
+      },
+      "car_mode": {
+        "name": "EOS-Modus {vehicle}"
+      },
+      "car_status": {
+        "name": "{vehicle} Ladestatus"
+      },
+      "tile_consumption_day_total": {
+        "name": "Verbrauch heute"
+      },
+      "tile_consumption_day_house": {
+        "name": "Verbrauch heute Haushalt"
+      },
+      "tile_consumption_day_heat": {
+        "name": "Verbrauch heute Wärmepumpe"
+      },
+      "tile_consumption_day_car": {
+        "name": "Verbrauch heute E-Auto"
+      },
+      "tile_consumption_day_vehicle": {
+        "name": "Verbrauch heute {vehicle}"
+      },
+      "tile_consumption_month_total": {
+        "name": "Verbrauch diesen Monat"
+      },
+      "tile_consumption_month_house": {
+        "name": "Verbrauch diesen Monat Haushalt"
+      },
+      "tile_consumption_month_heat": {
+        "name": "Verbrauch diesen Monat Wärmepumpe"
+      },
+      "tile_consumption_month_car": {
+        "name": "Verbrauch diesen Monat E-Auto"
+      },
+      "tile_consumption_month_vehicle": {
+        "name": "Verbrauch diesen Monat {vehicle}"
+      },
+      "tile_consumption_year_total": {
+        "name": "Verbrauch dieses Jahr"
+      },
+      "tile_consumption_year_house": {
+        "name": "Verbrauch dieses Jahr Haushalt"
+      },
+      "tile_consumption_year_heat": {
+        "name": "Verbrauch dieses Jahr Wärmepumpe"
+      },
+      "tile_consumption_year_car": {
+        "name": "Verbrauch dieses Jahr E-Auto"
+      },
+      "tile_consumption_year_vehicle": {
+        "name": "Verbrauch dieses Jahr {vehicle}"
+      },
+      "tile_cost_day_total": {
+        "name": "Kosten heute"
+      },
+      "tile_cost_day_house": {
+        "name": "Kosten heute Haushalt"
+      },
+      "tile_cost_day_heat": {
+        "name": "Kosten heute Wärmepumpe"
+      },
+      "tile_cost_day_car": {
+        "name": "Kosten heute E-Auto"
+      },
+      "tile_cost_day_vehicle": {
+        "name": "Kosten heute {vehicle}"
+      },
+      "tile_cost_month_total": {
+        "name": "Kosten diesen Monat"
+      },
+      "tile_cost_month_house": {
+        "name": "Kosten diesen Monat Haushalt"
+      },
+      "tile_cost_month_heat": {
+        "name": "Kosten diesen Monat Wärmepumpe"
+      },
+      "tile_cost_month_car": {
+        "name": "Kosten diesen Monat E-Auto"
+      },
+      "tile_cost_month_vehicle": {
+        "name": "Kosten diesen Monat {vehicle}"
+      },
+      "tile_cost_year_total": {
+        "name": "Kosten dieses Jahr"
+      },
+      "tile_cost_year_house": {
+        "name": "Kosten dieses Jahr Haushalt"
+      },
+      "tile_cost_year_heat": {
+        "name": "Kosten dieses Jahr Wärmepumpe"
+      },
+      "tile_cost_year_car": {
+        "name": "Kosten dieses Jahr E-Auto"
+      },
+      "tile_cost_year_vehicle": {
+        "name": "Kosten dieses Jahr {vehicle}"
+      },
+      "tile_savings_day_total": {
+        "name": "Ersparnis heute"
+      },
+      "tile_savings_day_house": {
+        "name": "Ersparnis heute Haushalt"
+      },
+      "tile_savings_day_heat": {
+        "name": "Ersparnis heute Wärmepumpe"
+      },
+      "tile_savings_day_car": {
+        "name": "Ersparnis heute E-Auto"
+      },
+      "tile_savings_day_vehicle": {
+        "name": "Ersparnis heute {vehicle}"
+      },
+      "tile_savings_month_total": {
+        "name": "Ersparnis diesen Monat"
+      },
+      "tile_savings_month_house": {
+        "name": "Ersparnis diesen Monat Haushalt"
+      },
+      "tile_savings_month_heat": {
+        "name": "Ersparnis diesen Monat Wärmepumpe"
+      },
+      "tile_savings_month_car": {
+        "name": "Ersparnis diesen Monat E-Auto"
+      },
+      "tile_savings_month_vehicle": {
+        "name": "Ersparnis diesen Monat {vehicle}"
+      },
+      "tile_savings_year_total": {
+        "name": "Ersparnis dieses Jahr"
+      },
+      "tile_savings_year_house": {
+        "name": "Ersparnis dieses Jahr Haushalt"
+      },
+      "tile_savings_year_heat": {
+        "name": "Ersparnis dieses Jahr Wärmepumpe"
+      },
+      "tile_savings_year_car": {
+        "name": "Ersparnis dieses Jahr E-Auto"
+      },
+      "tile_savings_year_vehicle": {
+        "name": "Ersparnis dieses Jahr {vehicle}"
+      },
+      "tile_pv_energy_day": {
+        "name": "PV-Erzeugung heute"
+      },
+      "tile_pv_energy_month": {
+        "name": "PV-Erzeugung diesen Monat"
+      },
+      "tile_pv_energy_year": {
+        "name": "PV-Erzeugung dieses Jahr"
+      },
+      "tile_grid_energy_day": {
+        "name": "Netzbezug heute"
+      },
+      "tile_grid_energy_month": {
+        "name": "Netzbezug diesen Monat"
+      },
+      "tile_grid_energy_year": {
+        "name": "Netzbezug dieses Jahr"
+      },
+      "tile_grid_price_day": {
+        "name": "Ø Strompreis heute"
+      },
+      "tile_grid_price_month": {
+        "name": "Ø Strompreis diesen Monat"
+      },
+      "tile_grid_price_year": {
+        "name": "Ø Strompreis dieses Jahr"
+      },
+      "tile_grid_cost_day": {
+        "name": "Kosten Netzbezug heute"
+      },
+      "tile_grid_cost_month": {
+        "name": "Kosten Netzbezug diesen Monat"
+      },
+      "tile_grid_cost_year": {
+        "name": "Kosten Netzbezug dieses Jahr"
+      },
+      "tile_battery_energy_day": {
+        "name": "Energie aus Akku heute"
+      },
+      "tile_battery_energy_month": {
+        "name": "Energie aus Akku diesen Monat"
+      },
+      "tile_battery_energy_year": {
+        "name": "Energie aus Akku dieses Jahr"
+      },
+      "tile_battery_cost_day": {
+        "name": "Kosten Speicherentladung heute"
+      },
+      "tile_battery_cost_month": {
+        "name": "Kosten Speicherentladung diesen Monat"
+      },
+      "tile_battery_cost_year": {
+        "name": "Kosten Speicherentladung dieses Jahr"
+      },
+      "tile_autarky_day": {
+        "name": "Autarkie heute"
+      },
+      "tile_autarky_month": {
+        "name": "Autarkie diesen Monat"
+      },
+      "tile_autarky_year": {
+        "name": "Autarkie dieses Jahr"
+      },
+      "tile_self_consumption_day": {
+        "name": "Eigenverbrauchsquote heute"
+      },
+      "tile_self_consumption_month": {
+        "name": "Eigenverbrauchsquote diesen Monat"
+      },
+      "tile_self_consumption_year": {
+        "name": "Eigenverbrauchsquote dieses Jahr"
+      },
+      "tile_feed_in_day": {
+        "name": "Einspeisevergütung heute"
+      },
+      "tile_feed_in_month": {
+        "name": "Einspeisevergütung diesen Monat"
+      },
+      "tile_feed_in_year": {
+        "name": "Einspeisevergütung dieses Jahr"
+      },
+      "tile_net_cost_day": {
+        "name": "Netto-Stromkosten heute"
+      },
+      "tile_net_cost_month": {
+        "name": "Netto-Stromkosten diesen Monat"
+      },
+      "tile_net_cost_year": {
+        "name": "Netto-Stromkosten dieses Jahr"
+      },
+      "tile_savings_split_day": {
+        "name": "Ersparnis ohne Auto heute"
+      },
+      "tile_savings_split_month": {
+        "name": "Ersparnis ohne Auto diesen Monat"
+      },
+      "tile_savings_split_year": {
+        "name": "Ersparnis ohne Auto dieses Jahr"
+      },
+      "tile_cost_forecast_month": {
+        "name": "Kostenprognose diesen Monat"
+      },
+      "tile_cost_forecast_year": {
+        "name": "Kostenprognose dieses Jahr"
+      },
+      "tile_cost_compare_day": {
+        "name": "Kosten gestern"
+      },
+      "tile_cost_compare_month": {
+        "name": "Kosten Vormonat"
+      },
+      "tile_cost_compare_year": {
+        "name": "Kosten Vorjahr"
+      },
+      "tile_pv_today": {
+        "name": "PV heute"
+      },
+      "tile_cheapest_window": {
+        "name": "Günstigstes Netzfenster"
+      },
+      "tile_pv_tomorrow": {
+        "name": "PV-Prognose morgen"
+      },
+      "tile_next_event": {
+        "name": "Nächstes EOS-Ereignis"
+      },
+      "tile_battery_outlook": {
+        "name": "Speicher voll oder leer um"
+      },
+      "tile_vehicle_range_km": {
+        "name": "{vehicle} Reichweite"
+      },
+      "tile_vehicle_reached_at": {
+        "name": "{vehicle} Ladeziel erreicht um"
+      },
+      "house_total": {
+        "name": "Haus gesamt"
+      },
+      "tile_co2_savings_day": {
+        "name": "CO2-Einsparung heute"
+      },
+      "tile_co2_savings_month": {
+        "name": "CO2-Einsparung diesen Monat"
+      },
+      "tile_co2_savings_year": {
+        "name": "CO2-Einsparung dieses Jahr"
+      }
+    },
+    "switch": {
+      "control": {
+        "name": "Energiesteuerung"
+      },
+      "control_battery": {
+        "name": "Speichersteuerung"
+      },
+      "control_vehicle": {
+        "name": "E-Auto-Ladesteuerung"
+      },
+      "pv": {
+        "name": "PV-Überschussladen"
+      },
+      "fast": {
+        "name": "Schnellladen"
+      },
+      "battery_pv_start": {
+        "name": "Speichergestützter PV-Ladestart"
+      },
+      "battery_pv_support": {
+        "name": "Speicherunterstützung beim PV-Laden"
+      },
+      "phase_auto": {
+        "name": "Phasenautomatik"
+      }
+    },
+    "number": {
+      "battery_pv_surplus_w": {
+        "name": "PV-Ladestart Überschuss- und Defizitschwelle"
+      },
+      "battery_pv_min_soc": {
+        "name": "Hausspeicher-Untergrenze für PV-Ladestart"
+      },
+      "battery_pv_wait_s": {
+        "name": "Überschusswartezeit vor PV-Ladestart"
+      },
+      "target_soc": {
+        "name": "Standard-/Schnelllade-Ziel-SoC"
+      },
+      "pv_target_soc": {
+        "name": "PV-Ziel-SoC"
+      },
+      "reserve_w": {
+        "name": "PV-Einspeisereserve"
+      },
+      "regulation_interval_s": {
+        "name": "Regelintervall"
+      },
+      "battery_min_soc": {
+        "name": "Speicher Mindest-SoC"
+      },
+      "battery_max_soc": {
+        "name": "Speicher Maximal-SoC"
+      }
+    },
+    "select": {
+      "schedule": {
+        "name": "Abfahrtsplanung",
+        "state": {
+          "off": "Aus",
+          "once": "Einmalig",
+          "weekly": "Wöchentlich"
+        }
+      }
+    },
+    "text": {
+      "departure": {
+        "name": "Einmalige Abfahrt (ISO-Zeitstempel)"
+      },
+      "departure_time": {
+        "name": "Wiederkehrende Abfahrt (HH:MM)"
+      }
+    },
+    "binary_sensor": {
+      "backup_power": {
+        "name": "Notstrombetrieb"
+      },
+      "plan_current": {
+        "name": "EOS-Plan aktuell"
+      },
+      "problem": {
+        "name": "Reglerstörung"
+      },
+      "release_pending": {
+        "name": "Gerätefreigabe ausstehend"
+      },
+      "battery_limits_confirmed": {
+        "name": "EOS-Speichergrenzen bestätigt"
+      }
+    }
+  },
+  "selector": {
+    "device_kind": {
+      "options": {
+        "battery": "Speicher / Hybrid-Wechselrichter",
+        "inverter": "PV-Wechselrichter ohne Batterie",
+        "wallbox": "Wallbox mit Fahrzeug"
+      }
+    },
+    "plugin_battery_deye_modbus": {
+      "fields": {
+        "host": {
+          "name": "RS485-Gateway: Hostname / IP"
+        },
+        "port": {
+          "name": "Modbus-TCP-Gateway-Port"
+        },
+        "unit_id": {
+          "name": "Modbus-Adresse des Wechselrichters"
+        },
+        "grid_meter_enabled": {
+          "name": "Gemeinsamen Netzzähler bereitstellen"
+        },
+        "grid_meter_invert": {
+          "name": "Vorzeichen des Netzzählers umkehren"
+        },
+        "remote_control": {
+          "name": "Steuerung mit unterstützter Fernsteuerungs-Firmware aktivieren"
+        },
+        "grid_discharge_supported": {
+          "name": "Erzwungene Speichereinspeisung erlauben"
+        },
+        "minimum_soc": {
+          "name": "Zusätzlicher minimaler Geräte-SoC (%)"
+        },
+        "maximum_soc": {
+          "name": "Zusätzlicher maximaler Geräte-SoC (%)"
+        }
+      }
+    },
+    "plugin_battery_fronius": {
+      "fields": {
+        "mode": {
+          "name": "Betriebsmodus"
+        },
+        "soc": {
+          "name": "Speicher-SoC"
+        },
+        "charge_power": {
+          "name": "Ladeleistung"
+        },
+        "discharge_power": {
+          "name": "Entladeleistung"
+        },
+        "pv_limit": {
+          "name": "PV-Ladegrenze"
+        },
+        "discharge_limit": {
+          "name": "Entladegrenze"
+        },
+        "grid_charge": {
+          "name": "Netzladung"
+        },
+        "grid_discharge": {
+          "name": "Speichereinspeisung"
+        }
+      }
+    },
+    "plugin_battery_fronius_modbus": {
+      "fields": {
+        "host": {
+          "name": "Modbus-Hostname / IP"
+        },
+        "port": {
+          "name": "Modbus-TCP-Port"
+        },
+        "unit_id": {
+          "name": "Modbus-Unit-ID"
+        },
+        "grid_meter_enabled": {
+          "name": "Netzanschlusszähler auslesen"
+        },
+        "grid_meter_unit_id": {
+          "name": "Unit-ID des Netzzählers"
+        },
+        "grid_meter_host": {
+          "name": "Gateway-Hostname des Netzzählers (leer: Hauptwechselrichter)"
+        },
+        "grid_meter_port": {
+          "name": "Gateway-Port des Netzzählers (0: Port des Hauptwechselrichters)"
+        },
+        "grid_meter_invert": {
+          "name": "Vorzeichen des Netzzählers umkehren"
+        },
+        "grid_discharge_supported": {
+          "name": "Erzwungene Netzeinspeisung erlauben"
+        },
+        "battery_capacity_wh": {
+          "name": "Kapazität des Hauptspeichers (Wh; bei mehreren Speichern erforderlich)"
+        },
+        "additional_inverters": {
+          "name": "Weitere Wechselrichter (JSON-Objekt; siehe PLUGINS.md)"
+        },
+        "backup_detection_enabled": {
+          "name": "Notstrombetrieb über Solar API erkennen"
+        },
+        "backup_api_url": {
+          "name": "Solar-API-URL (leer: http://Modbus-Host)"
+        }
+      }
+    },
+    "plugin_battery_generic": {
+      "fields": {
+        "soc": {
+          "name": "Speicher-SoC"
+        },
+        "soc_scale": {
+          "name": "SoC-Einheit"
+        },
+        "charge_power": {
+          "name": "Ladeleistung"
+        },
+        "discharge_power": {
+          "name": "Entladeleistung"
+        },
+        "mode": {
+          "name": "Regelmodus"
+        },
+        "charge_limit": {
+          "name": "Ladeleistungsgrenze"
+        },
+        "discharge_limit": {
+          "name": "Entladeleistungsgrenze"
+        },
+        "solar": {
+          "name": "PV-Leistung (optional)"
+        },
+        "inverter_ac": {
+          "name": "Wechselrichter-AC-Leistung mit Vorzeichen (optional)"
+        },
+        "grid": {
+          "name": "Netzleistung mit Vorzeichen (optional)"
+        },
+        "grid_charge_supported": {
+          "name": "Erzwungene Netzladung unterstützen"
+        },
+        "grid_discharge_supported": {
+          "name": "Erzwungene Netzeinspeisung unterstützen"
+        },
+        "mode_map": {
+          "name": "Zuordnung der Betriebsmodi"
+        }
+      }
+    },
+    "plugin_battery_generic_soc_scale": {
+      "options": {
+        "percent": "Prozent (0–100)",
+        "factor": "Faktor (0–1)"
+      }
+    },
+    "plugin_battery_huawei_modbus": {
+      "fields": {
+        "host": {
+          "name": "SDongle: Hostname / IP"
+        },
+        "port": {
+          "name": "Modbus-TCP-Port"
+        },
+        "unit_id": {
+          "name": "Modbus-Adresse des Wechselrichters"
+        },
+        "grid_meter_enabled": {
+          "name": "Gemeinsamen Netzzähler bereitstellen"
+        },
+        "grid_meter_invert": {
+          "name": "Vorzeichen des Netzzählers umkehren"
+        },
+        "remote_control": {
+          "name": "Akkusteuerung aktivieren"
+        },
+        "grid_discharge_supported": {
+          "name": "Erzwungene Speichereinspeisung erlauben"
+        }
+      }
+    },
+    "plugin_battery_victron_gx": {
+      "fields": {
+        "soc": {
+          "name": "Speicher-SoC (%)"
+        },
+        "battery_power": {
+          "name": "Speicher-DC-Leistung mit Vorzeichen (+ Laden)"
+        },
+        "battery_voltage": {
+          "name": "Akkuspannung (für Ladestromgrenze in A erforderlich)"
+        },
+        "grid": {
+          "name": "Gesamte Netzleistung (+ Bezug)"
+        },
+        "solar": {
+          "name": "Gesamte PV-Leistung (optional)"
+        },
+        "house_total": {
+          "name": "Gesamter AC-Verbrauch einschließlich Auto/Wärmepumpe (optional)"
+        },
+        "inverter_ac": {
+          "name": "Wechselrichter-AC-Ausgangsleistung (+ Erzeugung, optional)"
+        },
+        "control_enabled": {
+          "name": "ESS-Mode-2-Steuerung aktivieren"
+        },
+        "ess_mode": {
+          "name": "ESS-Benutzermodus (optimiert, kein Hub4-Modus)"
+        },
+        "ess_mode_option": {
+          "name": "Erforderlicher ESS-Benutzermodus"
+        },
+        "grid_setpoint": {
+          "name": "ESS-Netzleistungssollwert (W AC)"
+        },
+        "charge_limit": {
+          "name": "ESS: maximaler Ladestrom (A) oder maximale Ladeleistung (W)"
+        },
+        "discharge_limit": {
+          "name": "ESS: maximale Wechselrichterleistung (W)"
+        },
+        "release_setpoint": {
+          "name": "Netzsollwert bei Rückgabe (W)"
+        },
+        "release_charge_limit": {
+          "name": "Native Ladegrenze bei Rückgabe (A oder W/kW)"
+        },
+        "release_discharge_limit": {
+          "name": "Native Entladegrenze bei Rückgabe (W/kW)"
+        },
+        "charge_efficiency": {
+          "name": "AC/DC-Ladewirkungsgrad"
+        },
+        "discharge_efficiency": {
+          "name": "DC/AC-Entladewirkungsgrad"
+        },
+        "grid_discharge_supported": {
+          "name": "Erzwungene Netzeinspeisung erlauben"
+        }
+      }
+    },
+    "plugin_battery_victron_gx_ess_mode_option": {
+      "options": {
+        "optimized_no_battery_life": "Optimiert ohne BatteryLife",
+        "optimized_battery_life": "Optimiert mit BatteryLife"
+      }
+    },
+    "plugin_battery_victron_ha": {
+      "fields": {
+        "soc": {
+          "name": "Speicher-SoC (%)"
+        },
+        "battery_power": {
+          "name": "Speicher-DC-Leistung mit Vorzeichen (+ Laden)"
+        },
+        "battery_voltage": {
+          "name": "Akkuspannung (für Ladestromgrenze in A erforderlich)"
+        },
+        "grid": {
+          "name": "Gesamte Netzleistung (+ Bezug)"
+        },
+        "solar": {
+          "name": "Gesamte PV-Leistung (optional)"
+        },
+        "house_total": {
+          "name": "Gesamter AC-Verbrauch einschließlich Auto/Wärmepumpe (optional)"
+        },
+        "inverter_ac": {
+          "name": "Wechselrichter-AC-Ausgangsleistung (+ Erzeugung, optional)"
+        },
+        "control_enabled": {
+          "name": "ESS-Mode-2-Steuerung aktivieren"
+        },
+        "ess_mode": {
+          "name": "ESS-Benutzermodus (optimiert, kein Hub4-Modus)"
+        },
+        "ess_mode_option": {
+          "name": "Erforderlicher ESS-Benutzermodus"
+        },
+        "grid_setpoint": {
+          "name": "ESS-Netzleistungssollwert (W AC)"
+        },
+        "charge_limit": {
+          "name": "ESS: maximaler Ladestrom (A) oder maximale Ladeleistung (W)"
+        },
+        "discharge_limit": {
+          "name": "ESS: maximale Wechselrichterleistung (W)"
+        },
+        "release_setpoint": {
+          "name": "Netzsollwert bei Rückgabe (W)"
+        },
+        "release_charge_limit": {
+          "name": "Native Ladegrenze bei Rückgabe (A oder W/kW)"
+        },
+        "release_discharge_limit": {
+          "name": "Native Entladegrenze bei Rückgabe (W/kW)"
+        },
+        "charge_efficiency": {
+          "name": "AC/DC-Ladewirkungsgrad"
+        },
+        "discharge_efficiency": {
+          "name": "DC/AC-Entladewirkungsgrad"
+        },
+        "grid_discharge_supported": {
+          "name": "Erzwungene Netzeinspeisung erlauben"
+        }
+      }
+    },
+    "plugin_battery_victron_ha_ess_mode_option": {
+      "options": {
+        "optimized_no_battery_life": "Optimiert ohne BatteryLife",
+        "optimized_battery_life": "Optimiert mit BatteryLife"
+      }
+    },
+    "plugin_battery_victron_modbus": {
+      "fields": {
+        "host": {
+          "name": "GX-Hostname / IP"
+        },
+        "port": {
+          "name": "GX-Modbus-TCP-Port"
+        },
+        "firmware_version": {
+          "name": "Venus-OS-Version bei fehlender automatischer Erkennung (z. B. v3.66)"
+        },
+        "phases": {
+          "name": "Phasenanzahl der Anlage"
+        },
+        "grid_meter_enabled": {
+          "name": "Gemeinsame Netz- und Verbrauchsmessungen bereitstellen"
+        },
+        "read_consumption": {
+          "name": "Gesamten AC-Verbrauch auslesen"
+        },
+        "dc_pv_enabled": {
+          "name": "DC-gekoppelte PV auslesen"
+        },
+        "ac_pv_input_enabled": {
+          "name": "AC-PV am Netzeingang auslesen"
+        },
+        "ac_pv_output_enabled": {
+          "name": "AC-PV am Wechselrichterausgang auslesen"
+        },
+        "control_enabled": {
+          "name": "ESS-Mode-2-Steuerung aktivieren (DVCC erforderlich)"
+        },
+        "legacy_control_enabled": {
+          "name": "ESS-Steuerung vor Venus OS 3.50 erlauben (dauerhafte Schreibzugriffe; Dynamic ESS als ausgeschaltet bestätigen)"
+        },
+        "max_charge_current": {
+          "name": "Zulässiger Gesamtladestrom (A DC)"
+        },
+        "max_discharge_power": {
+          "name": "Zulässige Wechselrichterleistung (W, in 10-W-Schritten)"
+        },
+        "release_setpoint": {
+          "name": "Nativer Netzsollwert bei Rückgabe (W)"
+        },
+        "release_charge_current": {
+          "name": "Nativer Ladestrom bei Rückgabe (A DC, -1: unbegrenzt)"
+        },
+        "release_discharge_power": {
+          "name": "Native Wechselrichtergrenze bei Rückgabe (W, endlich, in 10-W-Schritten)"
+        },
+        "charge_efficiency": {
+          "name": "AC/DC-Ladewirkungsgrad"
+        },
+        "discharge_efficiency": {
+          "name": "DC/AC-Entladewirkungsgrad"
+        },
+        "grid_discharge_supported": {
+          "name": "Erzwungene Speichereinspeisung erlauben"
+        }
+      }
+    },
+    "plugin_battery_victron_modbus_phases": {
+      "options": {
+        "1": "Einphasig",
+        "3": "Dreiphasig"
+      }
+    },
+    "plugin_wallbox_generic": {
+      "fields": {
+        "power": {
+          "name": "Ladeleistung"
+        },
+        "status": {
+          "name": "Wallbox-Status"
+        },
+        "plugged": {
+          "name": "Ladestecker angeschlossen"
+        },
+        "enable": {
+          "name": "Ladefreigabe"
+        },
+        "current": {
+          "name": "Ladestrom (A)"
+        },
+        "phases": {
+          "name": "Phasenanzahl"
+        },
+        "phase_feedback": {
+          "name": "Tatsächliche Phasenanzahl (bei Phasen-Helfern erforderlich)"
+        },
+        "phase_switching": {
+          "name": "Phasenumschaltung unterstützen"
+        },
+        "status_map": {
+          "name": "Zuordnung der Statuswerte"
+        },
+        "soc": {
+          "name": "Fahrzeug-SoC der Wallbox (%)"
+        }
+      }
+    },
+    "plugin_wallbox_goe_http_v2": {
+      "fields": {
+        "url": {
+          "name": "Lokale Basisadresse der HTTP-API v2"
+        },
+        "phase_switching": {
+          "name": "Unterstützte Umschaltung zwischen einer und drei Phasen aktivieren"
+        },
+        "nominal_voltage": {
+          "name": "Nennspannung zwischen Phase und Neutralleiter (V)"
+        },
+        "simulate_unplugging": {
+          "name": "Ausstecken simulieren, wenn ein freigegebenes Fahrzeug nicht weiterlädt"
+        }
+      }
+    },
+    "plugin_wallbox_nrgkick": {
+      "fields": {
+        "power": {
+          "name": "Ladeleistung"
+        },
+        "status": {
+          "name": "Status"
+        },
+        "enable": {
+          "name": "Ladefreigabe"
+        },
+        "current": {
+          "name": "Ladestrom"
+        },
+        "phases": {
+          "name": "Phasenanzahl"
+        }
+      }
+    },
+    "plugin_wallbox_nrgkick_local": {
+      "fields": {
+        "url": {
+          "name": "Lokale API-Adresse"
+        },
+        "phase_switching": {
+          "name": "Phasenumschaltung in der NRGkick-App aktiviert"
+        },
+        "username": {
+          "name": "Benutzername für HTTP-Basisauthentifizierung (optional)"
+        },
+        "password_env": {
+          "name": "Umgebungsvariable für das HTTP-Basisauthentifizierungs-Passwort (optional)"
+        }
+      }
+    },
+    "plugin_wallbox_ocpp": {
+      "fields": {
+        "bind_address": {
+          "name": "Lokale HA-IP-Adresse für den OCPP-Server"
+        },
+        "port": {
+          "name": "OCPP-WebSocket-Port (ein Port je Ladepunkt)"
+        },
+        "charge_point_id": {
+          "name": "Ladepunktkennung (URL und Benutzername der Anmeldung)"
+        },
+        "password": {
+          "name": "OCPP-Passwort (mindestens 16 Zeichen; beim Bearbeiten erneut eingeben)"
+        },
+        "password_env": {
+          "name": "Alternativ: Umgebungsvariable mit dem OCPP-Passwort"
+        },
+        "connector": {
+          "name": "Anschluss-ID (Connector ID)"
+        },
+        "phases": {
+          "name": "Angeschlossene Phasen"
+        },
+        "max_current": {
+          "name": "Maximal zulässiger Strom je Phase (A)"
+        },
+        "id_tag": {
+          "name": "Autorisierungskennung für den Fernstart"
+        },
+        "configure_meter_values": {
+          "name": "Messwerte in der Wallbox automatisch einrichten"
+        },
+        "tls_cert": {
+          "name": "Optionale TLS-Zertifikatdatei"
+        },
+        "tls_key": {
+          "name": "Optionale Datei des privaten TLS-Schlüssels"
+        }
+      }
+    },
+    "plugin_wallbox_ocpp_phases": {
+      "options": {
+        "1": "Einphasig",
+        "3": "Dreiphasig"
+      }
+    },
+    "plugin_inverter_deye_modbus": {
+      "fields": {
+        "host": {
+          "name": "RS485-Gateway: Hostname / IP"
+        },
+        "port": {
+          "name": "Modbus-TCP-Gateway-Port"
+        },
+        "unit_id": {
+          "name": "Modbus-Adresse des Wechselrichters"
+        },
+        "grid_meter_enabled": {
+          "name": "Gemeinsamen Netzzähler bereitstellen"
+        },
+        "grid_meter_invert": {
+          "name": "Vorzeichen des Netzzählers umkehren"
+        }
+      }
+    },
+    "plugin_inverter_fronius_modbus": {
+      "fields": {
+        "host": {
+          "name": "Modbus-Hostname / IP"
+        },
+        "port": {
+          "name": "Modbus-TCP-Port"
+        },
+        "unit_id": {
+          "name": "Modbus-Unit-ID"
+        },
+        "grid_meter_enabled": {
+          "name": "Netzanschlusszähler auslesen"
+        },
+        "grid_meter_unit_id": {
+          "name": "Unit-ID des Netzzählers"
+        },
+        "grid_meter_host": {
+          "name": "Gateway-Hostname des Netzzählers (leer: Hauptwechselrichter)"
+        },
+        "grid_meter_port": {
+          "name": "Gateway-Port des Netzzählers (0: Port des Hauptwechselrichters)"
+        },
+        "grid_meter_invert": {
+          "name": "Vorzeichen des Netzzählers umkehren"
+        }
+      }
+    },
+    "plugin_inverter_generic": {
+      "fields": {
+        "solar": {
+          "name": "PV-Leistung (DC, W/kW)"
+        },
+        "inverter_ac": {
+          "name": "Wechselrichter-AC-Leistung mit Vorzeichen (W/kW)"
+        },
+        "grid": {
+          "name": "Netzleistung mit Vorzeichen (optional)"
+        }
+      }
+    },
+    "plugin_inverter_huawei_modbus": {
+      "fields": {
+        "host": {
+          "name": "SDongle: Hostname / IP"
+        },
+        "port": {
+          "name": "Modbus-TCP-Port"
+        },
+        "unit_id": {
+          "name": "Modbus-Adresse des Wechselrichters"
+        },
+        "grid_meter_enabled": {
+          "name": "Gemeinsamen Netzzähler bereitstellen"
+        },
+        "grid_meter_invert": {
+          "name": "Vorzeichen des Netzzählers umkehren"
+        }
+      }
+    },
+    "plugin_wallbox_switched_socket": {
+      "fields": {
+        "switch": {
+          "name": "Schalter der Steckdose"
+        },
+        "power": {
+          "name": "Ladeleistung"
+        },
+        "current": {
+          "name": "Fester Ladestrom am Ladegerät (A)"
+        },
+        "phases": {
+          "name": "Vom Ladegerät genutzte Phasen"
+        },
+        "plugged": {
+          "name": "Stecker verbunden (optional)"
+        },
+        "soc": {
+          "name": "Fahrzeug-SoC (%) (optional)"
+        }
+      }
+    },
+    "plugin_wallbox_switched_socket_phases": {
+      "options": {
+        "1": "Einphasig",
+        "3": "Dreiphasig"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_settings": {
+      "message": "Einstellungen abgelehnt ({reason}): {fields}"
+    },
+    "invalid_report": {
+      "message": "Bilanzanfrage abgelehnt ({reason}): {fields}"
+    }
+  }
+}

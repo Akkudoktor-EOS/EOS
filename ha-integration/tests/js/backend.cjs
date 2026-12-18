@@ -1,0 +1,45 @@
+/* Render tests consume the actual Python backend contract, not duplicated JS policy. */
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+const root=path.join(__dirname,'../..');
+const python=[process.env.PYTHON,path.join(root,'.venv/Scripts/python.exe'),path.join(root,'.venv/bin/python')]
+  .find(value=>value&&fs.existsSync(value))??'python';
+const script=`import json,sys
+from datetime import datetime,timezone
+from custom_components.eos_energiezentrale.energy.accounting.report_values import amount_values,current_day_values
+from custom_components.eos_energiezentrale.energy.views.status import view_state
+from custom_components.eos_energiezentrale.energy.views.presentation import daily_pv_forecast,plan_events,node_problems
+from custom_components.eos_energiezentrale.energy.views.charge import charge_plan
+from custom_components.eos_energiezentrale.energy.views.pv import pv_effects,pv_hours,pv_now,weather_days
+from custom_components.eos_energiezentrale.energy.measurements.diagnostics import source_diagnostics
+args=json.load(sys.stdin)
+now=datetime.fromtimestamp(args.get('now',0)/1000,timezone.utc)
+op=args['operation']
+if op=='amount': result=amount_values(args['data'])
+elif op=='report': result=current_day_values(args['data'],args.get('historical'),args.get('consumers',['house','heat','car']))
+elif op=='view': result=view_state(args['data'],now)
+elif op=='dailySolar': result=daily_pv_forecast(args['data'],now,args['zone'])
+elif op=='planEvents': result=plan_events(args['data'],now)
+elif op=='chargePlan': result=charge_plan(args['data'],now,args.get('pv_price_ct'))
+elif op=='pvHours': result=pv_hours(args['data'],args.get('weather'),now,args['zone'])
+elif op=='pvDays': result=weather_days(args.get('weather'),args['data'],args.get('measured'),now,args['zone'])
+elif op=='pvEffects': result=pv_effects(args['data'],now)
+elif op=='pvNow': result=pv_now(args['data'],now)
+elif op=='nodeProblems': result=node_problems(args['data'],args.get('vehicles',[]))
+elif op=='sourceDiagnostics': result=source_diagnostics(args['data'],now)
+elif op=='overviewValues':
+    from zoneinfo import ZoneInfo
+    from custom_components.eos_energiezentrale.energy.views.overview_layout import live_values,tile_values,validate_layout
+    layout=validate_layout(args['data']);local=now.astimezone(ZoneInfo(args.get('zone','Europe/Berlin')))
+    result={**live_values(layout,args.get('snapshot',{}),now),**tile_values(layout,args.get('reports',{}),args.get('previous'),local)}
+elif op=='balancedDiagnostics':
+    from custom_components.eos_energiezentrale.energy.measurements.consumption import ConsumptionBalance,apply_balance
+    data=args['data'];data['live']=apply_balance(dict(data['live']),ConsumptionBalance().update(data['live'],now))
+    result=source_diagnostics(data,now)
+else: raise ValueError('Unknown test operation')
+print(json.dumps(result,allow_nan=False))`;
+const cache=new Map();
+module.exports=(operation,data,options={})=>{
+  const input=JSON.stringify({operation,data,...options});
+  if(!cache.has(input))cache.set(input,execFileSync(python,['-X','utf8','-c',script],{cwd:root,input,encoding:'utf8'}));
+  return JSON.parse(cache.get(input));
+};
