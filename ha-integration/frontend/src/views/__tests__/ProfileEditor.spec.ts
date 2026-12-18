@@ -70,8 +70,45 @@ describe('characteristic map editor', () => {
     // The standard stays visible as a dashed curve; the effective values of EOS are shown.
     expect($('[data-curve="charge_efficiency"] .curve.reference')).not.toBeNull()
     expect(text('.pe-effective')).toContain('10 kWh')
+    // Nothing is unsaved: no bar over the content. "Restore standard" sits in the header next to the badge.
+    expect($('[data-profile-actions]')).toBeNull()
+    expect($('[data-save]')).toBeNull()
+    expect($('.pe-head .pe-badges [data-restore]')).not.toBeNull()
+  })
+
+  it('show the save bar only while something is unsaved, with just Save and Cancel', async () => {
+    const { $, $$, text, type, click, messages } = await open()
+    expect($('[data-profile-actions]')).toBeNull()
+    await type(curveInput('charge_efficiency', 'y', 1), '90')
+    expect($('[data-profile-actions]')).not.toBeNull()
+    const kinds = $$('[data-profile-actions] button').map(button => (button.dataset['save'] !== undefined ? 'save' : button.dataset['discard'] !== undefined ? 'discard' : 'other'))
+    expect(kinds).toEqual(['save', 'discard'])
     expect(text('[data-profile-actions] [data-save]')).toBe(messages['profiles.save'])
+    expect($('[data-profile-actions] [data-restore]')).toBeNull()
+    expect($('.pe-head [data-restore]')).not.toBeNull()
+    await click('[data-discard]')
+    expect($('[data-profile-actions]')).toBeNull()
+    await type(curveInput('charge_efficiency', 'y', 1), '90')
+    await click('[data-save]')
+    // Saved: the bar is gone and the result stands in the flow under the header, not over the content.
+    expect($('[data-profile-actions]')).toBeNull()
+    expect(text('[data-profile-status] [data-profiles-message]')).toBe(messages['profiles.saved_copy']!.replace('{profile}', 'bat_a-generic-lfp'))
+    expect($('.pe-head ~ [data-profile-status]')).not.toBeNull()
+  })
+
+  it('show the bar after "Restore standard" and keep the reason a save is blocked out of the compact row', async () => {
+    const state = freshState()
+    state.documents.battery['mine'] = { source: 'user', doc: { ...state.documents.battery['generic-lfp']!.doc, battery_model: 'Mine' } }
+    state.devices = [rows.battery('bat_a', 'mine')]
+    const { $, text, type, click, messages } = await open(state)
+    expect($('[data-profile-actions]')).toBeNull()
+    await click('[data-restore]')
+    expect($('[data-profile-actions] [data-save]')).not.toBeNull()
+    await type(curveInput('charge_efficiency', 'x', 1), '500000')
     expect($<HTMLButtonElement>('[data-save]')?.disabled).toBe(true)
+    // The reason is in the bar on a wide screen (hidden by CSS on a phone); the fields keep their own messages.
+    expect(text('[data-profile-blocked]')).toBe(messages['profiles.invalid'])
+    expect(text('[data-curve="charge_efficiency"] .field-error')).toContain(messages['profiles.problem_curve_points']!)
   })
 
   it('show the unit as watt or C-rate and convert the values', async () => {
@@ -148,7 +185,7 @@ describe('characteristic map editor', () => {
     expect($('[data-dirty]')).not.toBeNull()
     expect($<HTMLInputElement>(curveInput('charge_efficiency', 'y', 1))?.value).toBe('90')
     expect($<HTMLButtonElement>('[data-save]')?.disabled).toBe(true)
-    expect(text('[data-read-mode]')).toBe(messages['profiles.read_mode'])
+    expect(text('[data-read-mode-blocked]')).toBe(messages['profiles.read_mode'])
     await click('[data-save]')
     expect(saves()).toEqual([])
   })

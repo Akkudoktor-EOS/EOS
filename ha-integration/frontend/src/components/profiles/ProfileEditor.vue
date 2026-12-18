@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import CurveEditor from '@/components/profiles/CurveEditor.vue'
 import GridEditor from '@/components/profiles/GridEditor.vue'
 import { useProfileEditor } from '@/composables/useProfileEditor'
@@ -129,10 +129,17 @@ const sharedText = computed(() => sharedWith.value.map(deviceTitle).join(', '))
 
 const nameLabel = computed(() => (nameProblem.value ? t(`profiles.${nameProblem.value}`) : ''))
 const blocked = computed(() => (dirty.value && !writable.value ? 'read_mode' : dirty.value && issues.value && issues.value.count > 0 ? 'invalid' : null))
+// The result of a save appears under the device head, not in the bar (which is gone once nothing is unsaved): bring it into view.
+const statusBlock = ref<HTMLElement | null>(null)
 const messageText = computed(() => {
   const current = message.value
   if (!current) return ''
   return host.lookup(`profiles.${current.key}`) ? t(`profiles.${current.key}`, current.values ?? {}) : t('profiles.reason_failed')
+})
+watch(messageText, async text => {
+  if (!text) return
+  await nextTick()
+  statusBlock.value?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
 })
 const problemText = (path: string, code: string) => `${path || t('profiles.problem_document')}: ${host.lookup(`profiles.problem_${code}`) ?? code}`
 
@@ -191,7 +198,13 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
           <div class="pe-badges">
             <span v-if="badge" class="tag" :class="{ accent: badge !== 'standard' && badge !== 'preset' }" data-badge>{{ t(`profiles.badge_${badge}`) }}</span>
             <span v-if="dirty" class="tag accent" data-dirty>{{ t('profiles.badge_changed') }}</span>
+            <button v-if="!heat" type="button" class="btn ghost pe-restore" data-restore :disabled="!canRestore || saving" :title="reference ? t('profiles.restore_title', { name: reference.name }) : t('profiles.restore_missing')" @click="editor.restoreStandard()">{{ t('profiles.restore') }}</button>
           </div>
+        </div>
+        <div v-if="messageText || !writable || (!heat && !reference)" ref="statusBlock" class="pe-status pe-notes" data-profile-status>
+          <p v-if="!writable" class="footnote" data-read-mode>{{ t('profiles.read_mode_idle') }}</p>
+          <p v-if="!heat && !reference" class="footnote" data-no-reference>{{ t('profiles.restore_missing') }}</p>
+          <p v-if="messageText" class="pe-message" :class="message?.tone" role="status" data-profiles-message>{{ messageText }}</p>
         </div>
         <p v-if="sharedWith.length" class="footnote pe-shared" data-shared>{{ t('profiles.shared', { devices: sharedText }) }}</p>
         <p v-if="type === 'electric_vehicle'" class="footnote" data-ev-note>{{ vehicleStandard ? t('profiles.ev_note', { name: vehicleStandard }) : t('profiles.ev_note_old', { name: 'generic-ev' }) }}</p>
@@ -376,18 +389,14 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
             <li v-for="(item, index) in problems" :key="index">{{ problemText(item.path, item.code) }}</li>
           </ul>
         </div>
-        <div class="pe-actions" data-profile-actions>
-          <div v-if="blocked === 'read_mode' || blocked === 'invalid' || !writable || (!heat && !reference) || messageText" class="pe-status">
-            <p v-if="blocked === 'read_mode'" class="footnote" role="status" data-read-mode>{{ t('profiles.read_mode') }}</p>
-            <p v-else-if="blocked === 'invalid'" class="field-error" role="status">{{ t('profiles.invalid') }}</p>
-            <p v-else-if="!writable" class="footnote" data-read-mode>{{ t('profiles.read_mode_idle') }}</p>
-            <p v-if="!heat && !reference" class="footnote" data-no-reference>{{ t('profiles.restore_missing') }}</p>
-            <p v-if="messageText" class="pe-message" :class="message?.tone" role="status" data-profiles-message>{{ messageText }}</p>
+        <div v-if="dirty || standard" class="pe-actions" data-profile-actions>
+          <div v-if="blocked" class="pe-status" data-profile-blocked>
+            <p v-if="blocked === 'read_mode'" class="footnote" role="status" data-read-mode-blocked>{{ t('profiles.read_mode') }}</p>
+            <p v-else class="field-error" role="status">{{ t('profiles.invalid') }}</p>
           </div>
           <div class="savebar-actions pe-buttons">
             <button type="button" class="btn primary" data-save :disabled="!canSave" @click="editor.save()">{{ saving ? t('profiles.saving') : t('profiles.save') }}</button>
             <button type="button" class="btn ghost" data-discard :disabled="!dirty || saving" @click="editor.discard()">{{ t('profiles.cancel') }}</button>
-            <button v-if="!heat" type="button" class="btn ghost" data-restore :disabled="!canRestore || saving" :title="reference ? t('profiles.restore_title', { name: reference.name }) : t('profiles.restore_missing')" @click="editor.restoreStandard()">{{ t('profiles.restore') }}</button>
           </div>
         </div>
       </article>

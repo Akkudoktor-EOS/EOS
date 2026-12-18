@@ -760,7 +760,8 @@
 #eos-energy-design .pe {display:grid;gap:12px;}
 #eos-energy-design .pe-device {display:grid;gap:12px;min-width:0;}
 #eos-energy-design .pe-head {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px 12px;}
-#eos-energy-design .pe-badges {display:flex;flex-wrap:wrap;gap:6px;}
+#eos-energy-design .pe-badges {display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+#eos-energy-design .pe-restore {min-height:32px;padding:4px 10px;font-size:13px;}
 #eos-energy-design .pe-effective {grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:0;}
 #eos-energy-design .pe-effective strong {font-size:clamp(15px,2.4vw,20px);}
 #eos-energy-design .pe-section {display:grid;gap:10px;min-width:0;padding-top:12px;border-top:1px solid var(--edge);}
@@ -815,6 +816,7 @@
 #eos-energy-design .pe-save-info {display:grid;gap:8px;min-width:0;}
 #eos-energy-design .pe-actions {position:sticky;bottom:8px;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 12px;background:var(--surface);border:1px solid var(--edge);border-radius:12px;box-shadow:0 4px 16px #0004;}
 #eos-energy-design .pe-status {display:grid;gap:4px;flex:1 1 240px;min-width:0;}
+#eos-energy-design .pe-notes {flex:none;}
 #eos-energy-design .pe-status p {margin:0;}
 #eos-energy-design .pe-name {display:grid;gap:6px;}
 #eos-energy-design .pe-name label:not(.switch) {display:grid;gap:4px;}
@@ -830,7 +832,11 @@
   #eos-energy-design .pe-override > .btn,#eos-energy-design .pe-switch > .savebar-actions {grid-column:2;justify-self:start;}
 }
 @media(max-width:640px){
-  #eos-energy-design .pe-actions {bottom:calc(66px + env(safe-area-inset-bottom,0px));}
+  /* One compact row (Save, Cancel) above the bottom navigation; the reason a save is blocked stays with the fields. */
+  #eos-energy-design .pe-actions {bottom:calc(66px + env(safe-area-inset-bottom,0px));padding:6px 8px;gap:6px;flex-wrap:nowrap;}
+  #eos-energy-design .pe-actions .pe-status {display:none;}
+  #eos-energy-design .pe-actions .pe-buttons {flex:1 1 auto;flex-wrap:nowrap;}
+  #eos-energy-design .pe-actions .pe-buttons .btn {flex:1 1 0;min-height:40px;padding:6px 10px;}
   #eos-energy-design .pe-curve,#eos-energy-design .pe-grid {padding:8px;}
   #eos-energy-design .pe-buttons .btn {flex:1 1 40%;}
 }
