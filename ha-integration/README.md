@@ -229,17 +229,20 @@ erscheint nur, wenn EOS Daten dafür hat; die Diagramme der Reiter bleiben unver
 
 Mit einem Akku in EOS (Optimierer OHMRAKEL42, ab EOS 0.4.1) zeigt die Übersicht und der Reiter Akku außerdem die
 Karte **Restwert der Akkuladung**: Am Planende bleibt Strom im Akku, und der ist nicht wertlos, weil er später den
-Netzbezug ersetzt. Die Karte zeigt, was die nächste kWh im Akku wert ist (ct/kWh), aufgetragen über der Restladung
-in kWh, mit einer Markierung bei der Ladung, die der Plan am Ende übrig lässt, und erklärt in einem Satz, warum
-ein voller Akku je kWh weniger wert ist. Der Gesamtwert steht als Kennzahl „Wert der Restladung am Planende“
-daneben. Ohne Akku oder bei einem EOS ohne diese Angaben gibt es weder Karte noch Kennzahl.
+Netzbezug ersetzt. Die Karte zeigt, wie viel die Ladung gegenüber einem leeren Akku danach einspart (in Euro),
+aufgetragen über der Ladung in kWh, mit einer Markierung bei der Ladung, die der Plan am Ende übrig lässt, und dem
+Durchschnitt in ct/kWh. Ein Satz nennt, dass jede weitere kWh etwas weniger wert ist, aber nur, wenn die Kurve
+deutlich flacher wird. Die Ersparnis steht als Kennzahl „Wert der Restladung am Planende“ daneben. Die Gutschrift,
+mit der EOS rechnet, ist hier bewusst kein Wert: Sie enthält auch die Stromkosten nach dem Planende und kann negativ
+sein. Ohne Akku oder bei einem EOS ohne diese Angaben gibt es weder Karte noch Kennzahl.
 
 In der Übersicht steht unter „Was passiert wann?“ eine eingeklappte Liste **Wie setzt sich das zusammen?**: Sie
 zeigt, woraus EOS den Wert des Plans rechnet, in einfachen Worten und ohne die Teile, die null sind: Stromkosten
-im Planzeitraum, Gutschriften (etwa für die Restladung im Akku, mit Minus) und Zuschläge (etwa für ein
-verfehltes Ladeziel des Autos). Gutschriften und Zuschläge sind Rechengrößen, die den Plan steuern, kein Geld,
-das fließt. Teile, die diese Version noch nicht benennt, stehen gesammelt als „Weitere Teile“, damit die Zeilen
-zur Summe passen.
+bis zum Planende, bei einem Akku der Strom im Ausblick nach dem Planende und der Wert der Akkuladung am Ende des
+Ausblicks (mit Minus) sowie Zuschläge (etwa für ein verfehltes Ladeziel des Autos). Mit einem festen Preis für die
+Restladung steht sie als eine Zeile „Wert der Restladung im Akku“. Alles nach dem Planende sowie Gutschriften und
+Zuschläge sind Rechengrößen, die den Plan steuern, kein Geld, das fließt. Teile, die diese Version noch nicht
+benennt, stehen gesammelt als „Weitere Teile“, damit die Zeilen zur Summe passen.
 
 Die Seite zeigt nur, was das eigene EOS liefert, und braucht nichts Besonderes: Eine Anlage mit nur
 einer PV-Prognose sieht die Übersicht und den PV-Reiter. Bereiche, die EOS nicht hat, bleiben als

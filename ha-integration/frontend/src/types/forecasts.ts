@@ -214,21 +214,30 @@ export interface ForecastOverview {
 }
 
 /**
- * What the planning credited for the energy left in the battery at the end of the plan: the worth of the next
- * kWh over the charge (one value per interval between two points of `energy_wh`, so one value fewer).
+ * The battery charge at the end of the plan and what a charge is worth afterwards. `value_euro` belongs to the
+ * breakpoints of `energy_wh` and includes the cost of the power in the outlook, so only the difference between two
+ * charges is a worth: the savings of the one against the other.
  */
 export interface TerminalValue {
   /** Charge the plan leaves in the battery at its end [Wh]. */
   readonly battery_energy_wh: number
-  /** What the plan credited for that charge [EUR]. */
-  readonly credited_euro: number
-  readonly control_horizon_hours?: number | null
   readonly curve: {
     /** Ascending breakpoints of the charge [Wh]. */
     readonly energy_wh: readonly number[]
-    /** Worth of the next kWh in each interval [EUR/kWh]. */
-    readonly marginal_euro_per_kwh: readonly number[]
+    /** Value of the charge at each breakpoint [EUR]; one value per breakpoint. */
+    readonly value_euro: readonly number[]
   }
+}
+
+/**
+ * How the credit for the battery splits where the planning looked ahead: the (negative) cost of the power between
+ * the plan end and `end_hour`, and the value of the charge at the end of that outlook. They add up to the credit.
+ */
+export interface PlanTail {
+  readonly operating_euro: number
+  readonly continuation_euro: number
+  /** The end of the outlook in hours after the start of the plan. */
+  readonly end_hour: number
 }
 
 /** The parts of the objective of the plan in EUR by name, e.g. `balance_eur`; a credit is a positive number too. */
@@ -237,6 +246,7 @@ export type ObjectiveParts = Readonly<Record<string, number>>
 /** Null parts when EOS has none (no battery, an optimizer without the figures). */
 export interface PlanValue {
   readonly terminal?: TerminalValue | null
+  readonly tail?: PlanTail | null
   readonly objective?: ObjectiveParts | null
 }
 

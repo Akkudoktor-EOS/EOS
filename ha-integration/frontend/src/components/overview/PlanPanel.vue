@@ -41,7 +41,7 @@ const planned = computed(() => snapshot.value.eos_status === 'plan_available')
 const events = computed(() => plan.events(snapshot.value))
 // The parts of the objective that are not zero; the list stays folded until the viewer opens it.
 const format = createFormat(host, () => overview.value?.timezone ?? snapshot.value.zone)
-const cost = computed(() => costRows({ t, decimal: host.decimal, format, lookup: host.lookup }, forecast.data.value?.plan_value?.objective))
+const cost = computed(() => costRows({ t, decimal: host.decimal, format, lookup: host.lookup }, forecast.data.value?.plan_value))
 const selected = ref<string | null>(null)
 const detail = computed(() => (selected.value ? view.value?.info.get(selected.value) : undefined) ?? t('plan.track_hint'))
 const choose = (hours: PlanRange) => { planRange.value = hours }

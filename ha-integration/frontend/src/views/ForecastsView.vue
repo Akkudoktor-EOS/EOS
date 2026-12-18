@@ -34,8 +34,8 @@ const model = computed(() => (overview.value ? buildTab(active.value, labels, ov
 // The overview shows a card per section: price, PV, consumption, battery, weather and heating.
 const cards = computed(() => (overview.value && active.value === 'overview' ? cardsOf(labels, overview.value, back.value) : []))
 const range = computed(() => (overview.value ? windowOf(overview.value, back.value) : null))
-// What the plan credits for the battery left at its end: a card and a figure on the overview and the battery tab, only
-// with a battery and a curve of EOS.
+// What the battery left at the plan end saves against an empty one: a card and a figure on the overview and the
+// battery tab, only with a battery and a value curve of EOS.
 const plan = computed(() => loader.data.value?.plan_value ?? null)
 const worth = computed(() => (overview.value && (active.value === 'overview' || active.value === 'battery') ? valueCard(labels, plan.value) : null))
 const kpis = computed(() => {

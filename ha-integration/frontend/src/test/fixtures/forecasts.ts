@@ -177,19 +177,23 @@ export function answer(values: Partial<ForecastAnswer> = {}): ForecastAnswer {
 }
 
 /**
- * What EOS credits for the battery left at the end of the plan: invented, a curve of five intervals whose worth falls
- * from 30 to 6 ct/kWh, 3.2 kWh left (so the worth of the next kWh is 12 ct) and parts of the objective that add up:
- * 1.25 - 0.87 + 0.05 = 0.43 EUR.
+ * What EOS reports for the battery left at the end of the plan: invented, shaped like a real answer. 12.5 kWh are left.
+ * The value curve starts below zero because it includes the cost of the power in the outlook; against the empty
+ * battery the charge saves 5.26 EUR (about 42 ct/kWh) and every further kWh is worth less. The credit
+ * (-3.20 EUR = -6.00 for the power of the outlook + 2.80 for the charge at its end) is not that worth. The parts of
+ * the objective add up: 8.30 - (-3.20) = 11.50 EUR.
  */
 export function planValue(values: Partial<PlanValue> = {}): PlanValue {
   return {
     terminal: {
-      battery_energy_wh: 3200,
-      credited_euro: 0.87,
-      control_horizon_hours: 48,
-      curve: { energy_wh: [0, 1000, 2000, 3000, 4000, 5000], marginal_euro_per_kwh: [0.3, 0.24, 0.18, 0.12, 0.06] },
+      battery_energy_wh: 12500,
+      curve: {
+        energy_wh: [0, 2500, 5000, 7500, 10000, 12500, 15000],
+        value_euro: [-8.46, -7.06, -5.76, -4.61, -3.74, -3.2, -3.07],
+      },
     },
-    objective: { balance_eur: 1.25, terminal_value_eur: 0.87, vehicle_value_eur: 0, heat_terminal_eur: 0.05, comfort_penalty_eur: 0, total_eur: 0.43 },
+    tail: { operating_euro: -6, continuation_euro: 2.8, end_hour: 72 },
+    objective: { balance_eur: 8.3, terminal_value_eur: -3.2, vehicle_value_eur: 0, heat_terminal_eur: 0, comfort_penalty_eur: 0, total_eur: 11.5 },
     ...values,
   }
 }

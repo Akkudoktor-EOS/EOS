@@ -4,9 +4,10 @@ import { useForecastsStore } from '@/stores/forecasts'
 import { valueChart, type ValueCardSpec } from '@/utils/planValue'
 
 /**
- * The card of the battery's worth at the end of the plan, in the style of the other cards: a chip with the worth of
- * the next kWh at the charge the plan leaves, one plain sentence, the curve of that worth over the charge with a
- * marker at the planned charge, and why a fuller battery is worth less per kWh. EOS prepares the curve.
+ * The card of the battery's worth at the end of the plan, in the style of the other cards: a chip with the average
+ * worth per kWh of the charge the plan leaves, one plain sentence with what that charge saves against an empty
+ * battery, the savings over the charge as a smooth line with a marker at the planned charge, and, where the line
+ * clearly flattens, why every further kWh is worth less. EOS prepares the value curve.
  */
 const props = defineProps<{ spec: ValueCardSpec }>()
 const { host, labels } = useForecastsStore()

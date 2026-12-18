@@ -925,7 +925,7 @@ describe('EOS plan: price band, heat pump band and range', () => {
     const rows = () => [...root.querySelectorAll('#plan-panel [data-cost-row]')].map(row => [...row.children].map(cell => cell.textContent?.replace(/\s+/g, ' ').trim()))
     const fold = () => root.querySelector<HTMLDetailsElement>('#plan-panel [data-cost]')
 
-    it('folds what the objective is made of, in plain words and without the parts that are zero', async () => {
+    it('folds what the objective is made of, in plain words, the credit for the battery as the power of the outlook and the charge at its end', async () => {
       localStorage.clear()
       const { messages } = open(full(), 'de', undefined, withParts(planValue()))
       await flush()
@@ -933,10 +933,10 @@ describe('EOS plan: price band, heat pump band and range', () => {
       expect(fold()?.querySelector('summary')?.textContent?.trim()).toBe('Wie setzt sich das zusammen?')
       expect(fold()?.querySelector('.footnote')?.textContent).toBe(messages['plan.cost_intro'])
       expect(rows()).toEqual([
-        ['Stromkosten im Planzeitraum', '+1,25 €'],
-        ['Gutschrift für die Restladung im Akku', '−0,87 €'],
-        ['Zuschlag für weniger Wärme im Haus am Planende', '+0,05 €'],
-        ['Summe, die der Plan klein hält', '0,43 €'],
+        ['Stromkosten bis zum Planende', '+8,30 €'],
+        ['Strom im Ausblick nach dem Planende (bis 72 h nach Planstart)', '+6,00 €'],
+        ['Wert der Akkuladung am Ende des Ausblicks', '−2,80 €'],
+        ['Summe, die der Plan klein hält', '11,50 €'],
       ])
       expect(fold()?.querySelector('[data-cost-row="total_eur"]')?.classList.contains('total')).toBe(true)
       // Opening it is not remembered: the plan stays as calm as it was.
@@ -975,7 +975,7 @@ describe('EOS plan: price band, heat pump band and range', () => {
       open(full(), 'en', undefined, withParts(planValue()))
       await flush()
       expect(fold()?.querySelector('summary')?.textContent?.trim()).toBe('How does this add up?')
-      expect(rows()[1]).toEqual(['Credit for the charge left in the battery', '−€0.87'])
+      expect(rows()[2]).toEqual(['Value of the battery charge at the end of the outlook', '−€2.80'])
     })
   })
 

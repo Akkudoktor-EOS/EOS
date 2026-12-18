@@ -184,36 +184,56 @@ def _numbers(values):
 
 
 def _terminal_value(report):
-    """What the planning credited for the battery left at the plan end, with the worth of the next kWh.
+    """The battery charge at the plan end and the value curve that tells what a charge is worth afterwards.
 
-    ``curve.marginal_euro_per_kwh`` holds one value per interval between two breakpoints of
-    ``curve.energy_wh``. A report without such a curve is of no use for the diagram and is left out.
+    ``curve.value_euro`` holds the value of the charge at each breakpoint of ``curve.energy_wh``; it
+    includes the cost of the power in the outlook, so only differences between two charges mean
+    something. A report without such a curve is of no use for the diagram and is left out.
     """
     curve = report.get('curve') if isinstance(report, dict) else None
     if not isinstance(curve, dict):
         return None
-    energy, marginal = _numbers(curve.get('energy_wh')), _numbers(curve.get('marginal_euro_per_kwh'))
-    left, credited = number(report.get('battery_energy_wh')), number(report.get('credited_euro'))
-    if (energy is None or marginal is None or len(energy) < 2 or len(marginal) != len(energy) - 1
-            or energy != sorted(energy) or left is None or credited is None):
+    energy, value = _numbers(curve.get('energy_wh')), _numbers(curve.get('value_euro'))
+    left = number(report.get('battery_energy_wh'))
+    if (energy is None or value is None or len(energy) < 2 or len(value) != len(energy)
+            or energy != sorted(energy) or left is None):
         return None
-    return {'battery_energy_wh': left, 'credited_euro': credited,
-            'control_horizon_hours': number(report.get('control_horizon_hours')),
-            'curve': {'energy_wh': energy, 'marginal_euro_per_kwh': marginal}}
+    return {'battery_energy_wh': left, 'curve': {'energy_wh': energy, 'value_euro': value}}
+
+
+def _tail(report):
+    """How the credit for the battery splits into the power of the outlook and the charge at its end.
+
+    ``tail_operating_euro`` is the (negative) cost of the power between the plan end and ``tail_end_hour``
+    and ``continuation_value_euro`` the value of the charge at the end of that outlook; they add up to
+    ``credited_euro`` where the planning looked ahead. Without an outlook (a fixed price) both are 0 and
+    the panel sees from the sum that they do not explain the credit.
+    """
+    if not isinstance(report, dict):
+        return None
+    operating, continuation = number(report.get('tail_operating_euro')), number(report.get('continuation_value_euro'))
+    end = number(report.get('tail_end_hour'))
+    if operating is None or continuation is None or end is None:
+        return None
+    return {'operating_euro': operating, 'continuation_euro': continuation, 'end_hour': end}
 
 
 def plan_value(solution):
-    """The terminal value and the parts of the objective of a native OHMRAKEL42 answer, or None without either.
+    """The worth of the battery left at the plan end and the parts of the objective of a native OHMRAKEL42 answer.
 
-    The parts are the keys of ``objective`` that hold a number; the panel names the ones it knows and sums up
-    the rest. The battery path of the tail and the other curves stay behind: the panel does not draw them.
+    Returns None without either. The parts are the keys of ``objective`` that hold a number; the panel names
+    the ones it knows and sums up the rest. The battery path of the tail and the other curves stay behind: the
+    panel does not draw them.
     """
     if not is_native(solution):
         return None
-    terminal = _terminal_value(solution.get('terminal_value'))
+    report = solution.get('terminal_value')
+    terminal = _terminal_value(report)
     parts = solution.get('objective')
     objective = {}
     for key, value in (parts.items() if isinstance(parts, dict) else ()):
         if isinstance(key, str) and re.fullmatch(r'[a-z0-9_]{1,60}', key) and number(value) is not None and len(objective) < MAX_OBJECTIVE_PARTS:
             objective[key] = number(value)
-    return {'terminal': terminal, 'objective': objective} if terminal or objective else None
+    if not terminal and not objective:
+        return None
+    return {'terminal': terminal, 'tail': _tail(report), 'objective': objective}

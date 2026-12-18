@@ -628,24 +628,27 @@ describe('Forecasts view', () => {
   describe('worth of the battery at the end of the plan', () => {
     const CARD = '[data-card="terminal-value"]'
     const cardTitles = (all: (selector: string) => string[]) => all('.fc-card h3')
+    const plain = (value: string) => value.replace(/\s/g, ' ')
 
     it('adds a card after the battery card and a figure to the overview, with the curve over the charge', async () => {
       const { all, text } = open({ request: serve(answer({ plan_value: planValue() })) })
       await flush()
       expect(cardTitles(all)).toEqual(['Strompreis', 'PV-Erzeugung', 'Verbrauch', 'Akku und Plan', 'Restwert der Akkuladung', 'Wetter', 'Heizung'])
-      expect(text(`${CARD} [data-chip]`)).toBe('12 ct/kWh')
-      expect(text(`${CARD} [data-sentence]`)).toBe('Am Planende bleiben 3,2 kWh im Akku. Die nächste kWh wäre dann 12 ct wert.')
-      expect(text(`${CARD} [data-note]`)).toContain('je voller der Akku am Planende ist')
-      expect(all(`${CARD} .forecast-axis span`)).toEqual(['0 ct', '10 ct', '20 ct', '30 ct'])
-      expect(all(`${CARD} .forecast-hours span`)).toEqual(['0', '2', '4'])
-      expect(text(`${CARD} .forecast-days`)).toBe('Restladung im Akku in kWh · Wert der nächsten kWh in ct/kWh')
-      expect(all(`${CARD} [data-mark]`)).toEqual(['12 ct/kWh bei 3,2 kWh'])
-      expect(all(`${CARD} .series-legend span`)).toEqual(['Wert der nächsten kWh', 'Restladung am Planende'])
+      expect(text(`${CARD} [data-chip]`)).toBe('42 ct/kWh im Schnitt')
+      expect(plain(text(`${CARD} [data-sentence]`))).toBe('Die 12,5 kWh am Planende sparen danach etwa 5,26 €, verglichen mit einem leeren Akku.')
+      expect(text(`${CARD} [data-note]`)).toContain('Jede weitere kWh im Akku ist etwas weniger wert')
+      expect(all(`${CARD} .forecast-axis span`).map(plain)).toEqual(['0 €', '2 €', '4 €', '6 €'])
+      expect(all(`${CARD} .forecast-hours span`)).toEqual(['0', '5', '10', '15'])
+      expect(text(`${CARD} .forecast-days`)).toBe('Ladung im Akku in kWh · Ersparnis gegenüber einem leeren Akku in €')
+      expect(all(`${CARD} [data-mark]`).map(plain)).toEqual(['5,26 € bei 12,5 kWh'])
+      expect(all(`${CARD} .series-legend span`)).toEqual(['Was die Ladung danach einspart', 'Restladung am Planende'])
       expect(root.querySelectorAll(`${CARD} path.curve`)).toHaveLength(1)
       expect(root.querySelectorAll(`${CARD} line.marker`)).toHaveLength(1)
       expect(text('.kpis')).toContain('Wert der Restladung am Planende')
-      expect(text('.kpis')).toContain('3,2 kWh bleiben im Akku, die nächste kWh ist 12 ct wert')
-      expect(all('.kpis > div:last-child strong')[0]).toMatch(/^0,87\s€$/)
+      expect(text('.kpis')).toContain('für 12,5 kWh am Planende, im Schnitt 42 ct/kWh')
+      // What the charge saves against an empty battery, not the credit of the objective (-3.20 EUR).
+      expect(all('.kpis > div:last-child strong')[0]).toMatch(/^5,26\s€$/)
+      expect(text('.kpis')).not.toContain('3,20')
     })
 
     it('is shown on the battery tab too, and not on the others', async () => {
@@ -680,18 +683,18 @@ describe('Forecasts view', () => {
     })
 
     it('leaves out the sentence about a fuller battery where the curve does not fall', async () => {
-      const terminal = { ...planValue().terminal!, curve: { energy_wh: [0, 1000, 2000], marginal_euro_per_kwh: [0.1, 0.2] } }
+      const terminal = { battery_energy_wh: 10000, curve: { energy_wh: [0, 5000, 10000, 15000], value_euro: [0, 2, 4, 6] } }
       const { text } = open({ request: serve(answer({ plan_value: planValue({ terminal }) })) })
       await flush()
       expect(root.querySelector(`${CARD} [data-note]`)).toBeNull()
-      expect(text(`${CARD} [data-sentence]`)).toContain('Die nächste kWh wäre dann')
+      expect(text(`${CARD} [data-sentence]`)).toContain('sparen danach etwa')
     })
 
     it('reads the English pack', async () => {
       const { text } = open({ code: 'en', request: serve(answer({ plan_value: planValue() })) })
       await flush()
       expect(text(`${CARD} h3`)).toBe('Value of the battery charge left')
-      expect(text(`${CARD} [data-mark]`)).toBe('12 ct/kWh at 3.2 kWh')
+      expect(plain(text(`${CARD} [data-mark]`))).toBe('€5.26 at 12.5 kWh')
       expect(text('.kpis')).toContain('Value of the charge left at the end of the plan')
     })
   })
