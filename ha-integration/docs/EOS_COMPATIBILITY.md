@@ -121,6 +121,15 @@ EOS-Version kommen dort als weitere anonymisierte Antwort dazu: Struktur und Zei
 bleiben original, Mess- und Verbrauchswerte, Standort und Zugangsdaten werden ersetzt
 bzw. entfernt.
 
+## Prognoseübersicht (Seite Prognosen)
+
+Die Seite **Prognosen** liest `GET /v1/prediction/overview` (Parameter `past_days` und `future_days`). Der
+Endpunkt liefert Prognosen, Messwerte und Pläne in einer Antwort; jeder Abschnitt fehlt (`null`), wenn EOS
+dafür keine Daten hat. Antwortet EOS auf diesen Pfad mit HTTP 404 oder 405, kennt es den Endpunkt noch
+nicht: Die Integration meldet der Seite den Status `unsupported`, und die Seite verlangt ein EOS-Update.
+Der Preisbereich mit Unsicherheitsband setzt den Preisanbieter `ElecPriceResidualLoad` voraus, der
+Heizplan den Optimierer OHMRAKEL42, die gelernten PV-Korrekturen den adaptiven PV-Anbieter.
+
 ## English
 
 Both legacy flat EOS settings and the battery-profile API in development build
@@ -182,3 +191,12 @@ are in `tests/fixtures/eos/`; the tests read them with both forms of the start t
 and a local offset). New formats of an EOS version are added there as further anonymized
 answers: structure and times stay original, measured values, location and credentials are
 replaced or removed.
+
+### Forecast overview (page Forecasts)
+
+The page **Forecasts** reads `GET /v1/prediction/overview` (parameters `past_days` and `future_days`). The
+endpoint returns forecasts, measurements and plans in one answer; every section is `null` when EOS has no
+data for it. If EOS answers this path with HTTP 404 or 405 it does not know the endpoint yet: the
+integration reports the status `unsupported` to the page, which asks for an EOS update. The price section
+with its uncertainty band needs the price provider `ElecPriceResidualLoad`, the heat plan needs the
+optimizer OHMRAKEL42 and the learned PV corrections need the adaptive PV provider.

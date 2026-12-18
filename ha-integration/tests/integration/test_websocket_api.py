@@ -117,11 +117,13 @@ class PanelApi(HomeAssistantCase):
         cases = (('accounting', OSError('disk /private/path'), 'report_unavailable'),
                  ('history', TimeoutError('http://private-host'), 'history_unavailable'),
                  ('overview', PluginParameterError('private parameter'), 'invalid_settings'),
-                 ('weather_forecast', RuntimeError('private trace'), 'internal_error'))
+                 ('weather_forecast', RuntimeError('private trace'), 'internal_error'),
+                 ('forecast_overview', RuntimeError('private trace'), 'internal_error'))
         for action, error, code in cases:
             with self.subTest(action=action):
                 method = {'accounting': 'async_accounting', 'history': 'async_history',
-                          'overview': 'async_overview', 'weather_forecast': 'async_weather_forecast'}[action]
+                          'overview': 'async_overview', 'weather_forecast': 'async_weather_forecast',
+                          'forecast_overview': 'async_forecast_overview'}[action]
                 setattr(coordinator, method, AsyncMock(side_effect=error))
                 answer = await self.client.request(action, {})
                 self.assertEqual(answer['error']['code'], code)
