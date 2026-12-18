@@ -10,7 +10,9 @@ Nothing is configured here. Every name comes from the EOS configuration: the met
 ``measurement.*_emr_keys``, the batteries and heat sources from ``devices``, the thermal zones
 from ``thermal`` and the PV strings from ``pvforecast``. A section whose data is missing is left
 out (``null``), so a system without heat pump or without measurements gets a smaller answer, never
-an invented one.
+an invented one. ``notes`` say why a section is missing or incomplete: not set up, no data yet, no
+plan yet, no meters or no readings, and for the heat plan what the last run reported. The heat
+section also carries the running and the next stored absence while the presence forecast is in use.
 
 Series are lists of ``[unix time in milliseconds, value]``. A time is the start of the interval
 the value is valid for.
@@ -338,7 +340,7 @@ class PredictionHeat(PydanticBaseModel):
     )
     absences: Optional[PredictionAbsences] = Field(
         default=None,
-        description="Stored absences of the presence forecast; missing without a presence store.",
+        description="Stored absences; missing unless the presence forecast is in use.",
     )
 
 
@@ -997,8 +999,10 @@ def _absence(data: Optional[dict[str, Any]]) -> Optional[PredictionAbsence]:
     )
 
 
-async def _absences(window: _Window) -> Optional[PredictionAbsences]:
-    """The running and the next stored absence; None without a presence store."""
+async def _absences(config: ConfigEOS, window: _Window) -> Optional[PredictionAbsences]:
+    """The running and the next stored absence; None unless the presence forecast is in use."""
+    if config.presence.provider != "PresenceHistory":
+        return None  # the planner ignores stored absences then, so they are not shown either
     try:
         provider = get_prediction().provider_by_id("PresenceHistory")
         if not isinstance(provider, PresenceHistory):
@@ -1071,7 +1075,7 @@ async def _heat(config: ConfigEOS, window: _Window) -> Optional[PredictionHeat]:
                 defrost=defrost or None,
             )
         )
-    return PredictionHeat(zones=zones, absences=await _absences(window))
+    return PredictionHeat(zones=zones, absences=await _absences(config, window))
 
 
 def _heat_notes(heat: PredictionHeat) -> list[PredictionNote]:

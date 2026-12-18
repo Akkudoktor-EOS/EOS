@@ -31,7 +31,7 @@ from akkudoktoreos.server.rest.predictionoverview import (
     PredictionOverview,
     build_prediction_overview,
 )
-from akkudoktoreos.thermal.thermalabsences import AbsenceInput
+from akkudoktoreos.thermal.thermalabsences import AbsenceInput, AbsenceStore
 from akkudoktoreos.thermal.thermalmodels import TemperatureInterval, ThermalPlan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
@@ -130,7 +130,8 @@ async def eos_config_fixture(config_eos: ConfigEOS) -> ConfigEOS:
         await provider.delete_by_datetime()
     presence = get_prediction().provider_by_id("PresenceHistory")
     assert isinstance(presence, PresenceHistory)
-    presence.absence_store().path.unlink(missing_ok=True)  # no absence of an earlier test
+    presence._absence_store = None  # a store in the data folder of this test
+    (Path(config_eos.general.data_folder_path) / "presence-absences.json").unlink(missing_ok=True)
     return config_eos
 
 
@@ -937,6 +938,22 @@ class TestNotes:
         ]
 
     @pytest.mark.asyncio
+    async def test_a_failed_heat_plan_is_reported_with_its_text(
+        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+        warning = PlanningWarning(code="thermal_heat_plan_failed", message="3 of 40 searches")
+        monkeypatch.setattr(
+            EnergyManagement, "_ohmrakel42_solution", SimpleNamespace(warnings=[warning])
+        )
+
+        result = await build_prediction_overview()
+
+        assert [(n.code, n.message) for n in result.notes if n.section == "heat"] == [
+            ("thermal_heat_plan_failed", "3 of 40 searches")
+        ]
+
+    @pytest.mark.asyncio
     async def test_a_heat_plan_with_a_warning_keeps_the_zones_and_the_warning(
         self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1015,7 +1032,7 @@ class TestAbsences:
         assert dump(result.heat.absences) == {"active": None, "next": None}
 
     @pytest.mark.asyncio
-    async def test_a_system_without_heat_does_not_read_the_presence_store(
+    async def test_a_system_without_heat_has_no_heat_section_whatever_is_stored(
         self, eos_config: ConfigEOS
     ) -> None:
         self.store(AbsenceInput(start=at(0, 8)))
@@ -1023,6 +1040,38 @@ class TestAbsences:
         result = await build_prediction_overview()
 
         assert result.heat is None
+
+    @pytest.mark.asyncio
+    async def test_absences_are_not_shown_without_the_presence_forecast(
+        self, eos_config: ConfigEOS
+    ) -> None:
+        """The planner ignores them then, so a stored absence must not look as if it counted."""
+        eos_config.merge_settings_from_dict(
+            {**TestHeat.HEAT, "presence": {"zones": THERMAL["presence"]["zones"]}}
+        )
+        self.store(AbsenceInput(start=at(0, 8)))
+
+        result = await build_prediction_overview()
+
+        assert result.heat is not None
+        assert result.heat.absences is None
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_store_leaves_the_absences_out_and_the_rest_in(
+        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+
+        def refuse(*args: Any, **kwargs: Any) -> Any:
+            raise OSError("disk is gone")
+
+        monkeypatch.setattr(AbsenceStore, "summary", refuse)
+
+        result = await build_prediction_overview()
+
+        assert result.heat is not None
+        assert result.heat.absences is None
+        assert result.notes
 
 
 class TestFullSetup:
@@ -1114,6 +1163,46 @@ class TestEndpoint:
         assert body["load"]["forecast"][0] == [ms(at(0, 0)), 400.0]
         assert body["pv"] is None
         assert body["start"] == ms(at(-7, 0))
+
+    @pytest.mark.asyncio
+    async def test_a_minimal_setup_over_http_gives_notes_and_no_heat(
+        self, eos_config: ConfigEOS
+    ) -> None:
+        eos_config.merge_settings_from_dict({"pvforecast": {"provider": "PVForecastImport"}})
+        await forecast("PVForecastImport", "pvforecast_ac_power", hourly(range(0, 2), sunny(1000)))
+
+        body = TestClient(app).get("/v1/prediction/overview").json()
+
+        assert [ms(at(0, 12)), 1000.0] in body["pv"]["forecast"]
+        assert all(body[section] is None for section in ("load", "price", "battery", "heat"))
+        assert {(n["section"], n["code"]) for n in body["notes"]} >= {
+            ("heat", "not_configured"),
+            ("battery", "not_configured"),
+            ("pv", "measurement_not_configured"),
+        }
+
+    @pytest.mark.asyncio
+    async def test_absences_and_the_heat_status_over_http(
+        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+        TestAbsences.store(AbsenceInput(start=at(-1, 18), end=at(1, 18), label="Skiurlaub"))
+        warning = PlanningWarning(code="thermal_not_planned", message="Room temperature is old.")
+        monkeypatch.setattr(
+            EnergyManagement, "_ohmrakel42_solution", SimpleNamespace(warnings=[warning])
+        )
+
+        body = TestClient(app).get("/v1/prediction/overview").json()
+
+        assert body["heat"]["zones"] == []
+        assert body["heat"]["absences"]["active"]["label"] == "Skiurlaub"
+        assert body["heat"]["absences"]["active"]["end"] == ms(at(1, 18))
+        assert body["heat"]["absences"]["next"] is None
+        assert {
+            "section": "heat",
+            "code": "thermal_not_planned",
+            "message": "Room temperature is old.",
+        } in body["notes"]
 
     @pytest.mark.asyncio
     async def test_the_window_can_be_chosen(self, eos_config: ConfigEOS) -> None:

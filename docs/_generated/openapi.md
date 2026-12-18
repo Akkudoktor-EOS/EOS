@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.1.dev2612181207946102`
+**Version**: `v0.4.1.dev2612181272524861`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -1777,8 +1777,12 @@ of the latest optimization for the batteries and heat sources. Series are lists 
 
 Every name comes from the configuration: the meters from ``measurement.*_emr_keys``, the
 batteries and heat sources from ``devices``, the zones from ``thermal``. A section without
-data is ``null``: no heat section without a heat plan, no learning without adaptive PV, no
-price band without quantiles, no accuracy without measurements.
+data is ``null``: no heat section without a heat source, no learning without adaptive PV, no
+price band without quantiles, no accuracy without measurements. The list ``notes`` says why a
+section is missing or incomplete (``not_configured``, ``no_data``, ``no_plan``,
+``measurement_not_configured``, ``no_measurements``, and the heat plan warnings of the last
+run). The heat section carries the running and the next stored absence while the presence
+forecast is in use.
 
 Args:
     past_days (int): Local days before today. Defaults to 7.

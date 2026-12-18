@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612181207946102"
+    "version": "v0.4.1.dev2612181272524861"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -3082,7 +3082,7 @@
           "prediction"
         ],
         "summary": "Fastapi Prediction Overview Get",
-        "description": "Get forecasts, measurements and the plan, prepared for an overview of the coming days.\n\nOne read-only answer for a forecast page: the forecasts of PV, load, price and weather with\nthe measurements next to them, how far the forecasts were off on the past days, and the plan\nof the latest optimization for the batteries and heat sources. Series are lists of\n``[unix time in milliseconds, value]``; a time is the start of its interval.\n\nEvery name comes from the configuration: the meters from ``measurement.*_emr_keys``, the\nbatteries and heat sources from ``devices``, the zones from ``thermal``. A section without\ndata is ``null``: no heat section without a heat plan, no learning without adaptive PV, no\nprice band without quantiles, no accuracy without measurements.\n\nArgs:\n    past_days (int): Local days before today. Defaults to 7.\n    future_days (int): Local days after today. Defaults to 3.\n\nReturns:\n    PredictionOverview: The sections that have data.",
+        "description": "Get forecasts, measurements and the plan, prepared for an overview of the coming days.\n\nOne read-only answer for a forecast page: the forecasts of PV, load, price and weather with\nthe measurements next to them, how far the forecasts were off on the past days, and the plan\nof the latest optimization for the batteries and heat sources. Series are lists of\n``[unix time in milliseconds, value]``; a time is the start of its interval.\n\nEvery name comes from the configuration: the meters from ``measurement.*_emr_keys``, the\nbatteries and heat sources from ``devices``, the zones from ``thermal``. A section without\ndata is ``null``: no heat section without a heat source, no learning without adaptive PV, no\nprice band without quantiles, no accuracy without measurements. The list ``notes`` says why a\nsection is missing or incomplete (``not_configured``, ``no_data``, ``no_plan``,\n``measurement_not_configured``, ``no_measurements``, and the heat plan warnings of the last\nrun). The heat section carries the running and the next stored absence while the presence\nforecast is in use.\n\nArgs:\n    past_days (int): Local days before today. Defaults to 7.\n    future_days (int): Local days after today. Defaults to 3.\n\nReturns:\n    PredictionOverview: The sections that have data.",
         "operationId": "fastapi_prediction_overview_get_v1_prediction_overview_get",
         "parameters": [
           {
@@ -18402,7 +18402,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stored absences of the presence forecast; missing without a presence store."
+            "description": "Stored absences; missing unless the presence forecast is in use."
           }
         },
         "type": "object",

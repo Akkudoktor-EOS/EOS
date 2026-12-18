@@ -1864,8 +1864,12 @@ async def fastapi_prediction_overview_get(
 
     Every name comes from the configuration: the meters from ``measurement.*_emr_keys``, the
     batteries and heat sources from ``devices``, the zones from ``thermal``. A section without
-    data is ``null``: no heat section without a heat plan, no learning without adaptive PV, no
-    price band without quantiles, no accuracy without measurements.
+    data is ``null``: no heat section without a heat source, no learning without adaptive PV, no
+    price band without quantiles, no accuracy without measurements. The list ``notes`` says why a
+    section is missing or incomplete (``not_configured``, ``no_data``, ``no_plan``,
+    ``measurement_not_configured``, ``no_measurements``, and the heat plan warnings of the last
+    run). The heat section carries the running and the next stored absence while the presence
+    forecast is in use.
 
     Args:
         past_days (int): Local days before today. Defaults to 7.
