@@ -61,6 +61,8 @@ export interface Overview {
   /** Profiles of the EOS store by kind, each with the devices that use it. */
   readonly profiles?: Readonly<Partial<Record<ProfileKind, readonly ProfileEntry[]>>>
   readonly heat_pump_presets?: readonly string[]
+  /** The packaged standard profile of electric vehicles, null for an EOS that does not ship one yet. */
+  readonly vehicle_standard?: string | null
   /** Saving is possible; false in the read mode. */
   readonly writable?: boolean
   readonly write_block?: string | null

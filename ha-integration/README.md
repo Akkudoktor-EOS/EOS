@@ -1025,8 +1025,11 @@ Sie werden jetzt im Panel und über die Zahlenentitäten gepflegt.
 Unter **Einstellungen → Kennfelder** stehen die Kennfelder, mit denen EOS die Geräte rechnet, auch ohne eigene Messungen:
 
 - **Speicher** und **Fahrzeug**: Lade- und Entladewirkungsgrad über die Leistung (Anzeige wahlweise in Watt oder als C-Rate), maximale
-  Lade- und Entladeleistung über Ladestand und Temperatur. Ein Fahrzeug nutzt ein Batterieprofil; für Fahrzeuge gibt es in EOS
-  noch keine eigenen Standardprofile.
+  Lade- und Entladeleistung über Ladestand und Temperatur. Ein Fahrzeug nutzt ein Batterieprofil. Neuere EOS-Versionen liefern
+  dafür das Fahrzeug-Standardprofil `generic-ev` (AC-Ladekette einschließlich Bordladegerät, Watt-Werte der Wirkungsgrade
+  bezogen auf eine feste Kapazität von 50 kWh); die Ansicht verwendet es dann als Standard. Ein EOS ohne dieses Profil
+  (0.4.1) wendet das Batterieprofil `generic-lfp` auf Fahrzeuge an; ein Hinweis sagt das und nennt, dass `generic-ev` eine
+  neuere EOS-Version braucht.
 - **Wechselrichter**: Wirkungsgrad DC→AC und AC→DC getrennt über die Leistung (Watt oder Prozent der Nennleistung) und, wenn
   das Profil sie hat, die Leistungsbegrenzung über die Temperatur.
 - **Wärmepumpe**: COP über Außen- und Vorlauftemperatur als Heatmap, entweder ein EOS-Preset (nur mit Namen sichtbar) oder

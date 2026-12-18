@@ -2,7 +2,8 @@
 import pytest
 
 from custom_components.eos_energiezentrale.energy.eos.profile_maps import (
-    Rejected, device_rows, heat_pump_problems, profile_entries, profile_users, revision, save_target, schema_problems)
+    Rejected, default_profile, device_rows, heat_pump_problems, profile_entries, profile_users, revision, save_target, schema_problems,
+    vehicle_standard)
 
 DEVICES = {
     'batteries': {
@@ -146,3 +147,26 @@ def test_a_complete_heat_pump_profile_has_no_problems():
 ])
 def test_heat_pump_problems_find_what_eos_would_refuse(change, path, code):
     assert {'path': path, 'code': code} in heat_pump_problems({**PROFILE, **change})
+
+
+ENTRIES_041 = {'generic-lfp': {'source': 'package', 'packaged': True}, 'mine': {'source': 'user', 'packaged': False}}
+ENTRIES_EV = {**ENTRIES_041, 'generic-ev': {'source': 'package', 'packaged': True}}
+
+
+def test_a_vehicle_gets_the_vehicle_standard_only_where_eos_ships_it():
+    # EOS 0.4.1 has none: it applies the house battery profile to a vehicle, and so does the editor.
+    assert vehicle_standard(ENTRIES_041) is None
+    assert default_profile('electric_vehicle', ENTRIES_041) == 'generic-lfp'
+    assert vehicle_standard(ENTRIES_EV) == 'generic-ev'
+    assert default_profile('electric_vehicle', ENTRIES_EV) == 'generic-ev'
+
+
+def test_a_user_profile_named_like_the_vehicle_standard_is_not_the_packaged_standard():
+    entries = {**ENTRIES_041, 'generic-ev': {'source': 'user', 'packaged': False}}
+    assert vehicle_standard(entries) is None
+    assert default_profile('electric_vehicle', entries) == 'generic-lfp'
+
+
+def test_batteries_and_inverters_keep_their_packaged_default_whatever_the_vehicle_has():
+    assert default_profile('battery', ENTRIES_EV) == 'generic-lfp'
+    assert default_profile('inverter', ENTRIES_EV) == 'generic-hybrid'

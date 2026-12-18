@@ -15,6 +15,12 @@ LFP = {'battery_model': 'Generic LFP', 'charge_efficiency': {**CURVE, 'descripti
        'axes': {'temperature_degC': [0, 25], 'soc_percent': [0, 100]}, 'hard_cutoffs': {'charge_allowed_below_degC': 0.0}}
 HYBRID = {'inverter_model': 'Generic hybrid', 'dc_to_ac_efficiency': {'load_fraction': [0.1, 1], 'efficiency': [0.9, 0.95]},
           'ac_to_dc_efficiency': {'load_fraction': [0.1, 1], 'efficiency': [0.9, 0.95]}}
+# The shape of the vehicle standard of newer EOS versions: AC chain including the on-board charger, a fixed reference
+# capacity for the efficiency curves, no discharging.
+EV = {'battery_model': 'Test AC vehicle', 'efficiency_reference_capacity_wh': 50000,
+      'charge_efficiency': {'c_rate': [0.028, 0.046, 0.082, 0.22], 'efficiency': [0.8, 0.858, 0.906, 0.931]},
+      'discharge_efficiency': {'c_rate': [0.0, 1.0], 'efficiency': [1.0, 1.0]},
+      'axes': {'temperature_degC': [-50, 100], 'soc_percent': [0, 100]}, 'hard_cutoffs': {'charge_allowed_below_degC': -50.0}}
 SCHEMAS = {'battery': {'type': 'object', 'additionalProperties': False, 'required': ['battery_model', 'charge_efficiency'], 'properties': {
     'battery_model': {'type': 'string', 'minLength': 1}, 'charge_efficiency': {'type': 'object'}, 'discharge_efficiency': {'type': 'object'},
     'axes': {'type': 'object'}, 'hard_cutoffs': {'type': 'object'}}},
@@ -47,6 +53,14 @@ class FakeEOS:
                                      'heat_pump': {'preset': 'stiebel_07_2', 'custom_profile': None, 'defrost': {'mode': 'off'}}}}}
         self.calls, self.fail = [], {}
         self.persisted = 0
+        self.schemas = deepcopy(SCHEMAS)
+
+    def ship_vehicle_standard(self):
+        """Make this EOS one that ships ``generic-ev`` (from PR 1750 on): the profile, its schema field, the vehicle on it."""
+        self.profiles['battery']['generic-ev'] = (deepcopy(EV), 'package')
+        self.schemas['battery']['properties']['efficiency_reference_capacity_wh'] = {
+            'anyOf': [{'type': 'integer', 'exclusiveMinimum': 0}, {'type': 'null'}]}
+        self.devices['electric_vehicles']['ev1'] = {'device_id': 'ev1', 'battery_profile': 'generic-ev', 'profile_adjustment': {}}
 
     def writes(self):
         return [call for call in self.calls if call[0] == 'PUT']
@@ -77,7 +91,7 @@ class FakeEOS:
             return [{'name': name, 'source': source, 'packaged': source == 'package' or name in self.packaged(kind)}
                     for name, (_, source) in sorted(store.items())]
         if rest == ['schema']:
-            return SCHEMAS[kind]
+            return deepcopy(self.schemas[kind])
         name = rest[0]
         if method == 'PUT':
             if payload.get('battery_model') == 'EOS refuses this':
@@ -86,7 +100,7 @@ class FakeEOS:
         return deepcopy(store[name][0])
 
     def packaged(self, kind):
-        return {'generic-lfp', 'generic-hybrid'}
+        return {'generic-lfp', 'generic-hybrid', 'generic-ev'}
 
     def config(self, method, parts, payload):
         if not parts:
@@ -388,6 +402,71 @@ class HeatPumpTests(ProfileServiceCase):
         self.coordinator.app.armed = False
         self.assertEqual(await self.service.async_request(values), {'status': 'rejected', 'reason': 'read_mode'})
         self.assertEqual(self.eos.writes(), [])
+
+
+class VehicleStandardTests(ProfileServiceCase):
+    """The vehicle standard profile ``generic-ev`` exists only in newer EOS versions; EOS 0.4.1 puts a vehicle on the battery profile."""
+
+    async def test_an_eos_without_the_vehicle_standard_shows_the_battery_profile_it_really_uses(self):
+        self.eos.devices['electric_vehicles']['ev1'] = {'device_id': 'ev1', 'battery_profile': 'generic-lfp', 'profile_adjustment': {}}
+        overview = await self.ask(op='overview')
+        self.assertIsNone(overview['vehicle_standard'])
+        answer = await self.document('electric_vehicle', 'ev1')
+        self.assertEqual((answer['profile'], answer['reference']['name']), ('generic-lfp', 'generic-lfp'))
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_a_newer_eos_names_the_vehicle_standard_and_compares_a_vehicle_profile_with_it(self):
+        self.eos.ship_vehicle_standard()
+        overview = await self.ask(op='overview')
+        self.assertEqual(overview['vehicle_standard'], 'generic-ev')
+        standard = await self.document('electric_vehicle', 'ev1')
+        self.assertEqual((standard['profile'], standard['reference']['name']), ('generic-ev', 'generic-ev'))
+        self.assertEqual(standard['reference']['document']['efficiency_reference_capacity_wh'], 50000)
+        self.eos.profiles['battery']['ev1-mine'] = ({**EV, 'battery_model': 'Mine'}, 'user')
+        self.eos.devices['electric_vehicles']['ev1']['battery_profile'] = 'ev1-mine'
+        own = await self.document('electric_vehicle', 'ev1')
+        self.assertEqual((own['entry']['source'], own['reference']['name']), ('user', 'generic-ev'))
+        # A house battery keeps comparing with its own standard.
+        battery = await self.document('battery', 'bat_a')
+        self.assertEqual(battery['reference']['name'], 'generic-lfp')
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_an_edited_vehicle_standard_is_copied_with_its_reference_capacity_and_nothing_else_changes(self):
+        self.eos.ship_vehicle_standard()
+        edited = deepcopy(EV)
+        edited['charge_efficiency']['efficiency'] = [0.8, 0.86, 0.906, 0.931]
+        answer = await self.service.async_request({
+            'op': 'save', 'device_type': 'electric_vehicle', 'device_id': 'ev1', 'document': edited, 'name': 'ev1-generic-ev',
+            'base': {'profile': 'generic-ev', 'revision': None}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'ev1-generic-ev', 'created': True})
+        stored, source = self.eos.profiles['battery']['ev1-generic-ev']
+        self.assertEqual(source, 'user')
+        self.assertEqual(stored['efficiency_reference_capacity_wh'], 50000)
+        self.assertEqual(stored, edited)
+        # The packaged standard is not touched, the vehicle uses the copy, the house batteries stay on theirs.
+        self.assertEqual(self.eos.profiles['battery']['generic-ev'][0], EV)
+        self.assertEqual(self.eos.devices['electric_vehicles']['ev1']['battery_profile'], 'ev1-generic-ev')
+        self.assertEqual([self.eos.devices['batteries'][key]['battery_profile'] for key in ('bat_a', 'bat_b')], ['generic-lfp', 'generic-lfp'])
+
+    async def test_a_reference_capacity_that_is_not_positive_is_refused_before_anything_is_written(self):
+        self.eos.ship_vehicle_standard()
+        broken = {**deepcopy(EV), 'efficiency_reference_capacity_wh': 0}
+        answer = await self.service.async_request({
+            'op': 'save', 'device_type': 'electric_vehicle', 'device_id': 'ev1', 'document': broken, 'name': 'ev1-generic-ev',
+            'base': {'profile': 'generic-ev', 'revision': None}})
+        self.assertEqual(answer['reason'], 'invalid_document')
+        self.assertIn({'path': 'efficiency_reference_capacity_wh', 'code': 'range'}, answer['problems'])
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_going_back_assigns_the_vehicle_standard_and_writes_no_profile(self):
+        self.eos.ship_vehicle_standard()
+        self.eos.profiles['battery']['ev1-mine'] = ({**deepcopy(EV), 'battery_model': 'Mine'}, 'user')
+        self.eos.devices['electric_vehicles']['ev1']['battery_profile'] = 'ev1-mine'
+        answer = await self.service.async_request({'op': 'save', 'device_type': 'electric_vehicle', 'device_id': 'ev1', 'profile': 'generic-ev',
+                                                   'base': {'profile': 'ev1-mine', 'revision': None}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'generic-ev', 'created': False})
+        self.assertEqual(self.eos.devices['electric_vehicles']['ev1']['battery_profile'], 'generic-ev')
+        self.assertEqual([call[1] for call in self.eos.writes() if call[1].startswith('/v1/profile')], [])
 
 
 class RequestShapeTests(unittest.TestCase):

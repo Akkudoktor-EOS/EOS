@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { backend as python } from '@/test/backend'
-import { freshState, HEAT_PUMP_PROFILE, INVERTER_STANDARD, profileBackend, rows, type FakeState } from '@/test/fixtures/profiles'
+import { freshState, HEAT_PUMP_PROFILE, INVERTER_STANDARD, profileBackend, rows, VEHICLE_STANDARD, type FakeState } from '@/test/fixtures/profiles'
 import { flush, languagePack, testContext } from '@/test/host'
 import { mountSettings } from '@/test/mount'
 import type { BackendRequest, PanelSnapshot } from '@/types/host'
@@ -337,13 +337,90 @@ describe('characteristic map editor', () => {
     expect($('[data-curve="dc_to_ac_efficiency"] .curve.device')).not.toBeNull()
   })
 
-  it('point out that an electric car uses a battery profile and has no vehicle default', async () => {
+  it('point out that an electric car uses a battery profile while this EOS ships no vehicle standard', async () => {
     const state = freshState()
     state.devices = [rows.battery('car_1', 'generic-lfp', {}, 'electric_vehicle')]
     const { text, messages, $ } = await open(state)
-    expect(text('[data-ev-note]')).toBe(messages['profiles.ev_note'])
+    expect(text('[data-ev-note]')).toBe(messages['profiles.ev_note_old']!.replace('{name}', 'generic-ev'))
     expect(text('[data-curve="charge_efficiency"] h3')).toBe(messages['profiles.curve_charge_efficiency_ev'])
     expect($('[data-device-open="electric_vehicle:car_1"]')).not.toBeNull()
+    expect($('[data-reference-capacity]')).toBeNull()
+    expect(text('[data-profile-name]')).toBe('generic-lfp')
+  })
+
+  describe('with the vehicle standard profile of a newer EOS', () => {
+    const withVehicle = () => {
+      const state = freshState()
+      state.vehicleStandard = 'generic-ev'
+      state.documents.battery['generic-ev'] = { source: 'package', doc: VEHICLE_STANDARD }
+      state.devices = [rows.battery('car_1', 'generic-ev', {}, 'electric_vehicle'), rows.battery('bat_a', 'generic-lfp')]
+      return state
+    }
+
+    it('name the standard, show it as the standard and base the watt values on its fixed reference capacity', async () => {
+      const { text, $, $$, messages } = await open(withVehicle())
+      expect(text('[data-ev-note]')).toBe(messages['profiles.ev_note']!.replace('{name}', 'generic-ev'))
+      expect(text('[data-profile-name]')).toBe('generic-ev')
+      expect(text('[data-badge]')).toBe(messages['profiles.badge_standard'])
+      expect(text('[data-reference-capacity]')).toBe(messages['profiles.reference_capacity']!.replace('{kwh}', '50'))
+      // 0.082 C of 50 kWh, not of the 10 kWh of the car: the efficiency axis follows the profile.
+      expect($<HTMLInputElement>(curveInput('charge_efficiency', 'x', 2))?.value).toBe('4100')
+      expect($<HTMLInputElement>(curveInput('charge_efficiency', 'y', 2))?.value).toBe('90.6')
+      // The limit maps still follow the capacity of the device.
+      expect($$('[data-grid]').map(item => item.dataset['grid'])).toEqual(['charge_limit_crate', 'discharge_limit_crate'])
+      expect($<HTMLInputElement>('[data-grid="charge_limit_crate"] [data-cell="0-0"]')?.value).toBe('10000')
+    })
+
+    it('switch the efficiency axis to C-rate with the reference capacity and back', async () => {
+      const { $, click } = await open(withVehicle())
+      await click('[data-section="c_rate"] [data-unit="c_rate"]')
+      expect($<HTMLInputElement>(curveInput('charge_efficiency', 'x', 2))?.value).toBe('0.082')
+      await click('[data-section="c_rate"] [data-unit="watt"]')
+      expect($<HTMLInputElement>(curveInput('charge_efficiency', 'x', 2))?.value).toBe('4100')
+    })
+
+    it('copy the standard for this car on edit and keep the reference capacity and every other field', async () => {
+      const state = withVehicle()
+      const { type, click, saves, text, $ } = await open(state)
+      await type(curveInput('charge_efficiency', 'y', 1), '86')
+      expect($<HTMLInputElement>('[name="profile_name"]')?.value).toBe('car_1-generic-ev')
+      await click('[data-save]')
+      const [save] = saves()
+      expect(save).toMatchObject({ device_type: 'electric_vehicle', device_id: 'car_1', name: 'car_1-generic-ev' })
+      const saved = asDoc(save?.['document'])
+      expect(saved['efficiency_reference_capacity_wh']).toBe(50000)
+      expect(saved['charge_efficiency']?.['efficiency']).toEqual([0.8, 0.86, 0.906, 0.931])
+      expect({ ...saved, charge_efficiency: 0 }).toEqual({ ...asDoc(VEHICLE_STANDARD), charge_efficiency: 0 })
+      // The standard stays as EOS ships it, the house battery is untouched.
+      expect(state.documents.battery['generic-ev']?.doc).toEqual(VEHICLE_STANDARD)
+      expect(state.devices.map(device => device.profile)).toEqual(['car_1-generic-ev', 'generic-lfp'])
+      expect(text('[data-profile-name]')).toBe('car_1-generic-ev')
+      // The copy keeps the vehicle standard as the dashed comparison curve.
+      expect($('[data-curve="charge_efficiency"] .curve.reference')).not.toBeNull()
+    })
+
+    it('restore the vehicle standard, not the house battery profile, and write no profile', async () => {
+      const state = withVehicle()
+      state.documents.battery['car_1-mine'] = { source: 'user', doc: { ...VEHICLE_STANDARD, battery_model: 'mine' } }
+      state.devices = [rows.battery('car_1', 'car_1-mine', {}, 'electric_vehicle')]
+      const { click, saves, text, messages } = await open(state)
+      await click('[data-restore]')
+      expect(text('[data-standard-note]')).toBe(messages['profiles.assign_standard']!.replace('{name}', 'generic-ev'))
+      await click('[data-save]')
+      expect(saves()).toHaveLength(1)
+      expect(saves()[0]).toMatchObject({ device_type: 'electric_vehicle', device_id: 'car_1', profile: 'generic-ev' })
+      expect(saves()[0]?.['document']).toBeUndefined()
+      expect(state.devices[0]?.profile).toBe('generic-ev')
+      expect(state.documents.battery['generic-ev']?.doc).toEqual(VEHICLE_STANDARD)
+    })
+  })
+
+  it('keep the standby power of an inverter profile when a curve is edited', async () => {
+    const { type, click, saves } = await open()
+    await click('[data-device="inverter:inv_a"]')
+    await type(curveInput('dc_to_ac_efficiency', 'y', 1), '95')
+    await click('[data-save]')
+    expect(asDoc(saves()[0]?.['document'])['standby_power_w']).toBe(13)
   })
 
   it('edit the COP map of a heat pump and keep the rest of its profile', async () => {

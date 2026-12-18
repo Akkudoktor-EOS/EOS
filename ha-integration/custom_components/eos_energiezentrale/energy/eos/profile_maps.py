@@ -33,6 +33,11 @@ EFFECTIVE = {
 }
 EFFECTIVE['electric_vehicle'] = EFFECTIVE['battery']
 
+# The packaged profile every device falls back to, by kind. A vehicle gets its own packaged profile from the EOS
+# version that ships it (the AC charging chain including the on-board charger); an older EOS uses the battery one.
+DEFAULT_PROFILES = {'battery': 'generic-lfp', 'inverter': 'generic-hybrid'}
+VEHICLE_PROFILE = 'generic-ev'
+
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z')
 DEVICE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z')
 # "schema" is the path of the JSON schema below /v1/profile/{kind}/.
@@ -115,6 +120,24 @@ def profile_entries(entries):
                 and isinstance(entry.get('packaged'), bool)):
             result[entry['name']] = {'source': entry['source'], 'packaged': entry['packaged']}
     return result
+
+
+def vehicle_standard(entries):
+    """The packaged standard profile for electric vehicles of this EOS, or None for an EOS that has none."""
+    entry = entries.get(VEHICLE_PROFILE)
+    return VEHICLE_PROFILE if entry is not None and entry['source'] == 'package' else None
+
+
+def default_profile(device_type, entries):
+    """The packaged profile EOS gives a device of this type when nothing else is chosen.
+
+    A vehicle uses ``generic-ev`` where EOS ships it and the house battery profile otherwise, which is what an
+    EOS without it really applies to a vehicle.
+    """
+    kind = DEVICE_TYPES[device_type][1]
+    if device_type == 'electric_vehicle':
+        return vehicle_standard(entries) or DEFAULT_PROFILES['battery']
+    return DEFAULT_PROFILES[kind]
 
 
 def save_target(device, current, entries, users, name, overwrite):

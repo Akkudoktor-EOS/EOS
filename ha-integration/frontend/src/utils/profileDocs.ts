@@ -247,13 +247,24 @@ export interface Scale {
   readonly digits: number
 }
 
-const positive = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
+const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
+
+/**
+ * The capacity the C-rate of the efficiency curves is multiplied with to get watt: the fixed reference capacity of the
+ * profile where it names one (the AC chain of a vehicle), else the capacity of the device. EOS does the same.
+ */
+export function efficiencyCapacity(doc: Doc | undefined, row: DeviceRow | undefined): number | null {
+  const fixed = doc?.['efficiency_reference_capacity_wh']
+  if (positive(fixed)) return fixed
+  const capacity = row?.effective?.['nominal_capacity_wh']
+  return positive(capacity) ? capacity : null
+}
 
 /** The units of the x axis. Watt needs the capacity of the battery or the nominal power of the inverter. */
-export function xScales(kind: XKind, row: DeviceRow | undefined): readonly Scale[] {
+export function xScales(kind: XKind, row: DeviceRow | undefined, doc?: Doc): readonly Scale[] {
   if (kind === 'temperature') return [{ unit: 'degC', factor: 1, digits: 1 }]
   if (kind === 'c_rate') {
-    const capacity = row?.effective?.['nominal_capacity_wh']
+    const capacity = efficiencyCapacity(doc, row)
     return [...(positive(capacity) ? [{ unit: 'watt', factor: capacity, digits: 0 } as const] : []), { unit: 'c_rate', factor: 1, digits: 2 }]
   }
   const power = row?.effective?.['nominal_power_w']

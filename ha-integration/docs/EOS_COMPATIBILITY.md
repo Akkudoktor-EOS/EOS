@@ -223,12 +223,28 @@ Was EOS 0.4.1 dafür noch fehlt (die Ansicht behilft sich, wie angegeben):
 | Lücke in EOS | Folge in der Ansicht |
 | --- | --- |
 | Kein Endpunkt für die Kennfelder der Wärmepumpen-Presets (COP, Heizleistung); die Preset-Namen stehen nur im Enum von `/openapi.json` (`HeatPumpConfiguration.preset`). | Ein Preset wird nur mit Namen gezeigt; ein eigenes Kennfeld beginnt leer (Typ und maximale Heizleistung eingeben, COP-Werte eintragen). |
-| Keine eigene Profilart und keine Standardprofile für Fahrzeuge, kein getrennter Wirkungsgrad des Bordladegeräts. | Das Fahrzeug nutzt ein Batterieprofil; ein Hinweis sagt das. Der Wirkungsgrad gilt für die ganze Kette. |
+| Kein Fahrzeug-Standardprofil in EOS 0.4.1. Kommt mit dem Pull Request Akkudoktor-EOS/EOS#1750: Fahrzeuge ohne eigenes `battery_profile` nutzen dann das mitgelieferte Batterieprofil `generic-ev` (AC-Kette einschließlich Bordladegerät, `efficiency_reference_capacity_wh` 50 000). Es gibt weiterhin keine eigene Profilart und keinen getrennten Wirkungsgrad des Bordladegeräts. | Die Ansicht fragt `GET /v1/profile/battery` und nimmt `generic-ev` als Standard des Fahrzeugs, wenn EOS es als mitgeliefert auflistet; „Standard wiederherstellen“ weist es zu. Ohne es zeigt sie, was EOS wirklich nutzt (das Batterieprofil, in 0.4.1 `generic-lfp`), mit einem Hinweis, dass `generic-ev` eine neuere EOS-Version braucht. |
+| Kein Endpunkt für die wirksame Kurve eines Geräts. | Siehe unten: Die Ansicht rechnet nur die Umrechnung der Achse nach und zeigt den Rest nicht. |
 | Überschreibt ein eigenes Profil ein mitgeliefertes gleichen Namens, liefert kein Endpunkt das mitgelieferte Dokument. | Die gestrichelte Vergleichskurve ist das Standardprofil der Art (`generic-lfp`, `generic-hybrid`). |
 | Kein Endpunkt „welche Geräte nutzen dieses Profil“ (nur in der Antwort von `DELETE`). | Die Integration rechnet es aus `GET /v1/config/devices`. |
 | Das Schema nennt nur den Aufbau, nicht die Regeln (streng steigende Achsen, Wirkungsgrad in (0, 1], Kennfeld passend zu den Achsen). | Die Ansicht prüft diese Regeln selbst und lehnt vor dem Senden ab; die Fehlertexte von EOS werden nicht angezeigt, weil sie Werte enthalten können. |
 | Ein Profil trägt keine Herkunft (Dokumente mit `extra=forbid`); es gibt keine Angabe, welches Gerät oder welche Messung dahintersteht. | Eigene Profile erkennt die Ansicht an der Quelle `user`; die Herkunft einer Kurve bleibt unbekannt. |
 | `PUT /v1/config/file` kann mit HTTP 409 scheitern. | Die Ansicht meldet „gespeichert, aber nicht dauerhaft“. |
+
+**Wirksame Kurve eines Geräts.** EOS wertet das Profil je Gerät aus (`batteryresolution.py`, `inverterresolution.py`): Die
+Wirkungsgradkurven einer Batterie gelten über C-Rate mal `efficiency_reference_capacity_wh` des Profils, sonst mal der wirksamen
+Kapazität des Geräts; die Grenzkennfelder gelten über C-Rate mal wirksamer Kapazität, danach begrenzen Profil und Anlage die
+Leistung (ein generisches Profil ohne eigene Leistungsgrenze, etwa `generic-ev`, auf 5000 W, solange `profile_adjustment` keine
+Grenze setzt). Beim Wechselrichter gelten die Kurven über den Lastanteil der Nennleistung, die Optimierer lesen sie über den
+Lastanteil der abgeregelten Maximalleistung. Die Ansicht bildet nur die reine Achsenumrechnung nach (Watt der Wirkungsgrade über
+die Referenzkapazität des Profils, sonst die Gerätekapazität; Watt der Wechselrichter über die Nennleistung) und zeigt die
+wirksamen Werte von EOS (`effective_*`) daneben. Die Grenzen von Anlage und Profil, die Temperaturabregelung und die vom
+Optimierer abgetasteten Kurven rechnet sie nicht nach, weil sie sonst die Regeln von EOS kopieren müsste. Was fehlt: ein
+Endpunkt, der die wirksamen Kurven **eines Geräts** liefert, etwa `GET /v1/config/devices/{collection}/{id}/effective_curves`,
+mit Wirkungsgrad über Leistung in Watt (Laden und Entladen, beim Wechselrichter DC→AC und AC→DC), den Leistungsgrenzen in Watt
+über Ladestand und Temperatur (Batterie) bzw. `max_power_w`, `power_fraction`, `max_ac_charge_power_w` und `standby_power_w`
+(Wechselrichter) beim angefragten Betriebspunkt (Temperatur, Ladestand). Wozu: Die Ansicht könnte die Kurve zeigen, die der
+Optimierer wirklich benutzt, samt Anlagengrenzen und Abregelung, statt nur das Profil.
 
 ## English
 
@@ -349,9 +365,26 @@ What EOS 0.4.1 still lacks for this (the view works around it as stated):
 | Gap in EOS | Consequence in the view |
 | --- | --- |
 | No endpoint for the maps of the heat pump presets (COP, heating power); the preset names exist only in the enum of `/openapi.json` (`HeatPumpConfiguration.preset`). | A preset is shown by name only; an own map starts empty (enter type and maximum heating power, then the COP values). |
-| No profile kind of its own and no default profiles for vehicles, no separate efficiency of the on-board charger. | The vehicle uses a battery profile; a note says so. The efficiency covers the whole chain. |
+| No vehicle default profile in EOS 0.4.1. It comes with the pull request Akkudoktor-EOS/EOS#1750: vehicles without their own `battery_profile` then use the packaged battery profile `generic-ev` (AC chain including the on-board charger, `efficiency_reference_capacity_wh` 50,000). There is still no profile kind of its own and no separate efficiency of the on-board charger. | The view asks `GET /v1/profile/battery` and uses `generic-ev` as the vehicle default when EOS lists it as packaged; "Restore standard" assigns it. Without it, it shows what EOS really uses (the battery profile, `generic-lfp` in 0.4.1) with a note that `generic-ev` needs a newer EOS version. |
+| No endpoint for the effective curve of one device. | See below: the view only mirrors the axis conversion and does not show the rest. |
 | If an own profile overrides a packaged one of the same name, no endpoint delivers the packaged document. | The dashed comparison curve is the default profile of the kind (`generic-lfp`, `generic-hybrid`). |
 | No endpoint "which devices use this profile" (only in the answer of `DELETE`). | The integration works it out from `GET /v1/config/devices`. |
 | The schema gives the structure only, not the rules (strictly increasing axes, efficiency in (0, 1], map matching the axes). | The view checks these rules itself and refuses before sending; EOS error texts are not shown because they may contain values. |
 | A profile carries no origin (documents are `extra=forbid`); nothing says which device or measurement stands behind it. | The view recognizes own profiles by the source `user`; the origin of a curve stays unknown. |
 | `PUT /v1/config/file` can fail with HTTP 409. | The view reports "saved, but not permanent". |
+
+**Effective curve of a device.** EOS evaluates the profile per device (`batteryresolution.py`, `inverterresolution.py`): the
+efficiency curves of a battery apply over C-rate times `efficiency_reference_capacity_wh` of the profile, otherwise times the
+effective capacity of the device; the limit maps apply over C-rate times the effective capacity, after which profile and
+installation cap the power (a generic profile without its own power limit, such as `generic-ev`, at 5000 W as long as
+`profile_adjustment` sets no limit). For an inverter the curves apply over the load fraction of the nominal power; the
+optimizers read them over the load fraction of the derated maximum power. The view mirrors only the plain axis conversion
+(watt of the efficiencies over the reference capacity of the profile, otherwise the device capacity; watt of the inverter over
+its nominal power) and shows the effective values of EOS (`effective_*`) next to it. It does not recompute installation and
+profile caps, temperature derating or the curves the optimizer samples, because that would copy the rules of EOS. What is
+missing: an endpoint returning the effective curves **of one device**, for example
+`GET /v1/config/devices/{collection}/{id}/effective_curves`, with efficiency over power in watt (charging and discharging; for
+an inverter DC→AC and AC→DC), the power limits in watt over state of charge and temperature (battery) or `max_power_w`,
+`power_fraction`, `max_ac_charge_power_w` and `standby_power_w` (inverter), at the requested operating point (temperature,
+state of charge). Why: the view could show the curve the optimizer really uses, including installation limits and derating,
+instead of the profile alone.

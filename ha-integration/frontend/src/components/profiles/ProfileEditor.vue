@@ -30,6 +30,13 @@ onMounted(() => void editor.load())
 const type = computed<DeviceType | null>(() => selected.value?.type ?? null)
 const heat = computed(() => type.value === 'heat_pump')
 const reference = computed(() => answer.value?.reference ?? null)
+// The vehicle standard profile this EOS ships, if any; an older EOS applies the battery profile to a vehicle.
+const vehicleStandard = computed(() => editor.overview.value?.vehicle_standard ?? null)
+// A profile may fix the capacity its watt values refer to (the AC charging chain of a vehicle).
+const referenceKwh = computed(() => {
+  const wh = draft.value?.['efficiency_reference_capacity_wh']
+  return typeof wh === 'number' && Number.isFinite(wh) && wh > 0 ? decimal(wh / 1000, 1) : null
+})
 const referenceLabel = computed(() => (reference.value ? t('profiles.standard_label', { name: reference.value.name }) : ''))
 const unitText = (scale: Scale) => t(`profiles.unit_${scale.unit}`)
 const deviceTitle = (device: DeviceRef) => `${t(`profiles.type_${device.type}`)} ${device.id}`
@@ -37,14 +44,14 @@ const deviceTitle = (device: DeviceRef) => `${t(`profiles.type_${device.type}`)}
 // The unit of each axis kind; the first one is the most informative one the data allows.
 const choice = reactive<Record<string, number>>({ c_rate: 0, load: 0, limit: 0 })
 const scaleOf = (kind: 'c_rate' | 'load' | 'temperature'): Scale => {
-  const scales = xScales(kind, row.value)
+  const scales = xScales(kind, row.value, draft.value ?? undefined)
   return scales[Math.min(kind === 'temperature' ? 0 : choice[kind] ?? 0, scales.length - 1)] ?? scales[0]!
 }
 const limitScale = computed<Scale>(() => {
   const scales = limitScales(draft.value ?? {}, row.value)
   return scales[Math.min(choice['limit'] ?? 0, scales.length - 1)] ?? scales[0]!
 })
-const scaleChoices = (kind: 'c_rate' | 'load' | 'limit') => (kind === 'limit' ? limitScales(draft.value ?? {}, row.value) : xScales(kind, row.value))
+const scaleChoices = (kind: 'c_rate' | 'load' | 'limit') => (kind === 'limit' ? limitScales(draft.value ?? {}, row.value) : xScales(kind, row.value, draft.value ?? undefined))
 const pick = (kind: 'c_rate' | 'load' | 'limit', index: number) => { choice[kind] = index }
 
 const curves = computed(() => {
@@ -187,7 +194,8 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
           </div>
         </div>
         <p v-if="sharedWith.length" class="footnote pe-shared" data-shared>{{ t('profiles.shared', { devices: sharedText }) }}</p>
-        <p v-if="type === 'electric_vehicle'" class="footnote" data-ev-note>{{ t('profiles.ev_note') }}</p>
+        <p v-if="type === 'electric_vehicle'" class="footnote" data-ev-note>{{ vehicleStandard ? t('profiles.ev_note', { name: vehicleStandard }) : t('profiles.ev_note_old', { name: 'generic-ev' }) }}</p>
+        <p v-if="referenceKwh !== null" class="footnote" data-reference-capacity>{{ t('profiles.reference_capacity', { kwh: referenceKwh }) }}</p>
 
         <div v-if="effective.length" class="kpis pe-effective" :aria-label="t('profiles.effective_title')">
           <div v-for="[key, value] in effective" :key="key"><small>{{ t(`profiles.effective_${key}`) }}</small><strong>{{ value }}</strong></div>

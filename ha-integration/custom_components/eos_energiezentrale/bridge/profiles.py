@@ -16,16 +16,14 @@ from urllib.error import HTTPError
 
 from ..energy.adapters.eos_profiles import ProfileAccess
 from ..energy.eos.profile_maps import (
-    DEVICE_ID, DEVICE_TYPES, NAME, OVERRIDES, Rejected, device_rows, heat_pump_problems, profile_entries, profile_users,
-    revision, save_target, schema_problems)
+    DEFAULT_PROFILES, DEVICE_ID, DEVICE_TYPES, NAME, OVERRIDES, Rejected, default_profile, device_rows, heat_pump_problems, profile_entries,
+    profile_users, revision, save_target, schema_problems, vehicle_standard)
 from ..energy.sdk.issues import failure_details
 
 _LOGGER = logging.getLogger(__name__)
 # Whether saving a map needs the integration to control devices (the opposite of the read mode).
 WRITE_NEEDS_CONTROL = True
 OPERATIONS = ('overview', 'document', 'save')
-# The profile every device falls back to: the packaged generic profile of its kind.
-DEFAULT_PROFILES = {'battery': 'generic-lfp', 'inverter': 'generic-hybrid'}
 # A document of a profile is far smaller; this only stops absurd requests.
 MAX_DOCUMENT_BYTES = 400_000
 
@@ -80,11 +78,13 @@ def read_overview(access):
     devices = access.devices()
     rows = device_rows(devices)
     users = profile_users(rows)
-    profiles = {}
+    profiles, standard = {}, None
     for kind in kinds or ():
         if kind in DEFAULT_PROFILES:
-            profiles[kind] = [{'name': name, **entry, 'users': users[kind].get(name, [])}
-                              for name, entry in sorted(profile_entries(access.entries(kind)).items())]
+            entries = profile_entries(access.entries(kind))
+            profiles[kind] = [{'name': name, **entry, 'users': users[kind].get(name, [])} for name, entry in sorted(entries.items())]
+            if kind == 'battery':
+                standard = vehicle_standard(entries)
     presets = ()
     if any(row['type'] == 'heat_pump' for row in rows):
         try:
@@ -92,7 +92,7 @@ def read_overview(access):
         except (OSError, ValueError, HTTPException) as error:
             _LOGGER.debug('EOS heat pump presets unavailable: %s', type(error).__name__)
     status = 'available' if kinds is not None else 'unsupported'
-    return {'status': status, 'devices': rows, 'profiles': profiles, 'heat_pump_presets': list(presets)}
+    return {'status': status, 'devices': rows, 'profiles': profiles, 'vehicle_standard': standard, 'heat_pump_presets': list(presets)}
 
 
 def _device(access, device_type, identity):
@@ -120,7 +120,7 @@ def read_document(access, values):
     users = profile_users(device_rows(devices))[kind].get(row['profile'], [])
     # The packaged profile of the same name, else the packaged default of the kind. A user profile that
     # replaces a packaged one of its name hides the original: EOS has no endpoint for it.
-    reference_name = next((name for name in (row['profile'], DEFAULT_PROFILES[kind])
+    reference_name = next((name for name in (row['profile'], default_profile(row['type'], entries))
                            if entries.get(name, {}).get('source') == 'package'), None)
     reference = None
     if reference_name is not None:

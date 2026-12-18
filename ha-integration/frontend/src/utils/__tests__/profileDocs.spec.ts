@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { BATTERY_STANDARD, HEAT_PUMP_PROFILE, INVERTER_STANDARD, rows } from '@/test/fixtures/profiles'
+import { BATTERY_STANDARD, HEAT_PUMP_PROFILE, INVERTER_STANDARD, rows, VEHICLE_STANDARD } from '@/test/fixtures/profiles'
 import {
-  activeOverride, copGrid, curveDefs, documentIssues, editLimitGrid, gridDefs, limitScales, readCurve, readGrid, writeCop, writeCurve, xScales,
+  activeOverride, copGrid, curveDefs, documentIssues, editLimitGrid, efficiencyCapacity, gridDefs, limitScales, readCurve, readGrid, writeCop,
+  writeCurve, xScales,
 } from '../profileDocs'
 
 const chargeCurve = curveDefs('battery')[0]!
@@ -67,6 +68,27 @@ describe('profile documents', () => {
     expect(xScales('c_rate', { ...known, effective: { nominal_capacity_wh: null } }).map(scale => scale.unit)).toEqual(['c_rate'])
     expect(xScales('load', rows.inverter('inv', 'generic-hybrid')).map(scale => scale.unit)).toEqual(['watt', 'percent'])
     expect(limitScales({ units: { limit: 'W' } }, known).map(scale => scale.unit)).toEqual(['watt'])
+  })
+
+  it('take the fixed reference capacity of a profile for the watt values of the efficiencies, not for the limits', () => {
+    const car = rows.battery('car', 'generic-ev', {}, 'electric_vehicle')
+    expect(efficiencyCapacity(VEHICLE_STANDARD, car)).toBe(50000)
+    expect(efficiencyCapacity(BATTERY_STANDARD, car)).toBe(10000)
+    expect(efficiencyCapacity(undefined, { ...car, effective: { nominal_capacity_wh: null } })).toBeNull()
+    expect(xScales('c_rate', car, VEHICLE_STANDARD)[0]).toMatchObject({ unit: 'watt', factor: 50000 })
+    expect(xScales('c_rate', car, BATTERY_STANDARD)[0]).toMatchObject({ unit: 'watt', factor: 10000 })
+    // Without the capacity of the device a fixed reference capacity still gives watt.
+    expect(xScales('c_rate', { ...car, effective: {} }, VEHICLE_STANDARD).map(scale => scale.unit)).toEqual(['watt', 'c_rate'])
+    expect(limitScales(VEHICLE_STANDARD, car)[0]).toMatchObject({ unit: 'watt', factor: 10000 })
+    // A zero or invalid value does not count as a reference.
+    expect(efficiencyCapacity({ ...VEHICLE_STANDARD, efficiency_reference_capacity_wh: 0 }, car)).toBe(10000)
+  })
+
+  it('accept the vehicle standard as it is: unidirectional limits of zero, a discharge curve from zero C and a two by two map', () => {
+    expect(documentIssues('electric_vehicle', VEHICLE_STANDARD).count).toBe(0)
+    const edited = writeCurve(VEHICLE_STANDARD, chargeCurve, readCurve(VEHICLE_STANDARD, chargeCurve)!.map(point => ({ ...point, y: 0.9 })))
+    expect(edited['efficiency_reference_capacity_wh']).toBe(50000)
+    expect(edited['discharge_limit_crate']).toEqual(VEHICLE_STANDARD['discharge_limit_crate'])
   })
 
   it('name the constant that replaces a curve, the curve of an inverter first', () => {

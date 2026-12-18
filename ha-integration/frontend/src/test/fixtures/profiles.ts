@@ -19,9 +19,30 @@ export const BATTERY_STANDARD: Doc = {
   hard_cutoffs: { charge_allowed_below_degC: 0, charge_allowed_above_degC: 60 },
 }
 
+/** The shape of the packaged vehicle profile of newer EOS versions (AC chain with on-board charger, fixed reference capacity). */
+export const VEHICLE_STANDARD: Doc = {
+  schema_version: '1.0',
+  battery_model: 'Test AC vehicle including on-board charger',
+  chemistry: null,
+  nominal_voltage_v: null,
+  technical_min_soc_percent: 0,
+  technical_max_soc_percent: 100,
+  efficiency_reference_capacity_wh: 50000,
+  units: { temperature: 'degC', soc: 'percent', limit: 'C-rate' },
+  interpolation: 'bilinear',
+  out_of_range_behavior: 'clamp_to_nearest',
+  axes: { temperature_degC: [-50, 100], soc_percent: [0, 100] },
+  charge_limit_crate: { description: 'AC charging up to 1 C', values: [[1, 1], [1, 1]] },
+  discharge_limit_crate: { description: 'Unidirectional charging only.', values: [[0, 0], [0, 0]] },
+  charge_efficiency: { description: 'AC input to stored energy', c_rate: [0.028, 0.046, 0.082, 0.22], efficiency: [0.8, 0.858, 0.906, 0.931], interpolation: 'linear', out_of_range_behavior: 'clamp_to_nearest' },
+  discharge_efficiency: { description: 'Unused', c_rate: [0, 1], efficiency: [1, 1] },
+  hard_cutoffs: { charge_allowed_below_degC: -50, charge_allowed_above_degC: 100, discharge_allowed_below_degC: -50, discharge_allowed_above_degC: 100 },
+}
+
 export const INVERTER_STANDARD: Doc = {
   schema_version: '1.0',
   inverter_model: 'Test inverter',
+  standby_power_w: 13,
   nominal_power_w: null,
   ac_charge_limits_total_charge: false,
   dc_to_ac_efficiency: { description: 'dc to ac', load_fraction: [0.1, 0.5, 1], efficiency: [0.92, 0.97, 0.96] },
@@ -66,6 +87,8 @@ export interface FakeState {
   heatPumps: Record<string, Doc | null>
   /** The next save answers this instead of working. */
   refuse?: SaveAnswer | undefined
+  /** The packaged vehicle profile of this EOS; null for an EOS that ships none (0.4.1). */
+  vehicleStandard?: string | null
 }
 
 export function freshState(): FakeState {
@@ -83,6 +106,11 @@ export function freshState(): FakeState {
 
 const kindOf = (type: string): 'battery' | 'inverter' | null => (type === 'inverter' ? 'inverter' : type === 'heat_pump' ? null : 'battery')
 const DEFAULT = { battery: 'generic-lfp', inverter: 'generic-hybrid' } as const
+/** The packaged profile EOS gives a device of this type: a vehicle gets the vehicle standard where EOS ships one. */
+const standardOf = (state: FakeState, device: DeviceRow): string => {
+  const kind = kindOf(device.type)!
+  return device.type === 'electric_vehicle' && state.vehicleStandard ? state.vehicleStandard : DEFAULT[kind]
+}
 const hash = (value: unknown) => JSON.stringify(value ?? null).length.toString(16) + JSON.stringify(value ?? null).slice(0, 24)
 
 /** The backend of the `profiles` action in memory: it keeps what was saved, so reloading shows it. */
@@ -103,7 +131,7 @@ export function profileBackend(state: FakeState) {
     if (op === 'overview') {
       return {
         status: 'available', devices: state.devices, profiles: { battery: entries('battery'), inverter: entries('inverter') },
-        heat_pump_presets: state.presets, writable: state.writable, write_block: state.writable ? null : 'read_mode',
+        heat_pump_presets: state.presets, vehicle_standard: state.vehicleStandard ?? null, writable: state.writable, write_block: state.writable ? null : 'read_mode',
       } satisfies Overview
     }
     const device = find(values)
@@ -115,7 +143,7 @@ export function profileBackend(state: FakeState) {
       }
       const kind = kindOf(device.type)!
       const own = state.documents[kind][device.profile!]!
-      const packaged = state.documents[kind][device.profile!]?.source === 'package' ? device.profile! : DEFAULT[kind]
+      const packaged = state.documents[kind][device.profile!]?.source === 'package' ? device.profile! : standardOf(state, device)
       return {
         status: 'available', device, profile: device.profile, entry: entries(kind).find(entry => entry.name === device.profile),
         document: own.doc, revision: hash(own.doc), reference: { name: packaged, document: state.documents[kind][packaged]!.doc },
