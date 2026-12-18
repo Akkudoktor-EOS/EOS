@@ -133,7 +133,6 @@ export interface TabModel {
   readonly charts: readonly ChartSpec[]
   readonly tables: readonly TableSpec[]
   readonly heat: PriceHeat | null
-  readonly notes: readonly string[]
 }
 
 export interface TimeWindow {
@@ -329,7 +328,6 @@ function pvTab(l: Labels, o: ForecastOverview, pv: PvSection, w: TimeWindow): Ta
       leads,
     ]),
     heat: null,
-    notes: [],
   }
 }
 
@@ -358,7 +356,6 @@ function loadTab(l: Labels, o: ForecastOverview, load: LoadSection, w: TimeWindo
     ]),
     tables: present([dayTable(l, 'load-days', t('forecasts.table_days'), load.daily, false), comparisonTable(l, o, 'load-past', t('forecasts.table_past'), day => day.load)]),
     heat: null,
-    notes: [],
   }
 }
 
@@ -451,7 +448,6 @@ function priceTab(l: Labels, o: ForecastOverview, price: PriceSection, w: TimeWi
         ]
       : [],
     heat,
-    notes: [],
   }
 }
 
@@ -508,7 +504,7 @@ function batteryTab(l: Labels, section: BatterySection, w: TimeWindow): TabModel
       ),
     )
   }
-  return { key: 'battery', kpis, charts: present(section.batteries.map(entry => batteryChart(l, section, entry, w))), tables: [], heat: null, notes: [] }
+  return { key: 'battery', kpis, charts: present(section.batteries.map(entry => batteryChart(l, section, entry, w))), tables: [], heat: null }
 }
 
 function weatherTab(l: Labels, o: ForecastOverview, weather: WeatherSection, w: TimeWindow): TabModel {
@@ -553,7 +549,6 @@ function weatherTab(l: Labels, o: ForecastOverview, weather: WeatherSection, w: 
         ]
       : [],
     heat: null,
-    notes: [],
   }
 }
 
@@ -593,7 +588,7 @@ function heatTab(l: Labels, o: ForecastOverview, zones: readonly HeatZone[], w: 
       }),
     )
   }
-  return { key: 'heat', kpis, charts: present(charts), tables: [], heat: null, notes: [] }
+  return { key: 'heat', kpis, charts: present(charts), tables: [], heat: null }
 }
 
 function overviewTab(l: Labels, o: ForecastOverview, w: TimeWindow): TabModel {
@@ -657,7 +652,6 @@ function overviewTab(l: Labels, o: ForecastOverview, w: TimeWindow): TabModel {
     ]),
     tables: present([table]),
     heat: null,
-    notes: [],
   }
 }
 
@@ -674,7 +668,7 @@ export function windowOf(o: ForecastOverview, back: number): TimeWindow {
 /** What a tab shows; a tab without a section is empty. */
 export function buildTab(key: TabKey, l: Labels, o: ForecastOverview, back: number): TabModel {
   const w = windowOf(o, back)
-  const empty: TabModel = { key, kpis: [], charts: [], tables: [], heat: null, notes: [] }
+  const empty: TabModel = { key, kpis: [], charts: [], tables: [], heat: null }
   switch (key) {
     case 'overview':
       return overviewTab(l, o, w)

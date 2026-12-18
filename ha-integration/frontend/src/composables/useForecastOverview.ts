@@ -26,22 +26,23 @@ export function useForecastOverview(host: Host): ForecastLoader {
 
   async function load(): Promise<void> {
     const token = ++generation
-    const first = data.value === null
+    // A page that already shows an overview stays as it is when a reload does not bring a new one.
+    const shown = data.value?.overview != null
     loadedAt = host.now()
-    if (first) status.value = 'loading'
+    if (!shown) status.value = 'loading'
     try {
       const result = await host.request<ForecastAnswer>('forecast_overview')
       if (token !== generation) return
-      // An answer that claims to be available without an overview is as good as a failure.
+      // An answer that claims to be available without an overview is as good as a failure; so is a read error
+      // of the backend, which answers 'unavailable' instead of failing the request.
       const usable = known(result?.status) && (result.status !== 'available' || result.overview != null)
-      if (usable) {
+      if (usable && !(shown && result.status === 'unavailable')) {
         data.value = result
         status.value = result.status as OverviewStatus
-      } else if (first) status.value = 'unavailable'
+      } else if (!shown) status.value = 'unavailable'
     } catch {
       if (token !== generation) return
-      // A failed reload keeps the page that is already visible.
-      if (first) {
+      if (!shown) {
         data.value = null
         status.value = 'unavailable'
       }
