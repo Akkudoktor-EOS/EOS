@@ -24,6 +24,15 @@ from .device_pages import advanced as collapsed
 ADVANCED = 'advanced'
 
 
+def needed(key, value=None):
+    """The marker of a field that must be filled in.
+
+    Required with the known value; without one optional, so that it starts empty and the page says what is
+    missing. The browser fills an empty required number with its minimum ("1 kWh") and sends it with "Weiter".
+    """
+    return vol.Required(key, description={'suggested_value': value}) if value not in (None, '') else vol.Optional(key)
+
+
 class FoldedSchema(vol.Schema):
     """A form whose collapsed sections a caller may leave out.
 

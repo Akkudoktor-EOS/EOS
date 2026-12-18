@@ -26,7 +26,7 @@ from ..bridge.configuration import APPLIANCE, ENTRY_VERSION, GUIDED_TARIFF, STOR
 from ..energy.control.appliances import validate as validate_appliance
 from ..energy.eos import guided
 from ..energy.sdk.failures import BackendError
-from .plugin_forms import FoldedSchema
+from .plugin_forms import FoldedSchema, needed
 from .subentry_flows import ApplianceFlow, StorageFlow, VehicleFlow, number, option_texts
 from .translations import _translations, flow_language
 
@@ -351,7 +351,7 @@ class GuidedSetupMixin:
                 return await self.after_price()
         fee = (user_input or {}).get('fee_ct', tariff.get('fee_ct'))
         return self.async_show_form(step_id='tariff_dynamic', last_step=False, errors=errors, data_schema=FoldedSchema({
-            vol.Required('fee_ct', **suggest(fee)): number(0, 200, 0.01, 'ct/kWh'),
+            needed('fee_ct', fee): number(0, 200, 0.01, 'ct/kWh'),
             vol.Optional(ADVANCED): section(vol.Schema({
                 vol.Required('bidding_zone', default=tariff.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE)):
                     selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),

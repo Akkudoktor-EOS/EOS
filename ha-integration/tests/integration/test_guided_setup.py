@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, patch
 
 import probatio as vol
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.data_entry_flow import InvalidData
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from custom_components.eos_energiezentrale.bridge.configuration import ENTRY_VERSION, entry_options
@@ -18,7 +17,7 @@ from custom_components.eos_energiezentrale.flow.device_pages import MODES
 from custom_components.eos_energiezentrale.flow.energy_prefs import suggestions
 from helpers.common import ROOT as PROJECT
 from helpers.eos_setup import Backend
-from helpers.forms import browser_missing, browser_start, browser_view, form_fields, suggested
+from helpers.forms import browser_invented, browser_missing, browser_start, browser_view, form_fields, suggested
 from helpers.homeassistant import HomeAssistantCase
 
 ROOT = 'custom_components.eos_energiezentrale.'
@@ -301,11 +300,12 @@ class StorageCapacity(GuidedSetup):
             result = await self.step(result, {'next_step_id': 'storage_topology_separate'})
         self.assertEqual(result['step_id'], 'storage_quick')
         marker, _ = form_fields(result)['capacity_kwh']
-        self.assertIsInstance(marker, vol.Required)
+        # Optional, so that the browser shows it empty and not as the minimum; the page still asks for it.
+        self.assertIsInstance(marker, vol.Optional)
         self.assertIsNone(suggested(marker))
-        with self.assertRaises(InvalidData) as raised:
-            await self.step(result, {'name': 'Keller', 'soc': 'sensor.battery_soc', 'control': 'observe'})
-        self.assertEqual(set(raised.exception.schema_errors), {'capacity_kwh'})
+        self.assertEqual(browser_invented(browser_view(result)), [])
+        result = await self.step(result, {'name': 'Keller', 'soc': 'sensor.battery_soc', 'control': 'observe'})
+        self.assertEqual((result['step_id'], result['errors']), ('storage_quick', {'capacity_kwh': 'capacity_missing'}))
         for language, example in (('de', 'Z. B. 10.'), ('en', 'E.g. 10.'), ('es', 'P. ej. 10.')):
             strings = json.loads((ROOT_DIR / f'{language}.json').read_text(encoding='utf-8'))
             with self.subTest(language=language):
@@ -723,6 +723,9 @@ class Buttons(GuidedSetup):
             if inside:
                 hidden[step_id] = inside
         self.assertEqual(hidden, {})
+        # Without a known value a number field is empty, not the minimum the browser would put in.
+        self.assertEqual({step_id: browser_invented(browser_view(form)) for step_id, form in forms.items()
+                          if browser_invented(browser_view(form))}, {})
         self.assertLessEqual({'storage_quick', 'vehicle_quick', 'appliance_quick', 'tariff_dynamic', 'feedin'},
                              set(forms))
         storage = browser_view(forms['storage_quick'])

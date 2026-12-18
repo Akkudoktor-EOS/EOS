@@ -49,7 +49,7 @@ from .energy_prefs import async_suggestions
 from .menus import show_menu
 from .plugin_choice import async_default_plugin, async_plugin_choices, maker_of, maker_plugins, makers
 from .plugin_forms import (
-    ADVANCED, FoldedSchema, configured, page_errors, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input,
+    ADVANCED, FoldedSchema, configured, needed, page_errors, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input,
 )
 from .translations import _translations, flow_language
 from .validation import validate_options
@@ -573,7 +573,7 @@ class StorageFlow(DeviceFlow):
         own = plugin_fields(factory, values, shown, suggestions, self.hidden, self.exists, extra)
         collapsed = {key: own.pop(key) for key in list(own) if str(key) == ADVANCED}
         fields = {vol.Required('name', default=name): text(),
-                  vol.Required('capacity_kwh', description={'suggested_value': size} if size else {}): number(0.1, 1000, 0.1, 'kWh'),
+                  needed('capacity_kwh', size or None): number(0.1, 1000, 0.1, 'kWh'),
                   **own}
         if observe is not None and active:
             fields[vol.Required('control', default=given.get('control', 'observe'))] = choice(
@@ -621,6 +621,8 @@ class StorageFlow(DeviceFlow):
                 return self.async_abort(reason='invalid_plugin')
             if not 1 <= len(name) <= 60:
                 errors['name'] = 'invalid_name'
+            elif self.kind == 'battery' and self.subentry is None and not numeric(user_input.get('capacity_kwh')):
+                errors['capacity_kwh'] = 'capacity_missing'
             else:
                 data = {**self.data, 'name': name}
                 if not data.get('id'):
@@ -655,7 +657,7 @@ class StorageFlow(DeviceFlow):
             if not size and self.subentry is None:
                 # A new storage of unknown size: no made-up default, the dashboard or the data sheet names it.
                 found = (await self.dashboard()).get('battery_capacity_kwh')
-                fields[vol.Required('capacity_kwh', description={'suggested_value': found} if found else {})] = \
+                fields[needed('capacity_kwh', found or None)] = \
                     number(0.1, 1000, 0.1, 'kWh')
             else:
                 fields[vol.Required('capacity_kwh', default=size)] = number(0, 1000, 0.1, 'kWh')
@@ -965,7 +967,7 @@ class VehicleFlow(DeviceFlow):
         soc = given.get('soc_entity', shown.get('soc_entity'))
         return self.async_show_form(step_id='quick', errors=errors, last_step=False, data_schema=FoldedSchema({
             vol.Required('name', default=name): text(),
-            vol.Required('capacity_kwh', description={'suggested_value': size} if size else {}): number(1, 300, 0.1, 'kWh'),
+            needed('capacity_kwh', size or None): number(1, 300, 0.1, 'kWh'),
             optional('soc_entity', soc): entity(('sensor',)),
             vol.Required('wallbox_type', **({'default': wallbox} if wallbox != 'none' else {})): choice(choices),
             vol.Optional(ADVANCED): section(vol.Schema({
@@ -983,6 +985,8 @@ class VehicleFlow(DeviceFlow):
             name = str(user_input.get('name', '')).strip()
             if not 1 <= len(name) <= 60:
                 errors['name'] = 'invalid_name'
+            elif not numeric(user_input.get('capacity_kwh')):
+                errors['capacity_kwh'] = 'capacity_missing'
             else:
                 data = {**self.data, 'name': name, 'capacity_wh': round(float(user_input.get('capacity_kwh') or 0) * 1000)}
                 if not data.get('id'):
@@ -997,7 +1001,7 @@ class VehicleFlow(DeviceFlow):
         capacity = (user_input or {}).get('capacity_kwh') or (self.data.get('capacity_wh') or 0) / 1000 or size_in_name(name)
         return self.async_show_form(step_id=step, errors=errors, last_step=not self.sequence, data_schema=FoldedSchema({
             vol.Required('name', default=name): text(),
-            vol.Required('capacity_kwh', description={'suggested_value': capacity} if capacity else {}): number(1, 300, 0.1, 'kWh')}))
+            needed('capacity_kwh', capacity or None): number(1, 300, 0.1, 'kWh')}))
 
     # 2. Data source -----------------------------------------------------------------------------
     async def async_step_measurements(self, user_input=None):
