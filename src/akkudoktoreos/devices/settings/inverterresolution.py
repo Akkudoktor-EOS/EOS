@@ -23,7 +23,7 @@ The functions here are pure: they neither load profiles nor read measurements.
 """
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
 
 from akkudoktoreos.devices.profile.profilecurve import PrecomputedCurve
 
@@ -132,19 +132,57 @@ def _curve_over_max_power(
     return tuple(points)
 
 
-def _adjusted_profile_values(settings: "InverterCommonSettings") -> dict[str, Any]:
-    """Return the inverter profile values that the profile adjustment replaces."""
+def _scaled_efficiency_curve(
+    curve: Optional["PrecomputedCurve"], efficiency: float
+) -> "PrecomputedCurve":
+    """Return the efficiency curve of a profile scaled to an efficiency of the adjustment.
+
+    The curve keeps its shape over the load and has ``efficiency`` where it is highest, so it
+    is nowhere above it. An inverter that converts better at half load than at 5 % load still
+    does so, and an optimizer sees that charging with very low or full power costs more.
+
+    Without a profile curve, with a flat one and for an efficiency of 1 (no losses, so there is
+    no shape to keep) the result is the constant efficiency.
+
+    Args:
+        curve: Efficiency curve of the profile over the load fraction, None for none.
+        efficiency: Efficiency of the profile adjustment, (0, 1].
+
+    Returns:
+        The curve over the same load fractions, or the constant over the load fractions 0 and 1.
+    """
+    flat = PrecomputedCurve.from_points((0.0, 1.0), (efficiency, efficiency))
+    if curve is None or efficiency >= 1.0:
+        return flat
+    highest = max(curve.y)
+    if highest <= 0.0 or min(curve.y) >= highest:
+        return flat
+    return PrecomputedCurve.from_points(curve.x, [y * efficiency / highest for y in curve.y])
+
+
+def _adjusted_profile_values(
+    settings: "InverterCommonSettings", profile: Optional["InverterProfile"] = None
+) -> dict[str, Any]:
+    """Return the inverter profile values that the profile adjustment replaces.
+
+    A constant efficiency of the adjustment scales the efficiency curve of the profile
+    (``_scaled_efficiency_curve``); without a profile it is the constant.
+    """
     adjustment = settings.profile_adjustment
     values: dict[str, Any] = {}
     if adjustment.dc_to_ac_efficiency_curve is not None:
         fractions, efficiencies = zip(*adjustment.dc_to_ac_efficiency_curve)
         values["dc_to_ac_efficiency"] = PrecomputedCurve.from_points(fractions, efficiencies)
     elif adjustment.dc_to_ac_efficiency:
-        constant = [adjustment.dc_to_ac_efficiency] * 2
-        values["dc_to_ac_efficiency"] = PrecomputedCurve.from_points((0.0, 1.0), constant)
+        values["dc_to_ac_efficiency"] = _scaled_efficiency_curve(
+            None if profile is None else profile.dc_to_ac_efficiency,
+            adjustment.dc_to_ac_efficiency,
+        )
     if adjustment.ac_to_dc_efficiency:
-        constant = [adjustment.ac_to_dc_efficiency] * 2
-        values["ac_to_dc_efficiency"] = PrecomputedCurve.from_points((0.0, 1.0), constant)
+        values["ac_to_dc_efficiency"] = _scaled_efficiency_curve(
+            None if profile is None else profile.ac_to_dc_efficiency,
+            adjustment.ac_to_dc_efficiency,
+        )
     if adjustment.ac_charge_limits_total_charge is not None:
         values["ac_charge_limits_total_charge"] = adjustment.ac_charge_limits_total_charge
     return values
@@ -197,7 +235,7 @@ def resolve_inverter_parameters(
             ``allow_zero_power``.
     """
     adjustment = settings.profile_adjustment
-    profile = replace(profile, **_adjusted_profile_values(settings))
+    profile = replace(profile, **_adjusted_profile_values(settings, profile))
     nominal_power_w = resolve_nominal_power_w(settings, profile)
     power_fraction = profile.power_fraction_at(operating_point.temperature_degC)
     max_power_w = nominal_power_w * power_fraction

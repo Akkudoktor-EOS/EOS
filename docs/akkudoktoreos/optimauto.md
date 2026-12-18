@@ -146,6 +146,14 @@ battery limits a discharge (low state of charge or its power limit), the convers
 at that lower load, not at the requested one; charging from the grid draws the AC energy at the
 efficiency of the AC load actually drawn.
 
+An efficiency in the profile adjustment (`ac_to_dc_efficiency`, `dc_to_ac_efficiency`, and
+`charge_efficiency`, `discharge_efficiency` of a battery) does not replace the curve of the
+profile: it scales the curve so that the value is its highest one, and the curve keeps its shape.
+With a constant efficiency, full power in the cheapest quarter hour would always be a little
+cheaper than half the power in two, and a plan would jump between full power and none where
+prices differ by tenths of a cent. An efficiency of `1` and a profile with a flat curve stay
+constant.
+
 **Power derating:** inverters reduce their power when they get hot. EOS reads the ambient
 temperature of the inverter from the measurement `<device_id>-temperature-degc` (e.g.
 `inv1-temperature-degc`) at the start of each optimization and limits the maximum power and the

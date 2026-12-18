@@ -667,6 +667,36 @@ def _efficiency_curve(
     return curve
 
 
+def scaled_efficiency_curve(
+    curve: Optional[list[tuple[float, float]]], efficiency: Optional[float]
+) -> Optional[list[tuple[float, float]]]:
+    """Return the efficiency curve of a profile scaled to an efficiency of the adjustment.
+
+    The curve keeps its shape over the power and has ``efficiency`` where it is highest, so it
+    is nowhere above it. A battery that loses more at full power than at low power still does
+    so, and an optimizer sees that full power in one slot costs more than half the power in
+    two.
+
+    Args:
+        curve: ``(power_fraction, efficiency)`` points of the profile, None for none.
+        efficiency: Efficiency of the profile adjustment, None or 0 for none.
+
+    Returns:
+        The curve of the profile without an efficiency of the adjustment. With one: the scaled
+        curve, or None if the profile has no curve or a flat one (the constant efficiency then
+        applies at every power).
+    """
+    if not efficiency:
+        return curve
+    if curve is None:
+        return None
+    values = [value for _, value in curve]
+    highest = max(values)
+    if highest <= 0.0 or min(values) >= highest:
+        return None
+    return [(fraction, value * efficiency / highest) for fraction, value in curve]
+
+
 def resolve_battery_power_curves(
     settings: "BatteriesCommonSettings",
     profile: "BatteryProfile",

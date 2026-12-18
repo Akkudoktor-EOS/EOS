@@ -112,6 +112,36 @@ class TestResolution:
             parameters.ac_to_dc_efficiency
         )
 
+    def test_an_efficiency_of_the_adjustment_scales_the_curve_of_the_profile(self, generic):
+        """A constant efficiency keeps the shape of the profile over the load.
+
+        The efficiency of the adjustment is the highest one of the curve; at 5 % load the
+        inverter still converts worse than at half load.
+        """
+        settings = make_settings(
+            nominal_power_w=10000, ac_to_dc_efficiency=0.95, dc_to_ac_efficiency=0.96
+        )
+        parameters = settings.resolve_operating_parameters()
+        for curve, profile_curve, efficiency in (
+            (parameters.ac_to_dc_efficiency_curve, generic.ac_to_dc_efficiency, 0.95),
+            (parameters.dc_to_ac_efficiency_curve, generic.dc_to_ac_efficiency, 0.96),
+        ):
+            factor = efficiency / max(profile_curve.y)
+            assert max(y for _, y in curve) == pytest.approx(efficiency)
+            assert [y for _, y in curve] == pytest.approx([y * factor for y in profile_curve.y])
+            assert curve[0][1] < 0.93 * efficiency
+
+    def test_an_efficiency_of_1_stays_constant(self, generic):
+        """An inverter without losses has no shape to keep (the former default)."""
+        settings = make_settings(
+            nominal_power_w=10000, ac_to_dc_efficiency=1.0, dc_to_ac_efficiency=1.0
+        )
+        parameters = settings.resolve_operating_parameters()
+        assert {y for _, y in parameters.ac_to_dc_efficiency_curve} == {1.0}
+        assert {y for _, y in parameters.dc_to_ac_efficiency_curve} == {1.0}
+        assert parameters.ac_to_dc_efficiency == 1.0
+        assert parameters.dc_to_ac_efficiency == 1.0
+
     def test_derating_at_the_operating_point(self, generic):
         settings = make_settings(nominal_power_w=10000)
         parameters = settings.resolve_operating_parameters(InverterOperatingPoint(60.0))

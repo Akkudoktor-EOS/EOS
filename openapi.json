@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612161731263021"
+    "version": "v0.4.1.dev2612181668015485"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -5745,7 +5745,7 @@
               }
             ],
             "title": "Charge Efficiency",
-            "description": "Constant charging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "Charging efficiency. Scales the efficiency curve of the profile so that this is its highest value; the curve keeps its shape over the power. Constant with a profile whose curve is flat. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -5763,7 +5763,7 @@
               }
             ],
             "title": "Discharge Efficiency",
-            "description": "Constant discharging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "Discharging efficiency. Scales the efficiency curve of the profile so that this is its highest value; the curve keeps its shape over the power. Constant with a profile whose curve is flat. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -13821,7 +13821,7 @@
               }
             ],
             "title": "Ac To Dc Efficiency",
-            "description": "Constant AC to DC efficiency. Replaces the efficiency curve of the profile. 0 disables AC charging. None uses the profile.",
+            "description": "AC to DC efficiency. Scales the efficiency curve of the profile so that this is its highest value; the curve keeps its shape over the load. 1 is constant (no losses). 0 disables AC charging. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -13839,7 +13839,7 @@
               }
             ],
             "title": "Dc To Ac Efficiency",
-            "description": "Constant DC to AC efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "DC to AC efficiency. Scales the efficiency curve of the profile so that this is its highest value; the curve keeps its shape over the load. 1 is constant (no losses). None uses the profile.",
             "examples": [
               null,
               0.95

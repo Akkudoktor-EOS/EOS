@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Planning and control
+
+- **An efficiency in the profile adjustment keeps the efficiency curve of the profile.**
+  `charge_efficiency` and `discharge_efficiency` of a battery and `ac_to_dc_efficiency` and
+  `dc_to_ac_efficiency` of an inverter replaced the curve of the device profile with a constant.
+  With a constant efficiency, full power in the cheapest quarter hour is always a little cheaper
+  than half the power in two: a plan charged with full power in single quarter hours and not at
+  all in between, and the full-power slots moved with every forecast. The value now scales the
+  curve so that it is its highest value, and the losses still follow the power. On a winter
+  morning with prices between 33.1 and 33.6 ct/kWh a 24 kW battery charged with 21.6, 0, 4.8, 0
+  and 24 kW in five quarter hours; it now charges with 14.4, 9.6, 14.4, 0 and 12 kW, as with
+  the profiles alone.
+
+### Upgrading
+
+- Plans change for devices with an efficiency in their profile adjustment and a profile with an
+  efficiency curve (`generic-lfp`, `generic-hybrid`): the efficiency is now the best one of the
+  device, at low or full load it is lower. Devices converted from former settings keep their
+  constant battery efficiency (profile `legacy-flat`), and an inverter efficiency of 1 stays
+  constant. For a constant efficiency at every power use a device profile with a flat curve.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
