@@ -83,13 +83,15 @@ TIME_RANGE = re.compile(r'(\d{1,2})(?::(\d{2}))?-(\d{1,2})(?::(\d{2}))?\Z')
 def parse_times(text):
     """Time ranges of a text such as ``10-14`` or ``10:00-14:00, 22-24``: a list of ``{start, end}`` 'HH:MM'.
 
-    Ranges are separated by commas, semicolons or spaces; an en dash works like ``-``. ``24`` (``24:00``)
-    ends the day and is stored as 00:00; a range may run over midnight (``22-06``), as ``day_values``
-    reads it. Raises ValueError('times_format') for anything else and 'window_empty' for e.g. ``10-10``.
+    Ranges are separated by commas, semicolons, spaces or "und"; an en dash and "bis" work like ``-``, and
+    "Uhr" after a time is left out ("22 Uhr bis 6 Uhr"; also "to", "and", "h"). ``24`` (``24:00``) ends the
+    day and is stored as 00:00; a range may run over midnight (``22-06``), as ``day_values`` reads it.
+    Raises ValueError('times_format') for anything else and 'window_empty' for e.g. ``10-10``.
     """
-    normal = re.sub(r'\s*[-\u2013\u2014]\s*', '-', str(text or '').strip())
+    normal = re.sub(r'(?<=\d)\s*(?:uhr|h)\b', '', str(text or '').strip().lower())
+    normal = re.sub(r'\s*(?:[-\u2013\u2014]|\b(?:bis|to)\b)\s*', '-', normal)
     rows = []
-    for part in (piece for piece in re.split(r'[,;\s]+', normal) if piece):
+    for part in (piece for piece in re.split(r'(?:[,;\s]|\b(?:und|and)\b)+', normal) if piece):
         match = TIME_RANGE.match(part)
         if match is None:
             raise ValueError('times_format')

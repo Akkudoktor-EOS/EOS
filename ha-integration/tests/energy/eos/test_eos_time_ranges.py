@@ -12,6 +12,10 @@ from custom_components.eos_energiezentrale.energy.eos.guided import (
     ('22–06', [('22:00', '06:00')]),
     ('17 - 21; 1:30-2', [('17:00', '21:00'), ('01:30', '02:00')]),
     ('0-6 12-14', [('00:00', '06:00'), ('12:00', '14:00')]),
+    # As people write times: with "Uhr" and "bis", "to" or "h".
+    ('22 Uhr bis 6 Uhr', [('22:00', '06:00')]),
+    ('0 bis 6 Uhr und 12:30 bis 14 Uhr', [('00:00', '06:00'), ('12:30', '14:00')]),
+    ('10 to 2 and 22h-24h', [('10:00', '02:00'), ('22:00', '00:00')]),
     ('', []),
 ])
 def test_ranges_are_read_in_the_usual_ways(text, rows):
@@ -19,7 +23,7 @@ def test_ranges_are_read_in_the_usual_ways(text, rows):
 
 
 @pytest.mark.parametrize(('text', 'reason'), [
-    ('nachts', 'times_format'), ('10', 'times_format'), ('24-2', 'times_format'), ('10-25', 'times_format'),
+    ('nachts', 'times_format'), ('10', 'times_format'), ('10 Uhr', 'times_format'), ('bis 6', 'times_format'), ('24-2', 'times_format'), ('10-25', 'times_format'),
     ('10:60-11', 'times_format'), ('24:30-1', 'times_format'), ('0-24', 'times_format'), ('10-10', 'window_empty'),
 ])
 def test_wrong_ranges_are_refused_with_a_reason(text, reason):
