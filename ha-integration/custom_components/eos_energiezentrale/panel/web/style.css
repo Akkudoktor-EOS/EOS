@@ -694,3 +694,7 @@
 #eos-energy-design .fc-table th,#eos-energy-design .fc-table td {padding:7px 8px;text-align:right;white-space:nowrap;border-top:1px solid var(--edge);}
 #eos-energy-design .fc-table thead th {border-top:0;color:var(--dim);font-size:12px;font-weight:400;}
 #eos-energy-design .fc-table th:first-child {text-align:left;font-weight:600;}
+#eos-energy-design .app-footer {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 16px;margin-top:28px;padding-top:12px;border-top:1px solid var(--edge);font-size:12px;color:var(--dim);}
+#eos-energy-design .app-footer nav {display:flex;flex-wrap:wrap;gap:4px 14px;}
+#eos-energy-design .app-footer a {color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px;}
+#eos-energy-design .app-footer a:hover,#eos-energy-design .app-footer a:focus-visible {color:var(--ink);text-decoration-color:currentColor;}
