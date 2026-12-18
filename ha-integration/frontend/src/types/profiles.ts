@@ -22,6 +22,11 @@ export interface Overrides {
 }
 export type OverrideKey = keyof Overrides
 
+/** The efficiencies a device can know as one number (a fraction); the backend scales or replaces the profile curve with them. */
+export const SINGLE_KEYS = ['charge_efficiency', 'discharge_efficiency', 'dc_to_ac_efficiency', 'ac_to_dc_efficiency'] as const
+export type SingleKey = (typeof SINGLE_KEYS)[number]
+export type SingleValues = Readonly<Partial<Record<SingleKey, number>>>
+
 export interface DeviceRow extends DeviceRef {
   /** Name of the battery or inverter profile; absent for a heat pump. */
   readonly profile?: string
@@ -29,6 +34,8 @@ export interface DeviceRow extends DeviceRef {
   /** What EOS resolved for the device from profile and adjustment; null where it has no value. */
   readonly effective?: Readonly<Record<string, number | null>>
   readonly battery_id?: string | null
+  /** Installation limits of an inverter that the fit of a known efficiency depends on. */
+  readonly adjustment?: Readonly<Record<string, number | null>>
   readonly source?: 'preset' | 'custom'
   readonly preset?: string | null
   readonly profile_id?: string | null
@@ -88,6 +95,30 @@ export interface DocumentAnswer {
   readonly reference: Reference | null
 }
 
+/**
+ * What a known efficiency of a device leads to, as the backend derived it with the rule of EOS:
+ * `scaled` the profile curve with all its losses scaled so the value holds at the maximum power (`y` over `x`, the
+ * breakpoints of the profile curve), `constant` one value for every power (`fallback`: the curve could not be
+ * scaled), `off` AC charging switched off, `replaced` a curve of the device takes precedence, `unknown` the
+ * reference power is not known.
+ */
+export interface Estimate {
+  readonly mode: 'scaled' | 'constant' | 'off' | 'replaced' | 'unknown'
+  readonly x?: readonly number[]
+  readonly y?: readonly number[]
+  /** The x value (C-rate or load fraction) the known efficiency refers to. */
+  readonly reference?: number
+  readonly value?: number
+  readonly fallback?: boolean
+}
+export type Estimates = Readonly<Partial<Record<SingleKey, Estimate>>>
+
+export interface EstimateAnswer {
+  readonly status: 'available' | 'rejected' | 'unavailable'
+  readonly reason?: string
+  readonly estimates?: Estimates
+}
+
 export interface Problem {
   readonly path: string
   readonly code: string
@@ -101,6 +132,8 @@ export interface SaveAnswer {
   readonly problems?: readonly Problem[]
   readonly profile?: string | null
   readonly created?: boolean
+  /** The message EOS gave with a refusal, as plain text. */
+  readonly detail?: string
 }
 
 export interface SaveRequest {
@@ -112,5 +145,16 @@ export interface SaveRequest {
   readonly profile?: string
   readonly name?: string
   readonly overwrite?: boolean
+  readonly clear?: readonly OverrideKey[]
+  /** Known efficiencies (fractions; 0 only for `ac_to_dc_efficiency`) to store in the adjustment of the device. */
+  readonly set?: SingleValues
+}
+
+/** Remove the user file that replaces a packaged profile; only after the person confirmed it affects every device using it. */
+export interface DeleteRequest {
+  readonly device_type: DeviceType
+  readonly device_id: string
+  readonly profile: string
+  readonly confirm: true
   readonly clear?: readonly OverrideKey[]
 }

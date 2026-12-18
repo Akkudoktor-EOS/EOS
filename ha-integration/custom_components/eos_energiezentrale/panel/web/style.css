@@ -827,6 +827,15 @@
 #eos-energy-design .pe-message.error {color:var(--crit);}
 #eos-energy-design .pe-problems {margin:0;padding-left:18px;}
 #eos-energy-design .pe-override.cleared {opacity:.8;}
+#eos-energy-design .pe-estimate {color:var(--heat);font-weight:600;white-space:nowrap;}
+#eos-energy-design .pe-single {display:grid;gap:6px;min-width:0;padding:10px;border:1px dashed var(--edge);border-radius:10px;}
+#eos-energy-design .pe-single p {margin:0;}
+#eos-energy-design .pe-single-row {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;}
+#eos-energy-design .pe-single input,#eos-energy-design .pe-section > .pe-single-row input {width:8em;font:inherit;text-align:right;padding:6px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink);}
+#eos-energy-design .pe-pick select {margin-left:6px;font:inherit;padding:4px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--surface2);color:var(--ink);}
+#eos-energy-design .pe-mode {display:grid;gap:4px;}
+#eos-energy-design .pe-confirm {align-items:center;}
+#eos-energy-design .pe-detail {margin:0;overflow-wrap:anywhere;}
 @media(min-width:521px){
   #eos-energy-design .pe-override,#eos-energy-design .pe-switch {grid-template-columns:auto minmax(0,1fr);}
   #eos-energy-design .pe-override > .btn,#eos-energy-design .pe-switch > .savebar-actions {grid-column:2;justify-self:start;}

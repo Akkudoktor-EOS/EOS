@@ -3,14 +3,15 @@
  * draft the person edits and the save. Reading never changes anything; every write is a button the person
  * pressed. A late answer of a request that was replaced meanwhile is ignored.
  */
-import { computed, ref, shallowRef, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import type { Host } from '@/types/host'
 import type {
-  DeviceRef, DeviceRow, DeviceType, DocumentAnswer, Doc, OverrideKey, Overview, Problem, ProfileEntry, ProfileKind, SaveAnswer, SaveRequest,
+  DeleteRequest, DeviceRef, DeviceRow, DeviceType, DocumentAnswer, Doc, Estimates, EstimateAnswer, OverrideKey, Overview, Problem, ProfileEntry,
+  ProfileKind, SaveAnswer, SaveRequest, SingleKey, SingleValues,
 } from '@/types/profiles'
 import type { Curve, Grid } from '@/utils/profileCurves'
 import {
-  COP_GRID, copGrid, documentIssues, editGridValues, editLimitGrid, newHeatPumpProfile, startGrid, writeCop, writeCurve,
+  COP_GRID, copGrid, documentIssues, editGridValues, editLimitGrid, newHeatPumpProfile, startGrid, withStandbyPower, writeCop, writeCurve,
   type CurveDef, type DocumentIssues, type GridDef, type GridEdit,
 } from '@/utils/profileDocs'
 
@@ -20,7 +21,13 @@ export interface Message {
   /** Text key without the `profiles.` prefix. */
   readonly key: string
   readonly values?: Readonly<Record<string, string | number>>
+  /** What EOS said with a refusal, plain text; shown below the fixed text. */
+  readonly detail?: string
 }
+
+/** Wait this long after the last change before the backend is asked for the curve of a known efficiency. */
+const ESTIMATE_DELAY_MS = 300
+const EPSILON = 1e-9
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 const KIND: Readonly<Record<DeviceType, ProfileKind | null>> = { battery: 'battery', electric_vehicle: 'battery', inverter: 'inverter', heat_pump: null }
@@ -52,11 +59,31 @@ export interface ProfileEditor {
   readonly issues: ComputedRef<DocumentIssues | null>
   /** Constant values the person removes with the next save. */
   readonly clearing: Ref<readonly OverrideKey[]>
+  /** Known efficiencies the person set and the next save stores. */
+  readonly setting: ShallowRef<SingleValues>
+  /** What the known efficiencies lead to, as the backend derived it. */
+  readonly estimates: ShallowRef<Estimates>
+  /** The map document was edited (not only a known efficiency). */
+  readonly docDirty: ComputedRef<boolean>
+  /** The profiles of the store the selected device can use. */
+  readonly known: ComputedRef<readonly ProfileEntry[]>
   readonly entry: ComputedRef<ProfileEntry | null>
   /** Other devices that use the profile of the selected device. */
   readonly sharedWith: ComputedRef<readonly DeviceRef[]>
   /** The edited map is stored under a new name: the profile is a standard one or belongs to other devices. */
   readonly copyNeeded: ComputedRef<boolean>
+  /** The profile may be saved in place under its own name, for every device that uses it (a user profile others share, or one that replaces a packaged one). */
+  readonly canPlace: ComputedRef<boolean>
+  readonly saveMode: Ref<'copy' | 'place'>
+  /** The person confirmed that the change affects every device that uses the profile. */
+  readonly placeConfirmed: Ref<boolean>
+  /** Every device that uses the profile of the selected device, itself included. */
+  readonly affected: ComputedRef<readonly DeviceRef[]>
+  /** The user file replaces a packaged profile of the same name; it can be deleted. */
+  readonly isOverride: ComputedRef<boolean>
+  readonly canDelete: ComputedRef<boolean>
+  /** The deletion of the user file waits for the confirmation. */
+  readonly deleting: Ref<boolean>
   readonly name: Ref<string>
   readonly overwrite: Ref<boolean>
   readonly nameProblem: ComputedRef<string | null>
@@ -75,6 +102,18 @@ export interface ProfileEditor {
   setCurve(def: CurveDef, curve: Curve): void
   editGrid(def: GridDef, edit: GridEdit): number | null
   clearOverride(key: OverrideKey, clear: boolean): void
+  /** The effective known efficiency of a key while editing: staged value, else the stored one, null if removed or none. */
+  valueOf(key: SingleKey): number | null
+  /** Set a known efficiency (fraction), or null to remove it so the curve of the profile applies again. */
+  setValue(key: SingleKey, fraction: number | null): void
+  /** The standby power of an inverter profile (W). */
+  setStandby(watt: number): void
+  /** Look at another profile of the store; saving assigns it to the device. */
+  choose(profile: string): Promise<void>
+  /** Remove the user file that replaces a packaged profile; asks for the confirmation first. */
+  askDelete(): void
+  cancelDelete(): void
+  deleteOverride(): Promise<void>
   restoreStandard(): void
   discard(): void
   save(): Promise<void>
@@ -93,6 +132,11 @@ export function useProfileEditor(host: Host): ProfileEditor {
   const draft = shallowRef<Doc | null>(null)
   const heatGrid = shallowRef<Grid | null>(null)
   const clearing = ref<readonly OverrideKey[]>([])
+  const setting = shallowRef<SingleValues>({})
+  const estimates = shallowRef<Estimates>({})
+  const saveMode = ref<'copy' | 'place'>('copy')
+  const placeConfirmed = ref(false)
+  const deleting = ref(false)
   const name = ref('')
   const overwrite = ref(false)
   const standard = ref<string | null>(null)
@@ -103,6 +147,9 @@ export function useProfileEditor(host: Host): ProfileEditor {
   // The loaded state, to tell edits from the original.
   let original = { doc: 'null', grid: 'null' }
   let generation = 0
+  let estimateGeneration = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  if (getCurrentScope()) onScopeDispose(() => { if (timer) clearTimeout(timer) })
 
   const devices = computed(() => overview.value?.devices ?? [])
   const writable = computed(() => overview.value?.writable === true)
@@ -110,19 +157,28 @@ export function useProfileEditor(host: Host): ProfileEditor {
   const type = computed(() => selected.value?.type ?? null)
   const entry = computed(() => answer.value?.entry ?? null)
   const sharedWith = computed(() => (entry.value?.users ?? []).filter(user => !sameDevice(user, selected.value)))
+  const docDirty = computed(() => answer.value !== null && (json(draft.value) !== original.doc || json(heatGrid.value) !== original.grid))
   const dirty = computed(() => (answer.value !== null
-    && (json(draft.value) !== original.doc || json(heatGrid.value) !== original.grid || clearing.value.length > 0)))
+    && (docDirty.value || clearing.value.length > 0 || Object.keys(setting.value).length > 0)))
   const issues = computed(() => (type.value && draft.value ? documentIssues(type.value, draft.value, heatGrid.value ?? undefined) : null))
   const copyNeeded = computed(() => {
     const current = entry.value
     if (!current || type.value === 'heat_pump') return false
     return current.source !== 'user' || current.packaged || sharedWith.value.length > 0
   })
+  const affected = computed(() => entry.value?.users ?? [])
+  const isOverride = computed(() => entry.value !== null && entry.value.source === 'user' && entry.value.packaged && type.value !== 'heat_pump')
+  const canPlace = computed(() => {
+    const current = entry.value
+    return !!current && type.value !== 'heat_pump' && current.source === 'user' && (current.packaged || sharedWith.value.length > 0)
+  })
+  const canDelete = computed(() => writable.value && isOverride.value && !saving.value && !docDirty.value && !standard.value
+    && Object.keys(setting.value).length === 0)
   const kind = computed(() => (type.value ? KIND[type.value] : null))
   const known = computed(() => (kind.value ? overview.value?.profiles?.[kind.value] ?? [] : []))
   const taken = computed(() => new Set(known.value.map(profile => profile.name)))
   const nameProblem = computed<string | null>(() => {
-    if (type.value === 'heat_pump' || standard.value || !dirty.value) return null
+    if (type.value === 'heat_pump' || standard.value || !docDirty.value || (saveMode.value === 'place' && canPlace.value)) return null
     const text = name.value.trim()
     if (!text) return copyNeeded.value ? 'name_missing' : null
     if (!NAME.test(text) || text === 'schema') return 'name_invalid'
@@ -133,7 +189,9 @@ export function useProfileEditor(host: Host): ProfileEditor {
     }
     return null
   })
-  const canSave = computed(() => writable.value && dirty.value && !saving.value && !loading.value && issues.value?.count === 0 && nameProblem.value === null)
+  const placing = computed(() => saveMode.value === 'place' && canPlace.value && docDirty.value && !standard.value)
+  const canSave = computed(() => writable.value && dirty.value && !saving.value && !loading.value && issues.value?.count === 0 && nameProblem.value === null
+    && (!placing.value || placeConfirmed.value))
 
   function adopt(result: DocumentAnswer) {
     answer.value = result
@@ -141,10 +199,57 @@ export function useProfileEditor(host: Host): ProfileEditor {
     heatGrid.value = result.device.type === 'heat_pump' && result.document ? copGrid(result.document) : null
     original = { doc: json(draft.value), grid: json(heatGrid.value) }
     clearing.value = []
+    setting.value = {}
+    estimates.value = {}
+    saveMode.value = 'copy'
+    placeConfirmed.value = false
+    deleting.value = false
     standard.value = null
     overwrite.value = false
     name.value = result.entry && result.profile && (result.entry.source !== 'user' || result.entry.packaged || result.entry.users.some(user => !sameDevice(user, result.device)))
       ? suggestName(result.device.id, result.profile, taken.value) : ''
+    scheduleEstimate(true)
+  }
+
+  /** The known efficiencies in force while editing: staged values over stored ones, removed ones gone. */
+  function valueOf(key: SingleKey): number | null {
+    if (clearing.value.includes(key)) return null
+    const staged = setting.value[key]
+    if (staged !== undefined) return staged
+    const stored = row.value?.overrides?.[key]
+    return typeof stored === 'number' ? stored : null
+  }
+
+  async function fetchEstimates(): Promise<void> {
+    const device = selected.value
+    const document = draft.value
+    const token = ++estimateGeneration
+    const values: Partial<Record<SingleKey, number>> = {}
+    for (const key of ['charge_efficiency', 'discharge_efficiency', 'dc_to_ac_efficiency', 'ac_to_dc_efficiency'] as const) {
+      const value = valueOf(key)
+      if (value !== null) values[key] = value
+    }
+    if (!device || device.type === 'heat_pump' || !document || Object.keys(values).length === 0) {
+      estimates.value = {}
+      return
+    }
+    try {
+      const result = await host.request<EstimateAnswer>('profiles', {
+        op: 'estimate', device_type: device.type, device_id: device.id, document: clone(document), values, cleared: [...clearing.value],
+      })
+      if (token !== estimateGeneration) return
+      estimates.value = result.status === 'available' && result.estimates ? result.estimates : {}
+    } catch {
+      if (token === estimateGeneration) estimates.value = {}
+    }
+  }
+
+  /** Ask the backend for the curve a known efficiency leads to; after a pause while the person is still typing. */
+  function scheduleEstimate(immediate = false): void {
+    if (timer) clearTimeout(timer)
+    timer = null
+    if (immediate) void fetchEstimates()
+    else timer = setTimeout(() => { timer = null; void fetchEstimates() }, ESTIMATE_DELAY_MS)
   }
 
   async function fetchOverview(): Promise<void> {
@@ -204,6 +309,7 @@ export function useProfileEditor(host: Host): ProfileEditor {
     standard.value = null
     message.value = null
     problems.value = []
+    scheduleEstimate()
   }
 
   async function reload() {
@@ -223,14 +329,16 @@ export function useProfileEditor(host: Host): ProfileEditor {
   }
 
   /** What the person is told; the profile changes are reloaded in every case that wrote something. */
-  async function finish(result: SaveAnswer | null, device: DeviceRef, label = '') {
+  async function finish(result: SaveAnswer | null, device: DeviceRef, label = '', done = 'saved') {
     if (!result) {
       message.value = { tone: 'error', key: 'reason_eos_unreachable' }
       return
     }
     const names = { profile: result.profile ?? label }
+    const detail = typeof result.detail === 'string' && result.detail ? { detail: result.detail } : {}
     if (result.status === 'rejected' || result.status === 'failed') {
-      message.value = { tone: 'error', key: `reason_${result.reason ?? 'failed'}` }
+      // The inputs stay as the person typed them; only EOS' own message is added.
+      message.value = { tone: 'error', key: `reason_${result.reason ?? 'failed'}`, ...detail }
       problems.value = result.problems ?? []
       // A change somebody else made meanwhile: show the current state again.
       if (result.reason === 'profile_changed' || result.reason === 'device_changed' || result.reason === 'device_missing') await reload()
@@ -238,8 +346,8 @@ export function useProfileEditor(host: Host): ProfileEditor {
     }
     problems.value = []
     message.value = result.status === 'saved'
-      ? { tone: 'ok', key: result.created ? 'saved_copy' : 'saved', values: names }
-      : { tone: 'warn', key: result.status === 'partial' ? 'saved_partial' : 'saved_unpersisted', values: names }
+      ? { tone: 'ok', key: result.created ? 'saved_copy' : done, values: names }
+      : { tone: 'warn', key: result.status === 'partial' ? 'saved_partial' : 'saved_unpersisted', values: names, ...detail }
     selected.value = device
     await reload()
     void host.refresh()
@@ -258,15 +366,38 @@ export function useProfileEditor(host: Host): ProfileEditor {
       return
     }
     const target = name.value.trim()
-    const body: SaveRequest = standard.value
-      ? { ...request, profile: standard.value, clear: clearing.value }
-      : { ...request, document: draft.value, clear: clearing.value, ...(target ? { name: target } : {}), ...(overwrite.value ? { overwrite: true } : {}) }
+    const values = Object.keys(setting.value).length ? { set: setting.value } : {}
+    let body: SaveRequest
+    if (standard.value) body = { ...request, profile: standard.value, clear: clearing.value, ...values }
+    // Only a known efficiency changed: the profile stays as it is, the adjustment of this device is written.
+    else if (!docDirty.value && current.profile) body = { ...request, profile: current.profile, clear: clearing.value, ...values }
+    else if (placing.value && current.profile) body = { ...request, document: draft.value, clear: clearing.value, ...values, name: current.profile, overwrite: true }
+    else body = { ...request, document: draft.value, clear: clearing.value, ...values, ...(target ? { name: target } : {}), ...(overwrite.value ? { overwrite: true } : {}) }
     await finish(await send(body), device)
   }
 
+  async function deleteOverride(): Promise<void> {
+    const device = selected.value
+    const current = answer.value
+    if (!canDelete.value || !device || !current?.profile) return
+    saving.value = true
+    let result: SaveAnswer | null
+    try {
+      const body: DeleteRequest = { device_type: device.type, device_id: device.id, profile: current.profile, confirm: true, clear: [...clearing.value] }
+      result = await host.request<SaveAnswer>('profiles', { op: 'delete', ...clone(body) })
+    } catch {
+      result = null
+    } finally {
+      saving.value = false
+    }
+    deleting.value = false
+    await finish(result, device, current.profile, 'deleted')
+  }
+
   return {
-    status, overview, devices, writable, selected, row, answer, loading, failed, draft, heatGrid, dirty, issues, clearing, entry, sharedWith,
-    copyNeeded, name, overwrite, nameProblem, standard, canSave, saving, message, problems, switching,
+    status, overview, devices, writable, selected, row, answer, loading, failed, draft, heatGrid, dirty, docDirty, issues, clearing, setting, estimates,
+    known, entry, sharedWith, copyNeeded, canPlace, saveMode, placeConfirmed, affected, isOverride, canDelete, deleting,
+    name, overwrite, nameProblem, standard, canSave, saving, message, problems, switching,
     load,
     async select(device) {
       if (sameDevice(device, selected.value)) return
@@ -301,8 +432,68 @@ export function useProfileEditor(host: Host): ProfileEditor {
     },
     clearOverride(key, clear) {
       clearing.value = clear ? [...new Set([...clearing.value, key])] : clearing.value.filter(item => item !== key)
+      if (clear && key in setting.value) {
+        const { [key as SingleKey]: _removed, ...rest } = setting.value
+        setting.value = rest
+      }
       message.value = null
+      scheduleEstimate()
     },
+    valueOf,
+    setValue(key, fraction) {
+      const stored = row.value?.overrides?.[key]
+      const { [key]: _old, ...rest } = setting.value
+      if (fraction === null) {
+        // A value that was never stored just disappears; a stored one is removed with the next save.
+        if (typeof stored === 'number') clearing.value = [...new Set([...clearing.value, key])]
+        setting.value = rest
+      } else {
+        clearing.value = clearing.value.filter(item => item !== key)
+        setting.value = typeof stored === 'number' && Math.abs(stored - fraction) < EPSILON ? rest : { ...rest, [key]: fraction }
+      }
+      message.value = null
+      problems.value = []
+      scheduleEstimate()
+    },
+    setStandby(watt) {
+      if (draft.value) edited(withStandbyPower(draft.value, watt))
+    },
+    async choose(profile) {
+      const device = selected.value
+      const current = answer.value
+      if (!device || !current || device.type === 'heat_pump' || saving.value) return
+      if (profile === current.profile) {
+        draft.value = clone(current.document ?? {})
+        standard.value = null
+        message.value = null
+        problems.value = []
+        scheduleEstimate()
+        return
+      }
+      const token = ++generation
+      loading.value = true
+      try {
+        const result = await host.request<DocumentAnswer>('profiles', { op: 'document', device_type: device.type, device_id: device.id, profile })
+        if (token !== generation) return
+        if (result.status === 'available' && result.document) {
+          edited(clone(result.document))
+          standard.value = profile
+        } else {
+          message.value = { tone: 'error', key: `reason_${result.reason ?? 'profile_unknown'}` }
+        }
+      } catch {
+        if (token === generation) message.value = { tone: 'error', key: 'reason_eos_unreachable' }
+      } finally {
+        if (token === generation) loading.value = false
+      }
+    },
+    askDelete() {
+      if (canDelete.value) deleting.value = true
+    },
+    cancelDelete() {
+      deleting.value = false
+    },
+    deleteOverride,
     restoreStandard() {
       const reference = answer.value?.reference
       if (!reference) return

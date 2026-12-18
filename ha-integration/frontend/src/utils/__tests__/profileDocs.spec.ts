@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { BATTERY_STANDARD, HEAT_PUMP_PROFILE, INVERTER_STANDARD, rows, VEHICLE_STANDARD } from '@/test/fixtures/profiles'
+import { BATTERY_STANDARD, HEAT_PUMP_PROFILE, INVERTER_STANDARD, packaged, rows, VEHICLE_STANDARD } from '@/test/fixtures/profiles'
 import {
-  activeOverride, copGrid, curveDefs, documentIssues, editLimitGrid, efficiencyCapacity, gridDefs, limitScales, readCurve, readGrid, writeCop,
-  writeCurve, xScales,
+  activeOverride, copGrid, curveDefs, documentIssues, editLimitGrid, efficiencyCapacity, gridDefs, hasStandby, limitScales, readCurve, readGrid,
+  scalesCurves, singleKey, standbyPower, withStandbyPower, writeCop, writeCurve, xScales,
 } from '../profileDocs'
 
 const chargeCurve = curveDefs('battery')[0]!
@@ -96,5 +96,37 @@ describe('profile documents', () => {
     const row = rows.inverter('inv', 'generic-hybrid', { dc_to_ac_efficiency: 0.95, dc_to_ac_efficiency_curve: [[0.5, 0.9]] })
     expect(activeOverride(row, def)?.key).toBe('dc_to_ac_efficiency_curve')
     expect(activeOverride(rows.inverter('inv', 'generic-hybrid'), def)).toBeNull()
+  })
+
+  it('tell which curves a known efficiency belongs to: the efficiencies, not the derating, the constant and not the own curve', () => {
+    expect(curveDefs('battery').map(singleKey)).toEqual(['charge_efficiency', 'discharge_efficiency'])
+    expect(curveDefs('electric_vehicle').map(singleKey)).toEqual(['charge_efficiency', 'discharge_efficiency'])
+    expect(curveDefs('inverter').map(singleKey)).toEqual(['dc_to_ac_efficiency', 'ac_to_dc_efficiency', null])
+  })
+
+  it('read the scale flag and the standby power of the packaged profiles of EOS main, and treat a document without them as an older EOS', () => {
+    for (const name of ['generic-lfp', 'generic-ev']) expect(scalesCurves(packaged('battery', name))).toBe(true)
+    expect(scalesCurves(packaged('battery', 'legacy-flat'))).toBe(false)
+    expect(scalesCurves(BATTERY_STANDARD)).toBe(false)
+    expect(scalesCurves(null)).toBe(false)
+    const hybrid = packaged('inverter', 'generic-hybrid')
+    expect(scalesCurves(hybrid)).toBe(true)
+    expect(standbyPower(hybrid)).toBe(13)
+    expect(standbyPower(packaged('inverter', 'legacy-flat'))).toBe(0)
+    const { standby_power_w: _standby, ...older } = INVERTER_STANDARD
+    expect([hasStandby(hybrid), hasStandby(older), standbyPower(older)]).toEqual([true, false, null])
+  })
+
+  it('refuse a negative standby power and keep the rest of the document when it changes', () => {
+    const hybrid = packaged('inverter', 'generic-hybrid')
+    expect(documentIssues('inverter', hybrid).standby).toBe(false)
+    expect(documentIssues('inverter', withStandbyPower(hybrid, 0))).toMatchObject({ standby: false, count: 0 })
+    expect(documentIssues('inverter', withStandbyPower(hybrid, -1))).toMatchObject({ standby: true, count: 1 })
+    expect(documentIssues('inverter', { ...hybrid, standby_power_w: null })).toMatchObject({ standby: true })
+    expect({ ...withStandbyPower(hybrid, 5), standby_power_w: 13 }).toEqual(hybrid)
+    // A document without the field (an older EOS) has no such problem, and a battery never has one.
+    const { standby_power_w: _gone, ...older } = hybrid
+    expect(documentIssues('inverter', older).standby).toBe(false)
+    expect(documentIssues('battery', BATTERY_STANDARD).standby).toBe(false)
   })
 })

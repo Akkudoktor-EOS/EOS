@@ -1,8 +1,17 @@
 /**
- * Synthetic characteristic maps for the editor tests, and a small stand-in for the `profiles` backend action.
- * The numbers are invented; they only have the shape of the EOS 0.4.1 profile documents.
+ * Characteristic maps for the editor tests, and a small stand-in for the `profiles` backend action.
+ * The synthetic documents have invented numbers in the shape of the EOS 0.4.1 profile documents; the packaged
+ * profiles of EOS main (`packaged`) are unchanged copies of its public files, the efficiency estimate comes from the real Python backend.
  */
-import type { DeviceRow, Doc, DocumentAnswer, Overview, ProfileEntry, SaveAnswer } from '@/types/profiles'
+import { createRequire } from 'node:module'
+import { backend as python } from '@/test/backend'
+import type { DeviceRow, Doc, DocumentAnswer, Estimates, Overview, ProfileEntry, SaveAnswer } from '@/types/profiles'
+
+const require = createRequire(import.meta.url)
+
+/** A profile document as EOS main ships it (tests/fixtures/eos_profiles, byte-identical copies). */
+export const packaged = (kind: 'battery' | 'inverter', name: string): Doc =>
+  structuredClone(require(`../../../../tests/fixtures/eos_profiles/${kind}/${name}.json`) as Doc)
 
 export const BATTERY_STANDARD: Doc = {
   schema_version: '1.0',
@@ -63,12 +72,14 @@ export const HEAT_PUMP_PROFILE: Doc = {
   provenance: { source: 'user', quality: 'user_supplied' },
 }
 
-const battery = (id: string, profile: string, overrides: DeviceRow['overrides'] = {}, type: 'battery' | 'electric_vehicle' = 'battery'): DeviceRow => ({
+const battery = (id: string, profile: string, overrides: DeviceRow['overrides'] = {}, type: 'battery' | 'electric_vehicle' = 'battery',
+  effective: Record<string, number | null> = {}): DeviceRow => ({
   type, id, profile, overrides,
-  effective: { nominal_capacity_wh: 10000, max_charge_power_w: 5000, max_discharge_power_w: 5000, charging_efficiency: 0.96, discharging_efficiency: 0.95 },
+  effective: { nominal_capacity_wh: 10000, max_charge_power_w: 5000, max_discharge_power_w: 5000, charging_efficiency: 0.96, discharging_efficiency: 0.95, ...effective },
 })
 const inverter = (id: string, profile: string, overrides: DeviceRow['overrides'] = {}): DeviceRow => ({
   type: 'inverter', id, profile, overrides, battery_id: null,
+  adjustment: { nominal_power_w: 8000, max_power_w: null, max_ac_charge_power_w: null },
   effective: { nominal_power_w: 8000, max_power_w: 8000, max_ac_charge_power_w: 4000, dc_to_ac_efficiency: 0.96, ac_to_dc_efficiency: 0.95 },
 })
 const heatPump = (id: string, preset: string | null): DeviceRow => ({
@@ -89,6 +100,8 @@ export interface FakeState {
   refuse?: SaveAnswer | undefined
   /** The packaged vehicle profile of this EOS; null for an EOS that ships none (0.4.1). */
   vehicleStandard?: string | null
+  /** The packaged profile a user file of the same name hides, by kind and name; deleting the file brings it back. */
+  behind?: Partial<Record<'battery' | 'inverter', Record<string, Doc>>>
 }
 
 export function freshState(): FakeState {
@@ -117,12 +130,12 @@ const hash = (value: unknown) => JSON.stringify(value ?? null).length.toString(1
 export function profileBackend(state: FakeState) {
   const calls: Record<string, unknown>[] = []
   const entries = (kind: 'battery' | 'inverter'): ProfileEntry[] => Object.entries(state.documents[kind]).sort().map(([name, item]) => ({
-    name, source: item.source, packaged: item.source === 'package',
+    name, source: item.source, packaged: item.source === 'package' || name in (state.behind?.[kind] ?? {}),
     users: state.devices.filter(device => kindOf(device.type) === kind && device.profile === name).map(device => ({ type: device.type, id: device.id })),
   }))
   const find = (values: Record<string, unknown>) => state.devices.find(device => device.type === values['device_type'] && device.id === values['device_id'])
 
-  const request = async (action: string, sent: Record<string, unknown> = {}): Promise<unknown> => {
+  const handle = async (action: string, sent: Record<string, unknown> = {}): Promise<unknown> => {
     if (action !== 'profiles') return {}
     // The panel lives in an iframe and talks to Home Assistant through postMessage: a reactive proxy cannot be sent.
     const values = structuredClone(sent)
@@ -142,12 +155,34 @@ export function profileBackend(state: FakeState) {
         return { status: 'available', device, profile: null, entry: null, document: profile, preset: device.preset ?? null, revision: hash(profile ?? device.preset), reference: null } satisfies DocumentAnswer
       }
       const kind = kindOf(device.type)!
-      const own = state.documents[kind][device.profile!]!
-      const packaged = state.documents[kind][device.profile!]?.source === 'package' ? device.profile! : standardOf(state, device)
+      const wanted = typeof values['profile'] === 'string' ? values['profile'] : device.profile!
+      const own = state.documents[kind][wanted]
+      if (!own) return { status: 'rejected', reason: 'profile_unknown' }
+      // The packaged profile of the same name, else the packaged default of the kind; a user file that hides a package one leaves none.
+      const reference = [device.profile!, standardOf(state, device)].find(candidate => state.documents[kind][candidate]?.source === 'package')
       return {
-        status: 'available', device, profile: device.profile, entry: entries(kind).find(entry => entry.name === device.profile),
-        document: own.doc, revision: hash(own.doc), reference: { name: packaged, document: state.documents[kind][packaged]!.doc },
+        status: 'available', device, profile: wanted, entry: entries(kind).find(entry => entry.name === wanted),
+        document: own.doc, revision: hash(own.doc), reference: reference ? { name: reference, document: state.documents[kind][reference]!.doc } : null,
       }
+    }
+    if (op === 'estimate') {
+      const known = values['values'] as Record<string, number>
+      if (Object.keys(known).length === 0) return { status: 'available', estimates: {} }
+      const estimates = python<Estimates>('profileEstimate', { device_type: device.type, row: device, document: values['document'], values: known, cleared: values['cleared'] })
+      return { status: 'available', estimates }
+    }
+    if (op === 'delete') {
+      if (!state.writable) return { status: 'rejected', reason: 'read_mode' }
+      const kind = kindOf(device.type)!
+      const name = values['profile'] as string
+      const original = state.behind?.[kind]?.[name]
+      if (values['confirm'] !== true || state.documents[kind][name]?.source !== 'user' || !original) return { status: 'rejected', reason: 'delete_refused' }
+      state.documents[kind][name] = { source: 'package', doc: original }
+      delete state.behind![kind]![name]
+      const cleared = new Set(values['clear'] as string[] | undefined)
+      const index = state.devices.indexOf(device)
+      state.devices[index] = { ...device, overrides: Object.fromEntries(Object.entries(device.overrides ?? {}).filter(([key]) => !cleared.has(key))) }
+      return { status: 'saved', profile: name, created: false } satisfies SaveAnswer
     }
     // save
     if (state.refuse) {
@@ -171,7 +206,10 @@ export function profileBackend(state: FakeState) {
       const entry = entries(kind).find(item => item.name === device.profile)!
       const shared = entry.users.some(user => user.id !== device.id || user.type !== device.type)
       const name = typeof values['name'] === 'string' ? values['name'] : null
-      if (entry.source === 'package' || shared || (name && name !== device.profile)) {
+      // Under its own name a profile that others use (or a user file over a packaged one) changes for everybody: only when confirmed.
+      if (entry.source === 'user' && name === device.profile && (shared || entry.packaged) && values['overwrite'] !== true) return { status: 'rejected', reason: 'shared_unconfirmed' }
+      if (entry.source === 'package' && name === device.profile) return { status: 'rejected', reason: 'name_packaged' }
+      if (entry.source === 'package' || shared || (name && name !== device.profile) || (entry.packaged && name === device.profile)) {
         if (!name) return { status: 'rejected', reason: 'name_missing' }
         created = !state.documents[kind][name]
         target = name
@@ -180,8 +218,11 @@ export function profileBackend(state: FakeState) {
     }
     const index = state.devices.indexOf(device)
     const cleared = new Set(values['clear'] as string[] | undefined)
-    state.devices[index] = { ...device, profile: target, overrides: Object.fromEntries(Object.entries(device.overrides ?? {}).filter(([key]) => !cleared.has(key))) }
+    const kept = Object.fromEntries(Object.entries(device.overrides ?? {}).filter(([key]) => !cleared.has(key)))
+    state.devices[index] = { ...device, profile: target, overrides: { ...kept, ...(values['set'] as Record<string, number> | undefined) } }
     return { status: 'saved', profile: target, created } satisfies SaveAnswer
   }
+  // The answer crosses the iframe boundary as a copy: the panel never holds the objects this fake keeps.
+  const request = async (action: string, sent: Record<string, unknown> = {}): Promise<unknown> => structuredClone(await handle(action, sent))
   return { request, calls }
 }

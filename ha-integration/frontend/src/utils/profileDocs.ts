@@ -4,7 +4,7 @@
  * are shown in. Reading and writing touch only the arrays of the edited map; every other field of the
  * document stays as EOS delivered it.
  */
-import type { DeviceRow, DeviceType, Doc, OverrideKey } from '@/types/profiles'
+import { SINGLE_KEYS, type DeviceRow, type DeviceType, type Doc, type OverrideKey, type SingleKey } from '@/types/profiles'
 import {
   gridProblems, insertBreakpoint, newBreakpoint, removeBreakpoint, setBreakpoint, setCell,
   curveProblems, roundTo,
@@ -46,6 +46,23 @@ const CURVES: Readonly<Record<DeviceType, readonly CurveDef[]>> = {
 }
 
 export const curveDefs = (type: DeviceType): readonly CurveDef[] => CURVES[type]
+
+/** The known efficiency (one number) that belongs to a curve; none for a derating curve. */
+export const singleKey = (def: CurveDef): SingleKey | null => def.overrides.find((key): key is SingleKey => (SINGLE_KEYS as readonly string[]).includes(key)) ?? null
+
+/**
+ * The profile document asks EOS to scale its curves to a known efficiency (`scale_efficiency_curves`). Without the flag
+ * (older EOS versions, `legacy-flat`) a known efficiency is one constant for every power.
+ */
+export const scalesCurves = (doc: Doc | null | undefined): boolean => doc?.['scale_efficiency_curves'] === true
+
+/** The standby consumption (W) the document of an inverter states; null if its EOS version has no such field. */
+export function standbyPower(doc: Doc | null | undefined): number | null {
+  const value = doc?.['standby_power_w']
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+export const hasStandby = (doc: Doc | null | undefined): boolean => doc != null && Object.hasOwn(doc, 'standby_power_w')
+export const withStandbyPower = (doc: Doc, watt: number): Doc => ({ ...doc, standby_power_w: watt })
 
 export interface GridDef {
   readonly key: GridKey
@@ -215,6 +232,8 @@ export const startGrid = (outdoor: readonly number[], delivery: readonly number[
 export interface DocumentIssues {
   readonly curves: Readonly<Partial<Record<CurveKey, readonly CurveProblem[]>>>
   readonly grids: Readonly<Partial<Record<GridKey, readonly GridProblem[]>>>
+  /** A field of the document that is not a map: the standby power of an inverter must not be negative. */
+  readonly standby: boolean
   readonly count: number
 }
 
@@ -235,7 +254,9 @@ export function documentIssues(type: DeviceType, doc: Doc, heatGrid?: Grid): Doc
     if (problems.length) grids[def.key] = problems
     count += problems.length
   }
-  return { curves, grids, count }
+  // The standby power is a plain number of watt; a document of an older EOS has none.
+  const standby = type === 'inverter' && hasStandby(doc) && !((standbyPower(doc) ?? -1) >= 0)
+  return { curves, grids, standby, count: count + (standby ? 1 : 0) }
 }
 
 // --- units ------------------------------------------------------------------------------------------------------------

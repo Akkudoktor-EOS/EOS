@@ -275,11 +275,15 @@ werden nicht protokolliert.
 
 Die Kennfeld-Ansicht (Einstellungen → **Kennfelder**) liest und schreibt über die Panelaktion `profiles`. Das Öffnen
 schreibt nichts. Ein Speichern wird mit INFO protokolliert (`EOS map saved: device_type=… device=… profile=… status=…`:
-Gerätetyp, Geräte-ID, Profilname, Ergebnis; keine Kurven- oder Messwerte). Schlägt das Lesen oder Schreiben fehl
+Gerätetyp, Geräte-ID, Profilname, Ergebnis; keine Kurven- oder Messwerte); das Entfernen einer eigenen Profildatei, die ein
+Standardprofil ersetzt, ebenfalls mit INFO (`EOS profile override removed: device_type=… device=… profile=… status=…`, dieselben
+Felder). Schlägt das Lesen oder Schreiben fehl
 (Netzwerk-, HTTP- oder Formatfehler), erscheint die Kennung `profiles` mit festen Fehlerdetails (Ausnahmeklasse,
 HTTP-Status), und die Ansicht nennt den Grund in einfachen Worten; ein erfolgreicher Folgeabruf behebt die Meldung. Eine
 Ablehnung durch die Integration selbst (geändertes Profil, ungültiger Name oder ungültige Kurve) ist keine
-Störung: Sie steht nur in der Antwort, ohne Meldung und ohne Logeintrag, und eingegebene Werte werden nie zurückgegeben. Ist
+Störung: Sie steht nur in der Antwort, ohne Meldung und ohne Logeintrag, und eingegebene Werte werden nie zurückgegeben. Lehnt
+EOS eine Änderung mit einer Meldung ab (HTTP 400, 409 oder 422), steht diese Meldung als einfacher Text in der Antwort an die
+Ansicht (höchstens 600 Zeichen, ohne Steuerzeichen); sie kommt weder in den Log noch in die Meldung `profiles`. Ist
 ein Profil in EOS gespeichert, die Konfigurationsdatei aber nicht beschreibbar (HTTP 409), meldet die Ansicht „gespeichert, aber
 nicht dauerhaft“ und der Log enthält eine WARNING `EOS profile change is not saved to the configuration file:
 exception=…`. HTTP-Debugmeldungen der Profil-Endpunkte verwenden `eos_profile`, ohne URL, Rohantwort oder Kennfeldwerte.
@@ -729,10 +733,13 @@ logged.
 
 The characteristic-map view (Settings → **Characteristic maps**) reads and writes through the panel action `profiles`.
 Opening it writes nothing. A save is logged at INFO (`EOS map saved: device_type=… device=… profile=… status=…`: device
-type, device id, profile name, result; no curve or measured values). If reading or writing fails (network, HTTP or format
+type, device id, profile name, result; no curve or measured values); removing an own profile file that replaces a standard
+profile is logged at INFO as well (`EOS profile override removed: device_type=… device=… profile=… status=…`, the same
+fields). If reading or writing fails (network, HTTP or format
 error), the notice `profiles` appears with fixed details (exception class, HTTP status) and the view says the reason in
 plain words; a successful follow-up resolves it. A refusal by the integration itself (changed profile, invalid
 name or curve) is no fault: it appears only in the answer, with neither notice nor log entry, and submitted values are never
-echoed. If a profile is stored in EOS but the configuration file cannot be written (HTTP 409), the view reports "saved,
+echoed. If EOS refuses a change with a message (HTTP 400, 409 or 422), that message appears as plain text in the answer to the
+view (at most 600 characters, no control characters); it reaches neither the log nor the notice `profiles`. If a profile is stored in EOS but the configuration file cannot be written (HTTP 409), the view reports "saved,
 but not permanent" and the log carries a WARNING `EOS profile change is not saved to the configuration file:
 exception=…`. HTTP debug messages of the profile endpoints use `eos_profile`, without URL, raw response or map values.

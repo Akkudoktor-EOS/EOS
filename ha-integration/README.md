@@ -1041,15 +1041,34 @@ Wirkungsgrade stehen in Prozent. Das Standardprofil bleibt als gestrichelte Verg
 ob das Gerät ein Standardprofil von EOS, ein benutzerdefiniertes Profil oder eine Voreinstellung nutzt. Der Block **Wirksame Werte** zeigt,
 was EOS für das Gerät tatsächlich verwendet.
 
-Ein **konstanter Wirkungsgrad** am Gerät ersetzt die Kurve des Profils; dann ist sie in der Grafik ausgegraut, und ein Hinweis
-nennt den Wert. Er wird nur entfernt, wenn **Festen Wert beim Speichern entfernen** gewählt und gespeichert wurde.
+Die Kurven, die EOS für ein Profil liefert, gelten **vor der Anpassung an das Gerät**; die Ansicht sagt das an den Kurven. Gibt es
+mehrere Profile, wählt eine Auswahl das Profil des Geräts; Zuweisen geschieht erst mit **Speichern**.
 
-**Speichern** schreibt nie in ein Standardprofil und nie in ein Profil, das ein anderes Gerät nutzt: Dann entsteht ein eigenes
-Profil (vorgeschlagener Name `<Gerät>-<Profil>`, änderbar), das nur diesem Gerät zugewiesen wird; die Ansicht nennt die anderen
-Geräte, die das bisherige Profil weiter nutzen. Ein eigenes Profil, das nur dieses Gerät nutzt, wird an Ort und Stelle
-überschrieben. **Standard wiederherstellen** weist dem Gerät das Standardprofil wieder zu, ohne ein Profil zu schreiben.
-**Abbrechen** verwirft die Änderungen. Beim Öffnen und beim Wechsel der Ansicht wird nichts geschrieben; ungespeicherte
-Änderungen bleiben beim Wechsel zwischen Einstellungsbereichen erhalten, ein Gerätewechsel fragt vorher.
+Einen **bekannten Wirkungsgrad** des Geräts (zum Beispiel 94 % für ein Fahrzeug mit 11 kW) tragen Sie unter der jeweiligen Kurve
+in Prozent ein; EOS speichert ihn als Bruchteil in `profile_adjustment` des Geräts. Hat das Profil das Feld
+`scale_efficiency_curves`, rechnet EOS die Profilkurve so um, dass sie bei der größten Leistung der Richtung (vor
+vorübergehender Drosselung) genau diesen Wert ergibt; die Ansicht zeigt die geschätzte Kurve als farbige Linie und als Spalte
+„Schätzung“ der Tabelle, die Profilkurve bleibt unverändert. Ohne das Feld gilt der Wert als ein Wirkungsgrad für jede Leistung.
+**Wert entfernen** bringt die Profilkurve zurück. Beim Wechselrichter schaltet 0 % beim Wirkungsgrad AC→DC das Laden aus dem Netz
+ab. Eigene Messpunkte und ein bekannter Wert zugleich skalieren die Messung ein zweites Mal; die Ansicht weist darauf hin. Der
+**Eigenverbrauch im Leerlauf** des Wechselrichters (`standby_power_w`, 13 W im Standardprofil) ist eine Schätzung für den Leerlauf
+ohne PV; steckt er schon in Ihrer Hauslast, tragen Sie in einem eigenen Profil 0 W ein.
+
+Ein anderer **konstanter Wert** am Gerät, der eine Kurve ersetzt (etwa eine Kurve `dc_to_ac_efficiency_curve`), wird angezeigt;
+die Kurve des Profils ist dann in der Grafik ausgegraut. Er wird nur entfernt, wenn **Festen Wert beim Speichern entfernen**
+gewählt und gespeichert wurde.
+
+**Speichern** schreibt standardmäßig nie in ein Standardprofil und nie in ein Profil, das ein anderes Gerät nutzt: Dann entsteht
+ein eigenes Profil (vorgeschlagener Name `<Gerät>-<Profil>`, änderbar), das nur diesem Gerät zugewiesen wird; die Ansicht nennt die
+anderen Geräte, die das bisherige Profil weiter nutzen. Ein eigenes Profil, das nur dieses Gerät nutzt, wird an Ort und Stelle
+überschrieben. Ein eigenes Profil, das auch andere Geräte nutzen, ändern Sie unter seinem Namen nur, wenn Sie **Unter dem Namen des Profils für alle Geräte, die es verwenden** wählen und die Warnung
+bestätigen. EOS prüft das Dokument; erst nach seiner Antwort wird es dem Gerät zugewiesen, und bei
+einer Ablehnung bleiben Ihre Eingaben stehen und die Meldung von EOS steht unter dem Hinweis. Eine eigene Profildatei, die ein
+Standardprofil gleichen Namens ersetzt, entfernen Sie mit **Eigene Datei entfernen** (`DELETE /v1/profile/…`) nach einer
+Bestätigung, die alle betroffenen Geräte nennt; danach gilt das Standardprofil wieder. **Standard wiederherstellen** weist dem Gerät
+das Standardprofil wieder zu, ohne ein Profil zu schreiben. **Abbrechen** verwirft die Änderungen. Beim Öffnen und beim Wechsel
+der Ansicht wird nichts geschrieben; ungespeicherte Änderungen bleiben beim Wechsel zwischen Einstellungsbereichen erhalten, ein
+Gerätewechsel fragt vorher.
 
 Gespeichert wird wie bei den Speichergrenzen oben auch im **Lesemodus**: Es ändert die Konfiguration von EOS, nicht die
 Steuerung der Geräte. Beachten Sie, dass ein Kennfeld die Rechnung von EOS für alle folgenden Läufe ändert. (Eine Konstante
