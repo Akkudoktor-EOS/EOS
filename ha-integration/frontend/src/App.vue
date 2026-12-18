@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onErrorCaptured, onMounted, provide, watch, type ShallowRef } from 'vue'
+import AppFooter from '@/components/app/AppFooter.vue'
 import AppHeader from '@/components/app/AppHeader.vue'
 import StartupFailure from '@/components/app/StartupFailure.vue'
 import DayBalance from '@/components/overview/DayBalance.vue'
@@ -133,6 +134,7 @@ onBeforeUnmount(() => {
           <div id="notices-view"><NoticesView /></div>
         </section>
         <SettingsView v-else-if="page.name === 'settings'" :snapshot="snapshot" :history-status="(history as { status?: string }).status" />
+        <AppFooter :t="host.t" />
       </template>
     </main>
   </div>

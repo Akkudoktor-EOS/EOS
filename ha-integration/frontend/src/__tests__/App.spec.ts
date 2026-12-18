@@ -141,6 +141,11 @@ describe('panel app', () => {
       expect(text('header nav')).toContain(de['nav.overview'])
       expect(target.querySelector('header [data-route="overview"]')?.getAttribute('aria-current')).toBe('page')
       expect(target.querySelector('#overview')).not.toBeNull()
+      // Project links and the credit of the panel sit quietly at the end of the page.
+      expect(target.querySelector('.app-footer a[href="https://eos.akkudoktor.net"]')).not.toBeNull()
+      expect(target.querySelector('.app-footer a[href="https://github.com/Akkudoktor-EOS/EOS"]')).not.toBeNull()
+      expect(text('.app-credit')).toBe(`${de['app.credit']} Stefan (szech77)`)
+      expect(target.querySelector('.app-credit a')?.getAttribute('href')).toBe('https://github.com/szech77')
       // The snapshot follows every five seconds, the history every minute.
       const before = requests.filter(item => item.action === 'snapshot').length
       await vi.advanceTimersByTimeAsync(5_000)
