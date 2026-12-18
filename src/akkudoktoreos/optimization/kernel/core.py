@@ -689,6 +689,25 @@ def run_plan(
                 slot_losses += battery_losses + (ac_energy - dc_energy)
                 grid_charged_ac[battery] += ac_energy
 
+        # PV is pooled across inverters. At night, charge standby only on idle
+        # units. Active converters already account for losses in their curves.
+        # Use actual transfers, including clipped requests at a full battery.
+        if generation == 0.0:
+            standby_wh = 0.0
+            for inverter in range(inverters):
+                battery = int(i_fields[inverter, inv.F_BATTERY])
+                if battery < 0 or (
+                    grid_charged_ac[battery] == 0.0 and discharged_raw[battery] == 0.0
+                ):
+                    standby_wh += i_fields[inverter, inv.F_STANDBY_POWER_W] * slot_h * scale
+            if standby_wh > 0.0:
+                # An exporting sibling can supply the auxiliary AC demand.
+                supplied = min(feed_in, standby_wh)
+                feed_in -= supplied
+                grid_import += standby_wh - supplied
+                consumption += standby_wh
+                losses_inverter += standby_wh
+
         # Direct marketing: a negative tariff feeds nothing in.
         if direct_marketing and tariff[slot] < 0.0 and feed_in > 0.0:
             slot_losses += feed_in

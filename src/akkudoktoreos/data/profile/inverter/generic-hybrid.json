@@ -1,7 +1,9 @@
 {
   "schema_version": "1.0",
+  "scale_efficiency_curves": true,
   "inverter_model": "Generic hybrid inverter",
   "nominal_power_w": null,
+  "standby_power_w": 13.0,
   "max_ac_charge_power_w": null,
   "ac_charge_limits_total_charge": false,
   "dc_to_ac_efficiency": {

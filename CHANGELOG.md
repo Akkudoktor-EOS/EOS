@@ -6,13 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
-- **Removed devices stay removed.** Devices left out of a group set with
-  `PUT /v1/config/devices/<group>` no longer come back with the next configuration update. The same
-  applies to other groups, e.g. `thermal/zones`, `measurement/channels` and
-  `optimization/penalties`. EOS refuses to remove a zone or channel that other settings need.
-  A former `max_grid_import_power_w` of a removed or replaced inverter stays as
-  `devices.grid_connection.import_limit_w`.
-
 ### Planning and control
 
 - **Soft battery reserve.** Set `reserve_mode` to `"planning_floor"` to price the largest
@@ -26,6 +19,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   from then on the configured reserve applies again, also inside one long window.
   The solution and Home Assistant expose `discharge_allowed` for batteries with a reserve.
   Existing configurations keep `"window"` mode.
+
+### REST API and EOSdash
+
+- EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
+  invalid JSON body or an unknown provider. It still logs one for an error of EOS (5xx).
+- The routes under `/v1/admin/cache` and `/v1/admin/database` answer 500 instead of 400 when EOS
+  fails, for example when the disk is full.
+- `/v1/measurement/battery-capacity/{battery_id}`, `/v1/measurement/samples`,
+  `/v1/measurement/energy`, `/v1/measurement/household`, `/v1/prediction/pv-adaptive/samples` and
+  `/v1/resource/status` name the problem in the `title` of an error answer. Before, each of them
+  answered an error that the route itself reported with the title `HTTP Error`.
+- `PUT /v1/resource/status` and `GET /pvforecast` answer 500 when EOS fails. `PUT /v1/config` and
+  `PUT /v1/config/{path}` answer 500 when an unexpected exception occurs. Before,
+  `PUT /v1/resource/status` and the two configuration routes answered 400 for every exception.
+  `GET /pvforecast` answered 404 when EOS could not read the forecast.
+- `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
+  it answered 404.
+
+## 0.4.1
+
+- **Removed devices stay removed.** Devices left out of a group set with
+  `PUT /v1/config/devices/<group>` no longer come back with the next configuration update. The same
+  applies to other groups, e.g. `thermal/zones`, `measurement/channels` and
+  `optimization/penalties`. EOS refuses to remove a zone or channel that other settings need.
+  A former `max_grid_import_power_w` of a removed or replaced inverter stays as
+  `devices.grid_connection.import_limit_w`.
+
+### Planning and control
+
+- A single efficiency adjustment on `generic-lfp`, `generic-ev` or `generic-hybrid` now
+  calibrates the curve at the configured maximum power. Part-load estimates may change.
+  Set `scale_efficiency_curves` to false in a custom profile to keep a constant value.
+
+- Electric vehicles without a selected battery profile use `generic-ev`. Its AC charging
+  curve includes the on-board charger and depends on input watts across battery sizes.
+- The packaged `generic-hybrid` profile now counts 13 W during idle slots without PV.
+  Set `standby_power_w` to zero in a custom profile if the load forecast includes it.
 
 - **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
   frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
