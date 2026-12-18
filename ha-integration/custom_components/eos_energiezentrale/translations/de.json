@@ -97,11 +97,11 @@
       },
       "summary": {
         "title": "Zusammenfassung",
-        "description": "Das wird in EOS eingetragen:\n\n{summary}\n\n**Absenden** schreibt die Einstellungen in EOS und lässt EOS einmal planen. Das dauert bis zu einer Minute. Geschaltet wird dabei nichts."
+        "description": "Das wird in EOS eingetragen:\n\n{summary}\n\n**OK** schreibt die Einstellungen in EOS und lässt EOS einmal planen. Das dauert bis zu einer Minute. Geschaltet wird dabei nichts."
       },
       "result": {
         "title": "Fertig: EOS hat einen Plan",
-        "description": "EOS hat einen Plan berechnet.\n\n{devices}\n\nKlick auf **Absenden**, dann legt Home Assistant die Energiezentrale an. Den Plan siehst du danach links in der Seitenleiste unter **EOS Energiezentrale**.\n\nKeine Sorge: Es passiert noch nichts. EOS schaltet erst, wenn du dort die Steuerung für ein Gerät einschaltest."
+        "description": "EOS hat einen Plan berechnet.\n\n{devices}\n\nKlick auf **OK**, dann legt Home Assistant die Energiezentrale an. Den Plan siehst du danach links in der Seitenleiste unter **EOS Energiezentrale**.\n\nKeine Sorge: Es passiert noch nichts. EOS schaltet erst, wenn du dort die Steuerung für ein Gerät einschaltest."
       },
       "result_failed": {
         "title": "Das hat noch nicht geklappt",
@@ -2468,7 +2468,8 @@
       "fee_needed": "Bitte den Aufschlag eintragen. Er steht im Vertrag oder Preisblatt deines Anbieters.",
       "feedin_price_needed": "Bitte die Vergütung je kWh eintragen, z. B. 8,03. Bekommst du nichts, wähle „Keine Vergütung“.",
       "capacity_missing": "Bitte die Größe in kWh eintragen. Sie steht im Datenblatt oder in der App des Herstellers.",
-      "device_unreachable": "Unter dieser Adresse antwortet das Gerät nicht. Stimmt die Adresse, und ist Modbus TCP am Gerät eingeschaltet? Ist es nur gerade aus, sende die Seite noch einmal ab."
+      "device_unreachable": "Unter dieser Adresse antwortet das Gerät nicht. Stimmt die Adresse, und ist Modbus TCP am Gerät eingeschaltet? Ist es nur gerade aus, sende die Seite noch einmal ab.",
+      "st_needed": "Bitte den Normaltarif (ST) eintragen. Er steht im Preisblatt deines Netzbetreibers."
     },
     "abort": {
       "already_configured": "Bereits eingerichtet",
@@ -2642,11 +2643,11 @@
       },
       "summary": {
         "title": "Zusammenfassung",
-        "description": "Das wird in EOS eingetragen:\n\n{summary}\n\n**Absenden** schreibt die Einstellungen in EOS und lässt EOS einmal planen. Das dauert bis zu einer Minute. Geschaltet wird dabei nichts."
+        "description": "Das wird in EOS eingetragen:\n\n{summary}\n\n**OK** schreibt die Einstellungen in EOS und lässt EOS einmal planen. Das dauert bis zu einer Minute. Geschaltet wird dabei nichts."
       },
       "result": {
         "title": "Fertig: EOS hat einen Plan",
-        "description": "EOS hat einen Plan berechnet.\n\n{devices}\n\nMit **Absenden** werden die Einstellungen gespeichert. Den Plan siehst du in der Seitenleiste unter **EOS Energiezentrale**. An der Steuerung ändert sich nichts."
+        "description": "EOS hat einen Plan berechnet.\n\n{devices}\n\nMit **OK** werden die Einstellungen gespeichert. Den Plan siehst du in der Seitenleiste unter **EOS Energiezentrale**. An der Steuerung ändert sich nichts."
       },
       "result_failed": {
         "title": "Das hat noch nicht geklappt",
@@ -2891,7 +2892,8 @@
       "price_needed": "Bitte deinen Preis je kWh eintragen, z. B. 32. Er steht auf deiner Stromrechnung.",
       "fee_needed": "Bitte den Aufschlag eintragen. Er steht im Vertrag oder Preisblatt deines Anbieters.",
       "feedin_price_needed": "Bitte die Vergütung je kWh eintragen, z. B. 8,03. Bekommst du nichts, wähle „Keine Vergütung“.",
-      "pick_choice": "Bitte einen Eintrag aus der Liste wählen."
+      "pick_choice": "Bitte einen Eintrag aus der Liste wählen.",
+      "st_needed": "Bitte den Normaltarif (ST) eintragen. Er steht im Preisblatt deines Netzbetreibers."
     },
     "abort": {
       "not_loaded": "Die Integration läuft gerade nicht.",

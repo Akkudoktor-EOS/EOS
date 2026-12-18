@@ -805,6 +805,16 @@ class Vehicles(SubentryCase):
                                                                   'sensor.dvhub_batterie_soc']})
         self.assertIsNone(shown['power'])
 
+    async def test_the_power_of_a_household_appliance_is_never_suggested_for_a_wallbox(self):
+        self.house_with_storage()
+        self.hass.states.async_remove('sensor.ez_wallbox_ladeleistung')
+        for entity, name in (('sensor.ez_geschirrspueler_leistung', 'EZ Geschirrspüler Leistung'),
+                             ('sensor.waschmaschine_power', 'Waschmaschine Power')):
+            self.hass.states.async_set(entity, 12, {'unit_of_measurement': 'W', 'device_class': 'power',
+                                                    'friendly_name': name})
+        shown = await self.house_wallbox_form({'battery_soc': 'sensor.dvhub_batterie_soc'})
+        self.assertIsNone(shown['power'])
+
     async def test_vehicle_pages_say_weiter_until_the_control_of_the_wallbox(self):
         with patch(EOS_CONFIG, side_effect=OSError('offline')):
             flow = self.flow('vehicle')

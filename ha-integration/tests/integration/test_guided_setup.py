@@ -585,7 +585,7 @@ class Plan(GuidedSetup):
                          '- Keine Geräte eingerichtet: EOS plant den Strom für dein Haus.')
         texts = json.loads((ROOT_DIR / 'de.json').read_text(encoding='utf-8'))['config']['step']['result']['description']
         # The next step: the entry is created with the last button, the plan is in the sidebar, nothing is switched.
-        for words in ('Absenden', 'Seitenleiste unter **EOS Energiezentrale**', 'Keine Sorge: Es passiert noch nichts.'):
+        for words in ('**OK**', 'Seitenleiste unter **EOS Energiezentrale**', 'Keine Sorge: Es passiert noch nichts.'):
             self.assertIn(words, texts)
 
     async def test_a_setup_that_is_done_at_once_still_shows_its_result(self):
@@ -683,7 +683,7 @@ class Plan(GuidedSetup):
 
 
 class Buttons(GuidedSetup):
-    """Home Assistant labels a form "Weiter" with ``last_step=False`` and "Absenden" only on the last one."""
+    """Home Assistant labels a form "Weiter" with ``last_step=False`` and its closing button ("OK" in German) only on the last one."""
 
     async def walk(self, devices):
         shown = []
@@ -1339,6 +1339,10 @@ class GridFee(Tariffs):
         result = await self.step(result, {'next_step_id': 'grid_fee_modul3_windows'})
         self.assertEqual(result['step_id'], 'grid_fee_windows')
         self.assertEqual([str(key) for key in result['data_schema'].schema], ['st', 'nt', 'ht'])
+        # The standard fee starts empty (the browser would show a required number as 0) and is asked for.
+        self.assertEqual(browser_invented(browser_view(result)), [])
+        missing = await self.step(result, {'st': {}, 'ht': {'ht_ct': 12, 'ht_times': '17-21'}})
+        self.assertEqual(missing['errors'], {'base': 'st_needed'})
         st = {'st': {'st_ct': 8}}
         result = await self.step(result, st)
         self.assertEqual(result['errors'], {'base': 'no_windows'})

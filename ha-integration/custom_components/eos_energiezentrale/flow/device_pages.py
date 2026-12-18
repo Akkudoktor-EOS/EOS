@@ -360,6 +360,9 @@ KIND_WORDS = {
                 'ladestation', 'ladepunkt', 'ladesaeule', 'chargepoint'),
     'pv': ('pv', 'pv1', 'pv2', 'solar', 'photovolta', 'mppt', 'string'),
     'heat': ('heiz', 'heater', 'heat$', 'heating', 'heatpump', 'waermepumpe', 'wp', 'boiler', 'warmwasser'),
+    'appliance': ('geschirrsp', 'spuelmasch', 'dishwash', 'waschmasch', 'washer', 'washing', 'trockner', 'dryer',
+                  'kuehlschr', 'gefrier', 'fridge', 'freezer', 'backofen', 'oven$', 'herd$', 'mikrowelle', 'microwave',
+                  'kaffee', 'coffee', 'fernseh', 'tv', 'staubsaug', 'vacuum'),
 }
 # What names the state of charge of a storage, next to its device class.
 STORAGE_SOC_WORDS = ('batter', 'akku', 'speicher', 'storage', 'powerwall', 'state_of_charge', 'state_of_energy',
@@ -367,8 +370,8 @@ STORAGE_SOC_WORDS = ('batter', 'akku', 'speicher', 'storage', 'powerwall', 'stat
 # Integrations of phones and tablets: their battery is no storage.
 PHONE_PLATFORMS = frozenset({'mobile_app', 'ios', 'companion'})
 # Names of other kinds of devices that rule an entity out for a device of a kind.
-FOREIGN_KINDS = {'battery': ('vehicle', 'pv', 'heat'), 'wallbox': ('storage', 'pv', 'heat'),
-                 'vehicle': ('pv', 'heat'), 'appliance': ('storage', 'pv', 'vehicle')}
+FOREIGN_KINDS = {'battery': ('vehicle', 'pv', 'heat', 'appliance'), 'wallbox': ('storage', 'pv', 'heat', 'appliance'),
+                 'vehicle': ('pv', 'heat', 'appliance'), 'appliance': ('storage', 'pv', 'vehicle')}
 # Makers whose names hold a word of a kind ("solaredge" is no PV sensor).
 BRANDS = frozenset({'solaredge', 'solarman', 'solarwatt', 'solax', 'solis', 'solarlog', 'evcc', 'carlo'})
 

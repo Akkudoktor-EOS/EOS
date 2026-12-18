@@ -2468,7 +2468,8 @@
       "fee_needed": "Introduce el recargo. Está en el contrato o la hoja de precios de tu comercializadora.",
       "feedin_price_needed": "Introduce la compensación por kWh, p. ej. 8,03. Si no recibes nada, elige «Sin compensación».",
       "capacity_missing": "Introduce el tamaño en kWh. Está en la ficha técnica o en la app del fabricante.",
-      "device_unreachable": "El equipo no responde en esta dirección. ¿Es correcta la dirección y está activado Modbus TCP en el equipo? Si solo está apagado ahora, envía la página otra vez."
+      "device_unreachable": "El equipo no responde en esta dirección. ¿Es correcta la dirección y está activado Modbus TCP en el equipo? Si solo está apagado ahora, envía la página otra vez.",
+      "st_needed": "Introduce la tarifa normal (ST). Figura en la hoja de precios de tu operador de red."
     },
     "abort": {
       "already_configured": "Ya configurado",
@@ -2891,7 +2892,8 @@
       "price_needed": "Introduce tu precio por kWh, p. ej. 32. Está en tu factura de la luz.",
       "fee_needed": "Introduce el recargo. Está en el contrato o la hoja de precios de tu comercializadora.",
       "feedin_price_needed": "Introduce la compensación por kWh, p. ej. 8,03. Si no recibes nada, elige «Sin compensación».",
-      "pick_choice": "Elige una entrada de la lista."
+      "pick_choice": "Elige una entrada de la lista.",
+      "st_needed": "Introduce la tarifa normal (ST). Figura en la hoja de precios de tu operador de red."
     },
     "abort": {
       "not_loaded": "La integración no está en marcha.",

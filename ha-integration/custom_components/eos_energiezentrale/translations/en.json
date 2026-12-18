@@ -2468,7 +2468,8 @@
       "fee_needed": "Please enter the surcharge. It is in the contract or price sheet of your supplier.",
       "feedin_price_needed": "Please enter the payment per kWh, e.g. 8.03. If you get nothing, choose \"No payment\".",
       "capacity_missing": "Please enter the size in kWh. It is on the data sheet or in the app of the maker.",
-      "device_unreachable": "The device does not answer at this address. Is the address right, and is Modbus TCP switched on at the device? If it is just off right now, submit the page again."
+      "device_unreachable": "The device does not answer at this address. Is the address right, and is Modbus TCP switched on at the device? If it is just off right now, submit the page again.",
+      "st_needed": "Please enter the standard tariff (ST). It is in the price sheet of your grid operator."
     },
     "abort": {
       "already_configured": "Already configured",
@@ -2891,7 +2892,8 @@
       "price_needed": "Please enter your price per kWh, e.g. 32. It is on your electricity bill.",
       "fee_needed": "Please enter the surcharge. It is in the contract or price sheet of your supplier.",
       "feedin_price_needed": "Please enter the payment per kWh, e.g. 8.03. If you get nothing, choose \"No payment\".",
-      "pick_choice": "Please pick an entry from the list."
+      "pick_choice": "Please pick an entry from the list.",
+      "st_needed": "Please enter the standard tariff (ST). It is in the price sheet of your grid operator."
     },
     "abort": {
       "not_loaded": "The integration is not running right now.",

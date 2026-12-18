@@ -351,7 +351,7 @@ class GuidedSetupMixin:
                 return await self.after_price()
         fee = (user_input or {}).get('fee_ct', tariff.get('fee_ct'))
         return self.async_show_form(step_id='tariff_dynamic', last_step=False, errors=errors, data_schema=FoldedSchema({
-            needed('fee_ct', fee): number(0, 200, 0.01, 'ct/kWh'),
+            needed('fee_ct', fee or None): number(0, 200, 0.01, 'ct/kWh'),
             vol.Optional(ADVANCED): section(vol.Schema({
                 vol.Required('bidding_zone', default=tariff.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE)):
                     selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
@@ -497,6 +497,8 @@ class GuidedSetupMixin:
             bands, errors = read_bands(user_input, FEE_BANDS)
             if not errors and not bands:
                 errors['base'] = 'no_windows'
+            if not errors and (user_input.get('st') or {}).get('st_ct') in (None, ''):
+                errors['base'] = 'st_needed'
             if not errors:
                 st = float((user_input.get('st') or {}).get('st_ct'))
                 # A band that is not used keeps the standard fee: it adds nothing.
@@ -513,7 +515,7 @@ class GuidedSetupMixin:
                     return await self.async_step_feedin()
         shown = {band: (grid.get(f'{band}_ct'), grid.get(f'{band}_windows') or []) for band in FEE_BANDS}
         schema = {vol.Required('st'): section(vol.Schema({
-            vol.Required('st_ct', **suggest(grid.get('st_ct'))): number(0, 100, 0.01, 'ct/kWh')}))}
+            needed('st_ct', grid.get('st_ct') or None): number(0, 100, 0.01, 'ct/kWh')}))}
         schema.update(band_sections(FEE_BANDS, shown, 100))
         return self.async_show_form(step_id='grid_fee_windows', last_step=False, data_schema=FoldedSchema(schema),
                                     errors=errors)
