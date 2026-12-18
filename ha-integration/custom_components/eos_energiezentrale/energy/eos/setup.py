@@ -437,7 +437,9 @@ class EOSSetup:
                 if not current.get(kind, {}).get('provider') and not (kind == 'pvforecast' and not d['planes']):
                     rejected('provider_missing', field)
                 continue
-            if value not in PROVIDERS[kind] or value not in current.get(kind, {}).get('providers', PROVIDERS[kind]):
+            # The provider EOS has now is accepted although the setup does not offer it (e.g. the residual-load price).
+            known = value in PROVIDERS[kind] or value == current.get(kind, {}).get('provider')
+            if not known or value not in current.get(kind, {}).get('providers', PROVIDERS[kind]):
                 rejected('invalid_type', field)
             patch[kind] = {'provider': value}
         if not isinstance(d['planes'], list) or not len(d['planes']) <= 20:

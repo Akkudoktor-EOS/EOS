@@ -3544,7 +3544,8 @@
         "fixed": "Festpreis – immer derselbe Preis",
         "dynamic": "Börsenpreis – ändert sich stündlich (z. B. aWATTar, rabot, Ostrom)",
         "tibber": "Tibber",
-        "timed": "Feste Preise je nach Uhrzeit (z. B. Nachtstrom, Octopus Go)"
+        "timed": "Feste Preise je nach Uhrzeit (z. B. Nachtstrom, Octopus Go)",
+        "current": "So lassen, wie es in EOS eingestellt ist"
       }
     },
     "plugin_choice_battery": {
@@ -3589,7 +3590,8 @@
       "options": {
         "fixed": "Feste Vergütung je kWh (EEG)",
         "market": "Direktvermarktung – Börsenpreis der jeweiligen Stunde",
-        "none": "Keine Vergütung (z. B. Balkonkraftwerk oder Nulleinspeisung)"
+        "none": "Keine Vergütung (z. B. Balkonkraftwerk oder Nulleinspeisung)",
+        "current": "So lassen, wie es in EOS eingestellt ist"
       }
     },
     "feedin_source": {
@@ -3611,6 +3613,8 @@
         "tariff_dynamic": "Börsenpreis {zone} plus {fee} ct/kWh und {vat} % Mehrwertsteuer",
         "tariff_tibber": "Tibber (Preise mit allen Steuern und Abgaben)",
         "tariff_timed": "Zeitvariabel: {price} ct/kWh, {windows}",
+        "tariff_current": "Wie in EOS eingestellt ({provider}), bleibt unverändert",
+        "feedin_current": "Wie in EOS eingestellt ({provider}), bleibt unverändert",
         "window": "{start}–{end} Uhr {price} ct/kWh",
         "feedin_fixed": "Feste Vergütung, {price} ct/kWh",
         "feedin_none": "Keine Vergütung",

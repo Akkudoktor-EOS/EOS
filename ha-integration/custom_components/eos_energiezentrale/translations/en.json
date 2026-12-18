@@ -3544,7 +3544,8 @@
         "fixed": "Fixed price – always the same price",
         "dynamic": "Exchange price – changes every hour (e.g. aWATTar, rabot, Ostrom)",
         "tibber": "Tibber",
-        "timed": "Fixed prices by time of day (e.g. night rate, Octopus Go)"
+        "timed": "Fixed prices by time of day (e.g. night rate, Octopus Go)",
+        "current": "Leave as set in EOS"
       }
     },
     "plugin_choice_battery": {
@@ -3589,7 +3590,8 @@
       "options": {
         "fixed": "Fixed payment per kWh (feed-in tariff)",
         "market": "Direct marketing – exchange price of the hour",
-        "none": "No payment (e.g. balcony solar or zero feed-in)"
+        "none": "No payment (e.g. balcony solar or zero feed-in)",
+        "current": "Leave as set in EOS"
       }
     },
     "feedin_source": {
@@ -3611,6 +3613,8 @@
         "tariff_dynamic": "Exchange price {zone} plus {fee} ct/kWh and {vat} % VAT",
         "tariff_tibber": "Tibber (prices with all taxes and levies)",
         "tariff_timed": "Time of use: {price} ct/kWh, {windows}",
+        "tariff_current": "As set in EOS ({provider}), stays unchanged",
+        "feedin_current": "As set in EOS ({provider}), stays unchanged",
         "window": "{start}–{end} {price} ct/kWh",
         "feedin_fixed": "Fixed tariff, {price} ct/kWh",
         "feedin_none": "No payment",

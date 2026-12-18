@@ -24,6 +24,11 @@ RUN_TIMEOUT_S = 60
 POLL_TIMEOUT_S = 180
 POLL_INTERVAL_S = 10
 PLANE_LOSS_PERCENT = 14
+# EOS price providers that follow the exchange price. The setup shows them as the dynamic tariff and keeps the
+# provider EOS already has; only Energy-Charts takes the bidding zone of the setup, the others bring their own.
+MARKET_PRICE_PROVIDERS = ('ElecPriceEnergyCharts', 'ElecPriceResidualLoad', 'ElecPriceSMARD', 'ElecPriceAkkudoktor')
+# A price or feed-in provider the setup cannot ask for (an import, an unknown one): what EOS has stays as it is.
+CURRENT = 'current'
 
 
 class PlanningFailed(BackendError):
@@ -192,7 +197,7 @@ def grid_fee_values(grid):
 def grid_fee_active(answers):
     """Whether the time-variable grid fee changes the prices EOS plans with."""
     grid = answers.get('grid_fee') or {}
-    return grid.get('module') == 'modul3' and not grid.get('later') and answers['tariff']['kind'] != 'tibber'
+    return grid.get('module') == 'modul3' and not grid.get('later') and answers['tariff']['kind'] not in ('tibber', CURRENT)
 
 
 def grid_fee_patch(answers):
@@ -231,7 +236,10 @@ def fill_draft(loaded, answers):
         # No inverter in EOS yet and no rated power given: as large as the solar system, so its yield is not cut.
         draft['inverter_power_w'] = max(1000, round(sum(float(row['peakpower']) for row in planes) * 1000))
     tariff = answers['tariff']
-    if tariff['kind'] in ('fixed', 'timed'):
+    if tariff['kind'] == CURRENT:
+        # Nothing of the price is written: the provider, its zone, fees and taxes stay as they are.
+        draft['price_provider'] = 'keep'
+    elif tariff['kind'] in ('fixed', 'timed'):
         # Gross prices: EOS adds no fees on top.
         zones = timed_zones(tariff) if tariff['kind'] == 'timed' else [{'start': '00:00', 'price_ct': tariff['price_ct']}]
         draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceFixed'), price_zones=zones,
@@ -241,13 +249,19 @@ def fill_draft(loaded, answers):
         draft.update(price_provider='ElecPriceTibber', fee_ct=0, vat_percent=0,
                      tibber_token=answers.get('tibber_token') or '', tibber_home_id=tariff.get('home_id') or '')
     else:
-        draft.update(price_provider=provider(providers.get('elecprice', []), 'ElecPriceEnergyCharts'),
+        # An exchange price EOS already has from another source (residual load, SMARD, Akkudoktor) stays that source.
+        now = loaded.get('current_providers', {}).get('elecprice')
+        draft.update(price_provider=now if now in MARKET_PRICE_PROVIDERS
+                     else provider(providers.get('elecprice', []), 'ElecPriceEnergyCharts'),
                      bidding_zone=tariff['bidding_zone'], fee_ct=tariff['fee_ct'], vat_percent=tariff['vat_percent'])
     # Fee zones of an earlier run are replaced; only the current answers write them.
     draft.pop('fee_zones', None)
     draft.update(grid_fee_patch(answers))
     feedin = answers['feedin']
-    if feedin['kind'] == 'market':
+    if feedin['kind'] == CURRENT:
+        # A feed-in provider the setup cannot ask for stays as it is, with its marketing switch and fee.
+        draft['feedin_provider'] = 'keep'
+    elif feedin['kind'] == 'market':
         source = 'FeedInTariffSMARD' if feedin.get('source') == 'smard' else 'FeedInTariffEnergyCharts'
         draft.update(feedin_provider=source, feedin_bidding_zone=feedin.get('bidding_zone') or 'DE-LU',
                      feedin_fee_ct=feedin.get('fee_ct') or 0, direct_marketing=True)
