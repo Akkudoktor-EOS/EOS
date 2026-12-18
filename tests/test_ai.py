@@ -646,3 +646,44 @@ class TestPrSelfReviewCheck:
 
         with pytest.raises(ValueError, match="expected a JSON string"):
             self_review_check.read_commit_messages(commits_file)
+
+
+class TestDeviceControllerSkill:
+    """The device controller skill and its guideline for human developers."""
+
+    SKILL = DIR_PROJECT_ROOT / "ai" / "skills" / "device-controller" / "SKILL.md"
+    GUIDELINE = DIR_PROJECT_ROOT / "docs" / "develop" / "devicecontroller.md"
+
+    @staticmethod
+    def rule_ids(path: Path) -> set[str]:
+        """Return the ids of the hard rules defined in a file: bold ``DC<n>`` at a line start."""
+        text = path.read_text(encoding="utf-8")
+        return set(re.findall(r"^(?:- )?\*\*(DC\d+)\b", text, flags=re.MULTILINE))
+
+    def test_skill_and_guideline_define_the_same_rules(self) -> None:
+        """Both files define the same hard rules, numbered without gaps from DC1."""
+        skill_ids = self.rule_ids(self.SKILL)
+        guideline_ids = self.rule_ids(self.GUIDELINE)
+
+        assert skill_ids == guideline_ids
+        assert skill_ids == {f"DC{n}" for n in range(1, len(skill_ids) + 1)}
+
+    def test_rule_ids_ignore_references(self, tmp_path: Path) -> None:
+        """Only rule definitions count, not mentions of a rule in the text."""
+        page = tmp_path / "page.md"
+        page.write_text(
+            "**DC1 Safe state.** Text.\n- **DC2 Other.** See DC3 and **DC4** inline.\n",
+            encoding="utf-8",
+        )
+
+        assert self.rule_ids(page) == {"DC1", "DC2"}
+
+    def test_guideline_includes_the_template(self) -> None:
+        """The guideline shows the device page template of the skill."""
+        template = self.SKILL.parent / "device-page-template.md"
+
+        assert template.is_file()
+        assert (
+            "{literalinclude} ../../ai/skills/device-controller/device-page-template.md"
+            in self.GUIDELINE.read_text(encoding="utf-8")
+        )

@@ -1,5 +1,9 @@
 """SMA Sunny Tripower Smart Energy (STP-SE) inverter.
 
+How to prepare, connect and configure the inverter, and the behaviour a user sees, is on its
+device page ``docs/akkudoktoreos/adapter/control/smastpe.md``. This docstring describes the
+implementation.
+
 Battery operation modes of the energy management plan and how they are executed. The operation
 mode factor (0.0 - 1.0) is the power rate relative to the maximum charge or discharge power the
 battery allows at its current operating point (see "Battery power limits").
@@ -126,16 +130,6 @@ limit. ``readings_updated`` carries ``read_ms``, the duration of the whole inver
 Modbus transactions), i.e. how old the data is when the controller computes a setpoint. The
 series use the sign conventions of the controller: battery power discharge (+), charge (-); grid
 power export (+), import (-).
-
-Configuration example::
-
-    "inverter1": {
-        "controller_type": "sma:sunny-tripower-smart-energy",
-        "host": "192.168.178.6",
-        "battery_id": "battery1",
-        "grid_power_key": "meter1:grid_net_w",
-        "pv_curtailment": {}
-    }
 
 ``pv_curtailment.rated_power_w`` defaults to the nominal power of the battery's inverter device.
 """

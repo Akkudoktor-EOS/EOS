@@ -1,15 +1,20 @@
 # SMA device controllers
 
-Developer notes of the controllers `sma:energy-meter` and `sma:sunny-tripower-smart-energy`. How
-to configure them is in the documentation of the
-[Control adapter](../../../../../docs/akkudoktoreos/adapter/adaptercontrol.md); the module
-docstring of `smastpe.py` describes how the STP-SE carries out the plan.
+Developer notes. How to prepare, connect and configure the devices, and what the controllers
+provide, is on the device pages of the documentation:
+
+- [SMA Energy Meter](../../../../../docs/akkudoktoreos/adapter/control/smaenergymeter.md)
+  (`sma:energy-meter`)
+- [SMA Sunny Tripower Smart Energy](../../../../../docs/akkudoktoreos/adapter/control/smastpe.md)
+  (`sma:sunny-tripower-smart-energy`)
+
+How to add or change a controller: `docs/develop/devicecontroller.md`.
 
 ## Files
 
 - `smaspeedwire.py`: Speedwire packet and tag parser, OBIS decoder and UDP multicast listener of
-  the SMA Energy Meter protocol. `python -m akkudoktoreos.adapter.controllers.sma.smaspeedwire`
-  prints the decoded telegrams.
+  the SMA Energy Meter protocol. `python -m akkudoktoreos.adapter.controllers.sma.smaspeedwire` prints the
+  decoded telegrams.
 - `smaenergymeter.py`: controller `sma:energy-meter` on top of the listener.
 - `smastpe.py`: controller `sma:sunny-tripower-smart-energy`: settings, control thread, mode
   mapping and register access. The module docstring describes the control methods.

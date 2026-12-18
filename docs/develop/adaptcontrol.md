@@ -123,6 +123,9 @@ The device controller is two split, the EOS-server side of the device controller
 running the control loop for one device controller. The device controller owns the thread and
 starts and stops it.
 
+How to add a new controller type, and the rules every controller follows, is described in
+{doc}`devicecontroller`.
+
 ## Status REST API
 
 The REST API `/v1/control` (`server/rest/control.py`) provides the read-only status of the device

@@ -1,9 +1,9 @@
 # BYD Battery-Box Premium monitor
 
-Device controller `byd:battery-box-premium` for BYD Battery-Box Premium HVS, HVM and HVL. It only
-reads the battery management unit (BMU); the battery is controlled by its inverter. The readings
-are published as shared data keys of the Control adapter and can be mapped to measurements, e.g.
-the SoC of the battery device.
+Developer notes of the device controller `byd:battery-box-premium`. How to prepare, connect and
+configure the battery, and the readings the controller provides, are on the device page of the
+documentation: [BYD Battery-Box Premium](../../../../../docs/akkudoktoreos/adapter/control/bydbatterybox.md).
+How to add or change a controller: `docs/develop/devicecontroller.md`.
 
 ## Files
 
@@ -26,46 +26,6 @@ software:
 
 Treat every value as unchecked.
 
-## Connection
-
-- Modbus RTU frames (with CRC) over a TCP connection, not Modbus TCP: port 8080, unit id 1.
-- The BMU has the fixed Ethernet address 192.168.16.254. EOS needs a route to 192.168.16.0/24,
-  or a forwarded address. Wi-Fi access of the BMU switches off after a while, so use the wired
-  port.
-- **One client only.** While the controller is connected, BE Connect Plus or a Home Assistant
-  integration cannot connect. Disable the controller (remove it from
-  `adapter.control.controllers`) before using BE Connect Plus.
-
-## Configuration
-
-```json
-"adapter": {
-  "control": {
-    "controllers": {
-      "battery": {
-        "controller_type": "byd:battery-box-premium",
-        "host": "192.168.16.254"
-      }
-    },
-    "device_measurement_data_keys": {
-      "battery1-soc-factor": "battery:soc_factor"
-    }
-  }
-}
-```
-
-| Setting | Default | |
-|---|---|---|
-| `host` | | Address of the BMU. |
-| `port`, `unit_id` | 8080, 1 | |
-| `timeout_s` | 5 | Timeout of a Modbus transaction and of a mailbox request. |
-| `status_interval_s` | 30 (min. 10) | Status of the BMU. Live. |
-| `bms_info_interval_s` | 600 (min. 60) | BMS information of each tower. Live. |
-| `event_log_interval_s` | 600 (min. 120) | Event log, only while the diagnostic log is enabled. Live. |
-| `model` | detected | `HVS`, `HVM` or `HVL`. |
-
-Live settings apply without a restart; the others restart the controller.
-
 ## What is read
 
 | Data | Registers | When |
@@ -84,24 +44,6 @@ module.
 
 A mailbox that does not report ready within `timeout_s` leaves the readings of that tower stale
 and records `mailbox_error`; the connection is kept.
-
-## Shared data keys
-
-`<device_id>:` plus:
-
-- BMU status: `soc_factor` (0..1), `soh_percent`, `battery_voltage_v`, `output_voltage_v`,
-  `current_a`, `power_w`, `cell_voltage_max_v`, `cell_voltage_min_v`, `cell_temperature_max_c`,
-  `cell_temperature_min_c`, `bmu_temperature_c`, `charged_energy_kwh`, `discharged_energy_kwh`,
-  `bmu_error_bits`.
-- Device: `tower_count`, `module_count`.
-- Tower n (1..3), only for towers that exist: `bms<n>_soc_percent`,
-  `bms<n>_cell_voltage_max_v`, `bms<n>_cell_voltage_min_v`, `bms<n>_cell_temperature_max_c`,
-  `bms<n>_cell_temperature_min_c`, `bms<n>_warning1_bits` to `bms<n>_warning3_bits`,
-  `bms<n>_error_bits`, `bms<n>_balancing_cells`.
-
-Current and power are positive when the battery discharges, negative when it charges. Set error
-or warning bits are logged once per change with their names. The single cell voltages, the
-temperature sensor values and the event log are only in the diagnostic log.
 
 ## Model detection
 
@@ -133,16 +75,3 @@ HVS, 2 towers of 4 modules, BMU firmware 3.26/3.27, BMS firmware 3.32, SMA STP S
 - Recorded registers of the discharging run are the test fixture
   `tests/testdata/bydbatterybox_hvs_discharging.json`.
 - Not checked: HVM, HVL, three towers, set warning and error bits.
-
-## Diagnostics tool
-
-Close BE Connect Plus and stop the BYD controller of EOS first.
-
-```bash
-uv run python -m akkudoktoreos.adapter.controllers.byd.bydbatteryboxdiagnostics \
-    --host 192.168.16.254 --count 2 --interval 10 --event-log-history
-```
-
-- `--read-only`: no mailbox requests, i.e. no writes at all.
-- `--json`: one JSON object per event, including the raw words of every Modbus read.
-- `--model HVS`: set the model instead of detecting it.

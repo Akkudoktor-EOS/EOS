@@ -51,14 +51,33 @@ to the measurements, after it the controllers get the new plan.
 
 ## Controller types
 
-- `sma:energy-meter`: SMA Energy Meter or Sunny Home Manager, read over Speedwire (UDP
-  multicast). Reports grid power and grid energy.
-- `sma:sunny-tripower-smart-energy`: SMA Sunny Tripower Smart Energy (STP-SE) with battery, over
-  Modbus TCP. Sets the battery power along the plan, optionally curtails the PV power.
-- `byd:battery-box-premium`: BYD Battery-Box Premium HVS, HVM or HVL, its battery management unit
-  read over Modbus RTU frames on TCP. Reports the state of the battery, its towers and cells; it
-  writes only the mailbox requests that read the BMU (ADR 0013), the inverter controls the
-  battery.
+Each controller type has a device page: how to prepare the device, connect and configure it, the
+readings it provides and, for a controller that controls, how it executes the plan.
+
+<!-- pyml disable line-length -->
+| Device | Controller type | Role |
+|---|---|---|
+| [SMA Energy Meter](control/smaenergymeter.md) | `sma:energy-meter` | Reports grid power and grid energy. |
+| [SMA Sunny Tripower Smart Energy](control/smastpe.md) | `sma:sunny-tripower-smart-energy` | Controls the battery along the plan, optionally curtails the PV power. |
+| [BYD Battery-Box Premium](control/bydbatterybox.md) | `byd:battery-box-premium` | Reports the state of the battery, its towers and cells. |
+<!-- pyml enable line-length -->
+
+```{toctree}
+:hidden:
+
+control/smaenergymeter.md
+control/smastpe.md
+control/bydbatterybox.md
+```
+
+## Typical setups
+
+- **SMA hybrid inverter with SMA Energy Meter**: `sma:energy-meter` provides the grid power
+  `meter1:grid_net_w` and the grid energy counters; `sma:sunny-tripower-smart-energy` reads the
+  grid power through its `grid_power_key` and controls the battery. The same meter is also
+  registered at the inverter as its grid connection point meter.
+- **Add a BYD Battery-Box Premium** behind the inverter: `byd:battery-box-premium` reports the
+  battery details; map the SoC from either the BMU or the inverter, not both.
 
 ## Shared data
 
@@ -102,12 +121,5 @@ memory. The default `0` switches the diagnostic log off.
 ## Diagnostics tools
 
 Each device type comes with a command line tool that talks to the device without EOS, e.g. to
-check the connection and the register values before the controller is configured:
-
-```bash
-uv run python -m akkudoktoreos.adapter.controllers.sma.smastpediagnostics \
-    --host 192.168.1.20
-```
-
-The tools and the protocol details are described in the `README.md` next to the controller
-modules in `src/akkudoktoreos/adapter/controllers/`.
+check the connection and the register values before the controller is configured. The device
+pages describe them.
