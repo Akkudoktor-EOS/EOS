@@ -18,7 +18,8 @@ into one number in EUR, lower is better, split into named parts:
   point and hour. Reported only where a battery has a reserve. For a battery with a soft
   reserve (``reserve_mode = "planning_floor"``) instead: per window occurrence the largest
   shortfall of the planned state of charge below the floor at its slot boundaries, in kWh times
-  the value of the battery (``battery_reserve_value``), once per occurrence (not per slot).
+  the value of the battery (``battery_reserve_value``), once per occurrence (not per slot);
+  occurrences without a refill between them (``refill_groups``) count their largest one once.
 - ``ac_break_even_penalty_eur``: grid charging in slots whose energy cannot earn back its
   round-trip losses at the best future price not already covered by the energy in the
   battery: AC energy times the price gap times a factor.
