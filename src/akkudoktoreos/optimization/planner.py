@@ -30,7 +30,12 @@ from akkudoktoreos.optimization.request.thermal import (
     THERMAL_NOT_PLANNED,
     THERMAL_PROTECTION_VIOLATED,
 )
-from akkudoktoreos.optimization.reserve import ReserveMemory, carry_floor
+from akkudoktoreos.optimization.reserve import (
+    OccurrenceKey,
+    ReserveMemory,
+    boundary_at,
+    carry_running_floor,
+)
 from akkudoktoreos.optimization.search import (
     DeviceRef,
     DeviceSearch,
@@ -120,14 +125,7 @@ def reserve_memory_of(
         released.battery_discharge_limit[index, held] = task.search.discharge_levels_of(index)[-1]
         released.battery_pv_charge[index, held] = 1.0
     allowed = simulate(problem, released) if released is not None else None
-    grid = task.grid
-    times = (
-        grid.observation.timestamp(),
-        *(
-            grid.start.timestamp() + slot * grid.interval_seconds
-            for slot in range(1, problem.slots + 1)
-        ),
-    )
+    times = _boundary_times(task)
     memory: dict[str, ReserveMemory] = {}
     for index, floor in enumerate(floors):
         if floor is None or index >= len(task.battery_ids):
@@ -148,8 +146,24 @@ def reserve_memory_of(
             interrupted=frozenset(floor.interrupted),
             pending_percent=floor.pending_percent if running >= 0 else 0.0,
             unclipped_percent=floor.unclipped_percent if running >= 0 else None,
+            lowered_until={key: until for key, until in floor.lowered_until.items() if key in kept},
         )
     return memory
+
+
+def _boundary_times(task: PlanningTask) -> tuple[float, ...]:
+    """Return the moment of every slot boundary of a task [s since the epoch].
+
+    The first one is the observation the run starts from, the others the end of every slot.
+    """
+    grid = task.grid
+    return (
+        grid.observation.timestamp(),
+        *(
+            grid.start.timestamp() + slot * grid.interval_seconds
+            for slot in range(1, task.problem.slots + 1)
+        ),
+    )
 
 
 def _soc_boundaries(result: SimulationResult, index: int, capacity_wh: float) -> tuple[float, ...]:
@@ -168,6 +182,10 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
     add up from run to run (``PlanningFloor.pending_percent``) and count once their sum exceeds
     the tolerance. Refills the last plan placed inside the window keep the floor. A new
     occurrence starts at the configured floor.
+
+    The floor is lowered only until the end of the next refill period that can refill what is
+    missing; from there on the configured floor applies again (``carry_running_floor``). An
+    occurrence interrupted by a higher-priority window keeps the end of its lowering.
     """
     floors = task.objective.planning_floors
     if not any(
@@ -175,7 +193,8 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
     ):
         return task
     memories = {} if previous is None else previous.reserve
-    moment = task.grid.observation.timestamp()
+    times = _boundary_times(task)
+    moment = times[0]
     carried_floors = []
     changed = False
     for index, floor in enumerate(floors):
@@ -186,15 +205,25 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
         unit = task.problem.batteries[index]
         memory = memories.get(task.battery_ids[index])
         if memory is not None and floor.interrupted:
-            interrupted = {
-                key: min(target, max(unit.min_soc_pct, memory.floors.get(key, target)))
-                for key, target in floor.interrupted.items()
-            }
+            interrupted: dict[OccurrenceKey, float] = {}
+            lowered_until = dict(floor.lowered_until)
+            for key, target in floor.interrupted.items():
+                interrupted[key] = target
+                if memory.lowering_over(key, moment):
+                    continue
+                interrupted[key] = min(
+                    target, max(unit.min_soc_pct, memory.floors.get(key, target))
+                )
+                if interrupted[key] < target and key in memory.lowered_until:
+                    lowered_until[key] = memory.lowered_until[key]
             if interrupted != floor.interrupted:
-                floor = replace(floor, interrupted=interrupted)
+                floor = replace(floor, interrupted=interrupted, lowered_until=lowered_until)
                 for period, key in enumerate(floor.keys):
                     if key in interrupted:
-                        floor = floor.with_period_floor(period, interrupted[key])
+                        end = (
+                            boundary_at(times, lowered_until[key]) if key in lowered_until else None
+                        )
+                        floor = floor.with_period_floor(period, interrupted[key], end)
                 changed = True
         # A previous horizon ending before the first window slot has no
         # reserve memory. Its start still tells us this occurrence is new.
@@ -204,27 +233,26 @@ def carry_planning_floors(task: PlanningTask, previous: Optional[WarmStart]) -> 
             carried_floors.append(floor)
             continue
         full = floor.period_floor(running)
-        carried, pending, unclipped = carry_floor(
-            memory,
-            floor.keys[running],
-            moment,
-            unit.initial_soc_pct,
-            full,
-            unit.min_soc_pct,
-        )
-        if carried < full - 1e-9:
-            logger.info(
-                "Soft reserve of {}: {:.1f}% of {:.1f}% left in the running window.",
-                task.battery_ids[index],
-                carried,
-                full,
-            )
-            floor = floor.with_period_floor(running, carried)
+        carried = carry_running_floor(floor, memory, times, unit.initial_soc_pct, unit.min_soc_pct)
+        if carried is not floor:
             changed = True
-        if pending != 0.0 or unclipped != carried:
-            floor = replace(floor, pending_percent=pending, unclipped_percent=unclipped)
-            changed = True
-        carried_floors.append(floor)
+            left = carried.period_floor(running)
+            if left < full - 1e-9:
+                lowered = sum(
+                    percent < full - 1e-9
+                    for period, percent in zip(carried.periods, carried.percents)
+                    if period == running
+                )
+                logger.info(
+                    "Soft reserve of {}: {:.1f}% of {:.1f}% left in the running window, at {} of "
+                    "its {} slot boundaries.",
+                    task.battery_ids[index],
+                    left,
+                    full,
+                    lowered,
+                    len(carried.boundaries_of(running)),
+                )
+        carried_floors.append(carried)
     if not changed:
         return task
     return replace(task, objective=replace(task.objective, planning_floors=tuple(carried_floors)))

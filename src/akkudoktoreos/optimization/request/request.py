@@ -323,11 +323,16 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             if reachable is None:
                 valued.append(replace(floor, value_eur_per_kwh=value))
                 continue
-            groups = refill_groups(floor, self._refill_points(problem, index, refill).tolist())
+            points = tuple(self._refill_points(problem, index, refill).tolist())
+            groups = refill_groups(floor, points)
             caps = tuple(
                 float(reachable[min(boundary, len(reachable) - 1)]) for boundary in floor.boundaries
             )
-            valued.append(replace(floor, value_eur_per_kwh=value, groups=groups, caps=caps))
+            valued.append(
+                replace(
+                    floor, value_eur_per_kwh=value, groups=groups, caps=caps, refill_points=points
+                )
+            )
         return tuple(valued)
 
     @staticmethod
@@ -370,10 +375,13 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         """Return per slot the charge the battery can take for the reserve [percent points].
 
         PV surplus, plus grid charging at the highest level in the refill slots, limited to the
-        rated charge power and counted after the charging losses.
+        rated charge power and counted after the charging losses. The current slot counts with
+        the part of it that is still ahead.
         """
         unit = problem.batteries[index]
-        slot_wh = unit.max_charge_power_w * problem.slot_duration_h
+        slot_wh = np.full(problem.slots, unit.max_charge_power_w * problem.slot_duration_h)
+        if problem.slots:
+            slot_wh[0] *= problem.first_slot_fraction
         top = max((float(rate) for rate in unit.charge_rates), default=0.0)
         surplus = np.maximum(
             0.0, np.asarray(problem.pv_wh, dtype=float) - np.asarray(problem.load_wh, dtype=float)

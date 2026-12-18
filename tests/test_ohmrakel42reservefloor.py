@@ -48,9 +48,11 @@ from akkudoktoreos.optimization.reserve import (
     auto_reserve_value,
     carried_floor,
     carry_floor,
+    carry_running_floor,
     default_reserve_time_windows,
     planning_floor,
     planning_floor_shortfall,
+    refill_end,
     refill_groups,
 )
 from akkudoktoreos.optimization.search import SearchSettings, check_plan
@@ -342,6 +344,110 @@ class TestCarriedFloor:
         memory = ReserveMemory((100.0, 3700.0), (50.0, 47.8), {KEY: 50.0})
         assert carried_floor(memory, KEY, 3700.0, 47.8, 50.0, 10.0) == 50.0
         assert carried_floor(memory, KEY, 3700.0, 37.6, 50.0, 10.0) == 37.6
+
+
+HOUR = 3600.0
+# A cheap band in the slots 1 ... 4 of a run: 20 points of charge per slot.
+BAND = (0.0, 20.0, 20.0, 20.0, 20.0) + (0.0,) * 19
+
+
+def _running(points: tuple[float, ...] = BAND, slots: int = 24, last: int = 14) -> PlanningFloor:
+    """A floor of 50 % at the boundaries 0 ... ``last`` of a run that started in the window."""
+    floor = _floor([(boundary, 0, 50.0) for boundary in range(last + 1)])
+    return dataclasses.replace(floor, keys=(KEY,), refill_points=points[:slots])
+
+
+def _times(start_hour: float, slots: int = 24) -> tuple[float, ...]:
+    return tuple((start_hour + slot) * HOUR for slot in range(slots + 1))
+
+
+def _held(start_hour: float, soc: float, floor: float, **values: Any) -> ReserveMemory:
+    """The last run, one hour ago: it held the battery at ``soc`` with a floor of ``floor``."""
+    times = _times(start_hour - 1.0)
+    return ReserveMemory(times, (soc,) * len(times), {KEY: floor}, **values)
+
+
+class TestLoweredFloorEnd:
+    """A used floor is lowered until the next refill period, not to the end of the window."""
+
+    def test_refill_end_is_the_end_of_the_first_period_that_can_refill(self) -> None:
+        assert refill_end(BAND, 12.0, 14) == 5
+        # Not enough in the whole band: there is no end before the occurrence ends.
+        assert refill_end(BAND, 90.0, 14) is None
+        # A period that is too short does not count, the next one does.
+        two = (0.0, 20.0, 0.0, 0.0, 20.0, 20.0, 0.0)
+        assert refill_end(two, 30.0, 7) == 6
+        assert refill_end(two, 20.0, 7) == 2
+        # The occurrence ends inside the second period: what is left of it is too short.
+        assert refill_end(two, 30.0, 5) is None
+        assert refill_end(two, 20.0, 5) == 2
+        # A period up to the end of the occurrence ends with it.
+        assert refill_end((0.0, 20.0, 20.0, 20.0), 30.0, 3) == 3
+        assert refill_end((), 10.0, 14) is None
+        assert refill_end((0.0,) * 24, 10.0, 14) is None
+
+    def test_the_floor_is_lowered_until_the_end_of_the_refill_period(self) -> None:
+        """A start at 38 % without a last plan, 10:00, the band 11:00-15:00."""
+        floor = carry_running_floor(_running(), None, _times(10.0), 38.0, 10.0)
+        assert floor.percents == (38.0,) * 5 + (50.0,) * 10
+        assert floor.lowered_until == {KEY: 15.0 * HOUR}
+        # More is missing than a weak band can refill: lowered to the end, and no end is kept.
+        weak = _running((0.0, 5.0, 5.0, 5.0, 5.0) + (0.0,) * 19)
+        floor = carry_running_floor(weak, None, _times(10.0), 10.0, 10.0)
+        assert floor.percents == (10.0,) * 15
+        assert floor.lowered_until == {}
+        # Not below the floor: nothing changes.
+        unchanged = _running()
+        assert carry_running_floor(unchanged, None, _times(10.0), 60.0, 10.0) is unchanged
+
+    def test_the_end_of_a_running_lowering_moves_earlier_but_not_later(self) -> None:
+        """At 14:00 one hour of the band is left: 20 points, but 30 are missing."""
+        at14 = _running(BAND[4:] + (0.0,) * 4, last=10)
+        kept = _held(14.0, 20.0, 20.0, lowered_until={KEY: 15.0 * HOUR})
+        floor = carry_running_floor(at14, kept, _times(14.0), 20.0, 10.0)
+        assert floor.percents == (20.0,) + (50.0,) * 10
+        assert floor.lowered_until == {KEY: 15.0 * HOUR}
+        # Without the end of the last run the rest of the window would be lowered.
+        fresh = carry_running_floor(at14, _held(14.0, 20.0, 20.0), _times(14.0), 20.0, 10.0)
+        assert fresh.percents == (20.0,) * 11
+        # The band got shorter (11:00-13:00): the earlier end applies.
+        short = _running((0.0, 20.0, 20.0) + (0.0,) * 21)
+        kept = _held(10.0, 38.0, 38.0, lowered_until={KEY: 15.0 * HOUR})
+        floor = carry_running_floor(short, kept, _times(10.0), 38.0, 10.0)
+        assert floor.percents == (38.0,) * 3 + (50.0,) * 12
+        assert floor.lowered_until == {KEY: 13.0 * HOUR}
+        # The band got longer again: the end that was kept stays.
+        kept = _held(10.0, 38.0, 38.0, lowered_until={KEY: 13.0 * HOUR})
+        floor = carry_running_floor(_running(), kept, _times(10.0), 38.0, 10.0)
+        assert floor.percents == (38.0,) * 3 + (50.0,) * 12
+        assert floor.lowered_until == {KEY: 13.0 * HOUR}
+
+    def test_after_the_end_the_full_floor_applies_and_nothing_is_carried(self) -> None:
+        """15:00: the lowering to 38 % with a sum of 12 points is over."""
+        memory = _held(
+            15.0, 38.0, 38.0, pending_percent=12.0, lowered_until={KEY: 15.0 * HOUR}
+        )
+        assert carry_floor(memory, KEY, 15.0 * HOUR, 38.0, 50.0, 10.0) == (50.0, 0.0, 50.0)
+        # One second before it still counts.
+        assert carry_floor(memory, KEY, 15.0 * HOUR - 1.0, 38.0, 50.0, 10.0)[0] == 38.0
+        # Consumption after the end starts a new lowering, here to the end of the window.
+        at15 = _running((0.0,) * 24, last=9)
+        floor = carry_running_floor(at15, memory, _times(15.0), 33.0, 10.0)
+        assert floor.percents == (45.0,) * 10
+        assert (floor.pending_percent, floor.lowered_until) == (5.0, {})
+
+    def test_the_current_slot_refills_with_the_part_of_it_still_ahead(self) -> None:
+        """A quarter of the current hour is left: a quarter of the charge of a whole slot."""
+        problem = dataclasses.replace(_problem(30.0, 0.0), first_slot_fraction=0.25)
+        points = PlanningRequest._refill_points(problem, 0, np.ones(4, dtype=bool))
+        assert points.tolist() == pytest.approx([12.5, 50.0, 50.0, 50.0])
+
+    def test_the_end_of_the_run_is_not_kept_as_the_end_of_a_lowering(self) -> None:
+        """A run of four slots that ends inside the band: the next run sees further."""
+        short = _running((20.0,) * 4, slots=4, last=4)
+        floor = carry_running_floor(short, None, _times(11.0, slots=4), 38.0, 10.0)
+        assert floor.percents == (38.0,) * 4 + (50.0,)
+        assert floor.lowered_until == {}
 
 
 class TestAutoReserveValue:
@@ -658,21 +764,31 @@ def _soc(outcome: Any) -> list[float]:
 
 
 async def _followed(
-    config_eos: ConfigEOS, task: Any, outcome: Any, hour: int, **kwargs: Any
+    config_eos: ConfigEOS, task: Any, outcome: Any, hour: int, *, after: int = 1, **kwargs: Any
 ) -> Any:
-    """The task one hour later, the plan followed exactly, with the warm start of the last run.
+    """The task ``after`` hours later, the plan followed, with the warm start of the last run.
 
     As in the energy management, the warm start comes from the outcome's task (with the floor
     the run used).
     """
     capacity = task.problem.batteries[0].capacity_wh
-    soc = float(outcome.result.soc_wh[0, 1] / capacity * 100)
+    soc = float(outcome.result.soc_wh[0, after] / capacity * 100)
     previous = warm_start_of(outcome.task, outcome.plan)
     return soc, await _task(config_eos, soc, hour=hour, **kwargs), previous
 
 
 def _flat(hour: int) -> float:
     return 0.0001
+
+
+# One window from the morning to midnight with a cheap band at noon inside it.
+LONG_WINDOW = {"windows": [{"start_time": "06:00", "duration": "18 hours"}]}
+
+
+def _band_prices(hour: int) -> float:
+    """10 ct 00-05 h, 13 ct 11-15 h, 30 ct otherwise [EUR/Wh]."""
+    hour %= 24
+    return 0.0001 if hour < 5 else 0.00013 if 11 <= hour < 15 else 0.0003
 
 
 @pytest.mark.asyncio
@@ -1285,6 +1401,76 @@ class TestReserveReplanning:
         assert frame["storage_discharge_allowed"].iloc[:8].eq(1.0).all()
         assert not outcome.plan.battery_grid_charge[0, :8].any()
 
+    @pytest.mark.parametrize("load_w", [0.0, 500.0])
+    @pytest.mark.parametrize("restart", [False, True])
+    async def test_a_used_floor_is_refilled_in_the_cheap_band_of_a_long_window(
+        self, config_eos: ConfigEOS, fake_measurement: Any, load_w: float, restart: bool
+    ) -> None:
+        """One window 06:00-24:00; 10 ct 00-05 h, 13 ct 11-15 h, 30 ct otherwise.
+
+        The run at 10:00 measures 12 points less than the 09:00 plan expected (or starts at 38 %
+        without a last plan). The floor is lowered only until the end of the cheap band, in which
+        the missing charge can be refilled: from 15:00 on the configured floor applies again, as
+        it does with two windows 06:00-11:00 and 15:00-24:00.
+        """
+        battery = {**FLOOR, "reserve_soc_time_windows": LONG_WINDOW}
+        previous, measured = None, 38.0
+        if not restart:
+            _, at9 = await _plan(
+                config_eos, 50.0, hour=9, battery=battery, price=_band_prices, load_w=load_w
+            )
+            measured = _soc(at9)[1] - 12.0
+            previous = warm_start_of(at9.task, at9.plan, at9.discharge_allowed)
+        task, outcome = await _plan(
+            config_eos,
+            measured,
+            previous,
+            hour=10,
+            battery=battery,
+            price=_band_prices,
+            load_w=load_w,
+        )
+        floor = outcome.task.objective.planning_floors[0]
+        entries = dict(zip(floor.boundaries_of(0), floor.percents))
+        # 10:00 is boundary 0, the band 11:00-15:00 slots 1 ... 4, 24:00 boundary 14.
+        assert max(entries[boundary] for boundary in range(5)) < 50.0 - 9.0
+        assert {entries[boundary] for boundary in range(5, 15)} == {50.0}
+        soc = _soc(outcome)
+        plan = outcome.plan
+        assert plan.battery_grid_charge[0, 1:5].sum() > 0.0
+        assert plan.battery_grid_charge[0, 0] == 0.0
+        assert plan.battery_grid_charge[0, 5:14].sum() == 0.0
+        assert min(soc[5:15]) >= 50.0 - 2.5
+        assert check_plan(task.problem, plan, task.space, task.search) == []
+
+    async def test_a_lowered_floor_ends_with_the_refill_period_in_every_run(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """The same day from 20 % at 10:00, the plan followed: lowered until 15:00 in every run.
+
+        The 30 points that are missing need two hours of the band. At 14:00 the rest of the band
+        is too short for them; the end of the lowering must not move to the end of the window
+        then. At 15:00 it is over: the full floor, and nothing carried.
+        """
+        battery = {**FLOOR, "reserve_soc_time_windows": LONG_WINDOW}
+        kwargs: dict[str, Any] = {"battery": battery, "price": _band_prices, "load_w": 0.0}
+        task, outcome = await _plan(config_eos, 20.0, hour=10, **kwargs)
+        for hour, after in ((10, 4), (14, 1)):
+            floor = outcome.task.objective.planning_floors[0]
+            entries = dict(zip(floor.boundaries_of(0), floor.percents))
+            lowered = [boundary for boundary, percent in entries.items() if percent < 50.0]
+            assert lowered == list(range(15 - hour)), hour
+            assert entries[0] == pytest.approx(20.0), hour
+            soc, task, previous = await _followed(
+                config_eos, task, outcome, hour + after, after=after, **kwargs
+            )
+            if hour == 10:
+                outcome = run_planning(task, previous)
+        assert soc >= 50.0 - 2.5
+        floor = carry_planning_floors(task, previous).objective.planning_floors[0]
+        assert floor is not None and set(floor.percents[: len(floor.boundaries_of(0))]) == {50.0}
+        assert (floor.pending_percent, floor.lowered_until) == (0.0, {})
+
     async def test_executor_follows_discharge_permission(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
@@ -1361,6 +1547,51 @@ class TestReserveReplanning:
         resumed = carry_planning_floors(task, previous)
         resumed_floor = resumed.objective.planning_floors[0]
         assert resumed_floor is not None and resumed_floor.period_floor(0) == 40.0
+
+    async def test_an_interrupted_occurrence_keeps_the_end_of_its_lowering(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """06:00-22:00 at 50 %, 12:00-13:00 at 70 % first; a start at 38 % at 11:00.
+
+        The lowering ends with the cheap band at 15:00, also behind the window that interrupts
+        the occurrence, while it is interrupted and when it runs again.
+        """
+        windows = {
+            "windows": [
+                {"start_time": "12:00", "duration": "1 hour", "value": 70},
+                {"start_time": "06:00", "duration": "16 hours", "value": 50},
+            ]
+        }
+        battery = {"reserve_mode": "planning_floor", "reserve_soc_time_windows": windows}
+        kwargs: dict[str, Any] = {
+            "battery": battery,
+            "price": _band_prices,
+            "load_w": 0.0,
+            "horizon": 12,
+        }
+        task, outcome = await _plan(config_eos, 38.0, hour=11, **kwargs)
+        for hour, after in ((11, 1), (12, 1), (13, 2), (15, 0)):
+            floor = outcome.task.objective.planning_floors[0]
+            long = next(period for period, key in enumerate(floor.keys) if key[0] == 1)
+            entries = {
+                boundary: percent
+                for boundary, period, percent in zip(
+                    floor.boundaries, floor.periods, floor.percents
+                )
+                if period == long
+            }
+            lowered = {boundary for boundary, percent in entries.items() if percent < 50.0}
+            assert lowered == {boundary for boundary in entries if hour + boundary < 15}, hour
+            assert all(entries[boundary] == pytest.approx(38.0) for boundary in lowered), hour
+            if not after:
+                break
+            _, task, previous = await _followed(
+                config_eos, task, outcome, hour + after, after=after, **kwargs
+            )
+            if hour < 13:
+                outcome = run_planning(task, previous)
+            else:
+                outcome = dataclasses.replace(outcome, task=carry_planning_floors(task, previous))
 
     async def test_whole_percent_sensor_keeps_the_floor(
         self, config_eos: ConfigEOS, fake_measurement: Any

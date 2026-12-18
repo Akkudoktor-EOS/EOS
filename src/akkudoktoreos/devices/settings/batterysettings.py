@@ -1319,8 +1319,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "'optimization.penalties.battery_reserve_value' per kWh once per occurrence "
                 "('auto': derived from the prices). The plan refills the reserve only where that "
                 "is cheaper (cheap slots, PV surplus). Reserve used by consumption the last plan "
-                "did not expect is not held for the rest of the running occurrence; the next "
-                "occurrence uses the full reserve again."
+                "did not expect is not held until a cheap period or PV surplus can refill it, at "
+                "the latest until the running occurrence ends; the next occurrence uses the full "
+                "reserve again."
             ),
             "examples": ["window", "planning_floor"],
         },

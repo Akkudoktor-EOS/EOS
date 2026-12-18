@@ -506,10 +506,19 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
   consumption occurs, the remaining reserve is capped at the measured charge. Extra charge can
   restore the reserve up to the configured value; charge beyond it is kept as a credit against
   later consumption in the same window.
+- A lowered reserve stays lowered only until the battery can be refilled at a price that pays:
+  until the end of the next refill period, a run of refill slots (see above) that can charge what
+  is missing. From then on the configured reserve applies again. A cheap band at noon inside one
+  long window therefore refills the reserve for the evening, as it does between two windows. The
+  end is set when the reserve is lowered; later runs can move it earlier, not later, so it does
+  not move away while the battery is being refilled. When it is reached, the window goes on with
+  its full reserve and a new sum of deviations. Without such a period before the window ends,
+  the reserve stays lowered until the window ends.
 - Each new window starts with its full reserve, even if an earlier charge fell short. A window
-  interrupted by a higher-priority one keeps its own remaining reserve. After a restart EOS has
-  no previous plan. It caps the running reserve at the measured charge, respecting the battery
-  minimum. A planned hold may still appear in the instructions, so controllers should check
+  interrupted by a higher-priority one keeps its own remaining reserve and the end of its
+  lowering. After a restart EOS has no previous plan. It caps the running reserve at the measured
+  charge, respecting the battery minimum, again until the end of the next refill period. A
+  planned hold may still appear in the instructions, so controllers should check
   `discharge_allowed` for self-consumption.
 
 `battery_reserve_value` defaults to `"auto"`. If the price spread covers round-trip losses, EOS
