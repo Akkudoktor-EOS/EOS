@@ -108,6 +108,9 @@ solution_visible_default: dict[str, bool] = {
     "grid_consumption_energy_wh": True,
     "grid_feedin_energy_wh": True,
 }
+# Solution columns of flags (1.0 or 0.0) without the suffix "factor", shown as factors
+# (e.g. battery1_discharge_allowed)
+SOLUTION_FLAG_SUFFIXES = ("_discharge_allowed",)
 # Solution columns with these suffixes are displayed by default (e.g. battery1_soc_factor)
 solution_visible_default_suffixes = ("_soc_factor",)
 # Solution columns displayed as bar chart by default
@@ -587,7 +590,7 @@ def column_axis(col: str) -> Optional[str]:
         return "power"
     if col.endswith("energy_wh"):
         return "energy"
-    if col.endswith("factor") or col.endswith("mode"):
+    if col.endswith("factor") or col.endswith("mode") or col.endswith(SOLUTION_FLAG_SUFFIXES):
         return "factor"
     if col.endswith("amt_kwh"):
         return "amt_kwh"
@@ -897,7 +900,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     for col in df.columns:
         if energy_kwh and col.endswith("energy_wh"):
             df[col] = df[col] / 1000.0
-        elif factor_percent and col.endswith("factor"):
+        elif factor_percent and (col.endswith("factor") or col.endswith(SOLUTION_FLAG_SUFFIXES)):
             df[col] = df[col] * 100.0
         elif price_minor and col.endswith("amt_kwh"):
             df[col] = df[col] * price_minor[1]

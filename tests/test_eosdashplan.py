@@ -158,6 +158,38 @@ class TestSolutionCard:
         assert "flat_presence_probability" in data
         assert "Not known: house_presence_probability" in to_xml(card)
 
+    def test_the_discharge_permission_of_a_battery_is_shown_as_a_factor(
+        self, plots: list[Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``<id>_discharge_allowed`` (1.0 / 0.0) is plotted on the factor axis, in percent."""
+        config = SettingsEOS.model_validate(
+            {
+                "general": {"latitude": 52.5, "longitude": 13.4},
+                "eosdash": {
+                    "plan": {
+                        "visible": {"grid_energy_wh": True, "battery1_discharge_allowed": True}
+                    }
+                },
+            }
+        )
+        monkeypatch.setattr(eosstatus, "eos_config", config)
+        start = to_datetime("2026-10-20T01:00:00+02:00", in_timezone=BERLIN)
+        solution = make_solution(
+            start, {"grid_energy_wh": [1.0, 2.0, 3.0], "battery1_discharge_allowed": [1.0, 0.0, 1.0]}
+        )
+
+        plan.SolutionCard(solution, config, None)
+
+        plotted = [
+            renderer
+            for renderer in plots[0].renderers
+            if getattr(renderer.glyph, "y", None) == "battery1_discharge_allowed"
+        ]
+        assert len(plotted) == 1
+        assert plotted[0].y_range_name == "factor"
+        data = plots[0].renderers[0].data_source.data
+        assert list(data["battery1_discharge_allowed"]) == pytest.approx([100.0, 0.0, 100.0])
+
     def test_repeated_hour(self, plots: list[Any], config: SettingsEOS) -> None:
         start = to_datetime("2026-10-25T01:00:00+02:00", in_timezone=BERLIN)
 
