@@ -43,6 +43,18 @@ G_VEHICLE = 5
 # occurrence (the plan that keeps the floor all the way).
 FLOOR_PLACEMENTS = ("first", "last", "all", "period")
 
+# Level scan of a soft reserve: the largest shortfall of an occurrence is a maximum, which the
+# dynamic program cannot price. Besides the placements above it therefore also plans for a few
+# accepted depths below the floor, with every boundary of the occurrences held at the floor less
+# that depth (``planning_floor_requirement`` with a depth): the depth the current plan has and
+# one step on either side, a step being ``1 / FLOOR_DEPTH_DIVISIONS`` of the range from the
+# minimum state of charge to the floor. The steps let the search walk to the best depth pass by
+# pass. The requirement of a depth is priced ``FLOOR_DEPTH_STEEPNESS`` times the higher of the
+# reserve value and the highest import price, so the program treats it as a limit.
+FLOOR_DEPTH_STEPS = (-1, 0, 1)
+FLOOR_DEPTH_DIVISIONS = 8
+FLOOR_DEPTH_STEEPNESS = 20.0
+
 
 def planning_floor_requirement(
     boundary: np.ndarray,
@@ -52,6 +64,7 @@ def planning_floor_requirement(
     final_soc_wh: float,
     placement: str = "first",
     tie_wh: float = 1.0,
+    depth_wh: Optional[float] = None,
 ) -> np.ndarray:
     """Return the requirements of a soft reserve for the planners, one value per boundary [Wh].
 
@@ -64,6 +77,10 @@ def planning_floor_requirement(
     alone lets the planner discharge right after it, which the exact objective rejects; the
     whole occurrence offers the plan that refills once and holds.
 
+    With ``depth_wh`` every boundary of every occurrence gets the floor less that depth (and
+    less the shortfall measured at boundary 0, where it is larger): the plan that accepts a
+    largest shortfall of that depth (``FLOOR_DEPTH_STEPS``). ``placement`` is then ignored.
+
     Args:
         boundary: Slot boundary of each floor entry (see ``PlanningFloor``).
         period: Window occurrence of each entry.
@@ -72,6 +89,7 @@ def planning_floor_requirement(
         final_soc_wh: State of charge after the last slot [Wh].
         placement: ``"first"``, ``"last"``, ``"all"`` or ``"period"``.
         tie_wh: Gaps within this of the largest one count as equal [Wh].
+        depth_wh: Accepted largest shortfall below the floor [Wh], None for a placement.
 
     Returns:
         The requirement per boundary (``slots + 1``), 0 for none.
@@ -90,6 +108,12 @@ def planning_floor_requirement(
             members = members[boundary[members] > 0]
         members = members[boundary[members] <= slots]
         if not len(members):
+            continue
+        if depth_wh is not None:
+            for entry in members:
+                at = int(boundary[entry])
+                level = float(floor_wh[entry]) - max(depth_wh, measured)
+                required[at] = max(required[at], level)
             continue
         gaps = floor_wh[members] - soc[boundary[members]]
         largest = float(np.max(gaps))
@@ -222,7 +246,11 @@ class MoveContext:
         return deadline, target[0] / 100.0 * capacity, per_wh
 
     def reserve(
-        self, storage: int, sim: Optional[SimulationResult] = None, placement: str = "first"
+        self,
+        storage: int,
+        sim: Optional[SimulationResult] = None,
+        placement: str = "first",
+        depth_wh: Optional[float] = None,
     ) -> tuple[np.ndarray, float]:
         """Return the reserve of a storage per slot start and at the end [Wh] and its price.
 
@@ -233,7 +261,9 @@ class MoveContext:
         of each window occurrence, which a dynamic program over the state of charge cannot
         express. In its place each occurrence gets a requirement where the current plan ``sim``
         comes closest to (or furthest below) the floor (``placement`` among tied boundaries, see
-        ``planning_floor_requirement``). The exact objective then judges the candidate.
+        ``planning_floor_requirement``). The exact objective then judges the candidate. With
+        ``depth_wh`` every boundary is held at the floor less that depth instead, priced as a
+        limit (``FLOOR_DEPTH_STEPS``).
         """
         if storage >= self.batteries:
             return np.zeros(0), 0.0
@@ -241,17 +271,21 @@ class MoveContext:
             soft = self.objective.planning_floor(storage)
             if soft is not None:
                 boundary, period, floor_wh, per_wh = soft
-                return (
-                    planning_floor_requirement(
-                        boundary,
-                        period,
-                        floor_wh,
-                        sim.soc_wh[storage],
-                        float(sim.final_soc_wh[storage]),
-                        placement,
-                    ),
-                    per_wh,
+                required = planning_floor_requirement(
+                    boundary,
+                    period,
+                    floor_wh,
+                    sim.soc_wh[storage],
+                    float(sim.final_soc_wh[storage]),
+                    placement,
+                    depth_wh=depth_wh,
                 )
+                if depth_wh is not None:
+                    prices = np.asarray(self.problem.import_price_per_wh, dtype=float)
+                    finite = prices[np.isfinite(prices)]
+                    highest = float(np.max(np.abs(finite))) if len(finite) else 0.0
+                    per_wh = FLOOR_DEPTH_STEEPNESS * max(per_wh, highest)
+                return required, per_wh
         if not self.objective.has_reserve:
             return np.zeros(0), 0.0
         return (
@@ -287,7 +321,8 @@ class MoveContext:
         """Re-plan one storage by dynamic programming over its state of charge.
 
         For a battery with a soft reserve the program runs once per placement of its requirement
-        (``FLOOR_PLACEMENTS``) and the candidate with the lowest exact objective is returned.
+        (``FLOOR_PLACEMENTS``) and once per accepted depth below the floor (``floor_depths``),
+        and the candidate with the lowest exact objective is returned.
 
         Returns the candidate plan, or None if the storage cannot change anything.
         """
@@ -295,8 +330,10 @@ class MoveContext:
             return self._plan_single(plan, sim, storage, "first")
         best: Optional[Plan] = None
         best_total = math.inf
-        for placement in FLOOR_PLACEMENTS:
-            candidate = self._plan_single(plan, sim, storage, placement)
+        trials: list[tuple[str, Optional[float]]] = [(p, None) for p in FLOOR_PLACEMENTS]
+        trials += [("first", depth) for depth in self.floor_depths(storage, sim)]
+        for placement, depth in trials:
+            candidate = self._plan_single(plan, sim, storage, placement, depth)
             if candidate is None:
                 continue
             total = self.objective.evaluate(candidate, simulate(self.problem, candidate)).total_eur
@@ -304,8 +341,35 @@ class MoveContext:
                 best, best_total = candidate, total
         return best
 
+    def floor_depths(self, storage: int, sim: SimulationResult) -> list[float]:
+        """Return the accepted depths below a soft reserve to plan for [Wh].
+
+        See ``FLOOR_DEPTH_STEPS``: the depth of the current plan (its largest shortfall over all
+        occurrences, at least half a step) and one step on either side, within the range from
+        the floor to the minimum state of charge. Empty without a soft reserve or that range.
+        """
+        soft = self.objective.planning_floor(storage)
+        if soft is None:
+            return []
+        boundary, _, floor_wh, _ = soft
+        unit = self.problem.batteries[storage]
+        top = float(np.max(floor_wh)) - unit.min_soc_pct / 100.0 * unit.capacity_wh
+        if top <= 1.0:
+            return []
+        soc = np.append(sim.soc_wh[storage], sim.final_soc_wh[storage])
+        inner = (boundary > 0) & (boundary < len(soc))
+        gaps = floor_wh[inner] - soc[boundary[inner]]
+        current = max(0.0, float(np.max(gaps))) if len(gaps) else 0.0
+        step = top / FLOOR_DEPTH_DIVISIONS
+        return sorted({min(top, max(step / 2.0, current + k * step)) for k in FLOOR_DEPTH_STEPS})
+
     def _plan_single(
-        self, plan: Plan, sim: SimulationResult, storage: int, placement: str
+        self,
+        plan: Plan,
+        sim: SimulationResult,
+        storage: int,
+        placement: str,
+        depth_wh: Optional[float] = None,
     ) -> Optional[Plan]:
         """Run the dynamic program of ``plan_single`` with one placement of a soft reserve."""
         bounds = self.storage_range(storage, sim)
@@ -334,7 +398,7 @@ class MoveContext:
         if low < full < high:
             nodes = np.unique(np.append(nodes, full))
         # The penalty of the reserve changes its slope at the reserve: its levels are nodes.
-        reserve_wh, reserve_per_wh = self.reserve(storage, sim, placement)
+        reserve_wh, reserve_per_wh = self.reserve(storage, sim, placement, depth_wh)
         if len(reserve_wh):
             levels = np.unique(reserve_wh[(reserve_wh > low) & (reserve_wh < high)])
             nodes = np.unique(np.append(nodes, levels))

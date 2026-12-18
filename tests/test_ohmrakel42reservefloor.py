@@ -13,6 +13,7 @@ and about 15 kWh of consumption per day.
 """
 
 import dataclasses
+import itertools
 import math
 from typing import Any, Callable, Optional
 from unittest.mock import MagicMock, patch
@@ -59,7 +60,7 @@ from akkudoktoreos.optimization.reserve import (
     refill_end,
     refill_groups,
 )
-from akkudoktoreos.optimization.search import SearchSettings, check_plan
+from akkudoktoreos.optimization.search import DeviceSearch, SearchSettings, check_plan
 from akkudoktoreos.optimization.search.actions import reserve_discharge_allowed
 from akkudoktoreos.optimization.search.moves import planning_floor_requirement
 from akkudoktoreos.utils.datetimeutil import to_datetime
@@ -636,6 +637,68 @@ class TestPlanningFloorRequirement:
         )
         # 100 Wh are missing at the start already; boundary 1 is the lowest after it.
         assert required.tolist() == [0.0, 400.0, 0.0]
+
+    def test_planner_requirement_of_an_accepted_depth_holds_every_boundary(self) -> None:
+        """A depth lowers the floor at every boundary, never below the measured shortfall."""
+        boundary = np.array([0, 1, 2, 3])
+        period = np.array([0, 0, 0, 0])
+        floor_wh = np.full(4, 500.0)
+        soc = np.array([450.0, 600.0, 300.0])
+        deep = planning_floor_requirement(boundary, period, floor_wh, soc, 300.0, depth_wh=120.0)
+        assert deep.tolist() == [0.0, 380.0, 380.0, 380.0]
+        # 50 Wh are missing at the start: a smaller depth cannot ask for more than that.
+        shallow = planning_floor_requirement(
+            boundary, period, floor_wh, soc, 300.0, depth_wh=20.0
+        )
+        assert shallow.tolist() == [0.0, 450.0, 450.0, 450.0]
+
+    def test_search_finds_a_deeper_shortfall_that_pays(self) -> None:
+        """Six slots at 30/10/30/30/12/40 ct, start 45 %, floor 50 % at boundaries 1-5.
+
+        The best plan discharges in the expensive first slot and accepts a deeper largest
+        shortfall (the value of 0.25 EUR/kWh is below the import price it saves), then charges
+        less in the cheap slot. A requirement on one boundary or on all of them (their
+        shortfalls added up) cannot price that; the accepted depths can (``floor_depths``).
+        The search must be at least as good as the best of all 6^6 plans of six simple options.
+        """
+        slots = 6
+        battery = StorageParams(
+            capacity_wh=29_400.0,
+            initial_soc_pct=45.0,
+            min_soc_pct=10.0,
+            max_charge_power_w=6000.0,
+            max_discharge_power_w=6000.0,
+            charge_rates=(0.0, 0.25, 0.5, 0.75, 1.0),
+        )
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(slots),
+            load_wh=np.full(slots, 1000.0),
+            import_price_per_wh=np.array([30.0, 10.0, 30.0, 30.0, 12.0, 40.0]) / 100_000.0,
+            feed_in_tariff_per_wh=np.full(slots, 7e-5),
+            batteries=(battery,),
+            inverters=(InverterParams(10_000.0, 0),),
+        )
+        floor = PlanningFloor(
+            tuple(range(1, 6)), (0,) * 5, (50.0,) * 5, value_eur_per_kwh=0.25
+        )
+        objective = Objective(problem, ObjectiveSettings(planning_floors=(floor,)))
+        options = [(0.0, 0.0), (0.0, 1.0), (0.25, 0.0), (0.5, 0.0), (0.75, 0.0), (1.0, 0.0)]
+        codes = list(itertools.product(range(len(options)), repeat=slots))
+        best = math.inf
+        for start in range(0, len(codes), 5000):
+            plans = []
+            for code in codes[start : start + 5000]:
+                plan = Plan.idle(problem)
+                for slot, option in enumerate(code):
+                    grid, discharge = options[option]
+                    plan.battery_grid_charge[0, slot] = grid
+                    plan.battery_discharge_limit[0, slot] = discharge
+                plans.append(plan)
+            best = min(best, float(np.min(objective.evaluate_batch(plans).total_eur)))
+        found = DeviceSearch(problem, objective).solve().plan
+        total = objective.evaluate(found, simulate(problem, found)).total_eur
+        assert total <= best + 1e-6
 
 
 # ---------------------------------------------------------------------------
