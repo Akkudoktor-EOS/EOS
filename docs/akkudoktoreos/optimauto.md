@@ -467,14 +467,14 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
 
 - Each occurrence of a reserve window (for example 06:00-22:00 of one day) is one period. The plan
   should keep its lowest planned state of charge in that period at or above the reserve. A
-  shortfall costs `optimization.penalties.battery_reserve_value` (EUR per kWh) times the largest
-  shortfall of the period, once per period and not per slot. Overlapping windows count once
+  shortfall costs `optimization.penalties.battery_reserve_value` (EUR per stored kWh) times the
+  largest shortfall of the period, once per period and not per slot. Overlapping windows count once
   where they overlap: the first window of the list that contains a time applies, as for the
   window reserve.
 - Periods with no chance to refill the battery between them form one refill group: one stored
   kWh covers all of them, so the group counts its largest shortfall once, at the full value. A
-  chance to refill is a slot whose import price, divided by the round-trip efficiency, is below
-  the value, or a slot with PV surplus; together they must be able to charge more than one
+  chance to refill is a slot where grid energy for the reserve pays (see the value below), or a
+  slot with PV surplus; together they must be able to charge more than one
   percentage point (a few watts of PV surplus do not count). Two short windows before the cheap
   night (for example 08:00-09:00 and 12:00-13:00) therefore do not buy energy at the expensive
   price that neither of them is worth alone, and a second window does not weaken the first one.
@@ -533,14 +533,18 @@ uses the midpoint between the lowest import price divided by round-trip efficien
 highest import price. A negative midpoint gives a zero penalty. The round trip is the whole way
 from the grid into the battery and to the load: the AC to DC conversion of the inverter, charging,
 discharging and the DC to AC conversion of the inverter (at
-`dc_to_ac_efficiency_reference_load_fraction`). The refill slots above use the same round trip, so
-energy is not bought for the reserve at a price that no later price of the run pays for. Without
+`dc_to_ac_efficiency_reference_load_fraction`). With `"auto"` a slot is a refill slot where its
+price divided by that round trip lies below the value, so energy is not bought for the reserve at
+a price that no later price of the run pays for. Without
 enough spread, EOS compares the cost of storing PV surplus (lost feed-in revenue) with the cost of
 storing grid energy. It divides the feed-in tariff by the charging efficiency, the import price
 also by the AC to DC efficiency of the inverter, and uses their midpoint if PV is cheaper.
 If PV storage costs as much as grid storage or more, the value is zero. A number sets a fixed
-value in EUR per stored kWh. A refill group counts its largest shortfall once with either value
-(see above).
+value in EUR per stored kWh, the unit of the shortfall: a slot is then a refill slot where its
+price divided by the efficiency from the grid into the battery (the AC to DC conversion of the
+inverter and charging) lies below the value. For example 0.20 EUR/kWh refills at 16.5 ct through
+an inverter of 0.96 into a battery of 0.97 (17.7 ct per stored kWh). A refill group counts its
+largest shortfall once with either value (see above).
 
 The window decides where the lowest point is
 looked for: a window that starts after the cheap night (for example 05:00 for 19 hours) checks the

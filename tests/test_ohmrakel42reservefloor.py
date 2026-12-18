@@ -34,7 +34,11 @@ from akkudoktoreos.devices.models.inverter import (
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
-from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
+from akkudoktoreos.optimization.objective import (
+    Objective,
+    ObjectiveSettings,
+    TerminalValueSettings,
+)
 from akkudoktoreos.optimization.optimization import OptimizationCommonSettings
 from akkudoktoreos.optimization.planner import (
     carry_planning_floors,
@@ -550,6 +554,41 @@ class TestAutoReserveValue:
         # Discharge losses must not make buying a stored kWh cheaper than its penalty.
         assert 0.095 < auto_reserve_value([1e-4], [9.5e-5], 0.9, 1.0) < 0.10
 
+    def test_a_fixed_value_is_per_stored_kwh_in_the_refill_slots(self) -> None:
+        """A fixed value prices a stored kWh, as the shortfall does: only charging losses count.
+
+        16.5 ct through an inverter of 0.96 into a battery of 0.95 cost 18.1 ct per stored kWh,
+        below a value of 0.19 EUR/kWh, although the whole round trip to the load (21.4 ct) lies
+        above it.
+        """
+        battery = StorageParams(
+            capacity_wh=10_000.0,
+            initial_soc_pct=30.0,
+            min_soc_pct=10.0,
+            charging_efficiency=0.95,
+            discharging_efficiency=0.95,
+            max_charge_power_w=5_000.0,
+            max_discharge_power_w=5_000.0,
+        )
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(2),
+            load_wh=np.zeros(2),
+            import_price_per_wh=np.full(2, CHEAP),
+            feed_in_tariff_per_wh=np.full(2, 7e-5),
+            batteries=(battery,),
+            inverters=(
+                InverterParams(
+                    10_000.0, 0, dc_to_ac_efficiency=0.89, ac_to_dc_efficiency=0.96
+                ),
+            ),
+        )
+        assert PlanningRequest._refill_slots(problem, 0, 0.19).all()
+        assert not PlanningRequest._refill_slots(problem, 0, 0.18).any()
+        # The automatic value is sized per kWh at the load: a refill has to pay back through the
+        # whole round trip, so the same 0.19 does not refill there.
+        assert not PlanningRequest._refill_slots(problem, 0, 0.19, automatic=True).any()
+
     def test_auto_value_stores_grid_energy_through_the_inverter(self) -> None:
         """Without a spread PV surplus is stored by the battery, grid energy also AC to DC."""
         value = auto_reserve_value([1e-4] * 24, [7e-5] * 24, 0.8, 0.95, 0.95 * 0.96)
@@ -741,6 +780,43 @@ class TestReserveObjective:
             SearchSettings(),
         )
         assert unheld[0][:2].all()
+
+    def test_discharge_flag_is_set_where_discharging_costs_the_same(self) -> None:
+        """Flat price equal to the terminal value: holding and discharging tie, so it is allowed.
+
+        An executor that only sees the mode would otherwise import at the same price while the
+        battery waits, against the purpose of the flag.
+        """
+        for soc in (55.0, 80.0):
+            base = _problem(soc, 1000.0)
+            problem = dataclasses.replace(
+                base,
+                inverters=(
+                    InverterParams(
+                        10_000.0,
+                        0,
+                        max_ac_charge_power_w=5_000.0,
+                        dc_to_ac_efficiency=1.0,
+                        ac_to_dc_efficiency=1.0,
+                    ),
+                ),
+            )
+            plan = Plan.idle(problem)
+            plan.battery_discharge_limit[0, :] = 0.0
+            floor = _floor([(boundary, 0, 50.0) for boundary in range(5)])
+            settings = ObjectiveSettings(
+                planning_floors=(floor,),
+                terminal_value=TerminalValueSettings(mode="FIXED", fixed_price_per_wh=3e-4),
+            )
+            objective = Objective(problem, settings)
+            held = objective.evaluate(plan, simulate(problem, plan))
+            free = Plan.idle(problem)
+            used = objective.evaluate(free, simulate(problem, free))
+            assert used.total_eur - used.reserve_penalty_eur == pytest.approx(
+                held.total_eur - held.reserve_penalty_eur, abs=1e-9
+            )
+            flags = reserve_discharge_allowed(problem, objective, plan, SearchSettings())
+            assert flags[0].all()
 
     def test_without_planning_floor_the_objective_is_unchanged(self) -> None:
         problem = _problem(60.0, 1000.0)
@@ -950,7 +1026,9 @@ class TestReservePlanning:
             assert 280.0 / round_trip > 315.0
             assert bought_kwh == 0.0
             assert floor.value_eur_per_kwh < 0.28 / (0.95 * inverter_efficiency)
-        refill_slots = PlanningRequest._refill_slots(task.problem, 0, floor.value_eur_per_kwh)
+        refill_slots = PlanningRequest._refill_slots(
+            task.problem, 0, floor.value_eur_per_kwh, automatic=True
+        )
         assert bool(refill_slots[:2].all()) is refilled
         assert not refill_slots[2:].any()
 

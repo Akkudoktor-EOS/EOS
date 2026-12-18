@@ -280,15 +280,15 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
     ) -> tuple[Optional[PlanningFloor], ...]:
         """Return the soft reserves with the value of each battery.
 
-        ``optimization.penalties.battery_reserve_value`` is a price per kWh, or ``"auto"``
+        ``optimization.penalties.battery_reserve_value`` is a price per stored kWh, or ``"auto"``
         (default): the value is then derived from the prices of the run and the efficiencies of
         the battery and its inverter (``auto_reserve_value``, ``_reserve_efficiencies``). The
         reserve already used in the running window is carried by the planner
         (``carry_planning_floors``).
 
         The floor is capped at the state of charge the battery can reach by holding, PV
-        surplus and grid charging where the price, divided by the round-trip efficiency, lies
-        below the value (``PlanningFloor.effective_percents``). Window occurrences without a
+        surplus and grid charging in the slots where a refill pays (``_refill_slots``,
+        ``PlanningFloor.effective_percents``). Window occurrences without a
         refill of more than the tolerance between them form one refill group (``refill_groups``).
         """
         floors = tuple(devices.planning_floors)
@@ -301,7 +301,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                 valued.append(None)
                 continue
             unit = problem.batteries[index]
-            if str(setting).strip().lower() == "auto":
+            automatic = str(setting).strip().lower() == "auto"
+            if automatic:
                 grid_charging, delivery = self._reserve_efficiencies(problem, index)
                 value = auto_reserve_value(
                     problem.import_price_per_wh,
@@ -315,7 +316,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                 )
             else:
                 value = float(setting)
-            refill = self._refill_slots(problem, index, value)
+            refill = self._refill_slots(problem, index, value, automatic)
             switchable = tuple(
                 bool(device.pv_charge_switchable) for device in devices.battery_settings
             )
@@ -356,18 +357,25 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         )
 
     @classmethod
-    def _refill_slots(cls, problem: PlanningProblem, index: int, value: float) -> np.ndarray:
-        """Return per slot whether a grid charge for the reserve pays (price / round trip < value).
+    def _refill_slots(
+        cls, problem: PlanningProblem, index: int, value: float, automatic: bool = False
+    ) -> np.ndarray:
+        """Return per slot whether a grid charge for the reserve pays.
 
-        The round trip is the whole way from the grid into the battery and to the load
+        A fixed value is the price of a stored kWh, the unit in which the objective prices the
+        shortfall: a slot pays where its price divided by the efficiency from the grid into the
+        battery (AC to DC conversion and charging) lies below it. The automatic value is derived
+        from the prices of the run per kWh at the load (``auto_reserve_value``): there the
+        price is divided by the whole round trip from the grid into the battery and to the load,
+        so energy is not bought for the reserve where no price of the run pays it back
         (``_reserve_efficiencies``).
         """
         grid_charging, delivery = cls._reserve_efficiencies(problem, index)
-        round_trip = grid_charging * delivery
+        efficiency = grid_charging * delivery if automatic else grid_charging
         prices = np.asarray(problem.import_price_per_wh, dtype=float) * 1000.0
         with np.errstate(divide="ignore", invalid="ignore"):
             return np.asarray(
-                np.isfinite(prices) & (round_trip > 0.0) & (prices / round_trip < value)
+                np.isfinite(prices) & (efficiency > 0.0) & (prices / efficiency < value)
             )
 
     @staticmethod

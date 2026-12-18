@@ -342,13 +342,14 @@ def reserve_discharge_allowed(
     objective: Objective,
     plan: Plan,
     settings: SearchSettings,
-    min_saving_eur: float = 1e-6,
+    tolerance_eur: float = 1e-6,
 ) -> dict[int, np.ndarray]:
     """Return per slot whether a battery with a reserve may discharge for unplanned consumption.
 
     True where the plan lets the battery discharge (a discharge ceiling above 0), and where the
     plan holds the battery (no grid charging, no discharging, no export) only for its reserve:
-    discharging in that slot alone would lower the objective without its reserve part. An
+    discharging in that slot alone would not raise the objective without its reserve part (a tie
+    counts, as discharging costs nothing there). An
     executor that only sees the operation mode (``NON_EXPORT`` / ``IDLE``) would block discharge
     there and import at the full price while the reserve waits for consumption the forecast does
     not contain; this flag tells it otherwise. Holds that keep energy for a more expensive later
@@ -363,7 +364,8 @@ def reserve_discharge_allowed(
         objective: Its objective.
         plan: The plan to judge.
         settings: Control levels (the largest discharge ceiling is tried).
-        min_saving_eur: Saving below which a hold does not count as one for the reserve [EUR].
+        tolerance_eur: Extra cost of discharging up to which a hold still counts as one for the
+            reserve only [EUR]; it absorbs rounding, so a tie is not lost to it.
 
     Returns:
         One flag array per battery index with a reserve (either reserve mode); no entry for the
@@ -422,7 +424,7 @@ def reserve_discharge_allowed(
     batch = objective.evaluate_batch(trials)
     totals = batch.total_eur - batch.reserve_penalty_eur
     for (battery, index), total in zip(tried, totals):
-        if float(total) < base_total - min_saving_eur:
+        if float(total) <= base_total + tolerance_eur:
             flags[battery][index] = True
     return flags
 
