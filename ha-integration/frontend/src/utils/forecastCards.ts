@@ -65,8 +65,16 @@ function powerAxis(...lists: readonly (readonly Point[] | null | undefined)[]): 
   return high >= 1000 ? { divisor: 1000, unit: 'kW' } : { divisor: 1, unit: 'W' }
 }
 
+/** The value rounded to `digits` decimals, without the "-0" that a small negative number would print. */
+const clean = (value: number, digits: number): number => Math.round(value * 10 ** digits) / 10 ** digits || 0
+
+/** A power as kW with up to two decimals below 10 kW (230 W is 0,23 kW), or as whole watts on a watt axis. */
 const powerText = (l: Labels, axis: ChartAxis, value: number): string =>
-  axis.divisor === 1000 ? `${l.decimal(value / 1000, 1)} kW` : `${l.decimal(value, 0)} W`
+  axis.divisor === 1000 ? `${l.decimal(clean(value / 1000, Math.abs(value) < 10000 ? 2 : 1), 2)} kW` : `${l.decimal(clean(value, 0), 0)} W`
+
+/** Two values as a range; with a negative one the dash has spaces, so that it is not read as a minus sign. */
+const range = (low: number, high: number, show: (value: number) => string): string =>
+  low === high ? show(low) : low < 0 || high < 0 ? `${show(low)} – ${show(high)}` : `${show(low)}–${show(high)}`
 
 /** "today", "tomorrow" or the weekday of the local day that `time` falls on. */
 function dayOf(l: Labels, o: ForecastOverview, time: number): string {
@@ -85,14 +93,20 @@ function mark(l: Labels, id: string, points: readonly Point[], kind: 'max' | 'mi
 
 const chip = (text: string, level: Level | null = null): CardChip => ({ text, level })
 
-/** Day totals under the names of the days: forecast from today on, the measured total for days gone. */
+/**
+ * Day totals under the names of the days: the measured total for days gone, the forecast from today on. A day that
+ * the forecast does not cover completely (the last one) has none, because its total would look like a full day's.
+ */
 function energyNotes(l: Labels, o: ForecastOverview, rows: readonly DayEnergy[], past: (day: ForecastOverview['days'][number]) => number | null | undefined): DayNote[] {
   const notes = new Map<string, DayNote>()
+  const note = (day: number, kwh: number): void => {
+    notes.set(l.format.dayKey(day), { day: l.format.dayKey(day), text: l.format.kwh(kwh), short: l.decimal(clean(kwh, 1), 1) })
+  }
   for (const day of o.days) {
     const measured = past(day)
-    if (isNumber(measured)) notes.set(l.format.dayKey(day.day), { day: l.format.dayKey(day.day), text: l.format.kwh(measured) })
+    if (isNumber(measured)) note(day.day, measured)
   }
-  for (const row of rows) notes.set(l.format.dayKey(row.day), { day: l.format.dayKey(row.day), text: l.format.kwh(row.forecast_kwh) })
+  for (const row of rows) if (row.complete !== false) note(row.day, row.forecast_kwh)
   return [...notes.values()]
 }
 
@@ -100,9 +114,9 @@ function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | nu
   const price = o.price
   if (!price) return null
   const { t, decimal, format } = l
-  const hours = hourlyMeans([...clip(price.price, w), ...clip(price.estimate_beyond_horizon, w)])
+  const hours = hourlyMeans([...clip(price.price, w), ...clip(price.estimate_beyond_horizon, w)], o.today)
   if (!hours.length) return null
-  const ct = (value: number) => `${decimal(value, 1)} ct`
+  const ct = (value: number) => `${decimal(clean(value, 1), 1)} ct`
   const limits = terciles(hours.map(([, value]) => value))
   const names: Record<Level, string> = { low: t('forecasts.level_low'), mid: t('forecasts.level_mid'), high: t('forecasts.level_high') }
   const levels = limits
@@ -123,10 +137,16 @@ function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | nu
       ]
     : []
   const upcoming = hours.filter(([time]) => time + HOUR > o.generated_at)
-  const marks = present([
-    mark(l, 'price-lowest', upcoming, 'min', -Infinity, ct, 'var(--level-low)'),
-    mark(l, 'price-highest', upcoming, 'max', -Infinity, ct, 'var(--level-high)'),
-  ])
+  const lowest = extreme(upcoming, 'min')
+  const highest = extreme(upcoming, 'max')
+  // A price that does not change has no lowest and no highest point.
+  const varies = lowest !== null && highest !== null && highest[1] !== lowest[1]
+  const marks = varies
+    ? present([
+        mark(l, 'price-lowest', upcoming, 'min', -Infinity, ct, 'var(--level-low)'),
+        mark(l, 'price-highest', upcoming, 'max', -Infinity, ct, 'var(--level-high)'),
+      ])
+    : []
   const estimatedFrom = price.estimated_from
   const spec = chart('card-price', t('forecasts.card_price'), {
     series: [series('price', t('forecasts.series_price'), COLOR.price, 'bars', hours, w, value => `${format.price(value)}${limits ? ` · ${word(value)}` : ''}`)],
@@ -150,15 +170,21 @@ function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | nu
   }
 }
 
-/** The cheapest stretch ahead: the hours around the lowest price that belong to the lower third. */
+/**
+ * The cheapest stretch ahead: the hours around the lowest price that belong to the lower third (without levels,
+ * the hours at the lowest price), within the local day of that price. Null when the price does not change.
+ */
 function cheapestSentence(l: Labels, o: ForecastOverview, upcoming: readonly Point[], limits: Limits | null, ct: (value: number) => string): string | null {
   const lowest = extreme(upcoming, 'min')
-  if (!lowest) return null
-  if (!limits) return l.t('forecasts.sentence_price_flat', { value: ct(lowest[1]) })
+  const highest = extreme(upcoming, 'max')
+  if (!lowest || !highest) return null
+  if (highest[1] === lowest[1]) return l.t('forecasts.sentence_price_flat', { value: ct(lowest[1]) })
   const index = upcoming.findIndex(([time]) => time === lowest[0])
+  const limit = limits ? limits.low : lowest[1]
+  const day = l.format.dayKey(lowest[0])
   const cheap = (position: number) => {
     const point = upcoming[position]
-    return point !== undefined && point[1] <= limits.low
+    return point !== undefined && point[1] <= limit && l.format.dayKey(point[0]) === day
   }
   const contiguous = (from: number, to: number) => (upcoming[to]?.[0] ?? 0) - (upcoming[from]?.[0] ?? 0) === (to - from) * HOUR
   let first = index
@@ -168,14 +194,12 @@ function cheapestSentence(l: Labels, o: ForecastOverview, upcoming: readonly Poi
   const run = upcoming.slice(first, last + 1)
   const from = run[0]![0]
   const until = from + run.length * HOUR
-  const values = run.map(([, value]) => value)
-  const low = Math.round(Math.min(...values))
-  const high = Math.round(Math.max(...values))
+  const values = run.map(([, value]) => clean(value, 0))
   return l.t('forecasts.sentence_price_cheapest', {
     day: dayOf(l, o, from),
     from: hourOf(l, from),
     to: hourOf(l, until) || 24,
-    range: `${l.decimal(low, 0)}${high > low ? `–${l.decimal(high, 0)}` : ''} ct`,
+    range: `${range(Math.min(...values), Math.max(...values), value => l.decimal(value, 0))} ct`,
   })
 }
 
@@ -194,17 +218,19 @@ function energyCard(l: Labels, o: ForecastOverview, w: TimeWindow, kind: 'pv' | 
     ],
     marks: present([mark(l, `${kind}-peak`, forecast, 'max', o.generated_at - HOUR, text, kind === 'pv' ? COLOR.solar : COLOR.house)]),
     notes: energyNotes(l, o, section.daily, day => (kind === 'pv' ? day.pv?.measured_kwh : day.load?.measured_kwh)),
+    noteHint: t('forecasts.notes_kwh'),
     axis,
     zero: true,
   })
   if (!spec) return null
-  const rows = section.daily.filter(row => row.day >= o.today)
-  const today = rows.find(row => row.day === o.today)
+  // Only days the forecast covers completely are compared; the last one usually ends mid-day.
+  const rows = section.daily.filter(row => row.day >= o.today && row.complete !== false)
   const best = rows.length > 1 ? rows.reduce((top, row) => (row.forecast_kwh > top.forecast_kwh ? row : top)) : null
+  const now = valueAt(section.forecast, o.generated_at)
   return {
     id: kind,
     title: t(`forecasts.card_${kind}`),
-    chip: today ? chip(t('forecasts.chip_today', { value: format.kwh(today.forecast_kwh) })) : null,
+    chip: now === null ? null : chip(t('forecasts.chip_now', { value: text(now) })),
     sentence: best
       ? t(`forecasts.sentence_${kind}_best`, { day: dayName(l, best.day, o.today), kwh: format.kwh(best.forecast_kwh) })
       : rows[0]
@@ -232,7 +258,8 @@ function pvChargeSpans(entry: BatteryEntry, slot: number): Span[] {
     const next = planned[index + 1]
     if (!next || next[0] - time > 2 * slot || next[1] - soc < 0.05) return
     const mode = modeAt(time)
-    if (mode !== 'forced_charge' && mode !== 'forced_discharge') spans.push({ from: time, to: next[0] })
+    // Slots that charge from the grid or discharge are named by their own segments.
+    if (mode !== 'forced_charge' && mode !== 'forced_discharge' && !mode?.startsWith('grid_support')) spans.push({ from: time, to: next[0] })
   })
   return joinSpans(spans)
 }
@@ -264,16 +291,16 @@ function batteryCard(l: Labels, o: ForecastOverview, w: TimeWindow, section: Bat
     zero: true,
   })
   if (!spec) return null
-  const from = entry.grid_charge_from
-  const until = entry.grid_charge_until
+  // The next block in which the plan charges from the grid (the window EOS names would join several blocks).
+  const block = spans.find(item => item.id === 'mode-charge')?.spans.find(item => item.to > o.generated_at)
   return {
     id: `battery-${entry.battery_id}`,
     title,
     chip: isNumber(entry.current) ? chip(t('forecasts.chip_now', { value: format.percentText(entry.current) })) : null,
     sentence: !entry.planned
       ? null
-      : isNumber(from) && isNumber(until)
-        ? t('forecasts.sentence_battery_grid', { from: format.whenDated(from), until: format.whenDated(until) })
+      : block
+        ? t('forecasts.sentence_battery_grid', { from: format.whenDated(Math.max(block.from, o.generated_at)), until: format.whenDated(block.to) })
         : t('forecasts.sentence_battery_none'),
     chart: spec,
     wide: false,
@@ -302,7 +329,12 @@ function weatherCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | 
       mark(l, 'temp-high', forecast, 'max', o.generated_at, text, COLOR.heat),
       mark(l, 'temp-low', forecast, 'min', o.generated_at, text, COLOR.heat),
     ]),
-    notes: [...perDay.entries()].map(([day, range]) => ({ day, text: `${decimal(range.low, 0)} / ${decimal(range.high, 0)} °C` })),
+    notes: [...perDay.entries()].map(([day, span]) => {
+      const low = decimal(clean(span.low, 0), 0)
+      const high = decimal(clean(span.high, 0), 0)
+      return { day, text: `${low} / ${high} °C`, short: `${low}/${high}` }
+    }),
+    noteHint: t('forecasts.notes_temp'),
     axis: { divisor: 1, unit: '°C' },
   })
   if (!spec) return null
@@ -319,6 +351,9 @@ function weatherCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | 
   }
 }
 
+/** Whether the highest value from `from` on is above zero: a plan of only zeros has no peak worth a label. */
+const peakAbove = (points: readonly Point[], from: number): boolean => (extreme(points, 'max', from)?.[1] ?? 0) > 0
+
 function heatCard(l: Labels, o: ForecastOverview, w: TimeWindow, zone: HeatZone, several: boolean): CardSpec | null {
   const { t } = l
   const name = zone.source_id ?? zone.zone_id
@@ -331,7 +366,7 @@ function heatCard(l: Labels, o: ForecastOverview, w: TimeWindow, zone: HeatZone,
       series('power-planned', t('forecasts.series_planned'), COLOR.heat, 'step', zone.power_planned, w, text),
       series('power-measured', t('forecasts.series_measured'), COLOR.ink, 'line', zone.power_measured, w, text),
     ],
-    marks: present([mark(l, 'heat-peak', planned, 'max', o.generated_at - HOUR, text, COLOR.heat)]),
+    marks: present([peakAbove(planned, o.generated_at - HOUR) ? mark(l, 'heat-peak', planned, 'max', o.generated_at - HOUR, text, COLOR.heat) : null]),
     axis,
     zero: true,
   })

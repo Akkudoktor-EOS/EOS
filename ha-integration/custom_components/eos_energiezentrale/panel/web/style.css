@@ -714,10 +714,12 @@
 #eos-energy-design .chart.forecast .bar.level-mid {fill:var(--level-mid);fill-opacity:.9;}
 #eos-energy-design .chart.forecast .bar.level-high {fill:var(--level-high);fill-opacity:.9;}
 #eos-energy-design .chart.forecast .bar.past {fill-opacity:.4;}
-#eos-energy-design .series-legend i.swatch {height:10px;border-radius:2px;}
 #eos-energy-design .forecast-hours {grid-column:2;position:relative;height:13px;font-size:10.5px;color:var(--dim);}
 #eos-energy-design .forecast-hours span {position:absolute;top:0;transform:translateX(-50%);font-variant-numeric:tabular-nums;}
-#eos-energy-design .forecast-days span {overflow:hidden;text-overflow:ellipsis;}
+#eos-energy-design .chart.card .forecast-days span {overflow:hidden;text-overflow:ellipsis;}
+#eos-energy-design .chart.card .forecast-days.compact {font-size:10px;}
+#eos-energy-design .chart.card .forecast-days.compact small {font-size:10px;}
+#eos-energy-design .series-legend .note-hint {color:var(--dim);font-size:12px;}
 #eos-energy-design .forecast-days.noted {height:32px;}
 #eos-energy-design .forecast-days small {display:block;color:var(--ink);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;}
 #eos-energy-design .chart-mark {position:absolute;z-index:2;width:0;height:0;pointer-events:none;}

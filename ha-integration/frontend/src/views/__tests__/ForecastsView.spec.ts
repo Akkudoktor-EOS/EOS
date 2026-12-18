@@ -3,7 +3,9 @@ import type { BackendRequest } from '@/types/host'
 import { flush, testContext, type TestContext } from '@/test/host'
 import { mountForecasts } from '@/test/mount'
 import { RELOAD_MS } from '@/composables/useForecastOverview'
-import { answer, minimalOverview, NOW, overview, snapshot } from '@/test/fixtures/forecasts'
+import { answer, minimalOverview, NOW, overview, snapshot, TODAY } from '@/test/fixtures/forecasts'
+
+const HOUR = 3_600_000
 
 const MOUNT_ID = 'forecasts-root'
 let root: HTMLElement
@@ -339,6 +341,36 @@ describe('Forecasts view', () => {
       expect(card('price')?.querySelector('.bar.level-low')).toBeNull()
       expect(one('price', '[data-chip]')).toBe('jetzt 25 ct')
       expect(one('price', '[data-sentence]')).toBe('Der Preis bleibt bei 25 ct.')
+      // No lowest or highest point to write down.
+      expect(card('price')?.querySelectorAll('[data-mark]')).toHaveLength(0)
+    })
+
+    /** The price of the fixture replaced by these hourly values from 16:00 on, today (local time). */
+    const priced = (values: number[], now: number | null = values[0] ?? null) => {
+      const price = overview().price!
+      const points = values.map((value, index) => [TODAY + 16 * HOUR + index * HOUR, value] as [number, number])
+      return serve(answer({ overview: overview({ price: { ...price, price: points, estimate_beyond_horizon: [], estimated_from: null, now } }) }))
+    }
+
+    it('does not call a price flat when fewer than three hours differ, and names the lowest hour', async () => {
+      open({ request: priced([20, 30]) })
+      await flush()
+      expect(one('price', '[data-sentence]')).toBe('Am günstigsten heute 16–17 Uhr (20 ct).')
+      expect(one('price', '[data-chip]')).toBe('jetzt 20 ct')
+      expect(card('price')?.querySelectorAll('.guide.limit')).toHaveLength(0)
+    })
+
+    it('never prints a minus zero and sets a range with a negative value apart', async () => {
+      open({ request: priced([-3, -0.3, 5, 6, 7, 8]) })
+      await flush()
+      expect(one('price', '[data-sentence]')).toBe('Am günstigsten heute 16–18 Uhr (-3 – 0 ct).')
+      expect(root.querySelector('[data-card="price"]')?.textContent).not.toMatch(/-0(?![,.\d])/)
+    })
+
+    it('cuts the cheapest stretch at midnight and does not wrap around', async () => {
+      open({ request: priced([...Array.from({ length: 28 }, () => 5), ...Array.from({ length: 12 }, () => 20)]) })
+      await flush()
+      expect(one('price', '[data-sentence]')).toBe('Am günstigsten heute 16–24 Uhr (5 ct).')
     })
 
     it('shows a power with units at the axis, its peak at the mark and the day totals under the days', async () => {
@@ -346,10 +378,11 @@ describe('Forecasts view', () => {
       await flush()
       expect(inside('pv', '.forecast-axis span')).toEqual(['0 kW', '1 kW', '2 kW'])
       expect(inside('pv', '[data-mark]')).toEqual(['2 kW um 14:00'])
-      expect(inside('pv', '.forecast-days small')).toEqual(['13 kWh', '16 kWh', '12 kWh', '9,5 kWh'])
-      expect(one('pv', '[data-chip]')).toBe('heute 16 kWh')
+      // The measured total of yesterday, the forecast of today and tomorrow; the last day is not covered completely.
+      expect(inside('pv', '.forecast-days small')).toEqual(['13 kWh', '16 kWh', '12 kWh'])
+      expect(one('pv', '[data-chip]')).toMatch(/^jetzt [\d,]+ kW$/)
       expect(one('pv', '[data-sentence]')).toBe('Bester Tag: heute (16 kWh).')
-      expect(inside('load', '.forecast-days small')).toEqual(['14 kWh', '14 kWh', '13 kWh', '12,5 kWh'])
+      expect(inside('load', '.forecast-days small')).toEqual(['14 kWh', '14 kWh', '13 kWh'])
       expect(one('load', '[data-sentence]')).toBe('Höchster Verbrauch: heute (14 kWh).')
       // Hour marks every 3 hours up to two days, none at midnight where the day name stands.
       expect(inside('pv', '.forecast-hours span')).toEqual(['6', '12', '18', '6', '12', '18', '6', '12', '18', '6', '12', '18'])
@@ -369,10 +402,29 @@ describe('Forecasts view', () => {
 
     it('says that no grid charging is planned when the plan has no window', async () => {
       const data = overview()
-      const entry = { ...data.battery!.batteries[0]!, grid_charge_from: null, grid_charge_until: null }
+      // The charging blocks of the plan are in the past; the window EOS names must not bring one back.
+      const entry = { ...data.battery!.batteries[0]!, modes: data.battery!.batteries[0]!.modes!.slice(0, 3) }
       open({ request: serve(answer({ overview: overview({ battery: { ...data.battery!, batteries: [entry] } }) })) })
       await flush()
       expect(one('battery-house', '[data-sentence]')).toBe('Kein Netzladen geplant.')
+    })
+
+    it('names the next block of grid charging, not the window around several', async () => {
+      const data = overview()
+      const base = data.battery!.batteries[0]!
+      const modes: [number, string][] = [...base.modes!.slice(0, 3).map(([time, mode]): [number, string] => [time, mode]), [TODAY + 20 * HOUR, 'forced_charge'], [TODAY + 21 * HOUR, 'self_consumption'], [TODAY + 29 * HOUR, 'forced_charge']]
+      const entry = { ...base, modes, grid_charge_from: TODAY + 20 * HOUR, grid_charge_until: TODAY + 30 * HOUR }
+      open({ request: serve(answer({ overview: overview({ battery: { ...data.battery!, batteries: [entry] } }) })) })
+      await flush()
+      expect(one('battery-house', '[data-sentence]')).toBe('Netzladen geplant von 20:00 bis 21:00.')
+    })
+
+    it('does not call a rising charge level PV charging when the slot charges from the grid', async () => {
+      const data = overview()
+      const entry = { ...data.battery!.batteries[0]!, modes: [[NOW - HOUR, 'grid_support_import']] as [number, string][] }
+      open({ request: serve(answer({ overview: overview({ battery: { ...data.battery!, batteries: [entry] } }) })) })
+      await flush()
+      expect(one('battery-house', '.series-legend')).not.toContain('Laden mit PV')
     })
 
     it('shows the daily range of the temperature under each day and the coldest and warmest time', async () => {
@@ -382,6 +434,24 @@ describe('Forecasts view', () => {
       expect(one('weather', '[data-chip]')).toBe('jetzt 5,5 °C')
       expect(one('weather', '[data-sentence]')).toBe('Am kältesten Fr., 00:00 (2 °C), am wärmsten 23:00 (7,8 °C).')
       expect(inside('weather', '.forecast-axis span')).toEqual(['0 °C', '5 °C', '10 °C'])
+    })
+
+    it('writes a temperature just below zero as 0, not as -0', async () => {
+      const data = overview()
+      const weather = { ...data.weather!, temperature_forecast: (data.weather!.temperature_forecast ?? []).map(([time, value]) => [time, value - 2.4] as [number, number]) }
+      open({ request: serve(answer({ overview: overview({ weather }) })) })
+      await flush()
+      expect(inside('weather', '.forecast-days small')[0]).toBe('0 / 5 °C')
+      expect(root.querySelector('[data-card="weather"] .forecast-days')?.textContent).not.toContain('-0')
+    })
+
+    it('has no peak label for a heating plan of only zeros', async () => {
+      const data = overview()
+      const zone = { ...data.heat!.zones[0]!, power_planned: (data.heat!.zones[0]!.power_planned ?? []).map(([time]) => [time, 0] as [number, number]) }
+      open({ request: serve(answer({ overview: overview({ heat: { ...data.heat!, zones: [zone] } }) })) })
+      await flush()
+      expect(card('heat-living')?.querySelectorAll('[data-mark]')).toHaveLength(0)
+      expect(card('heat-living')?.querySelector('[data-sentence]')).toBeNull()
     })
 
     it('shows the planned heating power with the highest value', async () => {
@@ -398,13 +468,31 @@ describe('Forecasts view', () => {
       expect(all('.fc-card h3')).toEqual(['PV-Erzeugung', 'Akku und Plan'])
     })
 
-    it('puts the hour marks further apart for a longer time range', async () => {
+    it('has no hour marks for a long time range, and names the days by weekday with the totals without unit', async () => {
       open()
       await flush()
+      expect(root.querySelector('[data-card="pv"] .forecast-days.compact')).toBeNull()
+      expect(one('pv', '.series-legend')).not.toContain('Unter den Tagen')
       const buttons = [...root.querySelectorAll<HTMLButtonElement>('.fc-choice:last-of-type button')]
       buttons[2]?.click()
       await flush()
       expect(root.querySelector('[data-card="pv"] .forecast-hours')).toBeNull()
+      expect(root.querySelector('[data-card="pv"] .forecast-days.compact')).not.toBeNull()
+      expect(inside('pv', '.forecast-days span').every(label => !/\d\d\./.test(label.split(/\d/)[0] ?? ''))).toBe(true)
+      expect(inside('pv', '.forecast-days small')).toEqual(['13', '16', '12'])
+      expect(one('pv', '.series-legend')).toContain('Unter den Tagen: Summe in kWh')
+    })
+
+    it('leaves the charts of the tabs as they were: no pale past bars, no compact day names', async () => {
+      open()
+      await flush()
+      await show('heat')
+      const buttons = [...root.querySelectorAll<HTMLButtonElement>('.fc-choice:last-of-type button')]
+      buttons[2]?.click()
+      await flush()
+      expect(root.querySelectorAll('.bar.past')).toHaveLength(0)
+      expect(root.querySelectorAll('.forecast-days.compact')).toHaveLength(0)
+      expect(root.querySelector('.chart.forecast.card')).toBeNull()
     })
 
     it('reads the sentences from the English pack', async () => {
