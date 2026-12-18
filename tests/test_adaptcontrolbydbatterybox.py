@@ -769,6 +769,21 @@ class TestSettings:
         with pytest.raises(ValueError):
             _settings(**kwargs)
 
+    def test_in_the_controller_union(self) -> None:
+        from akkudoktoreos.adapter.control import ControlAdapterCommonSettings
+
+        common = ControlAdapterCommonSettings.model_validate(
+            {
+                "controllers": {
+                    "battery": {"controller_type": "byd:battery-box-premium", "host": "192.0.2.1"}
+                }
+            }
+        )
+        assert isinstance(common.controllers["battery"], b.BydBatteryBoxSettings)
+        assert "battery:bms3_error_bits" in common.shared_data_keys
+        assert "battery:soc_factor" in common.shared_data_keys
+
+
 class TestController:
     def make(self, settings: Optional[b.BydBatteryBoxSettings] = None) -> b.BydBatteryBox:
         return b.BydBatteryBox(
