@@ -72,7 +72,7 @@ nicht: sie gelangen erst mit der laufenden Integration zu EOS.
    separat optimierte Fahrzeugladung ergänzen. Bestehende andere Anbieter können
    einschließlich ihrer Zugangsdaten beibehalten werden. Neu auswählbar sind
    Anbieter ohne zusätzliche Zugangsdaten: Akkudoktor/Forecast.Solar für PV sowie
-   Energy-Charts, Akkudoktor und SMARD für Netzpreise.
+   Energy-Charts, Akkudoktor, SMARD und die Preisprognose aus der Residuallast (`ElecPriceResidualLoad`) für Netzpreise.
 6. **Planung:** Planungshorizont, Prognosezeitraum und Neuberechnungsintervall
    prüfen. Der Prognosezeitraum muss auch einen bereits konfigurierten
    Nachlauf (`tail_horizon_hours`) abdecken. Bis EOS 0.4.0rc3 schreibt der

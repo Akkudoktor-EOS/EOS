@@ -168,3 +168,101 @@ def test_direct_marketing_through_energy_charts_is_kept(setup_backend):
     assert given['feedin']['kind'] == 'market' and given['feedin']['source'] == 'energycharts'
     assert backend.current['feedintariff']['provider'] == 'FeedInTariffEnergyCharts'
     assert backend.current['feedintariff']['direct_marketing_enabled'] is True
+
+
+# --- A new exchange price in DE-LU is the residual-load forecast ------------------------------------------------------
+
+def dynamic(zone='DE-LU', fee=12.5):
+    return lambda given: given.update(tariff={'kind': 'dynamic', 'fee_ct': fee, 'bidding_zone': zone, 'vat_percent': 19.0})
+
+
+def eos_with(backend, current, providers=None):
+    """EOS with this price provider now (a fresh one has Tibber's or none) and these providers to choose from."""
+    backend.current['elecprice'] = {'provider': current, 'providers': PRICE_PROVIDERS if providers is None else providers}
+
+
+@pytest.mark.parametrize('current', ['ElecPriceTibber', 'ElecPriceFixed', 'ElecPriceImport'])
+def test_a_new_exchange_price_in_de_lu_is_the_residual_load_forecast(setup_backend, current):
+    setup, backend = setup_backend
+    eos_with(backend, current)
+
+    confirm(setup, dynamic())
+
+    price = backend.current['elecprice']
+    assert (price['provider'], price['energycharts']) == ('ElecPriceResidualLoad', {'bidding_zone': 'DE-LU'})
+    # The supplier's fee and the VAT go to the fee settings, as for every exchange price.
+    assert fee_values(backend) == {'consumption_amt_kwh': [0.125], 'consumption_percent_amt': [19.0]}
+
+
+@pytest.mark.parametrize('zone', ['AT', 'CH', 'FR', 'NL'])
+def test_a_new_exchange_price_in_another_zone_is_energy_charts(setup_backend, zone):
+    setup, backend = setup_backend
+    eos_with(backend, 'ElecPriceTibber')
+
+    confirm(setup, dynamic(zone))
+
+    price = backend.current['elecprice']
+    assert (price['provider'], price['energycharts']) == ('ElecPriceEnergyCharts', {'bidding_zone': zone})
+
+
+def test_an_eos_without_the_residual_load_forecast_gets_energy_charts(setup_backend):
+    setup, backend = setup_backend
+    eos_with(backend, 'ElecPriceTibber', [name for name in PRICE_PROVIDERS if name != 'ElecPriceResidualLoad'])
+
+    confirm(setup, dynamic())
+
+    assert backend.current['elecprice']['provider'] == 'ElecPriceEnergyCharts'
+    assert backend.current['elecprice']['energycharts'] == {'bidding_zone': 'DE-LU'}
+
+
+@pytest.mark.parametrize('current', ['ElecPriceEnergyCharts', 'ElecPriceResidualLoad', 'ElecPriceSMARD', 'ElecPriceAkkudoktor'])
+def test_an_exchange_price_eos_has_stays_in_de_lu_when_the_guide_runs_again(setup_backend, current):
+    setup, backend = setup_backend
+    eos_with(backend, current)
+
+    confirm(setup, dynamic(fee=9.0))
+
+    assert backend.current['elecprice']['provider'] == current
+    assert fee_values(backend)['consumption_amt_kwh'] == [0.09]
+
+
+def schema_with_smard(backend):
+    """The schema of an EOS that has the settings of SMARD (the fixture of EOS 0.4.1 has not)."""
+    backend.api['components']['schemas']['ElecPriceCommonSettings-Input']['properties']['smard'] = {
+        'type': 'object', 'properties': {'region': {'type': 'string'}, 'filter_id': {'type': 'integer'}}}
+
+
+@pytest.mark.parametrize('region,written', [('AT', 'DE'), ('FR', 'DE'), ('DE', None), ('DE-LU', None), (None, None)])
+def test_the_smard_region_is_only_corrected_when_it_does_not_fit(setup_backend, region, written):
+    setup, backend = setup_backend
+    schema_with_smard(backend)
+    eos_with(backend, 'ElecPriceTibber')
+    if region is not None:
+        backend.current['elecprice']['smard'] = {'region': region, 'filter_id': 4169}
+
+    confirm(setup, dynamic())
+
+    sent = [payload['elecprice']['smard'] for payload in writes(backend) if 'smard' in payload.get('elecprice', {})]
+    assert sent == ([{'region': written}] if written else [])
+    if region is not None:
+        assert backend.current['elecprice']['smard'] == {'region': written or region, 'filter_id': 4169}
+
+
+def test_the_summary_names_the_forecast_only_for_the_residual_load_price():
+    tariff = {'kind': 'dynamic', 'bidding_zone': 'DE-LU', 'fee_ct': 12.5, 'vat_percent': 19.0}
+    answers = {'tariff': tariff, 'feedin': {'kind': 'none'}}
+    for language, plain, forecast in (
+            ('de', 'Börsenpreis DE-LU plus 12,5 ct/kWh und 19 % Mehrwertsteuer',
+             'Börsenpreis DE-LU mit Preisprognose bis 5 Tage, plus 12,5 ct/kWh und 19 % Mehrwertsteuer'),
+            ('en', 'Exchange price DE-LU plus 12.5 ct/kWh and 19 % VAT',
+             'Exchange price DE-LU with a price forecast up to 5 days, plus 12.5 ct/kWh and 19 % VAT'),
+            ('es', 'Precio de bolsa DE-LU más 12,5 ct/kWh y 19 % de IVA',
+             'Precio de bolsa DE-LU con previsión de precios de hasta 5 días, más 12,5 ct/kWh y 19 % de IVA')):
+        assert tariff_text(language, answers, 'ElecPriceResidualLoad')['tariff'] == forecast
+        assert tariff_text(language, answers, 'ElecPriceEnergyCharts')['tariff'] == plain
+        assert tariff_text(language, answers)['tariff'] == plain
+    # Which provider the summary names is the one that is written.
+    loaded_now = {'providers': {'elecprice': PRICE_PROVIDERS}, 'current_providers': {'elecprice': 'ElecPriceTibber'}}
+    assert guided.market_provider(loaded_now, 'DE-LU') == 'ElecPriceResidualLoad'
+    assert guided.market_provider(loaded_now, 'AT') == 'ElecPriceEnergyCharts'
+    assert guided.market_provider({**loaded_now, 'providers': {'elecprice': ['ElecPriceEnergyCharts']}}, 'DE-LU') == 'ElecPriceEnergyCharts'

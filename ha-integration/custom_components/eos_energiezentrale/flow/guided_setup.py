@@ -165,8 +165,10 @@ def answers_from(loaded, location, stored=None):
     return answers
 
 
-def tariff_text(language, answers):
-    """The tariff of the summary in plain words (file access: executor)."""
+def tariff_text(language, answers, price_provider=None):
+    """The tariff of the summary in plain words (file access: executor).
+
+    ``price_provider`` is the provider EOS gets for an exchange price: the residual-load forecast is said."""
     texts = {**_translations('en')['selector']['summary_text']['options'],
              **_translations(language).get('selector', {}).get('summary_text', {}).get('options', {})}
     tariff, feedin = answers['tariff'], answers['feedin']
@@ -177,7 +179,8 @@ def tariff_text(language, answers):
         if tariff.get('example'):
             price = texts['example'].format(tariff=price)
     else:
-        price = texts['tariff_' + tariff['kind']].format(
+        forecast = tariff['kind'] == 'dynamic' and price_provider == guided.RESIDUAL_LOAD
+        price = texts['tariff_dynamic_forecast' if forecast else 'tariff_' + tariff['kind']].format(
             price=f"{tariff.get('price_ct') or 0:g}", zone=tariff.get('bidding_zone', ''),
             fee=f"{tariff.get('fee_ct', 0):g}", vat=f"{tariff.get('vat_percent', 0):g}", provider=tariff.get('provider', ''))
     if feedin['kind'] == 'market':
@@ -303,12 +306,20 @@ class GuidedSetupMixin:
 
     tibber_token = ''
     token_stored = False
+    # The price providers EOS lists and has now: what an exchange price is written with (``guided.market_provider``).
+    price_sources = {}
 
     def start_answers(self, loaded, stored=None):
         """Answers for a new run of the setup; the Tibber token is never kept."""
         self.answers = answers_from(loaded, self.location(), stored)
+        self.price_sources = {key: (loaded or {}).get(key) for key in ('providers', 'current_providers')}
         self.token_stored = bool((loaded or {}).get('tibber_token_stored'))
         self.tibber_token = ''
+
+    def exchange_provider(self):
+        """The price provider an exchange tariff is written with, else None."""
+        tariff = self.answers['tariff']
+        return guided.market_provider(self.price_sources, tariff.get('bidding_zone')) if tariff['kind'] == 'dynamic' else None
 
     def run_answers(self):
         """The answers for EOS, with a newly entered Tibber token."""
@@ -601,7 +612,7 @@ class GuidedSetupMixin:
 
     async def summary_placeholders(self):
         language = flow_language(self)
-        words = await self.hass.async_add_executor_job(tariff_text, language, self.answers)
+        words = await self.hass.async_add_executor_job(tariff_text, language, self.answers, self.exchange_provider())
         texts = await self.hass.async_add_executor_job(option_texts, language, 'summary_text')
         planes = self.answers['planes']
         pv = await self.hass.async_add_executor_job(planes_text, language, planes) if planes else ''
@@ -673,9 +684,11 @@ class GuidedSetupMixin:
             checked, others = self.planned_devices(outcome)
             lines = [texts['planned' if planned else 'unplanned'].format(name=name) for name, planned in checked]
             lines += [texts[reason].format(name=name) for name, reason in others]
+            # The forecast of the residual-load price learns first on a fresh EOS: said, so nobody waits for it.
+            note = '\n\n' + texts['price_forecast'] if self.exchange_provider() == guided.RESIDUAL_LOAD else ''
             return self.async_show_form(step_id='result', last_step=True, data_schema=FoldedSchema({}),
                                         description_placeholders={'devices': '\n'.join('- ' + line for line in lines)
-                                                                  or '- ' + texts['no_devices']})
+                                                                  or '- ' + texts['no_devices'], 'price_note': note})
         names = {name: ', '.join(self.resource_names(resource))
                  for name, resource in zip(outcome.get('missing') or (), outcome.get('missing_resources') or ())}
         text = await self.hass.async_add_executor_job(reason_text, language, outcome, names)

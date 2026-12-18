@@ -27,6 +27,8 @@ PLANE_LOSS_PERCENT = 14
 # EOS price providers that follow the exchange price. The setup shows them as the dynamic tariff and keeps the
 # provider EOS already has; only Energy-Charts takes the bidding zone of the setup, the others bring their own.
 MARKET_PRICE_PROVIDERS = ('ElecPriceEnergyCharts', 'ElecPriceResidualLoad', 'ElecPriceSMARD', 'ElecPriceAkkudoktor')
+# The exchange price with a forecast of the coming days from the weather and the residual load; only for DE-LU.
+RESIDUAL_LOAD = 'ElecPriceResidualLoad'
 # A price or feed-in provider the setup cannot ask for (an import, an unknown one): what EOS has stays as it is.
 CURRENT = 'current'
 
@@ -69,6 +71,18 @@ def plane(name, kwp, azimuth, tilt):
 def provider(available, preferred):
     """The preferred provider when EOS offers it, else the first EOS offers."""
     return preferred if preferred in available else (available[:1] or [preferred])[0]
+
+
+def market_provider(loaded, zone):
+    """The price provider for an exchange price. One EOS has already stays. Else, for DE-LU, the residual-load
+    price forecast when EOS lists it, otherwise Energy-Charts."""
+    available = (loaded.get('providers') or {}).get('elecprice', [])
+    now = (loaded.get('current_providers') or {}).get('elecprice')
+    if now in MARKET_PRICE_PROVIDERS:
+        return now
+    if zone == 'DE-LU' and RESIDUAL_LOAD in available:
+        return RESIDUAL_LOAD
+    return provider(available, 'ElecPriceEnergyCharts')
 
 
 def minutes(text):
@@ -249,10 +263,9 @@ def fill_draft(loaded, answers):
         draft.update(price_provider='ElecPriceTibber', fee_ct=0, vat_percent=0,
                      tibber_token=answers.get('tibber_token') or '', tibber_home_id=tariff.get('home_id') or '')
     else:
-        # An exchange price EOS already has from another source (residual load, SMARD, Akkudoktor) stays that source.
-        now = loaded.get('current_providers', {}).get('elecprice')
-        draft.update(price_provider=now if now in MARKET_PRICE_PROVIDERS
-                     else provider(providers.get('elecprice', []), 'ElecPriceEnergyCharts'),
+        # An exchange price EOS already has from another source (residual load, SMARD, Akkudoktor) stays that source;
+        # a new one is the residual-load forecast for DE-LU (``market_provider``).
+        draft.update(price_provider=market_provider(loaded, tariff['bidding_zone']),
                      bidding_zone=tariff['bidding_zone'], fee_ct=tariff['fee_ct'], vat_percent=tariff['vat_percent'])
     # Fee zones of an earlier run are replaced; only the current answers write them.
     draft.pop('fee_zones', None)

@@ -24,12 +24,15 @@ PROVIDERS = {
     'pvforecast': ('PVForecastAkkudoktor', 'PVForecastForecastSolar'),
     # EOS weather provider ids carry no 'Weather' prefix (provider_id() of the EOS classes).
     'weather': ('ClearOutside', 'BrightSky', 'OpenMeteo'),
-    'elecprice': ('ElecPriceEnergyCharts', 'ElecPriceAkkudoktor', 'ElecPriceSMARD', 'ElecPriceFixed', 'ElecPriceTibber'),
+    'elecprice': ('ElecPriceEnergyCharts', 'ElecPriceAkkudoktor', 'ElecPriceSMARD', 'ElecPriceResidualLoad', 'ElecPriceFixed',
+                  'ElecPriceTibber'),
     'load': ('LoadAkkudoktor',),
 }
 # Feed-in: a fixed tariff, or the exchange price for direct marketing.
 FEEDIN_PROVIDERS = ('FeedInTariffFixed', 'FeedInTariffEnergyCharts', 'FeedInTariffSMARD')
 BIDDING_ZONES = ('DE-LU', 'AT', 'CH', 'FR', 'NL', 'BE', 'DK1', 'DK2', 'PL', 'CZ')
+# The SMARD regions the residual-load price works with (it fills gaps of SMARD from Energy-Charts for DE-LU).
+SMARD_REGIONS = ('DE', 'DE-LU')
 # Draft fields an older panel does not send; build() writes them only when given.
 OPTIONAL_FIELDS = {'feedin_bidding_zone', 'feedin_fee_ct', 'direct_marketing', 'tibber_token', 'tibber_home_id', 'fee_zones'}
 # EOS masks secrets in every configuration response (server/rest/secrets.py).
@@ -474,10 +477,14 @@ class EOSSetup:
                 fee, vat = 0, 0  # The entered fixed price is already gross.
             else:
                 fee, vat = numeric(d['fee_ct'], 0, 1000, 'fee_ct') / 100, numeric(d['vat_percent'], 0, 100, 'vat_percent')
-                if d['price_provider'] == 'ElecPriceEnergyCharts':
+                if d['price_provider'] in ('ElecPriceEnergyCharts', 'ElecPriceResidualLoad'):
                     if d['bidding_zone'] not in BIDDING_ZONES:
                         rejected('invalid_type', 'bidding_zone')
                     patch['elecprice']['energycharts'] = {'bidding_zone': d['bidding_zone']}
+                    region = (current.get('elecprice', {}).get('smard') or {}).get('region')
+                    if d['price_provider'] == 'ElecPriceResidualLoad' and isinstance(region, str) and region not in SMARD_REGIONS:
+                        # Only a region EOS already has set that does not fit; a default one stays untouched.
+                        patch['elecprice']['smard'] = {'region': 'DE'}
                 elif d['price_provider'] == 'ElecPriceTibber':
                     patch['elecprice'].update(self.tibber(d, current))
             # Zones of the consumption fee replace the single fee, e.g. for a time-variable grid fee.

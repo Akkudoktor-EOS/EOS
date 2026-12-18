@@ -517,6 +517,8 @@ class Plan(GuidedSetup):
         self.assertEqual(result['description_placeholders']['devices'].split('\n'), [
             '- Keller: im Plan', '- E-Auto: im Plan',
             '- Spülmaschine: EOS sucht die beste Startzeit, sobald die Energiezentrale läuft'])
+        # No price forecast with a fixed price: nothing to wait for.
+        self.assertEqual(result['description_placeholders']['price_note'], '')
         result = await self.step(result, {})
         self.assertEqual(result['type'], 'create_entry')
         # What EOS got: location, two planes, fixed price, feed-in, consumption, storage and vehicle.
@@ -615,11 +617,17 @@ class Plan(GuidedSetup):
 
     async def test_a_dynamic_tariff_uses_the_exchange_price_with_surcharges(self):
         result = await self.through_tariff(await self.until_site(), 'dynamic')
+        # In DE-LU EOS gets the price forecast of the coming days: said in the summary.
+        self.assertIn('- Strompreis: Börsenpreis DE-LU mit Preisprognose bis 5 Tage, plus 18 ct/kWh und 19 % Mehrwertsteuer',
+                      result['description_placeholders']['summary'].split('\n'))
         result = await self.apply(result)
         self.assertEqual(result['step_id'], 'result')
+        # A fresh EOS learns the forecast first (weather data): the result page says nobody has to do anything.
+        self.assertIn('Zur Preisprognose', result['description_placeholders']['price_note'])
+        self.assertIn('Du musst nichts tun', result['description_placeholders']['price_note'])
         config = self.backend.current
         self.assertEqual((config['elecprice']['provider'], config['elecprice']['energycharts']['bidding_zone']),
-                         ('ElecPriceEnergyCharts', 'DE-LU'))
+                         ('ElecPriceResidualLoad', 'DE-LU'))
         self.assertEqual(config['elecfee']['elecfeefixed']['consumption_amt_kwh']['windows'][0]['value'], 0.18)
         # The integration reads the price from EOS: the setup sets no price sensor.
         result = await self.step(result, {})

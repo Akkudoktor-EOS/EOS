@@ -103,7 +103,7 @@
       },
       "result": {
         "title": "Listo: EOS tiene un plan",
-        "description": "EOS ha calculado un plan.\n\n{devices}\n\nPulsa **Enviar** y Home Assistant crea la Energiezentrale. Después ves el plan en la barra lateral izquierda, en **EOS Energiezentrale**.\n\nTranquilo: todavía no pasa nada. EOS solo conmuta cuando allí actives el control de un dispositivo."
+        "description": "EOS ha calculado un plan.\n\n{devices}{price_note}\n\nPulsa **Enviar** y Home Assistant crea la Energiezentrale. Después ves el plan en la barra lateral izquierda, en **EOS Energiezentrale**.\n\nTranquilo: todavía no pasa nada. EOS solo conmuta cuando allí actives el control de un dispositivo."
       },
       "result_failed": {
         "title": "Todavía no ha funcionado",
@@ -2659,7 +2659,7 @@
       },
       "result": {
         "title": "Listo: EOS tiene un plan",
-        "description": "EOS ha calculado un plan.\n\n{devices}\n\nCon **Enviar** se guardan los ajustes. Ves el plan en la barra lateral, en **EOS Energiezentrale**. El control no cambia."
+        "description": "EOS ha calculado un plan.\n\n{devices}{price_note}\n\nCon **Enviar** se guardan los ajustes. Ves el plan en la barra lateral, en **EOS Energiezentrale**. El control no cambia."
       },
       "result_failed": {
         "title": "Todavía no ha funcionado",
@@ -3619,6 +3619,7 @@
         "example": "{tariff} (valores de ejemplo, ajústalos más tarde a tu contrato)",
         "tariff_fixed": "Precio fijo, {price} ct/kWh",
         "tariff_dynamic": "Precio de bolsa {zone} más {fee} ct/kWh y {vat} % de IVA",
+        "tariff_dynamic_forecast": "Precio de bolsa {zone} con previsión de precios de hasta 5 días, más {fee} ct/kWh y {vat} % de IVA",
         "tariff_tibber": "Tibber (precios con todos los impuestos)",
         "tariff_timed": "Por franjas: {price} ct/kWh, {windows}",
         "tariff_current": "Como está en EOS ({provider}), sin cambios",
@@ -3712,7 +3713,8 @@
         "unplanned": "{name}: aún no está en el plan. ¿Son correctos el tamaño y la potencia?",
         "no_wallbox": "{name}: no se controla, solo se muestra (sin cargador introducido)",
         "on_request": "{name}: EOS busca la mejor hora de inicio cuando la Energiezentrale esté en marcha",
-        "no_devices": "Sin dispositivos configurados: EOS planifica la electricidad de tu casa."
+        "no_devices": "Sin dispositivos configurados: EOS planifica la electricidad de tu casa.",
+        "price_forecast": "Sobre la previsión de precios: en un EOS recién configurado primero descarga datos meteorológicos y aprende. Puede tardar más de media hora. Hasta entonces EOS usa la extrapolación habitual de los precios. No tienes que hacer nada."
       }
     },
     "storage_maker": {

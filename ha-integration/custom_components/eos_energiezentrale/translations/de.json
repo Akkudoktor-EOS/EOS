@@ -103,7 +103,7 @@
       },
       "result": {
         "title": "Fertig: EOS hat einen Plan",
-        "description": "EOS hat einen Plan berechnet.\n\n{devices}\n\nKlick auf **OK**, dann legt Home Assistant die Energiezentrale an. Den Plan siehst du danach links in der Seitenleiste unter **EOS Energiezentrale**.\n\nKeine Sorge: Es passiert noch nichts. EOS schaltet erst, wenn du dort die Steuerung für ein Gerät einschaltest."
+        "description": "EOS hat einen Plan berechnet.\n\n{devices}{price_note}\n\nKlick auf **OK**, dann legt Home Assistant die Energiezentrale an. Den Plan siehst du danach links in der Seitenleiste unter **EOS Energiezentrale**.\n\nKeine Sorge: Es passiert noch nichts. EOS schaltet erst, wenn du dort die Steuerung für ein Gerät einschaltest."
       },
       "result_failed": {
         "title": "Das hat noch nicht geklappt",
@@ -2659,7 +2659,7 @@
       },
       "result": {
         "title": "Fertig: EOS hat einen Plan",
-        "description": "EOS hat einen Plan berechnet.\n\n{devices}\n\nMit **OK** werden die Einstellungen gespeichert. Den Plan siehst du in der Seitenleiste unter **EOS Energiezentrale**. An der Steuerung ändert sich nichts."
+        "description": "EOS hat einen Plan berechnet.\n\n{devices}{price_note}\n\nMit **OK** werden die Einstellungen gespeichert. Den Plan siehst du in der Seitenleiste unter **EOS Energiezentrale**. An der Steuerung ändert sich nichts."
       },
       "result_failed": {
         "title": "Das hat noch nicht geklappt",
@@ -3619,6 +3619,7 @@
         "example": "{tariff} (Beispielwerte, bitte später an deinen Vertrag anpassen)",
         "tariff_fixed": "Festpreis, {price} ct/kWh",
         "tariff_dynamic": "Börsenpreis {zone} plus {fee} ct/kWh und {vat} % Mehrwertsteuer",
+        "tariff_dynamic_forecast": "Börsenpreis {zone} mit Preisprognose bis 5 Tage, plus {fee} ct/kWh und {vat} % Mehrwertsteuer",
         "tariff_tibber": "Tibber (Preise mit allen Steuern und Abgaben)",
         "tariff_timed": "Zeitvariabel: {price} ct/kWh, {windows}",
         "tariff_current": "Wie in EOS eingestellt ({provider}), bleibt unverändert",
@@ -3712,7 +3713,8 @@
         "unplanned": "{name}: noch nicht im Plan. Stimmen Größe und Leistung?",
         "no_wallbox": "{name}: wird nicht gesteuert, nur angezeigt (keine Wallbox eingetragen)",
         "on_request": "{name}: EOS sucht die beste Startzeit, sobald die Energiezentrale läuft",
-        "no_devices": "Keine Geräte eingerichtet: EOS plant den Strom für dein Haus."
+        "no_devices": "Keine Geräte eingerichtet: EOS plant den Strom für dein Haus.",
+        "price_forecast": "Zur Preisprognose: Auf einem frisch eingerichteten EOS lädt sie zuerst Wetterdaten und lernt. Das kann länger als eine halbe Stunde dauern. Bis dahin rechnet EOS mit der üblichen Hochrechnung der Preise. Du musst nichts tun."
       }
     },
     "storage_maker": {
