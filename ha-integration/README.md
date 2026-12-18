@@ -35,7 +35,15 @@ Fahrzeug, jedes [Haushaltsgerät](#haushaltsgeräte-anlegen-und-einplanen)) ein 
 gemeinsamen Zeitachse, von drei Stunden vor bis 24 Stunden nach „Jetzt“; Zeiten ohne
 Messwert oder Plan sind als „Keine Daten“ umrandet. Grau bedeutet Normalbetrieb oder aus, schraffiert hält der Speicher seinen Ladestand,
 farbig sind Laden, Einspeisen und laufende Geräte. Ein Name steht nur dort, wo er ganz
-hineinpasst; ein angetippter Abschnitt nennt Gerät, Zeitraum und EOS-Modus. Es folgt die
+hineinpasst; ein angetippter Abschnitt nennt Gerät, Zeitraum und EOS-Modus. Über den
+Bändern steht ein Band mit dem Netzstrompreis je Stunde (blass günstig, kräftig teuer,
+geschätzte Stunden schraffiert), so ist zu sehen, warum EOS wann lädt. Eine geplante
+Wärmepumpe bekommt ein eigenes Band (geplante Leistung als Blöcke, gemessene Leistung der
+Vergangenheit als schmale Balken). Plant EOS weiter voraus, wählt ein Schalter oben
+rechts 12 Stunden, 24 Stunden oder 3 Tage; was weiter als 24 Stunden voraus liegt, ist
+blasser als grobe Vorschau gezeichnet. Preis- und Wärmepumpenband erscheinen nur, wenn
+EOS dafür Daten hat, und kommen aus derselben EOS-Abfrage wie die Seite **Prognosen**;
+Speicher und Auto stehen sofort da, die übrigen Bänder folgen, sobald EOS antwortet. Es folgt die
 einklappbare Liste **Was als Nächstes passiert** (mit Anzahl der
 Einträge; der Browser merkt sich, ob sie auf- oder zugeklappt ist): geplante Moduswechsel von
 Speicher und Fahrzeugen, der erwartete Zeitpunkt für einen vollen Speicher und

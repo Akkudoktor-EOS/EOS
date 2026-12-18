@@ -21,8 +21,8 @@ export interface ForecastsStore {
 
 export const FORECASTS_STORE: InjectionKey<ForecastsStore> = Symbol('eos-forecasts')
 
-export function createForecastsStore(host: Host, snapshot: ShallowRef<PanelSnapshot>): ForecastsStore {
-  const loader = useForecastOverview(host)
+/** `loader` is shared with the overview page's plan, so both read EOS once. */
+export function createForecastsStore(host: Host, snapshot: ShallowRef<PanelSnapshot>, loader: ForecastLoader = useForecastOverview(host)): ForecastsStore {
   // Days of the overview start at midnight of the location EOS plans for.
   const format = createFormat(host, () => loader.data.value?.overview?.timezone ?? snapshot.value.zone)
   return {
