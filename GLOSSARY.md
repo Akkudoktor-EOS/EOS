@@ -33,6 +33,13 @@ The name `<device_id>:<key>` under which one device controller publishes a curre
 other device controllers to use, e.g. `meter:grid_w`.
 _Avoid_: shared key, data point
 
+**Grid connection point meter**:
+The energy meter at the point where the installation connects to the public grid. A device that
+regulates the power at the grid connection point by itself, such as an inverter holding a grid
+setpoint, needs this meter registered in its own setup; a device controller that reads the meter
+is a separate link to the same physical meter.
+_Avoid_: grid meter, home manager
+
 ## AI-assisted development
 
 **Host**:
