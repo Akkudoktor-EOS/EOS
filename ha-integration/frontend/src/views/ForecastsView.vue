@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import DayTable from '@/components/forecasts/DayTable.vue'
+import ForecastCard from '@/components/forecasts/ForecastCard.vue'
 import ForecastChart from '@/components/forecasts/ForecastChart.vue'
 import PriceHeatmap from '@/components/forecasts/PriceHeatmap.vue'
 import { useHost, useSnapshot } from '@/composables/useHost'
 import { BACK_CHOICES, useForecastsStore } from '@/stores/forecasts'
+import { cardsOf } from '@/utils/forecastCards'
 import { buildTab, tabsOf, windowOf, type TabEntry, type TabKey } from '@/utils/forecastTabs'
 
 /**
@@ -27,6 +29,8 @@ const overview = computed(() => loader.data.value?.overview ?? null)
 const tabs = computed<TabEntry[]>(() => (overview.value ? tabsOf(overview.value) : []))
 const active = computed<TabKey>(() => (tabs.value.some(entry => entry.key === tab.value) ? tab.value : 'overview'))
 const model = computed(() => (overview.value ? buildTab(active.value, labels, overview.value, back.value) : null))
+// The overview shows a card per section: price, PV, consumption, battery, weather and heating.
+const cards = computed(() => (overview.value && active.value === 'overview' ? cardsOf(labels, overview.value, back.value) : []))
 const range = computed(() => (overview.value ? windowOf(overview.value, back.value) : null))
 // The panel replaces its snapshot on every refresh, which moves the "now" line along.
 const now = computed(() => {
@@ -64,11 +68,14 @@ const choose = (days: number) => { back.value = days }
         <small>{{ item.label }}</small><strong>{{ item.value }}</strong><small>{{ item.note }}</small>
       </div>
     </div>
+    <div v-if="cards.length" class="fc-cards">
+      <ForecastCard v-for="card in cards" :key="card.id" :card="card" :start="range.start" :end="range.end" :now="now" />
+    </div>
     <section v-for="chart in model.charts" :key="chart.id" class="plan-panel">
       <ForecastChart :spec="chart" :start="range.start" :end="range.end" :now="now" />
     </section>
     <PriceHeatmap v-if="model.heat" :heat="model.heat" />
     <DayTable v-for="table in model.tables" :key="table.id" :table="table" />
-    <p v-if="!model.kpis.length && !model.charts.length && !model.tables.length && !model.hints.length" class="footnote">{{ host.t('chart.no_data') }}</p>
+    <p v-if="!model.kpis.length && !cards.length && !model.charts.length && !model.tables.length && !model.hints.length" class="footnote">{{ host.t('chart.no_data') }}</p>
   </template>
 </template>
