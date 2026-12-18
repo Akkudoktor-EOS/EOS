@@ -2373,13 +2373,7 @@ async def fastapi_gesamtlast(request: GesamtlastRequest) -> list[float]:
             if not math.isfinite(energy_kwh):
                 raise ValueError(f"'Last' at {time} is not a finite number.")
             hourly_energy_kwh.append((time, energy_kwh))
-    except KeyError as e:
-        raise EOSProblem(
-            status=404,
-            title="Total load prediction failed",
-            detail=str(e),
-        ) from e
-    except (TypeError, ValueError) as e:
+    except (KeyError, TypeError, ValueError) as e:
         raise EOSProblem(
             status=400,
             title="Total load prediction failed",
