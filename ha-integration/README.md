@@ -308,27 +308,33 @@ mit einem Plan von EOS; danach gibt es drei Orte für Änderungen:
 
 ### Geführte Ersteinrichtung
 
-Jeder Schritt sagt in ein, zwei Sätzen, wozu der Wert gebraucht wird; die Seiten haben eine
-Überschrift mit Symbol je Thema (🏠 Haus, 📍 Standort, ☀️ PV, 🔋 Speicher, 🚗 E-Auto, 🧺 Geräte,
-💶 Strompreis, ⚡ Netzentgelt, ↩️ Einspeisung, ✅ Zusammenfassung), die Fragen sind Menüs mit einem
-Satz unter jeder Antwort, Auswahlen mit bis zu fünf Möglichkeiten Optionsfelder. Statt eines
-Gerätemenüs fragt die Einrichtung nacheinander, was es gibt. Werte für Experten fragt sie nicht;
-ihre Standardwerte passen für EOS. Auf der Integrationsseite bleiben die Knöpfe zum Hinzufügen.
+Die Einrichtung ist für Menschen ohne Vorwissen gebaut: ein Thema je Seite, ein, zwei Sätze, wozu
+der Wert gebraucht wird und wo er steht (Stromrechnung, Datenblatt, App des Herstellers), und nur
+Fragen, die Home Assistant nicht selbst beantworten kann. Was sich ableiten lässt, wird nicht
+gefragt; selten geänderte Werte stehen eingeklappt unter **Erweitert**. Eine Wohnung ohne
+Solaranlage mit einer Steckdose für die Spülmaschine braucht 8 Seiten, ein Haus mit Solaranlage,
+erkanntem Speicher und Börsenstrompreis 11.
 
-| Schritt | Fragt | Hinweis |
+EOS steuert nach der Einrichtung nichts: Jeder Speicher und jede Wallbox wird zuerst **nur
+angezeigt** („EOS plant, steuert aber noch nichts“). Geschaltet wird erst, wenn im Panel die
+Steuerung für ein Gerät eingeschaltet wird.
+
+| Seite | Fragt | Hinweis |
 |---|---|---|
-| EOS verbinden | Adresse von EOS | Hat Home Assistant EOS schon im Netz gefunden (siehe [EOS automatisch finden](#eos-automatisch-finden)), steht dessen Adresse im Feld. Sonst sucht die Einrichtung EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` (sowie üblichen Add-on-Namen) und trägt nur eine Adresse ein, unter der EOS antwortet; sonst bleibt das Feld leer. EOS als Add-on: `http://homeassistant.local:8503`; EOS in Docker oder auf einem anderen Rechner: `http://<IP dieses Rechners>:8503`. Antwortet niemand oder etwas anderes als EOS, sagt sie das. |
-| Messwerte des Hauses | PV-Leistung, Netzleistung, Hausverbrauch | Vorschläge aus dem Energie-Dashboard (Leistungssensoren). Leere Felder darf ein Gerät-Plugin liefern. |
-| Standort | Ort, Jahresverbrauch | Ort aus Home Assistant vorbelegt; EOS braucht ihn für die PV-Vorhersage. |
-| PV-Anlage | „Hast du eine PV-Anlage?“ Ja: je Fläche kWp, Ausrichtung, Neigung | Ausrichtung als Himmelsrichtung (Süd = 180°). Nein: keine Flächen, keine PV-Vorhersage, keine Frage nach dem Speicher-Wechselrichter und keine Einspeisung (Vergütung 0). |
-| Speicher | „Hast du einen Batteriespeicher?“, danach „Noch einen Speicher?“ | Mit PV zuerst „Hängen PV und Speicher an einem Gerät?“; dann die Speicherseiten. |
-| E-Auto | „Hast du ein E-Auto?“, danach „Noch ein Fahrzeug?“ | Fahrzeugseiten mit Wallbox. |
-| Geräte | „Gibt es Geräte, die EOS zeitlich verschieben darf (z. B. Spülmaschine, Waschmaschine)?“, danach „Noch ein Gerät?“ | Dieselben kleinen Seiten wie auf der Integrationsseite (siehe [Geräte Seite für Seite](#geräte-seite-für-seite)). Geräte stehen mit Hersteller in der Liste; vorgewählt ist ein Speicher, der zu einer vorhandenen Integration oder zum Akku im Energie-Dashboard passt, sonst „Anderer Speicher über Home Assistant“. Die Speichergröße schlägt die Einrichtung nur vor, wenn das Energie-Dashboard sie für den Akku kennt (Größe in kWh oder Sensor der nutzbaren Kapazität, 0,5–200 kWh); sonst bleibt das Pflichtfeld leer, die Größe steht im Datenblatt. Jeder Wert des gewählten Geräts ist ein eigenes Feld mit kurzer Erklärung; Zuordnungen für Experten stehen eingeklappt unter **Erweitert**. Die EOS-Ressource eines Fahrzeugs wird gewählt (neu oder in EOS vorhanden), nie eingetippt. |
-| Strompreis | Menü: fester Preis, dynamischer Preis, Tibber, zeitvariabler Tarif | Siehe [Strompreis und Einspeisung](#strompreis-und-einspeisung). |
-| §14a EnWG | Menü: nein / weiß nicht, Modul 1, Modul 2, Modul 3 | Siehe [§14a EnWG](#14a-enwg). |
-| Einspeisung (nur mit PV) | Menü: feste Vergütung, Direktvermarktung, keine Vergütung | Die feste Vergütung ist aus dem Energie-Dashboard vorbelegt, wenn dort eine steht. |
-| Zusammenfassung | – | Zeigt, was in EOS eingetragen wird. |
-| Ergebnis | – | Die Einrichtung schreibt die Einstellungen über den [EOS-Einrichtungsassistenten](docs/EOS_SETUP.md) in EOS, lässt EOS einmal planen und prüft, ob jeder Speicher und jedes Fahrzeug Anweisungen hat. Sie meldet **Plan ist gültig** oder nennt, was fehlt, und bietet den passenden Schritt zum Ändern an. **Trotzdem fertigstellen** legt die Integration auch ohne gültigen Plan an. |
+| Mit EOS verbinden | Adresse von EOS | Die Seite sagt, was EOS ist. Hat Home Assistant EOS schon im Netz gefunden (siehe [EOS automatisch finden](#eos-automatisch-finden)), steht dessen Adresse im Feld. Sonst sucht die Einrichtung EOS unter `http://homeassistant.local:8503`, `http://localhost:8503` und `http://eos:8503` und trägt nur eine Adresse ein, unter der EOS antwortet; findet sie keins, verweist sie auf die Installationsanleitungen von EOS. |
+| Messwerte des Hauses | Solarleistung, Netzleistung, Hausverbrauch | Nur wenn das Energie-Dashboard keine Leistungssensoren nennt und Home Assistant passende Messwerte kennt; sonst entfällt die Seite. Die Werte des Dashboards werden ohne Frage übernommen und in der Zusammenfassung genannt. Ohne Messwerte rechnet EOS mit dem Jahresverbrauch. |
+| Dein Zuhause | Standort, Stromverbrauch im Jahr | Standort aus Home Assistant vorbelegt. |
+| Deine Solaranlage | Größe in kWp, Himmelsrichtung, Dachneigung, „noch eine Dachfläche“ | Keine Solaranlage: Feld leer lassen. Dann gibt es keine PV-Vorhersage und keine Frage nach der Einspeisung. „Ja“ mit 0 kWp gibt es nicht. |
+| Deine Geräte | Eine Liste zum Anhaken | Was Home Assistant schon kennt (siehe [Gefundene Geräte](#gefundene-geräte)), mit dem Namen aus Home Assistant und Hersteller und Modell in Klammern, dazu **Speicher / E-Auto / Haushaltsgerät von Hand eintragen**. Nichts angehakt heißt: keine Geräte. |
+| je angehaktem Gerät eine Seite | nur, was Home Assistant nicht weiß | Speicher: Name, Größe, bei einem Gerät mit eigener Netzwerkadresse diese Adresse, „Darf EOS den Speicher steuern?“ (Vorgabe: nur anzeigen). E-Auto: Name, Akkugröße, Ladestand, Wallbox. Haushaltsgerät: Art, Name, Schalter. Siehe [Geräte Seite für Seite](#geräte-seite-für-seite). |
+| Wie bezahlst du deinen Strom? | Festpreis (mit Preis), Börsenpreis, Tibber oder feste Preise je nach Uhrzeit | Siehe [Strompreis und Einspeisung](#strompreis-und-einspeisung). Preiszone und Mehrwertsteuer kommen aus dem Land von Home Assistant und stehen unter **Erweitert**. Kein Preis ist vorbelegt. |
+| Günstigeres Netzentgelt? | nein / weiß nicht, Modul 1, 2 oder 3 | Nur mit Speicher oder E-Auto (beim erneuten Ausführen auch mit Wärmepumpe). Siehe [§14a EnWG](#14a-enwg). |
+| Einspeisung | feste Vergütung, Direktvermarktung, keine Vergütung | Nur mit Solaranlage. Die feste Vergütung ist aus dem Energie-Dashboard vorbelegt, wenn dort eine steht. |
+| Zusammenfassung | – | Zeigt in ganzen Sätzen, was in EOS eingetragen wird. |
+| Ergebnis | – | Die Einrichtung schreibt die Einstellungen über den [EOS-Einrichtungsassistenten](docs/EOS_SETUP.md) in EOS und lässt EOS einmal planen. Die Seite nennt je Gerät, ob es im Plan ist oder warum nicht (etwa „wird nur angezeigt“ bei einem E-Auto ohne Wallbox), sagt, dass der letzte Knopf den Eintrag anlegt, wo der Plan zu sehen ist (Seitenleiste **EOS Energiezentrale**) und dass noch nichts geschaltet wird. Hat EOS keinen Plan, nennt sie den Grund und bietet **Noch einmal versuchen**, **Angaben ändern** (Zuhause, Solaranlage, Geräte hinzufügen oder entfernen, Strompreis) und **Trotzdem fertigstellen**. |
+
+**Einrichtung erneut ausführen** (Optionen) zeigt dieselben Seiten ohne die Geräte und nennt, was
+zurzeit gilt.
 
 Panelsprache (`auto`: Sprache von Home Assistant) und Wartezeit auf EOS (10 s)
 stehen nur in den Optionen unter **Sprache & Wartezeit (Experte)**.
@@ -372,17 +378,18 @@ lässt.
 
 #### Gefundene Geräte
 
-Bevor die Einrichtung nach Speicher, E-Auto oder Geräten fragt, sucht sie in den Geräte- und
-Entitätsregistern von Home Assistant und im Energie-Dashboard (Akku, einzelne Verbraucher), was
-es schon gibt (`flow/detect.py`, nur lesend, ohne Netzwerk). Gefundenes steht in einer Liste
-„Gefunden – welche sollen dazu?“; vorgewählt ist, was sicher erkannt wurde. Für jedes
-angehakte Gerät folgen seine Seiten, schon ausgefüllt: Plugin (die Plugin-Auswahl entfällt),
-Name, Entitäten, beim Fahrzeug die Wallbox, an der es gefunden wurde, sonst die einzige
-gefundene. **Anderen von Hand hinzufügen** öffnet leere Seiten, nichts angehakt heißt: keins. Auf
-der Integrationsseite zeigen **Speicher hinzufügen**, **Fahrzeug hinzufügen** und
-**Haushaltsgerät hinzufügen** dieselbe Liste zum Auswählen eines Geräts. Ein Gerät, dessen
-Entitäten schon ein Gerät dieser Einrichtung nutzt, wird nicht mehr angeboten. Ohne Fund
-kommen die gewohnten Fragen und Seiten.
+Für die Seite **Deine Geräte** sucht die Einrichtung in den Geräte- und Entitätsregistern von
+Home Assistant und im Energie-Dashboard (Akku, einzelne Verbraucher), was es schon gibt
+(`flow/detect.py`, nur lesend, ohne Netzwerk). Gefundenes steht in der Liste zum Anhaken, mit dem
+Namen, den das Gerät in Home Assistant trägt, und Hersteller und Modell in Klammern; vorgewählt
+ist, was sicher erkannt wurde. Für jedes angehakte Gerät folgt eine Seite, schon ausgefüllt:
+Plugin (die Auswahl entfällt), Name, Messwerte, beim E-Auto die Wallbox, an der es gefunden
+wurde, sonst die einzige gefundene. Nichts angehakt heißt: keins. Auf der Integrationsseite
+zeigen **Speicher hinzufügen**, **Fahrzeug hinzufügen** und **Haushaltsgerät hinzufügen** die
+Liste zum Auswählen eines Geräts, mit **Anderen von Hand hinzufügen**. Ein Gerät, dessen
+Entitäten schon ein Gerät dieser Einrichtung nutzt, wird nicht mehr angeboten. Was die Erkennung
+ein Gerät nennt („Speicher über Home Assistant“, „E-Auto an der Wallbox“, „Akkupacks (nur
+Messwerte)“), steht in der Sprache des Nutzers.
 
 Erkannt wird nach Integration (Tabelle `INTEGRATIONS` in `flow/detect.py`), sonst nach Name,
 Modell und Entitäten eines Geräts. Ein Akku im Energie-Dashboard ist dafür nicht nötig; er
@@ -417,8 +424,12 @@ W oder kW, Ladezustand als Akku in %, Ladestrom in A), ihr Name das Feld nennt u
 anderes (Wallbox, Auto, Heizung, Haushaltsgerät). Eine Grenze, ein Ziel- oder Sollwert ist
 kein Messwert; eine vorzeichenbehaftete Akkuleistung ist weder Lade- noch Entladeleistung des
 Speichers über Home Assistant. Passt keine Entität oder passen zwei gleich gut, bleibt das Feld
-in der Fundliste leer; auf der Seite des Geräts gelten dann die Vorschläge wie beim Anlegen
-von Hand. Deaktivierte Entitäten und Diagnosewerte werden nicht verwendet.
+in der Fundliste leer; die Seite des Geräts schlägt dafür nur Entitäten desselben Geräts vor,
+nach denselben strengen Regeln (lieber leer als falsch). So bekommt ein Energiemanager als
+Speicher seinen Ladestand und seine Akkuleistung mit Vorzeichen, nie die Sollleistung des
+Heizstabs oder die Leistung der Wallbox. Ein Energiemanager oder Akkupacks lassen sich als
+Speicher anlegen, der nur gemessen wird: mit einem Leistungssensor mit Vorzeichen oder allein
+mit dem Ladestand. Deaktivierte Entitäten und Diagnosewerte werden nicht verwendet.
 
 Stand der Erkennung je Integration: **HA core** heißt in Home Assistant 2026.12 enthalten und
 mit nachgebauten Registern getestet; **echtes Register** heißt Geräte, Entitäten, Einheiten
@@ -460,21 +471,32 @@ Haushaltsgerät auch keine Entität des Hauses (Messwerte des Hauses, Quellen im
 Energie-Dashboard wie der Hausakku); eine, die näher an einem anderen Gerät liegt, kommt zuletzt.
 Optionale Messwerte bleiben leer, damit nichts doppelt zählt.
 
+Für einen Speicher gilt „lieber leer als falsch“: Ein Messwert wird nur vorgeschlagen, wenn
+Geräteklasse oder Einheit passen und der Name ihn nennt. Der Ladestand muss einen Speicher
+nennen (Akku, Batterie, Speicher, SoC …); der Ladestand eines Autos, eines Telefons oder die
+Batterie eines Funksensors (Diagnosewert) ist keiner. Leistung der Solaranlage, einer Wallbox,
+eines Autos oder einer Heizung wird nie als Leistung des Speichers vorgeschlagen, eine Grenze,
+ein Ziel- oder Sollwert nie als Messwert.
+
+In der Ersteinrichtung steht ein Gerät auf **einer** Seite (siehe
+[Geführte Ersteinrichtung](#geführte-ersteinrichtung)); die Tabelle zeigt die Seiten auf der
+Integrationsseite und unter **Neu konfigurieren**.
+
 | Gerät | Seiten |
 |---|---|
-| Speicher | **PV und Speicher** („Hängen PV und Speicher an einem Gerät?“: **Ja, ein Gerät (Hybrid)**, **Nein, getrennt**, **Weiß nicht** = getrennt; gespeichert als `topology` im Speicher-Eintrag, änderbar unter **Eckdaten**, in der Zusammenfassung genannt; EOS und die Plugins lesen es nicht) → **Welcher Speicher?** (Gerät, vorgewählt wie oben) → **Eckdaten** (Name, nutzbare Größe, größte Lade-/Entladeleistung in kW; den Mindest-Ladestand stellt man auf der Geräteseite ein) → **Messwerte** (nur was zum Akku gehört: Ladestand, Lade-/Entladeleistung oder Akkuleistung, bei Modbus die Adresse; PV-, AC- und Netzleistung des Speicher-Wechselrichters und „Misst den Netzanschluss“ stehen eingeklappt unter **Erweitert: Werte vom Speicher-Wechselrichter** (beim Hybrid-Wechselrichter stehen PV- und AC-Leistung oben und sind vom Gerät des Ladestands vorgeschlagen, die PV-Leistung des Hauses, wenn sie zu diesem Gerät gehört), werden nie vorgeschlagen und sind nur nötig, wenn diese Werte vom Wechselrichter statt aus den Hauswerten kommen sollen; ein Victron mit Netz-Sollwert fragt seinen Netzsensor weiter oben) → **Steuerung**: ein Menü nur mit den Arten, die das Gerät kann, danach eine Seite nur mit deren Feldern. |
+| Speicher | **Von welchem Hersteller ist dein Speicher?** (Deye, Fronius, Huawei, Victron, **Anderer Hersteller (über Home Assistant)**; vorgewählt nach der Integration des Akkus, den Home Assistant kennt, nicht nach einer PV-Integration) → **Wie ist er angebunden?** nur, wenn mehrere Plugins des Herstellers passen und die installierten Integrationen es nicht entscheiden → **Ein Gerät oder zwei?** (hängt der Speicher am Wechselrichter der Solarmodule; nur wenn das Gerät es nicht selbst beantwortet: Huawei und Deye sind Hybrid, Victron getrennt; gespeichert als `topology`, änderbar unter **Eckdaten**) → **Eckdaten** (Name, Größe, größte Lade-/Entladeleistung) → **Messwerte** (Ladestand; Leistung als ein Sensor mit Vorzeichen oder je ein Sensor für Laden und Entladen; ein Gerät mit eigener Netzwerkadresse fragt diese Adresse und prüft beim Absenden, ob dort etwas antwortet) → **Darf EOS den Speicher steuern?** (**Nur anzeigen** zuerst und ohne weitere Seite, sonst die Steuerarten des Plugins). |
 | PV-Wechselrichter | **Welcher Wechselrichter?** → **Eckdaten** (Name) → **Messwerte**. Er steuert nichts. |
-| Fahrzeug | **Eckdaten** (Name, Akkugröße) → **Datenquelle** (Ladestand, Reichweite, eingesteckt; vorgeschlagen aus einer Auto-Integration, nie der Hausakku) → **Wallbox** (vorgewählt aus einer vorhandenen NRGkick- oder go-e-Integration, sonst „Keine eigene Wallbox“) → **Steuerung der Wallbox** (Felder der Wallbox, Ladestrom, Phasen, EOS-Ressource). |
+| Fahrzeug | **Eckdaten** (Name, Akkugröße; keine Größe ist vorbelegt) → **Datenquelle** (Ladestand, Reichweite, eingesteckt; vorgeschlagen aus einer Auto-Integration, nie der Hausakku) → **Wallbox** (vorgewählt aus einer vorhandenen Integration; „Keine eigene Wallbox / später – EOS zeigt das Auto dann nur an“ steht zuletzt) → **Wallbox** (Felder der Wallbox, Ladestrom, Phasen). Die EOS-Ressource vergibt die Einrichtung selbst; sie wird nur gefragt, wenn EOS mehrere Fahrzeuge kennt. Bei einer Wallbox über Home Assistant stehen Freigabe, Ladestrom und Phasen unter **Erweitert** und bleiben leer, bis EOS steuern soll: Ohne sie wird die Wallbox nur gemessen und angezeigt. |
 | Haushaltsgerät | **Gerät** (Art; ohne Namen heißt es wie die Art) → **Verbrauch** (Leistungssensor nach der Art vorgeschlagen, Energie, Dauer) → **Zeitfenster** → **Schalten** (Schalter desselben Geräts wie der Leistungssensor vorgeschlagen, Automatik). |
 
 Steuerarten der Speicher, wie die Plugins sie brauchen:
 
 | Gerät | Steuerarten |
 |---|---|
-| Anderer Speicher über Home Assistant | **Über Betriebsmodus und Lade-/Entladegrenzen** (das Plugin braucht die Modus-Auswahl und beide Grenzen; nur beobachten kann es nicht). Danach **Modi zuordnen**: welche Option der Auswahl-Entität zu Normalbetrieb, Grenzen von EOS, Entladen sperren, aus dem Netz laden und ins Netz entladen gehört, vorgeschlagen aus den Namen der Optionen (z. B. „Entladesperre“, „Zwangsladen“). |
+| Anderer Speicher über Home Assistant | **Nur anzeigen** (keine Regler nötig) oder **Über Betriebsmodus und Lade-/Entladegrenzen** (Modus-Auswahl und beide Grenzen). Danach **Modi zuordnen**, nichts ist Pflicht („Was du leer lässt, nutzt EOS nicht“), und „ins Netz entladen“ wird nur gefragt, wenn es eingeschaltet ist: welche Option der Auswahl-Entität zu Normalbetrieb, Grenzen von EOS, Entladen sperren, aus dem Netz laden und ins Netz entladen gehört, vorgeschlagen aus den Namen der Optionen (z. B. „Entladesperre“, „Zwangsladen“). |
 | Fronius GEN24 mit BYD (über Home Assistant) | **Über Betriebsmodus und Lade-/Entladegrenzen**. |
-| Victron GX (Integration, Venus MQTT, Modbus) | **Nur beobachten** oder **Über den Netz-Sollwert (ESS)**; die Werte bei Rückgabe sind mit dem heutigen Wert der Grenze vorbelegt. |
-| Huawei, Deye (Modbus) | **Nur beobachten** oder **Speicher steuern**. |
+| Victron GX (Integration, Venus MQTT, Modbus) | **Nur anzeigen** oder **Über den Netz-Sollwert (ESS)**; die Werte bei Rückgabe sind mit dem heutigen Wert der Grenze vorbelegt. |
+| Huawei, Deye (Modbus) | **Nur anzeigen** oder **Speicher steuern**. |
 | Fronius GEN24 (Modbus) | **Speicher steuern**. |
 
 Selten geänderte Felder mit gültigem Standard (Port, Modbus-Adresse, Wirkungsgrade,

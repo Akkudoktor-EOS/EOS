@@ -317,18 +317,25 @@ def optimize(url, clock=monotonic, wait=sleep):
 
 
 def check_plan(plan, hardware):
-    """Result of the check: ``valid``, the reason codes and the devices without instructions."""
+    """Result of the check: ``valid``, the reason codes and the devices without instructions.
+
+    ``resources`` are the EOS resources of the devices EOS was given, ``planned`` those with an instruction
+    and ``missing_resources`` those without (next to their names in ``missing``)."""
     instructions = plan.get('instructions') if isinstance(plan, dict) else None
     if not isinstance(instructions, list):
         return {'valid': False, 'reasons': ['no_plan'], 'missing': [], 'detail': None}
     planned = {row.get('resource_id') for row in instructions if isinstance(row, dict)}
-    missing = [row.get('name') or row['resource'] for row in hardware if row['resource'] not in planned]
+    absent = [row for row in hardware if row['resource'] not in planned]
+    missing = [row.get('name') or row['resource'] for row in absent]
     reasons = ['devices_without_instructions'] if missing else []
     if not instructions and not hardware:
         # Nothing to plan is no error, but nothing would be controlled either.
         reasons = []
+    resources = [row['resource'] for row in hardware]
     return {'valid': not reasons, 'reasons': reasons, 'missing': missing, 'detail': None,
-            'instructions': len(instructions)}
+            'instructions': len(instructions), 'resources': resources,
+            'planned': [resource for resource in resources if resource in planned],
+            'missing_resources': [row['resource'] for row in absent]}
 
 
 def topics(text):

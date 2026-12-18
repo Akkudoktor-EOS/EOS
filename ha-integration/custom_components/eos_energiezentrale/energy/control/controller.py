@@ -281,7 +281,11 @@ class Controller:
         return bool(getattr(features, 'charge_limit', False) and getattr(features, 'discharge_limit', False))
 
     def vehicle_controllable(self):
-        return getattr(self.config, 'options', {}).get('wallbox_type', 'none') != 'none'
+        if getattr(self.config, 'options', {}).get('wallbox_type', 'none') == 'none':
+            return False
+        # A wallbox that is only measured (no control entities) offers no charging control.
+        features = getattr(getattr(self.config, 'wallbox', None), 'features', None)
+        return getattr(features, 'control', True) is not False
 
     def controllable(self, domain):
         return self.battery_controllable() if domain == 'battery' else self.vehicle_controllable()

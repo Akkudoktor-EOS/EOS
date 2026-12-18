@@ -1014,12 +1014,17 @@ Das Plugin `generic` bindet native HA-Entitäten oder Helfer an:
 | `power` | `sensor`, tatsächliche Leistung in W oder kW. |
 | `status` | Optionaler `sensor`/`input_select`; `status_map` bildet Gerätestatus auf den Vertrag ab. |
 | `plugged` | Optionaler `binary_sensor`/`input_boolean`; an/aus. Status oder Steckerkennung ist erforderlich. |
-| `enable` | `switch`/`input_boolean`, Ladefreigabe. |
-| `current` | `number`/`input_number`, Sollstrom in A mit `step` und `max`; z. B. 0,1 A. |
-| `phases` | Steuerung über `number`/`input_number`/`select`/`input_select`. Ohne Umschaltung ist auch ein `sensor` möglich. Werte 1 oder 3. |
+| `enable` | Optional. `switch`/`input_boolean`, Ladefreigabe. |
+| `current` | Optional. `number`/`input_number`, Sollstrom in A mit `step` und `max`; z. B. 0,1 A. |
+| `phases` | Optional. Steuerung über `number`/`input_number`/`select`/`input_select`. Ohne Umschaltung ist auch ein `sensor` möglich. Werte 1 oder 3. |
 | `phase_feedback` | Tatsächliche Phasenanzahl aus `sensor`/`number`/`select`. Bei Phasen-Helfern und aktivierter Umschaltung erforderlich. |
 | `phase_switching` | Gibt die tatsächlich vorhandene Fähigkeit an. Bei `false` fordert der Regler keinen Phasenwechsel an. |
 | `status_map` | JSON-Objekt: gemeldeter Status → `connected`, `charging`, `wakeup`, `disconnected`, `unknown`, `unavailable` oder `error`. Groß-/Kleinschreibung der Eingänge wird normalisiert. |
+
+`enable`, `current` und `phases` gehören zusammen: alle drei oder keines. Ohne sie wird
+die Wallbox nur gemessen und angezeigt (`WallboxFeatures.control` ist `False`): EOS plant
+das Fahrzeug, der Steuerungsschalter des Fahrzeugs wird nicht angelegt, und das Plugin
+sendet keine Befehle. `charging` kommt dann allein aus der gemessenen Leistung.
 
 Bei reiner Steckerkennung wird `charging` aus Ladefreigabe und gemessener Leistung
 abgeleitet. Ein Stopp gilt erst als erfolgreich, wenn `enable` den Zustand `off`
@@ -1089,13 +1094,19 @@ Energiezentrale diese Grenzen nicht laufend.
 
 | Feld | Bedeutung |
 | --- | --- |
-| `soc` / `soc_scale` | SoC-Sensor; Prozent 0–100 oder Faktor 0–1. |
-| `charge_power` / `discharge_power` | Separate, nichtnegative Sensorwerte in W/kW. |
-| `mode` | `select`/`input_select` für den normalisierten Betriebsmodus. |
-| `charge_limit` / `discharge_limit` | `number`/`input_number` in W/kW; `min<=0`, `max>0`, `step>0`. |
+| `soc` / `soc_scale` | SoC-Sensor; Prozent 0–100 oder Anteil 0–1. Einziges Pflichtfeld. |
+| `battery_power` / `battery_power_sign` | Optional. Ein Sensor mit Vorzeichen in W/kW für beide Richtungen; `charging_positive` (Vorgabe) oder `discharging_positive`. Die Akkuleistung des Energie-Dashboards ist beim Entladen positiv. |
+| `charge_power` / `discharge_power` | Optional, statt `battery_power`. Separate, nichtnegative Sensorwerte in W/kW; beide oder keiner. |
+| `mode` | Optional. `select`/`input_select` für den normalisierten Betriebsmodus. |
+| `charge_limit` / `discharge_limit` | Optional. `number`/`input_number` in W/kW; `min<=0`, `max>0`, `step>0`. |
 | `grid_charge_supported` | Fähigkeit zum erzwungenen Laden aus dem Netz. |
 | `grid_discharge_supported` | Fähigkeit zum erzwungenen Einspeisen aus dem Akku; standardmäßig aus. Die globale Exportfreigabe bleibt zusätzlich erforderlich. |
-| `mode_map` | Normalisierter Modus → Option der eigenen HA-Entität. |
+| `mode_map` | Normalisierter Modus → Option der eigenen HA-Entität. Ein nicht zugeordneter Modus wird nicht genutzt. |
+
+Ohne `mode`, `charge_limit` und `discharge_limit` wird der Speicher nur gemessen: EOS plant
+mit ihm, der Steuerungsschalter des Speichers wird nicht angelegt, und das Plugin sendet
+keine Befehle. Ohne Leistungssensor bleiben Lade- und Entladeleistung unbekannt; EOS plant
+mit Ladestand und Größe.
 
 Standardmodi sind `auto`, `limits`, `block_discharge`, `grid_charge`, `grid_discharge`.
 Die Limits werden vor dem Modus gesetzt. Bei `block_discharge` und `grid_charge` wird

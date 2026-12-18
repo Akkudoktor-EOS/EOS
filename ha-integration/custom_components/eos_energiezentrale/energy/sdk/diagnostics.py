@@ -134,7 +134,8 @@ def checked_plugin_read(plugin, now, collect):
         core = {'battery_soc':result.soc, 'battery_charge':result.charge, 'battery_discharge':result.discharge}
     elif isinstance(result, WallboxReading):
         core, status = {'car':result.watts}, result.status
-        if result.plugged:
+        # A wallbox that is only measured has no current or phases to report.
+        if result.plugged and getattr(plugin.features, 'control', True) is not False:
             controls = [key for key in ('phases','amps','step','maximum') if getattr(result,key) is None]
             if getattr(plugin.features, 'optional_connection', False):
                 controls += [key for key in ('max_phases','nominal_voltage') if getattr(result,key) is None]

@@ -22,8 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 INTEGRATION = ROOT / 'custom_components' / 'eos_energiezentrale'
 FILES = ('strings.json', 'translations/de.json', 'translations/en.json', 'translations/es.json')
 # Kind of plugin: the step with the texts, then the steps that get a copy.
-STORAGE_CONTROL = tuple(('config_subentries', 'storage', 'step', f'control_{key}')
-                        for key in ('observe', 'modes', 'setpoint', 'remote', 'device'))
+# The page of a storage in the first setup ("quick") shows the same fields as measurements and control.
+STORAGE_CONTROL = tuple(('config_subentries', 'storage', 'step', step)
+                        for step in ('quick', *(f'control_{key}' for key in ('observe', 'modes', 'setpoint', 'remote', 'device'))))
 COPIES = {
     'battery': (('config_subentries', 'storage', 'step', 'measurements'), STORAGE_CONTROL),
     'inverter': (('config_subentries', 'inverter', 'step', 'measurements'), ()),
@@ -101,8 +102,9 @@ def embedded(texts):
             if step == 'reconfigure':
                 continue
             copy = deepcopy(text)
-            if 'menu_options' in copy:
-                copy['menu_options'] = {f'{kind}_{key}': label for key, label in copy['menu_options'].items()}
+            for area in ('menu_options', 'menu_option_descriptions'):
+                if area in copy:
+                    copy[area] = {f'{kind}_{key}': label for key, label in copy[area].items()}
             steps[f'{kind}_{step}'] = copy
         errors = node(texts, ('config', 'error'))
         for key, message in subentry.get('error', {}).items():

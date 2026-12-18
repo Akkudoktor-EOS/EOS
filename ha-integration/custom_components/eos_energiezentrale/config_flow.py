@@ -27,7 +27,9 @@ from .bridge.first_setup import eos_setup, setup_hardware
 from .energy.eos import guided
 from .energy.sdk.failures import BackendError
 from .flow.energy_prefs import async_suggestions
+from .flow.device_pages import HINTS, best_entity, candidates
 from .flow.guided_setup import FirstSetupDevicesMixin, GuidedSetupMixin
+from .flow.translations import flow_language
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -117,6 +119,10 @@ async def check(hass, values, connection=False, stage='validation'):
 URL_CANDIDATES = ('http://homeassistant.local:8503', 'http://localhost:8503', 'http://eos:8503',
                   'http://local-eos:8503', 'http://a0d7b954-eos:8503')
 HOUSE_FIELDS = ('pv_entity', 'grid_entity', 'house_entity')
+# What a sensor of each house measurement is called, for the page shown without an energy dashboard.
+HOUSE_HINTS = {'pv_entity': 'solar', 'grid_entity': 'grid', 'house_entity': 'house_total'}
+# Where the installation of EOS is explained, linked when no EOS is found.
+EOS_GUIDES = 'https://eos.akkudoktor.net/anleitungen.html'
 
 
 async def probe(hass, candidates=URL_CANDIDATES):
@@ -144,7 +150,10 @@ def announced_version(properties):
 
 
 class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.ConfigFlow, domain=DOMAIN):
-    """Guided first setup: EOS address, house measurements, site, PV, tariff, devices, check of the plan."""
+    """Guided first setup: EOS address, site, solar system, devices, tariff, check of the plan.
+
+    The measurements of the house come from the energy dashboard without a page; the page is shown only when
+    the dashboard names none and Home Assistant has sensors that look like them."""
     VERSION = ENTRY_VERSION
     translation_section = 'config'
 
@@ -154,6 +163,8 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
         self.answers = None
         self.suggestions = {}
         self.discovered = None
+        # Where the house measurements came from: 'dashboard', 'page' or None (none taken).
+        self.house_source = None
 
     @classmethod
     @callback
@@ -180,7 +191,7 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
                 if found is not None:
                     # The discovered EOS: the entry gets its id, Home Assistant closes the discovery card.
                     await self.async_set_unique_id(found['context']['unique_id'], raise_on_progress=False)
-                return await self.async_step_house()
+                return await self.after_address()
             shown = url
         elif discovered:
             # Already found via mDNS and checked there; no need to search the usual addresses.
@@ -188,10 +199,16 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
         else:
             # Only an address where EOS answers is filled in; otherwise the help text says what to enter.
             shown = await probe(self.hass)
-        return self.address_form(shown, errors)
+        return await self.address_form(shown, errors)
 
-    def address_form(self, shown, errors):
-        return self.async_show_form(step_id='user', errors=errors, last_step=False, data_schema=vol.Schema({
+    async def address_form(self, shown, errors):
+        """The address of EOS; the text says whether it was found, and where to get EOS when it was not."""
+        from .flow.guided_setup import selector_label
+        note = await self.hass.async_add_executor_job(
+            selector_label, flow_language(self), 'summary_text', 'eos_found' if shown else 'eos_missing')
+        return self.async_show_form(step_id='user', errors=errors, last_step=False,
+                                    description_placeholders={'found': note.format(guides=EOS_GUIDES)},
+                                    data_schema=vol.Schema({
             vol.Required('eos_url', description={'suggested_value': shown} if shown else {}): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.URL))}))
 
@@ -252,30 +269,69 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
                 return self.async_abort(reason='already_configured')
             errors = await self.connect(self.discovered['url'])
             if not errors:
-                return await self.async_step_house()
+                return await self.after_address()
         return self.async_show_form(step_id='zeroconf_confirm', last_step=False, data_schema=vol.Schema({}), errors=errors,
                                     description_placeholders=dict(self.discovered))
 
+    async def after_address(self):
+        """The measurements of the house from the energy dashboard, without a page; else the page, if Home
+        Assistant has sensors that look like them; else none (EOS then plans with the yearly consumption)."""
+        self.suggestions = await async_suggestions(self.hass)
+        found = {key: self.suggestions[key] for key in HOUSE_FIELDS if self.suggestions.get(key)}
+        if found:
+            values = {**self.values, **found}
+            if not await check(self.hass, options_from(without_devices(values), self.pending), stage='house_sensors'):
+                self.values, self.house_source = values, 'dashboard'
+                return await self.start_site()
+        if self.house_guesses():
+            return await self.async_step_house()
+        return await self.start_site()
+
+    def house_guesses(self):
+        """Sensors named like the PV, the grid meter or the consumption of the house, each used once."""
+        pool, found = candidates(self.hass), {}
+        for key, hint in HOUSE_HINTS.items():
+            entity_id = best_entity(self.hass, HINTS[hint], ('sensor',), pool, set(found.values()), key=hint, kind='house')
+            if entity_id is not None:
+                found[key] = entity_id
+        return found
+
+    async def start_site(self):
+        loaded = await self.hass.async_add_executor_job(self.loaded_draft)
+        self.start_answers(loaded)
+        if 'feedin_ct' in self.suggestions and self.answers['feedin']['kind'] == 'fixed':
+            # The energy dashboard knows what a kWh fed in earns.
+            self.answers['feedin'] = {'kind': 'fixed', 'price_ct': self.suggestions['feedin_ct']}
+        return await self.async_step_site()
+
     async def async_step_house(self, user_input=None):
-        """What the house uses and produces, prefilled from the energy dashboard."""
+        """What the house uses and produces, when the energy dashboard does not say it."""
         errors = {}
         if user_input is not None:
             values = {**self.values, **{key: user_input.get(key) or '' for key in HOUSE_FIELDS}}
             errors = await check(self.hass, options_from(without_devices(values), self.pending), stage='house_sensors')
             if not errors:
                 self.values = values
-                loaded = await self.hass.async_add_executor_job(self.loaded_draft)
-                self.start_answers(loaded)
-                if 'feedin_ct' in self.suggestions and self.answers['feedin']['kind'] == 'fixed':
-                    self.answers['feedin'] = {'kind': 'fixed', 'price_ct': self.suggestions['feedin_ct']}
-                return await self.async_step_site()
-        else:
-            self.suggestions = await async_suggestions(self.hass)
-        shown = {key: (user_input or {}).get(key) or self.values.get(key) or self.suggestions.get(key) for key in HOUSE_FIELDS}
+                self.house_source = 'page' if any(values[key] for key in HOUSE_FIELDS) else None
+                return await self.start_site()
+        guesses = self.house_guesses() if user_input is None else {}
+        shown = {key: (user_input or {}).get(key) or self.values.get(key) or guesses.get(key) for key in HOUSE_FIELDS}
         power = selector.EntitySelector(selector.EntitySelectorConfig(domain='sensor', device_class='power'))
         return self.async_show_form(step_id='house', errors=errors, last_step=False, data_schema=vol.Schema({
             vol.Optional(key, description={'suggested_value': shown[key]} if shown[key] else {}): power
             for key in HOUSE_FIELDS}))
+
+    def house_lines(self, texts):
+        names = []
+        for key in HOUSE_FIELDS:
+            entity_id = self.values.get(key)
+            state = self.hass.states.get(entity_id) if entity_id else None
+            if entity_id:
+                names.append(texts['house_' + key].format(name=state.name if state is not None else entity_id))
+        if not names:
+            return [texts['line_house_none']]
+        return [texts['line_house_dashboard' if self.house_source == 'dashboard' else 'line_house'].format(
+            values=', '.join(names))]
 
     def loaded_draft(self):
         """What EOS already has, to prefill the answers; nothing when it cannot be read (executor)."""
@@ -287,9 +343,6 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
 
     async def after_tariff(self):
         return await self.async_step_summary()
-
-    def fix_steps(self):
-        return ['has_storage', 'site', 'has_pv', 'tariff', 'summary', 'finish']
 
     async def setup_job(self):
         options = self.site_options()
@@ -318,9 +371,29 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
 class OptionsFlow(GuidedSetupMixin, config_entries.OptionsFlow):
     """Global settings; devices are changed on the integration page (subentries)."""
     translation_section = 'options'
+    rerun = True
+
+    def asks_grid_fee(self):
+        """With a storage, a vehicle or a heat pump of the entry."""
+        from .bridge.configuration import STORAGE, VEHICLE
+        kinds = {subentry.subentry_type for subentry in self.config_entry.subentries.values()}
+        return bool(kinds & {STORAGE, VEHICLE}) or bool(global_options(self.config_entry).get('heat_entity'))
+
+    def resource_names(self, resource):
+        """Titles of the devices of the integration page behind an EOS resource."""
+        from .bridge.configuration import STORAGE, VEHICLE
+        options = global_options(self.config_entry)
+        subentries = self.config_entry.subentries.values()
+        if resource == options.get('battery_resource'):
+            names = [subentry.title for subentry in subentries if subentry.subentry_type == STORAGE]
+        else:
+            names = [subentry.title for subentry in subentries if subentry.subentry_type == VEHICLE
+                     and subentry.data.get('resource') == resource]
+        return names or [resource]
 
     async def async_step_init(self, user_input=None):
-        return await show_menu(self,'options','init',[*GROUPS, 'rerun_setup'])
+        # The guided setup first: it is what most people look for here.
+        return await show_menu(self,'options','init',['rerun_setup', *GROUPS])
 
     async def async_step_rerun_setup(self, user_input=None):
         """The guided setup again, with the devices of the integration page; only with control off."""

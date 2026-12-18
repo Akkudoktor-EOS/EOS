@@ -51,6 +51,9 @@ class WallboxFeatures:
     optional_connection: bool = False
     # Only on or off at the charger's own current (e.g. a switched socket); see controller.
     fixed_current: bool = False
+    # False: the wallbox is only measured (e.g. the generic wallbox without control entities);
+    # the vehicle is planned by EOS, but charging control cannot be enabled.
+    control: bool = True
 
 
 @dataclass(frozen=True)

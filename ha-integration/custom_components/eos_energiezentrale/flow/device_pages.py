@@ -14,8 +14,13 @@ and words of their id and name. An entity another device or the house already us
 Of the entities that fit, the one closest to what the device already uses wins: the same HA device
 (e.g. of the dashboard battery), the integration of the plugin, the leading words of the entity ids
 (``ez_akku_``), shared words; one closer to another device comes last (``best_entity``).
+
+A suggestion is rather left empty than wrong (``fits``): a measurement needs a fitting device class or unit, a
+power also a word of its role; an entity that sets a limit or a target is no measurement; a name of another kind
+of device (wallbox, car, PV, heating) and the devices of cars and wallboxes are never suggested for a storage.
 """
 from dataclasses import dataclass
+import re
 
 from homeassistant.helpers import entity_registry as er
 
@@ -35,7 +40,17 @@ ADVANCED_KEYS = frozenset({
     'charge_efficiency', 'discharge_efficiency', 'max_charge_current', 'max_discharge_power', 'legacy_control_enabled',
     'minimum_soc', 'maximum_soc', 'nominal_voltage', 'tls_cert', 'tls_key', 'connector', 'configure_meter_values',
     'id_tag', 'phase_feedback', 'bind_address', 'password_env', 'simulate_unplugging', 'status_map', 'phases',
+    'battery_power_sign',
 })
+# The generic storage reads its power from one signed sensor or from one sensor per direction; the page shows the
+# way the device has and collapses the other (``power_layout``).
+SIGNED_POWER = ('battery_power',)
+DIRECTED_POWER = ('charge_power', 'discharge_power')
+# The entities the generic wallbox is controlled with; without them it is only measured, so they are collapsed.
+WALLBOX_CONTROLS = {'generic': ('enable', 'current', 'phases', 'phase_switching')}
+# What each storage plugin knows about "Hängen PV und Speicher an einem Gerät?"; others are asked.
+PLUGIN_TOPOLOGY = {'huawei_modbus': 'hybrid', 'deye_modbus': 'hybrid', 'fronius': 'hybrid', 'fronius_modbus': 'hybrid',
+                   'victron_ha': 'separate', 'victron_gx': 'separate', 'victron_modbus': 'separate'}
 # Values a storage's own inverter may report instead of the house values (PV, AC output, grid); collapsed on the
 # measurements page of a storage and never suggested. A Victron following a grid setpoint needs its grid sensor.
 INVERTER_SECTION = 'inverter_values'
@@ -64,11 +79,14 @@ class ControlStyle:
 
 VICTRON_SETPOINT = ('ess_mode', 'ess_mode_option', 'grid_setpoint', 'charge_limit', 'discharge_limit',
                     'release_charge_limit', 'release_discharge_limit', 'grid_discharge_supported')
-# What each storage plugin (kind 'battery') can do, from its fields (``energy/plugins``). The generic battery needs
-# a mode selection and both power limits together; it cannot only observe or follow a grid setpoint.
+# What each storage plugin (kind 'battery') can do, from its fields (``energy/plugins``). The generic battery is
+# only measured without its control entities (``OBSERVED``); to be controlled it needs a mode selection and both
+# power limits together. It cannot follow a grid setpoint.
+OBSERVED = (('mode', ''), ('charge_limit', ''), ('discharge_limit', ''))
 CONTROL_STYLES = {
-    'generic': (ControlStyle('modes', (), ('mode', 'charge_limit', 'discharge_limit', 'grid_charge_supported',
-                                           'grid_discharge_supported')),),
+    'generic': (ControlStyle('observe', OBSERVED),
+                ControlStyle('modes', (), ('mode', 'charge_limit', 'discharge_limit', 'grid_charge_supported',
+                                           'grid_discharge_supported'))),
     'fronius': (ControlStyle('modes', (), ('mode', 'pv_limit', 'discharge_limit', 'grid_charge', 'grid_discharge')),),
     'victron_ha': (ControlStyle('observe', (('control_enabled', False),)),
                    ControlStyle('setpoint', (('control_enabled', True),), VICTRON_SETPOINT)),
@@ -114,7 +132,7 @@ HINTS = {
     'grid': Hint('power', ('W', 'kW'), ('grid', 'netz', 'meter', 'zaehler')),
     'solar': Hint('power', ('W', 'kW'), ('pv', 'solar', 'dc')),
     'inverter_ac': Hint('power', ('W', 'kW'), ('inverter', 'wechselrichter', 'ac_power', 'active_power', 'wirkleistung')),
-    'house_total': Hint('power', ('W', 'kW'), ('consumption', 'verbrauch', 'load', 'house', 'haus')),
+    'house_total': Hint('power', ('W', 'kW'), ('consumption', 'verbrauch', 'load', 'house', 'haus', 'home_power')),
     'mode': Hint(None, (), ('mode', 'modus', 'control', 'steuer', 'betriebsart')),
     'ess_mode': Hint(None, (), ('ess', 'mode', 'modus')),
     'charge_limit': Hint(None, (), ('charge', 'lade', 'charging'), DISCHARGE),
@@ -158,9 +176,10 @@ def inverter_fields(factory, hybrid=False):
                  if field.key in INVERTER_KEYS and field.key not in needed)
 
 
-def advanced(field):
-    """Collapsed under "Erweitert": JSON fields and rarely changed fields with a valid default."""
-    if field.kind == 'json':
+def advanced(field, hidden=()):
+    """Collapsed under "Erweitert": JSON fields, rarely changed fields with a valid default and those a page
+    collapses for this device (``hidden``)."""
+    if field.kind == 'json' or field.key in hidden:
         return True
     return field.key in ADVANCED_KEYS and (field.default not in (None, '') or not field.required)
 
@@ -201,6 +220,17 @@ def style_fields(factory, style):
         if field.key in own or advanced(field) and style.key != 'observe':
             rows.append(field)
     return tuple(rows)
+
+
+def power_layout(factory, values=None, suggestions=None):
+    """Fields of the generic storage collapsed on its measurements page: one sensor per direction, unless the
+    device has those and no signed one."""
+    keys = {field.key for field in factory.configuration}
+    if factory.info.kind != 'battery' or not set(SIGNED_POWER + DIRECTED_POWER) <= keys:
+        return ()
+    known = {**(suggestions or {}), **{key: value for key, value in (values or {}).items() if value}}
+    directed = any(known.get(key) for key in DIRECTED_POWER) and not any(known.get(key) for key in SIGNED_POWER)
+    return SIGNED_POWER if directed else DIRECTED_POWER
 
 
 def uses_mapping(factory, style):
@@ -318,23 +348,121 @@ def _fit(hint, attributes, text):
     return score + 2 * words
 
 
-def best_entity(hass, hint, domains, pool, taken=(), own=Affinity(), foreign=Affinity()):
+# Fields that read a measurement; an entity that sets something is never one.
+MEASURED = frozenset({'soc', 'charge_power', 'discharge_power', 'battery_power', 'battery_voltage', 'solar',
+                      'inverter_ac', 'grid', 'house_total', 'power', 'soc_entity', 'range_entity', 'power_entity'})
+# Words of a name: up to three letters or with "$" a whole part of the name, else the beginning of a part.
+SETTING_WORDS = ('limit', 'target', 'setpoint', 'sollwert', 'grenz', 'vorgabe', 'ziel', 'max', 'min', 'maximum',
+                 'minimum', 'threshold', 'schwelle', 'reserve')
+KIND_WORDS = {
+    'storage': ('batter', 'akku', 'speicher', 'storage', 'bms', 'powerwall'),
+    'vehicle': ('wallbox', 'charger', 'evse', 'ev', 'car', 'auto$', 'fahrzeug', 'vehicle', 'pkw', 'eauto',
+                'ladestation', 'ladepunkt', 'ladesaeule', 'chargepoint'),
+    'pv': ('pv', 'pv1', 'pv2', 'solar', 'photovolta', 'mppt', 'string'),
+    'heat': ('heiz', 'heater', 'heat$', 'heating', 'heatpump', 'waermepumpe', 'wp', 'boiler', 'warmwasser'),
+}
+# What names the state of charge of a storage, next to its device class.
+STORAGE_SOC_WORDS = ('batter', 'akku', 'speicher', 'storage', 'powerwall', 'state_of_charge', 'state_of_energy',
+                     'ladezustand')
+# Integrations of phones and tablets: their battery is no storage.
+PHONE_PLATFORMS = frozenset({'mobile_app', 'ios', 'companion'})
+# Names of other kinds of devices that rule an entity out for a device of a kind.
+FOREIGN_KINDS = {'battery': ('vehicle', 'pv', 'heat'), 'wallbox': ('storage', 'pv', 'heat'),
+                 'vehicle': ('pv', 'heat'), 'appliance': ('storage', 'pv', 'vehicle')}
+# Makers whose names hold a word of a kind ("solaredge" is no PV sensor).
+BRANDS = frozenset({'solaredge', 'solarman', 'solarwatt', 'solax', 'solis', 'solarlog', 'evcc', 'carlo'})
+
+
+def _parts(text):
+    return [part for part in re.split(r'[^a-z0-9]+', text) if part and part not in BRANDS]
+
+
+def _named(parts, words):
+    """Whether a name has one of ``words`` (see ``SETTING_WORDS`` for how a word matches)."""
+    for word in words:
+        whole = word.endswith('$') or len(word) <= 3
+        word = word.rstrip('$')
+        if any(part == word if whole else part.startswith(word) for part in parts):
+            return True
+    return False
+
+
+def one_direction(text):
+    """Whether a name speaks of charging or of discharging only; a signed power names both or neither."""
+    discharging = any(word in text for word in DISCHARGE)
+    for word in DISCHARGE:
+        text = text.replace(word, ' ')
+    return any(word in text for word in ('charg', 'lade')) != discharging
+
+
+def fits(key, kind, hint, attributes, text):
+    """Score of an entity for the field ``key`` of a device of ``kind``, rather 0 than a wrong suggestion.
+
+    Like ``_fit``, and: the name of another kind of device rules the entity out; a measurement is no limit or
+    target and needs the device class or the unit of its hint, a power also one of the hint's words.
+    """
+    parts = _parts(text)
+    if key not in INVERTER_KEYS and _named(parts, [word for other in FOREIGN_KINDS.get(kind, ())
+                                                    for word in KIND_WORDS[other]]):
+        return 0
+    if key in MEASURED:
+        if _named(parts, SETTING_WORDS):
+            return 0
+        fitting = (hint.device_class and attributes.get('device_class') == hint.device_class
+                   or hint.units and attributes.get('unit_of_measurement') in hint.units)
+        if (hint.device_class or hint.units) and not fitting:
+            return 0
+        if hint.device_class == 'power' and hint.words and not any(word in text for word in hint.words):
+            return 0
+        if key in SIGNED_POWER and one_direction(text):
+            return 0
+        joined = '_'.join(parts)
+        if key == 'soc' and kind == 'battery' and not (_named(parts, ('soc', 'soe', 'bms'))
+                                                       or any(word in joined for word in STORAGE_SOC_WORDS)):
+            # Every battery-powered sensor and every car has a state of charge: a storage's says so.
+            return 0
+    return _fit(hint, attributes, text)
+
+
+def consumer_devices(hass):
+    """HA devices of cars and wallboxes: of a car integration, or with a range or a plug sensor."""
+    found = set()
+    for entry in er.async_get(hass).entities.values():
+        if entry.device_id is None:
+            continue
+        device_class = entry.device_class or entry.original_device_class
+        if entry.platform in CAR_PLATFORMS or device_class in ('distance', 'plug'):
+            found.add(entry.device_id)
+    return found
+
+
+def best_entity(hass, hint, domains, pool, taken=(), own=Affinity(), foreign=Affinity(), key=None, kind=None):
     """The entity of ``pool`` that best fits ``hint`` and belongs to the device, or None.
 
     ``taken`` is never suggested. Of the entities that fit domain, device class and unit, the one closest to
     ``own`` wins (``closeness``), then the one matching more words; an entity closer to ``foreign`` (what other
-    devices use) than to ``own`` comes last.
+    devices use) than to ``own`` comes last. With the field ``key`` and the ``kind`` of the device a doubtful
+    entity is not suggested at all (``fits``); a storage never gets an entity of a car or a wallbox.
     """
     if hint is None:
         return None
     registry = er.async_get(hass)
+    storage = kind == 'battery' and key is not None and key not in INVERTER_KEYS
+    consumers = consumer_devices(hass) if storage else frozenset()
     best, best_rank = None, None
     for entity_id in pool:
         if entity_id in taken or entity_id.split('.', 1)[0] not in domains:
             continue
         entry = registry.async_get(entity_id)
+        if storage and entry is not None and (entry.device_id in consumers or entry.platform in CAR_PLATFORMS
+                                              or entry.platform in PHONE_PLATFORMS):
+            continue
+        if storage and key == 'soc' and entry is not None and entry.entity_category is not None:
+            # The battery of a sensor or a plug is a diagnostic value of that device, no storage.
+            continue
         attributes = _attributes(hass, entity_id, entry)
-        score = _fit(hint, attributes, _text(entity_id, attributes))
+        text = _text(entity_id, attributes)
+        score = _fit(hint, attributes, text) if key is None else fits(key, kind, hint, attributes, text)
         if score <= 0:
             continue
         mine = closeness(entity_id, entry, own)
@@ -349,11 +477,12 @@ def entity_values(values):
     return [value for value in values.values() if isinstance(value, str) and '.' in value]
 
 
-def suggest_fields(hass, fields, values, pool, taken=(), own=(), foreign=(), platforms=()):
+def suggest_fields(hass, fields, values, pool, taken=(), own=(), foreign=(), platforms=(), kind=None):
     """Values for the empty entity fields ``fields``, each entity suggested once.
 
     ``own`` are the entities the device already uses (with those in ``values`` and the suggestions so far),
-    ``foreign`` those of other devices and of the house, ``platforms`` the integrations of the plugin.
+    ``foreign`` those of other devices and of the house, ``platforms`` the integrations of the plugin, ``kind``
+    the kind of the device ('battery', 'inverter', 'wallbox').
     """
     chosen = [*own, *entity_values(values)]
     used = set(taken) | set(chosen)
@@ -363,7 +492,7 @@ def suggest_fields(hass, fields, values, pool, taken=(), own=(), foreign=(), pla
         if field.kind != 'entity' or values.get(field.key) not in (None, ''):
             continue
         entity_id = best_entity(hass, HINTS.get(field.key), field.domains, pool, used,
-                                affinity(hass, chosen, platforms), others)
+                                affinity(hass, chosen, platforms), others, field.key, kind)
         if entity_id is not None:
             found[field.key] = entity_id
             used.add(entity_id)
@@ -384,6 +513,14 @@ def sibling(hass, anchor, domains, hint=None, taken=()):
     return found or (pool[0] if len(pool) == 1 else None)
 
 
+def on_device(hass, device_id, domains=None):
+    """Entity ids of an HA device, sorted."""
+    if not device_id:
+        return []
+    return sorted(entry.entity_id for entry in er.async_get(hass).entities.values()
+                  if entry.device_id == device_id and (domains is None or entry.entity_id.split('.', 1)[0] in domains))
+
+
 # Words of the kinds of household appliances, for their power sensor and switch.
 APPLIANCE_WORDS = {'dishwasher': ('spuel', 'geschirr', 'dishwasher', 'dish'), 'washer': ('wasch', 'washer', 'washing'),
                    'dryer': ('trockn', 'dryer'), 'water_heater': ('boiler', 'warmwasser', 'water_heater', 'heizstab'),
@@ -391,8 +528,14 @@ APPLIANCE_WORDS = {'dishwasher': ('spuel', 'geschirr', 'dishwasher', 'dish'), 'w
 
 
 def appliance_hint(kind, device_class=None):
+    """What the power sensor or the switch of an appliance is called; None for a kind without words."""
     words = APPLIANCE_WORDS.get(kind) or ()
     return Hint(device_class, ('W', 'kW') if device_class == 'power' else (), words) if words else None
+
+
+# Usual consumption and duration of one run per kind of appliance (Wh, minutes).
+APPLIANCE_DEFAULTS = {'dishwasher': (1000, 120), 'washer': (800, 120), 'dryer': (2000, 120),
+                      'water_heater': (2000, 60), 'pump': (500, 60), 'other': (1000, 60)}
 
 
 MODE_WORDS = (

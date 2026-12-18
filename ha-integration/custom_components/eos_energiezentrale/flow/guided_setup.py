@@ -1,12 +1,16 @@
 """Steps of the guided setup shared by the first setup and "Einrichtung erneut ausführen".
 
-The setup asks only what EOS needs for a plan: location and yearly consumption, the PV planes
-and the tariff. It then writes the EOS configuration (``energy/eos/guided.py``), lets EOS plan
-once and shows in plain words whether the plan is valid or what is missing.
+The setup asks only what EOS needs for a plan, one topic per page: location and yearly
+consumption, the solar system (empty: none), the price of electricity, and what is paid for
+feeding in. What can be derived is not asked: bidding zone and VAT follow the country of Home
+Assistant, the reduced grid fee (§14a) is asked only with a storage, a wallbox or a heat pump.
+The setup then writes the EOS configuration (``energy/eos/guided.py``), lets EOS plan once and
+says per device whether EOS planned it, or in plain words what is missing.
 
-In the first setup the devices are added in the same flow: the device forms of the integration
-page (``subentry_flows.py``) run embedded, on a list of devices that become subentries when
-the entry is created.
+In the first setup the devices are added in the same flow: one list of what Home Assistant
+knows (all kinds, to tick), then one page per ticked device (``async_step_quick`` of the forms
+of the integration page, ``subentry_flows.py``). The devices become subentries when the entry
+is created; until then they can be removed again.
 """
 import asyncio
 from functools import partial
@@ -22,15 +26,24 @@ from ..bridge.configuration import APPLIANCE, ENTRY_VERSION, GUIDED_TARIFF, STOR
 from ..energy.control.appliances import validate as validate_appliance
 from ..energy.eos import guided
 from ..energy.sdk.failures import BackendError
-from .subentry_flows import MANUAL, ApplianceFlow, StorageFlow, VehicleFlow, number, option_text
+from .subentry_flows import ApplianceFlow, StorageFlow, VehicleFlow, number, option_texts
 from .translations import _translations, flow_language
 
 _LOGGER = logging.getLogger(__name__)
 DIRECTIONS = {'north': 0, 'north_east': 45, 'east': 90, 'south_east': 135, 'south': 180,
               'south_west': 225, 'west': 270, 'north_west': 315}
 MAX_PLANES = 6
-DEFAULT_ANSWERS = {'annual_kwh': 4000, 'planes': [], 'tariff': {'kind': 'fixed', 'price_ct': 30.0},
-                   'feedin': {'kind': 'fixed', 'price_ct': 8.0}, 'grid_fee': {'module': 'none'}}
+# No price is made up: the bill names it. The yearly consumption is the usual one of a household of four.
+DEFAULT_ANSWERS = {'annual_kwh': 4000, 'planes': [], 'tariff': {'kind': 'fixed'},
+                   'feedin': {'kind': 'fixed'}, 'grid_fee': {'module': 'none'}}
+# Bidding zone and VAT on electricity by the country of Home Assistant; shown under "Erweitert".
+COUNTRY_ZONES = {'DE': 'DE-LU', 'LU': 'DE-LU', 'AT': 'AT', 'CH': 'CH', 'FR': 'FR', 'NL': 'NL', 'BE': 'BE',
+                 'DK': 'DK1', 'PL': 'PL', 'CZ': 'CZ'}
+COUNTRY_VAT = {'DE': 19, 'LU': 8, 'AT': 20, 'CH': 8.1, 'FR': 20, 'NL': 21, 'BE': 6, 'DK': 25, 'PL': 23, 'CZ': 21}
+DEFAULT_ZONE, DEFAULT_VAT = 'DE-LU', 19
+ADVANCED = 'advanced'
+MARKET = 'market'
+
 TARIFF_KINDS = ('fixed', 'dynamic', 'tibber', 'timed')
 FEEDIN_KINDS = ('fixed', 'market', 'none')
 FEEDIN_SOURCES = ('energycharts', 'smard')
@@ -114,7 +127,7 @@ def answers_from(loaded, location, stored=None):
     elif draft.get('price_zones'):
         zones = draft['price_zones']
         answers['tariff'] = (timed_from_zones(zones) if len(zones) > 1 else None) or {
-            'kind': 'fixed', 'price_ct': zones[0].get('price_ct', 30.0)}
+            'kind': 'fixed', **({'price_ct': zones[0]['price_ct']} if isinstance(zones[0].get('price_ct'), (int, float)) else {})}
     feedin = current.get('feedintariff')
     if feedin in ('FeedInTariffEnergyCharts', 'FeedInTariffSMARD'):
         answers['feedin'] = {'kind': 'market', 'source': 'smard' if feedin == 'FeedInTariffSMARD' else 'energycharts',
@@ -150,14 +163,14 @@ def tariff_text(language, answers):
             price = texts['example'].format(tariff=price)
     else:
         price = texts['tariff_' + tariff['kind']].format(
-            price=f"{tariff.get('price_ct', 0):g}", zone=tariff.get('bidding_zone', ''),
+            price=f"{tariff.get('price_ct') or 0:g}", zone=tariff.get('bidding_zone', ''),
             fee=f"{tariff.get('fee_ct', 0):g}", vat=f"{tariff.get('vat_percent', 0):g}")
     if feedin['kind'] == 'market':
         sold = texts['feedin_market_' + feedin.get('source', 'energycharts')].format(zone=feedin.get('bidding_zone', ''))
         if feedin.get('fee_ct'):
             sold = texts['feedin_marketer_fee'].format(sold=sold, fee=f"{feedin['fee_ct']:g}")
     else:
-        sold = texts['feedin_' + feedin['kind']].format(price=f"{feedin.get('price_ct', 0):g}")
+        sold = texts['feedin_' + feedin['kind']].format(price=f"{feedin.get('price_ct') or 0:g}")
     grid = answers.get('grid_fee') or {'module': 'none'}
     if grid['module'] == 'modul3' and grid.get('later'):
         fee = texts['grid_fee_later']
@@ -167,7 +180,20 @@ def tariff_text(language, answers):
             fee = texts['grid_fee_tibber'].format(fee=fee)
     else:
         fee = texts['grid_fee_' + grid['module']]
-    return {'tariff': price, 'feedin': sold, 'grid_fee': fee}
+    return {'tariff': decimal(language, price), 'feedin': decimal(language, sold), 'grid_fee': decimal(language, fee)}
+
+
+def decimal(language, text):
+    """Numbers of a text with the decimal comma where the language writes one ("7.86 ct" -> "7,86 ct")."""
+    return re.sub(r'(?<=\d)\.(?=\d)', ',', text) if language[:2] in ('de', 'es') else text
+
+
+def planes_text(language, planes):
+    """The planes in plain words: '6 kWp nach Osten, 3,8 kWp nach Westen' (file access: executor)."""
+    texts = option_texts(language, 'summary_text')
+    directions = option_texts(language, 'direction')
+    return decimal(language, ', '.join(texts['plane'].format(
+        kwp=f"{row['peakpower']:g}", direction=directions[direction(row['surface_azimuth'])]) for row in planes))
 
 
 class GuidedSetupMixin:
@@ -181,66 +207,70 @@ class GuidedSetupMixin:
         return {'latitude': self.hass.config.latitude, 'longitude': self.hass.config.longitude,
                 'timezone': self.hass.config.time_zone}
 
+    # "Einrichtung erneut ausführen": what is set is shown ("Zurzeit: …"), planes can be replaced.
+    rerun = False
+
     async def async_step_site(self, user_input=None):
         if user_input is not None:
             place = user_input.get('location') or {}
             self.answers.update(latitude=float(place.get('latitude', self.answers['latitude'])),
                                 longitude=float(place.get('longitude', self.answers['longitude'])),
                                 annual_kwh=round(float(user_input.get('annual_kwh', self.answers['annual_kwh']))))
-            return await self.async_step_has_pv()
+            return await self.async_step_pv()
         return self.async_show_form(step_id='site', last_step=False, data_schema=vol.Schema({
             vol.Required('location', default={'latitude': self.answers['latitude'], 'longitude': self.answers['longitude']}):
                 selector.LocationSelector(selector.LocationSelectorConfig(radius=False)),
             vol.Required('annual_kwh', default=self.answers['annual_kwh']): number(500, 100000, 100, 'kWh')}))
 
-    async def async_step_has_pv(self, user_input=None):
-        """"Hast du eine PV-Anlage?" Without one there are no planes, no PV forecast and no feed-in."""
-        from .menus import show_menu
-        options = ['has_pv_yes', 'has_pv_no']
-        if not self.answers['planes'] and self.answers.get('has_pv') is False:
-            options.reverse()
-        return await show_menu(self, self.translation_section, 'has_pv', options)
-
-    async def async_step_has_pv_yes(self, user_input=None):
-        self.answers['has_pv'] = True
-        return await self.async_step_pv()
-
-    async def async_step_has_pv_no(self, user_input=None):
-        self.answers.update(has_pv=False, planes=[], feedin={'kind': 'none'})
-        return await self.after_pv()
-
     def has_pv(self):
-        return bool(self.answers['planes']) or self.answers.get('has_pv') is True
+        return bool(self.answers['planes'])
 
     async def after_pv(self):
         return await self.async_step_tariff()
 
     async def async_step_pv(self, user_input=None):
+        """The solar system on one page: its size, empty without one; a further page per further roof."""
         planes = self.answers['planes']
-        errors = {}
+        adding = bool(getattr(self, 'adding_plane', False))
         if user_input is not None:
-            kwp = float(user_input.get('kwp', 0) or 0)
+            kwp = user_input.get('kwp')
             if user_input.get('replace'):
                 planes.clear()
-            if kwp > 0:
-                planes.append(guided.plane(f'PV {len(planes) + 1}', kwp, DIRECTIONS.get(user_input.get('direction'), 180),
+            if kwp in (None, ''):
+                if adding or user_input.get('more'):
+                    # A further roof was announced: without its size it cannot be planned.
+                    return await self.pv_form({'kwp': 'kwp_missing'}, user_input)
+            elif not float(kwp) > 0:
+                return await self.pv_form({'kwp': 'kwp_missing'}, user_input)
+            else:
+                planes.append(guided.plane(f'PV {len(planes) + 1}', float(kwp), DIRECTIONS.get(user_input.get('direction'), 180),
                                            user_input.get('tilt', 30)))
-            if user_input.get('more') and kwp > 0 and len(planes) < MAX_PLANES:
-                return self.pv_form({})
+            self.adding_plane = bool(user_input.get('more')) and len(planes) < MAX_PLANES
+            if self.adding_plane:
+                return await self.pv_form({})
+            if not planes:
+                # No solar system: no PV forecast and nothing to feed in.
+                self.answers['feedin'] = {'kind': 'none'}
             return await self.after_pv()
-        return self.pv_form(errors)
+        self.adding_plane = False
+        return await self.pv_form({})
 
-    def pv_form(self, errors):
+    async def pv_form(self, errors, given=None):
         planes = self.answers['planes']
-        fields = {vol.Required('kwp', default=0 if planes else 0): number(0, 1000, 0.1, 'kWp'),
-                  vol.Required('direction', default='south'): choice(DIRECTIONS, 'direction'),
-                  vol.Required('tilt', default=30): number(0, 90, 1, '°'),
+        given = given or {}
+        fields = {vol.Optional('kwp', description={'suggested_value': given['kwp']} if given.get('kwp') else {}):
+                  number(0, 1000, 0.1, 'kWp'),
+                  vol.Required('direction', default=given.get('direction', 'south')): choice(DIRECTIONS, 'direction'),
+                  vol.Required('tilt', default=given.get('tilt', 30)): number(0, 90, 1, '°'),
                   vol.Required('more', default=False): selector.BooleanSelector()}
-        if planes:
+        if planes and self.rerun and not getattr(self, 'adding_plane', False):
             fields[vol.Required('replace', default=False)] = selector.BooleanSelector()
-        summary = ', '.join(f"{row['peakpower']:g} kWp {round(row['surface_azimuth'])}°" for row in planes) or '–'
+        language = flow_language(self)
+        so_far = await self.hass.async_add_executor_job(planes_text, language, planes) if planes else ''
+        note = await self.hass.async_add_executor_job(
+            selector_label, language, 'summary_text', 'planes_so_far' if planes else 'planes_none')
         return self.async_show_form(step_id='pv', last_step=False, data_schema=vol.Schema(fields), errors=errors,
-                                    description_placeholders={'planes': summary})
+                                    description_placeholders={'planes': note.format(planes=so_far)})
 
     tibber_token = ''
     token_stored = False
@@ -259,36 +289,73 @@ class GuidedSetupMixin:
         """Tariff answers to keep in the entry; no token."""
         return {key: self.answers[key] for key in STORED_ANSWERS if key in self.answers}
 
+    def country(self):
+        return str(getattr(self.hass.config, 'country', None) or '').upper()
+
+    async def current_note(self, labels, current):
+        """'Zurzeit: …' of a page, only when the setup runs again: in the first setup nothing was chosen yet."""
+        if not self.rerun:
+            return ''
+        language = flow_language(self)
+        label = await self.hass.async_add_executor_job(selector_label, language, labels, current)
+        note = await self.hass.async_add_executor_job(selector_label, language, 'summary_text', 'current')
+        return note.format(current=label)
+
     async def async_step_tariff(self, user_input=None):
-        """What a kWh from the grid costs: a menu of the kinds of tariff."""
-        return await self.tariff_menu('tariff', [f'tariff_{kind}' for kind in TARIFF_KINDS], 'tariff_kind',
-                                      self.answers['tariff']['kind'])
+        """How electricity is paid for: the kind of tariff and, for a fixed price, the price on one page."""
+        tariff = self.answers['tariff']
+        errors = {}
+        if user_input is not None:
+            kind = user_input.get('kind')
+            price = user_input.get('price_ct')
+            if kind == 'fixed' and price in (None, ''):
+                errors['price_ct'] = 'price_needed'
+            elif kind == 'fixed':
+                self.answers['tariff'] = {'kind': 'fixed', 'price_ct': float(price)}
+                return await self.after_price()
+            elif kind in TARIFF_KINDS:
+                return await getattr(self, f'async_step_tariff_{kind}')()
+            else:
+                errors['kind'] = 'pick_choice'
+        given = user_input or {}
+        price = given.get('price_ct', tariff.get('price_ct') if tariff['kind'] == 'fixed' else None)
+        return self.async_show_form(step_id='tariff', last_step=False, errors=errors, data_schema=vol.Schema({
+            vol.Required('kind', default=given.get('kind') or tariff['kind']): choice(TARIFF_KINDS, 'tariff_kind'),
+            vol.Optional('price_ct', **suggest(price)): number(0, 200, 0.01, 'ct/kWh')}),
+            description_placeholders={'current': await self.current_note('tariff_kind', tariff['kind'])})
 
     async def tariff_menu(self, step, options, labels, current):
         from .menus import show_menu
-        language = flow_language(self)
-        label = await self.hass.async_add_executor_job(selector_label, language, labels, current)
-        return await show_menu(self, self.translation_section, step, options, placeholders={'current': label})
+        return await show_menu(self, self.translation_section, step, options,
+                               placeholders={'current': await self.current_note(labels, current)})
 
     async def async_step_tariff_fixed(self, user_input=None):
-        tariff = self.answers['tariff']
-        if user_input is not None:
-            self.answers['tariff'] = {'kind': 'fixed', 'price_ct': float(user_input['price_ct'])}
-            return await self.after_price()
-        return self.async_show_form(step_id='tariff_fixed', last_step=False, data_schema=vol.Schema({
-            vol.Required('price_ct', default=tariff.get('price_ct', 30.0)): number(0, 200, 0.01, 'ct/kWh')}))
+        """Kept for flows opened before an update: the price is asked on the tariff page."""
+        return await self.async_step_tariff()
 
     async def async_step_tariff_dynamic(self, user_input=None):
-        tariff = self.answers['tariff']
+        """The exchange price EOS fetches itself; asked is only what the supplier adds per kWh."""
+        tariff = self.answers['tariff'] if self.answers['tariff']['kind'] == 'dynamic' else {}
+        country = self.country()
+        errors = {}
         if user_input is not None:
-            self.answers['tariff'] = {'kind': 'dynamic', 'bidding_zone': user_input['bidding_zone'],
-                                      'fee_ct': float(user_input['fee_ct']), 'vat_percent': float(user_input['vat_percent'])}
-            return await self.after_price()
-        return self.async_show_form(step_id='tariff_dynamic', last_step=False, data_schema=vol.Schema({
-            vol.Required('bidding_zone', default=tariff.get('bidding_zone', 'DE-LU')):
-                selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
-            vol.Required('fee_ct', default=tariff.get('fee_ct', 15.0)): number(0, 200, 0.01, 'ct/kWh'),
-            vol.Required('vat_percent', default=tariff.get('vat_percent', 19)): number(0, 30, 1, '%')}))
+            more = user_input.get(ADVANCED) if isinstance(user_input.get(ADVANCED), dict) else {}
+            if user_input.get('fee_ct') in (None, ''):
+                errors['fee_ct'] = 'fee_needed'
+            else:
+                self.answers['tariff'] = {
+                    'kind': 'dynamic', 'fee_ct': float(user_input['fee_ct']),
+                    'bidding_zone': more.get('bidding_zone') or tariff.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE),
+                    'vat_percent': float(more.get('vat_percent', tariff.get('vat_percent', COUNTRY_VAT.get(country, DEFAULT_VAT))))}
+                return await self.after_price()
+        fee = (user_input or {}).get('fee_ct', tariff.get('fee_ct'))
+        return self.async_show_form(step_id='tariff_dynamic', last_step=False, errors=errors, data_schema=vol.Schema({
+            vol.Required('fee_ct', **suggest(fee)): number(0, 200, 0.01, 'ct/kWh'),
+            vol.Optional(ADVANCED, default={}): section(vol.Schema({
+                vol.Required('bidding_zone', default=tariff.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE)):
+                    selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
+                vol.Required('vat_percent', default=tariff.get('vat_percent', COUNTRY_VAT.get(country, DEFAULT_VAT))):
+                    number(0, 30, 0.1, '%')}), {'collapsed': True})}))
 
     async def async_step_tariff_tibber(self, user_input=None):
         """Tibber: EOS reads the prices with the token; it goes to EOS only, never into Home Assistant."""
@@ -342,7 +409,7 @@ class GuidedSetupMixin:
             return await self.after_price()
         return self.async_show_form(step_id='tariff_timed_later', last_step=False, data_schema=vol.Schema({
             vol.Required('example', default=tariff.get('example') or 'night'): choice(EXAMPLE_KINDS, 'timed_example'),
-            vol.Required('normal_ct', default=tariff.get('default_ct') or tariff.get('price_ct') or 30.0):
+            vol.Required('normal_ct', **suggest(tariff.get('default_ct') or tariff.get('price_ct'))):
                 number(0, 200, 0.01, 'ct/kWh'),
             vol.Optional('cheap_ct'): number(0, 200, 0.01, 'ct/kWh'),
             vol.Optional('expensive_ct'): number(0, 200, 0.01, 'ct/kWh')}))
@@ -378,8 +445,15 @@ class GuidedSetupMixin:
     async def after_price(self):
         return await self.async_step_grid_fee()
 
+    def asks_grid_fee(self):
+        """§14a is about a controllable storage, wallbox or heat pump; without one there is nothing to ask."""
+        return True
+
     async def async_step_grid_fee(self, user_input=None):
         """§14a EnWG: a controllable heat pump, wallbox or storage with a reduced grid fee."""
+        if not self.asks_grid_fee():
+            self.answers['grid_fee'] = {'module': 'none'}
+            return await self.async_step_feedin()
         return await self.tariff_menu('grid_fee', [f'grid_fee_{module}' for module in GRID_FEE_MODULES],
                                       'grid_fee_module', self.answers.get('grid_fee', {}).get('module', 'none'))
 
@@ -389,17 +463,13 @@ class GuidedSetupMixin:
 
     async def async_step_grid_fee_modul1(self, user_input=None):
         """Module 1: a yearly credit of the grid operator; the price per kWh stays."""
-        if user_input is not None:
-            self.answers['grid_fee'] = {'module': 'modul1'}
-            return await self.async_step_feedin()
-        return self.async_show_form(step_id='grid_fee_modul1', last_step=False, data_schema=vol.Schema({}))
+        self.answers['grid_fee'] = {'module': 'modul1'}
+        return await self.async_step_feedin()
 
     async def async_step_grid_fee_modul2(self, user_input=None):
         """Module 2: the device has its own meter; EOS knows one price for the house."""
-        if user_input is not None:
-            self.answers['grid_fee'] = {'module': 'modul2'}
-            return await self.async_step_feedin()
-        return self.async_show_form(step_id='grid_fee_modul2', last_step=False, data_schema=vol.Schema({}))
+        self.answers['grid_fee'] = {'module': 'modul2'}
+        return await self.async_step_feedin()
 
     async def async_step_grid_fee_modul3(self, user_input=None):
         """Module 3: the grid fee by time of day; entered now or later."""
@@ -448,54 +518,71 @@ class GuidedSetupMixin:
                                     errors=errors)
 
     async def async_step_feedin(self, user_input=None):
-        """What a kWh fed into the grid earns; without PV nothing is fed in."""
+        """What a kWh fed into the grid earns, on one page; without a solar system nothing is fed in."""
         if not self.has_pv():
             self.answers['feedin'] = {'kind': 'none'}
             return await self.after_tariff()
-        return await self.tariff_menu('feedin', [f'feedin_{kind}' for kind in FEEDIN_KINDS], 'feedin_kind',
-                                      self.answers['feedin']['kind'])
-
-    async def async_step_feedin_fixed(self, user_input=None):
         feedin = self.answers['feedin']
+        country = self.country()
+        errors = {}
         if user_input is not None:
-            self.answers['feedin'] = {'kind': 'fixed', 'price_ct': float(user_input['price_ct'])}
-            return await self.after_tariff()
-        return self.async_show_form(step_id='feedin_fixed', last_step=False, data_schema=vol.Schema({
-            vol.Required('price_ct', default=feedin.get('price_ct', 8.0)): number(0, 100, 0.01, 'ct/kWh')}))
-
-    async def async_step_feedin_market(self, user_input=None):
-        feedin = self.answers['feedin']
-        if user_input is not None:
-            self.answers['feedin'] = {'kind': 'market', 'source': user_input['source'],
-                                      'bidding_zone': user_input.get('bidding_zone') or 'DE-LU',
-                                      'fee_ct': float(user_input.get('fee_ct') or 0)}
-            return await self.after_tariff()
-        return self.async_show_form(step_id='feedin_market', last_step=False, data_schema=vol.Schema({
-            vol.Required('source', default=feedin.get('source', 'energycharts')): choice(FEEDIN_SOURCES, 'feedin_source'),
-            vol.Required('bidding_zone', default=feedin.get('bidding_zone', 'DE-LU')):
-                selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
-            vol.Required('fee_ct', default=feedin.get('fee_ct', 0.0)): number(0, 20, 0.01, 'ct/kWh')}))
-
-    async def async_step_feedin_none(self, user_input=None):
-        self.answers['feedin'] = {'kind': 'none'}
-        return await self.after_tariff()
+            kind = user_input.get('kind')
+            more = user_input.get(MARKET) if isinstance(user_input.get(MARKET), dict) else {}
+            if kind == 'fixed' and user_input.get('price_ct') in (None, ''):
+                errors['price_ct'] = 'feedin_price_needed'
+            elif kind == 'fixed':
+                self.answers['feedin'] = {'kind': 'fixed', 'price_ct': float(user_input['price_ct'])}
+            elif kind == 'market':
+                self.answers['feedin'] = {
+                    'kind': 'market', 'source': more.get('source') or feedin.get('source') or 'energycharts',
+                    'bidding_zone': more.get('bidding_zone') or feedin.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE),
+                    'fee_ct': float(more.get('fee_ct') or 0)}
+            elif kind == 'none':
+                self.answers['feedin'] = {'kind': 'none'}
+            else:
+                errors['kind'] = 'pick_choice'
+            if not errors:
+                return await self.after_tariff()
+        given = user_input or {}
+        price = given.get('price_ct', feedin.get('price_ct') if feedin['kind'] == 'fixed' else None)
+        return self.async_show_form(step_id='feedin', last_step=False, errors=errors, data_schema=vol.Schema({
+            vol.Required('kind', default=given.get('kind') or feedin['kind']): choice(FEEDIN_KINDS, 'feedin_kind'),
+            vol.Optional('price_ct', **suggest(price)): number(0, 100, 0.01, 'ct/kWh'),
+            vol.Optional(MARKET, default={}): section(vol.Schema({
+                vol.Required('source', default=feedin.get('source', 'energycharts')): choice(FEEDIN_SOURCES, 'feedin_source'),
+                vol.Required('bidding_zone', default=feedin.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE)):
+                    selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
+                vol.Required('fee_ct', default=feedin.get('fee_ct', 0.0)): number(0, 20, 0.01, 'ct/kWh')}),
+                {'collapsed': True})}),
+            description_placeholders={'current': await self.current_note('feedin_kind', feedin['kind'])})
 
     async def after_tariff(self):
         return await self.async_step_summary()
 
     async def summary_placeholders(self):
-        words = await self.hass.async_add_executor_job(tariff_text, flow_language(self), self.answers)
-        return {'location': f"{self.answers['latitude']:.3f}, {self.answers['longitude']:.3f}",
-                'annual_kwh': str(self.answers['annual_kwh']),
-                'pv': ', '.join(f"{row['peakpower']:g} kWp" for row in self.answers['planes']) or '–',
-                **words, 'devices': self.device_names() or '–',
-                'topology': await self.hass.async_add_executor_job(topology_text, flow_language(self), self.topologies())}
+        language = flow_language(self)
+        words = await self.hass.async_add_executor_job(tariff_text, language, self.answers)
+        texts = await self.hass.async_add_executor_job(option_texts, language, 'summary_text')
+        planes = self.answers['planes']
+        lines = [texts['line_site'].format(location=f"{self.answers['latitude']:.2f}° / {self.answers['longitude']:.2f}°",
+                                           annual_kwh=self.answers['annual_kwh']),
+                 texts['line_pv'].format(pv=await self.hass.async_add_executor_job(planes_text, language, planes))
+                 if planes else texts['line_no_pv'],
+                 *self.device_lines(texts),
+                 texts['line_tariff'].format(tariff=words['tariff'])]
+        if self.asks_grid_fee():
+            lines.append(texts['line_grid_fee'].format(grid_fee=words['grid_fee']))
+        if planes:
+            lines.append(texts['line_feedin'].format(feedin=words['feedin']))
+        lines += self.house_lines(texts)
+        return {'summary': decimal(language, '\n'.join('- ' + line for line in lines))}
 
-    def device_names(self):
-        return ''
+    def device_lines(self, texts):
+        """A line per device of this setup: 'Hausspeicher, 10 kWh, nur anzeigen'."""
+        return []
 
-    def topologies(self):
-        """Answers of "Hängen PV und Speicher an einem Gerät?" of the storages of this setup."""
+    def house_lines(self, texts):
+        """What the setup took over without asking (measurements of the house)."""
         return []
 
     async def async_step_summary(self, user_input=None):
@@ -516,14 +603,33 @@ class GuidedSetupMixin:
             self.outcome = guided.failure(error)
         return self.async_show_progress_done(next_step_id='result')
 
+    def planned_devices(self, outcome):
+        """([(name, planned)], [(name, reason)]) of the devices: those EOS plans, and those it does not with the
+        reason code ('no_wallbox', 'on_request'). Default: the devices EOS was given, by their resource."""
+        planned = set(outcome.get('planned') or ())
+        return [(', '.join(self.resource_names(resource)), resource in planned)
+                for resource in outcome.get('resources') or ()], []
+
+    def resource_names(self, resource):
+        """The names the user gave the devices of an EOS resource."""
+        return [resource]
+
     async def async_step_result(self, user_input=None):
         outcome = self.outcome or {'valid': False, 'reasons': ['setup_rejected'], 'missing': []}
+        language = flow_language(self)
         if outcome['valid']:
             if user_input is not None:
                 return await self.finish()
+            texts = await self.hass.async_add_executor_job(option_texts, language, 'result_text')
+            checked, others = self.planned_devices(outcome)
+            lines = [texts['planned' if planned else 'unplanned'].format(name=name) for name, planned in checked]
+            lines += [texts[reason].format(name=name) for name, reason in others]
             return self.async_show_form(step_id='result', last_step=True, data_schema=vol.Schema({}),
-                                        description_placeholders={'devices': self.device_names() or '–'})
-        text = await self.hass.async_add_executor_job(reason_text, flow_language(self), outcome)
+                                        description_placeholders={'devices': '\n'.join('- ' + line for line in lines)
+                                                                  or '- ' + texts['no_devices']})
+        names = {name: ', '.join(self.resource_names(resource))
+                 for name, resource in zip(outcome.get('missing') or (), outcome.get('missing_resources') or ())}
+        text = await self.hass.async_add_executor_job(reason_text, language, outcome, names)
         from .menus import show_menu
         return await show_menu(self, self.translation_section, 'result_failed', self.fix_steps(),
                                placeholders={'reasons': text})
@@ -531,8 +637,21 @@ class GuidedSetupMixin:
     async def async_step_result_failed(self, user_input=None):
         return await self.async_step_result()
 
+    async def async_step_retry(self, user_input=None):
+        """"Noch einmal versuchen": write and plan again with the same answers."""
+        self.apply_task = None
+        return await self.async_step_apply()
+
+    async def async_step_change(self, user_input=None):
+        """"Angaben ändern": the topics of the setup."""
+        from .menus import show_menu
+        return await show_menu(self, self.translation_section, 'change', self.change_steps())
+
+    def change_steps(self):
+        return ['site', 'pv', 'tariff', 'result_failed']
+
     def fix_steps(self):
-        return ['site', 'has_pv', 'tariff', 'summary', 'finish']
+        return ['retry', 'change', 'finish']
 
     async def async_step_finish(self, user_input=None):
         return await self.finish()
@@ -618,8 +737,10 @@ def selector_label(language, key, option):
     return texts.get(option) or english.get(option) or option
 
 
-def reason_text(language, outcome):
-    """The reasons of a failed check as plain lines (file access: executor)."""
+def reason_text(language, outcome, names=None):
+    """The reasons of a failed check as plain lines (file access: executor).
+
+    ``names`` gives the devices without instructions the names the user knows them by."""
     english = _translations('en')['config']['error']
     texts = _translations(language).get('config', {}).get('error', {})
     lines = []
@@ -627,7 +748,8 @@ def reason_text(language, outcome):
         key = 'reason_' + reason
         line = texts.get(key) or english.get(key) or reason
         if reason == 'devices_without_instructions':
-            line = line.replace('{devices}', ', '.join(outcome.get('missing') or ()))
+            line = line.replace('{devices}', ', '.join(dict.fromkeys(
+                (names or {}).get(name) or name for name in outcome.get('missing') or ())))
         lines.append('- ' + line)
     if outcome.get('detail'):
         lines.append('- EOS: ' + str(outcome['detail'])[:300])
@@ -638,9 +760,11 @@ def reason_text(language, outcome):
 class _Pending:
     """A device of the first setup; it becomes a subentry when the entry is created."""
 
-    def __init__(self, index, subentry_type, title, data, unique_id):
+    def __init__(self, index, subentry_type, title, data, unique_id, device_id=None):
         self.subentry_id, self.subentry_type, self.title, self.unique_id = f'pending{index}', subentry_type, title, unique_id
         self.data = MappingProxyType(data)
+        # The HA device it was found as; offered again once the device is removed from the setup.
+        self.device_id = device_id
 
 
 class _SetupEntry:
@@ -663,6 +787,8 @@ class _SetupEntry:
 
 class _Embedded:
     setup_entry = None
+    # One page per device (``async_step_quick``).
+    quick = True
 
     def _get_entry(self):
         return self.setup_entry
@@ -699,21 +825,24 @@ class SetupAppliance(_Embedded, ApplianceFlow):
 
 
 EMBEDDED = {STORAGE: SetupStorage, VEHICLE: SetupVehicle, APPLIANCE: SetupAppliance}
-# Questions of the first setup after the PV, in this order: "Hast du einen Batteriespeicher?", "… ein E-Auto?",
-# "Gibt es Geräte, die EOS zeitlich verschieben darf?"; each with "Noch einen?" after a device was added.
-DEVICE_QUESTIONS = (STORAGE, VEHICLE, APPLIANCE)
+# Kinds of devices on the list of the first setup, in this order.
+DEVICE_KINDS = (STORAGE, VEHICLE, APPLIANCE)
+MANUAL_PREFIX = 'manual_'
 
 
 class FirstSetupDevicesMixin:
-    """Devices of the first setup through the forms of the integration page."""
+    """Devices of the first setup: one list for all kinds, then one page per ticked device."""
 
     pending = None
     inner = None
     suggestions = None
-    # Found devices per kind (``flow/detect.py``) once the pick list was shown, and those still to add.
+    # Found devices by their key (``flow/detect.py``) while the list is shown, and those still to add.
     found = None
+    found_texts = None
     queue = None
-    added_devices = None
+    counter = 0
+    # Found devices the list has shown: preselected only the first time, never again after a change.
+    offered = frozenset()
 
     def global_values(self):
         raise NotImplementedError
@@ -721,81 +850,53 @@ class FirstSetupDevicesMixin:
     def __getattr__(self, name):
         if name.startswith('async_step_'):
             step = name[len('async_step_'):]
-            for kind in DEVICE_QUESTIONS:
-                for question in (f'has_{kind}', f'more_{kind}'):
-                    if step == question:
-                        return partial(self.ask_device, kind, question.startswith('more'))
-                    if step == question + '_no':
-                        return partial(self.next_question, kind)
-                if step == f'found_{kind}':
-                    return partial(self.picked, kind)
             for kind, cls in EMBEDDED.items():
                 prefix = kind + '_'
                 if step.startswith(prefix) and step[len(prefix):] in cls.STEPS:
                     return partial(self.embedded_step, kind, step[len(prefix):])
         raise AttributeError(name)
 
-    def device_names(self):
-        return ', '.join(subentry.title for subentry in (self.pending or {}).values())
+    def of_kind(self, *kinds):
+        return [subentry for subentry in (self.pending or {}).values() if subentry.subentry_type in kinds]
 
-    def topologies(self):
-        return [subentry.data.get('topology', 'separate') for subentry in (self.pending or {}).values()
-                if subentry.subentry_type == STORAGE]
+    def asks_grid_fee(self):
+        return bool(self.of_kind(STORAGE, VEHICLE))
 
     async def after_pv(self):
-        return await self.ask_device(DEVICE_QUESTIONS[0])
+        return await self.async_step_devices()
 
-    async def ask_device(self, kind, more=False, user_input=None):
-        """The question for one kind of device: add one (its pages follow) or go on.
+    async def async_step_devices(self, user_input=None):
+        """What Home Assistant knows, of every kind, to tick; and one entry per kind to add a device by hand."""
+        if user_input is not None and self.found is not None:
+            chosen = [value for value in user_input.get('devices') or () if isinstance(value, str)]
+            self.queue = [(row.kind, row) for key, row in self.found.items() if key in chosen]
+            self.queue += [(kind, False) for kind in DEVICE_KINDS if MANUAL_PREFIX + kind in chosen]
+            self.found = None
+            return await self.go_on()
+        found = await self.new_inner(STORAGE).detected()
+        rows = [row for kind in DEVICE_KINDS for row in found.get(kind, ())]
+        self.found = {row.key: row for row in rows}
+        texts = self.found_texts = await self.hass.async_add_executor_job(option_texts, flow_language(self), 'detected')
+        from .subentry_flows import found_label
+        options = [selector.SelectOptionDict(value=row.key, label=found_label(self.hass, row, texts, True)) for row in rows]
+        options += [selector.SelectOptionDict(value=MANUAL_PREFIX + kind, label=texts[MANUAL_PREFIX + kind])
+                    for kind in DEVICE_KINDS]
+        preselected = [row.key for row in rows if row.confidence == 'high' and row.key not in self.offered]
+        self.offered = self.offered | set(self.found)
+        names = ', '.join(subentry.title for subentry in (self.pending or {}).values())
+        note = texts['added'].format(devices=names) if names else texts['found' if rows else 'nothing_found']
+        return self.async_show_form(step_id='devices', last_step=False, description_placeholders={'found': note},
+                                    data_schema=vol.Schema({
+            vol.Optional('devices', default=preselected):
+                selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=options, multiple=True, mode=selector.SelectSelectorMode.LIST))}))
 
-        The first time, devices Home Assistant knows are offered as a list to tick instead.
-        """
-        from .menus import show_menu
-        if self.found is None:
-            self.found, self.queue = {}, {}
-        if not more and kind not in self.found:
-            rows = (await self.new_inner(kind).detected())[kind]
-            self.found[kind] = {row.key: row for row in rows}
-            if rows:
-                manual = await self.hass.async_add_executor_job(option_text, flow_language(self), 'detected', MANUAL)
-                options = [selector.SelectOptionDict(value=row.key, label=row.name) for row in rows]
-                options.append(selector.SelectOptionDict(value=MANUAL, label=manual))
-                return self.async_show_form(step_id=f'found_{kind}', last_step=False, data_schema=vol.Schema({
-                    vol.Optional('devices', default=[row.key for row in rows if row.confidence == 'high']):
-                        selector.SelectSelector(selector.SelectSelectorConfig(
-                            options=options, multiple=True, mode=selector.SelectSelectorMode.LIST))}))
-        question = f"{'more' if more else 'has'}_{kind}"
-        names = ', '.join(subentry.title for subentry in (self.pending or {}).values() if subentry.subentry_type == kind)
-        return await show_menu(self, 'config', question, [f'{kind}_user', f'{question}_no'],
-                               placeholders={'devices': names or '–'})
-
-    async def picked(self, kind, user_input=None):
-        """The ticked devices are added one after the other, then one by hand if that was ticked."""
-        if user_input is None or kind not in (self.found or {}):
-            return await self.ask_device(kind)
-        chosen = [value for value in user_input.get('devices') or () if isinstance(value, str)]
-        self.queue[kind] = [*(self.found[kind][key] for key in chosen if key in self.found[kind]),
-                            *((False,) if MANUAL in chosen else ())]
-        return await self.go_on(kind)
-
-    async def go_on(self, kind):
-        """The next ticked device, else "Noch einen?" (or on to the next question when none was added)."""
-        queue = (self.queue or {}).get(kind)
-        if queue:
-            return await self.embedded_step(kind, 'user', seed=queue.pop(0))
-        if not self.added(kind) and kind in (self.found or {}) and self.found[kind] and kind in (self.queue or {}):
-            # Nothing ticked: no such device.
-            return await self.next_question(kind)
-        return await self.ask_device(kind, self.added(kind))
-
-    async def next_question(self, kind, user_input=None):
-        following = DEVICE_QUESTIONS.index(kind) + 1
-        if following < len(DEVICE_QUESTIONS):
-            return await self.ask_device(DEVICE_QUESTIONS[following])
+    async def go_on(self):
+        """The page of the next ticked device, else on to the price of electricity."""
+        if self.queue:
+            kind, seed = self.queue.pop(0)
+            return await self.embedded_step(kind, 'user', seed=seed)
         return await self.async_step_tariff()
-
-    def added(self, kind):
-        return any(subentry.subentry_type == kind for subentry in (self.pending or {}).values())
 
     def new_inner(self, kind):
         """The device flow of the integration page for one device of this setup."""
@@ -805,8 +906,10 @@ class FirstSetupDevicesMixin:
         inner.context = {'source': 'user', 'language': flow_language(self)}
         inner.setup_entry = _SetupEntry(self)
         inner.suggestions = self.suggestions
+        inner.found_texts = self.found_texts
         # A device with a plugin that talks to it directly keeps no entity in the setup: it is left out by its id.
-        inner.added_devices = frozenset(self.added_devices or ())
+        inner.added_devices = frozenset(subentry.device_id for subentry in (self.pending or {}).values()
+                                        if subentry.device_id)
         if kind == STORAGE and not self.has_pv():
             # Without PV there is nothing to share a device with.
             inner.topology = 'separate'
@@ -816,29 +919,84 @@ class FirstSetupDevicesMixin:
         cls = EMBEDDED[kind]
         if step == 'user' and (user_input is None or not isinstance(self.inner, cls)):
             self.inner = self.new_inner(kind)
-            # A ticked device fills the pages; False: added by hand (the list was shown already).
+            # A ticked device fills the page; False: added by hand (the list was shown already).
             self.inner.seed = seed
         if not isinstance(self.inner, cls):
             # A page of a device that is no longer being added (e.g. the browser went back).
-            return await self.ask_device(kind, self.added(kind))
+            return await self.go_on()
         result = await getattr(self.inner, f'async_step_{step}')(user_input)
         if result['type'] == 'create_entry':
-            index = len(self.pending)
-            self.pending[f'pending{index}'] = _Pending(index, kind, result['title'], dict(result['data']),
-                                                       result.get('unique_id'))
-            if self.inner.seed:
-                self.added_devices = {*(self.added_devices or ()), self.inner.seed.device_id}
+            self.counter += 1
+            seed = self.inner.seed
+            self.pending[f'pending{self.counter}'] = _Pending(
+                self.counter, kind, result['title'], dict(result['data']), result.get('unique_id'),
+                seed.device_id if seed else None)
             self.inner = None
-            return await self.go_on(kind)
+            return await self.go_on()
         if result['type'] == 'abort':
             self.inner = None
-            return await self.go_on(kind)
+            return await self.go_on()
         if result['type'] == 'menu':
             return self.async_show_menu(step_id=f"{kind}_{result['step_id']}",
                                         menu_options={f'{kind}_{key}': label for key, label in result['menu_options'].items()},
                                         description_placeholders=result.get('description_placeholders'))
         return self.async_show_form(step_id=f"{kind}_{result['step_id']}", last_step=False, data_schema=result.get('data_schema'),
                                     errors=result.get('errors'), description_placeholders=result.get('description_placeholders'))
+
+    async def async_step_remove_devices(self, user_input=None):
+        """Take devices out of the setup again; to change one it is removed and added again."""
+        if user_input is not None:
+            for key in user_input.get('devices') or ():
+                self.pending.pop(key, None)
+            return await self.async_step_change()
+        options = [selector.SelectOptionDict(value=key, label=subentry.title) for key, subentry in self.pending.items()]
+        return self.async_show_form(step_id='remove_devices', last_step=False, data_schema=vol.Schema({
+            vol.Optional('devices', default=[]): selector.SelectSelector(selector.SelectSelectorConfig(
+                options=options, multiple=True, mode=selector.SelectSelectorMode.LIST))}))
+
+    def change_steps(self):
+        return ['site', 'pv', 'devices', *(('remove_devices',) if self.pending else ()), 'tariff', 'result_failed']
+
+    # What the summary and the result say about the devices ---------------------------------------
+    def device_lines(self, texts):
+        from ..energy.control.devices import REGISTRIES
+        from .device_pages import current_style
+        lines = []
+        for subentry in (self.pending or {}).values():
+            data = subentry.data
+            if subentry.subentry_type == STORAGE:
+                factory = REGISTRIES['battery'].get(data.get('plugin'))
+                style = current_style(factory, data.get('parameters') or {}) if factory is not None else None
+                key = 'device_storage_observe' if style is not None and style.key == 'observe' else 'device_storage'
+                lines.append(texts[key].format(name=subentry.title, size=f"{data.get('capacity_wh', 0) / 1000:g}"))
+            elif subentry.subentry_type == VEHICLE:
+                key = 'device_vehicle_none' if data.get('wallbox_type', 'none') == 'none' else 'device_vehicle'
+                lines.append(texts[key].format(name=subentry.title, size=f"{data.get('capacity_wh', 0) / 1000:g}"))
+            else:
+                lines.append(texts['device_appliance'].format(name=subentry.title))
+        return lines
+
+    def resource_names(self, resource):
+        battery = self.site_options().get('battery_resource')
+        if resource == battery:
+            return [subentry.title for subentry in self.of_kind(STORAGE)] or [resource]
+        return [subentry.title for subentry in self.of_kind(VEHICLE) if subentry.data.get('resource') == resource] \
+            or [resource]
+
+    def planned_devices(self, outcome):
+        planned = set(outcome.get('planned') or ())
+        battery = self.site_options().get('battery_resource')
+        checked = [(subentry.title, battery in planned) for subentry in self.of_kind(STORAGE)]
+        others = []
+        for subentry in self.of_kind(VEHICLE):
+            if subentry.data.get('wallbox_type', 'none') == 'none':
+                # EOS knows no vehicle without a wallbox: it is shown, never planned.
+                others.append((subentry.title, 'no_wallbox'))
+            else:
+                checked.append((subentry.title, subentry.data.get('resource') in planned))
+        # Appliances are planned by the running integration when a run is asked for.
+        others += [(subentry.title, 'on_request') for subentry in self.of_kind(APPLIANCE)]
+        return checked, others
 
     def subentries_data(self):
         return [{'subentry_type': subentry.subentry_type, 'title': subentry.title, 'unique_id': subentry.unique_id,

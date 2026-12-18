@@ -136,10 +136,9 @@ def test_an_empty_optional_entity_is_accepted_and_stays_empty():
     assert fields['status'][1]('') == ''
     with pytest.raises(vol.Invalid):
         fields['power'][1]('')
-    values = plugin_input(factory, {'power': 'sensor.ev_w', 'enable': 'switch.ev', 'current': 'number.ev_a',
-                                    'phases': 'sensor.ev_phases', 'phase_switching': False, 'plugged': 'binary_sensor.ev',
-                                    'advanced': {}})
-    assert (values['status'], values['soc'], values['phase_feedback']) == ('', '', '')
+    values = plugin_input(factory, {'power': 'sensor.ev_w', 'plugged': 'binary_sensor.ev', 'advanced': {}})
+    # Without the entities it is controlled with the wallbox is only measured: they stay empty too.
+    assert [values[key] for key in ('status', 'soc', 'phase_feedback', 'enable', 'current', 'phases')] == [''] * 6
     # A collapsed section the browser did not send keeps what was stored.
     assert 'phase_feedback' not in plugin_input(factory, {'power': 'sensor.ev_w'})
     checked = configured(factory, values)

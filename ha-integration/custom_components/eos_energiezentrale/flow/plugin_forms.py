@@ -91,10 +91,13 @@ def _marker(field, value):
     return (vol.Required if field.required else vol.Optional)(field.key, description=description)
 
 
-def plugin_fields(factory, supplied=None, shown=None, suggestions=None):
+def plugin_fields(factory, supplied=None, shown=None, suggestions=None, hidden=(), exists=None, extra=None):
     """Form fields of a plugin's configuration, prefilled with ``supplied``, ``suggestions`` or the defaults.
 
-    ``shown`` limits the form to some fields of the plugin (a device page); default all.
+    ``shown`` limits the form to some fields of the plugin (a device page); default all. ``hidden`` are
+    collapsed as well. With ``exists`` (entity id -> bool) the default entity of a plugin is prefilled only
+    if this Home Assistant has it: the ids of another installation are no help. ``extra`` are further fields
+    of the collapsed section.
     """
     supplied = supplied or {}
     suggestions = suggestions or {}
@@ -103,21 +106,24 @@ def plugin_fields(factory, supplied=None, shown=None, suggestions=None):
     fields, section_fields = {}, {}
     for field in factory.configuration if shown is None else shown:
         value = supplied.get(field.key, field.default)
+        if field.kind == 'entity' and exists is not None and field.key not in supplied and value and not exists(value):
+            value = ''
         if value in (None, '') and suggestions.get(field.key):
             value = suggestions[field.key]
         if field.kind == 'json':
             text = json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value or '')
             section_fields[vol.Required(field.key, default=text)] = _control(factory, field)
-        elif collapsed(field):
+        elif collapsed(field, hidden):
             section_fields[_marker(field, value)] = _control(factory, field)
         else:
             fields[_marker(field, value)] = _control(factory, field)
+    section_fields.update(extra or {})
     if section_fields:
         fields[vol.Optional(ADVANCED, default={})] = section(vol.Schema(section_fields), {'collapsed': True})
     return fields
 
 
-def plugin_input(factory, user_input, shown=None):
+def plugin_input(factory, user_input, shown=None, hidden=()):
     """The plugin parameters of a submitted form; an empty optional field is empty, not its default.
 
     A section the browser did not send leaves its fields as they were.
@@ -126,7 +132,7 @@ def plugin_input(factory, user_input, shown=None):
     section_values = user_input.get(ADVANCED) or {}
     values = {}
     for field in factory.configuration if shown is None else shown:
-        inside = collapsed(field)
+        inside = collapsed(field, hidden)
         source = section_values if inside else user_input
         if field.key in source:
             values[field.key] = source[field.key]
@@ -143,7 +149,7 @@ def _passes_type_check(field, value):
     return True
 
 
-def plugin_field_errors(factory, values, error, shown=None):
+def plugin_field_errors(factory, values, error, shown=None, hidden=()):
     """Form errors for a rejected plugin configuration, on the field it names where possible.
 
     ``shown`` are the fields of the page; an error of a field elsewhere is a form error.
@@ -155,7 +161,7 @@ def plugin_field_errors(factory, values, error, shown=None):
     victron = factory.info.identifier == 'victron_modbus'
     if shown is not None and field.key not in {row.key for row in shown}:
         return {'base': 'victron_' + field.key if victron else 'other_page_invalid'}
-    if collapsed(field):
+    if collapsed(field, hidden):
         # The section of the field does not show errors of its own.
         return {'base': 'victron_' + field.key if victron and field.kind != 'json' else 'advanced_invalid'}
     if victron:
@@ -168,14 +174,15 @@ def plugin_field_errors(factory, values, error, shown=None):
     return {field.key: 'value_rejected'}
 
 
-def page_errors(factory, values, shown):
+def page_errors(factory, values, shown, hidden=()):
     """Errors of the fields of one page on their own, before the whole device can be checked."""
     for field in shown:
         value = values.get(field.key, field.default)
         if value in (None, '') and not field.required:
             continue
         if value in (None, '') or not _passes_type_check(field, value):
-            return plugin_field_errors(factory, values, PluginParameterError('Invalid ' + field.key, field.key), shown)
+            return plugin_field_errors(factory, values, PluginParameterError('Invalid ' + field.key, field.key), shown,
+                                       hidden)
     return {}
 
 
