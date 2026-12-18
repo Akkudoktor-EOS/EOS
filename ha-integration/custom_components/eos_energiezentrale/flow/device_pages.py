@@ -24,6 +24,8 @@ import re
 
 from homeassistant.helpers import entity_registry as er
 
+from ..const import DOMAIN
+
 # Fields of the control page; every other field is read on the measurements page.
 CONTROL_KEYS = frozenset({
     'mode', 'charge_limit', 'discharge_limit', 'pv_limit', 'grid_charge', 'grid_discharge', 'grid_charge_supported',
@@ -318,13 +320,17 @@ def _text(entity_id, attributes):
 
 
 def candidates(hass, platforms=()):
-    """Entity ids to suggest from: those of ``platforms`` when Home Assistant has any, else all."""
+    """Entity ids to suggest from: those of ``platforms`` when Home Assistant has any, else all.
+
+    Never the entities of this integration: its sensors show what the setup computes, no measurement of a device."""
     registry = er.async_get(hass)
+    own = {entry.entity_id for entry in registry.entities.values() if entry.platform == DOMAIN}
     if platforms:
-        chosen = sorted(entry.entity_id for entry in registry.entities.values() if entry.platform in platforms)
+        chosen = sorted(entry.entity_id for entry in registry.entities.values()
+                        if entry.platform in platforms and entry.entity_id not in own)
         if chosen:
             return chosen
-    return sorted({*(entry.entity_id for entry in registry.entities.values()), *hass.states.async_entity_ids()})
+    return sorted({*(entry.entity_id for entry in registry.entities.values()), *hass.states.async_entity_ids()} - own)
 
 
 def _fit(hint, attributes, text):
@@ -457,6 +463,8 @@ def best_entity(hass, hint, domains, pool, taken=(), own=Affinity(), foreign=Aff
         if entity_id in taken or entity_id.split('.', 1)[0] not in domains:
             continue
         entry = registry.async_get(entity_id)
+        if entry is not None and entry.platform == DOMAIN:
+            continue
         if storage and entry is not None and (entry.device_id in consumers or entry.platform in CAR_PLATFORMS
                                               or entry.platform in PHONE_PLATFORMS):
             continue

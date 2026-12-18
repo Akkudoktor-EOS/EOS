@@ -53,7 +53,7 @@ die veröffentlichten Abschnitte übernimmt die CI aus dem letzten stabilen Rele
 
 ### Bugfixes
 
-- Einrichtung: Geräte und Sensoren der Energiezentrale selbst werden beim Hinzufügen nicht mehr als „gefunden“ angeboten. Vorher erschien das schon eingerichtete E-Auto noch einmal als „E-Auto an der Wallbox“ (und als Wallbox), weil sein Gerät das Modell der Wallbox trägt.
+- Einrichtung: Geräte und Sensoren der Energiezentrale selbst werden beim Hinzufügen nicht mehr als „gefunden“ angeboten. Vorher erschien das schon eingerichtete E-Auto noch einmal als „E-Auto an der Wallbox“ (und als Wallbox), weil sein Gerät das Modell der Wallbox trägt. Ebenso schlagen die Seiten die eigenen Sensoren der Energiezentrale nicht mehr als Messwert für ein Gerät oder das Haus vor.
 - Einrichtung: Ein Tesla, den TeslaMate über MQTT meldet, wird jetzt als E-Auto erkannt, nicht mehr als Hausspeicher. Ladestand, Reichweite und „angesteckt“ sind schon ausgefüllt; das gilt für Geräte mit TeslaMate-Namen und für Sensoren, die nur „tesla“ im Namen tragen (ohne Gerät, dann mit Rückfrage). Ein Powerwall-Speicher und ein Tesla-Wall-Connector bleiben, was sie sind.
 - E-Auto-Schritt: Die Liste der Fahrzeuge in EOS wird jetzt mit der in den Optionen eingestellten Wartezeit gelesen (vorher fest 5 Sekunden). Bleibt EOS stumm, zeigt die Einrichtung eine Meldung mit „Noch einmal versuchen“; es wird nichts gespeichert und in EOS kein neues Fahrzeug angelegt, auch nicht auf der Schnellseite der ersten Einrichtung, wenn EOS schon ein unbenutztes Fahrzeug hat. Ein schon gespeichertes Fahrzeug behält seine EOS-Kennung.
 - Optionen, Verbindung: Die Speicher-Auswahl liest EOS ebenfalls mit der eingestellten Wartezeit.
