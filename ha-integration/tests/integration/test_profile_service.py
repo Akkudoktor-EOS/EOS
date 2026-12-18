@@ -2,6 +2,9 @@
 profile is copied for the one device that edits it, and the read mode saves like the storage limits do."""
 import asyncio
 from copy import deepcopy
+import io
+import json
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -32,8 +35,18 @@ HEAT_PUMP = {'preset': None, 'delivery_temperature_c': 35.0, 'defrost': {'mode':
     'thermal_max_points': [{'outdoor_temperature_c': 7, 'delivery_temperature_c': 35, 'thermal_power_w': 6000}]}}
 
 
-def http_error(code):
-    return HTTPError('http://eos-test/private', code, 'private body', {}, None)
+def http_error(code, detail=None):
+    """An HTTP error of EOS; with ``detail`` its problem document carries that message."""
+    body = io.BytesIO(json.dumps({'title': 'Refused', 'detail': detail}).encode()) if detail is not None else None
+    return HTTPError('http://eos-test/private', code, 'private body', {}, body)
+
+
+FIXTURES = Path(__file__).parents[1] / 'fixtures' / 'eos_profiles'
+
+
+def packaged(kind, name):
+    """A profile document as EOS main ships it (an unchanged copy, tests/fixtures/eos_profiles)."""
+    return json.loads((FIXTURES / kind / f'{name}.json').read_text(encoding='utf-8'))
 
 
 class FakeEOS:
@@ -54,10 +67,14 @@ class FakeEOS:
         self.calls, self.fail = [], {}
         self.persisted = 0
         self.schemas = deepcopy(SCHEMAS)
+        # What a deleted user profile of a packaged name falls back to.
+        self.package_documents = {kind: {name: deepcopy(document) for name, (document, source) in store.items() if source == 'package'}
+                                  for kind, store in self.profiles.items()}
 
     def ship_vehicle_standard(self):
         """Make this EOS one that ships ``generic-ev`` (from PR 1750 on): the profile, its schema field, the vehicle on it."""
         self.profiles['battery']['generic-ev'] = (deepcopy(EV), 'package')
+        self.package_documents['battery']['generic-ev'] = deepcopy(EV)
         self.schemas['battery']['properties']['efficiency_reference_capacity_wh'] = {
             'anyOf': [{'type': 'integer', 'exclusiveMinimum': 0}, {'type': 'null'}]}
         self.devices['electric_vehicles']['ev1'] = {'device_id': 'ev1', 'battery_profile': 'generic-ev', 'profile_adjustment': {}}
@@ -96,7 +113,17 @@ class FakeEOS:
         if method == 'PUT':
             if payload.get('battery_model') == 'EOS refuses this':
                 raise http_error(422)
+            if payload.get('battery_model') == 'EOS explains this':
+                raise http_error(422, 'efficiency values must be in the range (0, 1]\n' + 'x' * 900 + '\x00')
             store[name] = (deepcopy(payload), 'user')
+        if method == 'DELETE':
+            if store[name][1] == 'package':
+                raise http_error(409, 'packaged')
+            if name in self.package_documents[kind]:
+                store[name] = (deepcopy(self.package_documents[kind][name]), 'package')
+            else:
+                del store[name]
+            return {'name': name, 'source': 'package', 'packaged': True} if name in store else None
         return deepcopy(store[name][0])
 
     def packaged(self, kind):
@@ -482,9 +509,270 @@ class VehicleStandardTests(ProfileServiceCase):
         self.assertEqual([call[1] for call in self.eos.writes() if call[1].startswith('/v1/profile')], [])
 
 
+class EstimateTests(ProfileServiceCase):
+    """The curve a known efficiency leads to, with the packaged vehicle profile of EOS main and two vehicles."""
+
+    def setUp(self):
+        super().setUp()
+        self.eos.profiles['battery']['generic-ev'] = (packaged('battery', 'generic-ev'), 'package')
+        self.eos.package_documents['battery']['generic-ev'] = packaged('battery', 'generic-ev')
+        self.eos.devices['electric_vehicles'] = {
+            'ev1': {'device_id': 'ev1', 'battery_profile': 'generic-ev', 'effective_nominal_capacity_wh': 60000.0,
+                    'effective_max_charge_power_w': 11000.0, 'effective_max_discharge_power_w': 0.0, 'profile_adjustment': {'charge_efficiency': 0.94}},
+            'ev2': {'device_id': 'ev2', 'battery_profile': 'generic-ev', 'effective_nominal_capacity_wh': 40000.0,
+                    'effective_max_charge_power_w': 7400.0, 'effective_max_discharge_power_w': 0.0, 'profile_adjustment': {}}}
+
+    async def estimate(self, device_id, values, **more):
+        document = (await self.document('electric_vehicle', device_id))['document']
+        return await self.ask(op='estimate', device_type='electric_vehicle', device_id=device_id, document=document, values=values, **more)
+
+    async def test_94_percent_of_an_11_kw_vehicle_is_87_65_percent_at_2_3_kw_and_the_profile_api_stays_at_85_8(self):
+        shown = await self.document('electric_vehicle', 'ev1')
+        self.assertEqual(shown['device']['overrides'], {'charge_efficiency': 0.94})
+        answer = await self.estimate('ev1', {'charge_efficiency': 0.94})
+        charge = answer['estimates']['charge_efficiency']
+        self.assertEqual((answer['status'], charge['mode']), ('available', 'scaled'))
+        self.assertAlmostEqual(charge['y'][charge['x'].index(0.046)] * 100, 87.65, places=2)
+        # What the profile API delivers is the curve before the adjustment of the device.
+        document = shown['document']
+        self.assertEqual(document['charge_efficiency']['efficiency'][document['charge_efficiency']['c_rate'].index(0.046)], 0.858)
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_a_second_vehicle_without_a_known_efficiency_keeps_the_profile_value(self):
+        self.assertEqual((await self.estimate('ev2', {}))['estimates'], {})
+        # The estimate of the first vehicle changed nothing for the second one.
+        await self.estimate('ev1', {'charge_efficiency': 0.94})
+        second = await self.estimate('ev2', {'charge_efficiency': 0.9})
+        self.assertAlmostEqual(second['estimates']['charge_efficiency']['reference'], 7400 / 50000)
+        self.assertEqual(self.eos.devices['electric_vehicles']['ev2']['profile_adjustment'], {})
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_the_estimate_follows_the_curve_the_person_is_editing_not_the_stored_one(self):
+        document = (await self.document('electric_vehicle', 'ev1'))['document']
+        document['charge_efficiency']['efficiency'] = [0.7, 0.8, 0.85, 0.9]
+        answer = await self.ask(op='estimate', device_type='electric_vehicle', device_id='ev1', document=document, values={'charge_efficiency': 0.94})
+        charge = answer['estimates']['charge_efficiency']
+        self.assertAlmostEqual(charge['y'][charge['x'].index(0.22)], 0.94)
+        self.assertAlmostEqual(charge['base'], 0.9)
+
+    async def test_an_estimate_of_a_device_that_is_gone_or_with_wrong_values_is_refused(self):
+        document = (await self.document('electric_vehicle', 'ev1'))['document']
+        self.assertEqual(await self.ask(op='estimate', device_type='electric_vehicle', device_id='nobody', document=document, values={}),
+                         {'status': 'rejected', 'reason': 'device_missing'})
+        for values in ({'charge_efficiency': 1.5}, {'charge_efficiency': 0}, {'charge_efficiency': True}, {'dc_to_ac_efficiency': 0.9}, {'x': 1}, []):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                await self.ask(op='estimate', device_type='electric_vehicle', device_id='ev1', document=document, values=values)
+
+
+class SingleValueTests(ProfileServiceCase):
+    """A known efficiency lives in ``profile_adjustment``; removing it brings the curve of the profile back."""
+
+    def adjustment(self, device_id='bat_a'):
+        return self.eos.devices['batteries'][device_id]['profile_adjustment']
+
+    async def single(self, **values):
+        return await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'profile': 'generic-lfp',
+                                                  'base': {'profile': 'generic-lfp', 'revision': None}, **values})
+
+    async def test_a_single_value_alone_is_stored_in_the_adjustment_and_no_profile_is_written(self):
+        answer = await self.single(**{'set': {'charge_efficiency': 0.94}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'generic-lfp', 'created': False})
+        self.assertEqual(self.adjustment()['charge_efficiency'], 0.94)
+        self.assertEqual([call[1] for call in self.eos.writes()], ['/v1/config/devices/batteries/bat_a/profile_adjustment/charge_efficiency', '/v1/config/file'])
+        self.assertEqual(self.adjustment('bat_b')['charge_efficiency'], 0.92)
+
+    async def test_removing_the_single_value_brings_the_curve_back(self):
+        answer = await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_b', 'profile': 'generic-lfp',
+                                                    'base': {'profile': 'generic-lfp', 'revision': None}, 'clear': ['charge_efficiency']})
+        self.assertEqual(answer['status'], 'saved')
+        self.assertEqual((self.adjustment('bat_b')['charge_efficiency'], self.adjustment('bat_b')['discharge_efficiency']), (None, 0.9))
+
+    async def test_values_and_a_removal_can_be_saved_together_but_not_for_the_same_field(self):
+        answer = await self.single(**{'set': {'discharge_efficiency': 0.93}, 'clear': ['charge_efficiency']})
+        self.assertEqual(answer['status'], 'saved')
+        self.assertEqual((self.adjustment()['charge_efficiency'], self.adjustment()['discharge_efficiency']), (None, 0.93))
+        with self.assertRaises(ValueError):
+            await self.single(**{'set': {'charge_efficiency': 0.9}, 'clear': ['charge_efficiency']})
+
+    async def test_ac_charging_of_an_inverter_is_switched_off_with_zero_and_nothing_else_accepts_zero(self):
+        base = {'op': 'save', 'device_type': 'inverter', 'device_id': 'inv1', 'profile': 'generic-hybrid', 'base': {'profile': 'generic-hybrid', 'revision': None}}
+        answer = await self.service.async_request({**base, 'set': {'ac_to_dc_efficiency': 0}})
+        self.assertEqual(answer['status'], 'saved')
+        self.assertEqual(self.eos.devices['inverters']['inv1']['profile_adjustment']['ac_to_dc_efficiency'], 0)
+        with self.assertRaises(ValueError):
+            await self.service.async_request({**base, 'set': {'dc_to_ac_efficiency': 0}})
+        # Removing the zero brings the curve, and AC charging, back.
+        answer = await self.service.async_request({**base, 'clear': ['ac_to_dc_efficiency']})
+        self.assertEqual((answer['status'], self.eos.devices['inverters']['inv1']['profile_adjustment']['ac_to_dc_efficiency']), ('saved', None))
+
+    async def test_a_value_saved_with_an_edited_curve_goes_with_the_copy_of_the_profile(self):
+        document = deepcopy(LFP)
+        document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
+        answer = await self.save(document, name='bat_a-lfp', **{'set': {'charge_efficiency': 0.95}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'bat_a-lfp', 'created': True})
+        self.assertEqual((self.eos.devices['batteries']['bat_a']['battery_profile'], self.adjustment()['charge_efficiency']), ('bat_a-lfp', 0.95))
+
+    async def test_a_value_eos_refuses_is_reported_with_its_message_and_the_profile_stays_stored(self):
+        original = self.eos.request
+
+        def request(url, *, method='GET', payload=None, **more):
+            if method == 'PUT' and url.endswith('/profile_adjustment/charge_efficiency'):
+                raise http_error(422, 'charge_efficiency must be greater than 0')
+            return original(url, method=method, payload=payload, **more)
+        with patch('custom_components.eos_energiezentrale.energy.adapters.eos_profiles.request', request):
+            document = deepcopy(LFP)
+            document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
+            answer = await self.save(document, name='bat_a-lfp', **{'set': {'charge_efficiency': 0.95}})
+        self.assertEqual(answer, {'status': 'partial', 'profile': 'bat_a-lfp', 'created': True, 'detail': 'charge_efficiency must be greater than 0'})
+        self.assertIn('bat_a-lfp', self.eos.profiles['battery'])
+        self.assertEqual(self.eos.persisted, 0)
+
+    async def test_an_eos_message_with_a_refused_curve_is_cleaned_and_cut(self):
+        answer = await self.save({**self.edited_for_message(), 'battery_model': 'EOS explains this'}, name='bat_a-lfp')
+        self.assertEqual((answer['status'], answer['reason']), ('rejected', 'eos_rejected'))
+        self.assertTrue(answer['detail'].startswith('efficiency values must be in the range (0, 1] xxx'))
+        self.assertLessEqual(len(answer['detail']), 600)
+        self.assertNotIn('\x00', answer['detail'])
+        self.assertNotIn('\n', answer['detail'])
+        self.assertEqual(self.eos.devices['batteries']['bat_a']['battery_profile'], 'generic-lfp')
+
+    def edited_for_message(self):
+        document = deepcopy(LFP)
+        document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
+        return document
+
+    async def test_a_refusal_without_a_message_carries_no_detail(self):
+        answer = await self.save({**self.edited_for_message(), 'battery_model': 'EOS refuses this'}, name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'rejected', 'reason': 'eos_rejected'})
+
+    async def test_a_copy_can_be_saved_reloaded_and_reset_to_the_package_version(self):
+        document = self.edited_for_message()
+        await self.save(document, name='bat_a-lfp', **{'set': {'charge_efficiency': 0.95}})
+        reloaded = await self.document('battery', 'bat_a')
+        self.assertEqual((reloaded['profile'], reloaded['entry']['source'], reloaded['document']['charge_efficiency']['efficiency']), ('bat_a-lfp', 'user', [0.9, 0.9, 0.9]))
+        self.assertEqual(reloaded['device']['overrides'], {'charge_efficiency': 0.95})
+        reset = await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'profile': 'generic-lfp',
+                                                  'base': {'profile': 'bat_a-lfp', 'revision': reloaded['revision']}, 'clear': ['charge_efficiency']})
+        self.assertEqual(reset, {'status': 'saved', 'profile': 'generic-lfp', 'created': False})
+        self.assertEqual((self.eos.devices['batteries']['bat_a']['battery_profile'], self.adjustment()['charge_efficiency']), ('generic-lfp', None))
+        self.assertEqual(self.eos.profiles['battery']['generic-lfp'], (LFP, 'package'))
+
+    async def test_another_profile_of_the_store_can_be_looked_at_before_it_is_chosen(self):
+        self.eos.profiles['battery']['legacy-flat'] = ({'battery_model': 'Flat', 'charge_efficiency': {'c_rate': [0, 1000], 'efficiency': [0.95, 0.95]}}, 'package')
+        shown = await self.ask(op='document', device_type='battery', device_id='bat_a', profile='legacy-flat')
+        self.assertEqual((shown['profile'], shown['document']['battery_model'], shown['device']['profile']), ('legacy-flat', 'Flat', 'generic-lfp'))
+        self.assertEqual(await self.ask(op='document', device_type='battery', device_id='bat_a', profile='gone'), {'status': 'rejected', 'reason': 'profile_unknown'})
+        self.assertEqual(self.eos.writes(), [])
+
+
+class SameNameTests(ProfileServiceCase):
+    """Saving a profile under its own name changes it for every device that uses the name: only after confirmation."""
+
+    def setUp(self):
+        super().setUp()
+        self.eos.profiles['battery']['shared'] = ({**LFP, 'battery_model': 'Shared'}, 'user')
+        for device in self.eos.devices['batteries'].values():
+            device['battery_profile'] = 'shared'
+
+    def edited(self):
+        document = deepcopy(self.eos.profiles['battery']['shared'][0])
+        document['charge_efficiency']['efficiency'] = [0.8, 0.8, 0.8]
+        return document
+
+    async def revision(self):
+        return (await self.document('battery', 'bat_a'))['revision']
+
+    async def same_name(self, **values):
+        return await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'document': self.edited(), 'name': 'shared',
+                                                  'base': {'profile': 'shared', 'revision': await self.revision()}, **values})
+
+    async def test_a_profile_other_devices_use_is_not_changed_without_confirmation(self):
+        answer = await self.same_name()
+        self.assertEqual(answer, {'status': 'rejected', 'reason': 'shared_unconfirmed'})
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_with_confirmation_it_changes_in_place_for_every_device_that_uses_it(self):
+        answer = await self.same_name(overwrite=True)
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'shared', 'created': False})
+        self.assertEqual(self.eos.profiles['battery']['shared'][0]['charge_efficiency']['efficiency'], [0.8, 0.8, 0.8])
+        self.assertEqual({device['battery_profile'] for device in self.eos.devices['batteries'].values()}, {'shared'})
+
+    async def test_the_user_profile_that_hides_a_packaged_one_is_confirmed_too_and_a_packaged_profile_alone_is_never_replaced(self):
+        self.eos.profiles['inverter']['generic-hybrid'] = ({**HYBRID, 'inverter_model': 'Mine'}, 'user')
+        base = {'op': 'save', 'device_type': 'inverter', 'device_id': 'inv1', 'document': {**HYBRID, 'inverter_model': 'Mine, edited'}, 'name': 'generic-hybrid',
+                'base': {'profile': 'generic-hybrid', 'revision': (await self.document('inverter', 'inv1'))['revision']}}
+        self.assertEqual(await self.service.async_request(base), {'status': 'rejected', 'reason': 'shared_unconfirmed'})
+        self.assertEqual((await self.service.async_request({**base, 'overwrite': True}))['status'], 'saved')
+        self.assertEqual(self.eos.profiles['inverter']['generic-hybrid'][0]['inverter_model'], 'Mine, edited')
+        # A profile EOS only ships cannot be replaced under its name.
+        self.assertEqual(await self.save(name='generic-lfp', overwrite=True, base={'profile': 'shared', 'revision': await self.revision()}),
+                         {'status': 'rejected', 'reason': 'name_packaged'})
+
+
+class DeleteTests(ProfileServiceCase):
+    """The user file that replaces a packaged profile is removed only after confirmation; the package version applies again."""
+
+    def setUp(self):
+        super().setUp()
+        self.eos.profiles['inverter']['generic-hybrid'] = ({**HYBRID, 'inverter_model': 'Mine'}, 'user')
+        self.eos.devices['inverters']['inv1']['profile_adjustment']['ac_to_dc_efficiency'] = 0.9
+
+    async def delete(self, **values):
+        return await self.service.async_request({'op': 'delete', 'device_type': 'inverter', 'device_id': 'inv1', 'profile': 'generic-hybrid', 'confirm': True, **values})
+
+    def deletions(self):
+        return [call for call in self.eos.calls if call[0] == 'DELETE']
+
+    async def test_an_override_is_deleted_after_confirmation_and_the_package_version_is_back(self):
+        answer = await self.delete()
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'generic-hybrid', 'created': False})
+        self.assertEqual(self.deletions(), [('DELETE', '/v1/profile/inverter/generic-hybrid', None)])
+        self.assertEqual(self.eos.profiles['inverter']['generic-hybrid'], (HYBRID, 'package'))
+        shown = await self.document('inverter', 'inv1')
+        self.assertEqual((shown['entry']['source'], shown['document']['inverter_model']), ('package', 'Generic hybrid'))
+        # The single values of the device are not touched unless asked for.
+        self.assertEqual(self.eos.devices['inverters']['inv1']['profile_adjustment']['ac_to_dc_efficiency'], 0.9)
+
+    async def test_without_the_confirmation_nothing_is_deleted(self):
+        for values in ({'confirm': False}, {'confirm': 'yes'}, {'confirm': None}):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                await self.delete(**values)
+        with self.assertRaises(ValueError):
+            await self.service.async_request({'op': 'delete', 'device_type': 'inverter', 'device_id': 'inv1', 'profile': 'generic-hybrid'})
+        self.assertEqual(self.deletions(), [])
+
+    async def test_the_single_values_can_be_removed_in_the_same_step_to_reset_the_device(self):
+        answer = await self.delete(clear=['ac_to_dc_efficiency'])
+        self.assertEqual(answer['status'], 'saved')
+        self.assertIsNone(self.eos.devices['inverters']['inv1']['profile_adjustment']['ac_to_dc_efficiency'])
+        self.assertEqual(self.eos.persisted, 1)
+
+    async def test_only_the_override_of_a_packaged_profile_of_the_device_itself_can_be_deleted(self):
+        self.eos.profiles['inverter']['only-mine'] = ({**HYBRID}, 'user')
+        self.eos.devices['inverters']['inv1']['inverter_profile'] = 'only-mine'
+        self.assertEqual(await self.delete(profile='only-mine'), {'status': 'rejected', 'reason': 'delete_refused'})
+        self.eos.devices['inverters']['inv1']['inverter_profile'] = 'generic-hybrid'
+        self.eos.profiles['inverter']['generic-hybrid'] = (HYBRID, 'package')
+        self.assertEqual(await self.delete(), {'status': 'rejected', 'reason': 'delete_refused'})
+        self.assertEqual(await self.delete(profile='only-mine'), {'status': 'rejected', 'reason': 'device_changed'})
+        self.assertEqual(self.deletions(), [])
+
+    async def test_an_eos_that_refuses_the_deletion_is_reported_with_its_message(self):
+        self.eos.fail['DELETE', '/v1/profile/inverter/generic-hybrid'] = http_error(409, 'Profile in use')
+        answer = await self.delete()
+        self.assertEqual(answer, {'status': 'rejected', 'reason': 'eos_rejected', 'detail': 'Profile in use'})
+        self.assertEqual(self.eos.profiles['inverter']['generic-hybrid'][1], 'user')
+
+    async def test_a_deletion_is_a_write_and_follows_the_switch_for_the_read_mode(self):
+        self.coordinator.app.armed = False
+        with patch.object(module, 'WRITE_NEEDS_CONTROL', True):
+            self.assertEqual(await self.delete(), {'status': 'rejected', 'reason': 'read_mode'})
+        self.assertEqual(self.deletions(), [])
+
+
 class RequestShapeTests(unittest.TestCase):
     def test_only_known_operations_and_keys_are_accepted(self):
-        for values in ({}, {'op': 'delete'}, {'op': 'overview', 'device_id': 'x'}, {'op': 'document', 'device_type': 'toaster', 'device_id': 'x'},
+        for values in ({}, {'op': 'remove'}, {'op': 'overview', 'device_id': 'x'}, {'op': 'document', 'device_type': 'toaster', 'device_id': 'x'},
                        {'op': 'document', 'device_type': 'battery', 'device_id': '../x'}, 'overview', None):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 validated(values)

@@ -55,6 +55,10 @@ elif op=='balancedDiagnostics':
     from custom_components.eos_energiezentrale.energy.measurements.consumption import ConsumptionBalance,apply_balance
     data=args['data'];data['live']=apply_balance(dict(data['live']),ConsumptionBalance().update(data['live'],now))
     result=source_diagnostics(data,now)
+elif op=='profileEstimate':
+    from custom_components.eos_energiezentrale.energy.eos.profile_estimate import estimate
+    item=args['data']
+    result=estimate(item['device_type'],item['row'],item['document'],item['values'],item.get('cleared',[]))
 elif op=='profileRequests':
     from custom_components.eos_energiezentrale.bridge.profiles import validated
     result=[]

@@ -28,6 +28,8 @@ def test_devices_with_a_map_are_listed_with_their_profile_and_the_constants_that
                           ('heat_pump', 'hp1'), ('heat_pump', 'hp2')]
     assert rows['battery', 'bat_a']['overrides'] == {}
     assert rows['battery', 'bat_b']['overrides'] == {'charge_efficiency': 0.92}
+    # An inverter also carries the installation limits that the efficiency fit of EOS depends on.
+    assert rows['inverter', 'inv1']['adjustment'] == {'nominal_power_w': None, 'max_power_w': None, 'max_ac_charge_power_w': None}
     assert rows['battery', 'bat_a']['effective']['nominal_capacity_wh'] == 10000
     assert rows['inverter', 'inv1']['overrides'] == {'dc_to_ac_efficiency': 0.95, 'dc_to_ac_efficiency_curve': [[0.1, 0.9], [1.0, 0.95]]}
     assert rows['inverter', 'inv1']['battery_id'] == 'bat_a'
@@ -62,6 +64,9 @@ USERS = {'generic-lfp': [A, B], 'mine': [A], 'shared': [A, B]}
     ('generic-lfp', 'bat_a-lfp', False, ('bat_a-lfp', True)),
     ('shared', 'bat_a-copy', False, ('bat_a-copy', True)),
     ('generic-lfp', 'mine', True, ('mine', True)),
+    # Under its own name a shared profile, or an override of a packaged one, changes for everybody: only when confirmed.
+    ('shared', 'shared', True, ('shared', False)),
+    ('generic-hybrid', 'generic-hybrid', True, ('generic-hybrid', False)),
 ])
 def test_an_edit_is_saved_in_place_only_in_the_own_user_profile_of_the_device(current, name, overwrite, expected):
     assert save_target(A, current, ENTRIES, USERS, name, overwrite) == expected
@@ -76,7 +81,8 @@ def test_an_edit_is_saved_in_place_only_in_the_own_user_profile_of_the_device(cu
     ('generic-lfp', 'generic-hybrid', False, 'name_packaged'),
     ('generic-lfp', 'shared', True, 'name_in_use'),
     ('generic-lfp', 'mine', False, 'name_exists'),
-    ('shared', 'shared', True, 'name_in_use'),
+    ('shared', 'shared', False, 'shared_unconfirmed'),
+    ('generic-hybrid', 'generic-hybrid', False, 'shared_unconfirmed'),
 ])
 def test_an_edit_never_takes_a_name_of_the_standard_or_of_another_devices_profile(current, name, overwrite, reason):
     with pytest.raises(Rejected) as refused:

@@ -1,10 +1,12 @@
 """Characteristic maps of EOS devices for the settings page: read the profiles of batteries, vehicles, inverters
-and heat pumps, and save an edited map.
+and heat pumps, estimate the curve a known efficiency leads to, save an edited map and remove an override of a
+packaged profile.
 
 The browser never talks to EOS. This service reads and writes through the integration's EOS connection, under the
 work lock like every other EOS request. Reading never changes anything. Saving changes only the device it was
 asked for: a profile that another device uses, or that EOS ships, is copied under a new name that only this device
-gets. Like the storage limits, a map can be saved in the read mode too; ``WRITE_NEEDS_CONTROL`` makes saving depend
+gets; saving under the name of a profile that other devices use needs the explicit confirmation of the person.
+Like the storage limits, a map can be saved in the read mode too; ``WRITE_NEEDS_CONTROL`` makes saving depend
 on the integration controlling devices, in which case the page lets people try changes but does not store them.
 """
 import asyncio
@@ -14,23 +16,35 @@ import json
 import logging
 from urllib.error import HTTPError
 
-from ..energy.adapters.eos_profiles import ProfileAccess
+from ..energy.adapters.eos_profiles import ProfileAccess, eos_message
+from ..energy.eos.profile_estimate import SINGLE_VALUES, estimate, valid_value
 from ..energy.eos.profile_maps import (
     DEFAULT_PROFILES, DEVICE_ID, DEVICE_TYPES, NAME, OVERRIDES, Rejected, default_profile, device_rows, heat_pump_problems, profile_entries,
     profile_users, revision, save_target, schema_problems, vehicle_standard)
 from ..energy.sdk.issues import failure_details
+from ..energy.sdk.values import number
 
 _LOGGER = logging.getLogger(__name__)
 # Whether saving a map needs the integration to control devices. It does not: EOS configuration, such as the
 # storage limits, may be saved in the read mode as well, and Energiezentrale users often run in it.
 WRITE_NEEDS_CONTROL = False
-OPERATIONS = ('overview', 'document', 'save')
+OPERATIONS = ('overview', 'document', 'estimate', 'save', 'delete')
+# Operations that change something in EOS.
+WRITING = ('save', 'delete')
 # A document of a profile is far smaller; this only stops absurd requests.
 MAX_DOCUMENT_BYTES = 400_000
+PROFILE_DEVICE_TYPES = ('battery', 'electric_vehicle', 'inverter')
 
 
 def _text(value, pattern):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _known_values(device_type, values, nullable):
+    """``values`` is a mapping of known efficiencies of this device type with valid fractions (None only if ``nullable``)."""
+    if not isinstance(values, dict) or set(values) - set(SINGLE_VALUES.get(device_type, ())):
+        return False
+    return all((value is None and nullable) or valid_value(key, value) for key, value in values.items())
 
 
 def validated(values):
@@ -38,8 +52,10 @@ def validated(values):
     if not isinstance(values, dict) or values.get('op') not in OPERATIONS:
         raise ValueError('Invalid profile request')
     operation = values['op']
-    allowed = {'op'} | {'overview': set(), 'document': {'device_type', 'device_id'},
-                        'save': {'device_type', 'device_id', 'document', 'preset', 'profile', 'base', 'name', 'overwrite', 'clear'}}[operation]
+    allowed = {'op'} | {'overview': set(), 'document': {'device_type', 'device_id', 'profile'},
+                        'estimate': {'device_type', 'device_id', 'document', 'values', 'cleared'},
+                        'save': {'device_type', 'device_id', 'document', 'preset', 'profile', 'base', 'name', 'overwrite', 'clear', 'set'},
+                        'delete': {'device_type', 'device_id', 'profile', 'confirm', 'clear'}}[operation]
     if set(values) - allowed:
         raise ValueError('Invalid profile request')
     if operation == 'overview':
@@ -48,27 +64,44 @@ def validated(values):
     if device_type not in DEVICE_TYPES or not _text(identity, DEVICE_ID):
         raise ValueError('Invalid profile request')
     if operation == 'document':
-        return {'op': operation, 'device_type': device_type, 'device_id': identity}
+        profile = values.get('profile')
+        if not (profile is None or (_text(profile, NAME) and device_type != 'heat_pump')):
+            raise ValueError('Invalid profile request')
+        return {'op': operation, 'device_type': device_type, 'device_id': identity, 'profile': profile}
+    clear = values.get('clear', [])
+    if not isinstance(clear, list) or set(clear) - set(OVERRIDES.get(device_type, ())):
+        raise ValueError('Invalid profile request')
+    if operation == 'estimate':
+        document, known, cleared = values.get('document'), values.get('values'), values.get('cleared', [])
+        if (device_type not in PROFILE_DEVICE_TYPES or not isinstance(document, dict) or not _known_values(device_type, known, True)
+                or not isinstance(cleared, list) or set(cleared) - set(OVERRIDES[device_type])
+                or len(json.dumps(document, allow_nan=False)) > MAX_DOCUMENT_BYTES):
+            raise ValueError('Invalid profile request')
+        return {'op': operation, 'device_type': device_type, 'device_id': identity, 'document': document, 'values': known, 'cleared': list(cleared)}
+    if operation == 'delete':
+        if device_type not in PROFILE_DEVICE_TYPES or not _text(values.get('profile'), NAME) or values.get('confirm') is not True:
+            raise ValueError('Invalid profile request')
+        return {'op': operation, 'device_type': device_type, 'device_id': identity, 'profile': values['profile'], 'clear': list(clear)}
     document, preset, profile = values.get('document'), values.get('preset'), values.get('profile')
     base = values.get('base') if isinstance(values.get('base'), dict) else {}
-    clear = values.get('clear', [])
+    known = values.get('set', {})
     name = values.get('name')
     if (set(base) - {'profile', 'revision'} or any(base.get(key) is not None and not isinstance(base.get(key), str) for key in base)
-            or not isinstance(clear, list) or set(clear) - set(OVERRIDES.get(device_type, ()))
             or not (name is None or isinstance(name, str)) or type(values.get('overwrite', False)) is not bool
+            or not _known_values(device_type, known, False) or set(known) & set(clear)
             or not (document is None or isinstance(document, dict)) or not (preset is None or _text(preset, NAME))
             or not (profile is None or _text(profile, NAME))):
         raise ValueError('Invalid profile request')
     if document is not None and len(json.dumps(document, allow_nan=False)) > MAX_DOCUMENT_BYTES:
         raise ValueError('Invalid profile request')
     if device_type == 'heat_pump':
-        if (document is None) == (preset is None) or profile is not None or clear:
+        if (document is None) == (preset is None) or profile is not None or clear or known:
             raise ValueError('Invalid profile request')
     elif (document is None) == (profile is None) or preset is not None:
         raise ValueError('Invalid profile request')
     return {'op': operation, 'device_type': device_type, 'device_id': identity, 'document': document, 'preset': preset,
             'profile': profile, 'base': {'profile': base.get('profile'), 'revision': base.get('revision')}, 'name': name or None,
-            'overwrite': values.get('overwrite', False), 'clear': list(clear)}
+            'overwrite': values.get('overwrite', False), 'clear': list(clear), 'set': dict(known)}
 
 
 # --- the work in the executor (blocking requests) --------------------------------------------------------------------
@@ -105,7 +138,8 @@ def _device(access, device_type, identity):
 
 
 def read_document(access, values):
-    """The profile a device uses with its origin, and the packaged profile to compare it with."""
+    """The profile a device uses (or, with ``profile``, another one of the store to look at) with its origin, and
+    the packaged profile to compare it with."""
     devices, row = _device(access, values['device_type'], values['device_id'])
     if row['type'] == 'heat_pump':
         configuration = devices['heat_sources'][row['id']]['heat_pump']
@@ -114,20 +148,27 @@ def read_document(access, values):
                 'preset': row['preset'], 'revision': revision(profile if profile is not None else row['preset']), 'reference': None}
     kind = DEVICE_TYPES[row['type']][1]
     entries = profile_entries(access.entries(kind))
-    entry = entries.get(row['profile'])
+    name = values.get('profile') or row['profile']
+    entry = entries.get(name)
     if entry is None:
         raise Rejected('profile_unknown')
-    document = access.document(kind, row['profile'])
-    users = profile_users(device_rows(devices))[kind].get(row['profile'], [])
+    document = access.document(kind, name)
+    users = profile_users(device_rows(devices))[kind].get(name, [])
     # The packaged profile of the same name, else the packaged default of the kind. A user profile that
     # replaces a packaged one of its name hides the original: EOS has no endpoint for it.
-    reference_name = next((name for name in (row['profile'], default_profile(row['type'], entries))
-                           if entries.get(name, {}).get('source') == 'package'), None)
+    reference_name = next((candidate for candidate in (row['profile'], default_profile(row['type'], entries))
+                           if entries.get(candidate, {}).get('source') == 'package'), None)
     reference = None
     if reference_name is not None:
-        reference = {'name': reference_name, 'document': document if reference_name == row['profile'] else access.document(kind, reference_name)}
-    return {'status': 'available', 'device': row, 'profile': row['profile'], 'entry': {**entry, 'users': users},
+        reference = {'name': reference_name, 'document': document if reference_name == name else access.document(kind, reference_name)}
+    return {'status': 'available', 'device': row, 'profile': name, 'entry': {**entry, 'users': users},
             'document': document, 'revision': revision(document), 'reference': reference}
+
+
+def read_estimate(access, values):
+    """The curves the known efficiencies of a device lead to, with the document the person is editing."""
+    _, row = _device(access, values['device_type'], values['device_id'])
+    return {'status': 'available', 'estimates': estimate(row['type'], row, values['document'], values['values'], values['cleared'])}
 
 
 def save(access, values):
@@ -139,6 +180,43 @@ def save(access, values):
         return _save_profile(access, devices, row, values)
 
 
+def _refusal(error):
+    """What EOS answered to a request it refused, as the refusal the panel shows (with the message of EOS)."""
+    message = eos_message(error)
+    return Rejected('eos_rejected', **({'detail': message} if message else {}))
+
+
+def _holds(stored, value):
+    stored = number(stored)
+    return stored is not None and abs(stored - value) < 1e-9
+
+
+def _adjust_device(access, device_type, identity, profile_key, target, current, clear, known):
+    """Point the device at ``target``, remove the constant values in ``clear`` and set those in ``known``.
+
+    Returns:
+        None if EOS confirmed the result; else what to tell the person: the profile is stored, the device does not use
+        it (yet), with the message of EOS where it gave one.
+    """
+    try:
+        if target != current:
+            access.set_device_value(device_type, identity, profile_key, target)
+        for field in clear:
+            access.set_device_value(device_type, identity, 'profile_adjustment/' + field, None)
+        for field, value in known.items():
+            access.set_device_value(device_type, identity, 'profile_adjustment/' + field, value)
+        confirmed = next((item for item in device_rows(access.devices()) if item['type'] == device_type and item['id'] == identity), None)
+        if (confirmed is None or confirmed['profile'] != target or any(field in confirmed['overrides'] for field in clear)
+                or not all(_holds(confirmed['overrides'].get(field), value) for field, value in known.items())):
+            raise ValueError('EOS did not confirm the device')
+    except HTTPError as error:
+        message = eos_message(error)
+        return {'detail': message} if message else {}
+    except (OSError, ValueError, HTTPException):
+        return {}
+    return None
+
+
 def _save_profile(access, devices, row, values):
     device_type, identity = row['type'], row['id']
     kind, profile_key = DEVICE_TYPES[device_type][1:]
@@ -148,7 +226,7 @@ def _save_profile(access, devices, row, values):
     users = profile_users(device_rows(devices))[kind]
     document, created = values['document'], False
     if values['profile'] is not None:
-        # Back to a profile of the store (the standard): nothing is written to the profile store.
+        # Back to a profile of the store (the standard, or the profile the person picked): nothing is written to the store.
         target = values['profile']
         if target not in entries:
             raise Rejected('profile_unknown')
@@ -163,22 +241,47 @@ def _save_profile(access, devices, row, values):
             stored = access.save_document(kind, target, document)
         except HTTPError as error:
             if error.code in (400, 422):
-                raise Rejected('eos_rejected') from error
+                raise _refusal(error) from error
             raise
         if access.document(kind, target) != stored:
             raise ValueError('EOS did not confirm the profile')
-    try:
-        if target != row['profile']:
-            access.set_device_value(device_type, identity, profile_key, target)
-        for field in values['clear']:
-            access.set_device_value(device_type, identity, 'profile_adjustment/' + field, None)
-        confirmed = next((item for item in device_rows(access.devices()) if item['type'] == device_type and item['id'] == identity), None)
-        if confirmed is None or confirmed['profile'] != target or any(field in confirmed['overrides'] for field in values['clear']):
-            raise ValueError('EOS did not confirm the device')
-    except (OSError, ValueError, HTTPException):
-        # The profile is stored, the device does not use it (yet).
-        return {'status': 'partial', 'profile': target, 'created': created}
+    problem = _adjust_device(access, device_type, identity, profile_key, target, row['profile'], values['clear'], values['set'])
+    if problem is not None:
+        return {'status': 'partial', 'profile': target, 'created': created, **problem}
     return _persisted(access, {'profile': target, 'created': created})
+
+
+def delete(access, values):
+    """Remove the override a user file makes of a packaged profile; the work of ``async_request`` for ``op == 'delete'``.
+
+    The packaged profile of that name applies again, for every device that uses the name: the panel asks the
+    person first and sends ``confirm``. Only the profile of the device itself, and only an override of a packaged
+    one, can be removed here. ``clear`` removes the constant values of the device in the same step.
+    """
+    with access.lock():
+        devices, row = _device(access, values['device_type'], values['device_id'])
+        kind, profile_key = DEVICE_TYPES[row['type']][1:]
+        name = values['profile']
+        if name != row['profile']:
+            raise Rejected('device_changed')
+        entry = profile_entries(access.entries(kind)).get(name)
+        if entry is None or entry['source'] != 'user' or not entry['packaged']:
+            raise Rejected('delete_refused')
+        try:
+            access.delete_document(kind, name)
+        except HTTPError as error:
+            if error.code in (400, 404, 409, 422):
+                raise _refusal(error) from error
+            raise
+        after = profile_entries(access.entries(kind)).get(name)
+        if after is None or after['source'] != 'package':
+            raise ValueError('EOS did not confirm the deletion')
+        if not values['clear']:
+            return {'status': 'saved', 'profile': name, 'created': False}
+        problem = _adjust_device(access, row['type'], row['id'], profile_key, name, name, values['clear'], {})
+        if problem is not None:
+            return {'status': 'partial', 'profile': name, 'created': False, **problem}
+        return _persisted(access, {'profile': name, 'created': False})
 
 
 def _save_heat_pump(access, devices, row, values):
@@ -202,7 +305,7 @@ def _save_heat_pump(access, devices, row, values):
         access.set_device_value('heat_pump', identity, 'heat_pump', {**configuration, 'preset': preset, 'custom_profile': document})
     except HTTPError as error:
         if error.code in (400, 422):
-            raise Rejected('eos_rejected') from error
+            raise _refusal(error) from error
         raise
     stored = access.heat_pump(identity)
     if (not isinstance(stored, dict) or stored.get('preset') != preset
@@ -238,15 +341,17 @@ class ProfileService:
         return not WRITE_NEEDS_CONTROL or bool(getattr(self.coordinator.app, 'armed', False))
 
     async def async_request(self, values):
-        """The answer of ``overview``, ``document`` and ``save``; a refusal is ``status: rejected`` with a fixed reason."""
+        """The answer of ``overview``, ``document``, ``estimate``, ``save`` and ``delete``; a refusal is ``status: rejected``
+        with a fixed reason (and, for a refusal by EOS, its message in ``detail``)."""
         request = validated(values)
         coordinator = self.coordinator
         if coordinator.closing:
             raise ValueError('Integration is stopping')
         operation = request['op']
-        if operation == 'save' and not self.writable:
+        if operation in WRITING and not self.writable:
             return {'status': 'rejected', 'reason': 'read_mode'}
-        work = {'overview': read_overview, 'document': partial(read_document, values=request), 'save': partial(save, values=request)}[operation]
+        work = {'overview': read_overview, 'document': partial(read_document, values=request), 'estimate': partial(read_estimate, values=request),
+                'save': partial(save, values=request), 'delete': partial(delete, values=request)}[operation]
         async with coordinator.work_lock:
             if coordinator.closing:
                 raise ValueError('Integration is stopping')
@@ -258,11 +363,15 @@ class ProfileService:
             except (OSError, ValueError, HTTPException) as error:
                 coordinator.report_notice('profiles', 'profiles', failure_details(error))
                 reason = 'eos_unreachable' if isinstance(error, OSError) and not isinstance(error, HTTPError) else 'eos_error'
-                return {'status': 'unavailable' if operation != 'save' else 'failed', 'reason': reason}
+                message = eos_message(error) if isinstance(error, HTTPError) and operation in WRITING else None
+                return {'status': 'failed' if operation in WRITING else 'unavailable', 'reason': reason, **({'detail': message} if message else {})}
         coordinator.report_success('profiles')
         if operation == 'save':
             _LOGGER.info('EOS map saved: device_type=%s device=%s profile=%s status=%s', request['device_type'], request['device_id'],
                          result.get('profile'), result['status'])
+        if operation == 'delete':
+            _LOGGER.info('EOS profile override removed: device_type=%s device=%s profile=%s status=%s', request['device_type'],
+                         request['device_id'], result.get('profile'), result['status'])
         if operation == 'overview':
             result = {**result, 'writable': self.writable, 'write_block': None if self.writable else 'read_mode'}
         return result

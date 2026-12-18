@@ -1,15 +1,36 @@
 """EOS profile store and device assignments over the REST API: one request per method, no decisions.
 
 Endpoints (EOS 0.4.1): ``/v1/profile`` (kinds), ``/v1/profile/{kind}`` (profiles), ``/v1/profile/{kind}/schema``,
-``/v1/profile/{kind}/{name}`` (GET, PUT), ``/v1/config/devices`` and ``PUT /v1/config/{path}`` for the devices,
+``/v1/profile/{kind}/{name}`` (GET, PUT, DELETE), ``/v1/config/devices`` and ``PUT /v1/config/{path}`` for the devices,
 ``PUT /v1/config/file`` to keep the configuration. EOS has no endpoint for the catalog of heat pump presets; the
 names of the presets are part of its OpenAPI schema.
 """
+import json
 from urllib.error import HTTPError
 from urllib.parse import quote
 
 from ..eos.profile_maps import DEVICE_ID, DEVICE_TYPES, NAME, PROFILE_KINDS
 from ..sdk.http import configuration_lock, request
+
+# The panel shows the message EOS gives with a refusal; it is cut here, so a long validation report stays readable.
+MESSAGE_LIMIT = 600
+
+
+def eos_message(error):
+    """The message EOS sent with an HTTP error (the ``detail`` of its problem document), cleaned for the panel.
+
+    EOS says what is wrong with a profile it refuses ("efficiency values must be in the range (0, 1]"). Only this
+    text is passed on, never the URL or the raw response; None if EOS sent none.
+    """
+    try:
+        body = json.loads(error.read(8192))
+    except (OSError, ValueError, AttributeError):
+        return None
+    text = next((body[key] for key in ('detail', 'title') if isinstance(body, dict) and isinstance(body.get(key), str)), None)
+    if text is None:
+        return None
+    cleaned = ' '.join(''.join(character if character.isprintable() else ' ' for character in text).split())
+    return cleaned[:MESSAGE_LIMIT] or None
 
 
 def _name(value):
@@ -70,6 +91,10 @@ class ProfileAccess:
         if not isinstance(saved, dict):
             raise ValueError('Invalid EOS profile answer')
         return saved
+
+    def delete_document(self, kind, name):
+        """Delete a user profile (``DELETE /v1/profile/{kind}/{name}``); a packaged profile of that name applies again."""
+        request(f'{self.url}/v1/profile/{_kind(kind)}/{_name(name)}', method='DELETE')
 
     def devices(self):
         devices = request(self.url + '/v1/config/devices')

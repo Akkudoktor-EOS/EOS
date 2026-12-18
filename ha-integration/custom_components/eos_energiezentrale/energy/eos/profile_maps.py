@@ -32,6 +32,8 @@ EFFECTIVE = {
     'inverter': ('nominal_power_w', 'max_power_w', 'max_ac_charge_power_w', 'dc_to_ac_efficiency', 'ac_to_dc_efficiency'),
 }
 EFFECTIVE['electric_vehicle'] = EFFECTIVE['battery']
+# Installation limits of an inverter (profile_adjustment) that the efficiency fit of EOS depends on; see profile_estimate.
+ADJUSTMENTS = {'inverter': ('nominal_power_w', 'max_power_w', 'max_ac_charge_power_w')}
 
 # The packaged profile every device falls back to, by kind. A vehicle gets its own packaged profile from the EOS
 # version that ships it (the AC charging chain including the on-board charger); an older EOS uses the battery one.
@@ -82,6 +84,7 @@ def device_rows(devices):
                        'effective': {key: number(device.get('effective_' + key)) for key in EFFECTIVE[kind]}}
                 if kind == 'inverter':
                     row['battery_id'] = device.get('battery_id') if isinstance(device.get('battery_id'), str) else None
+                    row['adjustment'] = {key: number(adjustment.get(key)) for key in ADJUSTMENTS[kind]}
             if row is not None:
                 rows.append(row)
     return rows
@@ -145,16 +148,25 @@ def save_target(device, current, entries, users, name, overwrite):
 
     The device's own user profile is updated in place. A packaged profile, a user profile that overrides a
     packaged one, and a profile another device uses are copied under a new name that only this device gets,
-    so no other device changes without being asked. ``device`` is ``{'type': ..., 'id': ...}``.
+    so no other device changes without being asked. The one way to change such a profile in place is to
+    save it under its own name with ``overwrite``: that changes it for every device that uses the name, so the
+    person has to confirm it. A packaged profile itself is never replaced. ``device`` is
+    ``{'type': ..., 'id': ...}``.
 
     Raises:
         Rejected: The name is missing, invalid, taken by a packaged profile or by another device's profile,
-            or exists and may not be overwritten.
+            or exists and may not be overwritten; ``shared_unconfirmed`` if the profile of the device would
+            change for others without the confirmation.
     """
     entry = entries.get(current)
     others = [user for user in users.get(current, []) if user != device]
-    own = entry is not None and entry['source'] == 'user' and not entry['packaged'] and not others
+    user_file = entry is not None and entry['source'] == 'user'
+    own = user_file and not entry['packaged'] and not others
     if own and name in (None, '', current):
+        return current, False
+    if user_file and name == current:
+        if not overwrite:
+            raise Rejected('shared_unconfirmed')
         return current, False
     if not name:
         raise Rejected('name_missing')
