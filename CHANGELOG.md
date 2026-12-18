@@ -12,6 +12,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   invalid JSON body or an unknown provider. It still logs one for an error of EOS (5xx).
 - The routes under `/v1/admin/cache` and `/v1/admin/database` answer 500 instead of 400 when EOS
   fails, for example when the disk is full.
+- `/v1/measurement/battery-capacity/{battery_id}`, `/v1/measurement/samples`,
+  `/v1/measurement/energy`, `/v1/measurement/household`, `/v1/prediction/pv-adaptive/samples` and
+  `/v1/resource/status` name the problem in the `title` of an error answer. Before, each of them
+  answered an error that the route itself reported with the title `HTTP Error`.
+- `PUT /v1/resource/status` and `GET /pvforecast` answer 500 when EOS fails. `PUT /v1/config` and
+  `PUT /v1/config/{path}` answer 500 when an unexpected exception occurs. Before,
+  `PUT /v1/resource/status` and the two configuration routes answered 400 for every exception.
+  `GET /pvforecast` answered 404 when EOS could not read the forecast.
 
 ## 0.4.1
 
