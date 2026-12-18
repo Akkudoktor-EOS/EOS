@@ -558,7 +558,8 @@ def _storage(device, registries, battery_soc):
     known = device.known
     plugin = known.plugin if known and known.plugin else 'generic'
     factory = registries.get('battery', {}).get(plugin)
-    keys = GENERIC_STORAGE if factory is None else tuple(
+    # The generic storage needs none of its control entities (measured only); they are still looked for.
+    keys = GENERIC_STORAGE if factory is None or plugin == 'generic' else tuple(
         row.key for row in factory.configuration if row.kind == 'entity' and row.required)
     domains = {row.key: row.domains for row in factory.configuration if row.domains} if factory is not None else {}
     values, complete = fill(device, STORAGE_ROLES, keys, domains)
@@ -621,7 +622,9 @@ def _wallbox(device, registries):
     plugin = known.plugin if known and known.plugin else 'generic'
     factory = registries.get('wallbox', {}).get(plugin)
     fields = {row.key: row for row in factory.configuration if row.kind == 'entity'} if factory is not None else None
-    keys = GENERIC_WALLBOX if fields is None else tuple(key for key, row in fields.items() if row.required)
+    # The generic wallbox is only measured without the entities it is controlled with; they are still looked for.
+    keys = GENERIC_WALLBOX if fields is None or plugin == 'generic' else tuple(
+        key for key, row in fields.items() if row.required)
     domains = {key: row.domains for key, row in fields.items() if row.domains} if fields is not None else {}
     values, complete = fill(device, WALLBOX_ROLES, keys, domains)
     plugs = [key for key in WALLBOX_PLUG if (fields is None or key in fields) and key not in keys]
