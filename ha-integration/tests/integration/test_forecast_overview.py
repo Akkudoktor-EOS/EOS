@@ -1,0 +1,130 @@
+"""The forecast overview of EOS is read under the work lock, kept for five minutes and never breaks the panel."""
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
+
+from custom_components.eos_energiezentrale.bridge import forecast_overview as module
+from custom_components.eos_energiezentrale.bridge.forecast_overview import ForecastOverview
+from custom_components.eos_energiezentrale.energy.adapters.eos_api import EOS
+
+OVERVIEW = {'timezone': 'Europe/Berlin', 'today': 1797462000000, 'pv': None, 'load': {'forecast': [[1797462000000, 400.0]]}}
+
+
+class FakeCoordinator:
+    """What the service uses of the coordinator: the work lock, the executor, EOS and the notices."""
+
+    def __init__(self, *answers):
+        self.closing = False
+        self.work_lock = asyncio.Lock()
+        self.eos = MagicMock()
+        self.eos.forecast_overview.side_effect = list(answers)
+        self.app = SimpleNamespace(config=SimpleNamespace(eos=self.eos))
+        self.hass = SimpleNamespace(async_add_executor_job=self.executor)
+        self.notices = []
+        self.successes = []
+
+    async def executor(self, function, *arguments):
+        return function(*arguments)
+
+    def report_notice(self, area, code, details=None):
+        self.notices.append((area, code, details))
+
+    def report_success(self, area):
+        self.successes.append(area)
+
+
+class ForecastOverviewServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_answer_is_read_once_and_kept_for_five_minutes(self):
+        coordinator = FakeCoordinator(OVERVIEW, {**OVERVIEW, 'today': 1})
+        service = ForecastOverview(coordinator)
+        with patch.object(module, 'monotonic') as clock:
+            clock.return_value = 1000.0
+            first = await service.async_request({})
+            clock.return_value = 1299.0
+            kept = await service.async_request({})
+            self.assertIs(kept, first)
+            self.assertEqual(coordinator.eos.forecast_overview.call_count, 1)
+            clock.return_value = 1301.0
+            fresh = await service.async_request({})
+        self.assertEqual(first['status'], 'available')
+        self.assertEqual(first['overview'], OVERVIEW)
+        self.assertIsNotNone(first['fetched_at'])
+        self.assertEqual(fresh['overview']['today'], 1)
+        self.assertEqual(coordinator.eos.forecast_overview.call_count, 2)
+        self.assertEqual(coordinator.successes, ['forecast_overview'] * 2)
+
+    async def test_an_eos_without_the_endpoint_is_unsupported_and_no_notice(self):
+        coordinator = FakeCoordinator(None)
+        result = await ForecastOverview(coordinator).async_request({})
+        self.assertEqual(result, {'status': 'unsupported', 'overview': None, 'fetched_at': None})
+        self.assertEqual(coordinator.notices, [])
+
+    async def test_a_read_error_is_a_notice_without_details_of_the_error_and_is_not_kept(self):
+        coordinator = FakeCoordinator(OSError('http://private-host/secret'), OVERVIEW)
+        service = ForecastOverview(coordinator)
+        failed = await service.async_request({})
+        self.assertEqual(failed, {'status': 'unavailable', 'overview': None, 'fetched_at': None})
+        (area, code, details), = coordinator.notices
+        self.assertEqual((area, code, details['exception']), ('forecast_overview', 'forecast_overview', 'OSError'))
+        self.assertNotIn('private', str(coordinator.notices))
+        self.assertEqual(coordinator.successes, [])
+        self.assertEqual((await service.async_request({}))['status'], 'available')
+        self.assertEqual(coordinator.successes, ['forecast_overview'])
+
+    async def test_an_answer_that_is_not_an_object_is_unavailable(self):
+        coordinator = FakeCoordinator(['not', 'an', 'object'])
+        result = await ForecastOverview(coordinator).async_request({})
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertEqual(coordinator.notices[0][2]['exception'], 'ValueError')
+
+    async def test_a_request_with_values_or_during_shutdown_is_refused_before_asking_eos(self):
+        coordinator = FakeCoordinator(OVERVIEW)
+        service = ForecastOverview(coordinator)
+        with self.assertRaises(ValueError):
+            await service.async_request({'past_days': 30})
+        coordinator.closing = True
+        with self.assertRaises(ValueError):
+            await service.async_request({})
+        coordinator.eos.forecast_overview.assert_not_called()
+
+    async def test_shutdown_while_waiting_for_the_work_lock_refuses_the_request(self):
+        coordinator = FakeCoordinator(OVERVIEW)
+        async with coordinator.work_lock:
+            pending = asyncio.create_task(ForecastOverview(coordinator).async_request({}))
+            await asyncio.sleep(0)
+            self.assertFalse(pending.done())
+            coordinator.closing = True
+        with self.assertRaises(ValueError):
+            await pending
+        coordinator.eos.forecast_overview.assert_not_called()
+
+    async def test_the_read_waits_for_the_work_lock_of_the_poll(self):
+        coordinator = FakeCoordinator(OVERVIEW)
+        async with coordinator.work_lock:
+            pending = asyncio.create_task(ForecastOverview(coordinator).async_request({}))
+            await asyncio.sleep(0)
+            self.assertFalse(pending.done())
+            coordinator.eos.forecast_overview.assert_not_called()
+        self.assertEqual((await pending)['status'], 'available')
+
+
+class EOSClientTests(unittest.TestCase):
+    def test_the_window_is_asked_in_days(self):
+        with patch('custom_components.eos_energiezentrale.energy.adapters.eos_api.request', return_value=OVERVIEW) as request:
+            self.assertEqual(EOS('http://eos:8503').forecast_overview(), OVERVIEW)
+            EOS('http://eos:8503').forecast_overview(2, 1)
+        self.assertEqual([call.args[0] for call in request.call_args_list], [
+            'http://eos:8503/v1/prediction/overview?past_days=7&future_days=3',
+            'http://eos:8503/v1/prediction/overview?past_days=2&future_days=1'])
+
+    def test_an_eos_that_does_not_know_the_endpoint_gives_none_and_other_errors_are_raised(self):
+        url = 'http://eos:8503/v1/prediction/overview'
+        with patch('custom_components.eos_energiezentrale.energy.adapters.eos_api.request',
+                   side_effect=HTTPError(url, 404, 'Not Found', {}, None)):
+            self.assertIsNone(EOS('http://eos:8503').forecast_overview())
+        with patch('custom_components.eos_energiezentrale.energy.adapters.eos_api.request',
+                   side_effect=HTTPError(url, 500, 'Server Error', {}, None)):
+            with self.assertRaises(HTTPError):
+                EOS('http://eos:8503').forecast_overview()

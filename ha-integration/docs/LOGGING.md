@@ -266,6 +266,13 @@ Für die Dauer einer Fehlersuche kann statt `info` der Wert `debug` genutzt werd
 Home Assistants eigene Log-Konfiguration entscheidet über Speicherung und Filterung.
 Bei einem auf `error` eingeschränkten Logger werden Warnungen entsprechend gefiltert.
 
+Die Seite **Prognosen** liest die Übersicht über die Panelaktion `forecast_overview`. Schlägt das Lesen aus
+EOS fehl (Netzwerk-, HTTP- oder Formatfehler), erscheint die Kennung `forecast_overview` mit festen
+Fehlerdetails (Ausnahmeklasse, HTTP-Status), und die Seite zeigt „nicht lesbar“; der nächste erfolgreiche
+Abruf behebt die Meldung. Ein EOS ohne den Endpunkt (HTTP 404 oder 405) ist keine Störung: Die Antwort
+trägt den Status `unsupported`, es gibt weder Meldung noch Logeintrag. Prognose-, Mess- und Preiswerte
+werden nicht protokolliert.
+
 ## Plugin- und Konfigurationsfehler
 
 Die gemeinsame Plugin-Leseschnittstelle protokolliert auch Ausfälle, die nicht in
@@ -701,3 +708,10 @@ to the backend after reconnect/restart. Old reports from cached previous panels 
 acknowledged and discarded without logging or persistence. Ordinary panel requests
 during HA startup do not produce integration-not-ready log spam. Other integrations'
 service failures remain HA/the respective integration's responsibility.
+
+The page **Forecasts** reads the overview through the panel action `forecast_overview`. If reading it
+from EOS fails (network, HTTP or format error), the notice `forecast_overview` appears with fixed
+details (exception class, HTTP status) and the page says the data cannot be read; the next successful
+read resolves it. An EOS without the endpoint (HTTP 404 or 405) is no fault: the answer carries the
+status `unsupported`, with neither notice nor log entry. Forecast, measurement and price values are not
+logged.

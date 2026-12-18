@@ -163,6 +163,17 @@ class EOS:
     def health(self):
         return request(self.url + '/v1/health')
 
+    def forecast_overview(self, past_days=7, future_days=3):
+        """The forecasts, measurements and plans EOS prepared for the forecast page; None for an EOS without it."""
+        query = urlencode({'past_days': past_days, 'future_days': future_days})
+        try:
+            return request(self.url + '/v1/prediction/overview?' + query)
+        except HTTPError as error:
+            # 404: an EOS that predates the endpoint; asking again would not change that.
+            if error.code in (404, 405):
+                return None
+            raise
+
     def timezone(self):
         """The timezone configured in EOS (general.timezone), or None if missing or unknown.
 
