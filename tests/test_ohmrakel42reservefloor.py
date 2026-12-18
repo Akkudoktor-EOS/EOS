@@ -511,9 +511,7 @@ class TestLoweredFloorEnd:
 
     def test_after_the_end_the_full_floor_applies_and_nothing_is_carried(self) -> None:
         """15:00: the lowering to 38 % with a sum of 12 points is over."""
-        memory = _held(
-            15.0, 38.0, 38.0, pending_percent=12.0, lowered_until={KEY: 15.0 * HOUR}
-        )
+        memory = _held(15.0, 38.0, 38.0, pending_percent=12.0, lowered_until={KEY: 15.0 * HOUR})
         assert carry_floor(memory, KEY, 15.0 * HOUR, 38.0, 50.0, 10.0) == (50.0, 0.0, 50.0)
         # One second before it still counts.
         assert carry_floor(memory, KEY, 15.0 * HOUR - 1.0, 38.0, 50.0, 10.0)[0] == 38.0
@@ -579,9 +577,7 @@ class TestAutoReserveValue:
             feed_in_tariff_per_wh=np.full(2, 7e-5),
             batteries=(battery,),
             inverters=(
-                InverterParams(
-                    10_000.0, 0, dc_to_ac_efficiency=0.89, ac_to_dc_efficiency=0.96
-                ),
+                InverterParams(10_000.0, 0, dc_to_ac_efficiency=0.89, ac_to_dc_efficiency=0.96),
             ),
         )
         assert PlanningRequest._refill_slots(problem, 0, 0.19).all()
@@ -647,9 +643,7 @@ class TestPlanningFloorRequirement:
         deep = planning_floor_requirement(boundary, period, floor_wh, soc, 300.0, depth_wh=120.0)
         assert deep.tolist() == [0.0, 380.0, 380.0, 380.0]
         # 50 Wh are missing at the start: a smaller depth cannot ask for more than that.
-        shallow = planning_floor_requirement(
-            boundary, period, floor_wh, soc, 300.0, depth_wh=20.0
-        )
+        shallow = planning_floor_requirement(boundary, period, floor_wh, soc, 300.0, depth_wh=20.0)
         assert shallow.tolist() == [0.0, 450.0, 450.0, 450.0]
 
     def test_search_finds_a_deeper_shortfall_that_pays(self) -> None:
@@ -679,9 +673,7 @@ class TestPlanningFloorRequirement:
             batteries=(battery,),
             inverters=(InverterParams(10_000.0, 0),),
         )
-        floor = PlanningFloor(
-            tuple(range(1, 6)), (0,) * 5, (50.0,) * 5, value_eur_per_kwh=0.25
-        )
+        floor = PlanningFloor(tuple(range(1, 6)), (0,) * 5, (50.0,) * 5, value_eur_per_kwh=0.25)
         objective = Objective(problem, ObjectiveSettings(planning_floors=(floor,)))
         options = [(0.0, 0.0), (0.0, 1.0), (0.25, 0.0), (0.5, 0.0), (0.75, 0.0), (1.0, 0.0)]
         codes = list(itertools.product(range(len(options)), repeat=slots))
@@ -880,6 +872,27 @@ class TestReserveObjective:
             )
             flags = reserve_discharge_allowed(problem, objective, plan, SearchSettings())
             assert flags[0].all()
+
+    def test_discharge_flag_stays_false_where_a_trial_discharges_nothing(self) -> None:
+        """No forecast load in slot 0: a trial there changes nothing, which is not a tie.
+
+        1 kWh above the minimum state of charge, 10 / 10 / 40 ct, loads of 1 kWh from slot 1 on:
+        the plan keeps the energy for the 40 ct slot. Released in slot 0, an unplanned load of
+        1 kWh there would take it, and the 40 ct slot would import instead (0.50 instead of
+        0.20 EUR).
+        """
+        base = _problem(20.0, 1000.0, slots=3)
+        problem = dataclasses.replace(
+            base,
+            load_wh=np.array([0.0, 1000.0, 1000.0]),
+            import_price_per_wh=np.array([1e-4, 1e-4, 4e-4]),
+        )
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[0, :2] = 0.0
+        floor = _floor([(boundary, 0, 20.0) for boundary in range(3)])
+        objective = Objective(problem, ObjectiveSettings(planning_floors=(floor,)))
+        flags = reserve_discharge_allowed(problem, objective, plan, SearchSettings())
+        assert flags[0].tolist() == [False, False, True]
 
     def test_without_planning_floor_the_objective_is_unchanged(self) -> None:
         problem = _problem(60.0, 1000.0)
@@ -1455,7 +1468,9 @@ class TestReservePlanning:
         battery = {
             "reserve_mode": "planning_floor",
             "reserve_soc_percentage": 50,
-            "reserve_soc_time_windows": {"windows": [{"start_time": "08:00", "duration": "1 hour"}]},
+            "reserve_soc_time_windows": {
+                "windows": [{"start_time": "08:00", "duration": "1 hour"}]
+            },
         }
         _, outcome = await _plan(config_eos, 10.0, hour=6, battery=battery)
         assert outcome.plan.battery_grid_charge[0, :18].sum() == 0.0

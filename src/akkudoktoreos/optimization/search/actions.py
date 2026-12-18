@@ -337,6 +337,10 @@ def release_reserve(
     return candidate
 
 
+# Energy a trial has to discharge more than the plan for a tie to count [Wh].
+TIE_DISCHARGE_WH = 1.0
+
+
 def reserve_discharge_allowed(
     problem: PlanningProblem,
     objective: Objective,
@@ -348,8 +352,9 @@ def reserve_discharge_allowed(
 
     True where the plan lets the battery discharge (a discharge ceiling above 0), and where the
     plan holds the battery (no grid charging, no discharging, no export) only for its reserve:
-    discharging in that slot alone would not raise the objective without its reserve part (a tie
-    counts, as discharging costs nothing there). An
+    discharging in that slot alone would not raise the objective without its reserve part. A tie
+    counts where the trial really discharges, as discharging costs nothing there; where it
+    discharges nothing (no load to serve, an empty battery), the slot stays False. An
     executor that only sees the operation mode (``NON_EXPORT`` / ``IDLE``) would block discharge
     there and import at the full price while the reserve waits for consumption the forecast does
     not contain; this flag tells it otherwise. Holds that keep energy for a more expensive later
@@ -423,9 +428,18 @@ def reserve_discharge_allowed(
     base_total = float(base.total_eur[0] - base.reserve_penalty_eur[0])
     batch = objective.evaluate_batch(trials)
     totals = batch.total_eur - batch.reserve_penalty_eur
-    for (battery, index), total in zip(tried, totals):
-        if float(total) <= base_total + tolerance_eur:
+    discharged = simulate(problem, plan).battery_discharge_ac_wh
+    for (battery, index), total, trial in zip(tried, totals, trials):
+        if float(total) < base_total - tolerance_eur:
             flags[battery][index] = True
+        elif float(total) <= base_total + tolerance_eur:
+            # A tie counts only where the trial really discharges. A trial that changes nothing
+            # (no load to serve, an empty battery) says nothing about what the energy is kept for.
+            more_wh = (
+                simulate(problem, trial).battery_discharge_ac_wh[battery, index]
+                - discharged[battery, index]
+            )
+            flags[battery][index] = bool(more_wh > TIE_DISCHARGE_WH)
     return flags
 
 
