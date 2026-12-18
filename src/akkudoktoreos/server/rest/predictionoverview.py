@@ -37,6 +37,7 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
+from akkudoktoreos.prediction.presence import PresenceHistory
 from akkudoktoreos.prediction.pvakkuadapt import PVForecastAdaptiveAkkudoktor
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
@@ -304,10 +305,58 @@ class PredictionHeatZone(PydanticBaseModel):
     )
 
 
-class PredictionHeat(PydanticBaseModel):
-    """Heat plan; only present when the last run planned a heat source."""
+class PredictionAbsence(PydanticBaseModel):
+    """One stored absence of the residents."""
 
-    zones: list[PredictionHeatZone] = Field(description="One entry per planned zone.")
+    id: str = Field(description="Id of the absence.")
+    label: Optional[str] = Field(default=None, description="Name given to the absence.")
+    start: int = Field(description="Start of the absence [unix ms].")
+    end: Optional[int] = Field(
+        default=None, description="End of the absence [unix ms]; missing until back home."
+    )
+    zone_ids: list[str] = Field(
+        default_factory=list, description="Thermal zones concerned; empty means all."
+    )
+
+
+class PredictionAbsences(PydanticBaseModel):
+    """The stored absences that matter now: the running one and the next one."""
+
+    active: Optional[PredictionAbsence] = Field(
+        default=None, description="Absence that is running now."
+    )
+    next: Optional[PredictionAbsence] = Field(
+        default=None, description="The next absence that has not started."
+    )
+
+
+class PredictionHeat(PydanticBaseModel):
+    """Heat of the heat sources in ``devices``; ``zones`` is empty when the last run planned none."""
+
+    zones: list[PredictionHeatZone] = Field(
+        description="One entry per planned zone; empty when the last run planned no heat."
+    )
+    absences: Optional[PredictionAbsences] = Field(
+        default=None,
+        description="Stored absences of the presence forecast; missing without a presence store.",
+    )
+
+
+class PredictionNote(PydanticBaseModel):
+    """Why a part of the overview is missing or incomplete.
+
+    ``code`` is stable: ``not_configured`` (EOS has nothing set up for the section),
+    ``no_data`` (set up, but no data yet), ``no_plan`` (no optimization run with a plan yet),
+    ``measurement_not_configured`` (no meter in the configuration), ``no_measurements`` (meters
+    configured, but no readings), and the heat plan codes of the last run ``thermal_not_planned``,
+    ``thermal_heat_plan_failed`` and ``thermal_protection_violated``.
+    """
+
+    section: str = Field(
+        description="Part the note is about: pv, load, price, battery, weather, heat or days."
+    )
+    code: str = Field(description="Stable identifier of the reason.")
+    message: Optional[str] = Field(default=None, description="Cause in plain words, from EOS.")
 
 
 class PredictionDayEnergyComparison(PydanticBaseModel):
@@ -354,6 +403,10 @@ class PredictionOverview(PydanticBaseModel):
     heat: Optional[PredictionHeat] = None
     days: list[PredictionDayComparison] = Field(
         default_factory=list, description="Accuracy per past day, oldest first."
+    )
+    notes: list[PredictionNote] = Field(
+        default_factory=list,
+        description="Why a section is missing or incomplete, so a page can say it in one line.",
     )
 
 
@@ -926,15 +979,48 @@ def _weather(
     )
 
 
-async def _heat(config: ConfigEOS, window: _Window) -> Optional[PredictionHeat]:
-    plans = get_ems().thermal_plans()
-    if not plans or config.thermal is None:
+def _instant_ms(moment: datetime) -> int:
+    """Unix time of a moment in milliseconds."""
+    return _millis(pd.DatetimeIndex([_stamp(moment)]))[0]
+
+
+def _absence(data: Optional[dict[str, Any]]) -> Optional[PredictionAbsence]:
+    """One entry of the absence summary of the presence store."""
+    if data is None:
         return None
+    return PredictionAbsence(
+        id=str(data["id"]),
+        label=data.get("label"),
+        start=_instant_ms(to_datetime(data["start"])),
+        end=_instant_ms(to_datetime(data["end"])) if data.get("end") else None,
+        zone_ids=list(data.get("zone_ids") or []),
+    )
+
+
+async def _absences(window: _Window) -> Optional[PredictionAbsences]:
+    """The running and the next stored absence; None without a presence store."""
+    try:
+        provider = get_prediction().provider_by_id("PresenceHistory")
+        if not isinstance(provider, PresenceHistory):
+            return None
+        summary = await asyncio.to_thread(provider.absence_store().summary, window.now_local)
+        return PredictionAbsences(
+            active=_absence(summary.get("active")), next=_absence(summary.get("next"))
+        )
+    except (ValueError, OSError, KeyError) as exc:
+        logger.warning("Prediction overview: stored absences are not readable ({})", exc)
+        return None
+
+
+async def _heat(config: ConfigEOS, window: _Window) -> Optional[PredictionHeat]:
+    if not config.devices.heat_sources:
+        return None
+    zone_settings = config.thermal.zones if config.thermal is not None else {}
     solution = get_ems().optimization_solution()
     prediction = _plan_frame(solution.prediction) if solution is not None else None
     zones = []
-    for plan in plans:
-        zone = config.thermal.zones.get(plan.zone_id)
+    for plan in get_ems().thermal_plans():
+        zone = zone_settings.get(plan.zone_id)
         source_id = plan.plan_id.split("@", 1)[0]
         source = config.devices.heat_sources.get(source_id)
         area = (zone.presence_area_id if zone is not None else None) or plan.zone_id
@@ -985,7 +1071,65 @@ async def _heat(config: ConfigEOS, window: _Window) -> Optional[PredictionHeat]:
                 defrost=defrost or None,
             )
         )
-    return PredictionHeat(zones=zones)
+    return PredictionHeat(zones=zones, absences=await _absences(window))
+
+
+def _heat_notes(heat: PredictionHeat) -> list[PredictionNote]:
+    """What the last run says about the heat plan: why none was made, or what is off in it."""
+    solution = get_ems().ohmrakel42_solution()
+    notes = [
+        PredictionNote(section="heat", code=warning.code, message=warning.message or None)
+        for warning in (solution.warnings if solution is not None else [])
+        if warning.code.startswith("thermal_")
+    ]
+    if not heat.zones and not notes:
+        notes.append(PredictionNote(section="heat", code="no_plan"))
+    return notes
+
+
+def _notes(
+    config: ConfigEOS,
+    overview: PredictionOverview,
+) -> list[PredictionNote]:
+    """The reasons for what the answer lacks, so that a page can say them in one line."""
+    notes: list[PredictionNote] = []
+
+    def missing(section: str, configured: bool) -> None:
+        notes.append(
+            PredictionNote(section=section, code="no_data" if configured else "not_configured")
+        )
+
+    if overview.pv is None:
+        missing("pv", bool(config.pvforecast.provider))
+    if overview.load is None:
+        missing("load", bool(config.load.provider))
+    if overview.price is None:
+        missing("price", bool(config.elecprice.provider))
+    if overview.battery is None:
+        if config.devices.batteries:
+            notes.append(PredictionNote(section="battery", code="no_plan"))
+        else:
+            notes.append(PredictionNote(section="battery", code="not_configured"))
+    elif overview.battery.plan is None:
+        notes.append(PredictionNote(section="battery", code="no_plan"))
+    if overview.weather is None:
+        missing("weather", bool(config.weather.provider))
+    if overview.heat is None:
+        notes.append(PredictionNote(section="heat", code="not_configured"))
+    else:
+        notes.extend(_heat_notes(overview.heat))
+    for section, keys, part in (
+        ("pv", config.measurement.pv_production_emr_keys, overview.pv),
+        ("load", config.measurement.load_emr_keys, overview.load),
+    ):
+        if part is not None and part.measured is None:
+            code = "no_measurements" if keys else "measurement_not_configured"
+            notes.append(PredictionNote(section=section, code=code))
+    if not overview.days:
+        meters = config.measurement.pv_production_emr_keys or config.measurement.load_emr_keys
+        code = "no_measurements" if meters else "measurement_not_configured"
+        notes.append(PredictionNote(section="days", code=code))
+    return notes
 
 
 @dataclass
@@ -1072,7 +1216,7 @@ async def build_prediction_overview(past_days: int = 7, future_days: int = 3) ->
         await window.prediction("weather_total_clouds"),
         await window.prediction("weather_ghi"),
     )
-    return PredictionOverview(
+    overview = PredictionOverview(
         generated_at=_millis(pd.DatetimeIndex([window.now]))[0],
         timezone=zone,
         start=_millis(pd.DatetimeIndex([window.start]))[0],
@@ -1096,3 +1240,5 @@ async def build_prediction_overview(past_days: int = 7, future_days: int = 3) ->
             _Compared(_hourly(temperature) if temperature is not None else None, outdoor),
         ),
     )
+    overview.notes = _notes(config, overview)
+    return overview

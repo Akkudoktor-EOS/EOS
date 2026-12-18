@@ -6,6 +6,7 @@ names come from the configuration, and a section without data is left out.
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 import pandas as pd
@@ -21,6 +22,8 @@ from akkudoktoreos.core.coreabc import get_measurement, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.measurement.measurement import MeasurementDataRecord
+from akkudoktoreos.optimization.solutionmodel import PlanningWarning
+from akkudoktoreos.prediction.presence import PresenceHistory
 from akkudoktoreos.prediction.pvakkuadapt import PVForecastAdaptiveAkkudoktor
 from akkudoktoreos.server.eos import app
 from akkudoktoreos.server.rest import predictionoverview
@@ -28,6 +31,7 @@ from akkudoktoreos.server.rest.predictionoverview import (
     PredictionOverview,
     build_prediction_overview,
 )
+from akkudoktoreos.thermal.thermalabsences import AbsenceInput
 from akkudoktoreos.thermal.thermalmodels import TemperatureInterval, ThermalPlan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
@@ -124,6 +128,9 @@ async def eos_config_fixture(config_eos: ConfigEOS) -> ConfigEOS:
     await get_measurement().delete_by_datetime()
     for provider in get_prediction().providers:
         await provider.delete_by_datetime()
+    presence = get_prediction().provider_by_id("PresenceHistory")
+    assert isinstance(presence, PresenceHistory)
+    presence.absence_store().path.unlink(missing_ok=True)  # no absence of an earlier test
     return config_eos
 
 
@@ -131,6 +138,7 @@ async def eos_config_fixture(config_eos: ConfigEOS) -> ConfigEOS:
 def no_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     """No optimization has run."""
     monkeypatch.setattr(EnergyManagement, "_optimization_solution", None)
+    monkeypatch.setattr(EnergyManagement, "_ohmrakel42_solution", None)
     monkeypatch.setattr(EnergyManagement, "_thermal_plans", [])
 
 
@@ -760,12 +768,18 @@ class TestHeat:
         )
 
     @pytest.mark.asyncio
-    async def test_no_heat_without_a_thermal_plan(self, eos_config: ConfigEOS) -> None:
+    async def test_heat_sources_without_a_plan_still_give_the_status(
+        self, eos_config: ConfigEOS
+    ) -> None:
         eos_config.merge_settings_from_dict(self.HEAT)
 
         result = await build_prediction_overview()
 
-        assert result.heat is None
+        assert result.heat is not None
+        assert result.heat.zones == []
+        assert [(n.section, n.code) for n in result.notes if n.section == "heat"] == [
+            ("heat", "no_plan")
+        ]
 
     @pytest.mark.asyncio
     async def test_zone_source_room_power_presence_and_defrost(
@@ -829,6 +843,252 @@ class TestHeat:
         assert zone.power_planned is None
         assert zone.power_measured is None
         assert zone.presence is None
+
+
+class TestNotes:
+    """A section the system does not have is left out, and the notes say why in one line."""
+
+    @staticmethod
+    def codes(result: PredictionOverview) -> set[tuple[str, str]]:
+        """Section and code of every note."""
+        return {(note.section, note.code) for note in result.notes}
+
+    @pytest.mark.asyncio
+    async def test_a_minimal_setup_with_only_a_pv_forecast(self, eos_config: ConfigEOS) -> None:
+        """PV only: no battery, no heat, no weather, no price, no load and no meters."""
+        eos_config.merge_settings_from_dict({"pvforecast": {"provider": "PVForecastImport"}})
+        await forecast("PVForecastImport", "pvforecast_ac_power", hourly(range(0, 2), sunny(1000)))
+
+        result = await build_prediction_overview()
+
+        assert result.pv is not None
+        assert result.pv.measured is None
+        assert result.pv.learning is None
+        for section in ("load", "price", "battery", "weather", "heat"):
+            assert getattr(result, section) is None, section
+        assert result.days == []
+        assert self.codes(result) == {
+            ("load", "not_configured"),
+            ("price", "not_configured"),
+            ("battery", "not_configured"),
+            ("weather", "not_configured"),
+            ("heat", "not_configured"),
+            ("pv", "measurement_not_configured"),
+            ("days", "measurement_not_configured"),
+        }
+
+    @pytest.mark.asyncio
+    async def test_set_up_but_without_data_is_not_the_same_as_not_set_up(
+        self, eos_config: ConfigEOS
+    ) -> None:
+        eos_config.merge_settings_from_dict(
+            {
+                "load": {"provider": "LoadImport"},
+                "pvforecast": {"provider": "PVForecastImport"},
+                "measurement": {"pv_production_emr_keys": ["roof_kwh"]},
+                "devices": {"batteries": {"bat1": {"min_soc_percentage": 20}}},
+            }
+        )
+        await forecast("PVForecastImport", "pvforecast_ac_power", hourly(range(0, 2), sunny(1000)))
+
+        result = await build_prediction_overview()
+
+        assert self.codes(result) == {
+            ("load", "no_data"),
+            ("price", "not_configured"),
+            ("battery", "no_plan"),
+            ("weather", "not_configured"),
+            ("heat", "not_configured"),
+            ("pv", "no_measurements"),
+            ("days", "no_measurements"),
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_battery_with_a_reading_but_no_plan_yet(self, eos_config: ConfigEOS) -> None:
+        eos_config.merge_settings_from_dict(TestBattery.BATTERY)
+        levels = pd.Series([0.4, 0.5], index=[stamp(at(0, hour)) for hour in (12, 13)])
+        await measure({"bat1-soc-factor": levels})
+
+        result = await build_prediction_overview()
+
+        assert result.battery is not None
+        assert ("battery", "no_plan") in self.codes(result)
+
+    @pytest.mark.asyncio
+    async def test_the_last_run_says_why_it_planned_no_heat(
+        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+        warning = PlanningWarning(
+            code="thermal_not_planned",
+            message="The room temperature of zone living is older than 300 s.",
+            devices=["hp1"],
+        )
+        monkeypatch.setattr(
+            EnergyManagement, "_ohmrakel42_solution", SimpleNamespace(warnings=[warning])
+        )
+
+        result = await build_prediction_overview()
+
+        assert result.heat is not None
+        assert result.heat.zones == []
+        assert [(n.code, n.message) for n in result.notes if n.section == "heat"] == [
+            ("thermal_not_planned", "The room temperature of zone living is older than 300 s.")
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_heat_plan_with_a_warning_keeps_the_zones_and_the_warning(
+        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+        monkeypatch.setattr(EnergyManagement, "_thermal_plans", [TestHeat.thermal_plan()])
+        warning = PlanningWarning(code="thermal_protection_violated", message="living 14.2 °C")
+        other = PlanningWarning(code="vehicle_target_unreachable", message="not heat")
+        monkeypatch.setattr(
+            EnergyManagement, "_ohmrakel42_solution", SimpleNamespace(warnings=[other, warning])
+        )
+
+        result = await build_prediction_overview()
+
+        assert result.heat is not None
+        assert len(result.heat.zones) == 1
+        assert [(n.section, n.code) for n in result.notes if n.section == "heat"] == [
+            ("heat", "thermal_protection_violated")
+        ]
+
+
+class TestAbsences:
+    """The stored absences of the presence store, next to the heat plan."""
+
+    @staticmethod
+    def store(*bodies: AbsenceInput) -> None:
+        provider = get_prediction().provider_by_id("PresenceHistory")
+        assert isinstance(provider, PresenceHistory)
+        for body in bodies:
+            provider.absence_store().add(body, NOW)
+
+    @pytest.mark.asyncio
+    async def test_the_running_and_the_next_absence(self, eos_config: ConfigEOS) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+        self.store(
+            AbsenceInput(start=at(-1, 18), end=at(1, 18), label="Skiurlaub"),
+            AbsenceInput(start=at(3, 8), end=at(3, 20), zone_ids=["living"]),
+            AbsenceInput(start=at(6, 8), end=at(6, 20)),
+        )
+
+        result = await build_prediction_overview()
+
+        assert result.heat is not None
+        assert result.heat.absences is not None
+        active, upcoming = result.heat.absences.active, result.heat.absences.next
+        assert active is not None and upcoming is not None
+        assert (active.label, active.start, active.end) == (
+            "Skiurlaub",
+            ms(at(-1, 18)),
+            ms(at(1, 18)),
+        )
+        assert (upcoming.start, upcoming.end, upcoming.zone_ids) == (
+            ms(at(3, 8)),
+            ms(at(3, 20)),
+            ["living"],
+        )
+
+    @pytest.mark.asyncio
+    async def test_an_absence_until_back_home_has_no_end(self, eos_config: ConfigEOS) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+        self.store(AbsenceInput(start=at(0, 8)))
+
+        result = await build_prediction_overview()
+
+        assert result.heat is not None and result.heat.absences is not None
+        assert result.heat.absences.active is not None
+        assert result.heat.absences.active.end is None
+        assert result.heat.absences.next is None
+
+    @pytest.mark.asyncio
+    async def test_no_absence_stored(self, eos_config: ConfigEOS) -> None:
+        eos_config.merge_settings_from_dict(TestHeat.HEAT)
+
+        result = await build_prediction_overview()
+
+        assert result.heat is not None
+        assert dump(result.heat.absences) == {"active": None, "next": None}
+
+    @pytest.mark.asyncio
+    async def test_a_system_without_heat_does_not_read_the_presence_store(
+        self, eos_config: ConfigEOS
+    ) -> None:
+        self.store(AbsenceInput(start=at(0, 8)))
+
+        result = await build_prediction_overview()
+
+        assert result.heat is None
+
+
+class TestFullSetup:
+    """Everything configured and delivered: nothing is missing and no note is needed."""
+
+    @pytest.mark.asyncio
+    async def test_every_section_and_no_note(
+        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        eos_config.merge_settings_from_dict(
+            {
+                **TestHeat.HEAT,
+                "pvforecast": {"provider": "PVForecastImport"},
+                "load": {"provider": "LoadImport"},
+                "elecprice": {"provider": "ElecPriceImport"},
+                "weather": {"provider": "WeatherImport"},
+                "measurement": {
+                    **THERMAL["measurement"],
+                    "pv_production_emr_keys": ["roof_kwh"],
+                    "load_emr_keys": ["house_kwh"],
+                },
+                "devices": {
+                    "batteries": {"bat1": {"min_soc_percentage": 20}},
+                    "heat_sources": {"hp1": SOURCE},
+                },
+            }
+        )
+        await forecast("PVForecastImport", "pvforecast_ac_power", hourly(range(-2, 4), sunny(1000)))
+        await forecast(
+            "LoadImport", "loadforecast_power_w", hourly(range(-2, 4), lambda d, h: 400.0)
+        )
+        await forecast(
+            "ElecPriceImport",
+            "elecprice_marketprice_wh",
+            hourly(range(0, 2), lambda d, h: (0.2 + h / 100) / 1000),
+        )
+        await forecast("WeatherImport", "weather_temp_air", hourly(range(-2, 4), lambda d, h: 5.0))
+        await measure(
+            {
+                "roof_kwh": readings(hourly(range(-2, 1), sunny(800), stop=at(0, 14))),
+                "house_kwh": readings(hourly(range(-2, 1), lambda d, h: 500.0, stop=at(0, 14))),
+            }
+        )
+        monkeypatch.setattr(EnergyManagement, "_thermal_plans", [TestHeat.thermal_plan()])
+        monkeypatch.setattr(
+            EnergyManagement,
+            "_optimization_solution",
+            make_solution(
+                at(0, 15),
+                {
+                    "bat1_soc_factor": [0.6, 0.7, 0.8, 0.9],
+                    "grid_consumption_energy_wh": [0.0] * 4,
+                },
+                hp1_planned_electric_w=[0.0, 800.0, 1200.0, 0.0],
+            ),
+        )
+        TestAbsences.store(AbsenceInput(start=at(0, 8), end=at(1, 18)))
+
+        result = await build_prediction_overview()
+
+        for section in ("pv", "load", "price", "battery", "weather", "heat"):
+            assert getattr(result, section) is not None, section
+        assert result.days
+        assert result.heat is not None and result.heat.absences is not None
+        assert result.heat.absences.active is not None
+        assert result.notes == []
 
 
 class TestEndpoint:

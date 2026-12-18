@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612180679172067"
+    "version": "v0.4.1.dev2612181207946102"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -17894,6 +17894,88 @@
         "title": "PowerValue",
         "description": "Represents a specific power value measurement with its associated commodity quantity.\n\nThis class links a numerical power value to a specific type of power quantity (such as\nactive power, reactive power, etc.) and its unit of measurement."
       },
+      "PredictionAbsence": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Id of the absence."
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label",
+            "description": "Name given to the absence."
+          },
+          "start": {
+            "type": "integer",
+            "title": "Start",
+            "description": "Start of the absence [unix ms]."
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End",
+            "description": "End of the absence [unix ms]; missing until back home."
+          },
+          "zone_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Zone Ids",
+            "description": "Thermal zones concerned; empty means all."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "start"
+        ],
+        "title": "PredictionAbsence",
+        "description": "One stored absence of the residents."
+      },
+      "PredictionAbsences": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAbsence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absence that is running now."
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAbsence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next absence that has not started."
+          }
+        },
+        "type": "object",
+        "title": "PredictionAbsences",
+        "description": "The stored absences that matter now: the running one and the next one."
+      },
       "PredictionAccuracy": {
         "properties": {
           "mean_abs_error": {
@@ -18309,7 +18391,18 @@
             },
             "type": "array",
             "title": "Zones",
-            "description": "One entry per planned zone."
+            "description": "One entry per planned zone; empty when the last run planned no heat."
+          },
+          "absences": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAbsences"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored absences of the presence forecast; missing without a presence store."
           }
         },
         "type": "object",
@@ -18317,7 +18410,7 @@
           "zones"
         ],
         "title": "PredictionHeat",
-        "description": "Heat plan; only present when the last run planned a heat source."
+        "description": "Heat of the heat sources in ``devices``; ``zones`` is empty when the last run planned none."
       },
       "PredictionHeatZone": {
         "properties": {
@@ -18606,6 +18699,39 @@
         "title": "PredictionLoad",
         "description": "Load power forecast and measurement."
       },
+      "PredictionNote": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "title": "Section",
+            "description": "Part the note is about: pv, load, price, battery, weather, heat or days."
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Stable identifier of the reason."
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Cause in plain words, from EOS."
+          }
+        },
+        "type": "object",
+        "required": [
+          "section",
+          "code"
+        ],
+        "title": "PredictionNote",
+        "description": "Why a part of the overview is missing or incomplete.\n\n``code`` is stable: ``not_configured`` (EOS has nothing set up for the section),\n``no_data`` (set up, but no data yet), ``no_plan`` (no optimization run with a plan yet),\n``measurement_not_configured`` (no meter in the configuration), ``no_measurements`` (meters\nconfigured, but no readings), and the heat plan codes of the last run ``thermal_not_planned``,\n``thermal_heat_plan_failed`` and ``thermal_protection_violated``."
+      },
       "PredictionOverview": {
         "properties": {
           "generated_at": {
@@ -18700,6 +18826,14 @@
             "type": "array",
             "title": "Days",
             "description": "Accuracy per past day, oldest first."
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionNote"
+            },
+            "type": "array",
+            "title": "Notes",
+            "description": "Why a section is missing or incomplete, so a page can say it in one line."
           }
         },
         "type": "object",
