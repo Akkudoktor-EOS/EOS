@@ -501,11 +501,18 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
   sum is more than one percentage point away from zero it counts in full. So consumption of a
   fraction of a point per run (a short `ems.interval`, a large battery) still uses the reserve,
   while reading errors and the rounding of whole-percent readings cancel out over the runs.
-- For example, if the plan expects 60 % to 63 % and the battery reports 55 %, the reserve drops
-  from 50 % to 45 %. When planned discharge already takes the battery below the reserve and extra
-  consumption occurs, the remaining reserve is capped at the measured charge. Extra charge can
-  restore the reserve up to the configured value; charge beyond it is kept as a credit against
-  later consumption in the same window.
+- Only consumption that reaches the reserve uses it. The last plan may have kept charge above
+  the reserve: its spare is the smallest distance between its planned state of charge and the
+  reserve, from now for as long as the reserve would be lowered. Unexpected consumption takes
+  that charge first and only the rest lowers the reserve, so the plan can go on as it was. For
+  example, the plan expects 60 % now and 55 % at its lowest point, and the battery reports 50 %:
+  10 points are missing, 5 of them from charge above the reserve, so the reserve drops from 50 %
+  to 45 %. With a plan that never goes below 80 %, a reading of 60 % leaves the reserve at 50 %.
+- When planned discharge already takes the battery below the reserve and extra consumption
+  occurs, the remaining reserve is capped at the measured charge. Extra charge counts like
+  consumption: where the plan ran at the reserve, it restores the reserve up to the configured
+  value, and charge beyond it is kept as a credit against later consumption in the same window.
+  On top of charge the plan kept above the reserve it is room for the next plan instead.
 - A lowered reserve stays lowered only until the battery can be refilled at a price that pays:
   until the end of the next refill period, a run of refill slots (see above) that can charge what
   is missing. From then on the configured reserve applies again. A cheap band at noon inside one

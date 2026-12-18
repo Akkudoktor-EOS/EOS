@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   value (cheap slots, PV surplus), never at the expensive price. The automatic value counts the
   losses of the battery and of its inverter. EOS accounts for unexpected consumption between
   runs, also where it is below one percentage point per run, while reading errors cancel out.
+  Consumption taken from charge the plan kept above the reserve does not use the reserve.
   A reserve that was used is not held until the next cheap period or PV surplus can refill it;
   from then on the configured reserve applies again, also inside one long window.
   The solution and Home Assistant expose `discharge_allowed` for batteries with a reserve.

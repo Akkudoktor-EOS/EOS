@@ -29,6 +29,8 @@ The plan refills the reserve only where that is cheaper than the price (cheap sl
 A reserve that consumption the previous plan did not expect has used is not held
 (``ReserveMemory``, ``carry_floor``): the floor of the running occurrence is lowered by it, but
 only until the end of the next refill period that can refill what is missing (``refill_end``).
+Consumption that is covered by charge the previous plan kept above the floor has not used the
+reserve and leaves the floor where it is.
 From there on the configured floor applies again, so a cheap band inside a long window refills
 the reserve as it does between two windows. The end of a lowering is kept from run to run
 (``lowered_until``); it can move earlier, never later, and without a refill period the floor
@@ -559,6 +561,7 @@ def carry_floor(
     measured_percent: float,
     full_percent: float,
     low_percent: float,
+    moments: Optional[Sequence[float]] = None,
 ) -> tuple[float, float, float]:
     """Return the floor of the running occurrence, lowered by the consumption the plan did not expect.
 
@@ -577,6 +580,15 @@ def carry_floor(
     Once a lowering has ended (``ReserveMemory.lowered_until``) the occurrence starts again from
     the full floor and an empty sum.
 
+    Only consumption that reaches the reserve uses it. The last plan may have kept charge above
+    its floor: its spare is the smallest distance between its expected state of charge and its
+    floor, from now for as long as the floor would be lowered (``moments``). Consumption the plan
+    did not expect takes that charge first, and only the rest lowers the floor: the plan can go
+    on as it was, without a floor below it that it never needed. The spare counts in both
+    directions, so more energy than planned on top of such charge is room above the floor for
+    the next plan, not a higher floor. A reading error is therefore taken back by the next run
+    as it came, with or without spare, and the errors still cancel out.
+
     Args:
         memory: The last run, None for none.
         key: The running window occurrence.
@@ -584,6 +596,9 @@ def carry_floor(
         measured_percent: State of charge measured now [%].
         full_percent: Floor of the occurrence from the configuration [%].
         low_percent: Lowest floor (the minimum SoC of the battery) [%].
+        moments: Moments from now on at which the floor would be lowered [s since the epoch]:
+            the slot boundaries of the occurrence up to the end of the lowering. None for all
+            boundaries of the last run from now on.
 
     Returns:
         The floor [%], the sum of the deviations [percent points] and the unlimited floor [%].
@@ -607,7 +622,11 @@ def carry_floor(
     before = 0.0 if over else memory.pending_percent
     total = before + deviation
     change = _counted(total) - _counted(before)
-    unclipped -= change
+    if change != 0.0:
+        spare = _plan_spare(
+            memory, key, moment, expected, max(previous, unclipped), full_percent, moments
+        )
+        unclipped -= math.copysign(max(0.0, abs(change) - spare), change)
     if change > 0.0 and expected < min(previous, memory.soc_percent[0]) - 1e-9:
         # A previous plan with a short horizon may already have a shortfall, and a hold starting
         # below the floor can follow a permitted discharge: that deficit must not count again as
@@ -620,6 +639,42 @@ def carry_floor(
 def _counted(total: float) -> float:
     """Return the part of a sum of deviations that counts against the floor [percent points]."""
     return total if abs(total) > SOC_TOLERANCE_POINTS else 0.0
+
+
+def _plan_spare(
+    memory: ReserveMemory,
+    key: OccurrenceKey,
+    moment: float,
+    expected_percent: float,
+    floor_percent: float,
+    full_percent: float,
+    moments: Optional[Sequence[float]],
+) -> float:
+    """Return how far the last plan stayed above its floor [percent points], 0.0 if it did not.
+
+    Args:
+        memory: The last run.
+        key: The running window occurrence.
+        moment: Now [s since the epoch].
+        expected_percent: State of charge the last run planned for now [%].
+        floor_percent: Floor the last run used for the occurrence [%]: the unlimited one where
+            it carried energy above its plan. After the end of its lowering it used the full
+            floor.
+        full_percent: Floor of the occurrence from the configuration [%].
+        moments: Moments from now on that count (see ``carry_floor``), None for all boundaries
+            of the last run.
+    """
+    until = memory.lowered_until.get(key)
+    spare = expected_percent - floor_percent
+    for instant in memory.times if moments is None else moments:
+        if instant <= moment:
+            continue
+        planned = memory.expected_percent(instant)
+        if planned is None:
+            continue
+        lowered = until is None or instant < until - 0.5
+        spare = min(spare, planned - (floor_percent if lowered else full_percent))
+    return max(0.0, spare)
 
 
 def refill_end(refill_points: Sequence[float], missing_points: float, last: int) -> Optional[int]:
@@ -703,23 +758,41 @@ def carry_running_floor(
         return floor
     key = floor.keys[running]
     full = floor.period_floor(running)
+    boundaries = floor.boundaries_of(running)
     moment = times[0]
-    carried, pending, unclipped = carry_floor(
-        memory, key, moment, measured_percent, full, low_percent
-    )
-    lowered_until = {name: until for name, until in floor.lowered_until.items() if name != key}
+    kept: Optional[float] = None
+    if memory is not None and memory.expected_percent(moment) is not None:
+        kept = memory.lowered_until.get(key)
+        if kept is not None and kept <= moment + 0.5:
+            kept = None
+
+    def lowering_end(lowered: float) -> tuple[Optional[int], Optional[float]]:
+        """Return the boundary a lowering to ``lowered`` ends at and the end to keep."""
+        missing = full - min(lowered, measured_percent)
+        end = refill_end(floor.refill_points, missing, boundaries[-1])
+        until = times[end] if end is not None and end < len(times) - 1 else None
+        if kept is not None and (until is None or kept < until):
+            return boundary_at(times, kept), kept
+        return end, until
+
+    def carried_until(end: Optional[int]) -> tuple[float, float, float]:
+        """Return the floor that is lowered at the boundaries before ``end`` (see ``carry_floor``)."""
+        moments = [times[boundary] for boundary in boundaries if end is None or boundary < end]
+        return carry_floor(memory, key, moment, measured_percent, full, low_percent, moments)
+
+    # The spare of the last plan depends on how long the floor is lowered, and that on how far:
+    # first the whole occurrence (the smallest spare), then the time the lowering would last.
+    carried, pending, unclipped = carried_until(None)
+    end: Optional[int] = None
+    until: Optional[float] = None
+    if carried < full - 1e-9:
+        end, until = lowering_end(carried)
+        if end is not None:
+            carried, pending, unclipped = carried_until(end)
+            end, until = lowering_end(carried)
+    lowered_until = {name: value for name, value in floor.lowered_until.items() if name != key}
     result = floor
     if carried < full - 1e-9:
-        last = floor.boundaries_of(running)[-1]
-        missing = full - min(carried, measured_percent)
-        end = refill_end(floor.refill_points, missing, last)
-        until = times[end] if end is not None and end < len(times) - 1 else None
-        kept = None
-        if memory is not None and memory.expected_percent(moment) is not None:
-            kept = memory.lowered_until.get(key)
-        if kept is not None and kept > moment + 0.5 and (until is None or kept < until):
-            until = kept
-            end = boundary_at(times, kept)
         if until is not None:
             lowered_until[key] = until
         result = result.with_period_floor(running, carried, end)

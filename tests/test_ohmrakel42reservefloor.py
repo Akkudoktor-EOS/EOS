@@ -226,16 +226,71 @@ class TestCarriedFloor:
         memory = _memory()
         # The plan was followed: the full floor, also where it planned a refill below it.
         assert carried_floor(memory, KEY, 100.0, 60.0, 50.0, 10.0) == pytest.approx(50.0)
-        # 10 points less than planned: the floor drops by 10 points.
-        assert carried_floor(memory, KEY, 100.0, 50.0, 50.0, 10.0) == pytest.approx(40.0)
+        # 10 points less than planned. The plan kept 5 points above the floor (55 % one hour
+        # later): these are used first, the floor drops by the other 5.
+        assert carried_floor(memory, KEY, 100.0, 50.0, 50.0, 10.0) == pytest.approx(45.0)
         # Between two boundaries the expected SoC is interpolated (57.5 % half way).
-        assert carried_floor(memory, KEY, 1900.0, 52.5, 50.0, 10.0) == pytest.approx(45.0)
-        # A floor used in an earlier run stays used, and more than planned gives some back.
+        assert carried_floor(memory, KEY, 1900.0, 52.5, 50.0, 10.0) == pytest.approx(50.0)
+        assert carried_floor(memory, KEY, 1900.0, 47.5, 50.0, 10.0) == pytest.approx(45.0)
+        # A floor used in an earlier run stays used.
         assert carried_floor(_memory(40.0), KEY, 100.0, 60.0, 50.0, 10.0) == pytest.approx(40.0)
-        assert carried_floor(_memory(40.0), KEY, 100.0, 65.0, 50.0, 10.0) == pytest.approx(45.0)
-        assert carried_floor(_memory(40.0), KEY, 100.0, 90.0, 50.0, 10.0) == pytest.approx(50.0)
         # Not below the minimum SoC.
         assert carried_floor(memory, KEY, 100.0, 5.0, 50.0, 10.0) == pytest.approx(10.0)
+
+    def test_more_than_planned_gives_the_floor_back_where_the_plan_ran_at_it(self) -> None:
+        """The last run planned down to its lowered floor of 40 %."""
+        at_floor = ReserveMemory((100.0, 3700.0), (45.0, 40.0), {KEY: 40.0})
+        assert carried_floor(at_floor, KEY, 100.0, 50.0, 50.0, 10.0) == pytest.approx(45.0)
+        assert carried_floor(at_floor, KEY, 100.0, 75.0, 50.0, 10.0) == pytest.approx(50.0)
+        # A plan that stayed 15 points above its floor: more charge is more room above it.
+        assert carried_floor(_memory(40.0), KEY, 100.0, 65.0, 50.0, 10.0) == pytest.approx(40.0)
+
+    def test_consumption_from_charge_above_the_floor_keeps_the_floor(self) -> None:
+        """The last plan keeps 80 %, the floor is 50 %: a reading of 60 % leaves the reserve."""
+        memory = ReserveMemory((0.0, 3600.0, 7200.0), (80.0, 80.0, 80.0), {KEY: 50.0})
+        assert carry_floor(memory, KEY, 3600.0, 60.0, 50.0, 10.0) == (50.0, 20.0, 50.0)
+        # 35 points less: 30 of them from the charge above the floor, 5 from the reserve.
+        assert carry_floor(memory, KEY, 3600.0, 45.0, 50.0, 10.0) == (45.0, 35.0, 45.0)
+        # The plan goes on down to the floor later: every point is missing there.
+        down = ReserveMemory((0.0, 3600.0, 7200.0), (80.0, 80.0, 50.0), {KEY: 50.0})
+        assert carry_floor(down, KEY, 3600.0, 60.0, 50.0, 10.0)[0] == pytest.approx(30.0)
+        # Only the time in which the floor would be lowered counts (here until 7200 s).
+        assert carry_floor(down, KEY, 3600.0, 60.0, 50.0, 10.0, [3600.0])[0] == 50.0
+        # A floor that is lowered already: the plan kept 80 %, which is 40 points above it.
+        used = ReserveMemory((0.0, 3600.0), (80.0, 80.0), {KEY: 40.0})
+        assert carry_floor(used, KEY, 3600.0, 45.0, 50.0, 10.0)[0] == 40.0
+        assert carry_floor(used, KEY, 3600.0, 35.0, 50.0, 10.0)[0] == 35.0
+
+    def test_readings_far_above_the_floor_leave_no_credit_behind(self) -> None:
+        """Noisy readings while the plan stays 10 points above the floor, then a real load.
+
+        Readings above the plan must not add up to a credit that hides the later load, and
+        those below it must not lower the floor.
+        """
+        rng = np.random.default_rng(1689)
+        floor, pending, unclipped = 50.0, 0.0, None
+        measured = 75.0 + rng.uniform(-1.0, 1.0)
+        counted = 0
+        for _ in range(192):
+            memory = ReserveMemory(
+                (0.0, 300.0, 600.0),
+                (measured, measured, 60.0),
+                {KEY: floor},
+                pending_percent=pending,
+                unclipped_percent=unclipped,
+            )
+            measured = 75.0 + rng.uniform(-1.0, 1.0)
+            floor, pending, unclipped = carry_floor(memory, KEY, 300.0, measured, 50.0, 10.0)
+            assert (floor, unclipped) == (50.0, 50.0)
+            assert abs(pending) <= 2.0
+            counted += abs(pending) > 1.0
+        assert counted > 20  # the sum did leave the tolerance, in both directions
+        # 15 points of load the plan did not expect: 10 from the charge above the floor.
+        memory = ReserveMemory(
+            (0.0, 300.0, 600.0), (measured, measured, 60.0), {KEY: floor}, pending_percent=pending
+        )
+        floor = carry_floor(memory, KEY, 300.0, measured - 15.0, 50.0, 10.0)[0]
+        assert floor == pytest.approx(45.0, abs=1.5)
 
     def test_carried_floor_without_a_usable_last_plan_respects_measured_charge(self) -> None:
         assert carried_floor(None, KEY, 100.0, 20.0, 50.0, 10.0) == 20.0
@@ -261,9 +316,9 @@ class TestCarriedFloor:
         """
         floor, pending, soc = 50.0, 0.0, 70.0
         for _ in range(12):
-            planned = soc - 0.5  # the last run's plan for now
+            planned = soc - 0.5  # the last run's plan for now; later it runs down to its floor
             memory = ReserveMemory(
-                (0.0, 300.0), (soc, planned), {KEY: floor}, pending_percent=pending
+                (0.0, 300.0, 600.0), (soc, planned, floor), {KEY: floor}, pending_percent=pending
             )
             soc = planned - 0.6
             floor, pending, _ = carry_floor(memory, KEY, 300.0, soc, 50.0, 10.0)
@@ -278,9 +333,12 @@ class TestCarriedFloor:
         true_soc, floor, pending = 70.3, 50.0, 0.0
         measured = float(math.floor(true_soc))
         for _ in range(48):
-            planned = measured - 0.37
+            planned = measured - 0.37  # later the plan runs down to its floor
             memory = ReserveMemory(
-                (0.0, 300.0), (measured, planned), {KEY: floor}, pending_percent=pending
+                (0.0, 300.0, 600.0),
+                (measured, planned, floor),
+                {KEY: floor},
+                pending_percent=pending,
             )
             true_soc -= 0.37
             measured = float(math.floor(true_soc))
@@ -310,10 +368,10 @@ class TestCarriedFloor:
         measured = float(round(true_soc + rng.uniform(-0.7, 0.7)))
         floors = []
         for _ in range(192):
-            planned = measured - 0.2
+            planned = measured - 0.2  # later the plan runs down to its floor
             memory = ReserveMemory(
-                (0.0, 300.0),
-                (measured, planned),
+                (0.0, 300.0, 600.0),
+                (measured, planned, floor),
                 {KEY: floor},
                 pending_percent=pending,
                 unclipped_percent=unclipped,
@@ -327,15 +385,20 @@ class TestCarriedFloor:
         assert floors[-1] >= 50.0 - 2.5
 
     def test_energy_above_the_plan_is_a_credit_against_later_consumption(self) -> None:
-        """5 points more PV than planned, then 5 points of unplanned load: the floor stays."""
-        memory = ReserveMemory((0.0, 300.0), (60.0, 60.0), {KEY: 50.0})
-        floor, pending, unclipped = carry_floor(memory, KEY, 300.0, 65.0, 50.0, 10.0)
+        """The plan holds the floor; 5 points more PV than planned, then 5 points of load."""
+        memory = ReserveMemory((0.0, 300.0), (50.0, 50.0), {KEY: 50.0})
+        floor, pending, unclipped = carry_floor(memory, KEY, 300.0, 55.0, 50.0, 10.0)
         assert (floor, pending, unclipped) == (50.0, -5.0, 55.0)
-        memory = ReserveMemory(
-            (0.0, 300.0), (65.0, 65.0), {KEY: floor}, pending_percent=pending,
-            unclipped_percent=unclipped,
-        )
-        assert carry_floor(memory, KEY, 300.0, 60.0, 50.0, 10.0) == (50.0, 0.0, 50.0)
+        # The next plan keeps the 55 % or runs down to the floor again: the floor stays.
+        for later in (55.0, 50.0):
+            memory = ReserveMemory(
+                (0.0, 300.0, 600.0),
+                (55.0, 55.0, later),
+                {KEY: floor},
+                pending_percent=pending,
+                unclipped_percent=unclipped,
+            )
+            assert carry_floor(memory, KEY, 300.0, 50.0, 50.0, 10.0) == (50.0, 0.0, 50.0)
         # After a restart (floor = measured) energy above the plan raises the floor again.
         restart = ReserveMemory((0.0, 300.0), (30.0, 30.0), {KEY: 30.0})
         assert carry_floor(restart, KEY, 300.0, 35.0, 50.0, 10.0)[0] == 35.0
@@ -952,19 +1015,24 @@ class TestReservePlanning:
     ) -> None:
         """The example of the issue: a 3 kWh dryer at 15:00 that the plan did not contain.
 
-        The run at 16:00 measures 3 kWh (10.2 points) less than the 15:00 plan expected. The floor
-        of the day drops by that, so the battery keeps covering the load (no hold, no import at
+        The run at 16:00 measures 3 kWh (10.2 points) less than the 15:00 plan expected. That
+        plan would have kept 3 points above the floor at midnight; the floor of the day drops by
+        the other 7.2, so the battery keeps covering the load as planned (no hold, no import at
         26.5 ct to refill) and is refilled in the next night for the next day.
         """
         task15, outcome15 = await _plan(config_eos, 75.0, hour=15, battery=FLOOR)
         capacity = task15.problem.batteries[0].capacity_wh
         expected = float(outcome15.result.soc_wh[0, 1] / capacity * 100)
         measured = expected - 3000.0 / capacity * 100
+        # 16:00 ... 24:00 are the boundaries 1 ... 9 of the 15:00 plan.
+        spare = min(_soc(outcome15)[1:10]) - 50.0
+        assert 2.0 < spare < 4.0
         previous = warm_start_of(outcome15.task, outcome15.plan)
         task, outcome = await _plan(config_eos, measured, previous, hour=16, battery=FLOOR)
         (floor,) = outcome.task.objective.planning_floors
         assert floor is not None
-        assert floor.period_floor(0) == pytest.approx(50.0 - (expected - measured), abs=0.01)
+        used = expected - measured - spare
+        assert floor.period_floor(0) == pytest.approx(50.0 - used, abs=0.01)
         assert floor.period_floor(1) == 50.0  # the next occurrence: the full floor
         soc = _soc(outcome)
         plan = outcome.plan
@@ -1470,6 +1538,30 @@ class TestReserveReplanning:
         floor = carry_planning_floors(task, previous).objective.planning_floors[0]
         assert floor is not None and set(floor.percents[: len(floor.boundaries_of(0))]) == {50.0}
         assert (floor.pending_percent, floor.lowered_until) == (0.0, {})
+
+    async def test_consumption_from_charge_above_the_floor_uses_the_spare_of_the_plan_first(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """15:00 at 85 %: the plan runs down to 63 % by midnight, 13 points above the floor.
+
+        20 points the plan did not expect leave the battery at 62.6 % at 16:00, still above the
+        floor. The plan from there reaches 43 % at midnight: the floor drops to that, not to 30 %.
+        """
+        _, at15 = await _plan(config_eos, 85.0, hour=15, battery=FLOOR)
+        soc15 = _soc(at15)
+        lowest = min(soc15[1:10])  # 16:00 ... 24:00
+        assert lowest > 60.0
+        previous = warm_start_of(at15.task, at15.plan, at15.discharge_allowed)
+        _, at16 = await _plan(config_eos, soc15[1] - 20.0, previous, hour=16, battery=FLOOR)
+        floor = at16.task.objective.planning_floors[0]
+        assert floor.period_floor(0) == pytest.approx(lowest - 20.0, abs=0.01)
+        assert floor.pending_percent == pytest.approx(20.0)
+        assert min(_soc(at16)[:9]) >= floor.period_floor(0) - 0.5
+        # 5 points: all of them from the charge the plan kept above the floor.
+        task = await _task(config_eos, soc15[1] - 5.0, hour=16, battery=FLOOR)
+        (kept,) = carry_planning_floors(task, previous).objective.planning_floors
+        assert kept is not None and set(kept.percents) == {50.0}
+        assert kept.pending_percent == pytest.approx(5.0)
 
     async def test_executor_follows_discharge_permission(
         self, config_eos: ConfigEOS, fake_measurement: Any
