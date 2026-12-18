@@ -197,11 +197,15 @@ dafür keine Daten hat. Die Liste `notes` sagt, warum: Je Abschnitt (`pv`, `load
 `measurement_not_configured`, `no_measurements`; beim Heizplan zusätzlich `thermal_not_planned`,
 `thermal_heat_plan_failed` und `thermal_protection_violated` mit dem Text von EOS). Die Seite graut den
 Reiter eines fehlenden Abschnitts mit Hinweis aus; ein EOS ohne `notes` zeigt nur die Abschnitte mit
-Daten. Der Abschnitt `heat` erscheint, sobald eine Wärmequelle eingerichtet ist, und enthält die
-laufende und die nächste Abwesenheit aus dem Abwesenheitsspeicher. Antwortet EOS auf diesen Pfad mit HTTP 404 oder 405, kennt es den Endpunkt noch
-nicht: Die Integration meldet der Seite den Status `unsupported`, und die Seite verlangt ein EOS-Update.
-Der Preisbereich mit Unsicherheitsband setzt den Preisanbieter `ElecPriceResidualLoad` voraus, der
-Heizplan den Optimierer OHMRAKEL42, die gelernten PV-Korrekturen den adaptiven PV-Anbieter.
+Daten. Der Abschnitt `heat` erscheint, sobald eine Wärmequelle eingerichtet ist (ohne Plan mit leeren
+Zonen und einem Hinweis). Er enthält die laufende und die nächste Abwesenheit aus dem
+Abwesenheitsspeicher, solange die Präsenzprognose `PresenceHistory` eingestellt ist; ohne sie
+ignoriert der Planer Abwesenheiten, und die Seite zeigt sie nicht.
+
+Antwortet EOS auf diesen Pfad mit HTTP 404 oder 405, kennt es den Endpunkt noch nicht: Die Integration
+meldet der Seite den Status `unsupported`, und die Seite verlangt ein EOS-Update. Der Preisbereich mit
+Unsicherheitsband setzt den Preisanbieter `ElecPriceResidualLoad` voraus, der Heizplan den Optimierer
+OHMRAKEL42, die gelernten PV-Korrekturen den adaptiven PV-Anbieter.
 
 ## English
 
@@ -297,7 +301,11 @@ data for it. The list `notes` says why: each section (`pv`, `load`, `price`, `ba
 `no_measurements`; for the heat plan also `thermal_not_planned`, `thermal_heat_plan_failed` and
 `thermal_protection_violated` with the text of EOS). The page greys out the tab of a missing section and
 gives the reason; an EOS without `notes` shows only the sections with data. The section `heat` appears as
-soon as a heat source is set up and carries the running and the next absence of the absence store. If EOS answers this path with HTTP 404 or 405 it does not know the endpoint yet: the
-integration reports the status `unsupported` to the page, which asks for an EOS update. The price section
-with its uncertainty band needs the price provider `ElecPriceResidualLoad`, the heat plan needs the
-optimizer OHMRAKEL42 and the learned PV corrections need the adaptive PV provider.
+soon as a heat source is set up (without a plan it has empty zones and a note). It carries the running
+and the next absence of the absence store while the presence forecast `PresenceHistory` is set; without
+it the planner ignores absences and the page does not show them.
+
+If EOS answers this path with HTTP 404 or 405 it does not know the endpoint yet: the integration
+reports the status `unsupported` to the page, which asks for an EOS update. The price section with its
+uncertainty band needs the price provider `ElecPriceResidualLoad`, the heat plan needs the optimizer
+OHMRAKEL42 and the learned PV corrections need the adaptive PV provider.

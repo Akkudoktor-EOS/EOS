@@ -58,7 +58,7 @@ const choose = (days: number) => { back.value = days }
         <button v-for="days in BACK_CHOICES" :key="days" type="button" :aria-pressed="days === back" @click="choose(days)">{{ host.t(`forecasts.range_${days}`) }}</button>
       </div>
     </div>
-    <p v-for="hint in model.hints" :key="hint" class="footnote fc-hint" data-hint>{{ hint }}</p>
+    <p v-for="(hint, index) in model.hints" :key="index" class="footnote fc-hint" data-hint>{{ hint }}</p>
     <div v-if="model.kpis.length" class="kpis">
       <div v-for="item in model.kpis" :key="item.id">
         <small>{{ item.label }}</small><strong>{{ item.value }}</strong><small>{{ item.note }}</small>
