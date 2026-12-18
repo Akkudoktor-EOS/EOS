@@ -11,14 +11,14 @@ from custom_components.eos_energiezentrale.config_flow import ConfigFlow
 from custom_components.eos_energiezentrale.const import DOMAIN
 from custom_components.eos_energiezentrale.energy.control.settings import Configuration
 from custom_components.eos_energiezentrale.flow.device_pages import MODES
-from custom_components.eos_energiezentrale.flow.subentry_flows import InverterFlow, StorageFlow, VehicleFlow
+from custom_components.eos_energiezentrale.flow.subentry_flows import ApplianceFlow, InverterFlow, StorageFlow, VehicleFlow
 from custom_components.eos_energiezentrale.flow.validation import validate_options
 from helpers.common import ROOT
 from helpers.forms import form_fields, suggested
 from helpers.homeassistant import HomeAssistantCase
 from helpers.plugins import generic_wallbox
 
-FLOWS = {'storage': StorageFlow, 'inverter': InverterFlow, 'vehicle': VehicleFlow}
+FLOWS = {'storage': StorageFlow, 'inverter': InverterFlow, 'vehicle': VehicleFlow, 'appliance': ApplianceFlow}
 EOS_CONFIG = 'custom_components.eos_energiezentrale.energy.sdk.http.request'
 GENERIC = {'soc': 'sensor.soc', 'charge_power': 'sensor.charge', 'discharge_power': 'sensor.discharge',
            'mode': 'input_select.battery', 'charge_limit': 'input_number.charge', 'discharge_limit': 'input_number.discharge'}
@@ -70,7 +70,7 @@ class SubentryCase(HomeAssistantCase):
     def flow(self, kind, subentry=None, language='de', topology='separate'):
         """A device flow; a new storage starts after "Hängen PV und Speicher an einem Gerät?" (``topology``)."""
         flow = FLOWS[kind]()
-        if kind == 'storage':
+        if kind == 'storage' and topology is not None:
             flow.topology = topology
         flow.hass = self.hass
         flow.handler = (self.entry.entry_id, kind)
@@ -828,3 +828,66 @@ class RealFlowManager(SubentryCase):
         self.assertEqual(result['type'], 'create_entry', result.get('errors'))
         row = json.loads(self.options()['vehicles'])[0]['wallbox_parameters']
         self.assertEqual((row['status'], row['soc'], row['plugged']), ('', '', params['plugged']))
+
+
+class FoundDevices(SubentryCase):
+    """"Gefunden – welches soll dazu?" on the integration page: one found device fills the pages."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from helpers.found_devices import add_house
+        with patch.object(self.hass.config_entries, 'async_setup', new=AsyncMock(return_value=True)):
+            self.devices = await add_house(self.hass)
+
+    def options_of(self, form):
+        return {row['value']: row['label'] for row in fields(form, 'device').config['options']}
+
+    async def test_a_found_storage_skips_the_plugin_page_and_fills_the_name(self):
+        flow = self.flow('storage', topology=None)
+        form = await flow.async_step_user()
+        self.assertEqual((form['step_id'], self.options_of(form)), ('found', {
+            f"storage:{self.devices['luna']}": 'Huawei LUNA2000 (Speicher)', 'manual': 'Anderen von Hand hinzufügen'}))
+        result = await flow.async_step_found({'device': f"storage:{self.devices['luna']}"})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'topology'))
+        result = await flow.async_step_topology_hybrid()
+        self.assertEqual(result['step_id'], 'basics')
+        self.assertEqual((flow.data['plugin'], form_fields(result)['name'][0].default()), ('huawei_modbus', 'Huawei LUNA2000'))
+
+    async def test_by_hand_the_pages_start_empty(self):
+        flow = self.flow('storage', topology=None)
+        await flow.async_step_user()
+        result = await flow.async_step_found({'device': 'manual'})
+        result = await flow.async_step_topology_separate()
+        self.assertEqual(result['step_id'], 'user')
+        self.assertIn('plugin', form_fields(result))
+
+    async def test_a_found_car_brings_its_sensors_and_its_wallbox(self):
+        flow = self.flow('vehicle')
+        form = await flow.async_step_user()
+        self.assertEqual(list(self.options_of(form)), [f"vehicle:{self.devices['id3']}", 'manual'])
+        result = await flow.async_step_found({'device': f"vehicle:{self.devices['id3']}"})
+        self.assertEqual(form_fields(result)['name'][0].default(), 'Volkswagen ID.3')
+        result = await flow.async_step_user({'name': 'ID.3', 'capacity_kwh': 58})
+        shown = {key: suggested(value[0]) or value[0].default() for key, value in form_fields(result).items()
+                 if key != 'soc_scale'}
+        self.assertEqual(shown, {'soc_entity': 'sensor.id3_battery_level', 'range_entity': 'sensor.id3_range',
+                                 'connected_entity': 'binary_sensor.id3_plug'})
+        result = await flow.async_step_measurements({**shown, 'soc_scale': 'percent'})
+        # One car and one wallbox in Home Assistant: they belong together.
+        self.assertEqual(form_fields(result)['wallbox_type'][0].default(), 'goe_http_v2')
+
+    async def test_found_appliances_are_kind_and_switch_and_the_lamp_is_not_offered(self):
+        self.entry.runtime_data = Mock(appliance_entries=Mock(), data={'appliances': []})
+        flow = self.flow('appliance')
+        form = await flow.async_step_user()
+        self.assertEqual(sorted(self.options_of(form).values()), [
+            'Anderen von Hand hinzufügen', 'Bosch SMV6ZCX42E (Gerät)', 'Shelly Plug S (Gerät)'])
+        result = await flow.async_step_found({'device': f"appliance:{self.devices['plug']}"})
+        self.assertEqual(form_fields(result)['kind'][0].default(), 'washer')
+        self.assertEqual((flow.config['entity'], flow.config['power_entity']), ('switch.plug_relay', 'sensor.plug_power'))
+
+    async def test_a_device_in_use_is_not_found_again(self):
+        self.add('storage', {'id': 'luna', 'name': 'Luna', 'kind': 'battery', 'plugin': 'generic',
+                             'parameters': {'soc': 'sensor.luna_soc'}})
+        result = await self.flow('storage').async_step_user()
+        self.assertEqual(result['step_id'], 'user')

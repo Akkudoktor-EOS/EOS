@@ -347,6 +347,36 @@
           "more_appliance_no": "Go on with the electricity price."
         }
       },
+      "found_storage": {
+        "title": "Found: storage",
+        "description": "**🔋 Storage**\n\nHome Assistant already knows these devices. Which ones should be added? For each ticked one the storage pages follow, filled in with what Home Assistant knows. None ticked: none; on to the car.",
+        "data": {
+          "devices": "Which ones should be added?"
+        },
+        "data_description": {
+          "devices": "Preselected are those recognized for sure. “Add another one by hand” then opens empty pages."
+        }
+      },
+      "found_vehicle": {
+        "title": "Found: car",
+        "description": "**🚗 Electric car**\n\nHome Assistant already knows these devices. Which ones should be added? For each ticked one the vehicle pages follow, filled in with what Home Assistant knows. None ticked: none; on to the appliances.",
+        "data": {
+          "devices": "Which ones should be added?"
+        },
+        "data_description": {
+          "devices": "Preselected are those recognized for sure. “Add another one by hand” then opens empty pages."
+        }
+      },
+      "found_appliance": {
+        "title": "Found: appliance",
+        "description": "**🧺 Appliances**\n\nHome Assistant already knows these devices. Which ones should be added? For each ticked one the appliance pages follow, filled in with what Home Assistant knows. None ticked: none; on to the electricity price.",
+        "data": {
+          "devices": "Which ones should be added?"
+        },
+        "data_description": {
+          "devices": "Preselected are those recognized for sure. “Add another one by hand” then opens empty pages."
+        }
+      },
       "storage_user": {
         "title": "Which storage?",
         "description": "Pick your device. What Home Assistant already knows is suggested.",
@@ -1810,6 +1840,16 @@
           "storage_topology_unknown": "Don't know"
         }
       },
+      "storage_found": {
+        "title": "Found: storage",
+        "description": "**🔋 Storage**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+        "data": {
+          "device": "Which one should be added?"
+        },
+        "data_description": {
+          "device": "“Add another one by hand” opens empty pages."
+        }
+      },
       "vehicle_user": {
         "title": "Key data",
         "description": "What is the car called and how big is its battery? EOS plans when and how much to charge.",
@@ -1977,6 +2017,16 @@
           "wallbox_type": "A wallbox Home Assistant already knows is suggested."
         }
       },
+      "vehicle_found": {
+        "title": "Found: car",
+        "description": "**🚗 Electric car**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+        "data": {
+          "device": "Which one should be added?"
+        },
+        "data_description": {
+          "device": "“Add another one by hand” opens empty pages."
+        }
+      },
       "appliance_user": {
         "title": "Appliance",
         "description": "What kind of appliance is it? EOS finds the cheapest time for a run.",
@@ -2019,6 +2069,16 @@
         },
         "data_description": {
           "auto": "Off: EOS only suggests. On: EOS switches on at the best time."
+        }
+      },
+      "appliance_found": {
+        "title": "Found: appliance",
+        "description": "**🧺 Appliances**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+        "data": {
+          "device": "Which one should be added?"
+        },
+        "data_description": {
+          "device": "“Add another one by hand” opens empty pages."
         }
       }
     },
@@ -3262,6 +3322,11 @@
       "options": {
         "hybrid": "One device (hybrid)",
         "separate": "Separate"
+      }
+    },
+    "detected": {
+      "options": {
+        "manual": "Add another one by hand"
       }
     }
   },
@@ -4752,6 +4817,16 @@
             "topology_separate": "No, separate",
             "topology_unknown": "Don't know"
           }
+        },
+        "found": {
+          "title": "Found: storage",
+          "description": "**🔋 Storage**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+          "data": {
+            "device": "Which one should be added?"
+          },
+          "data_description": {
+            "device": "“Add another one by hand” opens empty pages."
+          }
         }
       },
       "error": {
@@ -5128,6 +5203,16 @@
           "data_description": {
             "wallbox_type": "A wallbox Home Assistant already knows is suggested."
           }
+        },
+        "found": {
+          "title": "Found: car",
+          "description": "**🚗 Electric car**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+          "data": {
+            "device": "Which one should be added?"
+          },
+          "data_description": {
+            "device": "“Add another one by hand” opens empty pages."
+          }
         }
       },
       "error": {
@@ -5236,6 +5321,16 @@
           },
           "data_description": {
             "auto": "Off: EOS only suggests. On: EOS switches on at the best time."
+          }
+        },
+        "found": {
+          "title": "Found: appliance",
+          "description": "**🧺 Appliances**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+          "data": {
+            "device": "Which one should be added?"
+          },
+          "data_description": {
+            "device": "“Add another one by hand” opens empty pages."
           }
         }
       },

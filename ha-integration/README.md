@@ -370,6 +370,38 @@ Der EOS-Einrichtungsassistent nimmt die Zeitfenster der Netzentgelte als optiona
 (`{start, fee_ct}`); hat EOS solche Fenster, gibt er sie im Entwurf zurück, damit das Panel sie unverändert
 lässt.
 
+#### Gefundene Geräte
+
+Bevor die Einrichtung nach Speicher, E-Auto oder Geräten fragt, sucht sie in den Geräte- und
+Entitätsregistern von Home Assistant und im Energie-Dashboard (Akku, einzelne Verbraucher), was
+es schon gibt (`flow/detect.py`, nur lesend, ohne Netzwerk). Gefundenes steht in einer Liste
+„Gefunden – welche sollen dazu?“; vorgewählt ist, was sicher erkannt wurde. Für jedes
+angehakte Gerät folgen seine Seiten, schon ausgefüllt: Plugin (die Plugin-Auswahl entfällt),
+Name, Entitäten, beim Fahrzeug die Wallbox, wenn genau ein Auto und eine Wallbox gefunden
+sind. **Anderen von Hand hinzufügen** öffnet leere Seiten, nichts angehakt heißt: keins. Auf
+der Integrationsseite zeigen **Speicher hinzufügen**, **Fahrzeug hinzufügen** und
+**Haushaltsgerät hinzufügen** dieselbe Liste zum Auswählen eines Geräts. Ein Gerät, dessen
+Entitäten schon ein Gerät dieser Einrichtung nutzt, wird nicht mehr angeboten. Ohne Fund
+kommen die gewohnten Fragen und Seiten.
+
+Erkannt wird nach Integration (Tabelle `INTEGRATIONS` in `flow/detect.py`) oder nach den
+Entitäten eines Geräts: ein Akku-Ladezustand in % mit Leistungssensoren ist ein Speicher, ein
+Ladezustand mit Reichweite oder Stecker-Sensor ein Auto, eine Steckdose (Shelly, Tasmota,
+TP-Link, FRITZ!, ZHA, MQTT) ein Haushaltsgerät, wenn ihr Name die Art nennt (Waschmaschine,
+Spülmaschine …) oder das Energie-Dashboard sie als Verbraucher führt; eine Steckdose ohne
+solchen Namen (etwa eine Lampe) wird nicht angeboten.
+
+| Art | Integration (Domain) | Plugin | Stand |
+|---|---|---|---|
+| Speicher | `victron_gx`, `fronius`, `solaredge`, `sma`, `solarman`, `growatt_server`, `goodwe` | Victron GX, Fronius Modbus, sonst Speicher über Home Assistant | Integration in Home Assistant 2026.12 enthalten; mit nachgebauten Registern getestet, nicht mit echten Geräten |
+| Speicher | `huawei_solar`, `victron_mqtt`, `fronius_modbus`, `sungrow`, `deye` | Huawei Modbus, Victron über HA, Fronius, sonst Speicher über Home Assistant | erkannt nach Integrationsname, ungetestet (HACS) |
+| E-Auto | `tesla_fleet`, `teslemetry`, `tessie`, `bmw_connected_drive`, `renault`, `nissan_leaf`, `volvo` | – | in Home Assistant 2026.12 enthalten; nachgebaut getestet |
+| E-Auto | übrige Fahrzeug-Integrationen der Vorschlagsliste (z. B. `volkswagen_we_connect_id`, `volkswagencarnet`, `kia_uvo`, `myskoda`, `mbapi2020`, `polestar_api`, `ford`) | – | erkannt nach Integrationsname, ungetestet |
+| Wallbox | `nrgkick`, `wallbox`, `keba` | NRGkick, sonst Wallbox über Home Assistant | in Home Assistant 2026.12 enthalten; nachgebaut getestet |
+| Wallbox | `goecharger_api2`, `goecharger`, `ocpp`, `easee`, `openwbmqtt` | go-e (HTTP v2), OCPP, sonst Wallbox über Home Assistant | erkannt nach Integrationsname, ungetestet |
+| Haushaltsgerät | `home_connect`, `miele`, `lg_thinq`, `electrolux` | – | in Home Assistant 2026.12 enthalten; nachgebaut getestet |
+| Haushaltsgerät | `electrolux_status` | – | erkannt nach Integrationsname, ungetestet |
+
 #### Geräte Seite für Seite
 
 Ein Gerät wird in kleinen Seiten angelegt, jede mit ein, zwei Sätzen, wozu sie dient.

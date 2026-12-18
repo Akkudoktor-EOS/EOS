@@ -137,7 +137,67 @@ def house_entities(entry, dashboard):
     return site | set(entity_values(dashboard)) | set(dashboard.get('house_entities') or ())
 
 
-class DeviceFlow(ConfigSubentryFlow):
+MANUAL = 'manual'
+
+
+class Detected:
+    """"Gefunden – welches soll dazu?": devices Home Assistant knows (``flow/detect.py``) before the pages.
+
+    ``seed`` is the candidate the pages are filled with; False when the list was shown (or the first
+    setup asked already) and the device is added by hand.
+    """
+    detected_kind = None
+    seed = None
+    found = None
+    suggestions = None
+    # HA devices added in this setup already (the first setup keeps them until it is finished).
+    added_devices = frozenset()
+
+    async def dashboard(self):
+        if self.suggestions is None:
+            self.suggestions = await async_suggestions(self.hass)
+        return self.suggestions or {}
+
+    async def detected(self):
+        """Candidates per kind; devices whose entities this setup uses are left out."""
+        from .detect import detect, records
+        found = detect(*records(self.hass), await self.dashboard(), await self.reserved_entities(),
+                       {'battery': REGISTRIES['battery'], 'wallbox': WALLBOX_DRIVERS})
+        return {kind: [row for row in rows if row.device_id not in self.added_devices] for kind, rows in found.items()}
+
+    async def ask_found(self):
+        """The pick list of found devices, or None when there is none (or it was shown)."""
+        if self.seed is not None or self.detected_kind is None:
+            return None
+        found = (await self.detected())[self.detected_kind]
+        if not found:
+            self.seed = False
+            return None
+        self.found = {row.key: row for row in found}
+        manual = await self.hass.async_add_executor_job(option_text, flow_language(self), 'detected', MANUAL)
+        options = [selector.SelectOptionDict(value=row.key, label=row.name) for row in found]
+        options.append(selector.SelectOptionDict(value=MANUAL, label=manual))
+        return self.async_show_form(step_id='found', last_step=False, data_schema=vol.Schema({
+            vol.Required('device', default=found[0].key): selector.SelectSelector(selector.SelectSelectorConfig(
+                options=options, mode=selector.SelectSelectorMode.LIST))}))
+
+    async def async_step_found(self, user_input=None):
+        if user_input is None or self.found is None:
+            return await self.async_step_user()
+        self.seed = self.found.get(user_input.get('device')) or False
+        return await self.async_step_user()
+
+
+def option_text(language, key, value):
+    """The translated text of a selector option (executor)."""
+    for code in (language, 'en'):
+        label = _translations(code).get('selector', {}).get(key, {}).get('options', {}).get(value)
+        if label:
+            return label
+    return value
+
+
+class DeviceFlow(Detected, ConfigSubentryFlow):
     """Common steps of the device subentries; ``self.data`` is the row being edited.
 
     ``sequence`` is set while the pages are gone through in order (adding a device, or after
@@ -209,11 +269,6 @@ class DeviceFlow(ConfigSubentryFlow):
                 if consumer or subentry.subentry_type in (VEHICLE, APPLIANCE)]
         return entities_of(rows)
 
-    async def dashboard(self):
-        if self.suggestions is None:
-            self.suggestions = await async_suggestions(self.hass)
-        return self.suggestions or {}
-
     async def name_suggestion(self, kind):
         return await self.hass.async_add_executor_job(default_name, flow_language(self), kind)
 
@@ -248,7 +303,8 @@ def _new_subentry(kind, row):
 class StorageFlow(DeviceFlow):
     """A storage (battery) of the device list; ``InverterFlow`` the same for a PV inverter."""
     kind = 'battery'
-    STEPS = ('user', 'topology', *(f'topology_{answer}' for answer in TOPOLOGY_ANSWERS), 'basics', 'measurements', 'control',
+    detected_kind = 'storage'
+    STEPS = ('user', 'found', 'topology', *(f'topology_{answer}' for answer in TOPOLOGY_ANSWERS), 'basics', 'measurements', 'control',
              *(f'control_{key}' for key in STYLE_KEYS), 'mode_map')
     # Answer of "Hängen PV und Speicher an einem Gerät?"; the first setup may know it before the storage pages.
     topology = None
@@ -285,6 +341,8 @@ class StorageFlow(DeviceFlow):
 
     # 1. Which device ----------------------------------------------------------------------------
     async def async_step_user(self, user_input=None):
+        if user_input is None and (shown := await self.ask_found()) is not None:
+            return shown
         if user_input is None and self.kind == 'battery' and self.topology is None:
             return await show_menu(self, ('config_subentries', self._subentry_type), 'topology',
                                    [f'topology_{answer}' for answer in TOPOLOGY_ANSWERS])
@@ -297,8 +355,14 @@ class StorageFlow(DeviceFlow):
             if self.kind == 'battery':
                 self.data.update(topology=self.topology or SEPARATE, capacity_wh=0, charge_w=self.entry_value('battery_charge_w'),
                                  discharge_w=self.entry_value('battery_discharge_w'))
+            if self.seed and self.seed.plugin == plugin:
+                # A found device: its name and entities fill the pages.
+                self.data.update(name=self.seed.title, parameters=dict(self.seed.values))
             self.sequence = True
             return await self.async_step_basics()
+        if self.seed and self.seed.plugin in self.registry:
+            # The plugin of a found device needs no choosing.
+            return await self.async_step_user({'plugin': self.seed.plugin})
         shown = await async_default_plugin(self.hass, self.kind, self.registry, await self.dashboard())
         return self.async_show_form(step_id='user', last_step=False, data_schema=vol.Schema({
             vol.Required('plugin', default=shown): choice(await async_plugin_choices(self, self.kind, self.registry, False))}))
@@ -564,21 +628,31 @@ class StorageFlow(DeviceFlow):
 
 class InverterFlow(StorageFlow):
     kind = 'inverter'
+    detected_kind = None
 
 
 class VehicleFlow(DeviceFlow):
     """A vehicle: with its own wallbox it is a charging point, without one it charges at another."""
-    STEPS = ('user', 'basics', 'measurements', 'wallbox', 'control')
+    STEPS = ('user', 'found', 'basics', 'measurements', 'wallbox', 'control')
+    detected_kind = VEHICLE
+    # The wallbox found with the car (``detect.pair``).
+    wallbox_seed = None
 
     def reconfigure_options(self):
         return ('basics', 'measurements', 'wallbox', *(('control',) if self.data.get('wallbox_type', 'none') != 'none' else ()))
 
     # 1. Key data --------------------------------------------------------------------------------
     async def async_step_user(self, user_input=None):
+        if user_input is None and not self.sequence and (shown := await self.ask_found()) is not None:
+            return shown
         if not self.sequence:
             self.data = {'id': '', 'name': '', 'wallbox_type': 'none', 'wallbox_parameters': {}, 'capacity_wh': 60000,
                          'charging_efficiency': 0.9, 'max_current_a': 16, 'max_phases': 3,
                          'soc_entity': '', 'soc_scale': 'percent', 'range_entity': '', 'connected_entity': ''}
+            if self.seed:
+                from .detect import WALLBOX, pair
+                self.data.update(name=self.seed.title, **self.seed.values)
+                self.wallbox_seed = pair([self.seed], (await self.detected())[WALLBOX]).get(self.seed.key)
             self.sequence = True
         return await self.basics('user', user_input)
 
@@ -663,7 +737,8 @@ class VehicleFlow(DeviceFlow):
                 return self.async_abort(reason='invalid_plugin')
             data = dict(self.data)
             if wallbox != data.get('wallbox_type'):
-                data.update(wallbox_type=wallbox, wallbox_parameters={})
+                found = self.wallbox_seed
+                data.update(wallbox_type=wallbox, wallbox_parameters=dict(found.values) if found and found.plugin == wallbox else {})
             if wallbox == 'none':
                 data.pop('resource', None)
                 errors = await self.checked(data, 'vehicle_basics', wallbox)
@@ -676,7 +751,9 @@ class VehicleFlow(DeviceFlow):
                 return await self.async_step_control()
         shown = self.data.get('wallbox_type', 'none')
         if self.subentry is None and shown == 'none':
-            shown = await async_default_plugin(self.hass, 'wallbox', WALLBOX_DRIVERS)
+            seed = self.wallbox_seed
+            shown = seed.plugin if seed and seed.plugin in WALLBOX_DRIVERS else \
+                await async_default_plugin(self.hass, 'wallbox', WALLBOX_DRIVERS)
         choices = await async_plugin_choices(self, 'wallbox', WALLBOX_DRIVERS)
         # Usually the control of the wallbox follows; "no own wallbox" saves on this page.
         return self.async_show_form(step_id='wallbox', errors=errors, last_step=False, data_schema=vol.Schema({
@@ -765,11 +842,10 @@ def _eos_vehicles(options):
 APPLIANCE_PAGES = ('basics', 'measurements', 'window', 'control')
 
 
-class ApplianceFlow(ConfigSubentryFlow):
+class ApplianceFlow(Detected, ConfigSubentryFlow):
     """A household appliance; its settings are stored by the running integration (panel file)."""
-    STEPS = ('user', 'basics', 'measurements', 'window', 'control')
-    # Suggestions of the energy dashboard (``flow/energy_prefs.py``); read when first needed if None.
-    suggestions = None
+    STEPS = ('user', 'found', 'basics', 'measurements', 'window', 'control')
+    detected_kind = APPLIANCE
 
     def __init__(self):
         self.config = {}
@@ -798,8 +874,12 @@ class ApplianceFlow(ConfigSubentryFlow):
     async def async_step_user(self, user_input=None):
         if not self.available():
             return self.async_abort(reason='not_loaded')
+        if user_input is None and not self.sequence and (shown := await self.ask_found()) is not None:
+            return shown
         if not self.sequence:
             self.config = self.defaults()
+            if self.seed:
+                self.config.update(self.seed.values)
             self.sequence = True
         return await self.page('user', 'basics', user_input)
 
@@ -891,9 +971,7 @@ class ApplianceFlow(ConfigSubentryFlow):
         stored = getattr(coordinator, 'data', None) if getattr(coordinator, 'appliance_entries', None) is not None else None
         from ..bridge.devices import appliance_rows
         rows += [row for row in appliance_rows(stored) or () if row.get('id') != self.config.get('id')]
-        if self.suggestions is None:
-            self.suggestions = await async_suggestions(self.hass)
-        return entities_of(rows) | house_entities(entry, self.suggestions or {})
+        return entities_of(rows) | house_entities(entry, await self.dashboard())
 
     async def appliance_suggestions(self, part):
         """A power sensor named for the kind of appliance, and a switch on the same device."""

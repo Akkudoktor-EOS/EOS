@@ -22,7 +22,7 @@ from ..bridge.configuration import APPLIANCE, ENTRY_VERSION, GUIDED_TARIFF, STOR
 from ..energy.control.appliances import validate as validate_appliance
 from ..energy.eos import guided
 from ..energy.sdk.failures import BackendError
-from .subentry_flows import ApplianceFlow, StorageFlow, VehicleFlow, number
+from .subentry_flows import MANUAL, ApplianceFlow, StorageFlow, VehicleFlow, number, option_text
 from .translations import _translations, flow_language
 
 _LOGGER = logging.getLogger(__name__)
@@ -710,6 +710,10 @@ class FirstSetupDevicesMixin:
     pending = None
     inner = None
     suggestions = None
+    # Found devices per kind (``flow/detect.py``) once the pick list was shown, and those still to add.
+    found = None
+    queue = None
+    added_devices = None
 
     def global_values(self):
         raise NotImplementedError
@@ -723,6 +727,8 @@ class FirstSetupDevicesMixin:
                         return partial(self.ask_device, kind, question.startswith('more'))
                     if step == question + '_no':
                         return partial(self.next_question, kind)
+                if step == f'found_{kind}':
+                    return partial(self.picked, kind)
             for kind, cls in EMBEDDED.items():
                 prefix = kind + '_'
                 if step.startswith(prefix) and step[len(prefix):] in cls.STEPS:
@@ -740,12 +746,47 @@ class FirstSetupDevicesMixin:
         return await self.ask_device(DEVICE_QUESTIONS[0])
 
     async def ask_device(self, kind, more=False, user_input=None):
-        """The question for one kind of device: add one (its pages follow) or go on."""
+        """The question for one kind of device: add one (its pages follow) or go on.
+
+        The first time, devices Home Assistant knows are offered as a list to tick instead.
+        """
         from .menus import show_menu
+        if self.found is None:
+            self.found, self.queue = {}, {}
+        if not more and kind not in self.found:
+            rows = (await self.new_inner(kind).detected())[kind]
+            self.found[kind] = {row.key: row for row in rows}
+            if rows:
+                manual = await self.hass.async_add_executor_job(option_text, flow_language(self), 'detected', MANUAL)
+                options = [selector.SelectOptionDict(value=row.key, label=row.name) for row in rows]
+                options.append(selector.SelectOptionDict(value=MANUAL, label=manual))
+                return self.async_show_form(step_id=f'found_{kind}', last_step=False, data_schema=vol.Schema({
+                    vol.Optional('devices', default=[row.key for row in rows if row.confidence == 'high']):
+                        selector.SelectSelector(selector.SelectSelectorConfig(
+                            options=options, multiple=True, mode=selector.SelectSelectorMode.LIST))}))
         question = f"{'more' if more else 'has'}_{kind}"
         names = ', '.join(subentry.title for subentry in (self.pending or {}).values() if subentry.subentry_type == kind)
         return await show_menu(self, 'config', question, [f'{kind}_user', f'{question}_no'],
                                placeholders={'devices': names or '–'})
+
+    async def picked(self, kind, user_input=None):
+        """The ticked devices are added one after the other, then one by hand if that was ticked."""
+        if user_input is None or kind not in (self.found or {}):
+            return await self.ask_device(kind)
+        chosen = [value for value in user_input.get('devices') or () if isinstance(value, str)]
+        self.queue[kind] = [*(self.found[kind][key] for key in chosen if key in self.found[kind]),
+                            *((False,) if MANUAL in chosen else ())]
+        return await self.go_on(kind)
+
+    async def go_on(self, kind):
+        """The next ticked device, else "Noch einen?" (or on to the next question when none was added)."""
+        queue = (self.queue or {}).get(kind)
+        if queue:
+            return await self.embedded_step(kind, 'user', seed=queue.pop(0))
+        if not self.added(kind) and kind in (self.found or {}) and self.found[kind] and kind in (self.queue or {}):
+            # Nothing ticked: no such device.
+            return await self.next_question(kind)
+        return await self.ask_device(kind, self.added(kind))
 
     async def next_question(self, kind, user_input=None):
         following = DEVICE_QUESTIONS.index(kind) + 1
@@ -756,18 +797,27 @@ class FirstSetupDevicesMixin:
     def added(self, kind):
         return any(subentry.subentry_type == kind for subentry in (self.pending or {}).values())
 
-    async def embedded_step(self, kind, step, user_input=None):
+    def new_inner(self, kind):
+        """The device flow of the integration page for one device of this setup."""
+        inner = EMBEDDED[kind]()
+        inner.hass, inner.flow_id = self.hass, self.flow_id
+        inner.handler = ('setup', kind)
+        inner.context = {'source': 'user', 'language': flow_language(self)}
+        inner.setup_entry = _SetupEntry(self)
+        inner.suggestions = self.suggestions
+        # A device with a plugin that talks to it directly keeps no entity in the setup: it is left out by its id.
+        inner.added_devices = frozenset(self.added_devices or ())
+        if kind == STORAGE and not self.has_pv():
+            # Without PV there is nothing to share a device with.
+            inner.topology = 'separate'
+        return inner
+
+    async def embedded_step(self, kind, step, user_input=None, seed=None):
         cls = EMBEDDED[kind]
         if step == 'user' and (user_input is None or not isinstance(self.inner, cls)):
-            self.inner = cls()
-            self.inner.hass, self.inner.flow_id = self.hass, self.flow_id
-            self.inner.handler = ('setup', kind)
-            self.inner.context = {'source': 'user', 'language': flow_language(self)}
-            self.inner.setup_entry = _SetupEntry(self)
-            self.inner.suggestions = self.suggestions
-            if kind == STORAGE and not self.has_pv():
-                # Without PV there is nothing to share a device with.
-                self.inner.topology = 'separate'
+            self.inner = self.new_inner(kind)
+            # A ticked device fills the pages; False: added by hand (the list was shown already).
+            self.inner.seed = seed
         if not isinstance(self.inner, cls):
             # A page of a device that is no longer being added (e.g. the browser went back).
             return await self.ask_device(kind, self.added(kind))
@@ -776,11 +826,13 @@ class FirstSetupDevicesMixin:
             index = len(self.pending)
             self.pending[f'pending{index}'] = _Pending(index, kind, result['title'], dict(result['data']),
                                                        result.get('unique_id'))
+            if self.inner.seed:
+                self.added_devices = {*(self.added_devices or ()), self.inner.seed.device_id}
             self.inner = None
-            return await self.ask_device(kind, True)
+            return await self.go_on(kind)
         if result['type'] == 'abort':
             self.inner = None
-            return await self.ask_device(kind, self.added(kind))
+            return await self.go_on(kind)
         if result['type'] == 'menu':
             return self.async_show_menu(step_id=f"{kind}_{result['step_id']}",
                                         menu_options={f'{kind}_{key}': label for key, label in result['menu_options'].items()},

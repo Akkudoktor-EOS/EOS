@@ -347,6 +347,36 @@
           "more_appliance_no": "Sigue con el precio."
         }
       },
+      "found_storage": {
+        "title": "Encontrado: batería",
+        "description": "**🔋 Batería**\n\nHome Assistant ya conoce estos dispositivos. ¿Cuáles se añaden? Para cada uno marcado siguen las páginas de la batería, rellenadas con lo que sabe Home Assistant. Ninguno marcado: ninguno; sigue con el coche.",
+        "data": {
+          "devices": "¿Cuáles se añaden?"
+        },
+        "data_description": {
+          "devices": "Preseleccionados están los reconocidos con seguridad. «Añadir otro a mano» abre después páginas vacías."
+        }
+      },
+      "found_vehicle": {
+        "title": "Encontrado: coche",
+        "description": "**🚗 Coche eléctrico**\n\nHome Assistant ya conoce estos dispositivos. ¿Cuáles se añaden? Para cada uno marcado siguen las páginas del vehículo, rellenadas con lo que sabe Home Assistant. Ninguno marcado: ninguno; sigue con los aparatos.",
+        "data": {
+          "devices": "¿Cuáles se añaden?"
+        },
+        "data_description": {
+          "devices": "Preseleccionados están los reconocidos con seguridad. «Añadir otro a mano» abre después páginas vacías."
+        }
+      },
+      "found_appliance": {
+        "title": "Encontrado: aparato",
+        "description": "**🧺 Aparatos**\n\nHome Assistant ya conoce estos dispositivos. ¿Cuáles se añaden? Para cada uno marcado siguen las páginas del aparato, rellenadas con lo que sabe Home Assistant. Ninguno marcado: ninguno; sigue con el precio de la electricidad.",
+        "data": {
+          "devices": "¿Cuáles se añaden?"
+        },
+        "data_description": {
+          "devices": "Preseleccionados están los reconocidos con seguridad. «Añadir otro a mano» abre después páginas vacías."
+        }
+      },
       "storage_user": {
         "title": "¿Qué batería?",
         "description": "Elige tu equipo. Se sugiere lo que Home Assistant ya conoce.",
@@ -1810,6 +1840,16 @@
           "storage_topology_unknown": "No lo sé"
         }
       },
+      "storage_found": {
+        "title": "Encontrado: batería",
+        "description": "**🔋 Batería**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+        "data": {
+          "device": "¿Cuál se añade?"
+        },
+        "data_description": {
+          "device": "«Añadir otro a mano» abre páginas vacías."
+        }
+      },
       "vehicle_user": {
         "title": "Datos clave",
         "description": "¿Cómo se llama el coche y qué tamaño tiene su batería? Con ello EOS planifica cuándo y cuánto cargar.",
@@ -1977,6 +2017,16 @@
           "wallbox_type": "Se sugiere una wallbox que Home Assistant ya conoce."
         }
       },
+      "vehicle_found": {
+        "title": "Encontrado: coche",
+        "description": "**🚗 Coche eléctrico**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+        "data": {
+          "device": "¿Cuál se añade?"
+        },
+        "data_description": {
+          "device": "«Añadir otro a mano» abre páginas vacías."
+        }
+      },
       "appliance_user": {
         "title": "Electrodoméstico",
         "description": "¿Qué tipo de aparato es? EOS busca la hora más barata para un ciclo.",
@@ -2019,6 +2069,16 @@
         },
         "data_description": {
           "auto": "Apagado: EOS solo sugiere. Encendido: EOS lo enciende a la mejor hora."
+        }
+      },
+      "appliance_found": {
+        "title": "Encontrado: aparato",
+        "description": "**🧺 Aparatos**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+        "data": {
+          "device": "¿Cuál se añade?"
+        },
+        "data_description": {
+          "device": "«Añadir otro a mano» abre páginas vacías."
         }
       }
     },
@@ -3262,6 +3322,11 @@
       "options": {
         "hybrid": "Un equipo (híbrido)",
         "separate": "Separados"
+      }
+    },
+    "detected": {
+      "options": {
+        "manual": "Añadir otro a mano"
       }
     }
   },
@@ -4752,6 +4817,16 @@
             "topology_separate": "No, separados",
             "topology_unknown": "No lo sé"
           }
+        },
+        "found": {
+          "title": "Encontrado: batería",
+          "description": "**🔋 Batería**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+          "data": {
+            "device": "¿Cuál se añade?"
+          },
+          "data_description": {
+            "device": "«Añadir otro a mano» abre páginas vacías."
+          }
         }
       },
       "error": {
@@ -5128,6 +5203,16 @@
           "data_description": {
             "wallbox_type": "Se sugiere una wallbox que Home Assistant ya conoce."
           }
+        },
+        "found": {
+          "title": "Encontrado: coche",
+          "description": "**🚗 Coche eléctrico**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+          "data": {
+            "device": "¿Cuál se añade?"
+          },
+          "data_description": {
+            "device": "«Añadir otro a mano» abre páginas vacías."
+          }
         }
       },
       "error": {
@@ -5236,6 +5321,16 @@
           },
           "data_description": {
             "auto": "Apagado: EOS solo sugiere. Encendido: EOS lo enciende a la mejor hora."
+          }
+        },
+        "found": {
+          "title": "Encontrado: aparato",
+          "description": "**🧺 Aparatos**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+          "data": {
+            "device": "¿Cuál se añade?"
+          },
+          "data_description": {
+            "device": "«Añadir otro a mano» abre páginas vacías."
           }
         }
       },

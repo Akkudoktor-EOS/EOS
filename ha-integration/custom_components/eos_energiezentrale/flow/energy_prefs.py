@@ -98,6 +98,12 @@ def suggestions(hass, preferences):
                 found.setdefault('battery_capacity_kwh', capacity)
     if house:
         found['house_entities'] = sorted(house)
+    # Devices whose consumption the dashboard lists: candidates for household appliances (``flow/detect.py``).
+    listed = sorted({entity for row in (preferences or {}).get('device_consumption', []) or [] if isinstance(row, dict)
+                     for entity in (row.get('stat_consumption'), row.get('stat_rate'))
+                     if isinstance(entity, str) and entity.startswith('sensor.')})
+    if listed:
+        found['device_consumption'] = listed
     return found
 
 

@@ -347,6 +347,36 @@
           "more_appliance_no": "Weiter mit dem Strompreis."
         }
       },
+      "found_storage": {
+        "title": "Gefunden: Speicher",
+        "description": "**🔋 Speicher**\n\nHome Assistant kennt diese Geräte schon. Welche sollen dazu? Für jedes angehakte folgen die Speicherseiten, schon ausgefüllt mit dem, was Home Assistant weiß. Nichts angehakt: keins; Weiter mit dem E-Auto.",
+        "data": {
+          "devices": "Welche sollen dazu?"
+        },
+        "data_description": {
+          "devices": "Vorgewählt ist, was sicher erkannt wurde. „Anderen von Hand hinzufügen“ öffnet danach leere Seiten."
+        }
+      },
+      "found_vehicle": {
+        "title": "Gefunden: E-Auto",
+        "description": "**🚗 E-Auto**\n\nHome Assistant kennt diese Geräte schon. Welche sollen dazu? Für jedes angehakte folgen die Fahrzeugseiten, schon ausgefüllt mit dem, was Home Assistant weiß. Nichts angehakt: keins; Weiter mit den Geräten.",
+        "data": {
+          "devices": "Welche sollen dazu?"
+        },
+        "data_description": {
+          "devices": "Vorgewählt ist, was sicher erkannt wurde. „Anderen von Hand hinzufügen“ öffnet danach leere Seiten."
+        }
+      },
+      "found_appliance": {
+        "title": "Gefunden: Gerät",
+        "description": "**🧺 Geräte**\n\nHome Assistant kennt diese Geräte schon. Welche sollen dazu? Für jedes angehakte folgen die Geräteseiten, schon ausgefüllt mit dem, was Home Assistant weiß. Nichts angehakt: keins; Weiter mit dem Strompreis.",
+        "data": {
+          "devices": "Welche sollen dazu?"
+        },
+        "data_description": {
+          "devices": "Vorgewählt ist, was sicher erkannt wurde. „Anderen von Hand hinzufügen“ öffnet danach leere Seiten."
+        }
+      },
       "storage_user": {
         "title": "Welcher Speicher?",
         "description": "Wähle dein Gerät. Vorgeschlagen ist, was Home Assistant schon kennt.",
@@ -1810,6 +1840,16 @@
           "storage_topology_unknown": "Weiß nicht"
         }
       },
+      "storage_found": {
+        "title": "Gefunden: Speicher",
+        "description": "**🔋 Speicher**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+        "data": {
+          "device": "Welches soll dazu?"
+        },
+        "data_description": {
+          "device": "„Anderen von Hand hinzufügen“ öffnet leere Seiten."
+        }
+      },
       "vehicle_user": {
         "title": "Eckdaten",
         "description": "Wie heißt das Auto und wie groß ist sein Akku? Damit plant EOS, wann und wie viel geladen wird.",
@@ -1977,6 +2017,16 @@
           "wallbox_type": "Vorgeschlagen ist eine Wallbox, die Home Assistant schon kennt."
         }
       },
+      "vehicle_found": {
+        "title": "Gefunden: E-Auto",
+        "description": "**🚗 E-Auto**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+        "data": {
+          "device": "Welches soll dazu?"
+        },
+        "data_description": {
+          "device": "„Anderen von Hand hinzufügen“ öffnet leere Seiten."
+        }
+      },
       "appliance_user": {
         "title": "Gerät",
         "description": "Was für ein Gerät ist es? EOS sucht dafür die günstigste Zeit für einen Lauf.",
@@ -2019,6 +2069,16 @@
         },
         "data_description": {
           "auto": "Aus: EOS schlägt nur vor. An: EOS schaltet zur besten Zeit ein."
+        }
+      },
+      "appliance_found": {
+        "title": "Gefunden: Gerät",
+        "description": "**🧺 Geräte**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+        "data": {
+          "device": "Welches soll dazu?"
+        },
+        "data_description": {
+          "device": "„Anderen von Hand hinzufügen“ öffnet leere Seiten."
         }
       }
     },
@@ -3262,6 +3322,11 @@
       "options": {
         "hybrid": "Ein Gerät (Hybrid)",
         "separate": "Getrennt"
+      }
+    },
+    "detected": {
+      "options": {
+        "manual": "Anderen von Hand hinzufügen"
       }
     }
   },
@@ -4752,6 +4817,16 @@
             "topology_separate": "Nein, getrennt",
             "topology_unknown": "Weiß nicht"
           }
+        },
+        "found": {
+          "title": "Gefunden: Speicher",
+          "description": "**🔋 Speicher**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+          "data": {
+            "device": "Welches soll dazu?"
+          },
+          "data_description": {
+            "device": "„Anderen von Hand hinzufügen“ öffnet leere Seiten."
+          }
         }
       },
       "error": {
@@ -5128,6 +5203,16 @@
           "data_description": {
             "wallbox_type": "Vorgeschlagen ist eine Wallbox, die Home Assistant schon kennt."
           }
+        },
+        "found": {
+          "title": "Gefunden: E-Auto",
+          "description": "**🚗 E-Auto**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+          "data": {
+            "device": "Welches soll dazu?"
+          },
+          "data_description": {
+            "device": "„Anderen von Hand hinzufügen“ öffnet leere Seiten."
+          }
         }
       },
       "error": {
@@ -5236,6 +5321,16 @@
           },
           "data_description": {
             "auto": "Aus: EOS schlägt nur vor. An: EOS schaltet zur besten Zeit ein."
+          }
+        },
+        "found": {
+          "title": "Gefunden: Gerät",
+          "description": "**🧺 Geräte**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+          "data": {
+            "device": "Welches soll dazu?"
+          },
+          "data_description": {
+            "device": "„Anderen von Hand hinzufügen“ öffnet leere Seiten."
           }
         }
       },

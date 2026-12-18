@@ -200,6 +200,36 @@ class GuidedSetup(HomeAssistantCase):
         self.assertEqual(self.manager.async_get(result['flow_id'])['step_id'], 'result')
         return await self.step(result)
 
+    def dump(self, name):
+        """The EOS configuration of a walk, for checking it against EOS's own ``SettingsEOS`` (EOS_CONFIG_DUMP)."""
+        import os
+        folder = os.environ.get('EOS_CONFIG_DUMP')
+        if folder:
+            with open(os.path.join(folder, f'{name}.json'), 'w', encoding='utf-8') as handle:
+                json.dump(self.backend.current, handle)
+
+    async def site(self):
+        result = await self.step(await self.until_house(), {'pv_entity': 'sensor.pv_power', 'grid_entity': 'sensor.grid_power',
+                                                            'house_entity': 'sensor.home_power'})
+        return await self.step(result, {'location': {'latitude': 48.1, 'longitude': 11.6}, 'annual_kwh': 4500})
+
+    async def prices(self, result, feedin=True):
+        self.assertEqual(result['step_id'], 'tariff')
+        result = await self.step(await self.step(result, {'next_step_id': 'tariff_fixed'}), {'price_ct': 32.5})
+        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
+        if feedin:
+            self.assertEqual(result['step_id'], 'feedin')
+            result = await self.step(await self.step(result, {'next_step_id': 'feedin_fixed'}), {'price_ct': 8.2})
+        self.assertEqual(result['step_id'], 'summary')
+        return result
+
+    async def finished(self, result, name):
+        result = await self.apply(result)
+        self.assertEqual(result['step_id'], 'result', result.get('description_placeholders'))
+        self.assertEqual((await self.step(result, {}))['type'], 'create_entry')
+        self.dump(name)
+        return self.backend.current
+
     def created_entry(self, unique_id=DOMAIN):
         return next(entry for entry in self.hass.config_entries.async_entries(DOMAIN) if entry.unique_id == unique_id)
 
@@ -610,36 +640,6 @@ class Buttons(GuidedSetup):
 class Questions(GuidedSetup):
     """The first setup asks one question after the other instead of a menu of devices."""
 
-    def dump(self, name):
-        """The EOS configuration of a walk, for checking it against EOS's own ``SettingsEOS`` (EOS_CONFIG_DUMP)."""
-        import os
-        folder = os.environ.get('EOS_CONFIG_DUMP')
-        if folder:
-            with open(os.path.join(folder, f'{name}.json'), 'w', encoding='utf-8') as handle:
-                json.dump(self.backend.current, handle)
-
-    async def site(self):
-        result = await self.step(await self.until_house(), {'pv_entity': 'sensor.pv_power', 'grid_entity': 'sensor.grid_power',
-                                                            'house_entity': 'sensor.home_power'})
-        return await self.step(result, {'location': {'latitude': 48.1, 'longitude': 11.6}, 'annual_kwh': 4500})
-
-    async def prices(self, result, feedin=True):
-        self.assertEqual(result['step_id'], 'tariff')
-        result = await self.step(await self.step(result, {'next_step_id': 'tariff_fixed'}), {'price_ct': 32.5})
-        result = await self.step(result, {'next_step_id': 'grid_fee_none'})
-        if feedin:
-            self.assertEqual(result['step_id'], 'feedin')
-            result = await self.step(await self.step(result, {'next_step_id': 'feedin_fixed'}), {'price_ct': 8.2})
-        self.assertEqual(result['step_id'], 'summary')
-        return result
-
-    async def finished(self, result, name):
-        result = await self.apply(result)
-        self.assertEqual(result['step_id'], 'result', result.get('description_placeholders'))
-        self.assertEqual((await self.step(result, {}))['type'], 'create_entry')
-        self.dump(name)
-        return self.backend.current
-
     async def test_without_pv_there_are_no_planes_no_hybrid_question_and_no_feed_in(self):
         result = await self.step(await self.site(), {'next_step_id': 'has_pv_no'})
         self.assertEqual((result['type'], result['step_id']), ('menu', 'has_storage'))
@@ -690,6 +690,101 @@ class Questions(GuidedSetup):
         entry = self.created_entry()
         self.assertEqual([subentry.data.get('topology') for subentry in entry.subentries.values()
                           if subentry.subentry_type == 'storage'], ['hybrid'])
+
+
+class FoundDevices(GuidedSetup):
+    """"Gefunden – welche sollen dazu?": devices Home Assistant knows instead of the question."""
+
+    def ticked(self, result):
+        devices = next(key for key in result['data_schema'].schema if str(key) == 'devices')
+        options = result['data_schema'].schema[devices].config['options']
+        return {row['label'] for row in options}, devices.default()
+
+    async def test_a_huawei_hybrid_a_vw_with_go_e_and_two_appliances_are_offered_and_filled_in(self):
+        from helpers.found_devices import add_house
+        ids = await add_house(self.hass)
+        result = await self.through_pv(await self.until_house())
+        self.assertEqual((result['type'], result['step_id']), ('form', 'found_storage'))
+        self.assertEqual(self.ticked(result), ({'Huawei LUNA2000 (Speicher)', 'Anderen von Hand hinzufügen'},
+                                               [f"storage:{ids['luna']}"]))
+        result = await self.step(result, {'devices': [f"storage:{ids['luna']}"]})
+        result = await self.step(result, {'next_step_id': 'storage_topology_hybrid'})
+        # The plugin of the found device needs no choosing; its name is filled in.
+        self.assertEqual(result['step_id'], 'storage_basics')
+        self.assertEqual(form_fields(result)['name'][0].default(), 'Huawei LUNA2000')
+        result = await self.step(result, {'name': 'Luna', 'capacity_kwh': 10, 'charge_kw': 5, 'discharge_kw': 5})
+        self.assertEqual(result['step_id'], 'storage_measurements')
+        with patch('socket.create_connection'):
+            result = await self.step(result, {'host': 'inverter.local', 'inverter_values': {'grid_source': False}})
+            result = await self.step(result, {'next_step_id': 'storage_control_observe'})
+            result = await self.step(result, {})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'more_storage'))
+        # The Huawei storage is added: "Noch einen?" does not offer it again.
+        more = await self.step(result, {'next_step_id': 'storage_user'})
+        self.assertEqual((more['type'], more['step_id']), ('menu', 'storage_topology'))
+        more = await self.step(more, {'next_step_id': 'storage_topology_separate'})
+        self.assertEqual(more['step_id'], 'storage_user')
+        self.assertIn('plugin', form_fields(more))
+        result = await self.step(more, {'plugin': 'generic'})
+        result = await self.step(result, {'name': 'Zweiter', 'capacity_kwh': 5, 'charge_kw': 2, 'discharge_kw': 2})
+        result = await self.step(result, {key: GENERIC[key] for key in ('soc', 'charge_power', 'discharge_power')})
+        result = await self.step(result, {key: GENERIC[key] for key in ('mode', 'charge_limit', 'discharge_limit')}
+                                 | {'grid_charge_supported': True, 'grid_discharge_supported': False})
+        result = await self.step(result, {mode: mode for mode in MODES})
+        self.assertEqual(result['step_id'], 'more_storage')
+        result = await self.step(result, {'next_step_id': 'more_storage_no'})
+
+        self.assertEqual(self.ticked(result), ({'Volkswagen ID.3 (E-Auto)', 'Anderen von Hand hinzufügen'},
+                                               [f"vehicle:{ids['id3']}"]))
+        result = await self.step(result, {'devices': [f"vehicle:{ids['id3']}"]})
+        self.assertEqual(result['step_id'], 'vehicle_user')
+        result = await self.step(result, {'name': 'ID.3', 'capacity_kwh': 58})
+        shown = {key: suggested(value[0]) for key, value in form_fields(result).items() if key != 'soc_scale'}
+        self.assertEqual(shown, {'soc_entity': 'sensor.id3_battery_level', 'range_entity': 'sensor.id3_range',
+                                 'connected_entity': 'binary_sensor.id3_plug'})
+        result = await self.step(result, {**shown, 'soc_scale': 'percent'})
+        self.assertEqual(form_fields(result)['wallbox_type'][0].default(), 'goe_http_v2')
+        result = await self.step(result, {'wallbox_type': 'goe_http_v2'})
+        result = await self.step(result, {'url': 'http://charger.local', 'max_current_a': 16, 'max_phases': '3',
+                                          'resource': 'ev1'})
+        self.assertEqual(result['step_id'], 'more_vehicle')
+        result = await self.step(result, {'next_step_id': 'more_vehicle_no'})
+
+        labels, ticked = self.ticked(result)
+        # The lamp's names say nothing about an appliance.
+        self.assertEqual(labels, {'Bosch SMV6ZCX42E (Gerät)', 'Shelly Plug S (Gerät)', 'Anderen von Hand hinzufügen'})
+        self.assertEqual(sorted(ticked), sorted([f"appliance:{ids['dish']}", f"appliance:{ids['plug']}"]))
+        result = await self.step(result, {'devices': ticked})
+        kinds = []
+        for _ in ticked:
+            self.assertEqual(result['step_id'], 'appliance_user')
+            kinds.append(form_fields(result)['kind'][0].default())
+            result = await self.step(result, {'kind': kinds[-1]})
+            result = await self.step(result, {'energy_kwh': 1, 'duration_min': 90})
+            result = await self.step(result, {'window_start': '08:00:00', 'window_end': '20:00:00', 'repeat': 'request'})
+            switch = suggested(form_fields(result)['entity'][0])
+            result = await self.step(result, {'entity': switch, 'auto': False})
+        self.assertEqual(sorted(kinds), ['dishwasher', 'washer'])
+        self.assertEqual(result['step_id'], 'more_appliance')
+        result = await self.step(result, {'next_step_id': 'more_appliance_no'})
+        result = await self.prices(result)
+        self.assertEqual(result['description_placeholders']['devices'], 'Luna, Zweiter, ID.3, Geschirrspüler, Waschmaschine')
+        config = await self.finished(result, 'found')
+        self.assertEqual(set(config['devices']['electric_vehicles']), {'ev1'})
+
+    async def test_nothing_ticked_means_no_such_device_and_by_hand_opens_the_empty_pages(self):
+        from helpers.found_devices import HOUSE, add_house
+        await add_house(self.hass, {key: HOUSE[key] for key in ('luna', 'dish')})
+        result = await self.through_pv(await self.until_house())
+        result = await self.step(result, {'devices': []})
+        # No car found: the question.
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'has_vehicle'))
+        result = await self.step(result, {'next_step_id': 'has_vehicle_no'})
+        self.assertEqual(result['step_id'], 'found_appliance')
+        result = await self.step(result, {'devices': ['manual']})
+        self.assertEqual(result['step_id'], 'appliance_user')
+        self.assertEqual(form_fields(result)['kind'][0].default(), 'dishwasher')
+        self.assertIsNone(suggested(form_fields(result)['name'][0]) or None)
 
 
 class PlanCheck(GuidedSetup):
