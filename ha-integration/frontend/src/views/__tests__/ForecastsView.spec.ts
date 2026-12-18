@@ -3,7 +3,7 @@ import type { BackendRequest } from '@/types/host'
 import { flush, testContext, type TestContext } from '@/test/host'
 import { mountForecasts } from '@/test/mount'
 import { RELOAD_MS } from '@/composables/useForecastOverview'
-import { answer, NOW, overview, snapshot } from '@/test/fixtures/forecasts'
+import { answer, minimalOverview, NOW, overview, snapshot } from '@/test/fixtures/forecasts'
 
 const MOUNT_ID = 'forecasts-root'
 let root: HTMLElement
@@ -23,6 +23,10 @@ function open(options: { request?: BackendRequest; code?: 'de' | 'en' } = {}) {
   const all = (selector: string) => [...root.querySelectorAll(selector)].map(element => element.textContent?.trim() ?? '')
   return { context, view, request, all, text: (selector: string) => root.querySelector(selector)?.textContent?.trim() ?? '' }
 }
+
+const serve = (data: ReturnType<typeof answer>) => vi.fn(async () => data) as unknown as BackendRequest
+const greyed = () => [...root.querySelectorAll('.fc-choice:first-of-type button.is-empty')].map(element => element.getAttribute('data-tab'))
+const hints = () => [...root.querySelectorAll('[data-hint]')].map(element => element.textContent?.trim() ?? '')
 
 const table = (title: string) => [...root.querySelectorAll('.fc-table')].find(element => element.querySelector('h3')?.textContent === title)
 const tab = (key: string) => root.querySelector<HTMLButtonElement>(`button[data-tab="${key}"]`)
@@ -130,6 +134,86 @@ describe('Forecasts view', () => {
     expect(all('.forecast-chart h3')).toEqual(['Raumtemperatur living', 'Heizleistung ac', 'Anwesenheit und Abtauen living'])
   })
 
+  it('shows the running and the next stored absence in the heat tab', async () => {
+    const { text } = open()
+    await flush()
+    await show('heat')
+    const figures = text('.kpis')
+    expect(figures).toContain('Abwesenheit')
+    expect(figures).toContain('Abwesend bis')
+    expect(figures).toContain('18:00')
+    expect(figures).toContain('Skiurlaub')
+    expect(figures).toContain('Nächste Abwesenheit')
+    expect(figures).toContain('08:00')
+    expect(figures).toContain('20:00')
+    expect(figures).toContain('living')
+  })
+
+  it('says when no absence is stored, when one runs without an end and when only a later one is stored', async () => {
+    const base = overview()
+    const heat = base.heat
+    if (!heat) throw new Error('fixture without heat')
+    const absences = (value: NonNullable<typeof heat.absences>) => serve(answer({ overview: overview({ heat: { ...heat, absences: value } }) }))
+    const none = open({ request: absences({ active: null, next: null }) })
+    await flush()
+    await show('heat')
+    expect(none.text('.kpis')).toContain('keine eingetragen')
+    expect(none.text('.kpis')).not.toContain('Nächste Abwesenheit')
+    none.view.close()
+
+    const later = open({ request: absences({ active: null, next: { id: 'n', label: null, start: base.today + 3 * 86_400_000, end: null, zone_ids: [] } }) })
+    await flush()
+    await show('heat')
+    expect(later.text('.kpis')).toContain('zurzeit keine')
+    expect(later.text('.kpis')).toContain('offen')
+    later.view.close()
+
+    const openEnded = open({ request: absences({ active: { id: 'a', label: null, start: base.today, end: null, zone_ids: [] }, next: null }) })
+    await flush()
+    await show('heat')
+    expect(openEnded.text('.kpis')).toContain('Abwesend bis auf Weiteres')
+  })
+
+  it('does not show absences when the EOS has no presence store', async () => {
+    const heat = overview().heat
+    if (!heat) throw new Error('fixture without heat')
+    const { text } = open({ request: serve(answer({ overview: overview({ heat: { zones: heat.zones, absences: null } }) })) })
+    await flush()
+    await show('heat')
+    expect(text('.kpis')).not.toContain('Abwesenheit')
+  })
+
+  it('says why the last run planned no heat, with the text EOS gave', async () => {
+    const notes = [{ section: 'heat', code: 'thermal_not_planned', message: 'Room temperature of zone living is older than 300 s.' }]
+    const data = answer({ overview: overview({ heat: { zones: [], absences: { active: null, next: null } }, notes }) })
+    const { all, text } = open({ request: serve(data) })
+    await flush()
+    await show('heat')
+    expect(tab('heat')?.classList.contains('is-empty')).toBe(false)
+    expect(hints()).toEqual(['Beim letzten Lauf hat EOS keine Wärme geplant. EOS meldet: Room temperature of zone living is older than 300 s.'])
+    expect(all('.forecast-chart h3')).toEqual([])
+    expect(text('.kpis')).toContain('keine eingetragen')
+  })
+
+  it('keeps the heat charts and adds the warning when the plan breaks a protection limit', async () => {
+    const notes = [{ section: 'heat', code: 'thermal_protection_violated', message: 'living 14.2 °C' }]
+    const { all } = open({ request: serve(answer({ overview: overview({ notes }) })) })
+    await flush()
+    await show('heat')
+    expect(all('.forecast-chart h3')).toHaveLength(3)
+    expect(hints()).toEqual(['Der Wärmeplan unterschreitet die Schutztemperatur eines Raums. EOS meldet: living 14.2 °C'])
+  })
+
+  it('shows a note of a code it does not know with the text EOS sent', async () => {
+    const notes = [{ section: 'heat', code: 'something_new', message: 'Ein neuer Hinweis <b>von EOS</b>' }, { section: 'heat', code: 'bare' }]
+    const { text } = open({ request: serve(answer({ overview: overview({ notes }) })) })
+    await flush()
+    await show('heat')
+    expect(hints()).toEqual(['Ein neuer Hinweis <b>von EOS</b>', 'bare'])
+    expect(text('[data-hint]')).toContain('<b>')
+    expect(root.querySelector('[data-hint] b')).toBeNull()
+  })
+
   it('shows more days of history on request', async () => {
     const { all } = open()
     await flush()
@@ -208,6 +292,121 @@ describe('Forecasts view', () => {
     finish(answer())
     await flush()
     expect(root.querySelector('.fc-choice')).toBeNull()
+  })
+
+  describe('with a full setup', () => {
+    it('shows every tab, greys none out and has no hint to give', async () => {
+      const { all } = open()
+      await flush()
+      expect(all('.fc-choice:first-of-type button')).toHaveLength(7)
+      expect(greyed()).toEqual([])
+      for (const key of ['overview', 'pv', 'load', 'price', 'battery', 'weather', 'heat']) {
+        await show(key)
+        expect(hints(), key).toEqual([])
+      }
+    })
+  })
+
+  describe('with a minimal setup: only a PV forecast', () => {
+    const minimal = () => open({ request: serve(answer({ overview: minimalOverview() })) })
+
+    it('greys out the tabs of everything EOS does not have, and not the PV tab', async () => {
+      const { all } = minimal()
+      await flush()
+      expect(all('.fc-choice:first-of-type button')).toEqual(['Übersicht', 'PV', 'Verbrauch', 'Strompreis', 'Akku', 'Wetter', 'Heizung'])
+      expect(greyed()).toEqual(['load', 'price', 'battery', 'weather', 'heat'])
+    })
+
+    it('leads with the overview of what exists and shows no empty chart or error', async () => {
+      const { all, text } = minimal()
+      await flush()
+      expect(root.querySelector('[role=status]')).toBeNull()
+      expect(hints()).toEqual([])
+      expect(text('.kpis')).toContain('PV-Prognose heute')
+      expect(text('.kpis')).not.toContain('Preis jetzt')
+      expect(text('.kpis')).not.toContain('Ladestand')
+      expect(all('.fc-table h3')).toEqual(['Die nächsten Tage'])
+      expect(table('Die nächsten Tage')?.querySelectorAll('thead th')).toHaveLength(2)
+    })
+
+    it('says in one line what is missing when a greyed tab is opened', async () => {
+      minimal()
+      await flush()
+      const reasons: [string, string][] = [
+        ['load', 'In EOS ist keine Verbrauchsprognose eingerichtet.'],
+        ['price', 'In EOS ist keine Strompreisquelle eingerichtet.'],
+        ['battery', 'In EOS ist kein Akku eingerichtet.'],
+        ['weather', 'In EOS ist keine Wetterquelle eingerichtet.'],
+        ['heat', 'In EOS ist keine Wärmepumpe eingerichtet.'],
+      ]
+      for (const [key, reason] of reasons) {
+        await show(key)
+        expect(tab(key)?.getAttribute('aria-pressed'), key).toBe('true')
+        expect(hints(), key).toEqual([reason])
+        expect(root.querySelectorAll('.forecast-chart, .fc-table, .kpis'), key).toHaveLength(0)
+        expect(root.querySelectorAll('.footnote:not([data-hint])'), key).toHaveLength(0)
+      }
+    })
+
+    it('shows the PV forecast without the comparison with meters and says why it is missing', async () => {
+      const { all, text } = minimal()
+      await flush()
+      await show('pv')
+      expect(hints()).toEqual(['In EOS sind keine PV-Zähler eingerichtet, darum fehlt der Vergleich mit der gemessenen Erzeugung.'])
+      expect(all('.forecast-chart h3')).toEqual(['PV-Erzeugung'])
+      expect(all('.fc-table h3')).toEqual(['Prognose je Tag'])
+      expect(text('.kpis')).toContain('PV-Prognose heute')
+      expect(text('.kpis')).not.toContain('Heute bisher erzeugt')
+      expect(text('.kpis')).not.toContain('Typische Abweichung')
+      expect(text('.kpis')).not.toContain('Lernen')
+    })
+
+    it('tells configured meters without readings from meters that are not configured', async () => {
+      const notes = [{ section: 'pv', code: 'no_measurements' }, { section: 'days', code: 'no_measurements' }]
+      open({ request: serve(answer({ overview: minimalOverview({ notes }) })) })
+      await flush()
+      await show('pv')
+      expect(hints()).toEqual(['Von den PV-Zählern liegen noch keine Messwerte vor, darum fehlt der Vergleich mit der gemessenen Erzeugung.'])
+    })
+
+    it('says why a section that is set up has no data yet', async () => {
+      const notes = [
+        { section: 'load', code: 'no_data' },
+        { section: 'battery', code: 'no_plan' },
+        { section: 'heat', code: 'not_configured' },
+      ]
+      const { all } = open({ request: serve(answer({ overview: minimalOverview({ notes }) })) })
+      await flush()
+      expect(all('.fc-choice:first-of-type button')).toEqual(['Übersicht', 'PV', 'Verbrauch', 'Akku', 'Heizung'])
+      await show('load')
+      expect(hints()).toEqual(['EOS hat noch keine Verbrauchsprognose berechnet.'])
+      await show('battery')
+      expect(hints()).toEqual(['EOS hat noch keinen Akkuplan berechnet.'])
+    })
+
+    it('shows the past days note on the PV tab when the section has no note of its own', async () => {
+      const notes = [{ section: 'days', code: 'no_measurements' }]
+      open({ request: serve(answer({ overview: minimalOverview({ notes }) })) })
+      await flush()
+      await show('pv')
+      expect(hints()).toEqual(['Von den Zählern liegen noch keine Messwerte für einen Vergleich vergangener Tage vor.'])
+    })
+
+    it('reads the reasons from the English pack', async () => {
+      const { all } = open({ code: 'en', request: serve(answer({ overview: minimalOverview() })) })
+      await flush()
+      await show('heat')
+      expect(all('[data-hint]')).toEqual(['EOS has no heat pump set up.'])
+    })
+
+    it('shows an EOS without notes as before: only the sections it delivers', async () => {
+      const { notes, ...older } = minimalOverview()
+      expect(notes).toBeDefined()
+      const { all } = open({ request: serve(answer({ overview: older })) })
+      await flush()
+      expect(all('.fc-choice:first-of-type button')).toEqual(['Übersicht', 'PV'])
+      expect(greyed()).toEqual([])
+    })
   })
 
   it('reads English texts from the English pack', async () => {

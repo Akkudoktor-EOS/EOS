@@ -115,6 +115,10 @@ export function overview(values: Partial<ForecastOverview> = {}): ForecastOvervi
           defrost: [[TODAY + 15 * HOUR, 35, 500]],
         },
       ],
+      absences: {
+        active: { id: 'trip', label: 'Skiurlaub', start: NOW - DAY, end: TODAY + DAY + 18 * HOUR, zone_ids: [] },
+        next: { id: 'visit', label: null, start: TODAY + 4 * DAY + 8 * HOUR, end: TODAY + 4 * DAY + 20 * HOUR, zone_ids: ['living'] },
+      },
     },
     days: [
       {
@@ -123,6 +127,46 @@ export function overview(values: Partial<ForecastOverview> = {}): ForecastOvervi
         load: { forecast_kwh: 13.5, measured_kwh: 14, mean_abs_error_w: 150, bias_w: -20, samples: 24 },
         temperature: { mean_abs_error_k: 0.7, bias_k: 0.2, samples: 24 },
       },
+    ],
+    // Everything is set up and delivered: EOS has nothing to explain.
+    notes: [],
+    ...values,
+  }
+}
+
+/**
+ * What EOS answers for the smallest useful setup: only a PV forecast, no meters, no battery, no
+ * heat pump and no other source. The notes are those the endpoint gives for that setup.
+ */
+export function minimalOverview(values: Partial<ForecastOverview> = {}): ForecastOverview {
+  return {
+    generated_at: NOW,
+    timezone: 'Europe/Berlin',
+    start: TODAY - 7 * DAY,
+    end: TODAY + 3 * DAY,
+    today: TODAY,
+    pv: {
+      forecast: hours(TODAY, 72, daylight),
+      daily: [
+        { day: TODAY, forecast_kwh: 16, complete: true },
+        { day: TODAY + DAY, forecast_kwh: 12, complete: true },
+        { day: TODAY + 2 * DAY, forecast_kwh: 9.5, complete: true },
+      ],
+    },
+    load: null,
+    price: null,
+    battery: null,
+    weather: null,
+    heat: null,
+    days: [],
+    notes: [
+      { section: 'load', code: 'not_configured' },
+      { section: 'price', code: 'not_configured' },
+      { section: 'battery', code: 'not_configured' },
+      { section: 'weather', code: 'not_configured' },
+      { section: 'heat', code: 'not_configured' },
+      { section: 'pv', code: 'measurement_not_configured' },
+      { section: 'days', code: 'measurement_not_configured' },
     ],
     ...values,
   }

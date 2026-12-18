@@ -147,8 +147,36 @@ export interface HeatZone {
   readonly defrost?: readonly (readonly [number, number, number])[] | null
 }
 
+/** A stored absence of the presence store; the heating plans with the house empty. */
+export interface Absence {
+  readonly id: string
+  readonly label?: string | null
+  readonly start: number
+  /** Null until revoked. */
+  readonly end?: number | null
+  /** Empty for the whole house. */
+  readonly zone_ids: readonly string[]
+}
+
+export interface HeatAbsences {
+  /** The absence that is running now. */
+  readonly active?: Absence | null
+  /** The next one that starts later. */
+  readonly next?: Absence | null
+}
+
 export interface HeatSection {
+  /** Empty when the last planning run planned no heat; the notes say why. */
   readonly zones: readonly HeatZone[]
+  /** Null when this EOS has no presence store. */
+  readonly absences?: HeatAbsences | null
+}
+
+/** Why a section is missing or incomplete: the section, a code and, for heat plans, EOS's own text. */
+export interface ForecastNote {
+  readonly section: string
+  readonly code: string
+  readonly message?: string | null
 }
 
 export interface DayEnergyComparison {
@@ -181,6 +209,8 @@ export interface ForecastOverview {
   readonly weather?: WeatherSection | null
   readonly heat?: HeatSection | null
   readonly days: readonly DayComparison[]
+  /** Absent in EOS versions without notes. */
+  readonly notes?: readonly ForecastNote[]
 }
 
 export interface ForecastAnswer {

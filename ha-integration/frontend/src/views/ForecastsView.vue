@@ -5,7 +5,7 @@ import ForecastChart from '@/components/forecasts/ForecastChart.vue'
 import PriceHeatmap from '@/components/forecasts/PriceHeatmap.vue'
 import { useHost, useSnapshot } from '@/composables/useHost'
 import { BACK_CHOICES, useForecastsStore } from '@/stores/forecasts'
-import { buildTab, tabsOf, windowOf, type TabKey } from '@/utils/forecastTabs'
+import { buildTab, tabsOf, windowOf, type TabEntry, type TabKey } from '@/utils/forecastTabs'
 
 /**
  * Forecasts, measurements and plans side by side: what EOS expects for PV, load, price, weather,
@@ -24,8 +24,8 @@ onBeforeUnmount(() => loader.cancel())
 
 const status = loader.status
 const overview = computed(() => loader.data.value?.overview ?? null)
-const tabs = computed<TabKey[]>(() => (overview.value ? tabsOf(overview.value) : []))
-const active = computed<TabKey>(() => (tabs.value.includes(tab.value) ? tab.value : 'overview'))
+const tabs = computed<TabEntry[]>(() => (overview.value ? tabsOf(overview.value) : []))
+const active = computed<TabKey>(() => (tabs.value.some(entry => entry.key === tab.value) ? tab.value : 'overview'))
 const model = computed(() => (overview.value ? buildTab(active.value, labels, overview.value, back.value) : null))
 const range = computed(() => (overview.value ? windowOf(overview.value, back.value) : null))
 // The panel replaces its snapshot on every refresh, which moves the "now" line along.
@@ -52,12 +52,13 @@ const choose = (days: number) => { back.value = days }
   <template v-if="overview && model && range">
     <div class="fc-toolbar">
       <div class="fc-choice" role="group" :aria-label="host.t('forecasts.tabs')">
-        <button v-for="key in tabs" :key="key" type="button" :data-tab="key" :aria-pressed="key === active" @click="select(key)">{{ host.t(`forecasts.tab_${key}`) }}</button>
+        <button v-for="entry in tabs" :key="entry.key" type="button" :data-tab="entry.key" :class="{ 'is-empty': entry.empty }" :aria-pressed="entry.key === active" @click="select(entry.key)">{{ host.t(`forecasts.tab_${entry.key}`) }}</button>
       </div>
       <div class="fc-choice" role="group" :aria-label="host.t('forecasts.range')">
         <button v-for="days in BACK_CHOICES" :key="days" type="button" :aria-pressed="days === back" @click="choose(days)">{{ host.t(`forecasts.range_${days}`) }}</button>
       </div>
     </div>
+    <p v-for="hint in model.hints" :key="hint" class="footnote fc-hint" data-hint>{{ hint }}</p>
     <div v-if="model.kpis.length" class="kpis">
       <div v-for="item in model.kpis" :key="item.id">
         <small>{{ item.label }}</small><strong>{{ item.value }}</strong><small>{{ item.note }}</small>
@@ -68,6 +69,6 @@ const choose = (days: number) => { back.value = days }
     </section>
     <PriceHeatmap v-if="model.heat" :heat="model.heat" />
     <DayTable v-for="table in model.tables" :key="table.id" :table="table" />
-    <p v-if="!model.kpis.length && !model.charts.length && !model.tables.length" class="footnote">{{ host.t('chart.no_data') }}</p>
+    <p v-if="!model.kpis.length && !model.charts.length && !model.tables.length && !model.hints.length" class="footnote">{{ host.t('chart.no_data') }}</p>
   </template>
 </template>
