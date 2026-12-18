@@ -29,11 +29,21 @@ from loguru import logger
 from pydantic import Field
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.core.coreabc import get_config, get_ems, get_measurement, get_prediction
+from akkudoktoreos.core.coreabc import (
+    get_config,
+    get_ems,
+    get_measurement,
+    get_prediction,
+)
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.prediction.pvakkuadapt import PVForecastAdaptiveAkkudoktor
-from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_datetime, to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    start_of_day,
+    to_datetime,
+    to_duration,
+)
 
 Point = tuple[int, float]
 """``[unix time in milliseconds, value]``."""
