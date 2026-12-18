@@ -1,6 +1,6 @@
 /** Backend-shaped answer of the `forecast_overview` action for 2026-12-17 14:30 in Berlin (a Thursday). */
 import type { PanelSnapshot } from '@/types/host'
-import type { ForecastAnswer, ForecastOverview, PlanValue, Point } from '@/types/forecasts'
+import type { ForecastAnswer, ForecastOverview, PlanValue, Point, PriceFacts, PriceLevel } from '@/types/forecasts'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -172,28 +172,67 @@ export function minimalOverview(values: Partial<ForecastOverview> = {}): Forecas
   }
 }
 
+/**
+ * What the backend delivers for the price of `overview()` (two published days at 20 + hour ct, one estimated day at
+ * 18 + hour / 2 ct): a stand-in for this fixture, not the calculation, which is tested in
+ * tests/energy/views/test_forecast_facts.py. The hours are hourly already; the limits are those of their thirds, and the
+ * cheapest stretch is Saturday 00:00 to 14:00 at 18 to 24.5 ct.
+ */
+export function priceFacts(values: Partial<PriceFacts> = {}): PriceFacts {
+  const price = overview().price!
+  const points = [...price.price, ...(price.estimate_beyond_horizon ?? [])]
+  const limits = { low: 24.833333333333332, high: 31.33333333333333 }
+  const level = (value: number): PriceLevel => (value <= limits.low ? 'low' : value >= limits.high ? 'high' : 'mid')
+  const days = ['2026-12-17', '2026-12-18', '2026-12-19']
+  return {
+    limits,
+    hours: points.map(([time, value]) => [time, value, level(value)]),
+    now: { value: 24.5, level: 'low' },
+    cheapest: { from: TODAY + 2 * DAY, until: TODAY + 2 * DAY + 14 * HOUR, low: 18, high: 24.5 },
+    flat: null,
+    heat: {
+      low: 18,
+      high: 43,
+      rows: days.map((day, index) => {
+        const cells = points.slice(index * 24, index * 24 + 24)
+        const cheapest = Math.min(...cells.map(([, value]) => value))
+        return {
+          day,
+          time: cells[0]![0],
+          cells: cells.map(([time, value]) => ({ time, value, level: (value - 18) / 25, cheapest: value === cheapest, estimated: time >= TODAY + 2 * DAY })),
+        }
+      }),
+    },
+    ...values,
+  }
+}
+
+/** The price facts of the fixture for every window of past days the page offers. */
+export const priceFactsByWindow = (facts: PriceFacts | null = priceFacts()) => ({ '1': facts, '3': facts, '7': facts })
+
 export function answer(values: Partial<ForecastAnswer> = {}): ForecastAnswer {
-  return { status: 'available', overview: overview(), fetched_at: new Date(NOW - 60_000).toISOString(), ...values }
+  return { status: 'available', overview: overview(), fetched_at: new Date(NOW - 60_000).toISOString(), price_facts: priceFactsByWindow(), ...values }
 }
 
 /**
- * What EOS reports for the battery left at the end of the plan: invented, shaped like a real answer. 12.5 kWh are left.
- * The value curve starts below zero because it includes the cost of the power in the outlook; against the empty
- * battery the charge saves 5.26 EUR (about 42 ct/kWh) and every further kWh is worth less. The credit
- * (-3.20 EUR = -6.00 for the power of the outlook + 2.80 for the charge at its end) is not that worth. The parts of
- * the objective add up: 8.30 - (-3.20) = 11.50 EUR.
+ * What the backend works out for the battery left at the end of the plan: invented, shaped like a real answer. 12.5 kWh
+ * are left. Against the empty battery the charge saves 5.26 EUR (about 42 ct/kWh) and every further kWh is worth less.
+ * The cost of the plan is 8.30 EUR for the electricity until the plan end, 6.00 EUR for the electricity of the outlook
+ * and a credit of 2.80 EUR for the charge at the end of the outlook: 8.30 + 6.00 - 2.80 = 11.50 EUR.
  */
 export function planValue(values: Partial<PlanValue> = {}): PlanValue {
   return {
-    terminal: {
-      battery_energy_wh: 12500,
-      curve: {
-        energy_wh: [0, 2500, 5000, 7500, 10000, 12500, 15000],
-        value_euro: [-8.46, -7.06, -5.76, -4.61, -3.74, -3.2, -3.07],
-      },
+    saving: {
+      kwh: 12.5,
+      worth_euro: 5.26,
+      average_ct_per_kwh: 42.08,
+      falls: true,
+      curve: [[0, 0], [2.5, 1.4], [5, 2.7], [7.5, 3.85], [10, 4.72], [12.5, 5.26], [15, 5.39]],
     },
-    tail: { operating_euro: -6, continuation_euro: 2.8, end_hour: 72 },
-    objective: { balance_eur: 8.3, terminal_value_eur: -3.2, vehicle_value_eur: 0, heat_terminal_eur: 0, comfort_penalty_eur: 0, total_eur: 11.5 },
+    cost: {
+      lines: [{ id: 'balance', amount_euro: 8.3 }, { id: 'tail_operating', amount_euro: 6, hours: 72 }, { id: 'tail_continuation', amount_euro: -2.8 }],
+      total_euro: 11.5,
+    },
     ...values,
   }
 }

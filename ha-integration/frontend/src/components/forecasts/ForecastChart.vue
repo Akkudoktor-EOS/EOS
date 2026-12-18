@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useForecastsStore } from '@/stores/forecasts'
-import { areaPath, axisOf, bandPath, bars, dayStarts, HOUR, hourTicks, levelOf, linePath, medianStep, sampleAt, stepPath } from '@/utils/forecastGeometry'
+import { areaPath, axisOf, bandPath, bars, dayStarts, HOUR, hourTicks, linePath, medianStep, sampleAt, stepPath } from '@/utils/forecastGeometry'
 import type { ChartSpec } from '@/utils/forecastTabs'
 
 /**
@@ -73,7 +73,7 @@ const model = computed(() => {
         bars: item.kind === 'bars'
           ? bars(item.points, x, y, base, size, levels ? 0.15 : undefined).map((bar, index) => {
               const point = item.points[index]
-              return { ...bar, level: levels && point ? levelOf(point[1], levels) : null, past: Boolean(levels) && (point?.[0] ?? 0) + size <= now }
+              return { ...bar, level: levels && point ? (levels.byTime.get(point[0]) ?? null) : null, past: Boolean(levels) && (point?.[0] ?? 0) + size <= now }
             })
           : [],
       }
@@ -118,7 +118,7 @@ const probe = computed(() => {
     time: format.date(stamp, { weekday: 'short', hour: '2-digit', minute: '2-digit' }),
     rows: current.series.map(entry => {
       const sample = sampleAt(entry.item.points, stamp, entry.step)
-      return { id: entry.item.id, label: entry.item.label, color: entry.item.color, value: sample ? entry.item.text(sample[1]) : '—' }
+      return { id: entry.item.id, label: entry.item.label, color: entry.item.color, value: sample ? entry.item.text(sample[1], sample[0]) : '—' }
     }),
   }
 })

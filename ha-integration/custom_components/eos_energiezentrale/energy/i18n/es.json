@@ -1406,6 +1406,7 @@
     "nav.forecasts": "Previsiones",
     "action.forecast_overview": "Resumen de previsiones",
     "notice.forecast_overview": "No se pudo leer el resumen de previsiones de EOS. La página «Previsiones» puede estar vacía; la lectura se repite al abrir la página.",
+    "notice.plan_value": "No se pudieron leer de EOS el valor de la carga que queda en la batería al final del plan ni el desglose de costes del plan. La página «Previsiones» los omite; la lectura se repite al abrir la página.",
     "forecasts.open_failed": "No se pudo abrir la página de previsiones. Abre de nuevo la página o recarga la interfaz.",
     "forecasts.eyebrow": "Perspectiva",
     "forecasts.title": "Previsiones",

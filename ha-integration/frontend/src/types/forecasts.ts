@@ -214,41 +214,106 @@ export interface ForecastOverview {
 }
 
 /**
- * The battery charge at the end of the plan and what a charge is worth afterwards. `value_euro` belongs to the
- * breakpoints of `energy_wh` and includes the cost of the power in the outlook, so only the difference between two
- * charges is a worth: the savings of the one against the other.
+ * What the charge the plan leaves in the battery at its end saves against an empty battery. The backend works it
+ * out from the value curve of EOS (which includes the cost of the power in the outlook, so only the difference
+ * between two charges means something); the panel only words and draws it. Null where the charge saves nothing.
  */
-export interface TerminalValue {
-  /** Charge the plan leaves in the battery at its end [Wh]. */
-  readonly battery_energy_wh: number
-  readonly curve: {
-    /** Ascending breakpoints of the charge [Wh]. */
-    readonly energy_wh: readonly number[]
-    /** Value of the charge at each breakpoint [EUR]; one value per breakpoint. */
-    readonly value_euro: readonly number[]
-  }
+export interface SavingFacts {
+  /** Charge the plan leaves in the battery at its end [kWh]. */
+  readonly kwh: number
+  /** What that charge saves against an empty battery [EUR]. */
+  readonly worth_euro: number
+  /** The savings per kWh of the charge [ct/kWh]. */
+  readonly average_ct_per_kwh: number
+  /** Whether every further kWh is worth clearly less than the one before. */
+  readonly falls: boolean
+  /** The savings over the charge, `[kWh, EUR]` per breakpoint of the curve, from the empty battery on. */
+  readonly curve: readonly (readonly [number, number])[]
 }
 
 /**
- * How the credit for the battery splits where the planning looked ahead: the (negative) cost of the power between
- * the plan end and `end_hour`, and the value of the charge at the end of that outlook. They add up to the credit.
+ * One line of the cost split, with the sign it has in the sum: a cost is positive, a credit negative. The id names
+ * the text of the line (`plan.cost_<id>`). The line for the power of the outlook after the plan end carries how many
+ * hours after the plan start the outlook ends.
  */
-export interface PlanTail {
-  readonly operating_euro: number
-  readonly continuation_euro: number
-  /** The end of the outlook in hours after the start of the plan. */
-  readonly end_hour: number
+export interface CostLine {
+  readonly id: string
+  readonly amount_euro: number
+  readonly hours?: number
 }
 
-/** The parts of the objective of the plan in EUR by name, e.g. `balance_eur`; a credit is a positive number too. */
-export type ObjectiveParts = Readonly<Record<string, number>>
+/** The lines of the cost split and the sum the plan minimizes; the lines add up to it. Null without a sum. */
+export interface CostFacts {
+  readonly lines: readonly CostLine[]
+  readonly total_euro: number | null
+}
 
 /** Null parts when EOS has none (no battery, an optimizer without the figures). */
 export interface PlanValue {
-  readonly terminal?: TerminalValue | null
-  readonly tail?: PlanTail | null
-  readonly objective?: ObjectiveParts | null
+  readonly saving?: SavingFacts | null
+  readonly cost?: CostFacts | null
 }
+
+/** The level of a price among the hours shown: the lower, the middle or the upper third. */
+export type PriceLevel = 'low' | 'mid' | 'high'
+
+export interface PriceHeatCell {
+  /** Start of the first hour of the cell. */
+  readonly time: number
+  /** The price of the hour [ct/kWh], the mean of its samples. */
+  readonly value: number
+  /** 0 for the cheapest hour shown, 1 for the dearest. */
+  readonly level: number
+  /** The cheapest hour of its day. */
+  readonly cheapest: boolean
+  /** The price is an estimate, not published. */
+  readonly estimated: boolean
+}
+
+export interface PriceHeatRow {
+  /** The local day as `YYYY-MM-DD`. */
+  readonly day: string
+  /** Start of the first hour of the day that has a price. */
+  readonly time: number
+  /** One cell per local hour 0-23; null where the price is unknown. */
+  readonly cells: readonly (PriceHeatCell | null)[]
+}
+
+export interface PriceHeatFacts {
+  readonly low: number
+  readonly high: number
+  readonly rows: readonly PriceHeatRow[]
+}
+
+/** The cheapest stretch of hours ahead, within one local day: from the start of its first hour to the end of its last. */
+export interface CheapestStretch {
+  readonly from: number
+  readonly until: number
+  /** The lowest and the highest price in it [ct/kWh]. */
+  readonly low: number
+  readonly high: number
+}
+
+/**
+ * What the backend decided about the price for the hours the page shows: the limits of the lower and the upper
+ * third, the hourly prices with their level, the price now with its level, the cheapest stretch or (for a price that
+ * does not change) that price, and the price as days by hours. It exists for each window of past days the page offers.
+ */
+export interface PriceFacts {
+  /** Null when the hours do not differ or are too few to have thirds. */
+  readonly limits: { readonly low: number; readonly high: number } | null
+  /** `[start of the hour, mean price, level]`; the level is null without limits. */
+  readonly hours: readonly (readonly [number, number, PriceLevel | null])[]
+  /** The price now (the one EOS names, else that of the hour of the overview) with its level; the level is null without limits. */
+  readonly now: { readonly value: number; readonly level: PriceLevel | null } | null
+  readonly cheapest: CheapestStretch | null
+  /** The price where it does not change over the hours ahead; then there is no stretch. */
+  readonly flat: number | null
+  readonly heat: PriceHeatFacts | null
+}
+
+/** The price facts by the number of past days the window reaches back; null for a window without price hours. */
+export type PriceFactsByWindow = Readonly<Record<string, PriceFacts | null>>
 
 export interface ForecastAnswer {
   readonly status: string
@@ -256,4 +321,6 @@ export interface ForecastAnswer {
   readonly fetched_at: string | null
   /** Only with an overview, and null when EOS has no figures of the plan. */
   readonly plan_value?: PlanValue | null
+  /** Only with an overview; null without a price. */
+  readonly price_facts?: PriceFactsByWindow | null
 }

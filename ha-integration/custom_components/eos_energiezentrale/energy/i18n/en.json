@@ -1406,6 +1406,7 @@
     "nav.forecasts": "Forecasts",
     "action.forecast_overview": "Forecast overview",
     "notice.forecast_overview": "The forecast overview could not be read from EOS. The page \"Forecasts\" may be empty; reading is retried when the page is opened.",
+    "notice.plan_value": "The worth of the battery charge left at the plan end and the cost split of the plan could not be read from EOS. The page \"Forecasts\" leaves them out; reading is retried when the page is opened.",
     "forecasts.open_failed": "The forecasts page could not be opened. Open the page again or reload the interface.",
     "forecasts.eyebrow": "Outlook",
     "forecasts.title": "Forecasts",

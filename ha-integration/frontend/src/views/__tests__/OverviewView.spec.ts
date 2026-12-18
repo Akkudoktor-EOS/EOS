@@ -938,7 +938,7 @@ describe('EOS plan: price band, heat pump band and range', () => {
         ['Wert der Akkuladung am Ende des Ausblicks', '−2,80 €'],
         ['Summe, die der Plan klein hält', '11,50 €'],
       ])
-      expect(fold()?.querySelector('[data-cost-row="total_eur"]')?.classList.contains('total')).toBe(true)
+      expect(fold()?.querySelector('[data-cost-row="total"]')?.classList.contains('total')).toBe(true)
       // Opening it is not remembered: the plan stays as calm as it was.
       fold()!.open = true
       fold()!.dispatchEvent(new Event('toggle'))
@@ -953,12 +953,12 @@ describe('EOS plan: price band, heat pump band and range', () => {
       expect(root.querySelector('#plan-panel .next-details')?.hasAttribute('data-cost')).toBe(false)
     })
 
-    it('is absent without parts, with parts that are all zero and while EOS has no overview', async () => {
+    it('is absent without lines, with an empty split and while EOS has no overview', async () => {
       open(full(), 'de', undefined, forecastOverview())
       await flush()
       expect(fold()).toBeNull()
       reset()
-      open(full(), 'de', undefined, withParts({ terminal: null, objective: { balance_eur: 0, terminal_value_eur: 0, total_eur: 0 } }))
+      open(full(), 'de', undefined, withParts({ saving: null, cost: null }))
       await flush()
       expect(fold()).toBeNull()
       reset()

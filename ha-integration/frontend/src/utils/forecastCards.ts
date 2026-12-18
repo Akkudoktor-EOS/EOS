@@ -3,21 +3,9 @@
  * sentence, a chart with labelled axes, the highest and lowest value written at its mark, and the day totals.
  * EOS prepares the series; this only arranges and words them. A card exists only when EOS delivers its section.
  */
-import type { BatteryEntry, BatterySection, DayEnergy, ForecastOverview, HeatZone, Point } from '@/types/forecasts'
+import type { BatteryEntry, BatterySection, DayEnergy, ForecastOverview, HeatZone, Point, PriceFacts, PriceLevel } from '@/types/forecasts'
 import { isNumber } from '@/utils/format'
-import {
-  DAY,
-  extreme,
-  HOUR,
-  hourlyMeans,
-  joinSpans,
-  levelOf,
-  sampleAt,
-  terciles,
-  type Level,
-  type Limits,
-  type Span,
-} from '@/utils/forecastGeometry'
+import { DAY, extreme, HOUR, joinSpans, type Span } from '@/utils/forecastGeometry'
 import {
   chart,
   clip,
@@ -33,6 +21,7 @@ import {
   windowOf,
   type ChartAxis,
   type ChartGuide,
+  type ChartLevels,
   type ChartMark,
   type ChartSpan,
   type ChartSpec,
@@ -44,7 +33,7 @@ import {
 export interface CardChip {
   readonly text: string
   /** The price level colours the chip. */
-  readonly level: Level | null
+  readonly level: PriceLevel | null
 }
 
 export interface CardSpec {
@@ -91,7 +80,7 @@ function mark(l: Labels, id: string, points: readonly Point[], kind: 'max' | 'mi
   return { id, time: found[0], value: found[1], color, text: l.t('forecasts.mark_at', { value: text(found[1]), time: l.format.whenDated(found[0]) }) }
 }
 
-const chip = (text: string, level: Level | null = null): CardChip => ({ text, level })
+const chip = (text: string, level: PriceLevel | null = null): CardChip => ({ text, level })
 
 /**
  * Day totals under the names of the days: the measured total for days gone, the forecast from today on. A day that
@@ -110,26 +99,33 @@ function energyNotes(l: Labels, o: ForecastOverview, rows: readonly DayEnergy[],
   return [...notes.values()]
 }
 
-function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | null {
+/**
+ * The price as hourly bars in three levels. The backend decided the limits of the thirds, the level of every hour and
+ * of the price now, and the cheapest stretch; this words them, lays out the bars and marks the lowest and the highest
+ * hour ahead.
+ */
+function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow, facts: PriceFacts | null | undefined): CardSpec | null {
   const price = o.price
-  if (!price) return null
+  if (!price || !facts || !facts.hours.length) return null
   const { t, decimal, format } = l
-  const hours = hourlyMeans([...clip(price.price, w), ...clip(price.estimate_beyond_horizon, w)], o.today)
-  if (!hours.length) return null
+  const hours: Point[] = facts.hours.map(([time, value]) => [time, value])
   const ct = (value: number) => `${decimal(clean(value, 1), 1)} ct`
-  const limits = terciles(hours.map(([, value]) => value))
-  const names: Record<Level, string> = { low: t('forecasts.level_low'), mid: t('forecasts.level_mid'), high: t('forecasts.level_high') }
-  const levels = limits
+  const limits = facts.limits
+  const names: Record<PriceLevel, string> = { low: t('forecasts.level_low'), mid: t('forecasts.level_mid'), high: t('forecasts.level_high') }
+  const levels: ChartLevels | null = limits
     ? {
-        ...limits,
         labels: {
           low: t('forecasts.level_low_until', { value: ct(limits.low) }),
           mid: names.mid,
           high: t('forecasts.level_high_from', { value: ct(limits.high) }),
         },
+        byTime: new Map(facts.hours.flatMap(([time, , level]): [number, PriceLevel][] => (level ? [[time, level]] : []))),
       }
     : null
-  const word = (value: number) => (limits ? names[levelOf(value, limits)] : '')
+  const word = (time: number): string => {
+    const level = levels?.byTime.get(time)
+    return level ? ` · ${names[level]}` : ''
+  }
   const guides: ChartGuide[] = limits
     ? [
         { id: 'level-low', label: names.low, value: limits.low, text: ct(limits.low), color: 'var(--level-low)' },
@@ -149,7 +145,7 @@ function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | nu
     : []
   const estimatedFrom = price.estimated_from
   const spec = chart('card-price', t('forecasts.card_price'), {
-    series: [series('price', t('forecasts.series_price'), COLOR.price, 'bars', hours, w, value => `${format.price(value)}${limits ? ` · ${word(value)}` : ''}`)],
+    series: [series('price', t('forecasts.series_price'), COLOR.price, 'bars', hours, w, (value, time) => `${format.price(value)}${word(time)}`)],
     guides,
     levels,
     marks,
@@ -158,48 +154,29 @@ function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow): CardSpec | nu
     marker: isNumber(estimatedFrom) && estimatedFrom >= w.start && estimatedFrom < w.end ? { time: estimatedFrom, label: t('forecasts.estimated_from') } : null,
   })
   if (!spec) return null
-  const now = isNumber(price.now) ? price.now : (sampleAt(hours, o.generated_at, HOUR)?.[1] ?? null)
-  const level = now !== null && limits ? levelOf(now, limits) : null
+  const now = facts.now
+  const level = now?.level ?? null
   return {
     id: 'price',
     title: t('forecasts.card_price'),
-    chip: now === null ? null : chip(level ? t('forecasts.chip_price', { value: ct(now), level: names[level] }) : t('forecasts.chip_now', { value: ct(now) }), level),
-    sentence: cheapestSentence(l, o, upcoming, limits, ct),
+    chip: now === null ? null : chip(level ? t('forecasts.chip_price', { value: ct(now.value), level: names[level] }) : t('forecasts.chip_now', { value: ct(now.value) }), level),
+    sentence: cheapestSentence(l, o, facts, ct),
     chart: spec,
     wide: true,
   }
 }
 
-/**
- * The cheapest stretch ahead: the hours around the lowest price that belong to the lower third (without levels,
- * the hours at the lowest price), within the local day of that price. Null when the price does not change.
- */
-function cheapestSentence(l: Labels, o: ForecastOverview, upcoming: readonly Point[], limits: Limits | null, ct: (value: number) => string): string | null {
-  const lowest = extreme(upcoming, 'min')
-  const highest = extreme(upcoming, 'max')
-  if (!lowest || !highest) return null
-  if (highest[1] === lowest[1]) return l.t('forecasts.sentence_price_flat', { value: ct(lowest[1]) })
-  const index = upcoming.findIndex(([time]) => time === lowest[0])
-  const limit = limits ? limits.low : lowest[1]
-  const day = l.format.dayKey(lowest[0])
-  const cheap = (position: number) => {
-    const point = upcoming[position]
-    return point !== undefined && point[1] <= limit && l.format.dayKey(point[0]) === day
-  }
-  const contiguous = (from: number, to: number) => (upcoming[to]?.[0] ?? 0) - (upcoming[from]?.[0] ?? 0) === (to - from) * HOUR
-  let first = index
-  let last = index
-  while (first > 0 && cheap(first - 1) && contiguous(first - 1, first)) first -= 1
-  while (cheap(last + 1) && contiguous(last, last + 1)) last += 1
-  const run = upcoming.slice(first, last + 1)
-  const from = run[0]![0]
-  const until = from + run.length * HOUR
-  const values = run.map(([, value]) => clean(value, 0))
+/** The sentence about the cheapest stretch ahead, or about a price that does not change; the backend found the stretch. */
+function cheapestSentence(l: Labels, o: ForecastOverview, facts: PriceFacts, ct: (value: number) => string): string | null {
+  if (facts.flat !== null) return l.t('forecasts.sentence_price_flat', { value: ct(facts.flat) })
+  const stretch = facts.cheapest
+  if (!stretch) return null
+  const values = [clean(stretch.low, 0), clean(stretch.high, 0)] as const
   return l.t('forecasts.sentence_price_cheapest', {
-    day: dayOf(l, o, from),
-    from: hourOf(l, from),
-    to: hourOf(l, until) || 24,
-    range: `${range(Math.min(...values), Math.max(...values), value => l.decimal(value, 0))} ct`,
+    day: dayOf(l, o, stretch.from),
+    from: hourOf(l, stretch.from),
+    to: hourOf(l, stretch.until) || 24,
+    range: `${range(values[0], values[1], value => l.decimal(value, 0))} ct`,
   })
 }
 
@@ -383,12 +360,12 @@ function heatCard(l: Labels, o: ForecastOverview, w: TimeWindow, zone: HeatZone,
   }
 }
 
-/** The cards of the overview in reading order; a section EOS does not deliver has none. */
-export function cardsOf(l: Labels, o: ForecastOverview, back: number): CardSpec[] {
+/** The cards of the overview in reading order; a section EOS does not deliver has none. `facts` are the price facts of the window. */
+export function cardsOf(l: Labels, o: ForecastOverview, back: number, facts: PriceFacts | null = null): CardSpec[] {
   const w = windowOf(o, back)
   const zones = o.heat?.zones ?? []
   return present([
-    priceCard(l, o, w),
+    priceCard(l, o, w, facts),
     energyCard(l, o, w, 'pv'),
     energyCard(l, o, w, 'load'),
     ...(o.battery?.batteries ?? []).map(entry => (o.battery ? batteryCard(l, o, w, o.battery, entry) : null)),

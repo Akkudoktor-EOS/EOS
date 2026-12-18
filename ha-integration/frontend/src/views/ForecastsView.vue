@@ -30,9 +30,11 @@ const status = loader.status
 const overview = computed(() => loader.data.value?.overview ?? null)
 const tabs = computed<TabEntry[]>(() => (overview.value ? tabsOf(overview.value) : []))
 const active = computed<TabKey>(() => (tabs.value.some(entry => entry.key === tab.value) ? tab.value : 'overview'))
-const model = computed(() => (overview.value ? buildTab(active.value, labels, overview.value, back.value) : null))
+// What the backend decided about the price for the window of past days that is shown.
+const facts = computed(() => loader.data.value?.price_facts?.[String(back.value)] ?? null)
+const model = computed(() => (overview.value ? buildTab(active.value, labels, overview.value, back.value, facts.value) : null))
 // The overview shows a card per section: price, PV, consumption, battery, weather and heating.
-const cards = computed(() => (overview.value && active.value === 'overview' ? cardsOf(labels, overview.value, back.value) : []))
+const cards = computed(() => (overview.value && active.value === 'overview' ? cardsOf(labels, overview.value, back.value, facts.value) : []))
 const range = computed(() => (overview.value ? windowOf(overview.value, back.value) : null))
 // What the battery left at the plan end saves against an empty one: a card and a figure on the overview and the
 // battery tab, only with a battery and a value curve of EOS.

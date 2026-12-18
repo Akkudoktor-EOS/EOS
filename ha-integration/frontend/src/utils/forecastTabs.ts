@@ -18,13 +18,16 @@ import type {
   LoadSection,
   Point,
   PriceDay,
+  PriceFacts,
+  PriceHeatFacts,
+  PriceLevel,
   PriceSection,
   PvLearning,
   PvSection,
   WeatherSection,
 } from '@/types/forecasts'
 import { isNumber, type Format } from '@/utils/format'
-import { DAY, medianStep, modeSpans, sampleAt, type Band, type Level, type Limits, type Span } from '@/utils/forecastGeometry'
+import { DAY, medianStep, modeSpans, sampleAt, type Band, type Span } from '@/utils/forecastGeometry'
 
 export const TAB_KEYS = ['overview', 'pv', 'load', 'price', 'battery', 'weather', 'heat'] as const
 export type TabKey = (typeof TAB_KEYS)[number]
@@ -48,8 +51,8 @@ export interface ChartSeries {
   readonly kind: SeriesKind
   readonly dashed: boolean
   readonly points: readonly Point[]
-  /** The value with its unit, as the tooltip shows it. */
-  readonly text: (value: number) => string
+  /** The value with its unit, as the tooltip shows it; `time` is the start of the sample the value belongs to. */
+  readonly text: (value: number, time: number) => string
 }
 
 export interface ChartBand {
@@ -94,9 +97,11 @@ export interface ChartMark {
   readonly color: string
 }
 
-/** The limits of the lower and the upper third of the bars and how the levels are named. */
-export interface ChartLevels extends Limits {
-  readonly labels: Readonly<Record<Level, string>>
+/** How the bars are coloured by level and how the levels are named; the backend decided the level of every bar. */
+export interface ChartLevels {
+  readonly labels: Readonly<Record<PriceLevel, string>>
+  /** The level of the bar that starts at a time. */
+  readonly byTime: ReadonlyMap<number, PriceLevel>
 }
 
 /** The total or the range of a local day, written under the name of the day. */
@@ -273,7 +278,7 @@ export function series(
   kind: SeriesKind,
   points: readonly Point[] | null | undefined,
   window: TimeWindow,
-  text: (value: number) => string,
+  text: (value: number, time: number) => string,
   dashed = false,
 ): ChartSeries | null {
   const clipped = clip(points, window)
@@ -438,47 +443,32 @@ function loadTab(l: Labels, o: ForecastOverview, load: LoadSection, w: TimeWindo
 /** Local hour of the day (0–23); a locale may add a suffix such as "Uhr" to the number. */
 export const hourOf = (l: Labels, stamp: number): number => Number(/\d+/.exec(l.format.date(stamp, { hour: 'numeric', hourCycle: 'h23' }))?.[0] ?? 0)
 
-/** The price of every local hour as a grid of days and hours; hours after the published prices are estimates. */
-export function priceHeat(l: Labels, price: PriceSection, w: TimeWindow): PriceHeat | null {
-  const estimatedFrom = price.estimated_from ?? Infinity
-  const sums = new Map<string, { sum: number; count: number; time: number; day: string; hour: number }>()
-  for (const [time, value] of [...clip(price.price, w), ...clip(price.estimate_beyond_horizon, w)]) {
-    const day = l.format.dayKey(time)
-    const hour = hourOf(l, time)
-    const key = `${day}|${hour}`
-    const cell = sums.get(key)
-    if (cell) {
-      cell.sum += value
-      cell.count += 1
-    } else sums.set(key, { sum: value, count: 1, time, day, hour })
-  }
-  if (!sums.size) return null
-  const values = [...sums.values()].map(cell => cell.sum / cell.count)
-  const low = Math.min(...values)
-  const high = Math.max(...values)
-  const days = [...new Set([...sums.values()].map(cell => cell.day))]
-  const rows = days.map(day => {
-    const parts = [...sums.values()].filter(cell => cell.day === day)
-    const cheapest = Math.min(...parts.map(cell => cell.sum / cell.count))
-    const cells: (HeatCell | null)[] = Array.from({ length: 24 }, () => null)
-    for (const cell of parts) {
-      const value = cell.sum / cell.count
-      cells[cell.hour] = {
-        time: cell.time,
-        text: l.decimal(value, 0),
-        label: `${l.format.date(cell.time, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}: ${l.format.price(value)}`,
-        level: high > low ? (value - low) / (high - low) : 0.5,
-        cheapest: value === cheapest,
-        estimated: cell.time >= estimatedFrom,
-      }
-    }
-    const first = Math.min(...parts.map(cell => cell.time))
-    return { key: day, label: shortDay(l, first), cells }
-  })
-  return { rows, low: l.format.price(low), high: l.format.price(high) }
+/**
+ * The price of every local hour as a grid of days and hours, in words and numbers. The backend decided which hour
+ * is the cheapest of its day, which hours are estimates and the shade of every hour; null without facts.
+ */
+export function priceHeat(l: Labels, heat: PriceHeatFacts | null | undefined): PriceHeat | null {
+  if (!heat) return null
+  const rows = heat.rows.map(row => ({
+    key: row.day,
+    label: shortDay(l, row.time),
+    cells: row.cells.map((cell): HeatCell | null =>
+      cell
+        ? {
+            time: cell.time,
+            text: l.decimal(cell.value, 0),
+            label: `${l.format.date(cell.time, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}: ${l.format.price(cell.value)}`,
+            level: cell.level,
+            cheapest: cell.cheapest,
+            estimated: cell.estimated,
+          }
+        : null,
+    ),
+  }))
+  return { rows, low: l.format.price(heat.low), high: l.format.price(heat.high) }
 }
 
-function priceTab(l: Labels, o: ForecastOverview, price: PriceSection, w: TimeWindow): TabBody {
+function priceTab(l: Labels, o: ForecastOverview, price: PriceSection, w: TimeWindow, facts: PriceFacts | null): TabBody {
   const { t, format } = l
   const today = price.daily.find(day => Math.round((day.day - o.today) / DAY) === 0)
   const feedIn = valueAt(price.feed_in, o.generated_at)
@@ -491,7 +481,7 @@ function priceTab(l: Labels, o: ForecastOverview, price: PriceSection, w: TimeWi
       ]
     : []
   const estimatedFrom = price.estimated_from
-  const heat = priceHeat(l, price, w)
+  const heat = priceHeat(l, facts?.heat)
   return {
     key: 'price',
     kpis: present([
@@ -784,8 +774,8 @@ function hintsOf(key: TabKey, l: Labels, o: ForecastOverview): string[] {
   return [...own, ...(meters ? notes.filter(note => note.section === 'days') : [])].map(note => noteText(l, note))
 }
 
-/** What a tab shows; a tab without a section shows only the reason EOS gives. */
-export function buildTab(key: TabKey, l: Labels, o: ForecastOverview, back: number): TabModel {
+/** What a tab shows; a tab without a section shows only the reason EOS gives. `facts` are the price facts of the window. */
+export function buildTab(key: TabKey, l: Labels, o: ForecastOverview, back: number, facts: PriceFacts | null = null): TabModel {
   const w = windowOf(o, back)
   const empty: TabBody = { key, kpis: [], charts: [], tables: [], heat: null }
   const body = ((): TabBody => {
@@ -797,7 +787,7 @@ export function buildTab(key: TabKey, l: Labels, o: ForecastOverview, back: numb
       case 'load':
         return o.load ? loadTab(l, o, o.load, w) : empty
       case 'price':
-        return o.price ? priceTab(l, o, o.price, w) : empty
+        return o.price ? priceTab(l, o, o.price, w, facts) : empty
       case 'battery':
         return o.battery ? batteryTab(l, o.battery, w) : empty
       case 'weather':

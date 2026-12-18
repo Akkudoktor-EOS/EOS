@@ -1406,6 +1406,7 @@
     "nav.forecasts": "Prognosen",
     "action.forecast_overview": "Prognoseübersicht",
     "notice.forecast_overview": "Die Prognoseübersicht konnte nicht aus EOS gelesen werden. Die Seite „Prognosen“ ist möglicherweise leer; beim erneuten Öffnen der Seite wird wieder gelesen.",
+    "notice.plan_value": "Der Wert der Restladung im Akku und die Kostenaufteilung des Plans konnten nicht aus EOS gelesen werden. Die Seite „Prognosen“ zeigt sie dann nicht; beim erneuten Öffnen der Seite wird wieder gelesen.",
     "forecasts.open_failed": "Die Prognoseseite konnte nicht geöffnet werden. Bitte die Seite erneut öffnen oder die Oberfläche neu laden.",
     "forecasts.eyebrow": "Ausblick",
     "forecasts.title": "Prognosen",

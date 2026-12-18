@@ -3,7 +3,8 @@ import type { BackendRequest } from '@/types/host'
 import { flush, testContext, type TestContext } from '@/test/host'
 import { mountForecasts } from '@/test/mount'
 import { RELOAD_MS } from '@/composables/useForecastOverview'
-import { answer, minimalOverview, NOW, overview, planValue, snapshot, TODAY } from '@/test/fixtures/forecasts'
+import { answer, minimalOverview, NOW, overview, planValue, priceFacts, priceFactsByWindow, snapshot, TODAY } from '@/test/fixtures/forecasts'
+import type { PriceFacts } from '@/types/forecasts'
 
 const HOUR = 3_600_000
 
@@ -333,11 +334,18 @@ describe('Forecasts view', () => {
       expect(one('price', '.chart-tooltip .tooltip-series strong')).toMatch(/ct\/kWh · (günstig|mittel|teuer)$/)
     })
 
-    it('has no levels or limit lines for a price that does not change', async () => {
-      const flat = overview()
-      const price = flat.price!
-      const data = overview({ price: { ...price, price: price.price.map(([time]) => [time, 25] as [number, number]), estimate_beyond_horizon: [], now: 25 } })
-      open({ request: serve(answer({ overview: data })) })
+    /** The price of the fixture replaced by these hourly values from 16:00 on; `facts` is what the backend delivers for them. */
+    const priced = (values: number[], facts: Partial<PriceFacts> = {}) => {
+      const price = overview().price!
+      const points = values.map((value, index) => [TODAY + 16 * HOUR + index * HOUR, value] as [number, number])
+      const data = overview({ price: { ...price, price: points, estimate_beyond_horizon: [], estimated_from: null, now: values[0] ?? null } })
+      const hours = points.map(([time, value]) => [time, value, null] as [number, number, null])
+      const delivered = priceFacts({ limits: null, hours, now: { value: values[0] ?? 0, level: null }, cheapest: null, flat: null, heat: null, ...facts })
+      return serve(answer({ overview: data, price_facts: priceFactsByWindow(delivered) }))
+    }
+
+    it('has no levels or limit lines for a price that does not change, and says that it stays', async () => {
+      open({ request: priced(Array.from({ length: 48 }, () => 25), { flat: 25 }) })
       await flush()
       expect(card('price')?.querySelectorAll('.guide.limit')).toHaveLength(0)
       expect(card('price')?.querySelector('.bar.level-low')).toBeNull()
@@ -347,15 +355,8 @@ describe('Forecasts view', () => {
       expect(card('price')?.querySelectorAll('[data-mark]')).toHaveLength(0)
     })
 
-    /** The price of the fixture replaced by these hourly values from 16:00 on, today (local time). */
-    const priced = (values: number[], now: number | null = values[0] ?? null) => {
-      const price = overview().price!
-      const points = values.map((value, index) => [TODAY + 16 * HOUR + index * HOUR, value] as [number, number])
-      return serve(answer({ overview: overview({ price: { ...price, price: points, estimate_beyond_horizon: [], estimated_from: null, now } }) }))
-    }
-
-    it('does not call a price flat when fewer than three hours differ, and names the lowest hour', async () => {
-      open({ request: priced([20, 30]) })
+    it('names the cheapest stretch the backend found, and has no limit lines where it found no levels', async () => {
+      open({ request: priced([20, 30], { cheapest: { from: TODAY + 16 * HOUR, until: TODAY + 17 * HOUR, low: 20, high: 20 } }) })
       await flush()
       expect(one('price', '[data-sentence]')).toBe('Am günstigsten heute 16–17 Uhr (20 ct).')
       expect(one('price', '[data-chip]')).toBe('jetzt 20 ct')
@@ -363,16 +364,55 @@ describe('Forecasts view', () => {
     })
 
     it('never prints a minus zero and sets a range with a negative value apart', async () => {
-      open({ request: priced([-3, -0.3, 5, 6, 7, 8]) })
+      open({ request: priced([-3, -0.3, 5, 6, 7, 8], { cheapest: { from: TODAY + 16 * HOUR, until: TODAY + 18 * HOUR, low: -3, high: -0.3 } }) })
       await flush()
       expect(one('price', '[data-sentence]')).toBe('Am günstigsten heute 16–18 Uhr (-3 – 0 ct).')
       expect(root.querySelector('[data-card="price"]')?.textContent).not.toMatch(/-0(?![,.\d])/)
     })
 
-    it('cuts the cheapest stretch at midnight and does not wrap around', async () => {
-      open({ request: priced([...Array.from({ length: 28 }, () => 5), ...Array.from({ length: 12 }, () => 20)]) })
+    it('writes the end of a stretch at midnight as 24 o\'clock', async () => {
+      open({ request: priced([5, 20], { cheapest: { from: TODAY + 16 * HOUR, until: TODAY + 24 * HOUR, low: 5, high: 5 } }) })
       await flush()
       expect(one('price', '[data-sentence]')).toBe('Am günstigsten heute 16–24 Uhr (5 ct).')
+    })
+
+    it('says nothing about a stretch where the backend names none', async () => {
+      open({ request: priced([5, 20]) })
+      await flush()
+      expect(card('price')?.querySelector('[data-sentence]')).toBeNull()
+    })
+
+    it('colours the bars and names the level of the price now as the backend delivered them, without weighing the prices itself', async () => {
+      const base = priceFacts()
+      // The backend calls the cheapest hour dear and the price now dear: that is what the page shows.
+      const hours = base.hours.map(([time, value]): [number, number, 'low' | 'mid' | 'high'] => [time, value, 'high'])
+      open({ request: serve(answer({ price_facts: priceFactsByWindow(priceFacts({ hours, now: { value: 24.5, level: 'high' } })) })) })
+      await flush()
+      expect(card('price')?.querySelectorAll('.bar.level-high')).toHaveLength(72)
+      expect(card('price')?.querySelector('.bar.level-low')).toBeNull()
+      expect(one('price', '[data-chip]')).toBe('jetzt 24,5 ct · teuer')
+      expect(card('price')?.querySelector('[data-chip]')?.classList.contains('level-high')).toBe(true)
+    })
+
+    it('uses the price facts of the window of past days that is shown', async () => {
+      const wide = priceFacts({ limits: { low: 22, high: 33 } })
+      open({ request: serve(answer({ price_facts: { '1': priceFacts(), '3': wide, '7': priceFacts() } })) })
+      await flush()
+      expect(inside('price', '.limit-label')).toEqual(['24,8 ct', '31,3 ct'])
+      const buttons = [...root.querySelectorAll<HTMLButtonElement>('.fc-choice:last-of-type button')]
+      buttons[1]?.click()
+      await flush()
+      expect(inside('price', '.limit-label')).toEqual(['22 ct', '33 ct'])
+    })
+
+    it('has no price card and no heat map without price facts, but still the price chart', async () => {
+      const { all } = open({ request: serve(answer({ price_facts: null })) })
+      await flush()
+      expect(card('price')).toBeNull()
+      expect(all('.fc-card h3')).toEqual(['PV-Erzeugung', 'Verbrauch', 'Akku und Plan', 'Wetter', 'Heizung'])
+      await show('price')
+      expect(all('.forecast-chart h3')).toEqual(['Strompreis'])
+      expect(root.querySelector('.fc-heat')).toBeNull()
     })
 
     it('shows a power with units at the axis, its peak at the mark and the day totals under the days', async () => {
@@ -666,8 +706,8 @@ describe('Forecasts view', () => {
       ['without figures', () => answer()],
       ['with null figures', () => answer({ plan_value: null })],
       ['with empty figures', () => answer({ plan_value: {} })],
-      ['without a battery (no terminal value)', () => answer({ plan_value: planValue({ terminal: null }) })],
-      ['with only the parts of the objective', () => answer({ plan_value: { objective: { balance_eur: 1, total_eur: 1 } } })],
+      ['without a battery (no saving)', () => answer({ plan_value: planValue({ saving: null }) })],
+      ['with only the cost split', () => answer({ plan_value: { cost: { lines: [{ id: 'balance', amount_euro: 1 }], total_euro: 1 } } })],
     ])('stays away %s', async (_name, data) => {
       const { all, text } = open({ request: serve(data()) })
       await flush()
@@ -682,9 +722,8 @@ describe('Forecasts view', () => {
       expect(cardTitles(all)).toEqual(['Strompreis', 'PV-Erzeugung', 'Verbrauch', 'Wetter', 'Heizung', 'Restwert der Akkuladung'])
     })
 
-    it('leaves out the sentence about a fuller battery where the curve does not fall', async () => {
-      const terminal = { battery_energy_wh: 10000, curve: { energy_wh: [0, 5000, 10000, 15000], value_euro: [0, 2, 4, 6] } }
-      const { text } = open({ request: serve(answer({ plan_value: planValue({ terminal }) })) })
+    it('leaves out the sentence about a fuller battery where the backend says that the worth does not fall', async () => {
+      const { text } = open({ request: serve(answer({ plan_value: planValue({ saving: { ...planValue().saving!, falls: false } }) })) })
       await flush()
       expect(root.querySelector(`${CARD} [data-note]`)).toBeNull()
       expect(text(`${CARD} [data-sentence]`)).toContain('sparen danach etwa')

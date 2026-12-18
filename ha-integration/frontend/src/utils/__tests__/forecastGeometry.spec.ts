@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Point } from '@/types/forecasts'
-import { areaPath, axisOf, bandPath, bars, dayStarts, extreme, HOUR, hourlyMeans, hourTicks, joinSpans, levelOf, linePath, medianStep, modeSpans, sampleAt, splitRuns, stepPath, terciles } from '@/utils/forecastGeometry'
+import { areaPath, axisOf, bandPath, bars, dayStarts, extreme, HOUR, hourTicks, joinSpans, linePath, medianStep, modeSpans, sampleAt, splitRuns, stepPath } from '@/utils/forecastGeometry'
 
 // One unit of x per hour and one unit of y per value keep the expected paths readable.
 const x = (time: number) => time / HOUR
@@ -45,40 +45,7 @@ describe('paths', () => {
   })
 })
 
-describe('levels', () => {
-  it('splits the values into thirds with the limits between them', () => {
-    const limits = terciles([1, 2, 3, 4, 5, 6, 7])
-    expect(limits?.low).toBeCloseTo(3, 9)
-    expect(limits?.high).toBeCloseTo(5, 9)
-    expect([1, 3, 4, 5, 7].map(value => levelOf(value, limits!))).toEqual(['low', 'low', 'mid', 'high', 'high'])
-  })
-
-  it('interpolates between neighbours and ignores values that are not numbers', () => {
-    const limits = terciles([Number.NaN, 0, 10, 20, 30])
-    expect(limits?.low).toBeCloseTo(10, 9)
-    expect(limits?.high).toBeCloseTo(20, 9)
-    expect(terciles([0, 2, 4, 6])?.low).toBeCloseTo(2, 9)
-  })
-
-  it('has no limits for fewer than three values or values that do not differ', () => {
-    expect(terciles([1, 2])).toBeNull()
-    expect(terciles([5, 5, 5, 5])).toBeNull()
-    expect(terciles([])).toBeNull()
-  })
-})
-
-describe('hourlyMeans and extreme', () => {
-  it('averages the samples of each hour and sorts the hours', () => {
-    const points: Point[] = [[2 * HOUR + 1800_000, 6], [2 * HOUR, 4], [0, 1], [900_000, 3]]
-    expect(hourlyMeans(points)).toEqual([[0, 2], [2 * HOUR, 5]])
-  })
-
-  it('counts the hours from the origin, so that a zone with a half hour offset keeps its own hours', () => {
-    const origin = 30 * 60_000
-    const points: Point[] = [[origin + 10 * 60_000, 1], [origin + 50 * 60_000, 3], [origin + HOUR + 5 * 60_000, 8]]
-    expect(hourlyMeans(points, origin)).toEqual([[origin, 2], [origin + HOUR, 8]])
-  })
-
+describe('extreme', () => {
   it('finds the highest or the lowest value in a range and the earliest of equal ones', () => {
     const points: Point[] = [[0, 2], [HOUR, 9], [2 * HOUR, 9], [3 * HOUR, 1]]
     expect(extreme(points, 'max')).toEqual([HOUR, 9])

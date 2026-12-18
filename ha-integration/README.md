@@ -253,7 +253,11 @@ PV-Korrekturen setzen bestimmte EOS-Anbieter voraus (siehe `docs/EOS_COMPATIBILI
 
 Die Daten liefert der EOS-Endpunkt `GET /v1/prediction/overview`. Die Integration liest sie im Backend
 und hält die Antwort fünf Minuten vor; der Browser spricht nie selbst mit EOS. Ein EOS ohne diesen
-Endpunkt führt zu einem Hinweis auf der Seite, alles andere funktioniert wie bisher.
+Endpunkt führt zu einem Hinweis auf der Seite, alles andere funktioniert wie bisher. Was die Seite daraus
+aussagt, entscheidet ebenfalls das Backend: die Grenzen der drei Preisstufen und die Stufe jeder Stunde, das
+günstigste Fenster, der Preis nach Tagen und Stunden mit der günstigsten Stunde jedes Tages, die Ersparnis der
+Restladung und die Zeilen der Kostenaufteilung mit ihrer Summe. Die Oberfläche formuliert, formatiert und zeichnet
+sie nur.
 
 </details>
 

@@ -4,13 +4,19 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
+from zoneinfo import ZoneInfo
 
 from custom_components.eos_energiezentrale.bridge import forecast_overview as module
 from custom_components.eos_energiezentrale.bridge.forecast_overview import ForecastOverview
 from custom_components.eos_energiezentrale.energy.adapters.eos_api import EOS
 
 PLAN_VALUE = {'terminal': None, 'objective': {'balance_eur': 1.25, 'total_eur': 1.25}}
+# What the panel gets of it: the facts worked out here, not the figures EOS reported.
+PLAN_FACTS = {'saving': None, 'cost': {'lines': [{'id': 'balance', 'amount_euro': 1.25}], 'total_euro': 1.25}}
 OVERVIEW = {'timezone': 'Europe/Berlin', 'today': 1797462000000, 'pv': None, 'load': {'forecast': [[1797462000000, 400.0]]}}
+HOUR = 3_600_000
+PRICED = {**OVERVIEW, 'generated_at': 1797462000000 + 14 * HOUR, 'start': 1797462000000 - 7 * 24 * HOUR, 'end': 1797462000000 + 72 * HOUR,
+          'price': {'price': [[1797462000000 + index * HOUR, 20 + index % 24] for index in range(48)]}}
 
 
 class FakeCoordinator:
@@ -21,7 +27,7 @@ class FakeCoordinator:
         self.work_lock = asyncio.Lock()
         self.eos = MagicMock()
         self.eos.forecast_overview.side_effect = list(answers)
-        self.app = SimpleNamespace(config=SimpleNamespace(eos=self.eos))
+        self.app = SimpleNamespace(config=SimpleNamespace(eos=self.eos, zone=ZoneInfo('Europe/Berlin')))
         self.hass = SimpleNamespace(async_add_executor_job=self.executor)
         self.notices = []
         self.successes = []
@@ -54,15 +60,30 @@ class ForecastOverviewServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(first['fetched_at'])
         self.assertEqual(fresh['overview']['today'], 1)
         self.assertEqual(coordinator.eos.forecast_overview.call_count, 2)
-        self.assertEqual(coordinator.successes, ['forecast_overview'] * 2)
+        self.assertEqual(coordinator.successes, ['plan_value', 'forecast_overview'] * 2)
 
-    async def test_the_plan_value_comes_with_the_overview_in_one_answer(self):
+    async def test_the_plan_value_comes_with_the_overview_in_one_answer_as_facts(self):
         coordinator = FakeCoordinator(OVERVIEW)
         coordinator.eos.plan_value.return_value = PLAN_VALUE
         result = await ForecastOverview(coordinator).async_request({})
-        self.assertEqual(result['plan_value'], PLAN_VALUE)
+        self.assertEqual(result['plan_value'], PLAN_FACTS)
         self.assertEqual(result['overview'], OVERVIEW)
         coordinator.eos.plan_value.assert_called_once_with()
+        self.assertEqual(coordinator.notices, [])
+        self.assertEqual(coordinator.successes, ['plan_value', 'forecast_overview'])
+
+    async def test_the_price_facts_are_worked_out_for_the_windows_of_the_panel(self):
+        coordinator = FakeCoordinator(PRICED)
+        coordinator.eos.plan_value.return_value = None
+        result = await ForecastOverview(coordinator).async_request({})
+        self.assertEqual(sorted(result['price_facts']), ['1', '3', '7'])
+        window = result['price_facts']['1']
+        self.assertEqual(len(window['hours']), 48)
+        self.assertEqual(window['hours'][0], [1797462000000, 20.0, 'low'])
+        self.assertEqual(window['heat']['rows'][0]['day'], '2026-12-17')
+        # An overview without a price has no price facts, and the answer says so.
+        none = await ForecastOverview(FakeCoordinator(OVERVIEW)).async_request({})
+        self.assertIsNone(none['price_facts'])
 
     async def test_an_eos_without_a_plan_value_gives_none_and_a_foreign_answer_is_ignored(self):
         for answer in (None, ['not', 'an', 'object']):
@@ -72,14 +93,37 @@ class ForecastOverviewServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(result['plan_value'])
             self.assertEqual(result['status'], 'available')
 
-    async def test_a_read_error_of_the_plan_value_does_not_hide_the_forecasts(self):
+    async def test_a_read_error_of_the_plan_value_does_not_hide_the_forecasts_but_is_a_notice_of_its_own(self):
         for error in (OSError('http://private-host/secret'), ValueError('bad'), HTTPError('http://eos/x', 500, 'Error', {}, None)):
             coordinator = FakeCoordinator(OVERVIEW)
             coordinator.eos.plan_value.side_effect = error
             result = await ForecastOverview(coordinator).async_request({})
             self.assertEqual((result['status'], result['overview'], result['plan_value']), ('available', OVERVIEW, None))
-            self.assertEqual(coordinator.notices, [])
+            (area, code, details), = coordinator.notices
+            self.assertEqual((area, code, details['exception']), ('plan_value', 'plan_value', type(error).__name__))
+            self.assertNotIn('private', str(coordinator.notices))
+            # The overview itself was read, so its notice is resolved; the one of the plan value stays.
             self.assertEqual(coordinator.successes, ['forecast_overview'])
+
+    async def test_the_notice_of_the_plan_value_is_resolved_by_the_next_read_that_works(self):
+        coordinator = FakeCoordinator(OVERVIEW, OVERVIEW)
+        coordinator.eos.plan_value.side_effect = [OSError('down'), PLAN_VALUE]
+        service = ForecastOverview(coordinator)
+        with patch.object(module, 'monotonic') as clock:
+            clock.return_value = 1000.0
+            await service.async_request({})
+            clock.return_value = 1301.0
+            fresh = await service.async_request({})
+        self.assertEqual(len(coordinator.notices), 1)
+        self.assertEqual(coordinator.successes, ['forecast_overview', 'plan_value', 'forecast_overview'])
+        self.assertEqual(fresh['plan_value'], PLAN_FACTS)
+
+    async def test_an_eos_without_plan_figures_is_no_fault(self):
+        coordinator = FakeCoordinator(OVERVIEW)
+        coordinator.eos.plan_value.return_value = None
+        result = await ForecastOverview(coordinator).async_request({})
+        self.assertIsNone(result['plan_value'])
+        self.assertEqual(coordinator.notices, [])
 
     async def test_an_eos_without_the_overview_is_not_asked_for_the_plan_value(self):
         coordinator = FakeCoordinator(None)
@@ -103,7 +147,7 @@ class ForecastOverviewServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('private', str(coordinator.notices))
         self.assertEqual(coordinator.successes, [])
         self.assertEqual((await service.async_request({}))['status'], 'available')
-        self.assertEqual(coordinator.successes, ['forecast_overview'])
+        self.assertEqual(coordinator.successes, ['plan_value', 'forecast_overview'])
 
     async def test_an_answer_that_is_not_an_object_is_unavailable(self):
         coordinator = FakeCoordinator(['not', 'an', 'object'])

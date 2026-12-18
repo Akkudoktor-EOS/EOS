@@ -174,50 +174,6 @@ export function modeSpans(modes: readonly (readonly [number, string])[], mode: s
   return spans
 }
 
-export type Level = 'low' | 'mid' | 'high'
-
-export interface Limits {
-  readonly low: number
-  readonly high: number
-}
-
-/**
- * The two limits that split the values into thirds: values up to `low` are the lower third, values from `high` on
- * the upper third. Null when there are too few values or they do not differ.
- */
-export function terciles(values: readonly number[]): Limits | null {
-  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
-  const first = sorted[0]
-  const last = sorted[sorted.length - 1]
-  if (sorted.length < 3 || first === undefined || last === undefined || last - first < 1e-9) return null
-  const at = (share: number) => {
-    const position = (sorted.length - 1) * share
-    const index = Math.floor(position)
-    const below = sorted[index] ?? first
-    return below + ((sorted[index + 1] ?? below) - below) * (position - index)
-  }
-  return { low: at(1 / 3), high: at(2 / 3) }
-}
-
-export const levelOf = (value: number, limits: Limits): Level => (value <= limits.low ? 'low' : value >= limits.high ? 'high' : 'mid')
-
-/**
- * The samples of each full hour as one sample with their mean; the time is the start of the hour. The hours are
- * counted from `origin` (a local midnight), so a zone with a 30 or 45 minute offset keeps its own hours.
- */
-export function hourlyMeans(points: readonly Point[], origin = 0): Point[] {
-  const hours = new Map<number, { sum: number; count: number }>()
-  for (const [time, value] of points) {
-    const hour = origin + Math.floor((time - origin) / HOUR) * HOUR
-    const known = hours.get(hour)
-    if (known) {
-      known.sum += value
-      known.count += 1
-    } else hours.set(hour, { sum: value, count: 1 })
-  }
-  return [...hours.entries()].sort(([a], [b]) => a - b).map(([hour, { sum, count }]): Point => [hour, sum / count])
-}
-
 /** The highest or the lowest sample in `[from, to)`, the earliest one when several are equal; null without samples. */
 export function extreme(points: readonly Point[], kind: 'max' | 'min', from = -Infinity, to = Infinity): Point | null {
   let found: Point | null = null

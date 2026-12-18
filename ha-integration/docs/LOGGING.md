@@ -271,7 +271,10 @@ EOS fehl (Netzwerk-, HTTP- oder Formatfehler), erscheint die Kennung `forecast_o
 Fehlerdetails (Ausnahmeklasse, HTTP-Status), und die Seite zeigt „nicht lesbar“; der nächste erfolgreiche
 Abruf behebt die Meldung. Ein EOS ohne den Endpunkt (HTTP 404 oder 405) ist keine Störung: Die Antwort
 trägt den Status `unsupported`, es gibt weder Meldung noch Logeintrag. Prognose-, Mess- und Preiswerte
-werden nicht protokolliert.
+werden nicht protokolliert. Der Wert der Restladung und die Kostenaufteilung des Plans stammen aus einer
+zweiten Abfrage; schlägt sie fehl, bleibt die Übersicht vollständig, die Kennung `plan_value` erscheint mit
+festen Fehlerdetails (Ausnahmeklasse, HTTP-Status), und der nächste erfolgreiche Abruf behebt sie. Ein EOS ohne
+diese Werte (HTTP 404 oder 422, noch kein Lauf) ist keine Störung.
 
 Die Kennfeld-Ansicht (Einstellungen → **Kennfelder**) liest und schreibt über die Panelaktion `profiles`. Das Öffnen
 schreibt nichts. Ein Speichern wird mit INFO protokolliert (`EOS map saved: device_type=… device=… profile=… status=…`:
@@ -729,7 +732,10 @@ from EOS fails (network, HTTP or format error), the notice `forecast_overview` a
 details (exception class, HTTP status) and the page says the data cannot be read; the next successful
 read resolves it. An EOS without the endpoint (HTTP 404 or 405) is no fault: the answer carries the
 status `unsupported`, with neither notice nor log entry. Forecast, measurement and price values are not
-logged.
+logged. The worth of the battery charge left at the plan end and the cost split of the plan come from a second
+request; if it fails, the overview stays complete, the notice `plan_value` appears with fixed details
+(exception class, HTTP status) and the next successful read resolves it. An EOS without these values (HTTP 404
+or 422, no run yet) is no fault.
 
 The characteristic-map view (Settings → **Characteristic maps**) reads and writes through the panel action `profiles`.
 Opening it writes nothing. A save is logged at INFO (`EOS map saved: device_type=… device=… profile=… status=…`: device
