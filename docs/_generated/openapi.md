@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.1.dev2612171959287206`
+**Version**: `v0.4.1.dev2612191459243570`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -1783,6 +1783,57 @@ Args:
 - `boundary` (query, optional): Resampling boundary mode.
 
 - `align_to_interval` (query, optional): Snap resample origin to the nearest UTC epoch-aligned boundary of interval.
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
+## GET /v1/prediction/overview
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_prediction_overview_get_v1_prediction_overview_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_prediction_overview_get_v1_prediction_overview_get)
+<!-- pyml enable line-length -->
+
+Fastapi Prediction Overview Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Get forecasts, measurements and the plan, prepared for an overview of the coming days.
+
+One read-only answer for a forecast page: the forecasts of PV, load, price and weather with
+the measurements next to them, how far the forecasts were off on the past days, and the plan
+of the latest optimization for the batteries and heat sources. Series are lists of
+``[unix time in milliseconds, value]``; a time is the start of its interval.
+
+Every name comes from the configuration: the meters from ``measurement.*_emr_keys``, the
+batteries and heat sources from ``devices``, the zones from ``thermal``. A section without
+data is ``null``: no heat section without a heat source, no learning without adaptive PV, no
+price band without quantiles, no accuracy without measurements. The list ``notes`` says why a
+section is missing or incomplete (``not_configured``, ``no_data``, ``no_plan``,
+``measurement_not_configured``, ``no_measurements``, and the heat plan warnings of the last
+run). The heat section carries the running and the next stored absence while the presence
+forecast is in use.
+
+Args:
+    past_days (int): Local days before today. Defaults to 7.
+    future_days (int): Local days after today. Defaults to 3.
+
+Returns:
+    PredictionOverview: The sections that have data.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `past_days` (query, optional): Local days before today that are shown and compared.
+
+- `future_days` (query, optional): Local days after today that are shown.
 
 **Responses**:
 
