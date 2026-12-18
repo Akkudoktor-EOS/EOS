@@ -37,6 +37,8 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.server.dash.dashsettings.EOSdashPlanSettings begin -->
+
 ### EOSdash plan page settings
 
 Keys are the columns of the optimization solution chart (e.g. ``battery1_soc_factor``)
@@ -105,3 +107,5 @@ everything else uses the defaults of EOSdash.
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.server.dash.dashsettings.EOSdashPlanSettings end -->

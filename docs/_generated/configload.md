@@ -71,6 +71,8 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.loadvrm.LoadVrmCommonSettings begin -->
+
 ### Common settings for load forecast VRM API
 
 <!-- pyml disable line-length -->
@@ -101,6 +103,10 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.loadvrm.LoadVrmCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.loadimport.LoadImportCommonSettings begin -->
 
 ### Common settings for load data import from file or JSON string
 
@@ -133,6 +139,10 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.loadimport.LoadImportCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.loadakkudoktor.LoadAkkudoktorCommonSettings begin -->
+
 ### Common settings for load data import from file
 
 <!-- pyml disable line-length -->
@@ -161,3 +171,5 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.loadakkudoktor.LoadAkkudoktorCommonSettings end -->

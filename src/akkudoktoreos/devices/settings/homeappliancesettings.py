@@ -242,7 +242,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
                 "covers 'load_profile_interval_seconds'. Mutually exclusive with "
                 "consumption_wh/duration_h."
             ),
-            "examples": [[200.0, 2000.0, 1800.0, 100.0]],
+            "examples": [None, [200.0, 2000.0, 1800.0, 100.0]],
         },
     )
     load_profile_interval_seconds: Optional[int] = Field(
@@ -274,9 +274,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
             "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": "List of allowed time windows. Defaults to optimization general time window.",
             "examples": [
-                [
-                    {"start_time": "10:00", "duration": "3 hours"},
-                ],
+                {"windows": [{"start_time": "10:00", "duration": "3 hours"}]},
             ],
         },
     )

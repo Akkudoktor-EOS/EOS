@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612181494965309"
+    "version": "v0.4.1.dev2612181467101467"
   },
   "paths": {
     "/v1/control": {
@@ -5841,7 +5841,11 @@
           "power_key": {
             "type": "string",
             "minLength": 1,
-            "title": "Power Key"
+            "title": "Power Key",
+            "description": "Measurement key of the DC power at the battery terminals (W or kW channel).",
+            "examples": [
+              "battery1_dc_power_w"
+            ]
           },
           "positive_power": {
             "type": "string",
@@ -5849,7 +5853,11 @@
               "charging",
               "discharging"
             ],
-            "title": "Positive Power"
+            "title": "Positive Power",
+            "description": "Direction in which the measured power is positive.",
+            "examples": [
+              "charging"
+            ]
           },
           "measurement_boundary": {
             "type": "string",
@@ -12734,6 +12742,7 @@
             "title": "Load Profile Power W",
             "description": "Explicit load profile describing a single complete run as a sequence of non-negative power values in watts. Each value covers 'load_profile_interval_seconds'. Mutually exclusive with consumption_wh/duration_h.",
             "examples": [
+              null,
               [
                 200.0,
                 2000.0,
@@ -12788,12 +12797,14 @@
             ],
             "description": "List of allowed time windows. Defaults to optimization general time window.",
             "examples": [
-              [
-                {
-                  "duration": "3 hours",
-                  "start_time": "10:00"
-                }
-              ]
+              {
+                "windows": [
+                  {
+                    "duration": "3 hours",
+                    "start_time": "10:00"
+                  }
+                ]
+              }
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -13023,6 +13034,7 @@
             "title": "Load Profile Power W",
             "description": "Explicit load profile describing a single complete run as a sequence of non-negative power values in watts. Each value covers 'load_profile_interval_seconds'. Mutually exclusive with consumption_wh/duration_h.",
             "examples": [
+              null,
               [
                 200.0,
                 2000.0,
@@ -13077,12 +13089,14 @@
             ],
             "description": "List of allowed time windows. Defaults to optimization general time window.",
             "examples": [
-              [
-                {
-                  "duration": "3 hours",
-                  "start_time": "10:00"
-                }
-              ]
+              {
+                "windows": [
+                  {
+                    "duration": "3 hours",
+                    "start_time": "10:00"
+                  }
+                ]
+              }
             ],
             "x-scope": [
               "OHMRAKEL42"
@@ -19360,7 +19374,11 @@
           "measurement_key": {
             "type": "string",
             "minLength": 1,
-            "title": "Measurement Key"
+            "title": "Measurement Key",
+            "description": "Key of the presence measurement channel of the area.",
+            "examples": [
+              "presence_living_room"
+            ]
           },
           "ignore_windows": {
             "items": {

@@ -85,3 +85,25 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.measurement.measurement.MeasurementChannelSettings begin -->
+
+### Meaning of a raw measurement channel; no conversion is performed on storage
+
+<!-- pyml disable line-length -->
+:::{table} measurement::channels::{key}
+:widths: 10 10 5 5 30
+:align: left
+
+| Name | Type | Read-Only | Default | Description |
+| ---- | ---- | --------- | ------- | ----------- |
+| integration_method | `Optional[Literal['hold', 'linear']]` | `rw` | `None` | None |
+| interval_seconds | `Optional[int]` | `rw` | `None` | None |
+| max_gap_seconds | `Optional[int]` | `rw` | `None` | None |
+| quantity | `Literal['power', 'cumulative_energy', 'interval_energy', 'temperature', 'presence']` | `rw` | `required` | None |
+| timestamp_reference | `Optional[Literal['start', 'end']]` | `rw` | `None` | None |
+| unit | `Literal['W', 'kW', 'Wh', 'kWh', 'degC', '1']` | `rw` | `required` | None |
+:::
+<!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.measurement.measurement.MeasurementChannelSettings end -->

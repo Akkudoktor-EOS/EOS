@@ -16,8 +16,15 @@ if TYPE_CHECKING:
 class BatteryCapacityEstimationSettings(SettingsBaseModel):
     """Only a battery-terminal DC power channel is supported, not inverter AC."""
 
-    power_key: str = Field(min_length=1)
-    positive_power: Literal["charging", "discharging"]
+    power_key: str = Field(
+        min_length=1,
+        description="Measurement key of the DC power at the battery terminals (W or kW channel).",
+        examples=["battery1_dc_power_w"],
+    )
+    positive_power: Literal["charging", "discharging"] = Field(
+        description="Direction in which the measured power is positive.",
+        examples=["charging"],
+    )
     measurement_boundary: Literal["battery_dc"] = "battery_dc"
     min_soc_change_percentage: float = Field(default=20, gt=0, le=100)
     max_duration_hours: float = Field(default=168, gt=0, le=744)

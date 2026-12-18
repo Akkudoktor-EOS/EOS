@@ -9,7 +9,17 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
-from typing import Any, Optional, Type, TypeVar, Union, get_args
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    Optional,
+    Type,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+)
 
 from loguru import logger
 from pydantic.fields import ComputedFieldInfo, FieldInfo
@@ -24,6 +34,9 @@ from akkudoktoreos.config.config import ConfigEOS, default_data_folder_path
 from akkudoktoreos.core.coreabc import get_config, singletons_init
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import to_datetime
+
+#: Key placeholder of the entries of a dict of settings, e.g. the device controllers keyed by device id.
+DICT_KEY_PLACEHOLDER = "{key}"
 
 documented_types: set[type[PydanticBaseModel]] = set()
 undocumented_types: dict[type[PydanticBaseModel], tuple[str, list[str]]] = dict()
@@ -47,6 +60,16 @@ def get_model_class_from_annotation(field_type: Any) -> type[PydanticBaseModel] 
         return None
 
 
+def config_table_marker(config: type[PydanticBaseModel]) -> str:
+    """Return the marker name of the table of a nested settings class.
+
+    The table is enclosed in ``<!-- <marker> begin -->`` and ``<!-- <marker> end -->``, so a page
+    can include it with the MyST ``include`` directive (``start-after`` / ``end-before``), e.g. the
+    settings of a device controller on its device page.
+    """
+    return f"config-table {config.__module__}.{config.__qualname__}"
+
+
 def get_title(config: type[PydanticBaseModel]) -> str:
     if config.__doc__ is None:
         raise NameError(f"Missing docstring: {config}")
@@ -65,8 +88,16 @@ def resolve_nested_types(field_type: Any, parent_types: list[str]) -> list[tuple
     if isinstance(field_type, TypeVar):
         field_type = field_type.__bound__ or Any
 
+    if get_origin(field_type) is Annotated:
+        return resolve_nested_types(get_args(field_type)[0], parent_types)
+
     origin = getattr(field_type, "__origin__", field_type)
-    if origin is Union:
+    if origin is dict:
+        value_type = get_args(field_type)[1]
+        resolved_types.extend(
+            resolve_nested_types(value_type, parent_types + [DICT_KEY_PLACEHOLDER])
+        )
+    elif origin is Union:
         for arg in getattr(field_type, "__args__", []):
             resolved_types.extend(resolve_nested_types(arg, parent_types))
     elif origin is list:
@@ -86,7 +117,8 @@ def get_example_or_default(field_name: str, field_info: FieldInfo, example_ix: i
       2. field_info.example
       3. json_schema_extra['examples']
       4. json_schema_extra['example']
-      5. field_info.default
+      5. the only value of a ``Literal`` annotation
+      6. field_info.default
     """
     # 1. Old-style examples attribute
     examples = getattr(field_info, "examples", None)
@@ -115,9 +147,16 @@ def get_example_or_default(field_name: str, field_info: FieldInfo, example_ix: i
     if example is not None:
         return example
 
-    # 5. Default
+    # 5. The only value of a Literal, e.g. the discriminator of a settings class
+    annotation = getattr(field_info, "annotation", None)
+    if get_origin(annotation) is Literal and len(get_args(annotation)) == 1:
+        return get_args(annotation)[0]
+
+    # 6. Default (PydanticUndefined lets a default factory apply)
     if getattr(field_info, "default", None) not in (None, ...):
         return field_info.default
+    if getattr(field_info, "default", ...) is None:
+        return None
 
     raise NotImplementedError(
         f"No default or example provided for field '{field_name}': {field_info}"
@@ -222,9 +261,15 @@ def generate_config_table_md(
             env_header_underline = "| -------------------- "
             env_width = "20 "
 
+        if extra_config:
+            table += f"<!-- {config_table_marker(config)} begin -->\n\n"
         table += f"{heading_level} {title}\n\n"
 
         body = get_body(config)
+        if extra_config:
+            # Nested settings: the first paragraph only. Further paragraphs of a class docstring
+            # may be reStructuredText (sections, literal blocks) that Markdown cannot take.
+            body = body.split("\n\n", 1)[0].strip()
         if body:
             table += body
             table += "\n\n"
@@ -248,6 +293,10 @@ def generate_config_table_md(
         field_type = (field_info.annotation if isinstance(field_info, FieldInfo) else field_info.return_type)
         default_value = get_default_value(field_info, regular_field)
         description = config.field_description(field_name)
+        if isinstance(description, str):
+            # One table row: a multi-line description (e.g. the docstring of a computed
+            # field) would split the row.
+            description = " ".join(description.split())
         deprecated = config.field_deprecated(field_name)
         read_only = "rw" if regular_field else "ro"
         type_name = get_type_name(field_type)
@@ -278,7 +327,7 @@ def generate_config_table_md(
                 if isinstance(nested_type, type) and issubclass(nested_type, PydanticBaseModel):
                     # Nested type is a subclass of PydanticBaseModel
                     new_parent_types = parent_types + nested_parent_types
-                    if "list" in parent_types:
+                    if "list" in parent_types or DICT_KEY_PLACEHOLDER in parent_types:
                         new_prefix = ""
                     else:
                         new_prefix = f"{subprefix}"
@@ -307,7 +356,18 @@ def generate_config_table_md(
         table += ":::\n<!-- pyml enable line-length -->\n\n"  # Add an empty line after the table
 
         has_examples_list = toplevel_keys[-1] == "list"
-        instance_list = create_model_from_examples(config, has_examples_list)
+        try:
+            instance_list = create_model_from_examples(config, has_examples_list)
+        except (ValueError, NotImplementedError) as exc:
+            if not extra_config:
+                raise
+            # A nested settings class whose field examples do not make a valid instance: the
+            # table is still written, without the example.
+            logger.warning(
+                f"No example for {config.__module__}.{config.__qualname__}: "
+                f"{str(exc).splitlines()[0]}"
+            )
+            instance_list = []
         if instance_list:
             ins_dict_list = []
             ins_out_dict_list = []
@@ -356,6 +416,9 @@ def generate_config_table_md(
                 table += textwrap.indent(json.dumps(output_dict, indent=4), "   ")
                 table += "\n```\n<!-- pyml enable line-length -->\n\n"
                 # -- end code block
+
+        if extra_config:
+            table += f"<!-- {config_table_marker(config)} end -->\n\n"
 
         while undocumented_types:
             extra_config_type, extra_info = undocumented_types.popitem()

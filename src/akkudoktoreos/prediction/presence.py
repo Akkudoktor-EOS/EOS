@@ -44,7 +44,11 @@ class PresenceZoneSettings(SettingsBaseModel):
     """Bind any occupancy area to an existing typed EOS presence measurement."""
 
     model_config = ConfigDict(extra="forbid")
-    measurement_key: str = Field(min_length=1)
+    measurement_key: str = Field(
+        min_length=1,
+        description="Key of the presence measurement channel of the area.",
+        examples=["presence_living_room"],
+    )
     ignore_windows: list[tuple[str, str]] = Field(
         default_factory=list,
         examples=[[["01:00", "03:00"]]],

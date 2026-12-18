@@ -51,6 +51,50 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.presence.PresenceZoneSettings begin -->
+
+### Bind any occupancy area to an existing typed EOS presence measurement
+
+<!-- pyml disable line-length -->
+:::{table} presence::zones::{key}
+:widths: 10 10 5 5 30
+:align: left
+
+| Name | Type | Read-Only | Default | Description |
+| ---- | ---- | --------- | ------- | ----------- |
+| ignore_windows | `list[tuple[str, str]]` | `rw` | `required` | Daily local-time windows (start, end) whose detections do not count as presence, for example a robot vacuum that runs every night. Coverage is unchanged. |
+| measurement_key | `str` | `rw` | `required` | Key of the presence measurement channel of the area. |
+:::
+<!-- pyml enable line-length -->
+
+<!-- pyml disable no-emphasis-as-heading -->
+**Example Input/Output**
+<!-- pyml enable no-emphasis-as-heading -->
+
+<!-- pyml disable line-length -->
+```json
+   {
+       "presence": {
+           "zones": {
+               "{key}": {
+                   "measurement_key": "presence_living_room",
+                   "ignore_windows": [
+                       [
+                           "01:00",
+                           "03:00"
+                       ]
+                   ]
+               }
+           }
+       }
+   }
+```
+<!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.presence.PresenceZoneSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.presence.PresenceAbsence begin -->
+
 ### A reported absence (away from ... until ...); it beats the learned pattern
 
 ``start``/``end`` are ISO date-times. A value with an offset ("+01:00", "Z") is exact; one
@@ -94,3 +138,5 @@ excluded from learning for as long as they lie inside the history window.
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.presence.PresenceAbsence end -->
