@@ -21,6 +21,7 @@ from akkudoktoreos.core.coreabc import get_measurement, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.measurement.measurement import MeasurementDataRecord
+from akkudoktoreos.prediction.pvakkuadapt import PVForecastAdaptiveAkkudoktor
 from akkudoktoreos.server.eos import app
 from akkudoktoreos.server.rest import predictionoverview
 from akkudoktoreos.server.rest.predictionoverview import (
@@ -86,8 +87,11 @@ async def forecast(provider: str, key: str, series: pd.Series) -> None:
 
 async def measure(series: dict[str, pd.Series]) -> None:
     """Store measured values; the keys of one time go into one record."""
-    for moment, row in pd.DataFrame(series).iterrows():
-        values = {key: float(value) for key, value in row.items() if pd.notna(value)}
+    frame = pd.DataFrame(series)
+    for moment, row in zip(frame.index, frame.to_dict("records")):
+        values: dict[str, Any] = {
+            str(key): float(value) for key, value in row.items() if pd.notna(value)
+        }
         record = MeasurementDataRecord(date_time=to_datetime(moment.timestamp()), **values)
         await get_measurement().insert_by_datetime(record)
 
@@ -320,6 +324,7 @@ class TestPV:
             }
         )
         provider = get_prediction().provider_by_id("PVForecastAdaptiveAkkudoktor")
+        assert isinstance(provider, PVForecastAdaptiveAkkudoktor)
         await forecast(
             "PVForecastAdaptiveAkkudoktor", "pvforecast_ac_power", hourly(range(-2, 4), sunny(900))
         )

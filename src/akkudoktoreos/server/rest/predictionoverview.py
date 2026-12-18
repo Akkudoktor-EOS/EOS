@@ -429,7 +429,6 @@ def _day_energy(pairs: Optional[pd.DataFrame]) -> Optional[PredictionDayEnergyCo
 class _Window:
     """The period of one answer and the data sources it reads."""
 
-    zone: str
     now_local: DateTime
     first_day: int
     last_day: int
@@ -675,12 +674,12 @@ def _read_price_band(config: ConfigEOS, now: pd.Timestamp) -> Optional[dict[str,
     path = Path(config.general.data_folder_path) / PRICE_BAND_FILE
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-        issued = pd.Timestamp(document["issued_at"])
-        issued = issued.tz_localize("UTC") if issued.tzinfo is None else issued
-        hours = [pd.Timestamp(value) for value in document["hours_utc"]]
+        issued = _stamp(to_datetime(document["issued_at"], in_timezone="UTC"))
+        hours = [_stamp(to_datetime(value, in_timezone="UTC")) for value in document["hours_utc"]]
         quantiles = {level: document["quantiles"][level] for level in PRICE_BAND_LEVELS}
         point = document["point"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("Prediction overview: price quantiles are not readable ({})", exc)
         return None
     if document.get("reason") is not None or document.get("provider") != PRICE_BAND_PROVIDER:
         return None
@@ -1043,7 +1042,6 @@ async def build_prediction_overview(past_days: int = 7, future_days: int = 3) ->
     config = get_config()
     zone = config.general.timezone or "UTC"
     window = _Window(
-        zone=zone,
         now_local=to_datetime(in_timezone=zone),
         first_day=past_days,
         last_day=future_days + 1,
