@@ -26,6 +26,7 @@ from akkudoktoreos.measurement.measurement import (
     MeasurementDataRecord,
 )
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
+from akkudoktoreos.server.rest.error import register_problem_handlers
 from akkudoktoreos.server.rest.measurement import router as measurement_router
 from akkudoktoreos.utils.datetimeutil import (
     compare_datetimes,
@@ -986,6 +987,7 @@ class TestMeasurementChannels:
         self, nonenergy_measurement
     ):
         app = FastAPI()
+        register_problem_handlers(app)
         app.include_router(measurement_router)
         payload: list[dict[str, object]] = [
             dict(
