@@ -1,8 +1,9 @@
 import json
 import re
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Literal, Optional, Union
+from urllib.parse import quote
 
-from fasthtml.common import H1, Button, Datalist, Div, Li, Select
+from fasthtml.common import H1, A, Button, Datalist, Div, Img, Li, Select, Span
 from monsterui.foundations import stringify
 from monsterui.franken import (  # Select: Does not work - using Select from FastHTML instead;; Button: Does not pass hx_vals - using Button from FastHTML instead
     FT,
@@ -262,6 +263,55 @@ def UpdateError(error_text: str) -> Div:
         ),
         role="alert",
         cls=f"rounded-lg border p-3 text-foreground {box_cls}",
+    )
+
+
+def DeviceType(types_path: str, device_type: str, size: Literal["large", "small"] = "large") -> Div:
+    """Picture of the device of a device type and a link to its device page.
+
+    EOSdash serves them below ``types_path``: ``<types_path>/<type>/image`` relays the picture
+    cached by the EOS server, ``<types_path>/<type>/product`` redirects to the vendor
+    product page, which the picture links, and ``<types_path>/<type>/doc`` to the device page.
+    The picture sits in a box of fixed size, so pictures of any shape take the same room. A
+    picture that is not available is replaced by its alt text, still linking the product page.
+
+    Args:
+        types_path: EOSdash path of the device types, e.g. ``"/eosdash/control/types"``.
+        device_type: The device type, e.g. ``"sma:energy-meter"``.
+        size: ``"large"`` for a page header, ``"small"`` for a card header.
+
+    Returns:
+        The picture and the link.
+    """
+    base = f"{request_url_for(types_path)}/{quote(device_type, safe='')}"
+    new_tab = {"target": "_blank", "rel": "noopener noreferrer"}
+    alt = f"Device of {device_type}"
+    box = "w-32 h-20" if size == "large" else "w-16 h-10"
+    return Div(
+        A(
+            Img(
+                src=f"{base}/image",
+                alt=alt,
+                loading="lazy",
+                cls="max-w-full max-h-full object-contain",
+                onerror="this.hidden=true;this.nextElementSibling.hidden=false",
+            ),
+            Span(alt, hidden=True, cls="text-xs underline"),
+            href=f"{base}/product",
+            title=f"Product page of {device_type}",
+            cls=(
+                "eosdash-device-picture flex flex-none items-center justify-center "
+                f"{box} rounded-md bg-white p-1"
+            ),
+            **new_tab,
+        ),
+        A(
+            "Device documentation",
+            href=f"{base}/doc",
+            cls="uk-link text-xs underline",
+            **new_tab,
+        ),
+        cls=f"eosdash-device eosdash-device-{size} inline-flex items-center gap-3",
     )
 
 

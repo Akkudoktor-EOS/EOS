@@ -594,6 +594,14 @@ class TestControllerConfigCard:
         assert html.lstrip().startswith("<div") and "<details" in html
         assert " open" in html[html.index("<details") : html.index(">", html.index("<details"))]
 
+    def test_entry_shows_the_device_of_its_type(self, config_eos):
+        config_details = _controller_config_details(config_eos, {"meter1": METER_SETTINGS})
+        html = _render_controllers(config_details)
+        base = "/eosdash/control/types/sma%3Aenergy-meter"
+        assert f'src="{base}/image"' in html
+        assert f'href="{base}/doc"' in html
+        assert "eosdash-device-small" in html
+
     def test_unknown_controller_type_shows_the_entry_as_json(self, config_eos):
         html = _render_controllers(
             _controller_config_details(config_eos, {"bad1": {"controller_type": "x:y"}})

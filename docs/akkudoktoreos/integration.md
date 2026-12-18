@@ -23,6 +23,10 @@ The Control tab shows the status of one device controller of the control adapter
 - the last raw events of its diagnostic log (collapsed, loaded when opened),
 - its settings (collapsed, read only; "Open in Config tab" shows them in the Config tab).
 
+EOSdash also shows a picture of the device next to the selected controller, and a link to its
+device page in this documentation; so do the controller cards of its Config tab. The picture is
+the vendor's, cached by the EOS server.
+
 The diagnostic graphs and events are only collected while the diagnostic log of the controller is
 switched on: set `diagnostic_log_capacity` of the controller (e.g. `1000`) in the Config tab.
 

@@ -70,6 +70,7 @@ from akkudoktoreos.server.dash.components import (
     CollapsedSection,
     ConfigButton,
     ConfigCard,
+    DeviceType,
     JsonView,
     UpdateError,
     make_config_update_optional_model_form,
@@ -285,6 +286,7 @@ def _inner_card(
     item_update_open: bool,
     delete_control: Optional[Details],
     entry_type: Optional[str] = None,
+    entry_types_path: Optional[str] = None,
 ) -> Card:
     """Render a single collapsible inner card for one map entry.
 
@@ -305,6 +307,8 @@ def _inner_card(
             for read-only fields.
         entry_type: The discriminator value of the entry, e.g. the controller type, or
             ``None`` when all entries share one model.
+        entry_types_path: EOSdash path of the entry types (``UiHint.item_types_path``): the
+            header then shows the device picture of the entry type and links its device page.
 
     Returns:
         A ``Card`` component for this map entry.
@@ -320,6 +324,9 @@ def _inner_card(
                             cls="text-muted-foreground" if is_empty else "",
                         ),
                         P(entry_type, cls="text-sm text-muted-foreground") if entry_type else None,
+                        DeviceType(entry_types_path, entry_type, "small")
+                        if entry_type and entry_types_path
+                        else None,
                         delete_control,
                     ),
                     DivRAligned(
@@ -693,6 +700,7 @@ def ConfigMapCard(
                 entry_type=entry.get(discriminator)
                 if discriminator and isinstance(entry, dict)
                 else None,
+                entry_types_path=hint.item_types_path,
             )
         )
 

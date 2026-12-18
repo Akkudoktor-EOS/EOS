@@ -123,6 +123,13 @@ class UiHint:
             ``item_model``, e.g. ``"controller_type"``.  ``None`` when all
             entries share one model.
 
+        item_types_path:
+            *``"map_items"`` with ``item_discriminator`` only.*  EOSdash
+            path below which ``<path>/<type>/image`` serves a picture of
+            the device of an entry type and ``<path>/<type>/doc`` its device
+            page, e.g. ``"/eosdash/control/types"``.  The card of an entry
+            then shows both.  ``None`` shows neither.
+
         item_path:
             *``"items"`` only.*  Dotted path that locates the list inside
             the synthetic config dict built from the field value.  Used to
@@ -164,6 +171,7 @@ class UiHint:
     item_path: Optional[str] = None
     max_items_from: Optional[str] = None
     item_discriminator: Optional[str] = None
+    item_types_path: Optional[str] = None
 
     # optional sub-model
     optional_switch: bool = True
@@ -208,6 +216,7 @@ UI_HINTS: dict[str, UiHint] = {
         form="map_items",
         item_path="adapter.control.controllers",
         item_discriminator="controller_type",
+        item_types_path="/eosdash/control/types",
     ),
     "adapter.control.controllers.battery_id": UiHint(
         form="select",

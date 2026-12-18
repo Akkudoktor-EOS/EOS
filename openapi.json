@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612181480552301"
+    "version": "v0.4.1.dev2612181494965309"
   },
   "paths": {
     "/v1/control": {
