@@ -39,10 +39,10 @@ async function show(key: string): Promise<void> {
 describe('Forecasts view', () => {
   it('says that it loads, then leads with the overview of the sections EOS delivered', async () => {
     const { request, text, all } = open()
-    expect(text('[role=status]')).toBe('Prognosen werden geladen …')
+    expect(text('p[role=status]')).toBe('Prognosen werden geladen …')
     await flush()
     expect(request).toHaveBeenCalledWith('forecast_overview')
-    expect(root.querySelector('[role=status]')).toBeNull()
+    expect(root.querySelector('p[role=status]')).toBeNull()
     expect(all('.fc-choice:first-of-type button')).toEqual(['Übersicht', 'PV', 'Verbrauch', 'Strompreis', 'Akku', 'Wetter', 'Heizung'])
     expect(tab('overview')?.getAttribute('aria-pressed')).toBe('true')
     const figures = text('.kpis')
@@ -243,13 +243,13 @@ describe('Forecasts view', () => {
   it('names an EOS without the overview and an unreachable EOS, and shows no tabs then', async () => {
     const unsupported = open({ request: vi.fn(async () => ({ status: 'unsupported', overview: null, fetched_at: null })) as unknown as BackendRequest })
     await flush()
-    expect(unsupported.text('[role=status]')).toContain('Dieses EOS liefert die Prognoseübersicht noch nicht')
+    expect(unsupported.text('p[role=status]')).toContain('Dieses EOS liefert die Prognoseübersicht noch nicht')
     expect(root.querySelector('.fc-choice')).toBeNull()
     unsupported.view.close()
 
     const failed = open({ request: vi.fn(async () => { throw new Error('private trace') }) as unknown as BackendRequest })
     await flush()
-    expect(failed.text('[role=status]')).toContain('Die Prognosen konnten nicht aus EOS gelesen werden')
+    expect(failed.text('p[role=status]')).toContain('Die Prognosen konnten nicht aus EOS gelesen werden')
     expect(root.textContent).not.toContain('private trace')
   })
 
@@ -267,7 +267,7 @@ describe('Forecasts view', () => {
     await flush()
     expect(request).toHaveBeenCalledTimes(2)
     expect(all('.fc-choice:first-of-type button')).toHaveLength(7)
-    expect(root.querySelector('[role=status]')).toBeNull()
+    expect(root.querySelector('p[role=status]')).toBeNull()
   })
 
   it('keeps the page when the backend answers a reload with a read error', async () => {
@@ -281,7 +281,7 @@ describe('Forecasts view', () => {
     await flush()
     expect(request).toHaveBeenCalledTimes(2)
     expect(all('.fc-choice:first-of-type button')).toHaveLength(7)
-    expect(root.querySelector('[role=status]')).toBeNull()
+    expect(root.querySelector('p[role=status]')).toBeNull()
   })
 
   it('discards the answer of a request that was running when the page was left', async () => {
@@ -320,7 +320,7 @@ describe('Forecasts view', () => {
     it('leads with the overview of what exists and shows no empty chart or error', async () => {
       const { all, text } = minimal()
       await flush()
-      expect(root.querySelector('[role=status]')).toBeNull()
+      expect(root.querySelector('p[role=status]')).toBeNull()
       expect(hints()).toEqual([])
       expect(text('.kpis')).toContain('PV-Prognose heute')
       expect(text('.kpis')).not.toContain('Preis jetzt')
