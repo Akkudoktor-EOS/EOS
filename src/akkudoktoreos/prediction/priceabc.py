@@ -1,11 +1,12 @@
 """Shared base for price-like predictions (electricity price, feed-in tariff)."""
 
 from abc import abstractmethod
-from typing import Generic, cast
+from typing import Generic, Optional, cast
 
 import numpy as np
 import pandas as pd
 from loguru import logger
+from pydantic import PrivateAttr
 
 from akkudoktoreos.core.coreabc import PredictionMixin
 from akkudoktoreos.core.dataabc import DataRecordT
@@ -24,6 +25,12 @@ class PricePredictionProviderBase(
     Subclasses must supply the raw/gross record keys, the fee keys to pull from
     the prediction store, and the formula that combines raw price + fees.
     """
+
+    # Market (e.g. bidding zone) of the stored prices, and of the last prices requested by the
+    # provider itself. Kept in memory only: after a restart a provider with a retained history
+    # requests its full history again (``highest_orig_datetime`` is unset) and overwrites it.
+    _held_market: Optional[str] = PrivateAttr(default=None)
+    _requested_market: Optional[str] = PrivateAttr(default=None)
 
     # --- identity hooks -------------------------------------------------
 
@@ -60,8 +67,7 @@ class PricePredictionProviderBase(
 
     def _holds_other_market(self, market: str) -> bool:
         """Whether the stored prices are known to belong to another market."""
-        held = getattr(self, "_held_market", None)
-        return held is not None and held != market
+        return self._held_market is not None and self._held_market != market
 
     async def _drop_other_market(self, market: str) -> bool:
         """Drop the prices of the previous market after a change of the settings.
@@ -79,17 +85,18 @@ class PricePredictionProviderBase(
             state.
         """
         if not self._holds_other_market(market):
-            return getattr(self, "_requested_market", None) not in (None, market)
+            return self._requested_market not in (None, market)
         logger.info(
             "{}: market changed from {} to {}, dropping the retained prices",
             self.provider_id(),
-            getattr(self, "_held_market", None),
+            self._held_market,
             market,
         )
         for key in (self._raw_key, self._gross_key):
             await self.key_delete_by_datetime(key)
-        # Declared by the providers with a retained history only. Mirrored prices do not set it.
-        if getattr(self, "highest_orig_datetime", None) is not None:
+        # Declared as a field by the providers with a retained history only; mirrored prices
+        # have none.
+        if "highest_orig_datetime" in type(self).model_fields:
             setattr(self, "highest_orig_datetime", None)
         return True
 
@@ -101,9 +108,9 @@ class PricePredictionProviderBase(
             requested: Whether the provider requested the prices itself. Otherwise its request
                 cache may still hold the prices of another market.
         """
-        object.__setattr__(self, "_held_market", market)
+        self._held_market = market
         if requested:
-            object.__setattr__(self, "_requested_market", market)
+            self._requested_market = market
 
     # --- forecasting helpers (verbatim, shared) --------------------------
 
