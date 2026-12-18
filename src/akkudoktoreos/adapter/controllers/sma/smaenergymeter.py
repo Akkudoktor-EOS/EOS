@@ -29,7 +29,7 @@ The diagnostic view exposes separate graphs for instantaneous grid power and cum
 """
 
 import time
-from typing import Any, ClassVar, Literal, cast
+from typing import Any, ClassVar, Literal, Optional, cast
 
 from loguru import logger
 from pydantic import Field
@@ -39,6 +39,7 @@ from akkudoktoreos.adapter.controllers.controlabc import (
     ControllerBase,
     ControllerBaseSettings,
     ControlSharedDataStore,
+    DeviceDescription,
     MonitorThreadBase,
 )
 from akkudoktoreos.adapter.controllers.controldiagnostics import (
@@ -215,6 +216,16 @@ class SmaEnergyMeter(ControllerBase):
     # Bound to the settings class by ControllerBase.__init_subclass__. This makes
     # SmaEnergyMeterSettings.shared_data_keys report PROVIDED_DATA_KEYS.
     Settings: ClassVar[type[SmaEnergyMeterSettings]] = SmaEnergyMeterSettings
+    DEVICE_DESCRIPTION: ClassVar[Optional[DeviceDescription]] = DeviceDescription(
+        vendor="SMA",
+        product="SMA Energy Meter",
+        product_url="https://www.sma.de/en/products/energy-management/sma-energy-meter",
+        image_url=(
+            "https://www.sma.de/fileadmin/_processed_/e/1/"
+            "csm_SMA-Energy-Meter-2-2560_ece9d0d632.png"
+        ),
+        doc_page="akkudoktoreos/adapter/control/smaenergymeter",
+    )
     PROVIDED_DATA_KEYS: ClassVar[tuple[str, ...]] = GRID_KEYS
 
     #: Fields folded into diagnostic time series for each complete meter telegram.

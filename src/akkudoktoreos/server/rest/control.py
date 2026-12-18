@@ -7,6 +7,9 @@ EOSdash::
     GET /v1/control/{device_id}/status        status, active command, readings and settings
     GET /v1/control/{device_id}/diagnostics   diagnostic series and suggested graphs
     GET /v1/control/{device_id}/events        last raw diagnostic events, newest first
+    GET /v1/control/types                     registered controller types and their devices
+    GET /v1/control/types/{controller_type}/image
+                                              picture of the device, cached locally
 
 Every configured controller is listed, also one that failed to start (state
 ``start_failed`` with the start error) or is not running (state ``stopped``). The
@@ -19,10 +22,10 @@ from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter
 from fastapi import Path as FastapiPath
-from fastapi import Query
+from fastapi import Query, Response
 from pydantic import Field
 
-from akkudoktoreos.adapter.control import ControlAdapter
+from akkudoktoreos.adapter.control import ControlAdapter, controller_types
 from akkudoktoreos.adapter.controllers.controlabc import (
     ControlCommand,
     ControlDiagnosticLog,
@@ -34,6 +37,7 @@ from akkudoktoreos.adapter.controllers.controldiagnostics import (
     json_safe,
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
+from akkudoktoreos.server.rest.controlpicture import device_pictures
 from akkudoktoreos.server.rest.error import EOSProblem
 from akkudoktoreos.utils.datetimeutil import DateTime
 
@@ -42,6 +46,13 @@ router = APIRouter(prefix="/v1/control", tags=["control"])
 DeviceIdPath = Annotated[
     str, FastapiPath(description="Device id of the controller, e.g. 'inverter1'.")
 ]
+
+ControllerTypePath = Annotated[
+    str, FastapiPath(description="Controller type, e.g. 'sma:energy-meter'.")
+]
+
+#: Browsers may keep a device picture for a day.
+PICTURE_MAX_AGE_S = 86400
 
 ControllerState = Literal["running", "start_failed", "stopped"]
 
@@ -112,6 +123,27 @@ class ControllerStatusView(ControllerSummary):
     )
     settings: dict[str, Any] = Field(
         default_factory=dict, description="Settings of the controller."
+    )
+
+
+class ControllerTypeView(PydanticBaseModel):
+    """A registered controller type and the device it drives."""
+
+    controller_type: str = Field(description="Controller type, e.g. 'sma:energy-meter'.")
+    vendor: Optional[str] = Field(default=None, description="Vendor of the device.")
+    product: Optional[str] = Field(default=None, description="Product name of the device.")
+    product_url: Optional[str] = Field(
+        default=None, description="Vendor product page of the device."
+    )
+    image_url: Optional[str] = Field(
+        default=None,
+        description=(
+            "Vendor picture of the device. Clients show the locally cached copy of "
+            "GET /v1/control/types/{controller_type}/image instead."
+        ),
+    )
+    doc_url: Optional[str] = Field(
+        default=None, description="Device page in the published documentation."
     )
 
 
@@ -296,3 +328,76 @@ async def get_controller_events(
         )
         for entry in reversed(entries[-limit:])
     ]
+
+
+@router.get("/types", response_model=list[ControllerTypeView])
+async def get_controller_types() -> list[ControllerTypeView]:
+    """Return the registered controller types with their devices, sorted by controller type.
+
+    Lists every type, configured or not, e.g. for the Config tab.
+    """
+    views = []
+    for controller_type, controller_class in controller_types().items():
+        device = controller_class.DEVICE_DESCRIPTION
+        if device is None:
+            views.append(ControllerTypeView(controller_type=controller_type))
+            continue
+        views.append(
+            ControllerTypeView(
+                controller_type=controller_type,
+                vendor=device.vendor,
+                product=device.product,
+                product_url=device.product_url,
+                image_url=device.image_url,
+                doc_url=device.doc_url,
+            )
+        )
+    return views
+
+
+@router.get(
+    "/types/{controller_type}/image",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "The picture of the device.",
+            "content": {
+                "image/png": {},
+                "image/jpeg": {},
+                "image/gif": {},
+                "image/webp": {},
+            },
+        }
+    },
+)
+def get_controller_type_image(controller_type: ControllerTypePath) -> Response:
+    """Return the picture of the device a controller type drives.
+
+    The picture is the vendor's. It is fetched from the vendor once and served from the local
+    cache afterwards (ADR 0015). While it cannot be fetched, e.g. offline, the answer is 404 and
+    a fetch is tried again after a back-off.
+
+    Raises:
+        EOSProblem: 404 if the controller type is unknown, has no device picture, or the
+            picture is not available.
+    """
+    controller_class = controller_types().get(controller_type)
+    if controller_class is None:
+        raise EOSProblem(
+            status=404,
+            title="Unknown controller type",
+            detail=f"No controller type '{controller_type}' is registered.",
+        )
+    device = controller_class.DEVICE_DESCRIPTION
+    picture = None if device is None else device_pictures.get(device.image_url)
+    if picture is None:
+        raise EOSProblem(
+            status=404,
+            title="Device picture not available",
+            detail=f"The picture of controller type '{controller_type}' is not available.",
+        )
+    return Response(
+        content=picture.content,
+        media_type=picture.media_type,
+        headers={"Cache-Control": f"max-age={PICTURE_MAX_AGE_S}"},
+    )

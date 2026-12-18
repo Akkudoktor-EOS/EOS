@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612181970798239"
+    "version": "v0.4.1.dev2612181480552301"
   },
   "paths": {
     "/v1/control": {
@@ -208,6 +208,76 @@
                   "title": "Response Get Controller Events V1 Control  Device Id  Events Get"
                 }
               }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/control/types": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Controller Types",
+        "description": "Return the registered controller types with their devices, sorted by controller type.\n\nLists every type, configured or not, e.g. for the Config tab.",
+        "operationId": "get_controller_types_v1_control_types_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ControllerTypeView"
+                  },
+                  "type": "array",
+                  "title": "Response Get Controller Types V1 Control Types Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/control/types/{controller_type}/image": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Controller Type Image",
+        "description": "Return the picture of the device a controller type drives.\n\nThe picture is the vendor's. It is fetched from the vendor once and served from the local\ncache afterwards (ADR 0015). While it cannot be fetched, e.g. offline, the answer is 404 and\na fetch is tried again after a back-off.\n\nRaises:\n    EOSProblem: 404 if the controller type is unknown, has no device picture, or the\n        picture is not available.",
+        "operationId": "get_controller_type_image_v1_control_types__controller_type__image_get",
+        "parameters": [
+          {
+            "name": "controller_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Controller type, e.g. 'sma:energy-meter'.",
+              "title": "Controller Type"
+            },
+            "description": "Controller type, e.g. 'sma:energy-meter'."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture of the device.",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/gif": {},
+              "image/webp": {}
             }
           },
           "422": {
@@ -8373,6 +8443,81 @@
         ],
         "title": "ControllerSummary",
         "description": "State of one configured device controller."
+      },
+      "ControllerTypeView": {
+        "properties": {
+          "controller_type": {
+            "type": "string",
+            "title": "Controller Type",
+            "description": "Controller type, e.g. 'sma:energy-meter'."
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor",
+            "description": "Vendor of the device."
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product",
+            "description": "Product name of the device."
+          },
+          "product_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Url",
+            "description": "Vendor product page of the device."
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url",
+            "description": "Vendor picture of the device. Clients show the locally cached copy of GET /v1/control/types/{controller_type}/image instead."
+          },
+          "doc_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Url",
+            "description": "Device page in the published documentation."
+          }
+        },
+        "type": "object",
+        "required": [
+          "controller_type"
+        ],
+        "title": "ControllerTypeView",
+        "description": "A registered controller type and the device it drives."
       },
       "CycleTimeWindowSequence-Input": {
         "properties": {

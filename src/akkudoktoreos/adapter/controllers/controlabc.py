@@ -336,6 +336,38 @@ class ControlCommand:
     label: str = ""  # e.g. "charge", "discharge", for logging/status
 
 
+#: Documentation the device pages are published in (the latest build).
+DOCS_URL = "https://akkudoktor-eos.readthedocs.io/en/latest/"
+
+
+@dataclass(frozen=True)
+class DeviceDescription:
+    """The device a controller type drives, as the documentation and EOSdash present it.
+
+    The picture belongs to the vendor: it is shown from ``image_url`` and never stored in the
+    repository (ADR 0015).
+
+    Attributes:
+        vendor: Vendor name, e.g. "SMA".
+        product: Product name, e.g. "Sunny Tripower Smart Energy".
+        product_url: Vendor product page of the device.
+        image_url: Vendor picture of the device (PNG, JPEG, GIF or WebP).
+        doc_page: Device page below ``docs/``, without suffix, e.g.
+            "akkudoktoreos/adapter/control/smastpe".
+    """
+
+    vendor: str
+    product: str
+    product_url: str
+    image_url: str
+    doc_page: str
+
+    @property
+    def doc_url(self) -> str:
+        """URL of the device page in the published documentation."""
+        return f"{DOCS_URL}{self.doc_page}.html"
+
+
 @dataclass(frozen=True)
 class ControlStatus:
     """Immutable snapshot published by the thread."""
@@ -857,6 +889,10 @@ class ControllerBase(ABC, ConfigMixin):
     #: ``_percent``, ``_c``, ``_ms``, ``_mv``, ...). Override in concrete controllers, e.g.
     #: ``DIAGNOSTIC_SERIES = {"readings_updated": None, "setpoint_calculated": ("setpoint_w",)}``.
     DIAGNOSTIC_SERIES: ClassVar[SeriesSpec] = {}
+
+    #: The device this controller type drives, for the device page and EOSdash. Declared by
+    #: every concrete controller; a test checks that each registered type has one.
+    DEVICE_DESCRIPTION: ClassVar[Optional[DeviceDescription]] = None
 
     #: Optional explicit graph layout for ``diagnostic_view()``. When ``None``, graphs are
     #: generated automatically by unit (profiles for vector series, never heatmaps). An empty

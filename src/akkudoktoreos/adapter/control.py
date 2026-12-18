@@ -40,6 +40,20 @@ for _settings_class in get_args(get_args(ControllerSettings)[0]):
     _settings_class.controller_class()
 
 
+def controller_types() -> dict[str, type[ControllerBase]]:
+    """Return the registered controller types and their controller classes.
+
+    Returns:
+        The controller classes of the ``ControllerSettings`` union, keyed by their controller
+        type (e.g. ``"sma:energy-meter"``), sorted by controller type.
+    """
+    types: dict[str, type[ControllerBase]] = {}
+    for settings_class in get_args(get_args(ControllerSettings)[0]):
+        (controller_type,) = get_args(settings_class.model_fields["controller_type"].annotation)
+        types[str(controller_type)] = settings_class.controller_class()
+    return dict(sorted(types.items()))
+
+
 _SHARED_DATA_KEY = re.compile(r"^[^:\s]+:[^:\s]+$")
 
 

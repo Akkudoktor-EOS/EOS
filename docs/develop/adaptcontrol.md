@@ -134,6 +134,8 @@ controllers, e.g. for the Control tab of EOSdash:
 | `GET /v1/control/{device_id}/status` | State, active command, readings and settings |
 | `GET /v1/control/{device_id}/diagnostics` | Diagnostic series and suggested graphs |
 | `GET /v1/control/{device_id}/events?limit=100` | Last raw diagnostic events, newest first |
+| `GET /v1/control/types` | Registered controller types with the device each drives |
+| `GET /v1/control/types/{controller_type}/image` | Picture of the device, from the local cache |
 
 The state of a controller is `running`, `start_failed` (the last start failed, `error` holds the
 start error) or `stopped` (not running, e.g. until the next start after a reconfiguration). The

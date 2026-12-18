@@ -51,6 +51,7 @@ from akkudoktoreos.adapter.controllers.controlabc import (
     ControllerBase,
     ControllerBaseSettings,
     ControlSharedDataStore,
+    DeviceDescription,
     MonitorThreadBase,
 )
 from akkudoktoreos.adapter.controllers.controldiagnostics import (
@@ -1257,6 +1258,13 @@ class BydBatteryBox(ControllerBase):
     """
 
     Settings: ClassVar[type[BydBatteryBoxSettings]] = BydBatteryBoxSettings
+    DEVICE_DESCRIPTION: ClassVar[Optional[DeviceDescription]] = DeviceDescription(
+        vendor="BYD",
+        product="Battery-Box Premium",
+        product_url="https://www.bydbatterybox.com/",
+        image_url="https://www.bydbatterybox.com/wp-content/uploads/2020/01/HV_small_yellow.jpg.png",
+        doc_page="akkudoktoreos/adapter/control/bydbatterybox",
+    )
     PROVIDED_DATA_KEYS: ClassVar[tuple[str, ...]] = PROVIDED_KEYS
     DIAGNOSTIC_SERIES: ClassVar[SeriesSpec] = BYD_DIAGNOSTIC_SERIES
     DIAGNOSTIC_GRAPHS: ClassVar[Optional[tuple[DiagnosticGraph, ...]]] = BYD_DIAGNOSTIC_GRAPHS
