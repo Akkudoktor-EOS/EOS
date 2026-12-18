@@ -27,7 +27,10 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.config.configabc import TimeWindowSequence, ValueTimeWindowSequence
-from akkudoktoreos.devices.models.inverter import InverterParams
+from akkudoktoreos.devices.models.inverter import (
+    InverterParams,
+    reference_dc_to_ac_efficiency,
+)
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
@@ -38,6 +41,7 @@ from akkudoktoreos.optimization.planner import (
     run_planning,
     warm_start_of,
 )
+from akkudoktoreos.optimization.request import PlanningRequest
 from akkudoktoreos.optimization.reserve import (
     PlanningFloor,
     ReserveMemory,
@@ -358,6 +362,13 @@ class TestAutoReserveValue:
         # Discharge losses must not make buying a stored kWh cheaper than its penalty.
         assert 0.095 < auto_reserve_value([1e-4], [9.5e-5], 0.9, 1.0) < 0.10
 
+    def test_auto_value_stores_grid_energy_through_the_inverter(self) -> None:
+        """Without a spread PV surplus is stored by the battery, grid energy also AC to DC."""
+        value = auto_reserve_value([1e-4] * 24, [7e-5] * 24, 0.8, 0.95, 0.95 * 0.96)
+        assert value == pytest.approx((7e-5 / 0.95 + 1e-4 / (0.95 * 0.96)) / 2 * 1000)
+        # No stored kWh is bought for less than it costs through the inverter.
+        assert value < 1e-4 / (0.95 * 0.96) * 1000
+
 
 # --- the requirement of the planners ---------------------------------------------
 
@@ -603,6 +614,7 @@ async def _task(
     hour: int = 0,
     horizon: int = 24,
     battery: Optional[dict[str, Any]] = None,
+    inverter: Optional[dict[str, Any]] = None,
     value: Any = "auto",
     pv_w: Optional[dict[int, float]] = None,
     price: Callable[[int], float] = _two_prices,
@@ -624,7 +636,7 @@ async def _task(
         config_eos,
         {
             "batteries": {"storage": {**BATTERY, **(battery or {})}},
-            "inverters": {"inverter": INVERTER},
+            "inverters": {"inverter": {**INVERTER, **(inverter or {})}},
         },
         {"storage": soc},
         horizon=horizon,
@@ -675,12 +687,74 @@ class TestReservePlanning:
         (floor,) = task.objective.planning_floors
         assert floor is not None and floor.count == 1
         assert task.problem.batteries[0].discharge_floor_pct is None
-        # "auto": between the cheap refill and the expensive price.
+        # "auto": between the cheap refill and the expensive price. The refill counts the whole
+        # way from the grid into the battery and to the load, with both inverter conversions.
         unit = task.problem.batteries[0]
-        refill = CHEAP / (unit.charging_efficiency * unit.discharging_efficiency) * 1000
+        inverter = task.problem.inverters[0]
+        round_trip = (
+            inverter.ac_to_dc_efficiency
+            * unit.charging_efficiency
+            * unit.discharging_efficiency
+            * reference_dc_to_ac_efficiency(inverter, task.problem.slot_duration_h)
+        )
+        assert round_trip < 0.9 * unit.charging_efficiency * unit.discharging_efficiency
+        refill = CHEAP / round_trip * 1000
         assert floor.value_eur_per_kwh == pytest.approx((refill + EXPENSIVE * 1000) / 2)
         fixed = await _task(config_eos, 30.0, battery=FLOOR, value=0.2)
         assert fixed.objective.planning_floors[0].value_eur_per_kwh == pytest.approx(0.2)
+
+    @pytest.mark.parametrize(("inverter_efficiency", "refilled"), [(1.0, True), (0.95, False)])
+    async def test_the_auto_value_and_the_refill_count_the_inverter_losses(
+        self,
+        config_eos: ConfigEOS,
+        fake_measurement: Any,
+        inverter_efficiency: float,
+        refilled: bool,
+    ) -> None:
+        """28 ct for two hours, then 31.5 ct, no load, start at 30 %, battery 0.95 / 0.95.
+
+        Through a lossless inverter energy bought at 28 ct breaks even at 31.0 ct, below the
+        31.5 ct it saves later: the reserve is refilled. Through an inverter of 0.95 / 0.95 it
+        breaks even at 34.4 ct, above every price of the run: nothing is bought for the reserve.
+        """
+
+        def price(hour: int) -> float:
+            return 0.00028 if hour % 24 < 2 else 0.000315
+
+        battery = {
+            **FLOOR,
+            "profile_adjustment": {
+                **BATTERY["profile_adjustment"],
+                "charge_efficiency": 0.95,
+                "discharge_efficiency": 0.95,
+            },
+        }
+        inverter = {
+            "profile_adjustment": {
+                **INVERTER["profile_adjustment"],
+                "ac_to_dc_efficiency": inverter_efficiency,
+                "dc_to_ac_efficiency": inverter_efficiency,
+            }
+        }
+        task, outcome = await _plan(
+            config_eos, 30.0, battery=battery, inverter=inverter, price=price, load_w=0.0
+        )
+        round_trip = 0.95 * 0.95 * inverter_efficiency * inverter_efficiency
+        (floor,) = task.objective.planning_floors
+        bought_kwh = float(outcome.result.battery_grid_charge_ac_wh[0].sum()) / 1000.0
+        if refilled:
+            assert floor.value_eur_per_kwh == pytest.approx((280.0 / round_trip + 315.0) / 2000)
+            assert bought_kwh > 0.0
+            assert outcome.plan.battery_grid_charge[0, 2:].sum() == 0.0
+            assert min(_soc(outcome)[5:]) >= 50.0 - 2.5
+        else:
+            # No price of the run pays for the losses: the value stays below a grid refill.
+            assert 280.0 / round_trip > 315.0
+            assert bought_kwh == 0.0
+            assert floor.value_eur_per_kwh < 0.28 / (0.95 * inverter_efficiency)
+        refill_slots = PlanningRequest._refill_slots(task.problem, 0, floor.value_eur_per_kwh)
+        assert bool(refill_slots[:2].all()) is refilled
+        assert not refill_slots[2:].any()
 
     async def test_window_mode_set_explicitly_plans_exactly_as_before(
         self, config_eos: ConfigEOS, fake_measurement: Any
@@ -1243,12 +1317,15 @@ class TestReserveReplanning:
     async def test_short_horizon_with_additional_load(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
-        _, before = await _plan(config_eos, 50.0, hour=15, battery=FLOOR, horizon=12)
+        """The plan itself goes below the floor: 0.20 EUR/kWh is less than a kWh saves."""
+        _, before = await _plan(config_eos, 50.0, hour=15, battery=FLOOR, horizon=12, value=0.2)
         expected = _soc(before)[1]
         assert expected < 50.0
         measured = expected - 3000 / 29400 * 100
         previous = warm_start_of(before.task, before.plan)
-        _, after = await _plan(config_eos, measured, previous, hour=16, battery=FLOOR, horizon=12)
+        _, after = await _plan(
+            config_eos, measured, previous, hour=16, battery=FLOOR, horizon=12, value=0.2
+        )
         assert after.task.objective.planning_floors[0].period_floor(0) == pytest.approx(measured)
         frame = after.optimization_solution.solution.to_dataframe()
         assert frame["storage_discharge_allowed"].iloc[:8].eq(1.0).all()

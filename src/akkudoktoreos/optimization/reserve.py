@@ -594,11 +594,12 @@ def auto_reserve_value(
     feed_in_tariff_per_wh: Iterable[float],
     round_trip_efficiency: float,
     charging_efficiency: float,
+    grid_charging_efficiency: Optional[float] = None,
 ) -> float:
     """Return the value of one kWh of soft reserve from the prices of the run [EUR/kWh].
 
     Grid energy for the reserve has to cost less than the reserve is worth, energy used from it
-    saves the import price. With a spread that covers the battery losses the value lies halfway
+    saves the import price. With a spread that covers the losses the value lies halfway
     between the cheapest refill (cheapest import price divided by the round-trip efficiency) and
     the most expensive import price. A negative midpoint gives a zero penalty.
     Without such a spread a grid refill costs more than the consumption it covers would cost from
@@ -606,21 +607,38 @@ def auto_reserve_value(
     divided by charging efficiency) and storing grid energy at the cheapest import price. If
     even that does not pay, the value is 0 and the reserve has no effect.
     The value is paid once per refill group (``refill_groups``), not per window occurrence.
+
+    Args:
+        import_price_per_wh: Import price per slot [EUR/Wh].
+        feed_in_tariff_per_wh: Feed-in tariff per slot [EUR/Wh].
+        round_trip_efficiency: Share of grid energy that reaches the load through the battery:
+            the AC to DC conversion of the inverter, charging, discharging and the DC to AC
+            conversion, (0, 1].
+        charging_efficiency: Charging efficiency of the battery, (0, 1]. PV surplus is stored
+            with it alone.
+        grid_charging_efficiency: Share of grid energy that is stored: the AC to DC conversion
+            of the inverter and the charging efficiency, (0, 1]. None for the charging
+            efficiency (no inverter losses).
     """
     prices = [float(p) for p in import_price_per_wh if math.isfinite(float(p))]
     if not prices:
         return 0.0
     round_trip = round_trip_efficiency if 0.0 < round_trip_efficiency <= 1.0 else 1.0
     charging = charging_efficiency if 0.0 < charging_efficiency <= 1.0 else 1.0
+    grid_charging = (
+        grid_charging_efficiency
+        if grid_charging_efficiency is not None and 0.0 < grid_charging_efficiency <= 1.0
+        else charging
+    )
     refill = min(prices) / round_trip
     expensive = max(prices)
     if expensive > refill:
         return max(0.0, (refill + expensive) / 2.0 * 1000.0)
     tariffs = [float(t) for t in feed_in_tariff_per_wh if math.isfinite(float(t))]
     store = max(max(tariffs, default=0.0), 0.0) / charging
-    # The objective values stored kWh. A grid refill incurs charging losses
+    # The objective values stored kWh. A grid refill incurs the conversion and charging losses
     # now, while discharge losses only matter when comparing import prices.
-    grid_storage = min(prices) / charging
+    grid_storage = min(prices) / grid_charging
     if store < grid_storage:
         return (store + grid_storage) / 2.0 * 1000.0
     return 0.0

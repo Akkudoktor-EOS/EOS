@@ -514,9 +514,14 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
 
 `battery_reserve_value` defaults to `"auto"`. If the price spread covers round-trip losses, EOS
 uses the midpoint between the lowest import price divided by round-trip efficiency and the
-highest import price. A negative midpoint gives a zero penalty. Without enough spread, EOS
-compares the cost of storing PV surplus (lost feed-in revenue) with the cost of storing grid
-energy. It divides both prices by charging efficiency and uses their midpoint if PV is cheaper.
+highest import price. A negative midpoint gives a zero penalty. The round trip is the whole way
+from the grid into the battery and to the load: the AC to DC conversion of the inverter, charging,
+discharging and the DC to AC conversion of the inverter (at
+`dc_to_ac_efficiency_reference_load_fraction`). The refill slots above use the same round trip, so
+energy is not bought for the reserve at a price that no later price of the run pays for. Without
+enough spread, EOS compares the cost of storing PV surplus (lost feed-in revenue) with the cost of
+storing grid energy. It divides the feed-in tariff by the charging efficiency, the import price
+also by the AC to DC efficiency of the inverter, and uses their midpoint if PV is cheaper.
 If PV storage costs as much as grid storage or more, the value is zero. A number sets a fixed
 value in EUR per stored kWh. A refill group counts its largest shortfall once with either value
 (see above).

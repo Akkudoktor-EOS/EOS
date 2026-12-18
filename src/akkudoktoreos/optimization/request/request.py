@@ -23,6 +23,7 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
+from akkudoktoreos.devices.models.inverter import reference_dc_to_ac_efficiency
 from akkudoktoreos.optimization.kernel.problem import (
     GridConnection,
     Plan,
@@ -280,9 +281,10 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         """Return the soft reserves with the value of each battery.
 
         ``optimization.penalties.battery_reserve_value`` is a price per kWh, or ``"auto"``
-        (default): the value is then derived from the prices of the run and the efficiency of the
-        battery (``auto_reserve_value``). The reserve already used in the running window is
-        carried by the planner (``carry_planning_floors``).
+        (default): the value is then derived from the prices of the run and the efficiencies of
+        the battery and its inverter (``auto_reserve_value``, ``_reserve_efficiencies``). The
+        reserve already used in the running window is carried by the planner
+        (``carry_planning_floors``).
 
         The floor is capped at the state of charge the battery can reach by holding, PV
         surplus and grid charging where the price, divided by the round-trip efficiency, lies
@@ -300,11 +302,13 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
                 continue
             unit = problem.batteries[index]
             if str(setting).strip().lower() == "auto":
+                grid_charging, delivery = self._reserve_efficiencies(problem, index)
                 value = auto_reserve_value(
                     problem.import_price_per_wh,
                     problem.feed_in_tariff_per_wh,
-                    unit.charging_efficiency * unit.discharging_efficiency,
+                    grid_charging * delivery,
                     unit.charging_efficiency,
+                    grid_charging,
                 )
                 logger.debug(
                     "Soft reserve value of battery {}: {:.4f} EUR/kWh (auto).", index, value
@@ -327,10 +331,34 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         return tuple(valued)
 
     @staticmethod
-    def _refill_slots(problem: PlanningProblem, index: int, value: float) -> np.ndarray:
-        """Return per slot whether a grid charge for the reserve pays (price / round trip < value)."""
+    def _reserve_efficiencies(problem: PlanningProblem, index: int) -> tuple[float, float]:
+        """Return the efficiency of grid energy into a battery and of its energy to the load.
+
+        Both count the inverter as the simulation does: grid energy passes the AC to DC
+        conversion and the charging losses, stored energy the discharging losses and the DC to
+        AC conversion. The latter depends on the load, so it is read at the reference load
+        (``reference_dc_to_ac_efficiency``), as for the break-even of grid charging
+        (``break_even_unit_cost``). PV surplus is stored without the inverter.
+        """
         unit = problem.batteries[index]
-        round_trip = unit.charging_efficiency * unit.discharging_efficiency
+        inverter = next((item for item in problem.inverters if item.battery_index == index), None)
+        if inverter is None:
+            return unit.charging_efficiency, unit.discharging_efficiency
+        return (
+            inverter.ac_to_dc_efficiency * unit.charging_efficiency,
+            unit.discharging_efficiency
+            * reference_dc_to_ac_efficiency(inverter, problem.slot_duration_h),
+        )
+
+    @classmethod
+    def _refill_slots(cls, problem: PlanningProblem, index: int, value: float) -> np.ndarray:
+        """Return per slot whether a grid charge for the reserve pays (price / round trip < value).
+
+        The round trip is the whole way from the grid into the battery and to the load
+        (``_reserve_efficiencies``).
+        """
+        grid_charging, delivery = cls._reserve_efficiencies(problem, index)
+        round_trip = grid_charging * delivery
         prices = np.asarray(problem.import_price_per_wh, dtype=float) * 1000.0
         with np.errstate(divide="ignore", invalid="ignore"):
             return np.asarray(

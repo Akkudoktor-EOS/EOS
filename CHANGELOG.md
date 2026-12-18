@@ -18,10 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Soft battery reserve.** Set `reserve_mode` to `"planning_floor"` to price the largest
   shortfall per reserve window; windows without a cheap slot or PV surplus between them count
   their largest shortfall once, and the reserve is only refilled where that is cheaper than its
-  value (cheap slots, PV surplus), never at the expensive price. EOS accounts for unexpected
-  consumption between runs, also where it is below one percentage point per run, while reading
-  errors cancel out. The solution and Home Assistant expose `discharge_allowed` for batteries
-  with a reserve. Existing configurations keep `"window"` mode.
+  value (cheap slots, PV surplus), never at the expensive price. The automatic value counts the
+  losses of the battery and of its inverter. EOS accounts for unexpected consumption between
+  runs, also where it is below one percentage point per run, while reading errors cancel out.
+  The solution and Home Assistant expose `discharge_allowed` for batteries with a reserve.
+  Existing configurations keep `"window"` mode.
 
 - **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
   frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
