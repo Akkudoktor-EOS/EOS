@@ -1,7 +1,7 @@
 """Guard, allowed values, repeatability, warm start and event re-planning of the search."""
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import pytest
@@ -22,6 +22,7 @@ from akkudoktoreos.optimization.objective import (
     ObjectiveSettings,
     VehicleTarget,
 )
+from akkudoktoreos.optimization.reserve import ReserveTargets
 from akkudoktoreos.optimization.search import (
     ApplianceSchedule,
     DeviceRef,
@@ -42,6 +43,7 @@ from akkudoktoreos.optimization.search.warmstart import (
     secure_full_charge,
     vehicle_rule_plan,
 )
+from akkudoktoreos.optimization.searchsettings import SearchCommonSettings
 
 PLANTS = [
     ("A", "winter_clear"),
@@ -671,3 +673,177 @@ def test_a_plan_taken_over_from_an_earlier_forecast_is_normalized() -> None:
     # Under the old forecast the same ceilings limit in some slots and stay.
     kept = shift_plan(problem, previous, 0)
     assert np.any(kept.battery_discharge_limit[0] == 0.3)
+
+
+# ---------------------------------------------------------------------------
+# Hold of the slot carried out now (``SearchSettings.active_slot_hold_eur``)
+# ---------------------------------------------------------------------------
+
+
+def _near_reserve(soc_shift_pct: float) -> tuple[PlanningProblem, Objective]:
+    """Plant A in the price spike with the battery 1 % above its minimum, shifted."""
+    problem, objective = sc.build(sc.make_series("price_spike"), "A", offset=50, slots=96)
+    battery = problem.batteries[0]
+    soc_wh = (battery.min_soc_pct + 1.0 + soc_shift_pct) / 100.0 * battery.capacity_wh
+    vehicles = np.array([v.initial_soc_pct / 100.0 * v.capacity_wh for v in problem.vehicles])
+    return sc.with_state(problem, objective, np.array([soc_wh]), vehicles)
+
+
+@pytest.fixture(scope="module")
+def previous_run() -> Plan:
+    """The plan of a run with the state of charge half a percent higher."""
+    problem, objective = _near_reserve(+0.5)
+    return DeviceSearch(problem, objective).solve().plan
+
+
+class TestActiveSlotHold:
+    """Two runs in the same slot: the current controls stay unless changing them pays."""
+
+    def test_a_small_change_of_the_state_flips_the_current_level(
+        self, previous_run: Plan
+    ) -> None:
+        # The premise: half a percent less state of charge five minutes later changes the
+        # level carried out now, although it saves only about 2 ct.
+        problem, objective = _near_reserve(-0.5)
+        result = DeviceSearch(problem, objective).solve(previous_run)
+        assert previous_run.battery_grid_charge[0, 0] == pytest.approx(0.5)
+        assert result.plan.battery_grid_charge[0, 0] == pytest.approx(0.6)
+        assert not result.stats.held_active_slot
+
+    def test_the_hold_keeps_the_current_slot_while_the_change_saves_little(
+        self, previous_run: Plan
+    ) -> None:
+        problem, objective = _near_reserve(-0.5)
+        free = DeviceSearch(problem, objective).solve(previous_run)
+        held = DeviceSearch(
+            problem, objective, settings=SearchSettings(active_slot_hold_eur=0.05)
+        ).solve(previous_run)
+        assert held.stats.held_active_slot
+        for name in ("battery_grid_charge", "battery_discharge_limit", "vehicle_charge"):
+            assert np.array_equal(
+                getattr(held.plan, name)[:, 0], getattr(previous_run, name)[:, 0]
+            )
+        # The hold costs at most the threshold and never more than the start plan.
+        assert held.objective.total_eur <= free.objective.total_eur + 0.05 + 1e-9
+        assert held.objective.total_eur <= held.start_objective.total_eur + 1e-9
+        assert held.violations == []
+        # A threshold below the saving lets the change through.
+        small = DeviceSearch(
+            problem, objective, settings=SearchSettings(active_slot_hold_eur=0.001)
+        ).solve(previous_run)
+        assert not small.stats.held_active_slot
+        assert small.plan.battery_grid_charge[0, 0] == pytest.approx(0.6)
+
+    @pytest.mark.parametrize("limit_price", [None, 0.0])
+    def test_the_hold_never_keeps_an_import_above_the_grid_limit(
+        self, limit_price: Optional[float]
+    ) -> None:
+        problem, objective = sc.build(sc.make_series("winter_dark"), "B", offset=50, slots=48)
+        if limit_price is not None:
+            # Also when exceeding the limit costs nothing in the objective.
+            objective = Objective(
+                problem, replace(objective.settings, import_limit_eur_per_kwh=limit_price)
+            )
+        quick = SearchSettings(max_passes=1, refine_factor=1, random_starts=0)
+        # The last plan charged every battery and vehicle at full power in the current slot.
+        last = Plan.idle(problem)
+        last.battery_grid_charge[:, 0] = 1.0
+        last.vehicle_charge[:, 0] = 1.0
+        assert simulate(problem, last).import_excess_wh[0] > 0.0  # the premise
+        held = DeviceSearch(
+            problem, objective, settings=replace(quick, active_slot_hold_eur=1e6)
+        ).solve(last)
+        assert not held.stats.held_active_slot
+        assert simulate(problem, held.plan).import_excess_wh[0] == pytest.approx(0.0)
+
+    def test_the_hold_never_takes_a_battery_below_its_reserve(self) -> None:
+        problem, objective = sc.build(sc.make_series("winter_dark"), "A", offset=50, slots=48)
+        battery = problem.batteries[0]
+        vehicles = np.array([v.initial_soc_pct / 100.0 * v.capacity_wh for v in problem.vehicles])
+        problem, objective = sc.with_state(
+            problem, objective, np.array([0.2005 * battery.capacity_wh]), vehicles
+        )
+        # 20 % required from the start of the next slot on.
+        reserve = ReserveTargets(
+            floor_percent=(0.0,) + (20.0,) * (problem.slots - 1),
+            required_percent=(0.0,) + (20.0,) * problem.slots,
+            relaxed_slots=0,
+        )
+        objective = Objective(problem, replace(objective.settings, reserve_targets=(reserve,)))
+        # The last plan let the battery cover the house in the current slot.
+        last = Plan.idle(problem)
+        last.battery_discharge_limit[:, 0] = 1.0
+        assert simulate(problem, last).soc_pct[0, 1] < 20.0  # the premise
+        quick = SearchSettings(max_passes=1, refine_factor=1, random_starts=0)
+        free = DeviceSearch(problem, objective, settings=quick).solve(last)
+        assert objective.reserve_shortfall_pct(simulate(problem, free.plan))[0, 1] == 0.0
+        held = DeviceSearch(
+            problem, objective, settings=replace(quick, active_slot_hold_eur=1e6)
+        ).solve(last)
+        assert not held.stats.held_active_slot
+        assert objective.reserve_shortfall_pct(simulate(problem, held.plan))[0, 1] == 0.0
+
+    def test_the_default_plans_as_without_the_hold(self, previous_run: Plan) -> None:
+        problem, objective = _near_reserve(-0.5)
+        default = DeviceSearch(problem, objective).solve(previous_run)
+        off = DeviceSearch(
+            problem, objective, settings=SearchSettings(active_slot_hold_eur=0.0)
+        ).solve(previous_run)
+        assert not default.stats.held_active_slot and not off.stats.held_active_slot
+        for name in ("battery_grid_charge", "battery_discharge_limit", "vehicle_charge"):
+            assert np.array_equal(getattr(default.plan, name), getattr(off.plan, name))
+        assert default.objective.total_eur == off.objective.total_eur
+        assert default.trace == off.trace
+
+    def test_the_first_run_of_a_new_slot_is_not_held(self, previous_run: Plan) -> None:
+        # A start moved by one slot carries a first slot the devices never carried out.
+        problem, objective = _near_reserve(-0.5)
+        search = DeviceSearch(
+            problem, objective, settings=SearchSettings(active_slot_hold_eur=0.05)
+        )
+        result = search.solve(previous_run, start_shift=1)
+        assert not result.stats.held_active_slot
+        assert result.plan.battery_grid_charge[0, 0] == pytest.approx(0.6)
+
+    def test_the_hold_never_plans_worse_than_the_start(self) -> None:
+        # The start charges in the current slot instead of the next one; the search moves the
+        # charge back. Holding the first slot would charge in both slots, which costs more
+        # than the start, so it is not held even with an unlimited threshold.
+        problem, objective = _near_reserve(-0.5)
+        best = DeviceSearch(problem, objective).solve().plan
+        later = int(np.flatnonzero(best.battery_grid_charge[0, 1:])[0]) + 1
+        start = best.copy()
+        start.battery_grid_charge[0, later] = 0.0
+        start.battery_grid_charge[0, 0] = 1.0
+        both = best.copy()
+        both.battery_grid_charge[0, 0] = 1.0
+
+        def cost(plan: Plan) -> float:
+            return objective.evaluate(plan, simulate(problem, plan)).total_eur
+
+        assert cost(both) > cost(start)  # the premise
+        result = DeviceSearch(
+            problem, objective, settings=SearchSettings(active_slot_hold_eur=1e6)
+        ).solve(start)
+        assert not result.stats.held_active_slot
+        assert result.objective.total_eur <= result.start_objective.total_eur + 1e-9
+
+    def test_the_hold_does_not_apply_during_an_event(self, previous_run: Plan) -> None:
+        problem, objective = _near_reserve(-0.5)
+        search = DeviceSearch(
+            problem, objective, settings=SearchSettings(active_slot_hold_eur=0.05)
+        )
+        result = search.solve(previous_run, affected=[DeviceRef("vehicle", 0)])
+        assert not result.stats.held_active_slot
+
+    def test_the_hold_threshold_is_validated_and_configurable(self, config_eos: Any) -> None:
+        assert SearchSettings().active_slot_hold_eur == 0.0
+        for invalid in (-0.01, float("inf"), float("nan")):
+            with pytest.raises(ValueError, match="active_slot_hold_eur"):
+                SearchSettings(active_slot_hold_eur=invalid)
+        assert SearchCommonSettings().active_slot_hold_eur == 0.0
+        assert SearchCommonSettings(active_slot_hold_eur=0.05).active_slot_hold_eur == 0.05
+        for invalid in (-0.01, float("inf"), float("nan")):
+            with pytest.raises(ValueError):
+                SearchCommonSettings(active_slot_hold_eur=invalid)
+        assert config_eos.optimization.search.active_slot_hold_eur == 0.0

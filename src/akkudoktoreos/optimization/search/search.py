@@ -81,6 +81,8 @@ class SearchStats:
         starts: Number of starts (orders of the devices) that were searched.
         winner: ``"warm"`` if the plan comes from the given start plan, ``"cold"`` if it comes
             from a search from scratch (the only value without a start plan).
+        held_active_slot: The controls of the first slot were kept as the given plan had them,
+            with the corrections of every emitted plan (``SearchSettings.active_slot_hold_eur``).
     """
 
     passes: int = 0
@@ -97,6 +99,7 @@ class SearchStats:
     stop: str = STOP_CONVERGED
     starts: int = 1
     winner: str = "cold"
+    held_active_slot: bool = False
     failed_heat_sources: set[int] = field(default_factory=set)
 
 
@@ -109,7 +112,9 @@ class SearchResult:
         objective: Its objective with all parts.
         start_objective: Objective of the start plan (after mapping onto the allowed values).
         stats: Effort and acceptance statistics.
-        trace: Objective after the start and after every accepted move (never rising).
+        trace: Objective after the start and after every accepted move (never rising). With
+            ``stats.held_active_slot`` the objective is that of the held plan, at most
+            ``SearchSettings.active_slot_hold_eur`` above the last value of the trace.
         violations: Violations of the allowed values in ``plan`` (empty by construction).
     """
 
@@ -210,6 +215,7 @@ class DeviceSearch:
         start: Optional[Plan] = None,
         *,
         affected: Sequence[DeviceRef] = (),
+        start_shift: int = 0,
     ) -> SearchResult:
         """Search for a better plan.
 
@@ -219,6 +225,9 @@ class DeviceSearch:
                 ``shift_plan`` for a rolling planning.
             affected: Devices an event concerns (e.g. a vehicle that leaves earlier): they are
                 re-planned first, with their pair moves, before the normal passes run.
+            start_shift: Slots ``start`` was moved by (``shift_plan``). The first slot is held
+                (``SearchSettings.active_slot_hold_eur``) only at 0: a run in the same slot as
+                the plan whose first slot the devices carry out.
 
         Returns:
             The best plan, its objective, the statistics and the trace.
@@ -227,6 +236,7 @@ class DeviceSearch:
         settings = self.settings
         deadline = None if settings.time_budget_s is None else clock + settings.time_budget_s
         warm = None if start is None else repair_plan(self.problem, start, self.space, settings)
+        given = warm
         # Every start is an independent search (the compiled planners release the interpreter
         # lock), so they run in parallel threads; the result does not depend on the timing.
         # From scratch every order of the devices is a start of its own and the best result
@@ -333,9 +343,7 @@ class DeviceSearch:
                 stats.excess_max_eur[key] = max(stats.excess_max_eur.get(key, 0.0), value)
         # Emit the largest equivalent discharge ceilings for the winning plan, and let the
         # batteries cover unplanned consumption from a reserve they are only held at.
-        final = normalize_discharge(self.problem, best.plan, settings, best.sim)
-        final = drop_cut_charge(self.problem, final)
-        final = release_reserve(self.problem, final, settings)
+        final = self._output_plan(best.plan, best.sim)
         if final is not best.plan:
             sim = simulate(self.problem, final)
             best = _Outcome(
@@ -346,6 +354,15 @@ class DeviceSearch:
                 best.trace,
                 best.stats,
             )
+        if (
+            given is not None
+            and not affected
+            and start_shift == 0
+            and settings.active_slot_hold_eur > 0.0
+        ):
+            held = self._hold_active_slot(given, best)
+            if held is not None:
+                best, stats.held_active_slot = held, True
         stats.seconds["total"] = time.perf_counter() - clock
         self._plan, self._sim, self._breakdown = best.plan, best.sim, best.breakdown
         self._trace, self._stats = best.trace, stats
@@ -357,6 +374,73 @@ class DeviceSearch:
             trace=list(best.trace),
             violations=check_plan(self.problem, best.plan, self.space, settings),
         )
+
+    def _output_plan(self, plan: Plan, sim: SimulationResult) -> Plan:
+        """Apply the corrections of the emitted controls (``plan`` itself if none applies).
+
+        Emits the largest equivalent discharge ceilings, drops charge levels the simulation
+        cuts to zero and lets the batteries cover unplanned consumption from a reserve they
+        are only held at.
+        """
+        final = normalize_discharge(self.problem, plan, self.settings, sim)
+        final = drop_cut_charge(self.problem, final)
+        return release_reserve(self.problem, final, self.settings)
+
+    def _hold_active_slot(self, given: Plan, best: "_Outcome") -> Optional["_Outcome"]:
+        """Return ``best`` with the first slot of ``given``, if that hold is allowed.
+
+        The first slot is the one carried out now: a mode or level that changes there reaches
+        the devices. It is held when the change saves at most ``active_slot_hold_eur`` and the
+        held plan passes the check, misses no more of a battery reserve and imports no more
+        above the grid limit than ``best``.
+        """
+        names = (
+            "battery_grid_charge",
+            "battery_discharge_limit",
+            "battery_pv_charge",
+            "battery_export",
+            "vehicle_charge",
+        )
+        if all(
+            np.array_equal(getattr(best.plan, n)[:, :1], getattr(given, n)[:, :1]) for n in names
+        ):
+            return None
+        plan = best.plan.copy()
+        for name in names:
+            getattr(plan, name)[:, 0] = getattr(given, name)[:, 0]
+        # The held controls get the same corrections as every emitted plan.
+        plan = self._output_plan(plan, simulate(self.problem, plan))
+        if all(
+            np.array_equal(getattr(best.plan, n)[:, :1], getattr(plan, n)[:, :1]) for n in names
+        ):
+            return None
+        if check_plan(self.problem, plan, self.space, self.settings):
+            return None
+        sim = simulate(self.problem, plan)
+        breakdown = self.objective.evaluate(plan, sim)
+        current = best.breakdown
+        tolerance = 1e-9
+        # Safety is compared physically, also where its price is 0: no slot imports more
+        # above the grid limit and no battery lies further below its reserve.
+        if np.any(sim.import_excess_wh > best.sim.import_excess_wh + 1e-6):
+            return None
+        if np.any(
+            self.objective.reserve_shortfall_pct(sim)
+            > self.objective.reserve_shortfall_pct(best.sim) + 1e-6
+        ):
+            return None
+        start_eur = self.objective.evaluate(given, simulate(self.problem, given)).total_eur
+        if (
+            breakdown.total_eur > current.total_eur + self.settings.active_slot_hold_eur
+            # Never worse than the start plans: the hold must not plan a change twice.
+            or breakdown.total_eur > min(start_eur, best.start.total_eur) + tolerance
+        ):
+            return None
+        logger.debug(
+            "The first slot keeps the controls of the last plan; the change would save {:.4f} EUR.",
+            breakdown.total_eur - current.total_eur,
+        )
+        return _Outcome(plan, sim, breakdown, best.start, best.trace, best.stats)
 
     def _passes_check(self, outcome: "_Outcome") -> bool:
         """Return whether the plan of an outcome has no violation of the allowed values."""

@@ -57,6 +57,13 @@ class SearchSettings:
         warm_start_keep_margin_eur: The plan from the given plan is kept unless the search
             from scratch is cheaper by more than this [EUR]; keeps the plan calm from run to
             run.
+        active_slot_hold_eur: The controls of the first slot (the one carried out now) stay as
+            the given plan has them unless the change saves more than this [EUR]; 0 turns the
+            hold off. Damps a mode or level that would otherwise flip from run to run on small
+            changes of the state of charge or the prices. Never holds a first slot that
+            violates the allowed values, misses more of a battery reserve or imports more above
+            the grid limit, never during an event (devices given as ``affected``) and only for
+            a start plan of the same slot (``DeviceSearch.solve``, ``start_shift`` 0).
         secure_targets: The start plans from scratch first reach every full charge target of a
             battery that can be reached (``secure_full_charge``).
         refine_factor: After the starts the best plan is searched again with ``dp_transitions``
@@ -93,6 +100,7 @@ class SearchSettings:
     vehicle_frozen_view: bool = True
     warm_start_compare: bool = True
     warm_start_keep_margin_eur: float = 0.01
+    active_slot_hold_eur: float = 0.0
     secure_targets: bool = True
     refine_factor: int = 4
     random_starts: int = 4
@@ -120,6 +128,8 @@ class SearchSettings:
             raise ValueError("thermal_order must be first, last or firstlast.")
         if self.warm_start_keep_margin_eur < 0.0:
             raise ValueError("warm_start_keep_margin_eur must not be negative.")
+        if not 0.0 <= self.active_slot_hold_eur < float("inf"):
+            raise ValueError("active_slot_hold_eur must be finite and not negative.")
         unknown = set(self.pair_moves) - {"ee", "eb", "bb"}
         if unknown:
             raise ValueError(f"Unknown pair moves {sorted(unknown)}.")

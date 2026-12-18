@@ -351,7 +351,8 @@
            },
            "search": {
                "time_budget_seconds": 30.0,
-               "effort": "NORMAL"
+               "effort": "NORMAL",
+               "active_slot_hold_eur": 0.0
            },
            "self_consumption_interpolator": "scipy"
        },

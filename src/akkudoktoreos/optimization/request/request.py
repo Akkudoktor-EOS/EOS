@@ -364,6 +364,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             dp_transitions=EFFORT_DP_TRANSITIONS[common.effort],
             max_passes=EFFORT_MAX_PASSES[common.effort],
             time_budget_s=common.time_budget_seconds,
+            active_slot_hold_eur=common.active_slot_hold_eur,
         )
 
 
