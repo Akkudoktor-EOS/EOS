@@ -1555,6 +1555,69 @@ class TestReservePlanning:
         # 06:00 is slot 0: the window 16-22 h covers boundaries 10 ... 16.
         assert min(soc_b[10:17]) >= 50.0 - 2.5
 
+    @pytest.mark.parametrize("switchable", [True, False])
+    async def test_pv_another_battery_takes_first_does_not_split_a_group(
+        self, config_eos: ConfigEOS, fake_measurement: Any, switchable: bool
+    ) -> None:
+        """Batteries a and b, windows 08-09 h and 18-19 h only on b, PV 3 kW 11-15 h.
+
+        a comes first in inverter order and takes all of the surplus (9.5 kWh into 23.5 kWh of
+        room). Where a cannot switch its PV charge off, b gets none of it: there is no chance to
+        refill b between its windows, so they are one refill group and the PV is no refill of b.
+        Where a may switch it off, the PV refills b and splits the group.
+        """
+        windows = [
+            {"start_time": "08:00", "duration": "1 hour"},
+            {"start_time": "18:00", "duration": "1 hour"},
+        ]
+        floor_b = {
+            "reserve_mode": "planning_floor",
+            "reserve_soc_percentage": 50,
+            "reserve_soc_time_windows": {"windows": windows},
+        }
+        devices = {
+            "batteries": {
+                "a": {**BATTERY, "pv_charge_switchable": switchable},
+                "b": {**BATTERY, **floor_b},
+            },
+            "inverters": {
+                "inverter_a": {**INVERTER, "battery_id": "a"},
+                "inverter_b": {**INVERTER, "battery_id": "b"},
+            },
+        }
+        extra = {
+            "optimization": {
+                "algorithm": "OHMRAKEL42",
+                "genetic": {
+                    "horizon_hours": 24,
+                    "tail_horizon_hours": 0,
+                    "terminal_value_mode": "FIXED",
+                    "interval_sec": 3600,
+                },
+                "penalties": {"battery_reserve_value": "auto"},
+            }
+        }
+        pv = {hour: 3000.0 for hour in range(11, 15)}
+        task = await resolve_task(
+            config_eos,
+            devices,
+            {"a": 20.0, "b": 30.0},
+            horizon=24,
+            forecasts=_forecasts(pv, _flat),
+            start=f"{DAY}T06:00:00+01:00",
+            extra=extra,
+        )
+        index = list(task.battery_ids).index("b")
+        floor = task.objective.planning_floors[index]
+        assert floor is not None and floor.count == 2
+        # 06:00 is slot 0: the PV hours 11-15 h are slots 5 ... 8.
+        if switchable:
+            assert floor.groups == (0, 1)
+            assert min(floor.refill_points[5:9]) > 1.0
+        else:
+            assert floor.groups == (0, 0)
+            assert max(floor.refill_points[5:9]) == pytest.approx(0.0, abs=1e-9)
+
     async def test_a_window_after_expensive_hours_buys_nothing_expensive(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:

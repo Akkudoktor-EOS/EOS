@@ -325,11 +325,12 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             switchable = tuple(
                 bool(device.pv_charge_switchable) for device in devices.battery_settings
             )
-            reachable = self._reachable_soc(problem, index, refill, switchable)
-            if reachable is None:
+            course = self._reachable_course(problem, index, refill, switchable)
+            if course is None:
                 valued.append(replace(floor, value_eur_per_kwh=value))
                 continue
-            points = tuple(self._refill_points(problem, index, refill).tolist())
+            reachable, taken = course
+            points = tuple(self._refill_points(problem, index, refill, taken).tolist())
             groups = refill_groups(floor, points)
             caps = tuple(
                 float(reachable[min(boundary, len(reachable) - 1)]) for boundary in floor.boundaries
@@ -432,12 +433,20 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             )
 
     @classmethod
-    def _refill_points(cls, problem: PlanningProblem, index: int, grid: np.ndarray) -> np.ndarray:
+    def _refill_points(
+        cls,
+        problem: PlanningProblem,
+        index: int,
+        grid: np.ndarray,
+        taken_wh: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
         """Return per slot the charge the battery can take for the reserve [percent points].
 
         PV surplus, plus grid charging in the refill slots at the highest level the inverter can
         execute (``_grid_charge_level``), limited to the rated charge power and counted after
         the charging losses. The current slot counts with the part of it that is still ahead.
+        ``taken_wh`` is the PV surplus per slot that batteries before this one in inverter order
+        take first [Wh] (see ``_reachable_course``); it is no refill for this battery.
         """
         unit = problem.batteries[index]
         slot_wh = np.full(problem.slots, unit.max_charge_power_w * problem.slot_duration_h)
@@ -447,6 +456,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         surplus = np.maximum(
             0.0, np.asarray(problem.pv_wh, dtype=float) - np.asarray(problem.load_wh, dtype=float)
         )
+        if taken_wh is not None:
+            surplus = np.maximum(0.0, surplus - np.asarray(taken_wh, dtype=float))
         energy = np.minimum(slot_wh, surplus + np.where(grid, slot_wh * top, 0.0))
         return np.asarray(energy * unit.charging_efficiency / unit.capacity_wh * 100.0)
 
@@ -469,6 +480,23 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         Returns:
             The state of charge at every slot boundary (``slots + 1``), None without capacity.
         """
+        course = PlanningRequest._reachable_course(problem, index, grid, pv_switchable)
+        return None if course is None else course[0]
+
+    @staticmethod
+    def _reachable_course(
+        problem: PlanningProblem,
+        index: int,
+        grid: np.ndarray,
+        pv_switchable: Sequence[bool] = (),
+    ) -> Optional[tuple[np.ndarray, np.ndarray]]:
+        """Return the course of ``_reachable_soc`` and the PV surplus other batteries take first.
+
+        Returns:
+            The state of charge at every slot boundary (``slots + 1``) [%] and, per slot, the PV
+            surplus that the batteries before this one in inverter order take in the same
+            simulation [Wh]; None without capacity.
+        """
         unit = problem.batteries[index]
         if unit.capacity_wh <= 0.0:
             return None
@@ -480,9 +508,15 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         top = max((float(rate) for rate in unit.charge_rates), default=0.0)
         plan.battery_grid_charge[index, grid] = top
         result = simulate(problem, plan)
-        return np.append(
-            result.soc_pct[index], result.final_soc_wh[index] / unit.capacity_wh * 100.0
-        )
+        order = [inverter.battery_index for inverter in problem.inverters]
+        ahead = order[: order.index(index)] if index in order else []
+        taken = np.zeros(problem.slots)
+        for earlier in ahead:
+            if earlier is not None and earlier != index:
+                taken += result.battery_pv_charge_wh[earlier]
+        final = result.final_soc_wh[index] / unit.capacity_wh * 100.0
+        soc = np.append(result.soc_pct[index], final)
+        return soc, taken
 
     def _objective(
         self,

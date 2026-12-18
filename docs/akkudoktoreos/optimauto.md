@@ -474,7 +474,8 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
 - Periods with no chance to refill the battery between them form one refill group: one stored
   kWh covers all of them, so the group counts its largest shortfall once, at the full value. A
   chance to refill is a slot where grid energy for the reserve pays (see the value below), or a
-  slot with PV surplus; together they must be able to charge more than one
+  slot with PV surplus that reaches the battery (batteries before it that cannot switch their PV
+  charge off take the surplus first); together they must be able to charge more than one
   percentage point (a few watts of PV surplus do not count). Two short windows before the cheap
   night (for example 08:00-09:00 and 12:00-13:00) therefore do not buy energy at the expensive
   price that neither of them is worth alone, and a second window does not weaken the first one.
