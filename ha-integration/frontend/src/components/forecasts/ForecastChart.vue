@@ -51,6 +51,7 @@ const model = computed(() => {
   const levels = spec.levels
   const hourOf = (stamp: number) => Number(/\d+/.exec(format.date(stamp, { hour: 'numeric', hourCycle: 'h23' }))?.[0] ?? 0)
   const starts = dayStarts(start, end, format.dayKey)
+  const compact = Boolean(spec.axis) && starts.length > 5
   return {
     ticks: axis.ticks.map(value => ({ value, y: y(value), label: `${host.decimal(value / divisor, digits)}${unit}`, hidden: limitY.some(line => Math.abs(line - y(value)) < 8) })),
     limitLabels: spec.guides.filter(guide => guide.text).map(guide => ({ id: guide.id, y: y(guide.value), text: guide.text ?? '', color: guide.color ?? 'var(--dim)' })),
@@ -72,7 +73,7 @@ const model = computed(() => {
         bars: item.kind === 'bars'
           ? bars(item.points, x, y, base, size, levels ? 0.15 : undefined).map((bar, index) => {
               const point = item.points[index]
-              return { ...bar, level: levels && point ? levelOf(point[1], levels) : null, past: (point?.[0] ?? 0) + size <= now }
+              return { ...bar, level: levels && point ? levelOf(point[1], levels) : null, past: Boolean(levels) && (point?.[0] ?? 0) + size <= now }
             })
           : [],
       }
@@ -86,13 +87,18 @@ const model = computed(() => {
         .map(span => ({ x: x(Math.max(span.from, start)), width: Math.max(x(Math.min(span.to, end)) - x(Math.max(span.from, start)), 0.3) })),
     })),
     guides: spec.guides.map(item => ({ item, y: y(item.value) })),
-    days: starts.map((stamp, index) => ({
-      x: x(stamp),
-      // The day name may use the room until the next day starts.
-      width: Math.min(((starts[index + 1] ?? end) - stamp) / length, 1) * 100,
-      label: format.date(stamp, { weekday: 'short', day: 'numeric', month: 'numeric' }),
-      note: spec.notes.find(entry => entry.day === format.dayKey(stamp))?.text ?? '',
-    })),
+    // A card with many days has narrow columns: the weekday alone and the totals without their unit fit them.
+    compact,
+    days: starts.map((stamp, index) => {
+      const note = spec.notes.find(entry => entry.day === format.dayKey(stamp))
+      return {
+        x: x(stamp),
+        // The day name may use the room until the next day starts.
+        width: Math.min(((starts[index + 1] ?? end) - stamp) / length, 1) * 100,
+        label: compact ? format.date(stamp, { weekday: 'short' }) : format.date(stamp, { weekday: 'short', day: 'numeric', month: 'numeric' }),
+        note: (compact ? note?.short : note?.text) ?? '',
+      }
+    }),
     now: now >= start && now <= end ? x(now) : null,
     marker: spec.marker && spec.marker.time >= start && spec.marker.time <= end ? x(spec.marker.time) : null,
   }
@@ -149,6 +155,7 @@ function key(event: KeyboardEvent) {
         <template v-if="spec.levels">
           <span v-for="level in (['low', 'mid', 'high'] as const)" :key="level"><i class="swatch" :style="{ '--series': `var(--level-${level})` }" />{{ spec.levels.labels[level] }}</span>
         </template>
+        <span v-if="model.compact && spec.noteHint" class="note-hint">{{ spec.noteHint }}</span>
         <span v-for="entry in model.series.filter(item => !(spec.levels && item.item.kind === 'bars'))" :key="entry.item.id"><i :class="{ dashed: entry.item.dashed }" :style="{ '--series': entry.item.color }" />{{ entry.item.label }}</span>
         <span v-for="entry in model.bands" :key="entry.item.id"><i class="swatch" :style="{ '--series': entry.item.color, opacity: Math.min(entry.item.opacity * 2.5, 1) }" />{{ entry.item.label }}</span>
         <span v-for="entry in model.spans" :key="entry.item.id"><i class="swatch" :style="{ '--series': entry.item.color }" />{{ entry.item.label }}</span>
@@ -202,7 +209,7 @@ function key(event: KeyboardEvent) {
           </div>
         </div>
         <div v-if="model.hours.length" class="forecast-hours" aria-hidden="true"><span v-for="(hour, index) in model.hours" :key="index" :style="{ left: `${hour.x}%` }">{{ hour.label }}</span></div>
-        <div class="forecast-days" :class="{ noted: model.days.some(day => day.note) }" aria-hidden="true">
+        <div class="forecast-days" :class="{ noted: model.days.some(day => day.note), compact: model.compact }" aria-hidden="true">
           <span v-for="(day, index) in model.days" :key="index" :style="{ left: `${day.x}%`, maxWidth: `${day.width}%` }">{{ day.label }}<small v-if="day.note">{{ day.note }}</small></span>
         </div>
       </div>

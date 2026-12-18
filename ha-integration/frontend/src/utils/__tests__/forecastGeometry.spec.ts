@@ -73,6 +73,12 @@ describe('hourlyMeans and extreme', () => {
     expect(hourlyMeans(points)).toEqual([[0, 2], [2 * HOUR, 5]])
   })
 
+  it('counts the hours from the origin, so that a zone with a half hour offset keeps its own hours', () => {
+    const origin = 30 * 60_000
+    const points: Point[] = [[origin + 10 * 60_000, 1], [origin + 50 * 60_000, 3], [origin + HOUR + 5 * 60_000, 8]]
+    expect(hourlyMeans(points, origin)).toEqual([[origin, 2], [origin + HOUR, 8]])
+  })
+
   it('finds the highest or the lowest value in a range and the earliest of equal ones', () => {
     const points: Point[] = [[0, 2], [HOUR, 9], [2 * HOUR, 9], [3 * HOUR, 1]]
     expect(extreme(points, 'max')).toEqual([HOUR, 9])
@@ -87,12 +93,13 @@ describe('hourlyMeans and extreme', () => {
 describe('hourTicks and joinSpans', () => {
   const hourOf = (stamp: number) => (stamp / HOUR) % 24
 
-  it('sets a mark every 3, 6 or 12 hours by the length of the window and none at midnight', () => {
+  it('sets a mark every 3, 6 or 12 hours by the length of the window (up to 2, 5 and 8 days) and none at midnight', () => {
     const day = 24 * HOUR
     expect(hourTicks(0, 2 * day, hourOf).map(tick => tick.hour)).toEqual([3, 6, 9, 12, 15, 18, 21, 3, 6, 9, 12, 15, 18, 21])
     expect(hourTicks(0, 4 * day, hourOf).map(tick => tick.hour)).toEqual([6, 12, 18, 6, 12, 18, 6, 12, 18, 6, 12, 18])
     expect(hourTicks(0, 6 * day, hourOf).map(tick => tick.hour)).toEqual([12, 12, 12, 12, 12, 12])
-    expect(hourTicks(0, 7 * day, hourOf)).toEqual([])
+    expect(hourTicks(0, 8 * day, hourOf)).toHaveLength(8)
+    expect(hourTicks(0, 9 * day, hourOf)).toEqual([])
   })
 
   it('joins ranges that touch or overlap and keeps the gaps', () => {

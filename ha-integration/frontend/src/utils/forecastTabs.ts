@@ -104,6 +104,8 @@ export interface DayNote {
   /** The local day as `format.dayKey` gives it. */
   readonly day: string
   readonly text: string
+  /** The same without its unit, for a narrow day column. */
+  readonly short: string
 }
 
 export interface ChartMarker {
@@ -127,6 +129,8 @@ export interface ChartSpec {
   /** Bars are coloured by these levels (price: lower, middle and upper third); null colours them all alike. */
   readonly levels: ChartLevels | null
   readonly notes: readonly DayNote[]
+  /** Says what the notes under the days are, where a narrow chart leaves out their unit. */
+  readonly noteHint: string | null
 }
 
 export interface Kpi {
@@ -240,6 +244,7 @@ export function chart(
     readonly marks?: readonly ChartMark[]
     readonly levels?: ChartLevels | null
     readonly notes?: readonly DayNote[]
+    readonly noteHint?: string | null
   },
 ): ChartSpec | null {
   const series = present(parts.series)
@@ -257,6 +262,7 @@ export function chart(
     marks: parts.marks ?? [],
     levels: parts.levels ?? null,
     notes: parts.notes ?? [],
+    noteHint: parts.noteHint ?? null,
   }
 }
 

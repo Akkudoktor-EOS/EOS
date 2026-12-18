@@ -201,11 +201,14 @@ export function terciles(values: readonly number[]): Limits | null {
 
 export const levelOf = (value: number, limits: Limits): Level => (value <= limits.low ? 'low' : value >= limits.high ? 'high' : 'mid')
 
-/** The samples of each full hour as one sample with their mean; the time is the start of the hour. */
-export function hourlyMeans(points: readonly Point[]): Point[] {
+/**
+ * The samples of each full hour as one sample with their mean; the time is the start of the hour. The hours are
+ * counted from `origin` (a local midnight), so a zone with a 30 or 45 minute offset keeps its own hours.
+ */
+export function hourlyMeans(points: readonly Point[], origin = 0): Point[] {
   const hours = new Map<number, { sum: number; count: number }>()
   for (const [time, value] of points) {
-    const hour = Math.floor(time / HOUR) * HOUR
+    const hour = origin + Math.floor((time - origin) / HOUR) * HOUR
     const known = hours.get(hour)
     if (known) {
       known.sum += value
@@ -227,11 +230,11 @@ export function extreme(points: readonly Point[], kind: 'max' | 'min', from = -I
 
 /**
  * Hour marks inside `[start, end)`, none on midnight (the day names stand there): every 3 hours up to 2 days,
- * every 6 up to 4 days, every 12 up to 6 days, and none for a longer window.
+ * every 6 up to 5 days, every 12 up to 8 days, and none for a longer window.
  */
 export function hourTicks(start: number, end: number, hourOf: (stamp: number) => number): { time: number; hour: number }[] {
   const days = (end - start) / DAY
-  const every = days <= 2 ? 3 : days <= 4 ? 6 : days <= 6 ? 12 : 0
+  const every = days <= 2 ? 3 : days <= 5 ? 6 : days <= 8 ? 12 : 0
   if (!every) return []
   const ticks: { time: number; hour: number }[] = []
   for (let stamp = start; stamp < end; stamp += HOUR) {
