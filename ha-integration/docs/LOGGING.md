@@ -273,6 +273,17 @@ Abruf behebt die Meldung. Ein EOS ohne den Endpunkt (HTTP 404 oder 405) ist kein
 trägt den Status `unsupported`, es gibt weder Meldung noch Logeintrag. Prognose-, Mess- und Preiswerte
 werden nicht protokolliert.
 
+Die Kennfeld-Ansicht (Einstellungen → **Kennfelder**) liest und schreibt über die Panelaktion `profiles`. Das Öffnen
+schreibt nichts. Ein Speichern wird mit INFO protokolliert (`EOS map saved: device_type=… device=… profile=… status=…`:
+Gerätetyp, Geräte-ID, Profilname, Ergebnis; keine Kurven- oder Messwerte). Schlägt das Lesen oder Schreiben fehl
+(Netzwerk-, HTTP- oder Formatfehler), erscheint die Kennung `profiles` mit festen Fehlerdetails (Ausnahmeklasse,
+HTTP-Status), und die Ansicht nennt den Grund in einfachen Worten; ein erfolgreicher Folgeabruf behebt die Meldung. Eine
+Ablehnung durch die Integration selbst (Lesemodus, geändertes Profil, ungültiger Name oder ungültige Kurve) ist keine
+Störung: Sie steht nur in der Antwort, ohne Meldung und ohne Logeintrag, und eingegebene Werte werden nie zurückgegeben. Ist
+ein Profil in EOS gespeichert, die Konfigurationsdatei aber nicht beschreibbar (HTTP 409), meldet die Ansicht „gespeichert, aber
+nicht dauerhaft“ und der Log enthält eine WARNING `EOS profile change is not saved to the configuration file:
+exception=…`. HTTP-Debugmeldungen der Profil-Endpunkte verwenden `eos_profile`, ohne URL, Rohantwort oder Kennfeldwerte.
+
 ## Plugin- und Konfigurationsfehler
 
 Die gemeinsame Plugin-Leseschnittstelle protokolliert auch Ausfälle, die nicht in
@@ -715,3 +726,13 @@ details (exception class, HTTP status) and the page says the data cannot be read
 read resolves it. An EOS without the endpoint (HTTP 404 or 405) is no fault: the answer carries the
 status `unsupported`, with neither notice nor log entry. Forecast, measurement and price values are not
 logged.
+
+The characteristic-map view (Settings → **Characteristic maps**) reads and writes through the panel action `profiles`.
+Opening it writes nothing. A save is logged at INFO (`EOS map saved: device_type=… device=… profile=… status=…`: device
+type, device id, profile name, result; no curve or measured values). If reading or writing fails (network, HTTP or format
+error), the notice `profiles` appears with fixed details (exception class, HTTP status) and the view says the reason in
+plain words; a successful follow-up resolves it. A refusal by the integration itself (read mode, changed profile, invalid
+name or curve) is no fault: it appears only in the answer, with neither notice nor log entry, and submitted values are never
+echoed. If a profile is stored in EOS but the configuration file cannot be written (HTTP 409), the view reports "saved,
+but not permanent" and the log carries a WARNING `EOS profile change is not saved to the configuration file:
+exception=…`. HTTP debug messages of the profile endpoints use `eos_profile`, without URL, raw response or map values.

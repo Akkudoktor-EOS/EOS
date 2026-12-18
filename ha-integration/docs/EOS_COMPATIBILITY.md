@@ -207,6 +207,29 @@ meldet der Seite den Status `unsupported`, und die Seite verlangt ein EOS-Update
 Unsicherheitsband setzt den Preisanbieter `ElecPriceResidualLoad` voraus, der Heizplan den Optimierer
 OHMRAKEL42, die gelernten PV-Korrekturen den adaptiven PV-Anbieter.
 
+## Kennfelder bearbeiten (Einstellungen → Kennfelder)
+
+Die Ansicht nutzt die Profil-Schnittstelle von EOS 0.4.1: `GET /v1/profile`, `GET /v1/profile/{kind}`,
+`GET /v1/profile/{kind}/schema`, `GET /v1/profile/{kind}/{name}` und `PUT /v1/profile/{kind}/{name}` für die Arten `battery`
+und `inverter`; die Zuordnung zum Gerät über `GET /v1/config/devices` und `PUT /v1/config/devices/…`, dauerhaft über
+`PUT /v1/config/file`. Nichts davon ist in der Integration festgelegt: Profilnamen, Standardprofile und Dokumente kommen aus
+EOS. Die Kurven eines Elektroautos sind Batterieprofile (`devices.electric_vehicles`, `battery_profile`), die der Wärmepumpe
+liegen als `custom_profile` am Gerät (`devices/heat_sources/<id>/heat_pump`). Ein konstanter Wirkungsgrad im Gerät
+(`charge_efficiency`, `discharge_efficiency`, `profile_adjustment.ac_to_dc_efficiency`, `…dc_to_ac_efficiency`,
+`…dc_to_ac_efficiency_curve`) ersetzt die Kurve des Profils; die Ansicht zeigt ihn und entfernt ihn nur auf Wunsch.
+
+Was EOS 0.4.1 dafür noch fehlt (die Ansicht behilft sich, wie angegeben):
+
+| Lücke in EOS | Folge in der Ansicht |
+| --- | --- |
+| Kein Endpunkt für die Kennfelder der Wärmepumpen-Presets (COP, Heizleistung); die Preset-Namen stehen nur im Enum von `/openapi.json` (`HeatPumpConfiguration.preset`). | Ein Preset wird nur mit Namen gezeigt; ein eigenes Kennfeld beginnt leer (Typ und maximale Heizleistung eingeben, COP-Werte eintragen). |
+| Keine eigene Profilart und keine Standardprofile für Fahrzeuge, kein getrennter Wirkungsgrad des Bordladegeräts. | Das Fahrzeug nutzt ein Batterieprofil; ein Hinweis sagt das. Der Wirkungsgrad gilt für die ganze Kette. |
+| Überschreibt ein eigenes Profil ein mitgeliefertes gleichen Namens, liefert kein Endpunkt das mitgelieferte Dokument. | Die gestrichelte Vergleichskurve ist das Standardprofil der Art (`generic-lfp`, `generic-hybrid`). |
+| Kein Endpunkt „welche Geräte nutzen dieses Profil“ (nur in der Antwort von `DELETE`). | Die Integration rechnet es aus `GET /v1/config/devices`. |
+| Das Schema nennt nur den Aufbau, nicht die Regeln (streng steigende Achsen, Wirkungsgrad in (0, 1], Kennfeld passend zu den Achsen). | Die Ansicht prüft diese Regeln selbst und lehnt vor dem Senden ab; die Fehlertexte von EOS werden nicht angezeigt, weil sie Werte enthalten können. |
+| Ein Profil trägt keine Herkunft (Dokumente mit `extra=forbid`); es gibt keine Angabe, welches Gerät oder welche Messung dahintersteht. | Eigene Profile erkennt die Ansicht an der Quelle `user`; die Herkunft einer Kurve bleibt unbekannt. |
+| `PUT /v1/config/file` kann mit HTTP 409 scheitern. | Die Ansicht meldet „gespeichert, aber nicht dauerhaft“. |
+
 ## English
 
 Both legacy flat EOS settings and the battery-profile API in development build
@@ -309,3 +332,26 @@ If EOS answers this path with HTTP 404 or 405 it does not know the endpoint yet:
 reports the status `unsupported` to the page, which asks for an EOS update. The price section with its
 uncertainty band needs the price provider `ElecPriceResidualLoad`, the heat plan needs the optimizer
 OHMRAKEL42 and the learned PV corrections need the adaptive PV provider.
+
+### Editing characteristic maps (Settings → Characteristic maps)
+
+The view uses the profile interface of EOS 0.4.1: `GET /v1/profile`, `GET /v1/profile/{kind}`,
+`GET /v1/profile/{kind}/schema`, `GET /v1/profile/{kind}/{name}` and `PUT /v1/profile/{kind}/{name}` for the kinds `battery`
+and `inverter`; the assignment to the device through `GET /v1/config/devices` and `PUT /v1/config/devices/…`, made permanent
+through `PUT /v1/config/file`. None of it is fixed in the integration: profile names, default profiles and documents come
+from EOS. The curves of an electric car are battery profiles (`devices.electric_vehicles`, `battery_profile`), those of a
+heat pump are the `custom_profile` of the device (`devices/heat_sources/<id>/heat_pump`). A constant efficiency on the device
+(`charge_efficiency`, `discharge_efficiency`, `profile_adjustment.ac_to_dc_efficiency`, `…dc_to_ac_efficiency`,
+`…dc_to_ac_efficiency_curve`) replaces the curve of the profile; the view shows it and removes it only on request.
+
+What EOS 0.4.1 still lacks for this (the view works around it as stated):
+
+| Gap in EOS | Consequence in the view |
+| --- | --- |
+| No endpoint for the maps of the heat pump presets (COP, heating power); the preset names exist only in the enum of `/openapi.json` (`HeatPumpConfiguration.preset`). | A preset is shown by name only; an own map starts empty (enter type and maximum heating power, then the COP values). |
+| No profile kind of its own and no default profiles for vehicles, no separate efficiency of the on-board charger. | The vehicle uses a battery profile; a note says so. The efficiency covers the whole chain. |
+| If an own profile overrides a packaged one of the same name, no endpoint delivers the packaged document. | The dashed comparison curve is the default profile of the kind (`generic-lfp`, `generic-hybrid`). |
+| No endpoint "which devices use this profile" (only in the answer of `DELETE`). | The integration works it out from `GET /v1/config/devices`. |
+| The schema gives the structure only, not the rules (strictly increasing axes, efficiency in (0, 1], map matching the axes). | The view checks these rules itself and refuses before sending; EOS error texts are not shown because they may contain values. |
+| A profile carries no origin (documents are `extra=forbid`); nothing says which device or measurement stands behind it. | The view recognizes own profiles by the source `user`; the origin of a curve stays unknown. |
+| `PUT /v1/config/file` can fail with HTTP 409. | The view reports "saved, but not permanent". |

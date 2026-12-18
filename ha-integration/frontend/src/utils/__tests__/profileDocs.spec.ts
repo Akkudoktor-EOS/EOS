@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+import { BATTERY_STANDARD, HEAT_PUMP_PROFILE, INVERTER_STANDARD, rows } from '@/test/fixtures/profiles'
+import {
+  activeOverride, copGrid, curveDefs, documentIssues, editLimitGrid, gridDefs, limitScales, readCurve, readGrid, writeCop, writeCurve, xScales,
+} from '../profileDocs'
+
+const chargeCurve = curveDefs('battery')[0]!
+const limits = gridDefs('battery')
+
+describe('profile documents', () => {
+  it('read a curve and write it back without touching any other field', () => {
+    const curve = readCurve(BATTERY_STANDARD, chargeCurve)!
+    expect(curve).toEqual([{ x: 0.1, y: 0.98 }, { x: 0.5, y: 0.96 }, { x: 1, y: 0.94 }])
+    const next = writeCurve(BATTERY_STANDARD, chargeCurve, curve.map(point => ({ ...point, y: 0.9 })))
+    expect(next['charge_efficiency']).toEqual({ ...(BATTERY_STANDARD['charge_efficiency'] as object), efficiency: [0.9, 0.9, 0.9] })
+    expect({ ...next, charge_efficiency: null }).toEqual({ ...BATTERY_STANDARD, charge_efficiency: null })
+    // The original document is not changed.
+    expect((BATTERY_STANDARD['charge_efficiency'] as { efficiency: number[] }).efficiency).toEqual([0.98, 0.96, 0.94])
+  })
+
+  it('treat the derating of an inverter as optional and the efficiency curves as required', () => {
+    const { power_derating: _removed, ...without } = INVERTER_STANDARD
+    expect(documentIssues('inverter', INVERTER_STANDARD).count).toBe(0)
+    expect(documentIssues('inverter', without).count).toBe(0)
+    const { dc_to_ac_efficiency: _gone, ...broken } = INVERTER_STANDARD
+    expect(documentIssues('inverter', broken).curves.dc_to_ac_efficiency).toEqual([{ index: null, code: 'too_few' }])
+  })
+
+  it('change both limit maps when a row is added, and one map when a cell is changed', () => {
+    const [charge] = limits
+    const added = editLimitGrid(BATTERY_STANDARD, charge!, { kind: 'add', axis: 'row', value: 10 })
+    expect((added['axes'] as { temperature_degC: number[] }).temperature_degC).toEqual([0, 10, 25, 45])
+    expect(readGrid(added, limits[0]!)?.values).toHaveLength(4)
+    expect(readGrid(added, limits[1]!)?.values).toHaveLength(4)
+    expect(readGrid(added, limits[1]!)?.values[1]).toEqual([0.4, 0.4, 0.4])
+    const edited = editLimitGrid(BATTERY_STANDARD, charge!, { kind: 'cell', row: 0, col: 0, value: 0.7 })
+    expect(readGrid(edited, limits[0]!)?.values[0]?.[0]).toBe(0.7)
+    expect(readGrid(edited, limits[1]!)).toEqual(readGrid(BATTERY_STANDARD, limits[1]!))
+    const removed = editLimitGrid(added, charge!, { kind: 'remove', axis: 'row', index: 1 })
+    expect(removed).toEqual(BATTERY_STANDARD)
+  })
+
+  it('refuse limits that are negative or axes that do not increase', () => {
+    const [charge] = limits
+    const negative = editLimitGrid(BATTERY_STANDARD, charge!, { kind: 'cell', row: 0, col: 0, value: -1 })
+    expect(documentIssues('battery', negative).grids.charge_limit_crate).toEqual([{ row: 0, col: 0, code: 'value_range' }])
+    const crossed = editLimitGrid(BATTERY_STANDARD, charge!, { kind: 'breakpoint', axis: 'col', index: 1, value: 120 })
+    expect(documentIssues('battery', crossed).grids.charge_limit_crate?.map(item => item.code)).toEqual(['axis_range', 'axis_order'])
+  })
+
+  it('show the COP points of a heat pump as a table and write the filled cells back', () => {
+    const grid = copGrid(HEAT_PUMP_PROFILE)
+    expect(grid).toEqual({ rows: [-7, 7], cols: [35, 45], values: [[2.6, 2.2], [4.1, 3.3]] })
+    const next = writeCop(HEAT_PUMP_PROFILE, { ...grid, values: [[2.6, null], [4.1, 3.3]] })
+    expect(next['cop_points']).toHaveLength(3)
+    expect(next['thermal_max_points']).toBe(HEAT_PUMP_PROFILE['thermal_max_points'])
+    expect(documentIssues('heat_pump', next).count).toBe(0)
+    // Empty axes stay in the table the person edits, so an all-empty map is "no value", not "too few".
+    const empty = { ...grid, values: [[null, null], [null, null]] }
+    expect(documentIssues('heat_pump', writeCop(HEAT_PUMP_PROFILE, empty), empty).grids.cop?.map(item => item.code)).toEqual(['no_value'])
+  })
+
+  it('offer watt only where the capacity or the nominal power is known', () => {
+    const known = rows.battery('bat', 'generic-lfp')
+    expect(xScales('c_rate', known).map(scale => scale.unit)).toEqual(['watt', 'c_rate'])
+    expect(xScales('c_rate', known)[0]?.factor).toBe(10000)
+    expect(xScales('c_rate', { ...known, effective: { nominal_capacity_wh: null } }).map(scale => scale.unit)).toEqual(['c_rate'])
+    expect(xScales('load', rows.inverter('inv', 'generic-hybrid')).map(scale => scale.unit)).toEqual(['watt', 'percent'])
+    expect(limitScales({ units: { limit: 'W' } }, known).map(scale => scale.unit)).toEqual(['watt'])
+  })
+
+  it('name the constant that replaces a curve, the curve of an inverter first', () => {
+    const def = curveDefs('inverter')[0]!
+    const row = rows.inverter('inv', 'generic-hybrid', { dc_to_ac_efficiency: 0.95, dc_to_ac_efficiency_curve: [[0.5, 0.9]] })
+    expect(activeOverride(row, def)?.key).toBe('dc_to_ac_efficiency_curve')
+    expect(activeOverride(rows.inverter('inv', 'generic-hybrid'), def)).toBeNull()
+  })
+})

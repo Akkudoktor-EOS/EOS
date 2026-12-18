@@ -755,3 +755,82 @@
 #eos-energy-design .app-footer nav {display:flex;flex-wrap:wrap;gap:4px 14px;}
 #eos-energy-design .app-footer a {color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px;}
 #eos-energy-design .app-footer a:hover,#eos-energy-design .app-footer a:focus-visible {color:var(--ink);text-decoration-color:currentColor;}
+
+/* Characteristic map editor (Settings, Maps): charts with draggable points, editable tables and heatmaps. */
+#eos-energy-design .pe {display:grid;gap:12px;}
+#eos-energy-design .pe-device {display:grid;gap:12px;min-width:0;}
+#eos-energy-design .pe-head {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px 12px;}
+#eos-energy-design .pe-badges {display:flex;flex-wrap:wrap;gap:6px;}
+#eos-energy-design .pe-effective {grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:0;}
+#eos-energy-design .pe-effective strong {font-size:clamp(15px,2.4vw,20px);}
+#eos-energy-design .pe-section {display:grid;gap:10px;min-width:0;padding-top:12px;border-top:1px solid var(--edge);}
+#eos-energy-design .pe-section-head {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;}
+#eos-energy-design .pe-section h3,#eos-energy-design .pe-curve h3,#eos-energy-design .pe-grid h3 {margin:0;font-size:15px;}
+#eos-energy-design .pe-curve,#eos-energy-design .pe-grid {display:grid;gap:6px;min-width:0;padding:10px;border:1px solid var(--edge);border-radius:10px;background:var(--surface2);}
+#eos-energy-design .pe-curve .series-legend,#eos-energy-design .pe-grid .series-legend {margin:2px 0;}
+#eos-energy-design .pe-chart {margin:4px 0 0;}
+#eos-energy-design .pe-plot svg {height:240px;}
+#eos-energy-design .pe-chart .curve {stroke-width:2.4;}
+#eos-energy-design .pe-chart .curve.inactive {opacity:.45;}
+#eos-energy-design .pe-chart .curve.reference {stroke:var(--dim);stroke-dasharray:6 4;stroke-width:1.8;}
+#eos-energy-design .pe-chart .curve.device {stroke:var(--heat);stroke-width:2.4;}
+#eos-energy-design .pe-xaxis {grid-column:2;position:relative;height:16px;font-size:11px;color:var(--dim);}
+#eos-energy-design .pe-xaxis span {position:absolute;top:0;transform:translateX(-50%);white-space:nowrap;font-variant-numeric:tabular-nums;}
+#eos-energy-design .pe-point {position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;padding:0;border:0;border-radius:50%;background:transparent;cursor:grab;touch-action:none;}
+#eos-energy-design .pe-point::after {content:"";position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--surface);transition:width .1s,height .1s,margin .1s;}
+#eos-energy-design .pe-point:hover::after,#eos-energy-design .pe-point.active::after {width:18px;height:18px;margin:-9px 0 0 -9px;}
+#eos-energy-design .pe-point.active {cursor:grabbing;}
+#eos-energy-design .pe-point.bad::after {background:var(--crit);}
+#eos-energy-design .pe-point:focus-visible {outline:2px solid var(--accent);outline-offset:0;}
+@media(prefers-reduced-motion:reduce){#eos-energy-design .pe-point::after {transition:none;}}
+#eos-energy-design .pe-axes {margin:0;}
+#eos-energy-design .pe-table {width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums;}
+#eos-energy-design .pe-table th,#eos-energy-design .pe-table td {padding:4px 6px;text-align:right;border-top:1px solid var(--edge);}
+#eos-energy-design .pe-table thead th {border-top:0;color:var(--dim);font-size:12px;font-weight:400;white-space:nowrap;}
+#eos-energy-design .pe-table tbody th {text-align:left;color:var(--dim);font-weight:400;width:32px;}
+#eos-energy-design .pe-table input {width:100%;min-width:88px;font:inherit;text-align:right;padding:6px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink);}
+#eos-energy-design .pe input.bad {border-color:var(--crit);}
+#eos-energy-design .pe-remove {min-width:36px;min-height:34px;padding:2px 8px;}
+#eos-energy-design .pe-tools {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:2px 0 0;}
+#eos-energy-design .pe-grid-scroll {max-width:100%;}
+#eos-energy-design .pe-grid-table {border-collapse:separate;border-spacing:2px;font-size:12px;font-variant-numeric:tabular-nums;}
+#eos-energy-design .pe-grid-table th {padding:0;font-weight:400;color:var(--dim);text-align:center;vertical-align:bottom;white-space:nowrap;}
+#eos-energy-design .pe-grid-table th.corner {text-align:left;font-size:11px;white-space:normal;min-width:96px;}
+#eos-energy-design .pe-grid-table th .pe-remove {display:block;margin:2px auto 0;min-height:26px;min-width:26px;padding:0 6px;}
+#eos-energy-design .pe-grid-table td {padding:0;border-radius:4px;background:color-mix(in srgb,var(--accent) calc(8% + var(--level,0) * 62%),transparent);}
+#eos-energy-design .pe-grid.cop .pe-grid-table td {background:color-mix(in srgb,var(--heat) calc(8% + var(--level,0) * 62%),transparent);}
+#eos-energy-design .pe-grid-table td.empty {background:repeating-linear-gradient(135deg,transparent 0 4px,color-mix(in srgb,var(--ink) 14%,transparent) 4px 6px);}
+#eos-energy-design .pe-grid-table td.differs {outline:2px dashed var(--accent);outline-offset:-2px;}
+#eos-energy-design .pe-grid .pe-grid-table td.row-tools {background:none;outline:0;}
+#eos-energy-design .pe-grid-table input {width:64px;font:inherit;text-align:center;padding:7px 2px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ink);}
+#eos-energy-design .pe-grid-table input.axis {width:70px;border-color:var(--edge);background:var(--surface);}
+#eos-energy-design .pe-grid-table input.bad {border-color:var(--crit);}
+#eos-energy-design .pe-grid-table input:focus-visible {outline:2px solid var(--accent);outline-offset:0;}
+#eos-energy-design .pe-grid .series-legend i.swatch.low {background:color-mix(in srgb,var(--accent) 14%,transparent);border:1px solid var(--edge);}
+#eos-energy-design .pe-grid .series-legend i.swatch.high {background:color-mix(in srgb,var(--accent) 70%,transparent);}
+#eos-energy-design .pe-grid.cop .series-legend i.swatch.low {background:color-mix(in srgb,var(--heat) 14%,transparent);}
+#eos-energy-design .pe-grid.cop .series-legend i.swatch.high {background:color-mix(in srgb,var(--heat) 70%,transparent);}
+#eos-energy-design .pe-grid .series-legend i.swatch.differs {background:transparent;outline:2px dashed var(--accent);outline-offset:-2px;}
+#eos-energy-design .pe-preset {margin:0;}
+#eos-energy-design .pe-save-info {display:grid;gap:8px;min-width:0;}
+#eos-energy-design .pe-actions {position:sticky;bottom:8px;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 12px;background:var(--surface);border:1px solid var(--edge);border-radius:12px;box-shadow:0 4px 16px #0004;}
+#eos-energy-design .pe-status {display:grid;gap:4px;flex:1 1 240px;min-width:0;}
+#eos-energy-design .pe-status p {margin:0;}
+#eos-energy-design .pe-name {display:grid;gap:6px;}
+#eos-energy-design .pe-name label:not(.switch) {display:grid;gap:4px;}
+#eos-energy-design .pe-name input[type="text"] {width:100%;font:inherit;padding:8px;border:1px solid var(--edge);border-radius:6px;background:var(--surface2);color:var(--ink);}
+#eos-energy-design .pe-buttons {display:flex;flex-wrap:wrap;gap:8px;}
+#eos-energy-design .pe-message.ok {color:var(--ok);}
+#eos-energy-design .pe-message.warn {color:var(--warn);}
+#eos-energy-design .pe-message.error {color:var(--crit);}
+#eos-energy-design .pe-problems {margin:0;padding-left:18px;}
+#eos-energy-design .pe-override.cleared {opacity:.8;}
+@media(min-width:521px){
+  #eos-energy-design .pe-override,#eos-energy-design .pe-switch {grid-template-columns:auto minmax(0,1fr);}
+  #eos-energy-design .pe-override > .btn,#eos-energy-design .pe-switch > .savebar-actions {grid-column:2;justify-self:start;}
+}
+@media(max-width:640px){
+  #eos-energy-design .pe-actions {bottom:calc(66px + env(safe-area-inset-bottom,0px));}
+  #eos-energy-design .pe-curve,#eos-energy-design .pe-grid {padding:8px;}
+  #eos-energy-design .pe-buttons .btn {flex:1 1 40%;}
+}

@@ -55,6 +55,12 @@ elif op=='balancedDiagnostics':
     from custom_components.eos_energiezentrale.energy.measurements.consumption import ConsumptionBalance,apply_balance
     data=args['data'];data['live']=apply_balance(dict(data['live']),ConsumptionBalance().update(data['live'],now))
     result=source_diagnostics(data,now)
+elif op=='profileRequests':
+    from custom_components.eos_energiezentrale.bridge.profiles import validated
+    result=[]
+    for item in args['data']:
+        try: validated(item);result.append(True)
+        except ValueError: result.append(False)
 else: raise ValueError('Unknown test operation')
 print(json.dumps(result,allow_nan=False))`;
 const cache=new Map();

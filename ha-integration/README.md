@@ -1020,6 +1020,39 @@ Bestehende Inbetriebnahme-Grenzen aus älteren Integrationsständen werden als
 Startwerte übernommen, wenn noch keine alltäglichen Speichergrenzen gespeichert sind.
 Sie werden jetzt im Panel und über die Zahlenentitäten gepflegt.
 
+### Kennfelder anpassen
+
+Unter **Einstellungen → Kennfelder** stehen die Kennfelder, mit denen EOS die Geräte rechnet, auch ohne eigene Messungen:
+
+- **Speicher** und **Fahrzeug**: Lade- und Entladewirkungsgrad über die Leistung (Anzeige wahlweise in Watt oder als C-Rate), maximale
+  Lade- und Entladeleistung über Ladestand und Temperatur. Ein Fahrzeug nutzt ein Batterieprofil; für Fahrzeuge gibt es in EOS
+  noch keine eigenen Standardprofile.
+- **Wechselrichter**: Wirkungsgrad DC→AC und AC→DC getrennt über die Leistung (Watt oder Prozent der Nennleistung) und, wenn
+  das Profil sie hat, die Leistungsbegrenzung über die Temperatur.
+- **Wärmepumpe**: COP über Außen- und Vorlauftemperatur als Heatmap, entweder ein EOS-Preset (nur mit Namen sichtbar) oder
+  ein eigenes Kennfeld.
+
+So wird bearbeitet: Gerät wählen, dann im Diagramm einen Stützpunkt ziehen (oder mit den Pfeiltasten verschieben, Umschalt
+für große Schritte, Entf zum Entfernen, Doppelklick zum Hinzufügen) oder die Wertetabelle ändern; die Grafik folgt sofort.
+Wirkungsgrade stehen in Prozent. Das Standardprofil bleibt als gestrichelte Vergleichskurve sichtbar, und ein Kennzeichen sagt,
+ob das Gerät ein Standardprofil von EOS, ein benutzerdefiniertes Profil oder eine Voreinstellung nutzt. Der Block **Wirksame Werte** zeigt,
+was EOS für das Gerät tatsächlich verwendet.
+
+Ein **konstanter Wirkungsgrad** am Gerät ersetzt die Kurve des Profils; dann ist sie in der Grafik ausgegraut, und ein Hinweis
+nennt den Wert. Er wird nur entfernt, wenn **Festen Wert beim Speichern entfernen** gewählt und gespeichert wurde.
+
+**Speichern** schreibt nie in ein Standardprofil und nie in ein Profil, das ein anderes Gerät nutzt: Dann entsteht ein eigenes
+Profil (vorgeschlagener Name `<Gerät>-<Profil>`, änderbar), das nur diesem Gerät zugewiesen wird; die Ansicht nennt die anderen
+Geräte, die das bisherige Profil weiter nutzen. Ein eigenes Profil, das nur dieses Gerät nutzt, wird an Ort und Stelle
+überschrieben. **Standard wiederherstellen** weist dem Gerät das Standardprofil wieder zu, ohne ein Profil zu schreiben.
+**Abbrechen** verwirft die Änderungen. Beim Öffnen und beim Wechsel der Ansicht wird nichts geschrieben; ungespeicherte
+Änderungen bleiben beim Wechsel zwischen Einstellungsbereichen erhalten, ein Gerätewechsel fragt vorher.
+
+Im **Lesemodus** lassen sich Änderungen ausprobieren, aber nicht speichern; ein Hinweis sagt das. Das unterscheidet diese Ansicht
+von den Speichergrenzen oben, die auch im Lesemodus gespeichert werden: Ein Kennfeld ändert die Rechnung von EOS für alle
+Läufe, deshalb braucht es die Freigabe der Steuerung. (Eine Konstante `WRITE_NEEDS_CONTROL` in `bridge/profiles.py` stellt
+das um.) Fehlt eine Funktion in EOS, steht sie in `docs/EOS_COMPATIBILITY.md`.
+
 ## YAML-Beispiele
 
 Die folgenden Blöcke beziehen sich auf die genannten Home-Assistant-Dateien.
