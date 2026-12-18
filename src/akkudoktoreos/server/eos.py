@@ -29,7 +29,6 @@ from fastapi import Body, Depends, FastAPI
 from fastapi import Path as FastapiPath
 from fastapi import Query, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import HTTPException
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -635,6 +634,11 @@ def _config_value_response(path: str, value: Any) -> JSONResponse:
     return JSONResponse(redact(encoded))
 
 
+# The configuration rejects a value that a client sent with one of these exceptions.
+# Any other exception means that EOS failed.
+REJECTED_SETTING_ERRORS = (KeyError, IndexError, ValueError, TypeError, AttributeError)
+
+
 def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
     """Report validation failures without including rejected configuration input."""
     validation = exc if isinstance(exc, ValidationError) else exc.__cause__
@@ -755,7 +759,7 @@ def fastapi_config_put(
             exclude_none=True, exclude_unset=True, exclude_computed_fields=True
         )
         config.merge_settings_from_dict(strip_masked(update))
-    except Exception as e:
+    except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e) from e
     return _config_response()
 
@@ -790,7 +794,7 @@ def fastapi_config_put_key(
             config.merge_settings_from_dict(update)
         else:
             config.set_nested_value(path, value)
-    except Exception as e:
+    except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e, path) from e
     return _config_response()
 
@@ -904,10 +908,16 @@ def fastapi_devices_status_get(
     """
     key = ResourceKey(resource_id=resource_id, actuator_id=actuator_id)
     if not get_resource_registry().status_exists(key):
-        raise HTTPException(status_code=404, detail=f"Key '{key}' is not available.")
+        raise EOSProblem(
+            status=404, title="Resource status not found", detail=f"Key '{key}' is not available."
+        )
     status_latest = get_resource_registry().status_latest(key)
     if status_latest is None:
-        raise HTTPException(status_code=404, detail=f"Key '{key}' does not have a status.")
+        raise EOSProblem(
+            status=404,
+            title="Resource status not found",
+            detail=f"Key '{key}' does not have a status.",
+        )
     return status_latest
 
 
@@ -923,16 +933,14 @@ def fastapi_devices_status_put(
         latest_status: The latest status of a resource/ device.
     """
     key = ResourceKey(resource_id=resource_id, actuator_id=actuator_id)
-    try:
-        get_resource_registry().update_status(key, status)
-    except Exception as e:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Error on resource status update key='{key}', status='{status}': {e}",
-        )
+    get_resource_registry().update_status(key, status)
     status_latest = get_resource_registry().status_latest(key)
     if status_latest is None:
-        raise HTTPException(status_code=404, detail=f"Key '{key}' does not have a status.")
+        raise EOSProblem(
+            status=404,
+            title="Resource status not found",
+            detail=f"Key '{key}' does not have a status.",
+        )
     return status_latest
 
 
@@ -2451,34 +2459,28 @@ async def fastapi_pvforecast() -> ForecastResponse:
     provider = await _updated_provider("PVForecastAkkudoktor")
 
     start_datetime, end_datetime = _today_and_tomorrow()
-    try:
-        ac_power_array = await provider.key_to_array(
-            key="pvforecast_ac_power",
-            start_datetime=start_datetime,
-            end_datetime=end_datetime,
-            interval=to_duration("1 hour"),
-            fill_method="ffill",
-            resample_method="interval_mean",
-            dropna=True,
-            boundary="context",
-        )
-        ac_power_list = ac_power_array.tolist()
-        temp_air_array = await provider.key_to_array(
-            key="pvforecastakkudoktor_temp_air",
-            start_datetime=start_datetime,
-            end_datetime=end_datetime,
-            interval=to_duration("1 hour"),
-            fill_method="ffill",
-            resample_method="interval_mean",
-            dropna=True,
-            boundary="context",
-        )
-        temp_air_list = temp_air_array.tolist()
-    except Exception as e:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Can not get the PV forecast: {e}. Did you configure the PV forecast provider?",
-        )
+    ac_power_array = await provider.key_to_array(
+        key="pvforecast_ac_power",
+        start_datetime=start_datetime,
+        end_datetime=end_datetime,
+        interval=to_duration("1 hour"),
+        fill_method="ffill",
+        resample_method="interval_mean",
+        dropna=True,
+        boundary="context",
+    )
+    ac_power_list = ac_power_array.tolist()
+    temp_air_array = await provider.key_to_array(
+        key="pvforecastakkudoktor_temp_air",
+        start_datetime=start_datetime,
+        end_datetime=end_datetime,
+        interval=to_duration("1 hour"),
+        fill_method="ffill",
+        resample_method="interval_mean",
+        dropna=True,
+        boundary="context",
+    )
+    temp_air_list = temp_air_array.tolist()
 
     # Return both forecasts as a JSON response
     return ForecastResponse(temperature=temp_air_list, pvpower=ac_power_list)
