@@ -49,7 +49,7 @@ from .energy_prefs import async_suggestions
 from .menus import show_menu
 from .plugin_choice import async_default_plugin, async_plugin_choices, maker_of, maker_plugins, makers
 from .plugin_forms import (
-    ADVANCED, configured, page_errors, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input,
+    ADVANCED, FoldedSchema, configured, page_errors, plugin_configuration_error, plugin_field_errors, plugin_fields, plugin_input,
 )
 from .translations import _translations, flow_language
 from .validation import validate_options
@@ -252,7 +252,7 @@ class Detected:
         texts = self.found_texts = await self.hass.async_add_executor_job(option_texts, flow_language(self), 'detected')
         options = [selector.SelectOptionDict(value=row.key, label=found_label(self.hass, row, texts)) for row in found]
         options.append(selector.SelectOptionDict(value=MANUAL, label=texts[MANUAL]))
-        return self.async_show_form(step_id='found', last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='found', last_step=False, data_schema=FoldedSchema({
             vol.Required('device', default=found[0].key): selector.SelectSelector(selector.SelectSelectorConfig(
                 options=options, mode=selector.SelectSelectorMode.LIST))}))
 
@@ -447,14 +447,14 @@ class StorageFlow(DeviceFlow):
             return await self.chosen(self.seed.plugin)
         shown = await async_default_plugin(self.hass, self.kind, self.registry, await self.dashboard())
         if self.kind != 'battery':
-            return self.async_show_form(step_id='user', last_step=False, data_schema=vol.Schema({
+            return self.async_show_form(step_id='user', last_step=False, data_schema=FoldedSchema({
                 vol.Required('plugin', default=shown): choice(await async_plugin_choices(self, self.kind, self.registry, False))}))
         listed = makers(self.registry)
         labels = await self.hass.async_add_executor_job(option_texts, flow_language(self), 'storage_maker')
         options = [selector.SelectOptionDict(value=key, label=labels.get(key) or getattr(
             getattr(self.registry.get(key), 'info', None), 'name', key)) for key in listed]
         maker = maker_of(shown)
-        return self.async_show_form(step_id='user', last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='user', last_step=False, data_schema=FoldedSchema({
             vol.Required('maker', default=maker if maker in listed else listed[-1]): selector.SelectSelector(
                 selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.LIST))}))
 
@@ -466,7 +466,7 @@ class StorageFlow(DeviceFlow):
             return await self.async_step_user()
         choices = [row for row in await async_plugin_choices(self, self.kind, self.registry, False)
                    if row['value'] in self.fitting]
-        return self.async_show_form(step_id='connection', last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='connection', last_step=False, data_schema=FoldedSchema({
             vol.Required('plugin', default=self.fitting[0]): choice(choices)}))
 
     async def chosen(self, plugin):
@@ -579,7 +579,7 @@ class StorageFlow(DeviceFlow):
             fields[vol.Required('control', default=given.get('control', 'observe'))] = choice(
                 ['observe', 'control'], 'storage_control')
         fields.update(collapsed)
-        return self.async_show_form(step_id='quick', data_schema=vol.Schema(fields), errors=errors, last_step=False)
+        return self.async_show_form(step_id='quick', data_schema=FoldedSchema(fields), errors=errors, last_step=False)
 
     async def size_suggestion(self):
         """The size the dashboard knows for the battery, else the one its name states; never a made-up one."""
@@ -662,7 +662,7 @@ class StorageFlow(DeviceFlow):
             for key in ('charge', 'discharge'):
                 value = shown.get(f'{key}_kw', (self.data.get(f'{key}_w') or 0) / 1000)
                 fields[vol.Required(f'{key}_kw', default=value)] = number(0, 1000, 0.1, 'kW')
-        return self.async_show_form(step_id='basics', data_schema=vol.Schema(fields), errors=errors,
+        return self.async_show_form(step_id='basics', data_schema=FoldedSchema(fields), errors=errors,
                                     last_step=not self.sequence)
 
     # 3. Measurements ----------------------------------------------------------------------------
@@ -705,7 +705,7 @@ class StorageFlow(DeviceFlow):
             fields[vol.Optional(INVERTER_SECTION)] = section(vol.Schema(extra), {'collapsed': True})
         else:
             fields[vol.Required('grid_source', default=grid is True)] = selector.BooleanSelector()
-        return self.async_show_form(step_id='measurements', data_schema=vol.Schema(fields), errors=errors,
+        return self.async_show_form(step_id='measurements', data_schema=FoldedSchema(fields), errors=errors,
                                     last_step=not (self.sequence and control_styles(factory)))
 
     # 4. Control ---------------------------------------------------------------------------------
@@ -769,7 +769,7 @@ class StorageFlow(DeviceFlow):
                 if state is not None and numeric(state.state) is not None:
                     suggestions[target] = float(state.state)
         return self.async_show_form(step_id=f'control_{key}', errors=errors, last_step=not uses_mapping(factory, style),
-                                    data_schema=vol.Schema(plugin_fields(
+                                    data_schema=FoldedSchema(plugin_fields(
                                         factory, values, shown, suggestions, exists=self.exists if self.sequence else None)))
 
     async def async_step_mode_map(self, user_input=None):
@@ -813,7 +813,7 @@ class StorageFlow(DeviceFlow):
             shown, control = current, text()
         fields = {vol.Optional(mode, description={'suggested_value': shown[mode]} if shown.get(mode) else {}): control
                   for mode in asked}
-        return self.async_show_form(step_id='mode_map', data_schema=vol.Schema(fields), errors=errors, last_step=True,
+        return self.async_show_form(step_id='mode_map', data_schema=FoldedSchema(fields), errors=errors, last_step=True,
                                     description_placeholders={'entity': entity_id or '–'})
 
     # Checking and suggestions -------------------------------------------------------------------
@@ -963,12 +963,12 @@ class VehicleFlow(DeviceFlow):
         # "Not yet" comes last and is never preselected: without a wallbox EOS does not plan the car.
         choices.sort(key=lambda row: row['value'] == 'none')
         soc = given.get('soc_entity', shown.get('soc_entity'))
-        return self.async_show_form(step_id='quick', errors=errors, last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='quick', errors=errors, last_step=False, data_schema=FoldedSchema({
             vol.Required('name', default=name): text(),
             vol.Required('capacity_kwh', description={'suggested_value': size} if size else {}): number(1, 300, 0.1, 'kWh'),
             optional('soc_entity', soc): entity(('sensor',)),
             vol.Required('wallbox_type', **({'default': wallbox} if wallbox != 'none' else {})): choice(choices),
-            vol.Optional(ADVANCED, default={}): section(vol.Schema({
+            vol.Optional(ADVANCED): section(vol.Schema({
                 vol.Required('soc_scale', default=shown.get('soc_scale', 'percent')): choice(['percent', 'factor'], 'soc_scale'),
                 optional('range_entity', shown.get('range_entity')): entity(('sensor',)),
                 optional('connected_entity', shown.get('connected_entity')): entity(('binary_sensor', 'sensor', 'input_boolean')),
@@ -995,7 +995,7 @@ class VehicleFlow(DeviceFlow):
                     return self.save_vehicle()
         name = (user_input or {}).get('name') or self.data.get('name') or await self.name_suggestion('vehicle')
         capacity = (user_input or {}).get('capacity_kwh') or (self.data.get('capacity_wh') or 0) / 1000 or size_in_name(name)
-        return self.async_show_form(step_id=step, errors=errors, last_step=not self.sequence, data_schema=vol.Schema({
+        return self.async_show_form(step_id=step, errors=errors, last_step=not self.sequence, data_schema=FoldedSchema({
             vol.Required('name', default=name): text(),
             vol.Required('capacity_kwh', description={'suggested_value': capacity} if capacity else {}): number(1, 300, 0.1, 'kWh')}))
 
@@ -1015,7 +1015,7 @@ class VehicleFlow(DeviceFlow):
         shown = dict(self.data)
         if self.sequence:
             shown.update({key: value for key, value in (await self.car_suggestions()).items() if not shown.get(key)})
-        return self.async_show_form(step_id='measurements', errors=errors, last_step=not self.sequence, data_schema=vol.Schema({
+        return self.async_show_form(step_id='measurements', errors=errors, last_step=not self.sequence, data_schema=FoldedSchema({
             optional('soc_entity', shown.get('soc_entity')): entity(('sensor',)),
             vol.Required('soc_scale', default=shown.get('soc_scale', 'percent')): choice(['percent', 'factor'], 'soc_scale'),
             optional('range_entity', shown.get('range_entity')): entity(('sensor',)),
@@ -1067,7 +1067,7 @@ class VehicleFlow(DeviceFlow):
         # preselected: without a wallbox EOS does not plan the car.
         marker = vol.Required('wallbox_type') if self.subentry is None and shown == 'none' \
             else vol.Required('wallbox_type', default=shown)
-        return self.async_show_form(step_id='wallbox', errors=errors, last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='wallbox', errors=errors, last_step=False, data_schema=FoldedSchema({
             marker: choice(choices)}))
 
     async def wallbox_chosen(self, wallbox):
@@ -1177,7 +1177,7 @@ class VehicleFlow(DeviceFlow):
             # Only asked when EOS already has vehicles to take over; a new one is created without a question.
             fields[vol.Required('resource', default=self.data.get('resource', resources[0]))] = choice(resources)
         fields.update(collapsed)
-        return self.async_show_form(step_id='control', data_schema=vol.Schema(fields), errors=errors, last_step=True,
+        return self.async_show_form(step_id='control', data_schema=FoldedSchema(fields), errors=errors, last_step=True,
                                     description_placeholders={'new': resources[0]})
 
     def exists(self, entity_id):
@@ -1297,11 +1297,11 @@ class ApplianceFlow(Detected, ConfigSubentryFlow):
                 found = await self.appliance_suggestions(part)
                 c.update({key: value for key, value in found.items() if not c.get(key)})
                 self.config.update({key: c[key] for key in found})
-        return self.async_show_form(step_id='quick', errors=errors, last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='quick', errors=errors, last_step=False, data_schema=FoldedSchema({
             vol.Required('kind', default=c['kind']): choice(list(APPLIANCE_KINDS), 'appliance_kind'),
             optional('name', c['name']): text(),
             optional('entity', c.get('entity')): entity(('switch', 'input_boolean', 'button', 'input_button')),
-            vol.Optional(ADVANCED, default={}): section(vol.Schema({
+            vol.Optional(ADVANCED): section(vol.Schema({
                 vol.Optional('energy_kwh'): number(0.01, 50, 0.01, 'kWh'),
                 vol.Optional('duration_min'): number(STEP_MIN, MAX_DURATION_MIN, STEP_MIN, 'min'),
                 optional('power_entity', c.get('power_entity')): entity(('sensor',), 'power'),
@@ -1390,7 +1390,7 @@ class ApplianceFlow(Detected, ConfigSubentryFlow):
         else:
             fields[optional('entity', c.get('entity'))] = entity(('switch', 'input_boolean', 'button', 'input_button'))
             fields[vol.Required('auto', default=c['auto'])] = selector.BooleanSelector()
-        return self.async_show_form(step_id=step, data_schema=vol.Schema(fields), errors=errors,
+        return self.async_show_form(step_id=step, data_schema=FoldedSchema(fields), errors=errors,
                                     last_step=not self.sequence or part == APPLIANCE_PAGES[-1])
 
     async def reserved_entities(self):

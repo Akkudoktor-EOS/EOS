@@ -22,6 +22,26 @@ from ..energy.sdk.parameters import parameters
 from .device_pages import advanced as collapsed
 
 ADVANCED = 'advanced'
+
+
+class FoldedSchema(vol.Schema):
+    """A form whose collapsed sections a caller may leave out.
+
+    The key of a section carries no default. With one, Home Assistant's form starts the section as that
+    (empty) default instead of the defaults of its fields and then refuses to send the page: "not all required
+    fields are filled in". A caller that omits a section gets the defaults of its fields here instead.
+    """
+
+    def __call__(self, data):
+        if isinstance(data, dict):
+            for key, control in self.schema.items():
+                if not isinstance(key, vol.Optional) or not isinstance(control, section) or key.schema in data:
+                    continue
+                try:
+                    data = {**data, key.schema: control.schema({})}
+                except vol.Invalid:
+                    continue
+        return super().__call__(data)
 # Sensor fields that read a power (W/kW) or a voltage: the picker offers only such sensors.
 DEVICE_CLASSES = {key: 'power' for key in ('charge_power', 'discharge_power', 'solar', 'inverter_ac', 'grid',
                                            'battery_power', 'house_total', 'power')}
@@ -119,7 +139,7 @@ def plugin_fields(factory, supplied=None, shown=None, suggestions=None, hidden=(
             fields[_marker(field, value)] = _control(factory, field)
     section_fields.update(extra or {})
     if section_fields:
-        fields[vol.Optional(ADVANCED, default={})] = section(vol.Schema(section_fields), {'collapsed': True})
+        fields[vol.Optional(ADVANCED)] = section(vol.Schema(section_fields), {'collapsed': True})
     return fields
 
 

@@ -26,6 +26,7 @@ from ..bridge.configuration import APPLIANCE, ENTRY_VERSION, GUIDED_TARIFF, STOR
 from ..energy.control.appliances import validate as validate_appliance
 from ..energy.eos import guided
 from ..energy.sdk.failures import BackendError
+from .plugin_forms import FoldedSchema
 from .subentry_flows import ApplianceFlow, StorageFlow, VehicleFlow, number, option_texts
 from .translations import _translations, flow_language
 
@@ -217,7 +218,7 @@ class GuidedSetupMixin:
                                 longitude=float(place.get('longitude', self.answers['longitude'])),
                                 annual_kwh=round(float(user_input.get('annual_kwh', self.answers['annual_kwh']))))
             return await self.async_step_pv()
-        return self.async_show_form(step_id='site', last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='site', last_step=False, data_schema=FoldedSchema({
             vol.Required('location', default={'latitude': self.answers['latitude'], 'longitude': self.answers['longitude']}):
                 selector.LocationSelector(selector.LocationSelectorConfig(radius=False)),
             vol.Required('annual_kwh', default=self.answers['annual_kwh']): number(500, 100000, 100, 'kWh')}))
@@ -269,7 +270,7 @@ class GuidedSetupMixin:
         so_far = await self.hass.async_add_executor_job(planes_text, language, planes) if planes else ''
         note = await self.hass.async_add_executor_job(
             selector_label, language, 'summary_text', 'planes_so_far' if planes else 'planes_none')
-        return self.async_show_form(step_id='pv', last_step=False, data_schema=vol.Schema(fields), errors=errors,
+        return self.async_show_form(step_id='pv', last_step=False, data_schema=FoldedSchema(fields), errors=errors,
                                     description_placeholders={'planes': note.format(planes=so_far)})
 
     tibber_token = ''
@@ -319,7 +320,7 @@ class GuidedSetupMixin:
                 errors['kind'] = 'pick_choice'
         given = user_input or {}
         price = given.get('price_ct', tariff.get('price_ct') if tariff['kind'] == 'fixed' else None)
-        return self.async_show_form(step_id='tariff', last_step=False, errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id='tariff', last_step=False, errors=errors, data_schema=FoldedSchema({
             vol.Required('kind', default=given.get('kind') or tariff['kind']): choice(TARIFF_KINDS, 'tariff_kind'),
             vol.Optional('price_ct', **suggest(price)): number(0, 200, 0.01, 'ct/kWh')}),
             description_placeholders={'current': await self.current_note('tariff_kind', tariff['kind'])})
@@ -349,9 +350,9 @@ class GuidedSetupMixin:
                     'vat_percent': float(more.get('vat_percent', tariff.get('vat_percent', COUNTRY_VAT.get(country, DEFAULT_VAT))))}
                 return await self.after_price()
         fee = (user_input or {}).get('fee_ct', tariff.get('fee_ct'))
-        return self.async_show_form(step_id='tariff_dynamic', last_step=False, errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id='tariff_dynamic', last_step=False, errors=errors, data_schema=FoldedSchema({
             vol.Required('fee_ct', **suggest(fee)): number(0, 200, 0.01, 'ct/kWh'),
-            vol.Optional(ADVANCED, default={}): section(vol.Schema({
+            vol.Optional(ADVANCED): section(vol.Schema({
                 vol.Required('bidding_zone', default=tariff.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE)):
                     selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
                 vol.Required('vat_percent', default=tariff.get('vat_percent', COUNTRY_VAT.get(country, DEFAULT_VAT))):
@@ -379,7 +380,7 @@ class GuidedSetupMixin:
                                                       'token_stored' if known else 'token_missing')
         home = tariff.get('home_id') if tariff.get('kind') == 'tibber' else ''
         return self.async_show_form(step_id='tariff_tibber', last_step=False, errors=errors, description_placeholders={'token': note},
-                                    data_schema=vol.Schema({
+                                    data_schema=FoldedSchema({
             # Never prefilled: the token is not read back from EOS.
             vol.Optional('tibber_token'): selector.TextSelector(selector.TextSelectorConfig(
                 type=selector.TextSelectorType.PASSWORD)),
@@ -407,7 +408,7 @@ class GuidedSetupMixin:
             self.answers['tariff'] = {'kind': 'timed', 'example': example, 'default_ct': normal, 'windows': [
                 {'start': start, 'end': end, 'price_ct': prices[offset]} for start, end, offset in guided.EXAMPLES[example]]}
             return await self.after_price()
-        return self.async_show_form(step_id='tariff_timed_later', last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='tariff_timed_later', last_step=False, data_schema=FoldedSchema({
             vol.Required('example', default=tariff.get('example') or 'night'): choice(EXAMPLE_KINDS, 'timed_example'),
             vol.Required('normal_ct', **suggest(tariff.get('default_ct') or tariff.get('price_ct'))):
                 number(0, 200, 0.01, 'ct/kWh'),
@@ -439,7 +440,7 @@ class GuidedSetupMixin:
         schema = {vol.Required('normal'): section(vol.Schema({
             vol.Required('default_ct', **suggest(default)): number(0, 200, 0.01, 'ct/kWh')}))}
         schema.update(band_sections(TARIFF_BANDS, shown, 200))
-        return self.async_show_form(step_id='tariff_windows', last_step=False, data_schema=vol.Schema(schema),
+        return self.async_show_form(step_id='tariff_windows', last_step=False, data_schema=FoldedSchema(schema),
                                     errors=errors)
 
     async def after_price(self):
@@ -514,7 +515,7 @@ class GuidedSetupMixin:
         schema = {vol.Required('st'): section(vol.Schema({
             vol.Required('st_ct', **suggest(grid.get('st_ct'))): number(0, 100, 0.01, 'ct/kWh')}))}
         schema.update(band_sections(FEE_BANDS, shown, 100))
-        return self.async_show_form(step_id='grid_fee_windows', last_step=False, data_schema=vol.Schema(schema),
+        return self.async_show_form(step_id='grid_fee_windows', last_step=False, data_schema=FoldedSchema(schema),
                                     errors=errors)
 
     async def async_step_feedin(self, user_input=None):
@@ -545,10 +546,10 @@ class GuidedSetupMixin:
                 return await self.after_tariff()
         given = user_input or {}
         price = given.get('price_ct', feedin.get('price_ct') if feedin['kind'] == 'fixed' else None)
-        return self.async_show_form(step_id='feedin', last_step=False, errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id='feedin', last_step=False, errors=errors, data_schema=FoldedSchema({
             vol.Required('kind', default=given.get('kind') or feedin['kind']): choice(FEEDIN_KINDS, 'feedin_kind'),
             vol.Optional('price_ct', **suggest(price)): number(0, 100, 0.01, 'ct/kWh'),
-            vol.Optional(MARKET, default={}): section(vol.Schema({
+            vol.Optional(MARKET): section(vol.Schema({
                 vol.Required('source', default=feedin.get('source', 'energycharts')): choice(FEEDIN_SOURCES, 'feedin_source'),
                 vol.Required('bidding_zone', default=feedin.get('bidding_zone') or COUNTRY_ZONES.get(country, DEFAULT_ZONE)):
                     selector.SelectSelector(selector.SelectSelectorConfig(options=list(guided.BIDDING_ZONES))),
@@ -589,7 +590,7 @@ class GuidedSetupMixin:
         if user_input is not None:
             self.apply_task = None
             return await self.async_step_apply()
-        return self.async_show_form(step_id='summary', last_step=True, data_schema=vol.Schema({}),
+        return self.async_show_form(step_id='summary', last_step=True, data_schema=FoldedSchema({}),
                                     description_placeholders=await self.summary_placeholders())
 
     async def async_step_apply(self, user_input=None):
@@ -627,7 +628,7 @@ class GuidedSetupMixin:
             checked, others = self.planned_devices(outcome)
             lines = [texts['planned' if planned else 'unplanned'].format(name=name) for name, planned in checked]
             lines += [texts[reason].format(name=name) for name, reason in others]
-            return self.async_show_form(step_id='result', last_step=True, data_schema=vol.Schema({}),
+            return self.async_show_form(step_id='result', last_step=True, data_schema=FoldedSchema({}),
                                         description_placeholders={'devices': '\n'.join('- ' + line for line in lines)
                                                                   or '- ' + texts['no_devices']})
         names = {name: ', '.join(self.resource_names(resource))
@@ -889,7 +890,7 @@ class FirstSetupDevicesMixin:
         names = ', '.join(subentry.title for subentry in (self.pending or {}).values())
         note = texts['added'].format(devices=names) if names else texts['found' if rows else 'nothing_found']
         return self.async_show_form(step_id='devices', last_step=False, description_placeholders={'found': note},
-                                    data_schema=vol.Schema({
+                                    data_schema=FoldedSchema({
             vol.Optional('devices', default=preselected):
                 selector.SelectSelector(selector.SelectSelectorConfig(
                     options=options, multiple=True, mode=selector.SelectSelectorMode.LIST))}))
@@ -953,7 +954,7 @@ class FirstSetupDevicesMixin:
                 self.pending.pop(key, None)
             return await self.async_step_change()
         options = [selector.SelectOptionDict(value=key, label=subentry.title) for key, subentry in self.pending.items()]
-        return self.async_show_form(step_id='remove_devices', last_step=False, data_schema=vol.Schema({
+        return self.async_show_form(step_id='remove_devices', last_step=False, data_schema=FoldedSchema({
             vol.Optional('devices', default=[]): selector.SelectSelector(selector.SelectSelectorConfig(
                 options=options, multiple=True, mode=selector.SelectSelectorMode.LIST))}))
 

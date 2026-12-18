@@ -18,7 +18,7 @@ from custom_components.eos_energiezentrale.flow.device_pages import MODES
 from custom_components.eos_energiezentrale.flow.energy_prefs import suggestions
 from helpers.common import ROOT as PROJECT
 from helpers.eos_setup import Backend
-from helpers.forms import form_fields, suggested
+from helpers.forms import browser_missing, browser_start, browser_view, form_fields, suggested
 from helpers.homeassistant import HomeAssistantCase
 
 ROOT = 'custom_components.eos_energiezentrale.'
@@ -701,6 +701,32 @@ class Buttons(GuidedSetup):
         result = await self.apply(result)
         self.assertEqual(result['step_id'], 'result')
         return shown
+
+    async def test_the_browser_can_send_every_page_with_a_collapsed_section_as_it_is_shown(self):
+        """Home Assistant's form refuses a page whose collapsed section holds an empty required field.
+
+        The user cannot see that field. A section key with a default starts the section empty in the browser."""
+        forms = {}
+        step = self.step
+
+        async def recorded(result, values=None):
+            following = await step(result, values)
+            if following['type'] == 'form' and following.get('data_schema') is not None:
+                forms.setdefault(following['step_id'], following)
+            return following
+        self.step = recorded
+        await self.through_tariff(await self.until_site(), kind='dynamic', devices=('storage', 'vehicle', 'appliance'))
+        hidden = {}
+        for step_id, form in forms.items():
+            fields = browser_view(form)
+            inside = [name for name in browser_missing(fields, browser_start(fields)) if '.' in name]
+            if inside:
+                hidden[step_id] = inside
+        self.assertEqual(hidden, {})
+        self.assertLessEqual({'storage_quick', 'vehicle_quick', 'appliance_quick', 'tariff_dynamic', 'feedin'},
+                             set(forms))
+        storage = browser_view(forms['storage_quick'])
+        self.assertEqual(browser_missing(storage, browser_start(storage)), [])
 
     async def test_only_the_summary_and_the_result_finish_the_setup(self):
         shown = await self.walk(('storage', 'vehicle', 'appliance'))
