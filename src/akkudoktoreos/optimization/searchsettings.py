@@ -54,21 +54,3 @@ class SearchCommonSettings(SettingsBaseModel):
             "examples": ["NORMAL", "LOW"],
         },
     )
-    active_slot_hold_eur: float = Field(
-        default=0.0,
-        ge=0,
-        allow_inf_nan=False,
-        json_schema_extra={
-            "x-scope": [str(ConfigScope.OHMRAKEL42)],
-            "description": (
-                "Hold of the slot carried out now [EUR]. A run keeps the mode and level of the "
-                "current slot from the last plan unless changing them saves more than this. "
-                "Damps a battery mode or vehicle level that would flip from run to run on small "
-                "changes of the state of charge or the prices. A held slot never violates the "
-                "allowed values, never misses more of a battery reserve and never imports more "
-                "above the grid limit. Applies only to runs in the same slot as the last plan and "
-                "not to an event for a planned device. 0 turns the hold off."
-            ),
-            "examples": [0.0, 0.05],
-        },
-    )
