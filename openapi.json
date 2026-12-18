@@ -5745,7 +5745,7 @@
               }
             ],
             "title": "Charge Efficiency",
-            "description": "Constant charging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "Charging efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -5763,7 +5763,7 @@
               }
             ],
             "title": "Discharge Efficiency",
-            "description": "Constant discharging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "Discharging efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -13821,7 +13821,7 @@
               }
             ],
             "title": "Ac To Dc Efficiency",
-            "description": "Constant AC to DC efficiency. Replaces the efficiency curve of the profile. 0 disables AC charging. None uses the profile.",
+            "description": "AC to DC efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. 0 disables AC charging. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -13839,7 +13839,7 @@
               }
             ],
             "title": "Dc To Ac Efficiency",
-            "description": "Constant DC to AC efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "DC to AC efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. None uses the profile.",
             "examples": [
               null,
               0.95

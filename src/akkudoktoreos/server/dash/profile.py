@@ -166,6 +166,7 @@ EFFICIENCY_PLOT_MARGIN = 0.25
 # Fields shown in the summary: (document key, label, unit).
 SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("battery_model", "Model", ""),
+    ("scale_efficiency_curves", "Scale losses from one efficiency", ""),
     ("chemistry", "Chemistry", ""),
     ("nominal_capacity_wh", "Nominal capacity", "Wh"),
     ("efficiency_reference_capacity_wh", "Reference capacity for efficiency", "Wh"),
@@ -181,6 +182,7 @@ SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
 # Fields shown in the summary of an inverter profile: (document key, label, unit).
 INVERTER_SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("inverter_model", "Model", ""),
+    ("scale_efficiency_curves", "Scale losses from one efficiency", ""),
     ("nominal_power_w", "Nominal power", "W"),
     ("standby_power_w", "Standby power", "W"),
     ("max_ac_charge_power_w", "Max. AC charge power", "W"),

@@ -249,8 +249,9 @@ class BatteryProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant charging efficiency. Replaces the efficiency curve of the "
-                "profile. None uses the profile."
+                "Charging efficiency at the configured maximum power when the "
+                "profile scales efficiency curves, otherwise constant. "
+                "None uses the profile."
             ),
             "examples": [None, 0.95],
         },
@@ -262,8 +263,9 @@ class BatteryProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant discharging efficiency. Replaces the efficiency curve of the "
-                "profile. None uses the profile."
+                "Discharging efficiency at the configured maximum power when the "
+                "profile scales efficiency curves, otherwise constant. "
+                "None uses the profile."
             ),
             "examples": [None, 0.95],
         },
@@ -571,7 +573,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 logger.error(
                     "{} Using the powers at the operating point without power tables.", exc
                 )
-        if curves is None:
+        if curves is None or profile is None:
             return {
                 "max_charge_power_w": p.max_charge_power_w,
                 "max_discharge_power_w": p.max_discharge_power_w,
@@ -581,15 +583,16 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "max_discharge_power_w": curves.max_discharge_power_w,
             "charge_power_limit_w_by_soc": curves.charge_power_limit_w_by_soc,
             "discharge_power_limit_w_by_soc": curves.discharge_power_limit_w_by_soc,
-            # A constant efficiency of the adjustment replaces the curve of the profile.
+            # Only profiles that opt into calibration retain a curve with a scalar setting.
             "charging_efficiency_curve": (
                 None
-                if self.profile_adjustment.charge_efficiency
+                if self.profile_adjustment.charge_efficiency and not profile.scale_efficiency_curves
                 else curves.charging_efficiency_curve
             ),
             "discharging_efficiency_curve": (
                 None
                 if self.profile_adjustment.discharge_efficiency
+                and not profile.scale_efficiency_curves
                 else curves.discharging_efficiency_curve
             ),
         }

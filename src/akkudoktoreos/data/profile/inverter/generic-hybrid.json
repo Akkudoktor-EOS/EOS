@@ -1,5 +1,6 @@
 {
   "schema_version": "1.0",
+  "scale_efficiency_curves": true,
   "inverter_model": "Generic hybrid inverter",
   "nominal_power_w": null,
   "standby_power_w": 13.0,
