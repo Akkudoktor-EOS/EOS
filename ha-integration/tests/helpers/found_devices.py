@@ -45,3 +45,46 @@ async def add_house(hass, devices=HOUSE):
                                                 device_id=device.id, original_device_class=device_class,
                                                 unit_of_measurement=unit, original_name=title)
     return ids
+
+
+# One charger as two integrations show it, with an address of the documentation range as its hardware id:
+# (integration, name, maker, model, identifier,
+#  entities as (domain, object id, device class, unit, name, translation key, category, disabled)).
+CHARGER = {
+    'evse': ('openevse', 'OpenEVSE 192.0.2.80', 'OpenEVSE', None, '00005e005301', [
+        ('binary_sensor', 'fahrzeug_verbunden', 'plug', None, 'Fahrzeug verbunden', 'vehicle', None, False),
+        ('number', 'ladegeschwindigkeit', 'current', 'A', 'Ladegeschwindigkeit', 'charge_rate', 'config', False),
+        ('sensor', 'ladeleistung', 'power', 'W', 'Ladeleistung', 'charging_power', None, False),
+        ('sensor', 'ladezustand_des_fahrzeugs', 'battery', '%', 'Ladezustand des Fahrzeugs', 'vehicle_soc', None, False),
+        ('sensor', 'shaper_momentanleistung', 'power', 'W', 'Shaper-Momentanleistung', 'shaper_live_power', None, True),
+        ('switch', 'pv_uberschussladen', None, None, 'PV-Überschussladen', 'solar_pv_divert', None, False)]),
+    'evse_mqtt': ('mqtt', 'ladepunkt-5301', 'Beispiel Elektronik', 'OpenEVSE V5', 'ladepunkt_00005e005301', [
+        ('binary_sensor', 'fahrzeug_verbunden', 'plug', None, 'Fahrzeug verbunden', None, None, False),
+        ('number', 'ladestrom', 'current', 'A', 'Ladestrom', None, None, False),
+        ('sensor', 'ladeleistung', 'power', 'W', 'Ladeleistung', None, None, False),
+        ('sensor', 'ladeleistung_roh', 'power', 'W', 'Ladeleistung', None, None, True),
+        ('sensor', 'fahrzeug_soc', 'battery', '%', 'Fahrzeug-SoC', None, None, False),
+        ('sensor', 'fahrzeug_reichweite', 'distance', 'km', 'Fahrzeug-Reichweite', None, None, False),
+        ('switch', 'laden_erlaubt', None, None, 'Laden erlaubt', None, None, False)]),
+}
+
+
+async def add_charger(hass, devices=CHARGER):
+    """Register the devices of ``devices``, each in the config entry of its integration; returns their ids."""
+    device_registry, entity_registry = dr.async_get(hass), er.async_get(hass)
+    ids = {}
+    for key, (platform, name, maker, model, identifier, entities) in devices.items():
+        entry = ConfigEntry(domain=platform, data={}, options={}, version=1, minor_version=1, source='user', title=name,
+                            unique_id=key, discovery_keys=MappingProxyType({}), subentries_data=[])
+        await hass.config_entries.async_add(entry)
+        device = device_registry.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(platform, identifier)},
+                                                     manufacturer=maker, model=model, name=name)
+        ids[key] = device.id
+        start = name.lower().replace(' ', '_').replace('.', '_').replace('-', '_')
+        for domain, object_id, device_class, unit, title, translation_key, category, disabled in entities:
+            entity_registry.async_get_or_create(
+                domain, platform, f'{key}_{object_id}', suggested_object_id=f'{start}_{object_id}', device_id=device.id,
+                original_device_class=device_class, unit_of_measurement=unit, original_name=f'{name} {title}',
+                translation_key=translation_key, entity_category=er.EntityCategory(category) if category else None,
+                disabled_by=er.RegistryEntryDisabler.INTEGRATION if disabled else None)
+    return ids

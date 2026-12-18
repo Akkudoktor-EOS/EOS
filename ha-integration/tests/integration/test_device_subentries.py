@@ -891,3 +891,40 @@ class FoundDevices(SubentryCase):
                              'parameters': {'soc': 'sensor.luna_soc'}})
         result = await self.flow('storage').async_step_user()
         self.assertEqual(result['step_id'], 'user')
+
+
+class FoundCharger(SubentryCase):
+    """A charger two integrations show, no car integration: read from Home Assistant's own registries."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from helpers.found_devices import add_charger
+        with patch.object(self.hass.config_entries, 'async_setup', new=AsyncMock(return_value=True)):
+            self.devices = await add_charger(self.hass)
+
+    async def test_the_car_at_the_wallbox_is_offered_once_and_brings_the_wallbox_filled_in(self):
+        flow = self.flow('vehicle')
+        form = await flow.async_step_user()
+        # One piece of hardware (the same address in both identifiers): the device that fills more fields.
+        car = f"vehicle:{self.devices['evse_mqtt']}"
+        self.assertEqual({row['value']: row['label'] for row in fields(form, 'device').config['options']}, {
+            car: 'Beispiel Elektronik OpenEVSE V5 (E-Auto an der Wallbox)', 'manual': 'Anderen von Hand hinzufügen'})
+        result = await flow.async_step_found({'device': car})
+        # The wallbox says nothing about the car: its name is the usual suggestion, not the wallbox's.
+        self.assertEqual(form_fields(result)['name'][0].default(), 'E-Auto')
+        result = await flow.async_step_user({'name': 'Auto', 'capacity_kwh': 58})
+        shown = {key: suggested(value[0]) for key, value in form_fields(result).items() if key != 'soc_scale'}
+        self.assertEqual((shown['soc_entity'], shown['range_entity']), (
+            'sensor.ladepunkt_5301_fahrzeug_soc', 'sensor.ladepunkt_5301_fahrzeug_reichweite'))
+        result = await flow.async_step_measurements({'soc_entity': shown['soc_entity'], 'range_entity': shown['range_entity'],
+                                                     'soc_scale': 'percent'})
+        self.assertEqual(form_fields(result)['wallbox_type'][0].default(), 'generic')
+        await flow.async_step_wallbox({'wallbox_type': 'generic'})
+        # The disabled sensor of the charging power has no state and is not used; no phases were found.
+        self.assertEqual(flow.data['wallbox_parameters'], {
+            'power': 'sensor.ladepunkt_5301_ladeleistung', 'enable': 'switch.ladepunkt_5301_laden_erlaubt',
+            'current': 'number.ladepunkt_5301_ladestrom', 'plugged': 'binary_sensor.ladepunkt_5301_fahrzeug_verbunden'})
+
+    async def test_no_storage_is_offered_for_the_state_of_charge_of_the_car(self):
+        result = await self.flow('storage').async_step_user()
+        self.assertEqual(result['step_id'], 'user')

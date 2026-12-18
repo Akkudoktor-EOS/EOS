@@ -377,30 +377,74 @@ Entitätsregistern von Home Assistant und im Energie-Dashboard (Akku, einzelne V
 es schon gibt (`flow/detect.py`, nur lesend, ohne Netzwerk). Gefundenes steht in einer Liste
 „Gefunden – welche sollen dazu?“; vorgewählt ist, was sicher erkannt wurde. Für jedes
 angehakte Gerät folgen seine Seiten, schon ausgefüllt: Plugin (die Plugin-Auswahl entfällt),
-Name, Entitäten, beim Fahrzeug die Wallbox, wenn genau ein Auto und eine Wallbox gefunden
-sind. **Anderen von Hand hinzufügen** öffnet leere Seiten, nichts angehakt heißt: keins. Auf
+Name, Entitäten, beim Fahrzeug die Wallbox, an der es gefunden wurde, sonst die einzige
+gefundene. **Anderen von Hand hinzufügen** öffnet leere Seiten, nichts angehakt heißt: keins. Auf
 der Integrationsseite zeigen **Speicher hinzufügen**, **Fahrzeug hinzufügen** und
 **Haushaltsgerät hinzufügen** dieselbe Liste zum Auswählen eines Geräts. Ein Gerät, dessen
 Entitäten schon ein Gerät dieser Einrichtung nutzt, wird nicht mehr angeboten. Ohne Fund
 kommen die gewohnten Fragen und Seiten.
 
-Erkannt wird nach Integration (Tabelle `INTEGRATIONS` in `flow/detect.py`) oder nach den
-Entitäten eines Geräts: ein Akku-Ladezustand in % mit Leistungssensoren ist ein Speicher, ein
-Ladezustand mit Reichweite oder Stecker-Sensor ein Auto, eine Steckdose (Shelly, Tasmota,
-TP-Link, FRITZ!, ZHA, MQTT) ein Haushaltsgerät, wenn ihr Name die Art nennt (Waschmaschine,
-Spülmaschine …) oder das Energie-Dashboard sie als Verbraucher führt; eine Steckdose ohne
-solchen Namen (etwa eine Lampe) wird nicht angeboten.
+Erkannt wird nach Integration (Tabelle `INTEGRATIONS` in `flow/detect.py`), sonst nach Name,
+Modell und Entitäten eines Geräts. Ein Akku im Energie-Dashboard ist dafür nicht nötig; er
+macht einen Speicher über Home Assistant nur sicher.
+
+- **Speicher:** ein Akku-Ladezustand in % mit Leistungssensoren. Zeigt eine
+  Speicher-Integration eine Anlage als mehrere Geräte (Victron: System, Batteriemonitor,
+  Wechselrichter), wird sie einmal angeboten.
+- **Wallbox:** ein Gerät, dessen Name oder Modell Wallbox, EVSE, Ladestation oder Ladepunkt
+  sagt, oder eines mit Stecker-Sensor, Ladeleistung und Ladestrom in A. Sie ist nie ein
+  Speicher, auch wenn sie den Ladezustand des Autos meldet. Zeigen zwei Integrationen dieselbe
+  Wallbox (dieselbe Adresse oder Seriennummer in der Gerätekennung), wird sie einmal angeboten,
+  mit dem Gerät, das mehr Felder füllt.
+- **E-Auto:** ein Ladezustand mit Reichweite oder Stecker-Sensor. Ohne Fahrzeug-Integration
+  wird das Auto angeboten, dessen Ladezustand eine Wallbox meldet („E-Auto an der Wallbox“),
+  zusammen mit dieser Wallbox; nie vorgewählt.
+- **Haushaltsgerät:** eine Steckdose (Shelly, Tasmota, TP-Link, FRITZ!, ZHA; über MQTT, etwa
+  aus Zigbee2MQTT, ein Gerät mit eigenem Schalter), wenn ihr Name die Art nennt (Waschmaschine,
+  Spülmaschine …) oder das Energie-Dashboard sie als Verbraucher führt; eine Steckdose ohne
+  solchen Namen (etwa eine Lampe) wird nicht angeboten. Geschaltet wird der Schalter der
+  Steckdose, keine ihrer Einstellungen (LED, Tastensperre).
+- **Energiemanager** (ein Gerät mit Werten für Akku, Wallbox oder Auto und Heizung zugleich):
+  höchstens als „Speicher über Home Assistant“ mit seinem Ladezustand, nie vorgewählt und ohne
+  Steuerfelder.
+- **Akkupacks** (ein BMS je Pack): neben einem Speicher gar nicht, allein als ein Eintrag
+  „Akkupack (nur Messwerte)“ mit dem Ladezustand des ersten Packs.
+- Entitäten, die eine andere Home-Assistant-Instanz spiegelt (`remote_homeassistant`), werden
+  nicht angeboten; das Gerät selbst wird dort gefunden.
+
+Ein Feld bekommt eine Entität nur, wenn Art, Geräteklasse und Einheit passen (Leistung in
+W oder kW, Ladezustand als Akku in %, Ladestrom in A), ihr Name das Feld nennt und nichts
+anderes (Wallbox, Auto, Heizung, Haushaltsgerät). Eine Grenze, ein Ziel- oder Sollwert ist
+kein Messwert; eine vorzeichenbehaftete Akkuleistung ist weder Lade- noch Entladeleistung des
+Speichers über Home Assistant. Passt keine Entität oder passen zwei gleich gut, bleibt das Feld
+in der Fundliste leer; auf der Seite des Geräts gelten dann die Vorschläge wie beim Anlegen
+von Hand. Deaktivierte Entitäten und Diagnosewerte werden nicht verwendet.
+
+Stand der Erkennung je Integration: **HA core** heißt in Home Assistant 2026.12 enthalten und
+mit nachgebauten Registern getestet; **echtes Register** heißt Geräte, Entitäten, Einheiten
+und Kennungen wie im Register einer echten Installation nachgebaut und getestet. Beides ist
+kein Test am Gerät. **nur Name** heißt nach dem Namen der Integration erkannt und ungetestet.
 
 | Art | Integration (Domain) | Plugin | Stand |
 |---|---|---|---|
-| Speicher | `victron_gx`, `fronius`, `solaredge`, `sma`, `solarman`, `growatt_server`, `goodwe` | Victron GX, Fronius Modbus, sonst Speicher über Home Assistant | Integration in Home Assistant 2026.12 enthalten; mit nachgebauten Registern getestet, nicht mit echten Geräten |
-| Speicher | `huawei_solar`, `victron_mqtt`, `fronius_modbus`, `sungrow`, `deye` | Huawei Modbus, Victron über HA, Fronius, sonst Speicher über Home Assistant | erkannt nach Integrationsname, ungetestet (HACS) |
-| E-Auto | `tesla_fleet`, `teslemetry`, `tessie`, `bmw_connected_drive`, `renault`, `nissan_leaf`, `volvo` | – | in Home Assistant 2026.12 enthalten; nachgebaut getestet |
-| E-Auto | übrige Fahrzeug-Integrationen der Vorschlagsliste (z. B. `volkswagen_we_connect_id`, `volkswagencarnet`, `kia_uvo`, `myskoda`, `mbapi2020`, `polestar_api`, `ford`) | – | erkannt nach Integrationsname, ungetestet |
-| Wallbox | `nrgkick`, `wallbox`, `keba` | NRGkick, sonst Wallbox über Home Assistant | in Home Assistant 2026.12 enthalten; nachgebaut getestet |
-| Wallbox | `goecharger_api2`, `goecharger`, `ocpp`, `easee`, `openwbmqtt` | go-e (HTTP v2), OCPP, sonst Wallbox über Home Assistant | erkannt nach Integrationsname, ungetestet |
-| Haushaltsgerät | `home_connect`, `miele`, `lg_thinq`, `electrolux` | – | in Home Assistant 2026.12 enthalten; nachgebaut getestet |
-| Haushaltsgerät | `electrolux_status` | – | erkannt nach Integrationsname, ungetestet |
+| Speicher | `victron_gx`, `fronius`, `solaredge`, `sma`, `solarman`, `growatt_server`, `goodwe` | Victron GX, Fronius Modbus, sonst Speicher über Home Assistant | HA core |
+| Speicher | `victron` (HACS, Victron über Modbus TCP) | Victron GX (Modbus), `victron_modbus`; fragt nur die Adresse des GX. Nie vorgewählt | echtes Register |
+| Speicher | `huawei_solar`, `victron_mqtt`, `fronius_modbus`, `sungrow`, `deye` | Huawei Modbus, Victron über HA, Fronius, sonst Speicher über Home Assistant | nur Name (HACS) |
+| Akkupack | `bms_ble` | – (nur Messwerte) | echtes Register (HACS) |
+| Akkupack | `jk_bms`, `batmon`, `daly_bms` | – (nur Messwerte) | nur Name |
+| E-Auto | `tesla_fleet`, `teslemetry`, `tessie`, `bmw_connected_drive`, `renault`, `nissan_leaf`, `volvo` | – | HA core |
+| E-Auto | übrige Fahrzeug-Integrationen der Vorschlagsliste (z. B. `volkswagen_we_connect_id`, `volkswagencarnet`, `kia_uvo`, `myskoda`, `mbapi2020`, `polestar_api`, `ford`) | – | nur Name |
+| Wallbox | `openevse` | Wallbox über Home Assistant: Ladeleistung, Ladestrom, Stecker; Freigabe und Phasen bleiben leer | HA core und echtes Register |
+| Wallbox | `nrgkick`, `wallbox`, `keba` | NRGkick, sonst Wallbox über Home Assistant | HA core |
+| Wallbox | `goecharger_api2`, `goecharger`, `ocpp`, `easee`, `openwbmqtt` | go-e (HTTP v2), OCPP, sonst Wallbox über Home Assistant | nur Name |
+| Haushaltsgerät | `home_connect`, `miele`, `lg_thinq`, `electrolux` | – | HA core |
+| Haushaltsgerät | `electrolux_status` | – | nur Name |
+
+Die HACS-Integration `victron` liest das GX über Modbus TCP. Ihre Auswahl- und Zahlen-Entitäten
+tragen weder die Optionen noch die Einheiten, die die Plugins für Victron-Entitäten
+(`victron_gx`, `victron_ha`) zum Steuern brauchen. Angeboten wird deshalb das Plugin, das
+dasselbe GX selbst über Modbus TCP liest und steuert; der Dienst ist am GX schon eingeschaltet.
+Siehe [Victron GX direkt über Modbus TCP](docs/VICTRON_MODBUS.md).
 
 #### Geräte Seite für Seite
 
