@@ -588,6 +588,17 @@ class Plan(GuidedSetup):
         for words in ('Absenden', 'Seitenleiste unter **EOS Energiezentrale**', 'Keine Sorge: Es passiert noch nichts.'):
             self.assertIn(words, texts)
 
+    async def test_a_setup_that_is_done_at_once_still_shows_its_result(self):
+        result = await self.through_tariff(await self.until_site())
+
+        async def done_at_once(flow):
+            return {'valid': True, 'reasons': [], 'missing': []}
+        # Home Assistant hands the answer of a page on to the step after a progress that is done already: the
+        # result page would finish the setup without being shown.
+        with patch.object(ConfigFlow, 'setup_job', done_at_once):
+            result = await self.apply(result)
+        self.assertEqual((result['type'], result['step_id']), ('form', 'result'))
+
     async def test_a_dynamic_tariff_uses_the_exchange_price_with_surcharges(self):
         result = await self.through_tariff(await self.until_site(), 'dynamic')
         result = await self.apply(result)

@@ -594,7 +594,10 @@ class GuidedSetupMixin:
 
     async def async_step_apply(self, user_input=None):
         if self.apply_task is None:
-            self.apply_task = self.hass.async_create_task(self.setup_job(), 'eos_energiezentrale guided setup')
+            # Not started eagerly: a job that is done at once would skip the progress, and Home Assistant would
+            # hand the answer of the summary on to the result page, which then finishes unseen.
+            self.apply_task = self.hass.async_create_task(self.setup_job(), 'eos_energiezentrale guided setup',
+                                                          eager_start=False)
         if not self.apply_task.done():
             return self.async_show_progress(step_id='apply', progress_action='apply', progress_task=self.apply_task)
         try:
