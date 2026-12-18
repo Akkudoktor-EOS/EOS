@@ -24,7 +24,7 @@ import type {
   WeatherSection,
 } from '@/types/forecasts'
 import { isNumber, type Format } from '@/utils/format'
-import { DAY, medianStep, modeSpans, sampleAt, type Band, type Span } from '@/utils/forecastGeometry'
+import { DAY, medianStep, modeSpans, sampleAt, type Band, type Level, type Limits, type Span } from '@/utils/forecastGeometry'
 
 export const TAB_KEYS = ['overview', 'pv', 'load', 'price', 'battery', 'weather', 'heat'] as const
 export type TabKey = (typeof TAB_KEYS)[number]
@@ -71,6 +71,39 @@ export interface ChartGuide {
   readonly id: string
   readonly label: string
   readonly value: number
+  /** Written at the value axis in the colour of the line, e.g. "24 ct"; the line is then drawn dashed in that colour. */
+  readonly text?: string
+  readonly color?: string
+}
+
+/** The value axis of a card: a few labelled grid lines with their unit. */
+export interface ChartAxis {
+  /** Fixed grid lines, e.g. 0, 50 and 100 for a charge level; otherwise two or three round lines around the values. */
+  readonly ticks?: readonly number[]
+  /** The values are divided by this before they are written. */
+  readonly divisor: number
+  readonly unit: string
+}
+
+/** A value written directly at its mark in the chart, e.g. "2,9 kW um 12:15". */
+export interface ChartMark {
+  readonly id: string
+  readonly time: number
+  readonly value: number
+  readonly text: string
+  readonly color: string
+}
+
+/** The limits of the lower and the upper third of the bars and how the levels are named. */
+export interface ChartLevels extends Limits {
+  readonly labels: Readonly<Record<Level, string>>
+}
+
+/** The total or the range of a local day, written under the name of the day. */
+export interface DayNote {
+  /** The local day as `format.dayKey` gives it. */
+  readonly day: string
+  readonly text: string
 }
 
 export interface ChartMarker {
@@ -88,6 +121,12 @@ export interface ChartSpec {
   /** The axis includes zero, e.g. for power and energy. */
   readonly zero: boolean
   readonly marker: ChartMarker | null
+  /** Set for the cards of the overview: units at the value axis, hour marks and the marks below. */
+  readonly axis: ChartAxis | null
+  readonly marks: readonly ChartMark[]
+  /** Bars are coloured by these levels (price: lower, middle and upper third); null colours them all alike. */
+  readonly levels: ChartLevels | null
+  readonly notes: readonly DayNote[]
 }
 
 export interface Kpi {
@@ -154,7 +193,7 @@ export interface TimeWindow {
   readonly end: number
 }
 
-const COLOR = {
+export const COLOR = {
   solar: 'var(--solar)',
   house: 'var(--house)',
   price: 'var(--car)',
@@ -166,28 +205,28 @@ const COLOR = {
   accent: 'var(--accent)',
 } as const
 
-const present = <T>(items: readonly (T | null)[]): T[] => items.filter((item): item is T => item !== null)
-const clip = (points: readonly Point[] | null | undefined, window: TimeWindow): Point[] =>
+export const present = <T>(items: readonly (T | null)[]): T[] => items.filter((item): item is T => item !== null)
+export const clip = (points: readonly Point[] | null | undefined, window: TimeWindow): Point[] =>
   (points ?? []).filter(([time]) => time >= window.start && time < window.end)
 const kpi = (id: string, label: string, value: string, note: string | null = null): Kpi => ({ id, label, value, note })
 /** The value valid at `time`: that of the last sample at or before it. */
-const valueAt = (points: readonly Point[] | null | undefined, time: number): number | null => sampleAt(points ?? [], time, Infinity)?.[1] ?? null
+export const valueAt = (points: readonly Point[] | null | undefined, time: number): number | null => sampleAt(points ?? [], time, Infinity)?.[1] ?? null
 
-function signed(decimal: FormatDecimal, value: number, digits = 0): string {
+export function signed(decimal: FormatDecimal, value: number, digits = 0): string {
   const rounded = Number(value.toFixed(digits))
   return `${rounded > 0 ? '+' : rounded < 0 ? '−' : ''}${decimal(Math.abs(rounded), digits)}`
 }
 
 /** Today and tomorrow by name, other days by weekday. */
-function dayName(l: Labels, stamp: number, today: number): string {
+export function dayName(l: Labels, stamp: number, today: number): string {
   const offset = Math.round((stamp - today) / DAY)
   return offset === 0 ? l.t('forecasts.today') : offset === 1 ? l.t('forecasts.tomorrow') : l.format.date(stamp, { weekday: 'long' })
 }
 
-const shortDay = (l: Labels, stamp: number) => l.format.date(stamp, { weekday: 'short', day: 'numeric', month: 'numeric' })
-const clock = (l: Labels, stamp: number) => l.format.date(stamp, { hour: '2-digit', minute: '2-digit' })
+export const shortDay = (l: Labels, stamp: number) => l.format.date(stamp, { weekday: 'short', day: 'numeric', month: 'numeric' })
+export const clock = (l: Labels, stamp: number) => l.format.date(stamp, { hour: '2-digit', minute: '2-digit' })
 
-function chart(
+export function chart(
   id: string,
   title: string,
   parts: {
@@ -197,14 +236,31 @@ function chart(
     readonly guides?: readonly ChartGuide[]
     readonly zero?: boolean
     readonly marker?: ChartMarker | null
+    readonly axis?: ChartAxis | null
+    readonly marks?: readonly ChartMark[]
+    readonly levels?: ChartLevels | null
+    readonly notes?: readonly DayNote[]
   },
 ): ChartSpec | null {
   const series = present(parts.series)
   if (!series.length) return null
-  return { id, title, series, bands: parts.bands ?? [], spans: parts.spans ?? [], guides: parts.guides ?? [], zero: parts.zero ?? false, marker: parts.marker ?? null }
+  return {
+    id,
+    title,
+    series,
+    bands: parts.bands ?? [],
+    spans: parts.spans ?? [],
+    guides: parts.guides ?? [],
+    zero: parts.zero ?? false,
+    marker: parts.marker ?? null,
+    axis: parts.axis ?? null,
+    marks: parts.marks ?? [],
+    levels: parts.levels ?? null,
+    notes: parts.notes ?? [],
+  }
 }
 
-function series(
+export function series(
   id: string,
   label: string,
   color: string,
@@ -274,9 +330,9 @@ function comparisonTable(
   }
 }
 
-const watt = (l: Labels) => (value: number) => `${l.decimal(value, 0)} W`
-const percent = (l: Labels) => (value: number) => `${l.decimal(value, 0)} %`
-const degrees = (l: Labels) => (value: number) => `${l.decimal(value, 1)} °C`
+export const watt = (l: Labels) => (value: number) => `${l.decimal(value, 0)} W`
+export const percent = (l: Labels) => (value: number) => `${l.decimal(value, 0)} %`
+export const degrees = (l: Labels) => (value: number) => `${l.decimal(value, 1)} °C`
 
 function learningState(l: Labels, learning: PvLearning): string {
   return l.lookup(`forecasts.learning_${learning.state}`) ?? learning.message ?? learning.state
@@ -374,7 +430,7 @@ function loadTab(l: Labels, o: ForecastOverview, load: LoadSection, w: TimeWindo
 }
 
 /** Local hour of the day (0–23); a locale may add a suffix such as "Uhr" to the number. */
-const hourOf = (l: Labels, stamp: number): number => Number(/\d+/.exec(l.format.date(stamp, { hour: 'numeric', hourCycle: 'h23' }))?.[0] ?? 0)
+export const hourOf = (l: Labels, stamp: number): number => Number(/\d+/.exec(l.format.date(stamp, { hour: 'numeric', hourCycle: 'h23' }))?.[0] ?? 0)
 
 /** The price of every local hour as a grid of days and hours; hours after the published prices are estimates. */
 export function priceHeat(l: Labels, price: PriceSection, w: TimeWindow): PriceHeat | null {
@@ -465,15 +521,25 @@ function priceTab(l: Labels, o: ForecastOverview, price: PriceSection, w: TimeWi
   }
 }
 
-function batteryChart(l: Labels, section: BatterySection, entry: BatteryEntry, w: TimeWindow): ChartSpec | null {
+/** Length of a plan slot of a battery in ms. */
+export const slotOf = (section: BatterySection, entry: BatteryEntry): number =>
+  section.plan ? section.plan.slot_seconds * 1000 : medianStep((entry.modes ?? []).map(([time]): Point => [time, 0]))
+
+/** The plan modes of a battery as coloured time ranges: grid charging and forced discharging. */
+export function modeSpansOf(l: Labels, section: BatterySection, entry: BatteryEntry): ChartSpan[] {
   const { t } = l
-  const text = percent(l)
-  const slot = section.plan ? section.plan.slot_seconds * 1000 : medianStep((entry.modes ?? []).map(([time]): Point => [time, 0]))
+  const slot = slotOf(section, entry)
   const modes = entry.modes ?? []
-  const spans: ChartSpan[] = [
+  return [
     { id: 'mode-charge', label: t('forecasts.mode_forced_charge'), color: COLOR.battery, spans: modeSpans(modes, 'forced_charge', slot) },
     { id: 'mode-discharge', label: t('forecasts.mode_forced_discharge'), color: COLOR.heat, spans: modeSpans(modes, 'forced_discharge', slot) },
   ].filter(item => item.spans.length > 0)
+}
+
+function batteryChart(l: Labels, section: BatterySection, entry: BatteryEntry, w: TimeWindow): ChartSpec | null {
+  const { t } = l
+  const text = percent(l)
+  const spans = modeSpansOf(l, section, entry)
   return chart(`battery-${entry.battery_id}`, t('forecasts.chart_battery', { name: entry.battery_id }), {
     series: [
       series('soc-measured', t('forecasts.series_measured'), COLOR.ink, 'line', entry.measured, w, text),
@@ -671,19 +737,8 @@ function overviewTab(l: Labels, o: ForecastOverview, w: TimeWindow): TabBody {
   return {
     key: 'overview',
     kpis,
-    charts: present([
-      chart('ov-power', t('forecasts.chart_pv_load'), {
-        series: [
-          series('ov-pv', t('forecasts.tab_pv'), COLOR.solar, 'area', o.pv?.forecast, w, watt(l)),
-          series('ov-load', t('forecasts.tab_load'), COLOR.house, 'line', o.load?.forecast, w, watt(l)),
-        ],
-        zero: true,
-      }),
-      chart('ov-price', t('forecasts.chart_price'), {
-        series: [series('ov-price', t('forecasts.series_price'), COLOR.price, 'step', o.price?.price, w, value => format.price(value))],
-        zero: true,
-      }),
-    ]),
+    // The cards of the overview (utils/forecastCards.ts) take the place of the charts.
+    charts: [],
     tables: present([table]),
     heat: null,
   }

@@ -103,11 +103,15 @@ export interface Bar {
   readonly height: number
 }
 
-/** One bar per sample from the base line up (or down) to its value, `step` wide. */
-export function bars(points: readonly Point[], x: Scale, y: Scale, base: number, step: number): Bar[] {
+/**
+ * One bar per sample from the base line up (or down) to its value, `step` wide. The bars are one unit narrower
+ * than their slot, or with `gap` (a share of the slot) leave that much room, so many thin bars stay apart.
+ */
+export function bars(points: readonly Point[], x: Scale, y: Scale, base: number, step: number, gap?: number): Bar[] {
   return points.map(([time, value]) => {
     const top = y(value)
-    return { x: x(time), y: Math.min(top, base), width: Math.max(x(time + step) - x(time) - 1, 1), height: Math.abs(base - top) }
+    const slot = x(time + step) - x(time)
+    return { x: x(time), y: Math.min(top, base), width: gap === undefined ? Math.max(slot - 1, 1) : Math.max(slot * (1 - gap), 0.05), height: Math.abs(base - top) }
   })
 }
 
@@ -168,4 +172,82 @@ export function modeSpans(modes: readonly (readonly [number, string])[], mode: s
     else spans.push({ from: time, to })
   })
   return spans
+}
+
+export type Level = 'low' | 'mid' | 'high'
+
+export interface Limits {
+  readonly low: number
+  readonly high: number
+}
+
+/**
+ * The two limits that split the values into thirds: values up to `low` are the lower third, values from `high` on
+ * the upper third. Null when there are too few values or they do not differ.
+ */
+export function terciles(values: readonly number[]): Limits | null {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
+  const first = sorted[0]
+  const last = sorted[sorted.length - 1]
+  if (sorted.length < 3 || first === undefined || last === undefined || last - first < 1e-9) return null
+  const at = (share: number) => {
+    const position = (sorted.length - 1) * share
+    const index = Math.floor(position)
+    const below = sorted[index] ?? first
+    return below + ((sorted[index + 1] ?? below) - below) * (position - index)
+  }
+  return { low: at(1 / 3), high: at(2 / 3) }
+}
+
+export const levelOf = (value: number, limits: Limits): Level => (value <= limits.low ? 'low' : value >= limits.high ? 'high' : 'mid')
+
+/** The samples of each full hour as one sample with their mean; the time is the start of the hour. */
+export function hourlyMeans(points: readonly Point[]): Point[] {
+  const hours = new Map<number, { sum: number; count: number }>()
+  for (const [time, value] of points) {
+    const hour = Math.floor(time / HOUR) * HOUR
+    const known = hours.get(hour)
+    if (known) {
+      known.sum += value
+      known.count += 1
+    } else hours.set(hour, { sum: value, count: 1 })
+  }
+  return [...hours.entries()].sort(([a], [b]) => a - b).map(([hour, { sum, count }]): Point => [hour, sum / count])
+}
+
+/** The highest or the lowest sample in `[from, to)`, the earliest one when several are equal; null without samples. */
+export function extreme(points: readonly Point[], kind: 'max' | 'min', from = -Infinity, to = Infinity): Point | null {
+  let found: Point | null = null
+  for (const point of points) {
+    if (point[0] < from || point[0] >= to) continue
+    if (!found || (kind === 'max' ? point[1] > found[1] : point[1] < found[1])) found = point
+  }
+  return found
+}
+
+/**
+ * Hour marks inside `[start, end)`, none on midnight (the day names stand there): every 3 hours up to 2 days,
+ * every 6 up to 4 days, every 12 up to 6 days, and none for a longer window.
+ */
+export function hourTicks(start: number, end: number, hourOf: (stamp: number) => number): { time: number; hour: number }[] {
+  const days = (end - start) / DAY
+  const every = days <= 2 ? 3 : days <= 4 ? 6 : days <= 6 ? 12 : 0
+  if (!every) return []
+  const ticks: { time: number; hour: number }[] = []
+  for (let stamp = start; stamp < end; stamp += HOUR) {
+    const hour = hourOf(stamp)
+    if (hour !== 0 && hour % every === 0) ticks.push({ time: stamp, hour })
+  }
+  return ticks
+}
+
+/** Time ranges joined where one ends at the start of the next. */
+export function joinSpans(spans: readonly Span[]): Span[] {
+  const joined: Span[] = []
+  for (const span of [...spans].sort((a, b) => a.from - b.from)) {
+    const last = joined[joined.length - 1]
+    if (last && span.from <= last.to) joined[joined.length - 1] = { from: last.from, to: Math.max(last.to, span.to) }
+    else joined.push({ ...span })
+  }
+  return joined
 }

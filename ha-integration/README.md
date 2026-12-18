@@ -204,6 +204,17 @@ vergangenem Tag, um wie viel die Prognose danebenlag. Im Reiter Heizung stehen d
 nächste in EOS eingetragene Abwesenheit („Abwesend bis Fr. 18:00“) und, falls der letzte Planlauf keine
 Wärme geplant hat, der Grund dafür.
 
+Die Übersicht besteht aus einer Karte je Bereich (Strompreis, PV-Erzeugung, Verbrauch, Akku und Plan, Wetter,
+Heizung), jede mit einem Satz zur wichtigsten Aussage („Am günstigsten Samstag 0–14 Uhr (18–25 ct)“, „Bester
+Tag: Samstag“) und dem Wert von jetzt neben dem Titel. Die Achsen tragen Einheiten (1, 2, 3 kW; 0, 50, 100 %),
+darunter stehen Stundenmarken und die Wochentage; der höchste und der niedrigste Wert stehen mit Uhrzeit direkt
+am Punkt, nie an jedem. Der Strompreis steht als Stundenbalken in drei Stufen: günstig (unteres Drittel der
+gezeigten Stunden), mittel und teuer (oberes Drittel). Die beiden Grenzen sind als gestrichelte Linien mit ihrem
+Wert eingezeichnet; ändert sich der Preis nicht, gibt es keine Stufen. Unter jedem Tag stehen bei PV und
+Verbrauch die Tagessumme in kWh, beim Wetter die tiefste und die höchste Temperatur. Beim Akku zeigen
+farbige Abschnitte, wann aus dem Netz und wann mit PV geladen wird. Eine Karte erscheint nur, wenn EOS Daten
+dafür hat; die Diagramme der Reiter bleiben unverändert.
+
 Die Seite zeigt nur, was das eigene EOS liefert, und braucht nichts Besonderes: Eine Anlage mit nur
 einer PV-Prognose sieht die Übersicht und den PV-Reiter. Bereiche, die EOS nicht hat, bleiben als
 ausgegraute Reiter stehen; ein Klick nennt in einer Zeile den Grund, etwa „In EOS ist kein Akku
