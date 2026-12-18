@@ -77,6 +77,7 @@ class InverterProfile:
     dc_to_ac_efficiency: PrecomputedCurve
     ac_to_dc_efficiency: PrecomputedCurve
     power_derating: Optional[PrecomputedCurve] = None
+    standby_power_w: float = 0.0
 
     def dc_to_ac_efficiency_at(self, load_fraction: float) -> float:
         """Return the DC→AC efficiency at a load fraction."""
@@ -101,6 +102,7 @@ def compile_inverter_profile(document: "InverterProfileSettings") -> InverterPro
     derating = document.power_derating
     return InverterProfile(
         inverter_model=document.inverter_model,
+        standby_power_w=document.standby_power_w,
         nominal_power_w=document.nominal_power_w,
         max_ac_charge_power_w=document.max_ac_charge_power_w,
         ac_charge_limits_total_charge=document.ac_charge_limits_total_charge,
@@ -267,6 +269,19 @@ class InverterProfileSettings(ProfileBaseModel, ProfileDocument[InverterProfile]
         json_schema_extra={
             "description": "Model name of the inverter.",
             "examples": ["Generic hybrid inverter"],
+        },
+    )
+    standby_power_w: float = Field(
+        default=0.0,
+        ge=0,
+        allow_inf_nan=False,
+        json_schema_extra={
+            "description": (
+                "AC demand [W] of the idle inverter without PV generation or battery "
+                "transfer. Set to zero when included in the load forecast. Active "
+                "conversion losses are part of the efficiency curves."
+            ),
+            "examples": [0.0, 13.0],
         },
     )
     nominal_power_w: Optional[float] = Field(

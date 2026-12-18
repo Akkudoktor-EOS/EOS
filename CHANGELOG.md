@@ -34,6 +34,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Planning and control
 
+- Electric vehicles without a selected battery profile use `generic-ev`. Its AC charging
+  curve includes the on-board charger and depends on input watts across battery sizes.
+- The packaged `generic-hybrid` profile now counts 13 W during idle slots without PV.
+  Set `standby_power_w` to zero in a custom profile if the load forecast includes it.
+
 - **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
   frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
   ceiling is used, and a battery below its minimum no longer lowers the value of the others. The

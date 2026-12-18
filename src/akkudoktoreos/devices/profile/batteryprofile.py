@@ -106,7 +106,7 @@ class Units(ProfileBaseModel):
 class EfficiencyCurve(ProfileBaseModel):
     """Battery charge or discharge efficiency as a function of C-rate.
 
-    C-rate is based on the effective nominal battery capacity: the capacity
+    Unless the profile sets an efficiency reference capacity, C-rate uses the capacity
     configured on the device if set, else the nominal capacity of the profile.
     Efficiency is expressed as a fraction in the range (0, 1].
     """
@@ -440,6 +440,18 @@ class BatteryProfileSettings(ProfileBaseModel, ProfileDocument[BatteryProfile]):
         json_schema_extra={
             "description": "Nominal voltage, used to convert power to current.",
             "examples": [102.4],
+        },
+    )
+    efficiency_reference_capacity_wh: Optional[int] = Field(
+        default=None,
+        gt=0,
+        json_schema_extra={
+            "description": (
+                "Fixed reference capacity [Wh] for efficiency curves only. Multiply C-rate "
+                "by this value for the power in W, independent of installed pack size. "
+                "Useful for AC vehicle chargers. If omitted, use the installed capacity."
+            ),
+            "examples": [None, 50000],
         },
     )
     nominal_capacity_wh: Optional[float] = Field(

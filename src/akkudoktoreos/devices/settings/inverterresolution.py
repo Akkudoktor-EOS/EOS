@@ -100,6 +100,7 @@ class InverterOperatingParameters:
     ac_to_dc_efficiency_curve: tuple[tuple[float, float], ...]
     dc_to_ac_efficiency: float
     ac_to_dc_efficiency: float
+    standby_power_w: float = 0.0
 
 
 def _resolution_error(settings: "InverterCommonSettings", reason: str) -> InverterResolutionError:
@@ -236,6 +237,7 @@ def resolve_inverter_parameters(
         max_power_w=max_power_w,
         max_ac_charge_power_w=max_ac_charge_power_w,
         ac_charge_limits_total_charge=profile.ac_charge_limits_total_charge,
+        standby_power_w=profile.standby_power_w,
         dc_to_ac_efficiency_curve=dc_to_ac_curve,
         ac_to_dc_efficiency_curve=ac_to_dc_curve,
         dc_to_ac_efficiency=profile.dc_to_ac_efficiency_at(reference_power_w / nominal_power_w),

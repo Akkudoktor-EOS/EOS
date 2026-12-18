@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "inverter_model": "Inverter with the settings of EOS 0.4.0rc3 and earlier",
+  "nominal_power_w": null,
+  "max_ac_charge_power_w": null,
+  "ac_charge_limits_total_charge": false,
+  "standby_power_w": 0.0,
+  "dc_to_ac_efficiency": {
+    "description": "Former lossless default. The profile adjustment supplies the original curve or constant.",
+    "load_fraction": [0.0, 1.0],
+    "efficiency": [1.0, 1.0]
+  },
+  "ac_to_dc_efficiency": {
+    "description": "Former lossless default. The profile adjustment supplies the original constant.",
+    "load_fraction": [0.0, 1.0],
+    "efficiency": [1.0, 1.0]
+  },
+  "power_derating": {
+    "description": "Keep the temperature limits used before standby was added.",
+    "temperature_degC": [-25.0, 45.0, 60.0, 65.0],
+    "power_fraction": [1.0, 1.0, 0.6, 0.0]
+  }
+}

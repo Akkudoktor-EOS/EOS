@@ -281,6 +281,7 @@ class BatteryProfile:
     nominal_capacity_wh: Optional[float] = None
     full_charge_interval_days: Optional[float] = None
     full_charge_detect_percentage: int = 99
+    efficiency_reference_capacity_wh: Optional[int] = None
 
     def max_charge_crate(self, temperature_degC: float, soc_percent: float) -> Optional[float]:
         """Return the maximum charge limit at the given operating point.
@@ -622,6 +623,7 @@ def compile_battery_profile(
         charge_map=charge_map,
         discharge_map=discharge_map,
         nominal_capacity_wh=document.nominal_capacity_wh,
+        efficiency_reference_capacity_wh=document.efficiency_reference_capacity_wh,
         full_charge_interval_days=document.full_charge_interval_days,
         full_charge_detect_percentage=document.full_charge_detect_percentage,
     )

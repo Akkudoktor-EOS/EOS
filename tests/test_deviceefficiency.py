@@ -1,0 +1,173 @@
+"""Integration checks for AC vehicle charging and idle inverter energy."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.devices.devices import DevicesCommonSettings
+from akkudoktoreos.devices.models.inverter import InverterParams
+from akkudoktoreos.devices.models.storage import StorageParams
+from akkudoktoreos.devices.profile.inverterprofile import InverterProfileSettings
+from akkudoktoreos.devices.profile.profilestore import get_profile_store
+from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
+from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
+from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
+
+
+def problem_for(inverter: InverterParams, slots: int = 1) -> PlanningProblem:
+    """Return quarter-hour slots at 30 ct/kWh with no external demand."""
+    return PlanningProblem(
+        slot_duration_h=0.25,
+        pv_wh=np.zeros(slots),
+        load_wh=np.zeros(slots),
+        import_price_per_wh=np.full(slots, 0.0003),
+        feed_in_tariff_per_wh=np.zeros(slots),
+        inverters=(inverter,),
+    )
+
+
+class TestVehicleEfficiency:
+    """Use AC watts at the wallbox regardless of the pack size."""
+
+    @pytest.mark.parametrize("capacity", [40000, 80000])
+    def test_ac_to_pack_once(self, config_eos: ConfigEOS, capacity: int) -> None:
+        devices = DevicesCommonSettings.model_validate(
+            {
+                "batteries": {"house": {}},
+                "electric_vehicles": {
+                    "car": {
+                        "profile_adjustment": {
+                            "nominal_capacity_wh": capacity,
+                            "max_charge_power_w": 11000,
+                        }
+                    }
+                },
+            }
+        )
+        assert devices.batteries and devices.batteries["house"].battery_profile == "generic-lfp"
+        assert devices.electric_vehicles
+        car = devices.electric_vehicles["car"]
+        assert car.battery_profile == "generic-ev"
+        vehicle = car.to_storage_params(None, True, initial_soc_percentage=50, is_vehicle=True)
+        assert vehicle.capacity_wh == capacity
+        assert vehicle.charging_efficiency == pytest.approx(0.931)
+        problem = replace(
+            problem_for(InverterParams(10000, battery_index=None, ac_to_dc_efficiency=0.7), 4),
+            vehicles=(vehicle,),
+        )
+        plan = Plan.idle(problem)
+        power = np.array([0, 2300, 4100, 11000])
+        plan.vehicle_charge[0] = power / 11000
+        result = simulate(problem, plan)
+        assert result.grid_import_wh == pytest.approx(power / 4)
+        # One percent power grid in the compiled storage model.
+        assert result.charge_stored_wh[0] == pytest.approx(
+            power / 4 * [0, 0.858, 0.906, 0.931], abs=2
+        )
+        assert result.vehicle_loss_wh == pytest.approx(power / 4 - result.charge_stored_wh[0])
+        assert result.energy_balance_residual_wh == pytest.approx(np.zeros(4), abs=1e-8)
+
+    def test_explicit_profiles_and_constants_win(self, config_eos: ConfigEOS) -> None:
+        preset = BatteriesCommonSettings(device_id="typed")
+        devices = DevicesCommonSettings.model_validate(
+            {
+                "electric_vehicles": {
+                    "typed": preset,
+                    "custom": {"battery_profile": "custom"},
+                    "legacy": {"battery_profile": "legacy-flat"},
+                    "manual": {
+                        "profile_adjustment": {
+                            "nominal_capacity_wh": 62000,
+                            "charge_efficiency": 0.83,
+                        }
+                    },
+                }
+            }
+        )
+        cars = devices.electric_vehicles
+        assert cars and cars["typed"].battery_profile == "generic-ev"
+        assert preset.battery_profile == "generic-lfp"
+        update = devices.model_dump(exclude_unset=True, exclude_computed_fields=True)
+        assert "battery_profile" not in update["electric_vehicles"]["typed"]
+        assert update["electric_vehicles"]["custom"]["battery_profile"] == "custom"
+
+        assert cars["custom"].battery_profile == "custom"
+        fallback, _ = cars["custom"].resolve_operating_parameters_or_defaults(report=False)
+        assert fallback.profile is not None
+        assert fallback.profile.efficiency_reference_capacity_wh == 50000
+        assert cars["legacy"].battery_profile == "legacy-flat"
+        unit = cars["manual"].to_storage_params(
+            None, True, initial_soc_percentage=10, is_vehicle=True
+        )
+        assert unit.charging_efficiency == 0.83
+        assert unit.charging_efficiency_curve is None
+
+
+class TestInverterStandby:
+    """Check actual transfer, partial slots, independent units and the energy balance."""
+
+    def test_generic_and_partial_slot(self, config_eos: ConfigEOS) -> None:
+        inverter = InverterCommonSettings.model_validate(
+            {"device_id": "hybrid", "profile_adjustment": {"nominal_power_w": 6000}}
+        ).to_inverter_params()
+        assert inverter.standby_power_w == 13
+        problem = replace(
+            problem_for(inverter, 3), first_slot_fraction=0.5, pv_wh=np.array([0.0, 0.0, 100.0])
+        )
+        result = simulate(problem, Plan.idle(problem))
+        assert result.grid_import_wh == pytest.approx([1.625, 3.25, 0])
+        assert result.losses_wh == pytest.approx([1.625, 3.25, 0])
+        assert result.total_balance_eur == pytest.approx(4.875 * 0.0003)
+        assert result.energy_balance_residual_wh == pytest.approx(np.zeros(3), abs=1e-8)
+
+    def test_full_battery_stays_idle_despite_charge_request(self) -> None:
+        battery = StorageParams(capacity_wh=10000, initial_soc_pct=100)
+        idle = InverterParams(5000, battery_index=None)
+        problem = replace(
+            problem_for(idle),
+            batteries=(battery,),
+            inverters=(InverterParams(5000, standby_power_w=12),),
+        )
+        plan = Plan.idle(problem)
+        plan.battery_grid_charge[0, 0] = 1.0
+        result = simulate(problem, plan)
+        assert result.grid_import_wh[0] == pytest.approx(3)
+        assert result.battery_grid_charge_ac_wh[0, 0] == 0
+        assert result.energy_balance_residual_wh[0] == pytest.approx(0)
+
+    def test_profile_compatibility(self, config_eos: ConfigEOS) -> None:
+        document = get_profile_store().load(InverterProfileSettings, "generic-hybrid").model_dump()
+        document.pop("standby_power_w")
+        assert (
+            InverterProfileSettings.model_validate(document).compile_profile().standby_power_w == 0
+        )
+        for invalid in [-1, float("inf"), float("nan")]:
+            with pytest.raises(ValidationError):
+                InverterProfileSettings.model_validate({**document, "standby_power_w": invalid})
+
+    def test_active_and_idle_siblings(self) -> None:
+        battery = StorageParams(
+            capacity_wh=10000,
+            initial_soc_pct=50,
+            charging_efficiency=1.0,
+            discharging_efficiency=1.0,
+            max_charge_power_w=4000,
+            max_discharge_power_w=4000,
+        )
+        idle = InverterParams(5000, battery_index=None, standby_power_w=12)
+        active = InverterParams(5000, battery_index=0, standby_power_w=20)
+        problem = replace(
+            problem_for(idle, 3),
+            batteries=(battery,),
+            inverters=(idle, active),
+            load_wh=np.array([0.0, 500.0, 0.0]),
+        )
+        plan = Plan.idle(problem)
+        plan.battery_grid_charge[0, 0] = 1.0
+        result = simulate(problem, plan)
+        assert result.grid_import_wh == pytest.approx([1003, 3, 8])
+        assert result.losses_wh == pytest.approx([3, 3, 8])
+        assert result.energy_balance_residual_wh == pytest.approx(np.zeros(3), abs=1e-8)
