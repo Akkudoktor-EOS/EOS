@@ -1,5 +1,5 @@
 """Characteristic maps of EOS devices on the settings page: nothing is written while reading, a standard or shared
-profile is copied for the one device that edits it, and the read mode never saves."""
+profile is copied for the one device that edits it, and the read mode saves like the storage limits do."""
 import asyncio
 from copy import deepcopy
 from types import SimpleNamespace
@@ -223,13 +223,24 @@ class SavingTests(ProfileServiceCase):
         document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
         return document
 
-    async def test_the_read_mode_saves_nothing(self):
+    async def test_the_read_mode_saves_like_the_storage_limits(self):
         self.coordinator.app.armed = False
         overview = await self.ask(op='overview')
-        self.assertEqual((overview['writable'], overview['write_block']), (False, 'read_mode'))
+        self.assertEqual((overview['writable'], overview['write_block']), (True, None))
         answer = await self.save(self.edited(), name='bat_a-lfp')
-        self.assertEqual(answer, {'status': 'rejected', 'reason': 'read_mode'})
-        self.assertEqual(self.eos.writes(), [])
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'bat_a-lfp', 'created': True})
+        self.assertEqual(self.eos.devices['batteries']['bat_a']['battery_profile'], 'bat_a-lfp')
+
+    async def test_the_switch_can_bind_saving_to_the_control_of_devices(self):
+        self.coordinator.app.armed = False
+        with patch.object(module, 'WRITE_NEEDS_CONTROL', True):
+            overview = await self.ask(op='overview')
+            self.assertEqual((overview['writable'], overview['write_block']), (False, 'read_mode'))
+            answer = await self.save(self.edited(), name='bat_a-lfp')
+            self.assertEqual(answer, {'status': 'rejected', 'reason': 'read_mode'})
+            self.assertEqual(self.eos.writes(), [])
+            self.coordinator.app.armed = True
+            self.assertEqual((await self.save(self.edited(), name='bat_a-lfp'))['status'], 'saved')
 
     async def test_a_standard_profile_is_copied_for_the_one_device_that_edits_it(self):
         answer = await self.save(self.edited(), name='bat_a-lfp')
@@ -397,11 +408,13 @@ class HeatPumpTests(ProfileServiceCase):
         self.assertEqual(await self.service.async_request(values), {'status': 'rejected', 'reason': 'profile_changed'})
         self.assertEqual(self.eos.writes(), [])
 
-    async def test_the_read_mode_saves_nothing_for_a_heat_pump_either(self):
+    async def test_the_read_mode_saves_a_heat_pump_map_too_unless_the_switch_binds_it_to_control(self):
         values = await self.values(document=self.edited())
         self.coordinator.app.armed = False
-        self.assertEqual(await self.service.async_request(values), {'status': 'rejected', 'reason': 'read_mode'})
-        self.assertEqual(self.eos.writes(), [])
+        with patch.object(module, 'WRITE_NEEDS_CONTROL', True):
+            self.assertEqual(await self.service.async_request(values), {'status': 'rejected', 'reason': 'read_mode'})
+            self.assertEqual(self.eos.writes(), [])
+        self.assertEqual((await self.service.async_request(values))['status'], 'saved')
 
 
 class VehicleStandardTests(ProfileServiceCase):

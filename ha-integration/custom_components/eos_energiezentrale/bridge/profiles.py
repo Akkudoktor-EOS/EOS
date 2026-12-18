@@ -4,8 +4,8 @@ and heat pumps, and save an edited map.
 The browser never talks to EOS. This service reads and writes through the integration's EOS connection, under the
 work lock like every other EOS request. Reading never changes anything. Saving changes only the device it was
 asked for: a profile that another device uses, or that EOS ships, is copied under a new name that only this device
-gets. Saving is possible only while the integration controls devices (``WRITE_NEEDS_CONTROL``); in read mode the
-page lets people try changes but does not store them.
+gets. Like the storage limits, a map can be saved in the read mode too; ``WRITE_NEEDS_CONTROL`` makes saving depend
+on the integration controlling devices, in which case the page lets people try changes but does not store them.
 """
 import asyncio
 from functools import partial
@@ -21,8 +21,9 @@ from ..energy.eos.profile_maps import (
 from ..energy.sdk.issues import failure_details
 
 _LOGGER = logging.getLogger(__name__)
-# Whether saving a map needs the integration to control devices (the opposite of the read mode).
-WRITE_NEEDS_CONTROL = True
+# Whether saving a map needs the integration to control devices. It does not: EOS configuration, such as the
+# storage limits, may be saved in the read mode as well, and Energiezentrale users often run in it.
+WRITE_NEEDS_CONTROL = False
 OPERATIONS = ('overview', 'document', 'save')
 # A document of a profile is far smaller; this only stops absurd requests.
 MAX_DOCUMENT_BYTES = 400_000
@@ -233,7 +234,7 @@ class ProfileService:
 
     @property
     def writable(self):
-        """Saving is possible while the integration controls devices; the read mode only shows."""
+        """Saving is possible; with ``WRITE_NEEDS_CONTROL`` only while the integration controls devices."""
         return not WRITE_NEEDS_CONTROL or bool(getattr(self.coordinator.app, 'armed', False))
 
     async def async_request(self, values):

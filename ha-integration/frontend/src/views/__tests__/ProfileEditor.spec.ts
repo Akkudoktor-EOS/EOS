@@ -139,7 +139,7 @@ describe('characteristic map editor', () => {
     expect(asDoc(state.documents.battery['mine']?.doc)['charge_efficiency']?.['efficiency']).toEqual([0.97, 0.96, 0.94])
   })
 
-  it('allow edits in read mode but not saving', async () => {
+  it('allow edits but not saving when the backend binds saving to the control of devices', async () => {
     const state = freshState()
     state.writable = false
     const { $, type, click, saves, text, messages } = await open(state)

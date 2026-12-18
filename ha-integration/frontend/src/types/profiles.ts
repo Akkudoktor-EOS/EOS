@@ -63,7 +63,7 @@ export interface Overview {
   readonly heat_pump_presets?: readonly string[]
   /** The packaged standard profile of electric vehicles, null for an EOS that does not ship one yet. */
   readonly vehicle_standard?: string | null
-  /** Saving is possible; false in the read mode. */
+  /** Saving is possible. Only false when the backend binds saving to the control of devices (`WRITE_NEEDS_CONTROL`). */
   readonly writable?: boolean
   readonly write_block?: string | null
 }

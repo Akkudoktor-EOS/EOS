@@ -1051,10 +1051,10 @@ Geräte, die das bisherige Profil weiter nutzen. Ein eigenes Profil, das nur die
 **Abbrechen** verwirft die Änderungen. Beim Öffnen und beim Wechsel der Ansicht wird nichts geschrieben; ungespeicherte
 Änderungen bleiben beim Wechsel zwischen Einstellungsbereichen erhalten, ein Gerätewechsel fragt vorher.
 
-Im **Lesemodus** lassen sich Änderungen ausprobieren, aber nicht speichern; ein Hinweis sagt das. Das unterscheidet diese Ansicht
-von den Speichergrenzen oben, die auch im Lesemodus gespeichert werden: Ein Kennfeld ändert die Rechnung von EOS für alle
-Läufe, deshalb braucht es die Freigabe der Steuerung. (Eine Konstante `WRITE_NEEDS_CONTROL` in `bridge/profiles.py` stellt
-das um.) Fehlt eine Funktion in EOS, steht sie in `docs/EOS_COMPATIBILITY.md`.
+Gespeichert wird wie bei den Speichergrenzen oben auch im **Lesemodus**: Es ändert die Konfiguration von EOS, nicht die
+Steuerung der Geräte. Beachten Sie, dass ein Kennfeld die Rechnung von EOS für alle folgenden Läufe ändert. (Eine Konstante
+`WRITE_NEEDS_CONTROL` in `bridge/profiles.py` kann das Speichern an die Freigabe der Steuerung binden; dann lassen sich
+Änderungen im Lesemodus nur ausprobieren.) Fehlt eine Funktion in EOS, steht sie in `docs/EOS_COMPATIBILITY.md`.
 
 ## YAML-Beispiele
 
