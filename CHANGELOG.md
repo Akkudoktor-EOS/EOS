@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `PUT /v1/config/{path}` answer 500 when an unexpected exception occurs. Before,
   `PUT /v1/resource/status` and the two configuration routes answered 400 for every exception.
   `GET /pvforecast` answered 404 when EOS could not read the forecast.
+- `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
+  it answered 404.
 
 ## 0.4.1
 
