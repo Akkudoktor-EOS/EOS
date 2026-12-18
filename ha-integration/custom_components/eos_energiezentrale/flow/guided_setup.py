@@ -119,13 +119,16 @@ def answers_from(loaded, location, stored=None):
     answers['planes'] = [guided.plane(row.get('name') or f'PV {index}', row['peakpower'], row['surface_azimuth'], row['surface_tilt'])
                          for index, row in enumerate(draft.get('planes') or (), 1)
                          if all(isinstance(row.get(key), (int, float)) for key in ('peakpower', 'surface_azimuth', 'surface_tilt'))]
-    price = draft.get('price_provider') if draft.get('price_provider') != 'keep' else current.get('elecprice')
+    # Without a price source in EOS the draft only holds what the setup of EOS would start with
+    # (exchange price, 30 ct, 8.2 ct, 5000 kWh): nobody chose that, so it is not shown as an answer.
+    price = (draft.get('price_provider') if draft.get('price_provider') != 'keep' else current.get('elecprice')
+             ) if current.get('elecprice') else None
     if price == 'ElecPriceEnergyCharts':
         answers['tariff'] = {'kind': 'dynamic', 'bidding_zone': draft.get('bidding_zone') or 'DE-LU',
                              'fee_ct': draft.get('fee_ct') or 0.0, 'vat_percent': draft.get('vat_percent', 19)}
     elif price == 'ElecPriceTibber':
         answers['tariff'] = {'kind': 'tibber', 'home_id': ''}
-    elif draft.get('price_zones'):
+    elif price and draft.get('price_zones'):
         zones = draft['price_zones']
         answers['tariff'] = (timed_from_zones(zones) if len(zones) > 1 else None) or {
             'kind': 'fixed', **({'price_ct': zones[0]['price_ct']} if isinstance(zones[0].get('price_ct'), (int, float)) else {})}
@@ -134,11 +137,13 @@ def answers_from(loaded, location, stored=None):
         answers['feedin'] = {'kind': 'market', 'source': 'smard' if feedin == 'FeedInTariffSMARD' else 'energycharts',
                              'bidding_zone': draft.get('feedin_bidding_zone') or 'DE-LU',
                              'fee_ct': round(draft.get('feedin_fee_ct') or 0, 2)}
-    elif isinstance(draft.get('feedin_ct'), (int, float)):
+    elif feedin and isinstance(draft.get('feedin_ct'), (int, float)):
         answers['feedin'] = ({'kind': 'none'} if feedin == 'FeedInTariffFixed' and draft['feedin_ct'] == 0
                              else {'kind': 'fixed', 'price_ct': round(draft['feedin_ct'], 2)})
-    if isinstance(draft.get('annual_kwh'), (int, float)) and draft['annual_kwh'] > 0:
+    if current.get('load') and isinstance(draft.get('annual_kwh'), (int, float)) and draft['annual_kwh'] > 0:
         answers['annual_kwh'] = draft['annual_kwh']
+    if isinstance(loaded.get('inverter_power_w'), (int, float)) and loaded['inverter_power_w'] > 0:
+        answers['inverter_kw'] = round(loaded['inverter_power_w'] / 1000, 2)
     stored = stored_answers(stored)
     # A fixed price with the time-variable grid fee comes back from EOS as zones: the stored answers
     # hold the price without it, so it is not added twice.
@@ -189,6 +194,13 @@ def decimal(language, text):
     return re.sub(r'(?<=\d)\.(?=\d)', ',', text) if language[:2] in ('de', 'es') else text
 
 
+def named(template, name, **values):
+    """A summary line without its kind when the name already says it: 'E-Auto: 60 kWh', not 'E-Auto E-Auto: …'."""
+    kind = template.partition('{name}')[0]
+    line = template.format(name=name, **values)
+    return line[len(kind):] if kind.strip() and kind.strip().casefold() in name.casefold() else line
+
+
 def planes_text(language, planes):
     """The planes in plain words: '6 kWp nach Osten, 3,8 kWp nach Westen' (file access: executor)."""
     texts = option_texts(language, 'summary_text')
@@ -235,6 +247,8 @@ class GuidedSetupMixin:
         adding = bool(getattr(self, 'adding_plane', False))
         if user_input is not None:
             kwp = user_input.get('kwp')
+            if not adding:
+                self.answers['inverter_kw'] = float(user_input['inverter_kw']) if user_input.get('inverter_kw') else None
             if user_input.get('replace'):
                 planes.clear()
             if kwp in (None, ''):
@@ -262,8 +276,12 @@ class GuidedSetupMixin:
         fields = {vol.Optional('kwp', description={'suggested_value': given['kwp']} if given.get('kwp') else {}):
                   number(0, 1000, 0.1, 'kWp'),
                   vol.Required('direction', default=given.get('direction', 'south')): choice(DIRECTIONS, 'direction'),
-                  vol.Required('tilt', default=given.get('tilt', 30)): number(0, 90, 1, '°'),
-                  vol.Required('more', default=False): selector.BooleanSelector()}
+                  vol.Required('tilt', default=given.get('tilt', 30)): number(0, 90, 1, '°')}
+        if not getattr(self, 'adding_plane', False):
+            # The rated power is a fixed number of the type plate, not a reading: asked here, never as an entity.
+            fields[vol.Optional('inverter_kw', **suggest(given.get('inverter_kw') or self.answers.get('inverter_kw')))] = (
+                number(0.1, 1000, 0.1, 'kW'))
+        fields[vol.Required('more', default=False)] = selector.BooleanSelector()
         if planes and self.rerun and not getattr(self, 'adding_plane', False):
             fields[vol.Required('replace', default=False)] = selector.BooleanSelector()
         language = flow_language(self)
@@ -567,9 +585,15 @@ class GuidedSetupMixin:
         words = await self.hass.async_add_executor_job(tariff_text, language, self.answers)
         texts = await self.hass.async_add_executor_job(option_texts, language, 'summary_text')
         planes = self.answers['planes']
-        lines = [texts['line_site'].format(location=f"{self.answers['latitude']:.2f}° / {self.answers['longitude']:.2f}°",
-                                           annual_kwh=self.answers['annual_kwh']),
-                 texts['line_pv'].format(pv=await self.hass.async_add_executor_job(planes_text, language, planes))
+        pv = await self.hass.async_add_executor_job(planes_text, language, planes) if planes else ''
+        here = (round(self.answers['latitude'], 4), round(self.answers['longitude'], 4)) == (
+            round(self.hass.config.latitude, 4), round(self.hass.config.longitude, 4))
+        lines = [texts['line_site'].format(
+                     location=texts['location_ha'] if here
+                     else f"{self.answers['latitude']:.2f}° / {self.answers['longitude']:.2f}°",
+                     annual_kwh=self.answers['annual_kwh']),
+                 texts['line_pv'].format(pv=texts['pv_inverter'].format(pv=pv, kw=f"{self.answers['inverter_kw']:g}")
+                                         if self.answers.get('inverter_kw') else pv)
                  if planes else texts['line_no_pv'],
                  *self.device_lines(texts),
                  texts['line_tariff'].format(tariff=words['tariff'])]
@@ -974,12 +998,12 @@ class FirstSetupDevicesMixin:
                 factory = REGISTRIES['battery'].get(data.get('plugin'))
                 style = current_style(factory, data.get('parameters') or {}) if factory is not None else None
                 key = 'device_storage_observe' if style is not None and style.key == 'observe' else 'device_storage'
-                lines.append(texts[key].format(name=subentry.title, size=f"{data.get('capacity_wh', 0) / 1000:g}"))
+                lines.append(named(texts[key], subentry.title, size=f"{data.get('capacity_wh', 0) / 1000:g}"))
             elif subentry.subentry_type == VEHICLE:
                 key = 'device_vehicle_none' if data.get('wallbox_type', 'none') == 'none' else 'device_vehicle'
-                lines.append(texts[key].format(name=subentry.title, size=f"{data.get('capacity_wh', 0) / 1000:g}"))
+                lines.append(named(texts[key], subentry.title, size=f"{data.get('capacity_wh', 0) / 1000:g}"))
             else:
-                lines.append(texts['device_appliance'].format(name=subentry.title))
+                lines.append(named(texts['device_appliance'], subentry.title))
         return lines
 
     def resource_names(self, resource):

@@ -51,13 +51,15 @@
           "direction": "¿Hacia dónde miran los módulos?",
           "tilt": "Inclinación del tejado (°)",
           "more": "Tengo otra superficie de tejado",
-          "replace": "Sustituir las superficies anteriores"
+          "replace": "Sustituir las superficies anteriores",
+          "inverter_kw": "Potencia nominal del inversor (kW, opcional)"
         },
         "data_description": {
           "kwp": "kWp es la potencia de los módulos a pleno sol. Está en la factura o en la ficha técnica, p. ej. 9,8. Si no: número de módulos × vatios por módulo ÷ 1000.",
           "direction": "Con un tejado este-oeste, introduce cada lado como una superficie propia.",
           "tilt": "Tejado plano unos 10°, tejado inclinado normal 30–45°. Si no lo sabes: 30.",
-          "more": "La página siguiente pregunta entonces por esa superficie."
+          "more": "La página siguiente pregunta entonces por esa superficie.",
+          "inverter_kw": "Un número fijo de la placa o de la ficha técnica, p. ej. 8; no es una medición. Si no lo sabes, deja el campo vacío: se usa el tamaño de la instalación solar."
         }
       },
       "tariff": {
@@ -2597,13 +2599,15 @@
           "direction": "¿Hacia dónde miran los módulos?",
           "tilt": "Inclinación del tejado (°)",
           "more": "Tengo otra superficie de tejado",
-          "replace": "Sustituir las superficies anteriores"
+          "replace": "Sustituir las superficies anteriores",
+          "inverter_kw": "Potencia nominal del inversor (kW, opcional)"
         },
         "data_description": {
           "kwp": "kWp es la potencia de los módulos a pleno sol. Está en la factura o en la ficha técnica, p. ej. 9,8. Si no: número de módulos × vatios por módulo ÷ 1000.",
           "direction": "Con un tejado este-oeste, introduce cada lado como una superficie propia.",
           "tilt": "Tejado plano unos 10°, tejado inclinado normal 30–45°. Si no lo sabes: 30.",
-          "more": "La página siguiente pregunta entonces por esa superficie."
+          "more": "La página siguiente pregunta entonces por esa superficie.",
+          "inverter_kw": "Un número fijo de la placa o de la ficha técnica, p. ej. 8; no es una medición. Si no lo sabes, deja el campo vacío: se usa el tamaño de la instalación solar."
         }
       },
       "tariff": {
@@ -3646,7 +3650,9 @@
         "house_house_entity": "consumo de la casa «{name}»",
         "line_house": "Mediciones de la casa: {values}",
         "line_house_dashboard": "Mediciones de la casa del panel de energía: {values}",
-        "line_house_none": "Mediciones de la casa: ninguna; EOS calcula con el consumo anual. Puedes introducirlas después en «Configurar»."
+        "line_house_none": "Mediciones de la casa: ninguna; EOS calcula con el consumo anual. Puedes introducirlas después en «Configurar».",
+        "pv_inverter": "{pv}, inversor {kw} kW",
+        "location_ha": "como en Home Assistant"
       }
     },
     "grid_fee_module": {

@@ -24,7 +24,7 @@ from .configuration import APPLIANCE, VEHICLE, device_identifier
 
 HUB_NAME = 'EOS Energiezentrale'
 HUB_MANUFACTURER = 'Community'
-HUB_MODEL = 'Akkudoktor EOS energy controller'
+HUB_MODEL = 'Energiemanager für Akkudoktor-EOS'
 # Entities of the storage (or storage group) and of the vehicle control. Everything else describes the
 # whole site and stays on the hub.
 STORAGE_KEYS = frozenset({
@@ -113,9 +113,13 @@ def plugin_name(registry, identifier):
     return getattr(info, 'name', None)
 
 
+# Plain model of the wallbox whose plugin name says little on a device card.
+WALLBOX_MODELS = {'generic': 'Wallbox über Home Assistant'}
+
+
 def wallbox_model(identifier):
     """A vehicle without its own wallbox ("none") has no model."""
-    return None if identifier == 'none' else plugin_name(WALLBOX_DRIVERS, identifier)
+    return None if identifier == 'none' else WALLBOX_MODELS.get(identifier) or plugin_name(WALLBOX_DRIVERS, identifier)
 
 
 def site_options(app):

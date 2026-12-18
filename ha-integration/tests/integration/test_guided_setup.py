@@ -501,10 +501,10 @@ class Plan(GuidedSetup):
     async def test_a_new_site_ends_with_a_valid_plan_and_says_which_device_is_in_it(self):
         result = await self.through_tariff(await self.until_site(), devices=('storage', 'vehicle', 'appliance'))
         self.assertEqual(result['description_placeholders']['summary'].split('\n'), [
-            '- Zuhause: 4500 kWh im Jahr, Standort 48,10° / 11,60°',
+            '- Zuhause: 4500 kWh im Jahr, Standort: wie in Home Assistant eingestellt',
             '- Solaranlage: 8,5 kWp nach Süd, 4 kWp nach West',
             '- Speicher Keller: 10,2 kWh, nur anzeigen',
-            '- E-Auto E-Auto: 60 kWh, mit Wallbox',
+            '- E-Auto: 60 kWh, mit Wallbox',
             '- Haushaltsgerät Spülmaschine',
             '- Strompreis: Festpreis, 32,5 ct/kWh',
             '- Netzentgelt nach §14a: Nein',
@@ -816,6 +816,44 @@ class Questions(GuidedSetup):
         self.assertEqual(result['errors'], {'price_ct': 'price_needed'})
         result = await self.step(result, {'kind': 'dynamic'})
         self.assertIsNone(suggested(form_fields(result)['fee_ct'][0]))
+
+    def test_what_eos_would_only_start_with_is_not_shown_as_an_answer(self):
+        """A fresh EOS has no price source: its draft (exchange price, 30 ct, 8.2 ct, 5000 kWh, 10 kW) is nobody's choice."""
+        from custom_components.eos_energiezentrale.flow.guided_setup import answers_from
+        location = {'latitude': 48.1, 'longitude': 11.6}
+        draft = {'price_provider': 'ElecPriceEnergyCharts', 'price_zones': [{'start': '00:00', 'price_ct': 30}],
+                 'feedin_ct': 8.2, 'annual_kwh': 5000, 'inverter_power_w': 10000}
+        fresh = answers_from({'draft': draft, 'current_providers': {}}, location)
+        self.assertEqual((fresh['tariff'], fresh['feedin'], fresh['annual_kwh'], fresh.get('inverter_kw')),
+                         ({'kind': 'fixed'}, {'kind': 'fixed'}, 4000, None))
+        chosen = answers_from({'draft': {**draft, 'price_provider': 'keep'}, 'inverter_power_w': 8000, 'current_providers': {
+            'elecprice': 'ElecPriceEnergyCharts', 'load': 'LoadAkkudoktor', 'feedintariff': 'FeedInTariffFixed'}}, location)
+        self.assertEqual((chosen['tariff']['kind'], chosen['feedin'], chosen['annual_kwh'], chosen['inverter_kw']),
+                         ('dynamic', {'kind': 'fixed', 'price_ct': 8.2}, 5000, 8))
+
+    def test_the_rated_power_of_the_inverter_is_a_number_and_else_the_size_of_the_solar_system(self):
+        planes = [guided.plane('PV 1', 6, 90, 30), guided.plane('PV 2', 3.8, 270, 30)]
+        answers = {'latitude': 48.1, 'longitude': 11.6, 'planes': planes, 'tariff': {'kind': 'fixed', 'price_ct': 30},
+                   'feedin': {'kind': 'none'}, 'grid_fee': {'module': 'none'}}
+        loaded = {'draft': {'inverter_power_w': 10000}, 'providers': {}}
+        self.assertEqual(guided.fill_draft(loaded, {**answers, 'inverter_kw': 8})['inverter_power_w'], 8000)
+        self.assertEqual(guided.fill_draft(loaded, answers)['inverter_power_w'], 9800)
+        # An inverter EOS already has keeps its power when nothing is entered; without PV nothing is derived.
+        self.assertEqual(guided.fill_draft({**loaded, 'inverter_power_w': 10000}, answers)['inverter_power_w'], 10000)
+        self.assertEqual(guided.fill_draft(loaded, {**answers, 'planes': []})['inverter_power_w'], 10000)
+
+    async def test_the_solar_page_asks_the_rated_power_once_and_the_summary_names_it(self):
+        result = await self.step(await self.until_site(), {'location': {'latitude': 48.1, 'longitude': 11.6},
+                                                           'annual_kwh': 4500})
+        self.assertEqual(result['step_id'], 'pv')
+        self.assertIsNone(suggested(form_fields(result)['inverter_kw'][0]))
+        result = await self.step(result, {'kwp': 8.5, 'direction': 'south', 'tilt': 35, 'inverter_kw': 8, 'more': True})
+        self.assertNotIn('inverter_kw', form_fields(result))
+        result = await self.step(result, {'kwp': 4, 'direction': 'west', 'tilt': 20, 'more': False})
+        flow = self.manager._progress[result['flow_id']]
+        self.assertEqual(flow.answers['inverter_kw'], 8)
+        self.assertIn('- Solaranlage: 8,5 kWp nach Süd, 4 kWp nach West, Wechselrichter 8 kW',
+                      (await flow.summary_placeholders())['summary'].split('\n'))
 
     async def test_price_zone_and_vat_follow_the_country_of_home_assistant(self):
         for country, expected in (('AT', ('AT', 20)), ('DE', ('DE-LU', 19)), (None, ('DE-LU', 19))):

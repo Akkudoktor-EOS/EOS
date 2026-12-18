@@ -51,13 +51,15 @@
           "direction": "Wohin zeigen die Module?",
           "tilt": "Dachneigung (°)",
           "more": "Ich habe noch eine weitere Dachfläche",
-          "replace": "Bisherige Flächen ersetzen"
+          "replace": "Bisherige Flächen ersetzen",
+          "inverter_kw": "Nennleistung des Wechselrichters (kW, optional)"
         },
         "data_description": {
           "kwp": "kWp ist die Leistung der Module bei voller Sonne. Steht auf der Rechnung oder im Datenblatt, z. B. 9,8. Sonst: Anzahl Module × Watt je Modul ÷ 1000.",
           "direction": "Bei einem Ost-West-Dach trägst du jede Seite als eigene Fläche ein.",
           "tilt": "Flachdach etwa 10°, normales Schrägdach 30–45°. Weißt du es nicht: 30.",
-          "more": "Dann fragt die nächste Seite nach dieser Fläche."
+          "more": "Dann fragt die nächste Seite nach dieser Fläche.",
+          "inverter_kw": "Eine feste Zahl vom Typenschild oder aus dem Datenblatt, z. B. 8 – kein Messwert. Weißt du sie nicht, lass das Feld leer: Dann gilt die Größe der Solaranlage."
         }
       },
       "tariff": {
@@ -2597,13 +2599,15 @@
           "direction": "Wohin zeigen die Module?",
           "tilt": "Dachneigung (°)",
           "more": "Ich habe noch eine weitere Dachfläche",
-          "replace": "Bisherige Flächen ersetzen"
+          "replace": "Bisherige Flächen ersetzen",
+          "inverter_kw": "Nennleistung des Wechselrichters (kW, optional)"
         },
         "data_description": {
           "kwp": "kWp ist die Leistung der Module bei voller Sonne. Steht auf der Rechnung oder im Datenblatt, z. B. 9,8. Sonst: Anzahl Module × Watt je Modul ÷ 1000.",
           "direction": "Bei einem Ost-West-Dach trägst du jede Seite als eigene Fläche ein.",
           "tilt": "Flachdach etwa 10°, normales Schrägdach 30–45°. Weißt du es nicht: 30.",
-          "more": "Dann fragt die nächste Seite nach dieser Fläche."
+          "more": "Dann fragt die nächste Seite nach dieser Fläche.",
+          "inverter_kw": "Eine feste Zahl vom Typenschild oder aus dem Datenblatt, z. B. 8 – kein Messwert. Weißt du sie nicht, lass das Feld leer: Dann gilt die Größe der Solaranlage."
         }
       },
       "tariff": {
@@ -3630,7 +3634,7 @@
         "plane": "{kwp} kWp nach {direction}",
         "planes_so_far": "Schon eingetragen: {planes}.",
         "planes_none": "Noch ist keine Dachfläche eingetragen.",
-        "line_site": "Zuhause: {annual_kwh} kWh im Jahr, Standort {location}",
+        "line_site": "Zuhause: {annual_kwh} kWh im Jahr, Standort: {location}",
         "line_pv": "Solaranlage: {pv}",
         "line_no_pv": "Keine Solaranlage",
         "line_tariff": "Strompreis: {tariff}",
@@ -3646,7 +3650,9 @@
         "house_house_entity": "Hausverbrauch „{name}“",
         "line_house": "Messwerte des Hauses: {values}",
         "line_house_dashboard": "Messwerte des Hauses aus dem Energie-Dashboard: {values}",
-        "line_house_none": "Messwerte des Hauses: keine; EOS rechnet mit dem Jahresverbrauch. Du kannst sie später unter „Konfigurieren“ eintragen."
+        "line_house_none": "Messwerte des Hauses: keine; EOS rechnet mit dem Jahresverbrauch. Du kannst sie später unter „Konfigurieren“ eintragen.",
+        "pv_inverter": "{pv}, Wechselrichter {kw} kW",
+        "location_ha": "wie in Home Assistant eingestellt"
       }
     },
     "grid_fee_module": {
@@ -5714,10 +5720,10 @@
     },
     "vehicle": {
       "initiate_flow": {
-        "user": "Fahrzeug hinzufügen",
-        "reconfigure": "Fahrzeug"
+        "user": "E-Auto hinzufügen",
+        "reconfigure": "E-Auto"
       },
-      "entry_type": "Fahrzeug",
+      "entry_type": "E-Auto",
       "step": {
         "user": {
           "title": "E-Auto: Eckdaten",
@@ -5731,7 +5737,7 @@
           }
         },
         "reconfigure": {
-          "title": "Fahrzeug",
+          "title": "E-Auto",
           "description": "Was willst du ändern?",
           "menu_options": {
             "basics": "Eckdaten",

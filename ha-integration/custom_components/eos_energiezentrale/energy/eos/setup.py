@@ -398,6 +398,8 @@ class EOSSetup:
             return {'draft': draft, 'providers': options, 'tibber_token_stored': bool(stored_token),
                     'profiles': {'battery': self.profiles('battery'), 'inverter': self.profiles('inverter')},
                     'current_providers': {key: current.get(key, {}).get('provider') for key in (*PROVIDERS, 'feedintariff')},
+                    # None without an inverter in EOS: the draft then only holds the starting value.
+                    'inverter_power_w': inverter.get('effective_nominal_power_w'),
                     'ha_location': location}
 
     def build(self, draft, current, hardware, layout='genetic'):

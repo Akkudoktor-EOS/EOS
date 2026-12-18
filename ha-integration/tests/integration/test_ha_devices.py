@@ -106,7 +106,7 @@ class SingleWallbox(DeviceCase):
         await self.setup(coordinator)
         hub = self.device(self.entry.entry_id)
         self.assertEqual((hub.name, hub.manufacturer, hub.model, hub.via_device_id),
-                         ('EOS Energiezentrale', 'Community', 'Akkudoktor EOS energy controller', None))
+                         ('EOS Energiezentrale', 'Community', 'Energiemanager für Akkudoktor-EOS', None))
         storage, vehicle = self.device(self.key('storage_primary')), self.device(self.key('vehicle'))
         self.assertEqual((storage.name, storage.model, storage.via_device_id),
                          ('Fronius GEN24 / BYD', 'Fronius GEN24 / BYD', hub.id))

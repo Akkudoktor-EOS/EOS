@@ -225,6 +225,11 @@ def fill_draft(loaded, answers):
     draft['planes'] = [{**row, 'source': ''} for row in planes]
     if planes:
         draft['pv_provider'] = provider(providers.get('pvforecast', []), 'PVForecastAkkudoktor')
+    if answers.get('inverter_kw'):
+        draft['inverter_power_w'] = round(float(answers['inverter_kw']) * 1000)
+    elif planes and not loaded.get('inverter_power_w'):
+        # No inverter in EOS yet and no rated power given: as large as the solar system, so its yield is not cut.
+        draft['inverter_power_w'] = max(1000, round(sum(float(row['peakpower']) for row in planes) * 1000))
     tariff = answers['tariff']
     if tariff['kind'] in ('fixed', 'timed'):
         # Gross prices: EOS adds no fees on top.

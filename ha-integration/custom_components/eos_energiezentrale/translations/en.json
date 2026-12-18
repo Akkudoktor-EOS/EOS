@@ -51,13 +51,15 @@
           "direction": "Which way do the modules face?",
           "tilt": "Roof pitch (°)",
           "more": "I have another roof area",
-          "replace": "Replace the areas entered so far"
+          "replace": "Replace the areas entered so far",
+          "inverter_kw": "Rated power of the inverter (kW, optional)"
         },
         "data_description": {
           "kwp": "kWp is the power of the modules in full sun. It is on the invoice or data sheet, e.g. 9.8. Otherwise: number of modules × watts per module ÷ 1000.",
           "direction": "With an east-west roof you enter each side as its own area.",
           "tilt": "Flat roof about 10°, a usual pitched roof 30–45°. If you do not know: 30.",
-          "more": "The next page then asks for that area."
+          "more": "The next page then asks for that area.",
+          "inverter_kw": "A fixed number from the type plate or the data sheet, e.g. 8 – not a reading. If you do not know it, leave the field empty: the size of the solar system is used."
         }
       },
       "tariff": {
@@ -2597,13 +2599,15 @@
           "direction": "Which way do the modules face?",
           "tilt": "Roof pitch (°)",
           "more": "I have another roof area",
-          "replace": "Replace the areas entered so far"
+          "replace": "Replace the areas entered so far",
+          "inverter_kw": "Rated power of the inverter (kW, optional)"
         },
         "data_description": {
           "kwp": "kWp is the power of the modules in full sun. It is on the invoice or data sheet, e.g. 9.8. Otherwise: number of modules × watts per module ÷ 1000.",
           "direction": "With an east-west roof you enter each side as its own area.",
           "tilt": "Flat roof about 10°, a usual pitched roof 30–45°. If you do not know: 30.",
-          "more": "The next page then asks for that area."
+          "more": "The next page then asks for that area.",
+          "inverter_kw": "A fixed number from the type plate or the data sheet, e.g. 8 – not a reading. If you do not know it, leave the field empty: the size of the solar system is used."
         }
       },
       "tariff": {
@@ -3646,7 +3650,9 @@
         "house_house_entity": "home consumption \"{name}\"",
         "line_house": "Measurements of the home: {values}",
         "line_house_dashboard": "Measurements of the home from the energy dashboard: {values}",
-        "line_house_none": "Measurements of the home: none; EOS works with the yearly consumption. You can enter them later under \"Configure\"."
+        "line_house_none": "Measurements of the home: none; EOS works with the yearly consumption. You can enter them later under \"Configure\".",
+        "pv_inverter": "{pv}, inverter {kw} kW",
+        "location_ha": "as set in Home Assistant"
       }
     },
     "grid_fee_module": {
