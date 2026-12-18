@@ -193,6 +193,23 @@ Auto. Der bisherige Leistungsverlauf ist über **Verlauf & Diagramme** erreichba
 </details>
 
 <details>
+<summary><strong>Prognosen: Was EOS erwartet und wie gut es stimmte</strong></summary>
+
+Die Seite **Prognosen** (Menüpunkt neben der Übersicht) zeigt Prognose, Messung und Plan nebeneinander:
+PV-Erzeugung mit den gelernten Korrekturen, Verbrauch mit üblicher Schwankung, den Strompreis (als
+Diagramm und als Stundenraster mit der günstigsten Stunde jedes Tages; später als geschätzt
+gekennzeichnete Stunden sind schraffiert), den Akku mit Plan und Netzladefenster, das Wetter und den
+Heizplan. Der Rückblick lässt sich auf einen, drei oder sieben Tage stellen; Tabellen zeigen je
+vergangenem Tag, um wie viel die Prognose danebenlag. Bereiche, für die EOS keine Daten hat, werden
+nicht angezeigt.
+
+Die Daten liefert der EOS-Endpunkt `GET /v1/prediction/overview`. Die Integration liest sie im Backend
+und hält die Antwort fünf Minuten vor; der Browser spricht nie selbst mit EOS. Ein EOS ohne diesen
+Endpunkt führt zu einem Hinweis auf der Seite, alles andere funktioniert wie bisher.
+
+</details>
+
+<details>
 <summary><strong>Auswertung: Verbrauch, Herkunft und Kosten</strong></summary>
 
 Jede Auswertung hat Tag/Monat/Jahr, eine Kernaussage, vier Kennzahlen, den Verlauf

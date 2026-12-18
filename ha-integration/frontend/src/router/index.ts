@@ -1,5 +1,5 @@
 /**
- * Hash routes of the panel (#overview, #battery, #car/<id>, #usage/<key>, …). The panel lives in an
+ * Hash routes of the panel (#overview, #forecasts, #battery, #car/<id>, #usage/<key>, …). The panel lives in an
  * iframe of Home Assistant, so the address hash is its whole navigation state.
  */
 import { onBeforeUnmount, shallowRef, type ShallowRef } from 'vue'
@@ -10,6 +10,7 @@ export type Page =
   | { readonly name: 'overview'; readonly edit?: boolean }
   | { readonly name: 'device'; readonly device: DeviceKey }
   | { readonly name: 'pv' }
+  | { readonly name: 'forecasts' }
   | { readonly name: 'notices' }
   | { readonly name: 'appliances' }
   | { readonly name: 'settings' }
@@ -20,7 +21,7 @@ export interface ResolvedRoute {
   readonly key: string
   readonly page: Page
   /** Navigation entry to highlight. */
-  readonly section: 'overview' | 'car' | 'appliances' | 'notices' | 'settings'
+  readonly section: 'overview' | 'forecasts' | 'car' | 'appliances' | 'notices' | 'settings'
 }
 
 /** What the routes depend on: which consumers exist and which vehicles are configured. */
@@ -72,12 +73,12 @@ export function resolveRoute(hash: string, context: RouteContext): ResolvedRoute
   const route = (key: string, page: Page): ResolvedRoute => ({
     key,
     page,
-    section: page.name === 'settings' || page.name === 'notices' || page.name === 'appliances' ? page.name : key === 'car' || key.startsWith('car/') ? 'car' : 'overview',
+    section: page.name === 'settings' || page.name === 'notices' || page.name === 'appliances' || page.name === 'forecasts' ? page.name : key === 'car' || key.startsWith('car/') ? 'car' : 'overview',
   })
   if (requested.startsWith('usage/') && reportAvailable(context, requested.slice(6))) return route(requested, { name: 'usage', report: requested.slice(6) })
   if (DEVICES.has(requested) && consumerEnabled(context, requested)) return route(requested, { name: 'device', device: requested as DeviceKey })
   if (knownVehicle(context, requested)) return route(requested, { name: 'device', device: 'car' })
-  if (requested === 'pv' || requested === 'notices' || requested === 'appliances' || requested === 'settings') return route(requested, { name: requested })
+  if (requested === 'pv' || requested === 'notices' || requested === 'appliances' || requested === 'forecasts' || requested === 'settings') return route(requested, { name: requested })
   // The start page in arrangement mode (Settings → Overview or the button on the page).
   if (requested === 'overview/edit') return route(requested, { name: 'overview', edit: true })
   return route('overview', { name: 'overview' })

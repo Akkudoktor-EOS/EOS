@@ -26,6 +26,9 @@ onBeforeUnmount(() => observer?.disconnect())
       <a href="#overview" data-route="overview" :aria-current="section === 'overview' ? 'page' : undefined">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11 12 4l9 7M5 10v10h14V10" /></svg><span>{{ t('nav.overview') }}</span>
       </a>
+      <a href="#forecasts" data-route="forecasts" :aria-current="section === 'forecasts' ? 'page' : undefined">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4v16h16M8 15l4-4 3 3 5-6" /></svg><span>{{ t('nav.forecasts') }}</span>
+      </a>
       <a v-if="car" href="#car" data-route="car" :aria-current="section === 'car' ? 'page' : undefined">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 17H2v-5l3-2 2.5-5h7L18 10l3 1.5V17h-2M8 17h8" /><circle cx="6" cy="17" r="2" /><circle cx="18" cy="17" r="2" /></svg><span>{{ t('nav.car') }}</span>
       </a>

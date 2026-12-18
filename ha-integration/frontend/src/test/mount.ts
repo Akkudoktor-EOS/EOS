@@ -6,6 +6,7 @@ import { createApp, defineComponent, h, shallowRef, triggerRef, type App, type C
 import { HOST, SNAPSHOT } from '@/composables/useHost'
 import { CAR_STORE, createCarStore } from '@/stores/car'
 import { createDeviceStore, DEVICE_STORE, parseDeviceRoute } from '@/stores/device'
+import { createForecastsStore, FORECASTS_STORE } from '@/stores/forecasts'
 import { createOverviewStore, OVERVIEW_STORE } from '@/stores/overview'
 import { createPvWeatherStore, PV_WEATHER_STORE } from '@/stores/pvWeather'
 import { createSettingsStore, SETTINGS_STORE, type SettingsSnapshot } from '@/stores/settings'
@@ -18,6 +19,7 @@ import type { Notice, StatusSnapshot } from '@/types/status'
 import NavBadge from '@/components/status/NavBadge.vue'
 import StatusArea from '@/components/status/StatusArea.vue'
 import DevicePageView from '@/views/DevicePageView.vue'
+import ForecastsView from '@/views/ForecastsView.vue'
 import NoticesView from '@/views/NoticesView.vue'
 import AppliancesView from '@/views/AppliancesView.vue'
 import OverviewView from '@/views/OverviewView.vue'
@@ -105,6 +107,31 @@ export function mountPvWeather(context: TestContext, id: string) {
       close()
       snapshot.value = context.getSnapshot()
       ;(app = createApp(PvWeatherView).provide(HOST, host).provide(SNAPSHOT, snapshot).provide(PV_WEATHER_STORE, store)).mount(target(id))
+    },
+    /** A panel refresh: the app always receives a new snapshot, even with unchanged values. */
+    update() {
+      snapshot.value = context.getSnapshot()
+      triggerRef(snapshot)
+    },
+    close,
+  }
+}
+
+/** Forecasts page: open() mounts a fresh visit, update() follows a refresh, close() leaves. */
+export function mountForecasts(context: TestContext, id: string) {
+  const host = hostOf(context)
+  const snapshot = shallowRef<PanelSnapshot>(context.getSnapshot())
+  const store = createForecastsStore(host, snapshot)
+  let app: App | null = null
+  const close = () => {
+    app?.unmount()
+    app = null
+  }
+  return {
+    open() {
+      close()
+      snapshot.value = context.getSnapshot()
+      ;(app = createApp(ForecastsView).provide(HOST, host).provide(SNAPSHOT, snapshot).provide(FORECASTS_STORE, store)).mount(target(id))
     },
     /** A panel refresh: the app always receives a new snapshot, even with unchanged values. */
     update() {

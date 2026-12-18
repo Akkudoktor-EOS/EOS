@@ -10,6 +10,7 @@ import { APP_STORE, type AppStore } from '@/stores/app'
 import { CAR_STORE, createCarStore } from '@/stores/car'
 import { createDeviceStore, DEVICE_STORE, parseDeviceRoute } from '@/stores/device'
 import { createOverviewStore, OVERVIEW_STORE } from '@/stores/overview'
+import { createForecastsStore, FORECASTS_STORE } from '@/stores/forecasts'
 import { createPvWeatherStore, PV_WEATHER_STORE } from '@/stores/pvWeather'
 import { createSettingsStore, SETTINGS_STORE, type SettingsSnapshot } from '@/stores/settings'
 import { createStatusStore, STATUS_STORE } from '@/stores/status'
@@ -21,6 +22,7 @@ import type { Report } from '@/types/usage'
 import { buildVersion } from '@/utils/reload'
 import AppliancesView from '@/views/AppliancesView.vue'
 import DevicePageView from '@/views/DevicePageView.vue'
+import ForecastsView from '@/views/ForecastsView.vue'
 import NoticesView from '@/views/NoticesView.vue'
 import OverviewView from '@/views/OverviewView.vue'
 import PvWeatherView from '@/views/PvWeatherView.vue'
@@ -60,6 +62,7 @@ provide(OVERVIEW_STORE, overview)
 provide(DEVICE_STORE, device)
 provide(CAR_STORE, car)
 provide(PV_WEATHER_STORE, createPvWeatherStore(host, snapshot))
+provide(FORECASTS_STORE, createForecastsStore(host, snapshot))
 provide(USAGE_STORE, usage)
 provide(SETTINGS_STORE, settings)
 
@@ -85,10 +88,10 @@ const planLink = (event: MouseEvent) => {
   if ((event.target as Element | null)?.closest?.('.plan-link[href="#car"]')) car.scrollToPlan.value = true
 }
 
-// A device or PV page that fails to render becomes a browser notice; the rest of the panel stays usable.
+// A device, PV or forecasts page that fails to render becomes a browser notice; the rest of the panel stays usable.
 onErrorCaptured(error => {
   const name = page.value.name
-  if (name === 'device' || name === 'pv') {
+  if (name === 'device' || name === 'pv' || name === 'forecasts') {
     console.error('EOS UI view failed', error instanceof Error ? error.name : 'Error')
     app.viewFailure.value = name
   } else app.fail('view', error)
@@ -122,6 +125,9 @@ onBeforeUnmount(() => {
         <section v-else-if="page.name === 'pv'" id="pv">
           <div class="d-head"><a class="back" href="#overview">{{ host.t('nav.back') }}</a></div>
           <div id="pv-view"><PvWeatherView v-if="app.viewFailure.value !== 'pv'" /></div>
+        </section>
+        <section v-else-if="page.name === 'forecasts'" id="forecasts">
+          <div id="forecasts-view"><ForecastsView v-if="app.viewFailure.value !== 'forecasts'" /></div>
         </section>
         <UsageView v-else-if="page.name === 'usage'" :key="page.report" :report-key="page.report" :tick="now" />
         <section v-else-if="page.name === 'notices'" id="notices">

@@ -1,0 +1,190 @@
+/**
+ * Backend answer of the `forecast_overview` action: the overview EOS prepared (GET /v1/prediction/overview)
+ * and the status of reading it. Every section is null when EOS has no data for it.
+ */
+
+/** `[unix ms, value]`; the time is the start of the interval the value is valid for. */
+export type Point = readonly [number, number]
+
+export const OVERVIEW_STATUSES = ['available', 'unsupported', 'unavailable'] as const
+export type OverviewStatus = (typeof OVERVIEW_STATUSES)[number]
+export type ViewStatus = OverviewStatus | 'loading'
+
+export interface Accuracy {
+  readonly mean_abs_error: number
+  /** Forecast minus measurement; positive means too high. */
+  readonly bias: number
+  readonly samples: number
+  readonly mean_measured: number
+}
+
+export interface DayEnergy {
+  readonly day: number
+  readonly forecast_kwh: number
+  readonly without_learning_kwh?: number | null
+  /** False when the forecast does not cover every hour of the day. */
+  readonly complete: boolean
+}
+
+export interface PvFactor {
+  readonly name: string
+  readonly gain: number
+  readonly days?: number | null
+  readonly curtailed: boolean
+}
+
+export interface PvLead {
+  readonly lead_minutes: number
+  readonly without_learning_w?: number | null
+  readonly with_learning_w?: number | null
+}
+
+export interface PvLearning {
+  readonly state: string
+  readonly message?: string | null
+  readonly training_days?: number | null
+  readonly minimum_training_days?: number | null
+  readonly metrics_window_days?: number | null
+  readonly factors: readonly PvFactor[]
+  readonly leads: readonly PvLead[]
+}
+
+export interface PvSection {
+  readonly forecast: readonly Point[]
+  readonly forecast_without_learning?: readonly Point[] | null
+  readonly measured?: readonly Point[] | null
+  readonly daily: readonly DayEnergy[]
+  readonly measured_today_kwh?: number | null
+  readonly accuracy?: Accuracy | null
+  readonly accuracy_without_learning?: Accuracy | null
+  readonly learning?: PvLearning | null
+}
+
+export interface LoadSection {
+  readonly forecast: readonly Point[]
+  /** `[unix ms, low, high]` in watts. */
+  readonly band?: readonly (readonly [number, number, number])[] | null
+  readonly measured?: readonly Point[] | null
+  readonly daily: readonly DayEnergy[]
+  readonly measured_today_kwh?: number | null
+  readonly accuracy?: Accuracy | null
+}
+
+export interface PriceDay {
+  readonly day: number
+  readonly lowest: number
+  readonly lowest_at: number
+  readonly highest: number
+  readonly highest_at: number
+  readonly mean: number
+}
+
+export interface PriceBand {
+  readonly time: number
+  readonly p10: number
+  readonly p25: number
+  readonly p50: number
+  readonly p75: number
+  readonly p90: number
+  readonly point: number
+}
+
+export interface PriceSection {
+  readonly unit: string
+  readonly price: readonly Point[]
+  readonly now?: number | null
+  readonly feed_in?: readonly Point[] | null
+  readonly grid_fee?: readonly Point[] | null
+  readonly band?: readonly PriceBand[] | null
+  readonly estimated_from?: number | null
+  readonly estimate_beyond_horizon?: readonly Point[] | null
+  readonly daily: readonly PriceDay[]
+}
+
+export interface BatteryEntry {
+  readonly battery_id: string
+  readonly measured?: readonly Point[] | null
+  readonly planned?: readonly Point[] | null
+  /** `[unix ms, mode]` per plan slot, e.g. `forced_charge`. */
+  readonly modes?: readonly (readonly [number, string])[] | null
+  readonly current?: number | null
+  readonly min_soc?: number | null
+  readonly max_soc?: number | null
+  readonly grid_charge_from?: number | null
+  readonly grid_charge_until?: number | null
+}
+
+export interface PlanFigures {
+  readonly generated_at: number
+  readonly slot_seconds: number
+  readonly horizon_hours: number
+  readonly grid_import_kwh?: number | null
+  readonly total_costs_amt: number
+}
+
+export interface BatterySection {
+  readonly batteries: readonly BatteryEntry[]
+  readonly plan?: PlanFigures | null
+}
+
+export interface WeatherSection {
+  readonly temperature_forecast?: readonly Point[] | null
+  readonly temperature_measured?: readonly Point[] | null
+  readonly clouds?: readonly Point[] | null
+  readonly irradiation?: readonly Point[] | null
+  readonly accuracy?: Accuracy | null
+}
+
+export interface HeatZone {
+  readonly zone_id: string
+  readonly source_id?: string | null
+  readonly room_measured?: readonly Point[] | null
+  readonly room_target: readonly Point[]
+  readonly power_planned?: readonly Point[] | null
+  readonly power_measured?: readonly Point[] | null
+  readonly presence?: readonly Point[] | null
+  /** `[unix ms, probability in %, extra electric power in W]`. */
+  readonly defrost?: readonly (readonly [number, number, number])[] | null
+}
+
+export interface HeatSection {
+  readonly zones: readonly HeatZone[]
+}
+
+export interface DayEnergyComparison {
+  readonly forecast_kwh: number
+  readonly measured_kwh: number
+  readonly mean_abs_error_w: number
+  readonly bias_w: number
+  readonly samples: number
+}
+
+export interface DayComparison {
+  readonly day: number
+  readonly pv?: DayEnergyComparison | null
+  readonly pv_without_learning?: DayEnergyComparison | null
+  readonly load?: DayEnergyComparison | null
+  readonly temperature?: { readonly mean_abs_error_k: number; readonly bias_k: number; readonly samples: number } | null
+}
+
+export interface ForecastOverview {
+  readonly generated_at: number
+  /** Time zone of the location; days start at its midnight. */
+  readonly timezone: string
+  readonly start: number
+  readonly end: number
+  readonly today: number
+  readonly pv?: PvSection | null
+  readonly load?: LoadSection | null
+  readonly price?: PriceSection | null
+  readonly battery?: BatterySection | null
+  readonly weather?: WeatherSection | null
+  readonly heat?: HeatSection | null
+  readonly days: readonly DayComparison[]
+}
+
+export interface ForecastAnswer {
+  readonly status: string
+  readonly overview: ForecastOverview | null
+  readonly fetched_at: string | null
+}
