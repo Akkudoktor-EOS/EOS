@@ -1739,6 +1739,56 @@ class TestStoragePowerCurves:
                 [value * factor for _, value in profile_curve]
             )
             assert len({round(value, 6) for _, value in curve}) > 1
+        # The efficiencies of the snapshot are those of the scaled curves at the rated power.
+        assert parameters.charging_efficiency == pytest.approx(
+            parameters.charging_efficiency_curve[-1][1]
+        )
+        assert parameters.discharging_efficiency == pytest.approx(
+            parameters.discharging_efficiency_curve[-1][1]
+        )
+
+    def test_the_efficiency_of_the_snapshot_follows_the_scaled_curve(self, make_profiled_settings):
+        """The losses grow with the power: at the rated power the efficiency is below the adjustment.
+
+        The simulation and the values planned with (reserve, terminal value) then agree.
+        """
+        falling = make_profile(
+            charge_efficiency=make_curve([0.1, 0.5, 1.0], [0.98, 0.96, 0.92]),
+            discharge_efficiency=make_curve([0.1, 0.5], [0.98, 0.94]),
+        )
+        settings = make_profiled_settings(
+            falling,
+            profile_adjustment={
+                "nominal_capacity_wh": 10000,
+                "charge_efficiency": 0.95,
+                "discharge_efficiency": 0.90,
+            },
+        )
+        parameters = storage_params(settings)
+        assert parameters.charging_efficiency == pytest.approx(
+            parameters.charging_efficiency_curve[-1][1]
+        )
+        assert parameters.discharging_efficiency == pytest.approx(
+            parameters.discharging_efficiency_curve[-1][1]
+        )
+        # Rated charge power 0.5 C: 0.96 of the profile, where its highest value is 0.98.
+        assert parameters.charging_efficiency == pytest.approx(0.95 * 0.96 / 0.98)
+
+    def test_an_efficiency_of_1_stays_constant(self, make_profiled_settings, full_profile):
+        """A battery without losses has no shape to keep."""
+        settings = make_profiled_settings(
+            full_profile,
+            profile_adjustment={
+                "nominal_capacity_wh": 10000,
+                "charge_efficiency": 1.0,
+                "discharge_efficiency": 1.0,
+            },
+        )
+        parameters = storage_params(settings)
+        assert parameters.charging_efficiency_curve is None
+        assert parameters.discharging_efficiency_curve is None
+        assert parameters.charging_efficiency == 1.0
+        assert parameters.discharging_efficiency == 1.0
 
     def test_an_efficiency_of_the_adjustment_stays_constant_on_a_flat_profile(self):
         """The profile of former settings has no shape to keep: the efficiency is constant."""
