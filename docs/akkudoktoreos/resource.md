@@ -438,7 +438,9 @@ discharged storage systems in the
 [HTW Berlin Stromspeicher-Inspektion 2024](https://solar.htw-berlin.de/wp-content/uploads/HTW-Stromspeicher-Inspektion-2024.pdf#page=34).
 This is a system average. Replace it with the measured AC consumption for your inverter.
 If the load forecast already includes this demand, set it to **0 W** in your profile.
-Older profile documents without this field retain zero standby consumption.
+Older profile documents without this field retain zero standby consumption. Inverters
+migrated from pre-profile configurations use `inverter/legacy-flat`, which keeps their
+original efficiency settings and adds no standby load.
 
 EOS ships the profile `generic-hybrid` with typical efficiencies of a hybrid inverter, no nominal
 power (set `profile_adjustment.nominal_power_w`) and full power up to 45 °C. EOS evaluates the
