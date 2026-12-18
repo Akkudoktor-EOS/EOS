@@ -606,6 +606,11 @@ describe('characteristic map editor', () => {
       expect($<HTMLInputElement>('[name="standby_power_w"]')?.value).toBe('13')
       expect(text('[data-standby-note]')).toBe(messages['profiles.standby_note'])
       expect(messages['profiles.standby_note']).toContain('13 W')
+      // The note calls the 13 W an estimate and says 0 W is right if the house load already holds the consumption, in every language.
+      for (const [code, word] of [['de', 'Schätzung'], ['en', 'estimate'], ['es', 'estimación']] as const) {
+        expect(languagePack(code).messages['profiles.standby_note']).toContain(word)
+        expect(languagePack(code).messages['profiles.standby_note']).toContain('0 W')
+      }
       await type('[name="standby_power_w"]', '0', 'input')
       expect($('[data-dirty]')).not.toBeNull()
       expect($<HTMLInputElement>('[name="profile_name"]')?.value).toBe('inv_a-generic-hybrid')
@@ -638,6 +643,157 @@ describe('characteristic map editor', () => {
       expect(text('[data-single-estimate]')).toBe(messages['profiles.single_estimate_constant']!.replace('{value}', '91 %'))
       expect($('[data-estimate-header]')).toBeNull()
       expect(text('[data-curve="charge_efficiency"] .series-legend')).toContain(messages['profiles.legend_constant']!.replace('{value}', '91 %'))
+    })
+  })
+
+  describe('a curve the person draws', () => {
+    // The car has 94 % stored for charging; the second car has none.
+    const carState = () => {
+      const state = freshState()
+      state.vehicleStandard = 'generic-ev'
+      state.documents.battery['generic-ev'] = { source: 'package', doc: packaged('battery', 'generic-ev') }
+      state.devices = [
+        rows.battery('ev1', 'generic-ev', { charge_efficiency: 0.94, discharge_efficiency: 0.9 }, 'electric_vehicle', { nominal_capacity_wh: 60000, max_charge_power_w: 11000, max_discharge_power_w: 0 }),
+        rows.battery('ev2', 'generic-ev', {}, 'electric_vehicle', { nominal_capacity_wh: 40000, max_charge_power_w: 7400, max_discharge_power_w: 0 }),
+      ]
+      return state
+    }
+    const inverterState = (overrides: Record<string, number>) => {
+      const state = freshState()
+      state.documents.inverter['generic-hybrid'] = { source: 'package', doc: packaged('inverter', 'generic-hybrid') }
+      state.devices = [rows.inverter('inv_a', 'generic-hybrid', overrides)]
+      return state
+    }
+
+    it('apply as drawn: no known value for that direction, the document and the other direction untouched', async () => {
+      const state = carState()
+      const { $, text, type, click, saves, settle, backend, messages } = await open(state)
+      await type(curveInput('charge_efficiency', 'y', 1), '90')
+      await settle()
+      // The value of the drawn direction is off the page and the field is locked, with the reason; the other direction keeps its value.
+      expect($<HTMLInputElement>('[name="single_charge_efficiency"]')?.disabled).toBe(true)
+      expect($<HTMLInputElement>('[name="single_charge_efficiency"]')?.value).toBe('')
+      expect(text('[data-single="charge_efficiency"] [data-single-measured]')).toBe(messages['profiles.single_measured'])
+      expect($('[data-single="charge_efficiency"] [data-single-hint]')).toBeNull()
+      expect($('[data-single="charge_efficiency"] [data-single-remove]')).toBeNull()
+      expect($('[data-curve="charge_efficiency"] [data-estimate-header]')).toBeNull()
+      expect($<HTMLInputElement>('[name="single_discharge_efficiency"]')?.value).toBe('90')
+      expect($<HTMLInputElement>('[name="single_discharge_efficiency"]')?.disabled).toBe(false)
+      // The profile keeps scaling the other direction: its estimate and hint are those of before.
+      expect(text('[data-single="discharge_efficiency"] [data-single-hint]')).toBe(messages['profiles.single_hint_scaled'])
+      const estimate = backend.calls.filter(call => call['op'] === 'estimate').at(-1)
+      expect(estimate).toMatchObject({ values: { discharge_efficiency: 0.9 } })
+      expect(asDoc(estimate?.['document'])['scale_efficiency_curves']).toBe(true)
+      await click('[data-save]')
+      // The copy keeps the flag of the profile and holds the drawn point as drawn; the device loses the value of the drawn direction only.
+      const document = asDoc(saves()[0]?.['document'])
+      expect(document['scale_efficiency_curves']).toBe(true)
+      expect(document['charge_efficiency']?.['efficiency']).toEqual([0.8, 0.9, 0.906, 0.931])
+      expect(saves()[0]).not.toHaveProperty('set')
+      expect(state.devices[0]?.overrides).toEqual({ discharge_efficiency: 0.9 })
+      expect(state.documents.battery['generic-ev']?.doc).toEqual(packaged('battery', 'generic-ev'))
+      // One plain sentence says what happened to the known value.
+      expect(text('[data-profiles-message]')).toBe(`${messages['profiles.saved_copy']!.replace('{profile}', 'ev1-generic-ev')} ${messages['profiles.saved_values_removed']}`)
+      // Later a value for the drawn direction would scale the measured points again: the page warns before it is saved.
+      expect($('[data-single="charge_efficiency"] [data-single-double]')).toBeNull()
+      await type('[name="single_charge_efficiency"]', '93', 'input')
+      expect(text('[data-single="charge_efficiency"] [data-single-double]')).toBe(messages['profiles.single_double'])
+    })
+
+    it('leave the other direction and the flag alone also for a profile that does not scale', async () => {
+      const state = carState()
+      state.documents.battery['generic-ev'] = { source: 'package', doc: { ...packaged('battery', 'generic-ev'), scale_efficiency_curves: false } }
+      const { $, text, type, click, saves, settle, messages } = await open(state)
+      expect(text('[data-single="discharge_efficiency"] [data-single-hint]')).toBe(messages['profiles.single_hint_constant'])
+      await type(curveInput('charge_efficiency', 'y', 1), '90')
+      await settle()
+      expect($<HTMLInputElement>('[name="single_charge_efficiency"]')?.disabled).toBe(true)
+      expect($<HTMLInputElement>('[name="single_discharge_efficiency"]')?.value).toBe('90')
+      expect(text('[data-single="discharge_efficiency"] [data-single-hint]')).toBe(messages['profiles.single_hint_constant'])
+      await click('[data-save]')
+      expect(asDoc(saves()[0]?.['document'])['scale_efficiency_curves']).toBe(false)
+      expect(state.devices[0]?.overrides).toEqual({ discharge_efficiency: 0.9 })
+      expect(text('[data-profiles-message]')).toContain(messages['profiles.saved_values_removed']!)
+    })
+
+    it('leave a car without a known value alone and keep the values when only the name or the standby power changes', async () => {
+      const { $, type, click, saves, settle } = await open(carState())
+      await click('[data-device="electric_vehicle:ev2"]')
+      await type(curveInput('charge_efficiency', 'y', 1), '90')
+      await settle()
+      expect($('[data-single="charge_efficiency"] [data-single-measured]')).not.toBeNull()
+      await click('[data-save]')
+      expect(asDoc(saves()[0]?.['document'])['scale_efficiency_curves']).toBe(true)
+      expect(saves()[0]).not.toHaveProperty('set')
+      const home = await open(inverterState({ dc_to_ac_efficiency: 0.96 }))
+      await home.type('[name="standby_power_w"]', '0', 'input')
+      await home.click('[data-save]')
+      // The curves were not drawn: the profile scales as before and the value stays.
+      expect(asDoc(home.saves()[0]?.['document'])['scale_efficiency_curves']).toBe(true)
+      expect(home.state.devices[0]?.overrides).toEqual({ dc_to_ac_efficiency: 0.96 })
+      expect($('[data-single-measured]')).toBeNull()
+    })
+
+    it('not take a value for a drawn direction, drop one that was typed before, and bring both back when the curve is as before', async () => {
+      const { $, text, type, click, saves, settle } = await open(carState())
+      await click('[data-device="electric_vehicle:ev2"]')
+      await type('[name="single_charge_efficiency"]', '93', 'input')
+      await settle()
+      expect($('[data-curve="charge_efficiency"] [data-estimate-header]')).not.toBeNull()
+      await type(curveInput('charge_efficiency', 'y', 1), '90')
+      await settle()
+      expect($('[data-curve="charge_efficiency"] [data-estimate-header]')).toBeNull()
+      await type('[name="single_charge_efficiency"]', '95', 'input')
+      // Drawn back to the profile value: the curve is the package curve again and the field is free (and empty).
+      await type(curveInput('charge_efficiency', 'y', 1), '85.8')
+      await settle()
+      expect($('[data-dirty]')).toBeNull()
+      expect($<HTMLInputElement>('[name="single_charge_efficiency"]')?.disabled).toBe(false)
+      expect($<HTMLInputElement>('[name="single_charge_efficiency"]')?.value).toBe('')
+      expect(text('[data-single="charge_efficiency"] [data-single-hint]')).not.toBe('')
+      // Drawn again and saved: no value is sent.
+      await type(curveInput('charge_efficiency', 'y', 1), '90')
+      await click('[data-save]')
+      expect(saves()[0]).not.toHaveProperty('set')
+      expect(asDoc(saves()[0]?.['document'])['scale_efficiency_curves']).toBe(true)
+    })
+
+    it('keep a stored 0 for AC charging, which is a switch and not an efficiency, when that curve is drawn', async () => {
+      const state = inverterState({ ac_to_dc_efficiency: 0, dc_to_ac_efficiency: 0.96 })
+      const { $, text, type, click, saves, settle, messages } = await open(state)
+      await type(curveInput('ac_to_dc_efficiency', 'y', 1), '90')
+      await settle()
+      expect($('[data-dirty]')).not.toBeNull()
+      expect($<HTMLInputElement>('[name="single_ac_to_dc_efficiency"]')?.value).toBe('0')
+      expect($<HTMLInputElement>('[name="single_ac_to_dc_efficiency"]')?.disabled).toBe(false)
+      expect($('[data-single="ac_to_dc_efficiency"] [data-single-measured]')).toBeNull()
+      expect(text('[data-single="dc_to_ac_efficiency"] [data-single-hint]')).toBe(messages['profiles.single_hint_scaled'])
+      await click('[data-save]')
+      expect(asDoc(saves()[0]?.['document'])['scale_efficiency_curves']).toBe(true)
+      expect(state.devices[0]?.overrides).toEqual({ ac_to_dc_efficiency: 0, dc_to_ac_efficiency: 0.96 })
+      expect(text('[data-profiles-message]')).not.toContain(messages['profiles.saved_values_removed']!)
+      expect($('[data-single-measured]')).toBeNull()
+    })
+
+    it('remove the value of the drawn inverter direction and leave the other, also for a profile that never scaled', async () => {
+      const state = inverterState({ dc_to_ac_efficiency: 0.96, ac_to_dc_efficiency: 0.9 })
+      const { type, click, saves, settle, text, messages } = await open(state)
+      await type(curveInput('dc_to_ac_efficiency', 'y', 1), '90')
+      await settle()
+      await click('[data-save]')
+      expect(state.devices[0]?.overrides).toEqual({ ac_to_dc_efficiency: 0.9 })
+      expect(text('[data-profiles-message]')).toContain(messages['profiles.saved_values_removed']!)
+      expect(saves()).toHaveLength(1)
+      // A profile of an older EOS has no flag: none is added, and the constant would replace the points, so it goes as well.
+      const old = freshState()
+      old.documents.battery['legacy-flat'] = { source: 'package', doc: packaged('battery', 'legacy-flat') }
+      old.devices = [rows.battery('bat_a', 'legacy-flat', { charge_efficiency: 0.91 })]
+      root.innerHTML = ''
+      const again = await open(old)
+      await again.type(curveInput('charge_efficiency', 'y', 1), '90')
+      await again.click('[data-save]')
+      expect(asDoc(again.saves()[0]?.['document'])).not.toHaveProperty('scale_efficiency_curves')
+      expect(old.devices[0]?.overrides).toEqual({})
     })
   })
 
@@ -744,12 +900,12 @@ describe('characteristic map editor', () => {
       state.refuse = { status: 'rejected', reason: 'eos_rejected', detail: 'efficiency values must be in the range (0, 1]' }
       const { $, text, type, click, messages } = await open(state)
       await type(curveInput('charge_efficiency', 'y', 1), '90')
-      await type('[name="single_charge_efficiency"]', '94', 'input')
+      await type('[name="single_discharge_efficiency"]', '94', 'input')
       await click('[data-save]')
       expect(text('[data-profiles-message]')).toBe(messages['profiles.reason_eos_rejected'])
       expect(text('[data-profiles-detail]')).toBe(`${messages['profiles.eos_says']} efficiency values must be in the range (0, 1]`)
       expect($<HTMLInputElement>(curveInput('charge_efficiency', 'y', 1))?.value).toBe('90')
-      expect($<HTMLInputElement>('[name="single_charge_efficiency"]')?.value).toBe('94')
+      expect($<HTMLInputElement>('[name="single_discharge_efficiency"]')?.value).toBe('94')
       expect($<HTMLInputElement>('[name="profile_name"]')?.value).toBe('bat_a-generic-lfp')
       expect($('[data-dirty]')).not.toBeNull()
       expect($<HTMLButtonElement>('[data-save]')?.disabled).toBe(false)
@@ -872,9 +1028,9 @@ describe('characteristic map editor', () => {
     state.devices = [rows.battery('bat_a', 'generic-lfp', { charge_efficiency: 0.92 }), rows.inverter('inv_a', 'generic-hybrid'), rows.heatPump('hp1', 'aira_6'), rows.heatPump('hp2', null)]
     state.heatPumps['hp2'] = HEAT_PUMP_PROFILE
     const { backend, type, click } = await open(state)
-    await type(curveInput('charge_efficiency', 'y', 1), '90')
     await click('[data-single="charge_efficiency"] [data-single-remove]')
     await type('[name="single_discharge_efficiency"]', '93', 'input')
+    await type(curveInput('charge_efficiency', 'y', 1), '90')
     await click('[data-save]')
     await type(curveInput('charge_efficiency', 'y', 0), '91')
     await click('[data-restore]')

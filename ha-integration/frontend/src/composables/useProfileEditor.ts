@@ -11,8 +11,8 @@ import type {
 } from '@/types/profiles'
 import type { Curve, Grid } from '@/utils/profileCurves'
 import {
-  COP_GRID, copGrid, documentIssues, editGridValues, editLimitGrid, newHeatPumpProfile, startGrid, withStandbyPower, writeCop, writeCurve,
-  type CurveDef, type DocumentIssues, type GridDef, type GridEdit,
+  COP_GRID, copGrid, curveDefs, documentIssues, editGridValues, editLimitGrid, newHeatPumpProfile, singleKey, startGrid, withStandbyPower,
+  writeCop, writeCurve, type CurveDef, type DocumentIssues, type GridDef, type GridEdit,
 } from '@/utils/profileDocs'
 
 export type Status = 'loading' | 'available' | 'unsupported' | 'unavailable'
@@ -23,6 +23,8 @@ export interface Message {
   readonly values?: Readonly<Record<string, string | number>>
   /** What EOS said with a refusal, plain text; shown below the fixed text. */
   readonly detail?: string
+  /** A second sentence after the first one (text key without the `profiles.` prefix). */
+  readonly extra?: string
 }
 
 /** Wait this long after the last change before the backend is asked for the curve of a known efficiency. */
@@ -34,6 +36,12 @@ const KIND: Readonly<Record<DeviceType, ProfileKind | null>> = { battery: 'batte
 const sameDevice = (left: DeviceRef | null | undefined, right: DeviceRef | null | undefined) => left?.type === right?.type && left?.id === right?.id
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const json = (value: unknown) => JSON.stringify(value ?? null)
+/** The same as `json`, but independent of the order of the keys: two curves are equal if they hold the same values. */
+const canonical = (value: unknown): string => JSON.stringify(value ?? null, (_key, item: unknown) => (item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))
+  : item))
+/** A value of 0 for the AC to DC direction switches AC charging off; no curve edit takes it away. */
+const isSwitch = (key: SingleKey, value: number | null) => key === 'ac_to_dc_efficiency' && value === 0
 
 /** A name for the copy a device gets: its own id and the profile it was copied from. */
 export function suggestName(device: string, profile: string, taken: ReadonlySet<string>): string {
@@ -102,8 +110,10 @@ export interface ProfileEditor {
   setCurve(def: CurveDef, curve: Curve): void
   editGrid(def: GridDef, edit: GridEdit): number | null
   clearOverride(key: OverrideKey, clear: boolean): void
-  /** The effective known efficiency of a key while editing: staged value, else the stored one, null if removed or none. */
+  /** The effective known efficiency of a key while editing: staged value, else the stored one, null if removed, none or not applicable. */
   valueOf(key: SingleKey): number | null
+  /** The person drew this direction's curve: it applies as drawn, so the known efficiency of the device for it goes at the next save. */
+  measured(key: SingleKey): boolean
   /** Set a known efficiency (fraction), or null to remove it so the curve of the profile applies again. */
   setValue(key: SingleKey, fraction: number | null): void
   /** The standby power of an inverter profile (W). */
@@ -130,6 +140,8 @@ export function useProfileEditor(host: Host): ProfileEditor {
   const loading = ref(false)
   const failed = ref(false)
   const draft = shallowRef<Doc | null>(null)
+  // The document the draft started from, to tell which efficiency curves the person drew.
+  const baseDoc = shallowRef<Doc | null>(null)
   const heatGrid = shallowRef<Grid | null>(null)
   const clearing = ref<readonly OverrideKey[]>([])
   const setting = shallowRef<SingleValues>({})
@@ -157,6 +169,13 @@ export function useProfileEditor(host: Host): ProfileEditor {
   const type = computed(() => selected.value?.type ?? null)
   const entry = computed(() => answer.value?.entry ?? null)
   const sharedWith = computed(() => (entry.value?.users ?? []).filter(user => !sameDevice(user, selected.value)))
+  // The directions whose efficiency curve differs from the profile the device uses (not while another profile of the store is only looked at).
+  const drawn = computed<readonly SingleKey[]>(() => {
+    const base = baseDoc.value
+    const doc = draft.value
+    if (!base || !doc || standard.value || !type.value) return []
+    return curveDefs(type.value).map(singleKey).filter((key): key is SingleKey => key !== null && canonical(doc[key]) !== canonical(base[key]))
+  })
   const docDirty = computed(() => answer.value !== null && (json(draft.value) !== original.doc || json(heatGrid.value) !== original.grid))
   const dirty = computed(() => (answer.value !== null
     && (docDirty.value || clearing.value.length > 0 || Object.keys(setting.value).length > 0)))
@@ -195,6 +214,7 @@ export function useProfileEditor(host: Host): ProfileEditor {
 
   function adopt(result: DocumentAnswer) {
     answer.value = result
+    baseDoc.value = result.document ? clone(result.document) : null
     draft.value = result.document ? clone(result.document) : null
     heatGrid.value = result.device.type === 'heat_pump' && result.document ? copGrid(result.document) : null
     original = { doc: json(draft.value), grid: json(heatGrid.value) }
@@ -212,12 +232,20 @@ export function useProfileEditor(host: Host): ProfileEditor {
   }
 
   /** The known efficiencies in force while editing: staged values over stored ones, removed ones gone. */
-  function valueOf(key: SingleKey): number | null {
+  function rawValueOf(key: SingleKey): number | null {
     if (clearing.value.includes(key)) return null
     const staged = setting.value[key]
     if (staged !== undefined) return staged
     const stored = row.value?.overrides?.[key]
     return typeof stored === 'number' ? stored : null
+  }
+
+  function measured(key: SingleKey): boolean {
+    return drawn.value.includes(key) && !isSwitch(key, rawValueOf(key))
+  }
+
+  function valueOf(key: SingleKey): number | null {
+    return measured(key) ? null : rawValueOf(key)
   }
 
   async function fetchEstimates(): Promise<void> {
@@ -345,9 +373,11 @@ export function useProfileEditor(host: Host): ProfileEditor {
       return
     }
     problems.value = []
+    // A known efficiency that went because the curve of its direction was drawn: say so in one more sentence.
+    const extra = result.removed?.length ? { extra: 'saved_values_removed' } : {}
     message.value = result.status === 'saved'
-      ? { tone: 'ok', key: result.created ? 'saved_copy' : done, values: names }
-      : { tone: 'warn', key: result.status === 'partial' ? 'saved_partial' : 'saved_unpersisted', values: names, ...detail }
+      ? { tone: 'ok', key: result.created ? 'saved_copy' : done, values: names, ...extra }
+      : { tone: 'warn', key: result.status === 'partial' ? 'saved_partial' : 'saved_unpersisted', values: names, ...detail, ...extra }
     selected.value = device
     await reload()
     void host.refresh()
@@ -414,7 +444,11 @@ export function useProfileEditor(host: Host): ProfileEditor {
       switching.value = null
     },
     setCurve(def, curve) {
-      if (draft.value) edited(writeCurve(draft.value, def, curve))
+      if (!draft.value) return
+      edited(writeCurve(draft.value, def, curve))
+      // A value typed for a direction that is now drawn would scale the points a second time: it is not kept.
+      const stale = Object.keys(setting.value).filter(key => measured(key as SingleKey))
+      if (stale.length) setting.value = Object.fromEntries(Object.entries(setting.value).filter(([key]) => !stale.includes(key))) as SingleValues
     },
     editGrid(def, edit) {
       const current = draft.value
@@ -440,7 +474,10 @@ export function useProfileEditor(host: Host): ProfileEditor {
       scheduleEstimate()
     },
     valueOf,
+    measured,
     setValue(key, fraction) {
+      // The curve of this direction was drawn: a known efficiency would scale it a second time (or replace it).
+      if (fraction !== null && measured(key) && !isSwitch(key, fraction)) return
       const stored = row.value?.overrides?.[key]
       const { [key]: _old, ...rest } = setting.value
       if (fraction === null) {

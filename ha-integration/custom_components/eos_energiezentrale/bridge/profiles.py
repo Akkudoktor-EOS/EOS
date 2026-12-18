@@ -6,8 +6,11 @@ The browser never talks to EOS. This service reads and writes through the integr
 work lock like every other EOS request. Reading never changes anything. Saving changes only the device it was
 asked for: a profile that another device uses, or that EOS ships, is copied under a new name that only this device
 gets; saving under the name of a profile that other devices use needs the explicit confirmation of the person.
-Like the storage limits, a map can be saved in the read mode too; ``WRITE_NEEDS_CONTROL`` makes saving depend
-on the integration controlling devices, in which case the page lets people try changes but does not store them.
+An efficiency curve that was edited applies exactly as drawn: the known efficiency of the device for that direction is
+removed (``removed`` in the answer), because EOS would scale the measured points by it, or replace them with a constant.
+EOS decides per direction, so the other direction and the document (``scale_efficiency_curves`` included) stay as they are. Like the storage limits, a map can be saved in the read mode too; ``WRITE_NEEDS_CONTROL`` makes
+saving depend on the integration controlling devices, in which case the page lets people try changes but does not store
+them.
 """
 import asyncio
 from functools import partial
@@ -17,7 +20,7 @@ import logging
 from urllib.error import HTTPError
 
 from ..energy.adapters.eos_profiles import ProfileAccess, eos_message
-from ..energy.eos.profile_estimate import SINGLE_VALUES, estimate, valid_value
+from ..energy.eos.profile_estimate import SINGLE_VALUES, edited_efficiencies, estimate, keeps_value, valid_value
 from ..energy.eos.profile_maps import (
     DEFAULT_PROFILES, DEVICE_ID, DEVICE_TYPES, NAME, OVERRIDES, Rejected, default_profile, device_rows, heat_pump_problems, profile_entries,
     profile_users, revision, save_target, schema_problems, vehicle_standard)
@@ -225,12 +228,23 @@ def _save_profile(access, devices, row, values):
     entries = profile_entries(access.entries(kind))
     users = profile_users(device_rows(devices))[kind]
     document, created = values['document'], False
+    clear, known, removed = list(values['clear']), dict(values['set']), []
     if values['profile'] is not None:
         # Back to a profile of the store (the standard, or the profile the person picked): nothing is written to the store.
         target = values['profile']
         if target not in entries:
             raise Rejected('profile_unknown')
     else:
+        # A curve that was edited applies exactly as drawn: EOS scales a direction only where the device has a known
+        # efficiency for it (or replaces the curve by it where the profile does not scale), so that value goes. The other
+        # direction and the document stay as they are.
+        for field in edited_efficiencies(device_type, access.document(kind, row['profile']), document):
+            if keeps_value(field, known.get(field, row['overrides'].get(field))):
+                continue
+            known.pop(field, None)
+            if field in row['overrides'] and field not in clear:
+                clear.append(field)
+                removed.append(field)
         problems = schema_problems(access.schema(kind), document)
         if problems:
             raise Rejected('invalid_document', problems=problems)
@@ -245,10 +259,11 @@ def _save_profile(access, devices, row, values):
             raise
         if access.document(kind, target) != stored:
             raise ValueError('EOS did not confirm the profile')
-    problem = _adjust_device(access, device_type, identity, profile_key, target, row['profile'], values['clear'], values['set'])
+    problem = _adjust_device(access, device_type, identity, profile_key, target, row['profile'], clear, known)
+    gone = {'removed': removed} if removed else {}
     if problem is not None:
-        return {'status': 'partial', 'profile': target, 'created': created, **problem}
-    return _persisted(access, {'profile': target, 'created': created})
+        return {'status': 'partial', 'profile': target, 'created': created, **gone, **problem}
+    return _persisted(access, {'profile': target, 'created': created, **gone})
 
 
 def delete(access, values):

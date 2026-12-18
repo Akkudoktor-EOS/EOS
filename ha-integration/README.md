@@ -1050,7 +1050,11 @@ in Prozent ein; EOS speichert ihn als Bruchteil in `profile_adjustment` des Ger�
 vorübergehender Drosselung) genau diesen Wert ergibt; die Ansicht zeigt die geschätzte Kurve als farbige Linie und als Spalte
 „Schätzung“ der Tabelle, die Profilkurve bleibt unverändert. Ohne das Feld gilt der Wert als ein Wirkungsgrad für jede Leistung.
 **Wert entfernen** bringt die Profilkurve zurück. Beim Wechselrichter schaltet 0 % beim Wirkungsgrad AC→DC das Laden aus dem Netz
-ab. Eigene Messpunkte und ein bekannter Wert zugleich skalieren die Messung ein zweites Mal; die Ansicht weist darauf hin. Der
+ab. Eine **selbst gezeichnete Kurve** gilt beim Speichern genau so, wie sie gezeichnet ist: Der bekannte Wirkungsgrad des Geräts für
+diese Richtung wird entfernt, weil EOS die Messpunkte sonst damit skalieren oder durch eine Konstante ersetzen würde; ein Satz in
+der Speichermeldung sagt das. Das Profil (`scale_efficiency_curves` eingeschlossen) und die andere Richtung bleiben unverändert,
+und eine 0 für das Laden aus dem Netz bleibt, weil sie ein Schalter ist. Trägt man später doch einen Wert für eine eigene Kurve
+ein, warnt die Ansicht, dass er sie erneut skaliert. Der
 **Eigenverbrauch im Leerlauf** des Wechselrichters (`standby_power_w`, 13 W im Standardprofil) ist eine Schätzung für den Leerlauf
 ohne PV; steckt er schon in Ihrer Hauslast, tragen Sie in einem eigenen Profil 0 W ein.
 

@@ -30,6 +30,22 @@ ZERO_ALLOWED = ('ac_to_dc_efficiency',)
 MODES = ('scaled', 'constant', 'off', 'replaced', 'unknown')
 
 
+def edited_efficiencies(device_type, base, document):
+    """The directions whose efficiency curve differs between ``base`` and ``document``, named like their known efficiency.
+
+    Args:
+        device_type: ``battery``, ``electric_vehicle`` or ``inverter``; any other type has no efficiency curve here.
+        base: The profile document the edit started from.
+        document: The document that is about to be saved.
+    """
+    return [key for key in SINGLE_VALUES.get(device_type, ()) if document.get(key) != base.get(key)]
+
+
+def keeps_value(key, value):
+    """A value of 0 for the AC to DC direction is the switch for AC charging, not an efficiency: no curve edit removes it."""
+    return key in ZERO_ALLOWED and value == 0
+
+
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and abs(value) != float('inf')
 

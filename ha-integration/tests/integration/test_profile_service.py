@@ -352,8 +352,13 @@ class SavingTests(ProfileServiceCase):
         self.assertEqual((adjustment['charge_efficiency'], adjustment['discharge_efficiency'], adjustment['nominal_capacity_wh']), (None, 0.9, 5000))
 
     async def test_an_untouched_constant_efficiency_stays_when_a_map_is_saved(self):
-        await self.save(self.edited(), device_id='bat_b', name='bat_b-lfp')
-        self.assertEqual(self.eos.devices['batteries']['bat_b']['profile_adjustment']['charge_efficiency'], 0.92)
+        # The discharge curve is drawn; the known efficiency for charging is of the other direction and stays.
+        document = deepcopy(LFP)
+        document['discharge_efficiency'] = {**CURVE, 'efficiency': [0.9, 0.9, 0.9]}
+        answer = await self.save(document, device_id='bat_b', name='bat_b-lfp')
+        self.assertEqual(answer['removed'], ['discharge_efficiency'])
+        adjustment = self.eos.devices['batteries']['bat_b']['profile_adjustment']
+        self.assertEqual((adjustment['charge_efficiency'], adjustment['discharge_efficiency']), (0.92, None))
 
     async def test_going_back_to_the_standard_assigns_it_and_writes_no_profile(self):
         await self.save(self.edited(), name='bat_a-lfp')
@@ -605,25 +610,25 @@ class SingleValueTests(ProfileServiceCase):
         answer = await self.service.async_request({**base, 'clear': ['ac_to_dc_efficiency']})
         self.assertEqual((answer['status'], self.eos.devices['inverters']['inv1']['profile_adjustment']['ac_to_dc_efficiency']), ('saved', None))
 
-    async def test_a_value_saved_with_an_edited_curve_goes_with_the_copy_of_the_profile(self):
+    async def test_a_value_of_the_other_direction_saved_with_an_edited_curve_goes_with_the_copy_of_the_profile(self):
         document = deepcopy(LFP)
         document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
-        answer = await self.save(document, name='bat_a-lfp', **{'set': {'charge_efficiency': 0.95}})
+        answer = await self.save(document, name='bat_a-lfp', **{'set': {'discharge_efficiency': 0.95}})
         self.assertEqual(answer, {'status': 'saved', 'profile': 'bat_a-lfp', 'created': True})
-        self.assertEqual((self.eos.devices['batteries']['bat_a']['battery_profile'], self.adjustment()['charge_efficiency']), ('bat_a-lfp', 0.95))
+        self.assertEqual((self.eos.devices['batteries']['bat_a']['battery_profile'], self.adjustment()['discharge_efficiency']), ('bat_a-lfp', 0.95))
 
     async def test_a_value_eos_refuses_is_reported_with_its_message_and_the_profile_stays_stored(self):
         original = self.eos.request
 
         def request(url, *, method='GET', payload=None, **more):
-            if method == 'PUT' and url.endswith('/profile_adjustment/charge_efficiency'):
-                raise http_error(422, 'charge_efficiency must be greater than 0')
+            if method == 'PUT' and url.endswith('/profile_adjustment/discharge_efficiency'):
+                raise http_error(422, 'discharge_efficiency must be greater than 0')
             return original(url, method=method, payload=payload, **more)
         with patch('custom_components.eos_energiezentrale.energy.adapters.eos_profiles.request', request):
             document = deepcopy(LFP)
             document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
-            answer = await self.save(document, name='bat_a-lfp', **{'set': {'charge_efficiency': 0.95}})
-        self.assertEqual(answer, {'status': 'partial', 'profile': 'bat_a-lfp', 'created': True, 'detail': 'charge_efficiency must be greater than 0'})
+            answer = await self.save(document, name='bat_a-lfp', **{'set': {'discharge_efficiency': 0.95}})
+        self.assertEqual(answer, {'status': 'partial', 'profile': 'bat_a-lfp', 'created': True, 'detail': 'discharge_efficiency must be greater than 0'})
         self.assertIn('bat_a-lfp', self.eos.profiles['battery'])
         self.assertEqual(self.eos.persisted, 0)
 
@@ -647,14 +652,14 @@ class SingleValueTests(ProfileServiceCase):
 
     async def test_a_copy_can_be_saved_reloaded_and_reset_to_the_package_version(self):
         document = self.edited_for_message()
-        await self.save(document, name='bat_a-lfp', **{'set': {'charge_efficiency': 0.95}})
+        await self.save(document, name='bat_a-lfp', **{'set': {'discharge_efficiency': 0.95}})
         reloaded = await self.document('battery', 'bat_a')
         self.assertEqual((reloaded['profile'], reloaded['entry']['source'], reloaded['document']['charge_efficiency']['efficiency']), ('bat_a-lfp', 'user', [0.9, 0.9, 0.9]))
-        self.assertEqual(reloaded['device']['overrides'], {'charge_efficiency': 0.95})
+        self.assertEqual(reloaded['device']['overrides'], {'discharge_efficiency': 0.95})
         reset = await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'profile': 'generic-lfp',
-                                                  'base': {'profile': 'bat_a-lfp', 'revision': reloaded['revision']}, 'clear': ['charge_efficiency']})
+                                                  'base': {'profile': 'bat_a-lfp', 'revision': reloaded['revision']}, 'clear': ['discharge_efficiency']})
         self.assertEqual(reset, {'status': 'saved', 'profile': 'generic-lfp', 'created': False})
-        self.assertEqual((self.eos.devices['batteries']['bat_a']['battery_profile'], self.adjustment()['charge_efficiency']), ('generic-lfp', None))
+        self.assertEqual((self.eos.devices['batteries']['bat_a']['battery_profile'], self.adjustment()['discharge_efficiency']), ('generic-lfp', None))
         self.assertEqual(self.eos.profiles['battery']['generic-lfp'], (LFP, 'package'))
 
     async def test_another_profile_of_the_store_can_be_looked_at_before_it_is_chosen(self):
@@ -663,6 +668,135 @@ class SingleValueTests(ProfileServiceCase):
         self.assertEqual((shown['profile'], shown['document']['battery_model'], shown['device']['profile']), ('legacy-flat', 'Flat', 'generic-lfp'))
         self.assertEqual(await self.ask(op='document', device_type='battery', device_id='bat_a', profile='gone'), {'status': 'rejected', 'reason': 'profile_unknown'})
         self.assertEqual(self.eos.writes(), [])
+
+
+class MeasuredCurveTests(ProfileServiceCase):
+    """A curve the person drew applies exactly as drawn: the profile stops scaling it and the device has no known
+    efficiency for that direction (it would scale the points a second time, or replace them)."""
+
+    def setUp(self):
+        super().setUp()
+        self.eos.schemas['battery']['properties']['scale_efficiency_curves'] = {'type': 'boolean'}
+        self.eos.schemas['inverter']['properties']['scale_efficiency_curves'] = {'type': 'boolean'}
+        self.eos.schemas['inverter']['properties']['standby_power_w'] = {'type': 'number', 'minimum': 0}
+        self.eos.profiles['battery']['generic-lfp'] = ({**LFP, 'scale_efficiency_curves': True}, 'package')
+        self.eos.profiles['inverter']['generic-hybrid'] = ({**HYBRID, 'scale_efficiency_curves': True, 'standby_power_w': 13.0}, 'package')
+
+    def adjustment(self, device_id='bat_b'):
+        return self.eos.devices['batteries'][device_id]['profile_adjustment']
+
+    def drawn(self, key='charge_efficiency', values=(0.9, 0.9, 0.9)):
+        document = deepcopy(self.eos.profiles['battery']['generic-lfp'][0])
+        document[key] = {**document[key], 'efficiency': list(values)}
+        return document
+
+    async def save_battery(self, document, device_id='bat_b', **values):
+        return await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': device_id, 'document': document,
+                                                  'base': {'profile': 'generic-lfp', 'revision': None}, 'name': f'{device_id}-lfp', **values})
+
+    @staticmethod
+    def with_flag(document, flag):
+        return {**document, 'scale_efficiency_curves': flag}
+
+    async def test_a_drawn_curve_is_saved_as_drawn_with_the_flag_of_the_profile_and_the_package_profile_stays_as_it_is(self):
+        for flag in (True, False):
+            with self.subTest(flag=flag):
+                self.eos.profiles['battery']['generic-lfp'] = (self.with_flag(LFP, flag), 'package')
+                self.eos.devices['batteries']['bat_a']['battery_profile'] = 'generic-lfp'
+                answer = await self.save_battery(self.with_flag(self.drawn(), flag), 'bat_a', name=f'bat_a-{flag}')
+                self.assertEqual((answer['status'], answer['created']), ('saved', True))
+                stored = self.eos.profiles['battery'][f'bat_a-{flag}'][0]
+                self.assertEqual((stored['scale_efficiency_curves'], stored['charge_efficiency']['efficiency']), (flag, [0.9, 0.9, 0.9]))
+                self.assertIs(self.eos.profiles['battery']['generic-lfp'][0]['scale_efficiency_curves'], flag)
+                self.assertEqual(self.eos.profiles['battery']['generic-lfp'][0]['charge_efficiency']['efficiency'], CURVE['efficiency'])
+
+    async def test_the_known_value_of_the_drawn_direction_goes_and_the_other_direction_is_untouched_with_either_flag(self):
+        for flag in (True, False):
+            with self.subTest(flag=flag):
+                self.eos.profiles['battery']['generic-lfp'] = (self.with_flag(LFP, flag), 'package')
+                self.eos.devices['batteries']['bat_b']['profile_adjustment'].update({'charge_efficiency': 0.92, 'discharge_efficiency': 0.9})
+                self.eos.devices['batteries']['bat_b']['battery_profile'] = 'generic-lfp'
+                self.eos.calls.clear()
+                # bat_b has 92 % for charging and 90 % for discharging; the charge curve is drawn.
+                answer = await self.save_battery(self.with_flag(self.drawn(), flag), name=f'bat_b-{flag}')
+                self.assertEqual(answer, {'status': 'saved', 'profile': f'bat_b-{flag}', 'created': True, 'removed': ['charge_efficiency']})
+                self.assertEqual((self.adjustment()['charge_efficiency'], self.adjustment()['discharge_efficiency']), (None, 0.9))
+                self.assertEqual([call[1] for call in self.eos.writes() if '/profile_adjustment/' in call[1]],
+                                 ['/v1/config/devices/batteries/bat_b/profile_adjustment/charge_efficiency'])
+                self.assertEqual(self.eos.devices['batteries']['bat_b']['battery_profile'], f'bat_b-{flag}')
+                # The document keeps the flag of the profile: the other direction scales (or stays constant) as before.
+                self.assertIs(self.eos.profiles['battery'][f'bat_b-{flag}'][0]['scale_efficiency_curves'], flag)
+
+    async def test_drawing_the_discharge_curve_removes_only_the_discharge_value(self):
+        answer = await self.save_battery(self.drawn('discharge_efficiency', (0.9, 0.89, 0.88)))
+        self.assertEqual(answer['removed'], ['discharge_efficiency'])
+        self.assertEqual((self.adjustment()['charge_efficiency'], self.adjustment()['discharge_efficiency']), (0.92, None))
+
+    async def test_both_directions_drawn_remove_both_values(self):
+        document = self.drawn()
+        document['discharge_efficiency'] = {**document['discharge_efficiency'], 'efficiency': [0.9, 0.9, 0.9]}
+        answer = await self.save_battery(document)
+        self.assertEqual(answer['removed'], ['charge_efficiency', 'discharge_efficiency'])
+        self.assertEqual((self.adjustment()['charge_efficiency'], self.adjustment()['discharge_efficiency']), (None, None))
+
+    async def test_a_value_sent_for_a_drawn_direction_is_not_stored_but_the_one_for_the_other_is(self):
+        answer = await self.save_battery(self.drawn(), 'bat_a', **{'set': {'charge_efficiency': 0.95, 'discharge_efficiency': 0.93}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'bat_a-lfp', 'created': True})
+        self.assertEqual((self.adjustment('bat_a')['charge_efficiency'], self.adjustment('bat_a')['discharge_efficiency']), (None, 0.93))
+
+    async def test_a_profile_that_only_one_device_owns_changes_in_place_and_keeps_its_flag(self):
+        self.eos.profiles['battery']['own'] = ({**LFP, 'scale_efficiency_curves': True}, 'user')
+        self.eos.devices['batteries']['bat_b']['battery_profile'] = 'own'
+        self.eos.devices['batteries']['bat_a']['battery_profile'] = 'generic-lfp'
+        document = deepcopy(self.eos.profiles['battery']['own'][0])
+        document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
+        revision = (await self.document('battery', 'bat_b'))['revision']
+        answer = await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_b', 'document': document,
+                                                    'base': {'profile': 'own', 'revision': revision}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'own', 'created': False, 'removed': ['charge_efficiency']})
+        self.assertIs(self.eos.profiles['battery']['own'][0]['scale_efficiency_curves'], True)
+
+    async def test_without_a_drawn_curve_the_scaling_and_the_known_value_stay(self):
+        # Only the name of the profile changes; the curves are those of the package.
+        document = {**self.eos.profiles['battery']['generic-lfp'][0], 'battery_model': 'Renamed'}
+        answer = await self.save_battery(document, **{'set': {'charge_efficiency': 0.94}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'bat_b-lfp', 'created': True})
+        self.assertIs(self.eos.profiles['battery']['bat_b-lfp'][0]['scale_efficiency_curves'], True)
+        self.assertEqual((self.adjustment()['charge_efficiency'], self.adjustment()['discharge_efficiency']), (0.94, 0.9))
+
+    async def test_a_profile_without_the_scale_field_stays_without_it_and_still_loses_the_value(self):
+        # EOS 0.4.1 and the legacy profile know no such field; a value there replaces the curve as a constant.
+        self.eos.profiles['battery']['generic-lfp'] = (deepcopy(LFP), 'package')
+        document = deepcopy(LFP)
+        document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
+        answer = await self.save_battery(document)
+        self.assertEqual((answer['status'], answer['removed']), ('saved', ['charge_efficiency']))
+        self.assertNotIn('scale_efficiency_curves', self.eos.profiles['battery']['bat_b-lfp'][0])
+
+    async def test_inverter_curves_follow_the_same_rule_and_ac_charging_stays_switched_off(self):
+        adjustment = self.eos.devices['inverters']['inv1']['profile_adjustment']
+        adjustment.update({'dc_to_ac_efficiency': 0.96, 'ac_to_dc_efficiency': 0})
+        document = deepcopy(self.eos.profiles['inverter']['generic-hybrid'][0])
+        document['dc_to_ac_efficiency']['efficiency'] = [0.92, 0.93]
+        document['ac_to_dc_efficiency']['efficiency'] = [0.91, 0.92]
+        answer = await self.service.async_request({'op': 'save', 'device_type': 'inverter', 'device_id': 'inv1', 'document': document, 'name': 'inv1-hybrid',
+                                                    'base': {'profile': 'generic-hybrid', 'revision': None}})
+        # The 0 for the AC to DC direction is the switch for AC charging, not an efficiency: it stays.
+        self.assertEqual((answer['status'], answer['removed']), ('saved', ['dc_to_ac_efficiency']))
+        self.assertEqual((adjustment['dc_to_ac_efficiency'], adjustment['ac_to_dc_efficiency']), (None, 0))
+        self.assertIs(self.eos.profiles['inverter']['inv1-hybrid'][0]['scale_efficiency_curves'], True)
+
+    async def test_the_standby_power_of_an_own_inverter_profile_may_be_zero_but_not_negative(self):
+        document = {**self.eos.profiles['inverter']['generic-hybrid'][0], 'standby_power_w': 0}
+        base = {'op': 'save', 'device_type': 'inverter', 'device_id': 'inv1', 'name': 'inv1-hybrid', 'base': {'profile': 'generic-hybrid', 'revision': None}}
+        refused = await self.service.async_request({**base, 'document': {**document, 'standby_power_w': -1}})
+        self.assertEqual((refused['status'], refused['reason']), ('rejected', 'invalid_document'))
+        self.assertEqual(self.eos.writes(), [])
+        answer = await self.service.async_request({**base, 'document': document})
+        self.assertEqual((answer['status'], answer['created']), ('saved', True))
+        stored = self.eos.profiles['inverter']['inv1-hybrid'][0]
+        # Only the standby power changed, so the curves keep their scaling.
+        self.assertEqual((stored['standby_power_w'], stored['scale_efficiency_curves']), (0, True))
 
 
 class SameNameTests(ProfileServiceCase):

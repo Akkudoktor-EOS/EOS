@@ -126,13 +126,22 @@ watch(answer, () => {
   for (const key of Object.keys(singleDraft)) delete singleDraft[key]
   for (const key of Object.keys(singleBad)) delete singleBad[key]
 })
+// A direction the person draws takes no value: what was typed for it is gone, and so is its mark.
+watch(() => (SINGLE_KEYS as readonly SingleKey[]).filter(key => editor.measured(key)), keys => {
+  for (const key of keys) {
+    delete singleDraft[key]
+    delete singleBad[key]
+  }
+})
 const singleShown = (key: SingleKey): string => {
+  if (editor.measured(key)) return ''
   const typed = singleDraft[key]
   if (typed !== undefined) return typed
   const value = editor.valueOf(key)
   return value === null ? '' : String(roundTo(value * 100, 4))
 }
 function typeSingle(key: SingleKey, event: Event) {
+  if (editor.measured(key)) return
   const raw = (event.target as HTMLInputElement).value
   singleDraft[key] = raw
   if (raw.trim() === '') {
@@ -153,8 +162,9 @@ function removeSingle(key: SingleKey) {
   editor.setValue(key, null)
 }
 const singleHint = (key: SingleKey) => (scalesCurves(draft.value) ? t('profiles.single_hint_scaled') : t('profiles.single_hint_constant')) + (key === 'ac_to_dc_efficiency' ? ` ${t('profiles.single_hint_ac')}` : '')
-// A known efficiency and own measured points would scale twice where the profile scales.
-const doubleScaling = (key: SingleKey) => editor.valueOf(key) !== null && scalesCurves(draft.value) && (docDirty.value || entry.value?.source === 'user')
+// A user file (a drawn curve of the person or of somebody else) scales where the profile asks for it: a known efficiency of the device
+// would scale those points once more.
+const doubleScaling = (key: SingleKey) => editor.valueOf(key) !== null && scalesCurves(draft.value) && entry.value?.source === 'user'
 const singleEstimate = (def: CurveDef): string => {
   const key = singleKey(def)
   const estimate = estimateOf(def)
@@ -222,7 +232,8 @@ const statusBlock = ref<HTMLElement | null>(null)
 const messageText = computed(() => {
   const current = message.value
   if (!current) return ''
-  return host.lookup(`profiles.${current.key}`) ? t(`profiles.${current.key}`, current.values ?? {}) : t('profiles.reason_failed')
+  const first = host.lookup(`profiles.${current.key}`) ? t(`profiles.${current.key}`, current.values ?? {}) : t('profiles.reason_failed')
+  return current.extra && host.lookup(`profiles.${current.extra}`) ? `${first} ${t(`profiles.${current.extra}`)}` : first
 })
 watch(messageText, async text => {
   if (!text) return
@@ -374,13 +385,14 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
                   <label>{{ t('profiles.single_label') }}
                     <input
                       type="number" step="any" inputmode="decimal" :name="`single_${singleKey(item.def)}`" :data-single-input="singleKey(item.def)"
-                      :class="{ bad: singleBad[singleKey(item.def)!] }" :value="singleShown(singleKey(item.def)!)"
+                      :class="{ bad: singleBad[singleKey(item.def)!] }" :value="singleShown(singleKey(item.def)!)" :disabled="editor.measured(singleKey(item.def)!)"
                       @input="typeSingle(singleKey(item.def)!, $event)" @change="typeSingle(singleKey(item.def)!, $event)"
                     >
                   </label>
-                  <button v-if="editor.valueOf(singleKey(item.def)!) !== null || singleDraft[singleKey(item.def)!]" type="button" class="btn ghost" data-single-remove @click="removeSingle(singleKey(item.def)!)">{{ t('profiles.single_remove') }}</button>
+                  <button v-if="!editor.measured(singleKey(item.def)!) && (editor.valueOf(singleKey(item.def)!) !== null || singleDraft[singleKey(item.def)!])" type="button" class="btn ghost" data-single-remove @click="removeSingle(singleKey(item.def)!)">{{ t('profiles.single_remove') }}</button>
                 </div>
-                <p class="footnote" data-single-hint>{{ singleHint(singleKey(item.def)!) }}</p>
+                <p v-if="editor.measured(singleKey(item.def)!)" class="footnote" data-single-measured>{{ t('profiles.single_measured') }}</p>
+                <p v-else class="footnote" data-single-hint>{{ singleHint(singleKey(item.def)!) }}</p>
                 <p v-if="singleBad[singleKey(item.def)!]" class="field-error" role="alert" data-single-bad>{{ t(singleKey(item.def) === 'ac_to_dc_efficiency' ? 'profiles.single_invalid_ac' : 'profiles.single_invalid') }}</p>
                 <p v-if="singleEstimate(item.def)" class="footnote pe-single-estimate" data-single-estimate>{{ singleEstimate(item.def) }}</p>
                 <p v-if="doubleScaling(singleKey(item.def)!)" class="footnote" data-single-double>{{ t('profiles.single_double') }}</p>

@@ -134,6 +134,8 @@ export interface SaveAnswer {
   readonly created?: boolean
   /** The message EOS gave with a refusal, as plain text. */
   readonly detail?: string
+  /** The known efficiencies of the device that went with this save because their curve was drawn. */
+  readonly removed?: readonly SingleKey[]
 }
 
 export interface SaveRequest {

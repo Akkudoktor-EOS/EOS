@@ -200,6 +200,24 @@ export function profileBackend(state: FakeState) {
     const kind = kindOf(device.type)!
     let target = device.profile!
     let created = false
+    // A curve the person drew applies as drawn: the known efficiency of the device for that direction goes, the document stays.
+    const cleared = new Set(values['clear'] as string[] | undefined)
+    const known: Record<string, number> = { ...(values['set'] as Record<string, number> | undefined) }
+    const removed: string[] = []
+    if (typeof values['profile'] !== 'string') {
+      const base = state.documents[kind][device.profile!]?.doc ?? {}
+      const document = values['document'] as Doc
+      const directions = kind === 'inverter' ? ['dc_to_ac_efficiency', 'ac_to_dc_efficiency'] : ['charge_efficiency', 'discharge_efficiency']
+      const drawn = directions.filter(key => JSON.stringify(document[key]) !== JSON.stringify(base[key]))
+      for (const key of drawn) {
+        if (key === 'ac_to_dc_efficiency' && (known[key] ?? device.overrides?.[key]) === 0) continue
+        delete known[key]
+        if (key in (device.overrides ?? {}) && !cleared.has(key)) {
+          cleared.add(key)
+          removed.push(key)
+        }
+      }
+    }
     if (typeof values['profile'] === 'string') {
       target = values['profile']
     } else {
@@ -217,10 +235,9 @@ export function profileBackend(state: FakeState) {
       state.documents[kind][target] = { source: 'user', doc: values['document'] as Doc }
     }
     const index = state.devices.indexOf(device)
-    const cleared = new Set(values['clear'] as string[] | undefined)
     const kept = Object.fromEntries(Object.entries(device.overrides ?? {}).filter(([key]) => !cleared.has(key)))
-    state.devices[index] = { ...device, profile: target, overrides: { ...kept, ...(values['set'] as Record<string, number> | undefined) } }
-    return { status: 'saved', profile: target, created } satisfies SaveAnswer
+    state.devices[index] = { ...device, profile: target, overrides: { ...kept, ...known } }
+    return { status: 'saved', profile: target, created, ...(removed.length ? { removed } : {}) } as SaveAnswer
   }
   // The answer crosses the iframe boundary as a copy: the panel never holds the objects this fake keeps.
   const request = async (action: string, sent: Record<string, unknown> = {}): Promise<unknown> => structuredClone(await handle(action, sent))

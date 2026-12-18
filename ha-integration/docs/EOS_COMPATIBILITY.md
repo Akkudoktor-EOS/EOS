@@ -233,8 +233,13 @@ die Ansicht bietet dann nur an, was es gibt):
 Gespeichert wird ein bekannter Wirkungsgrad immer am Gerät (`profile_adjustment`), nie im Profil; eine eigene Kurve ist ein
 vollständiges Dokument unter einem neuen Namen (`PUT /v1/profile/{kind}/{name}`), das erst nach der geprüften Antwort von EOS dem
 Gerät zugewiesen wird. Ändert man ein Profil unter seinem eigenen Namen, ändert es sich für alle Geräte, die es nutzen; die Ansicht
-nennt sie und verlangt eine Bestätigung, sonst entsteht eine Kopie nur für dieses Gerät. Wer eigene Messpunkte einträgt und zugleich
-einen bekannten Wert setzt, skaliert die Messung ein zweites Mal; die Ansicht weist darauf hin.
+nennt sie und verlangt eine Bestätigung, sonst entsteht eine Kopie nur für dieses Gerät. Eine selbst gezeichnete Wirkungsgradkurve gilt
+genau so wie gezeichnet: Beim Speichern entfernt die Ansicht den bekannten Wirkungsgrad des Geräts für genau diese Richtung aus
+`profile_adjustment`, sonst würde EOS die Messpunkte damit ein zweites Mal skalieren (mit `scale_efficiency_curves`) oder durch
+eine Konstante ersetzen (ohne); ein Satz in der Speichermeldung sagt das. EOS entscheidet je Richtung
+(`_device_efficiency_curves`, `inverterresolution`), deshalb bleiben das Profildokument mit seinem Flag und die andere Richtung
+mit ihrem Wert unverändert. Eine 0 für `ac_to_dc_efficiency` (Laden aus dem Netz aus) ist ein Schalter und bleibt. Trägt man später
+einen Wert für eine eigene Kurve ein, warnt die Ansicht vor der erneuten Skalierung.
 
 Was EOS dafür noch fehlt (die Ansicht behilft sich, wie angegeben):
 
@@ -396,8 +401,12 @@ what exists):
 A known efficiency is always stored on the device (`profile_adjustment`), never in the profile; an own curve is a complete
 document under a new name (`PUT /v1/profile/{kind}/{name}`) that is assigned to the device only after EOS answered and the answer
 was checked. Changing a profile under its own name changes it for every device that uses it; the view names them and asks for a
-confirmation, otherwise a copy for this device only is made. Entering own measured points and a known value together scales the
-measurement a second time; the view points this out.
+confirmation, otherwise a copy for this device only is made. An efficiency curve the person drew applies exactly as drawn: on saving, the view
+removes the known efficiency of the device for exactly that direction from `profile_adjustment`, as EOS would otherwise scale
+the measured points a second time (with `scale_efficiency_curves`) or replace them by a constant (without it); one sentence in
+the save message says so. EOS decides per direction (`_device_efficiency_curves`, `inverterresolution`), so the profile document
+with its flag and the other direction with its value stay as they are. A 0 for `ac_to_dc_efficiency` (charging from the grid off)
+is a switch and stays. If a value for an own curve is entered later, the view warns that it scales the curve again.
 
 What EOS still lacks for this (the view works around it as stated):
 
