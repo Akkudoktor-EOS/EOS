@@ -1821,7 +1821,7 @@
       },
       "storage_found": {
         "title": "Gefunden: Speicher",
-        "description": "**🔋 Speicher**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+        "description": "Home Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
         "data": {
           "device": "Welches soll dazu?"
         },
@@ -2252,7 +2252,7 @@
       },
       "vehicle_found": {
         "title": "Gefunden: E-Auto",
-        "description": "**🚗 E-Auto**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+        "description": "Home Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
         "data": {
           "device": "Welches soll dazu?"
         },
@@ -2340,7 +2340,7 @@
       },
       "appliance_found": {
         "title": "Gefunden: Haushaltsgerät",
-        "description": "**🧺 Geräte**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+        "description": "Home Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
         "data": {
           "device": "Welches soll dazu?"
         },
@@ -5256,7 +5256,7 @@
         },
         "found": {
           "title": "Gefunden: Speicher",
-          "description": "**🔋 Speicher**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+          "description": "Home Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
           "data": {
             "device": "Welches soll dazu?"
           },
@@ -5900,7 +5900,7 @@
         },
         "found": {
           "title": "Gefunden: E-Auto",
-          "description": "**🚗 E-Auto**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+          "description": "Home Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
           "data": {
             "device": "Welches soll dazu?"
           },
@@ -6055,7 +6055,7 @@
         },
         "found": {
           "title": "Gefunden: Haushaltsgerät",
-          "description": "**🧺 Geräte**\n\nHome Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
+          "description": "Home Assistant kennt diese Geräte schon. Ein gefundenes füllt die folgenden Seiten aus.",
           "data": {
             "device": "Welches soll dazu?"
           },

@@ -1028,6 +1028,9 @@ class FoundDevices(SubentryCase):
             for step in steps:
                 with self.subTest(kind=kind, step=step):
                     self.assertIn(word, texts['config_subentries'][kind]['step'][step]['title'])
+        # No heading with a symbol that repeats the title ("Gefunden: Speicher" / "🔋 Speicher").
+        for kind in ('storage', 'vehicle', 'appliance'):
+            self.assertNotIn('**', texts['config_subentries'][kind]['step']['found']['description'])
         # "Anderen" fitted the storage only.
         self.assertEqual(texts['selector']['detected']['options']['manual'], 'Ein anderes von Hand eintragen')
         # The battery size of a car is not in its registration papers.

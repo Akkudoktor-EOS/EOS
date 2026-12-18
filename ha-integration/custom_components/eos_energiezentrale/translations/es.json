@@ -1821,7 +1821,7 @@
       },
       "storage_found": {
         "title": "Encontrado: batería",
-        "description": "**🔋 Batería**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+        "description": "Home Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
         "data": {
           "device": "¿Cuál se añade?"
         },
@@ -2252,7 +2252,7 @@
       },
       "vehicle_found": {
         "title": "Encontrado: coche eléctrico",
-        "description": "**🚗 Coche eléctrico**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+        "description": "Home Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
         "data": {
           "device": "¿Cuál se añade?"
         },
@@ -2340,7 +2340,7 @@
       },
       "appliance_found": {
         "title": "Encontrado: electrodoméstico",
-        "description": "**🧺 Aparatos**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+        "description": "Home Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
         "data": {
           "device": "¿Cuál se añade?"
         },
@@ -5256,7 +5256,7 @@
         },
         "found": {
           "title": "Encontrado: batería",
-          "description": "**🔋 Batería**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+          "description": "Home Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
           "data": {
             "device": "¿Cuál se añade?"
           },
@@ -5900,7 +5900,7 @@
         },
         "found": {
           "title": "Encontrado: coche eléctrico",
-          "description": "**🚗 Coche eléctrico**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+          "description": "Home Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
           "data": {
             "device": "¿Cuál se añade?"
           },
@@ -6055,7 +6055,7 @@
         },
         "found": {
           "title": "Encontrado: electrodoméstico",
-          "description": "**🧺 Aparatos**\n\nHome Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
+          "description": "Home Assistant ya conoce estos dispositivos. Uno encontrado rellena las páginas siguientes.",
           "data": {
             "device": "¿Cuál se añade?"
           },

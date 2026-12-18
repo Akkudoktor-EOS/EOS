@@ -1821,7 +1821,7 @@
       },
       "storage_found": {
         "title": "Found: battery",
-        "description": "**🔋 Storage**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+        "description": "Home Assistant already knows these devices. A found one fills in the following pages.",
         "data": {
           "device": "Which one should be added?"
         },
@@ -2252,7 +2252,7 @@
       },
       "vehicle_found": {
         "title": "Found: electric car",
-        "description": "**🚗 Electric car**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+        "description": "Home Assistant already knows these devices. A found one fills in the following pages.",
         "data": {
           "device": "Which one should be added?"
         },
@@ -2340,7 +2340,7 @@
       },
       "appliance_found": {
         "title": "Found: household appliance",
-        "description": "**🧺 Appliances**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+        "description": "Home Assistant already knows these devices. A found one fills in the following pages.",
         "data": {
           "device": "Which one should be added?"
         },
@@ -5256,7 +5256,7 @@
         },
         "found": {
           "title": "Found: battery",
-          "description": "**🔋 Storage**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+          "description": "Home Assistant already knows these devices. A found one fills in the following pages.",
           "data": {
             "device": "Which one should be added?"
           },
@@ -5900,7 +5900,7 @@
         },
         "found": {
           "title": "Found: electric car",
-          "description": "**🚗 Electric car**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+          "description": "Home Assistant already knows these devices. A found one fills in the following pages.",
           "data": {
             "device": "Which one should be added?"
           },
@@ -6055,7 +6055,7 @@
         },
         "found": {
           "title": "Found: household appliance",
-          "description": "**🧺 Appliances**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
+          "description": "Home Assistant already knows these devices. A found one fills in the following pages.",
           "data": {
             "device": "Which one should be added?"
           },
