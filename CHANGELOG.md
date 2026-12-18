@@ -43,6 +43,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `GET /pvforecast` answered 404 when EOS could not read the forecast.
 - `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
   it answered 404.
+- `GET /v1/control` lists the device controllers of the Control adapter with their state.
+  `GET /v1/control/{device_id}/status`, `.../diagnostics` and `.../events` give the status, the
+  diagnostic series and the last diagnostic events of one controller.
 
 ## 0.4.1
 

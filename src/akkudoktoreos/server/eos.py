@@ -91,6 +91,7 @@ from akkudoktoreos.prediction.elecpriceabc import ElecPriceProvider
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
+from akkudoktoreos.server.rest.control import router as control_router
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
@@ -348,6 +349,7 @@ The compatibility optimization API accepts both English and historically German 
 # Application generic exception handling
 # ----------------------
 
+app.include_router(control_router)
 app.include_router(measurement_router)
 app.include_router(presence_router)
 app.include_router(profile_router)

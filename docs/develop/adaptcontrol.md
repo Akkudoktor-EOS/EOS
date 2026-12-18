@@ -122,3 +122,33 @@ temptation to put control logic inside a lock.
 The device controller is two split, the EOS-server side of the device controller and the thread
 running the control loop for one device controller. The device controller owns the thread and
 starts and stops it.
+
+## Status REST API
+
+The REST API `/v1/control` (`server/rest/control.py`) provides the read-only status of the device
+controllers, e.g. for a dashboard:
+
+| Endpoint | Content |
+|---|---|
+| `GET /v1/control` | Every configured controller with its state |
+| `GET /v1/control/{device_id}/status` | State, active command, readings and settings |
+| `GET /v1/control/{device_id}/diagnostics` | Diagnostic series and suggested graphs |
+| `GET /v1/control/{device_id}/events?limit=100` | Last raw diagnostic events, newest first |
+
+The state of a controller is `running`, `start_failed` (the last start failed, `error` holds the
+start error) or `stopped` (not running, e.g. until the next start after a reconfiguration). The
+control adapter keeps the start error itself (`ControlAdapter.start_errors`), so it is available
+even while the diagnostic log is off.
+
+The diagnostic series and events are only collected while the diagnostic log of the controller is
+enabled (`diagnostic_log_capacity` > 0, reported as `diagnostics_enabled`). They survive controller
+restarts.
+
+What a controller provides for the status:
+
+- Readings: the data its thread publishes (`ControlStatus.data`). Keys with a unit suffix
+  (`_w`, `_kwh`, `_percent`, `_c`, `_factor`) state their unit.
+- Active command: the command dataclass. The fields of `ControlCommand` are shown as command data,
+  the fields a subclass adds (e.g. `mode`, `operation_factor`) as its payload; enums are shown by
+  their value.
+- Graphs: the fields of its events declared in `DIAGNOSTIC_SERIES`.
