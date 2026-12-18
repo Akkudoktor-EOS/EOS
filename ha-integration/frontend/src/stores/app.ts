@@ -49,7 +49,7 @@ export interface AppStore {
   /** The last snapshot request failed; the panel keeps showing the previous values. */
   readonly connectionFailure: ShallowRef<boolean>
   /** Page whose view failed to render (browser notice until the page is opened again). */
-  readonly viewFailure: ShallowRef<'device' | 'pv' | null>
+  readonly viewFailure: ShallowRef<'device' | 'pv' | 'forecasts' | null>
   readonly browserNotices: ComputedRef<readonly Notice[]>
   readonly toastText: ShallowRef<string>
   toast(message: string): void
@@ -88,7 +88,7 @@ export function createAppStore(environment: AppEnvironment): AppStore {
   const history = shallowRef<PanelHistory>({ local: [], influx: [] })
   const now = shallowRef(Date.now())
   const connectionFailure = shallowRef(false)
-  const viewFailure = shallowRef<'device' | 'pv' | null>(null)
+  const viewFailure = shallowRef<'device' | 'pv' | 'forecasts' | null>(null)
   const stage = shallowRef<Stage>('language')
   const failure = shallowRef<StartupFailure | null>(null)
   const toastText = shallowRef('')
@@ -193,6 +193,7 @@ export function createAppStore(environment: AppEnvironment): AppStore {
     browserNotices: computed(() => [
       ...(connectionFailure.value ? [{ severity: 'warning', message: 'notice.connection', browser: true } as const] : []),
       ...(viewFailure.value === 'pv' ? [{ severity: 'warning', message: 'forecast.open_failed', browser: true } as const] : []),
+      ...(viewFailure.value === 'forecasts' ? [{ severity: 'warning', message: 'forecasts.open_failed', browser: true } as const] : []),
       ...(viewFailure.value === 'device' ? [{ severity: 'warning', message: 'device.open_failed', browser: true } as const] : []),
     ]),
     toastText,

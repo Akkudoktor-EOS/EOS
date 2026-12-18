@@ -82,6 +82,8 @@ describe('routes', () => {
     expect(resolveRoute('#usage/car/c', context)).toMatchObject({ page: { name: 'usage', report: 'car/c' }, section: 'overview' })
     expect(resolveRoute('#usage/simulation', context)).toMatchObject({ page: { name: 'usage', report: 'simulation' }, section: 'overview' })
     expect(resolveRoute('#settings', context)).toMatchObject({ page: { name: 'settings' }, section: 'settings' })
+    // The forecasts page has its own navigation entry.
+    expect(resolveRoute('#forecasts', context)).toMatchObject({ key: 'forecasts', page: { name: 'forecasts' }, section: 'forecasts' })
     // Arrangement mode of the start page stays in the overview section.
     expect(resolveRoute('#overview/edit', context)).toMatchObject({ key: 'overview/edit', page: { name: 'overview', edit: true }, section: 'overview' })
     for (const hash of ['#heat', '#usage/heat', '#car/unknown', '#car/%E0%A4%A', '#usage/invalid', '#nothing', '']) {
