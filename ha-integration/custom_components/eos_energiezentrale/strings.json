@@ -2382,6 +2382,14 @@
             }
           }
         }
+      },
+      "vehicle_control_unreadable": {
+        "title": "EOS did not answer",
+        "description": "To add this car, Home Assistant needs to know which vehicles EOS already has. EOS did not answer in time, so nothing was saved and no new vehicle was created in EOS.\n\nIf EOS is just busy planning, try again. A slow EOS may need a longer waiting time: it can be raised in the options of EOS Energiezentrale under **Language & timeout (expert)**.",
+        "menu_options": {
+          "vehicle_control_retry": "Try again",
+          "vehicle_control_cancel": "Cancel"
+        }
       }
     },
     "error": {
@@ -5945,6 +5953,14 @@
               }
             }
           }
+        },
+        "control_unreadable": {
+          "title": "EOS did not answer",
+          "description": "To add this car, Home Assistant needs to know which vehicles EOS already has. EOS did not answer in time, so nothing was saved and no new vehicle was created in EOS.\n\nIf EOS is just busy planning, try again. A slow EOS may need a longer waiting time: it can be raised in the options of EOS Energiezentrale under **Language & timeout (expert)**.",
+          "menu_options": {
+            "control_retry": "Try again",
+            "control_cancel": "Cancel"
+          }
         }
       },
       "error": {
@@ -5993,7 +6009,8 @@
         "invalid_plugin": "This plugin does not exist.",
         "reconfigure_successful": "Saved.",
         "no_wallbox": "This vehicle has no wallbox of its own.",
-        "no_control": "This device has nothing to control."
+        "no_control": "This device has nothing to control.",
+        "eos_unreadable": "The vehicle was not added because EOS could not be read. Nothing was changed in EOS. Please try again when EOS answers."
       }
     },
     "appliance": {

@@ -53,6 +53,9 @@ die veröffentlichten Abschnitte übernimmt die CI aus dem letzten stabilen Rele
 
 ### Bugfixes
 
+- Einrichtung: Ein Tesla, den TeslaMate über MQTT meldet, wird jetzt als E-Auto erkannt, nicht mehr als Hausspeicher. Ladestand, Reichweite und „angesteckt“ sind schon ausgefüllt; das gilt für Geräte mit TeslaMate-Namen und für Sensoren, die nur „tesla“ im Namen tragen (ohne Gerät, dann mit Rückfrage). Ein Powerwall-Speicher und ein Tesla-Wall-Connector bleiben, was sie sind.
+- E-Auto-Schritt: Die Liste der Fahrzeuge in EOS wird jetzt mit der in den Optionen eingestellten Wartezeit gelesen (vorher fest 5 Sekunden). Bleibt EOS stumm, zeigt die Einrichtung eine Meldung mit „Noch einmal versuchen“; es wird nichts gespeichert und in EOS kein neues Fahrzeug angelegt, auch nicht auf der Schnellseite der ersten Einrichtung, wenn EOS schon ein unbenutztes Fahrzeug hat. Ein schon gespeichertes Fahrzeug behält seine EOS-Kennung.
+- Optionen, Verbindung: Die Speicher-Auswahl liest EOS ebenfalls mit der eingestellten Wartezeit.
 - Übersicht, „Was passiert wann?“: Ohne eingerichtete Geräte stand dort „Kein gültiger Plan verfügbar“, obwohl EOS einen gültigen Plan berechnet hatte. Jetzt steht dort, dass EOS geplant hat und es noch nichts zu schalten gibt; der Link „Geräte anlegen und einplanen“ bleibt. Der Schalter „3 Tage“ und die anderen Zeiträume erscheinen nur noch, wenn der Plan etwas enthält, das so weit reicht.
 - Übersicht ohne Speicher: Ist kein Speicher eingerichtet, entfallen die Karten „Speicher“, „Speicher voll/leer um“ und die Energie- und Kostenkarten des Speichers, der Speicher im Energiefluss und sein Band im Plan. In der Anordnung der Übersicht bleiben die Karten wählbar.
 - Prognosen: Auf einem EOS ohne Prognoseübersicht erklärt die Seite jetzt in einfachen Worten, dass sie eine neuere EOS-Version braucht und der Rest der Energiezentrale auch ohne sie funktioniert, statt einen Endpunkt zu nennen.

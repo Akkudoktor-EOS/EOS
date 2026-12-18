@@ -397,3 +397,116 @@ def test_a_plug_through_mqtt_is_an_appliance_by_its_name_with_its_own_switch():
     assert (row.device_id, row.confidence, row.values) == ('washer', HIGH, {
         'kind': 'washer', 'power_entity': 'sensor.waschmaschine_power', 'entity': 'switch.waschmaschine'})
     assert (found[STORAGE], found[WALLBOX], found[VEHICLE]) == ([], [], [])
+
+
+# --- Cars of TeslaMate (MQTT sensors): with a device (discovery, YAML with a device block) and without ----------------
+
+def teslamate_package():
+    """Andreas' package: one device ``teslamate_car_1`` (Tesla, "Model 3 (TeslaMate)") with German entity names."""
+    devices = [DeviceRecord('tesla', 'Tesla', 'Tesla', 'Model 3 (TeslaMate)', 'mqtt-entry', ('teslamatecar1',))]
+    rows = (('sensor', 'tesla_ladestand', 'battery', '%', 'Ladestand'), ('sensor', 'tesla_ladelimit', None, '%', 'Ladelimit'),
+            ('sensor', 'tesla_ladezustand', None, None, 'Ladezustand'), ('sensor', 'tesla_ladeleistung', 'power', 'kW', 'Ladeleistung'),
+            ('sensor', 'tesla_ladestrom', 'current', 'A', 'Ladestrom'), ('sensor', 'tesla_phasen', None, None, 'Phasen'),
+            ('sensor', 'tesla_geladen_in_dieser_sitzung', 'energy', 'kWh', 'Geladen in dieser Sitzung'),
+            ('sensor', 'tesla_zeit_bis_voll', 'duration', 'h', 'Zeit bis voll'), ('sensor', 'tesla_reichweite', 'distance', 'km', 'Reichweite'),
+            ('sensor', 'tesla_zustand', None, None, 'Zustand'), ('binary_sensor', 'tesla_angesteckt', 'plug', None, 'Angesteckt'))
+    return devices, [EntityRecord(f'{domain}.{name}', 'tesla', 'mqtt', device_class, unit, label)
+                     for domain, name, device_class, unit, label in rows]
+
+
+def teslamate_discovery():
+    """TeslaMate with MQTT discovery as its documentation names the entities: ``tesla_1_…``, three ranges, two levels."""
+    devices = [DeviceRecord('car1', 'Tesla 1', '', '', 'mqtt-entry', ('teslamatecar1',))]
+    rows = (('sensor', 'tesla_1_battery', 'battery', '%', 'Battery Level'), ('sensor', 'tesla_1_usable_battery', 'battery', '%', 'Usable Battery Level'),
+            ('sensor', 'tesla_1_range_estimated', 'distance', 'km', 'Range (Estimated)'),
+            ('sensor', 'tesla_1_range_rated', 'distance', 'km', 'Range (Rated)'), ('sensor', 'tesla_1_range_ideal', 'distance', 'km', 'Range (Ideal)'),
+            ('binary_sensor', 'tesla_1_plug', 'plug', None, 'Plugged In'), ('sensor', 'tesla_1_charger_power', 'power', 'kW', 'Charger Power'),
+            ('sensor', 'tesla_1_charge_limit', None, '%', 'Charge Limit'), ('sensor', 'tesla_1_state', None, None, 'Car State'))
+    return devices, [EntityRecord(f'{domain}.{name}', 'car1', 'mqtt', device_class, unit, label)
+                     for domain, name, device_class, unit, label in rows]
+
+
+def teslamate_without_device(*prefixes):
+    """Sensors written by hand for one or more cars, with no device block: only their ids say Tesla."""
+    rows = (('sensor', 'battery_level', 'battery', '%', 'Battery Level'), ('sensor', 'range', 'distance', 'km', 'Range'),
+            ('binary_sensor', 'plugged_in', 'plug', None, 'Plugged In'), ('sensor', 'charger_power', 'power', 'kW', 'Charger Power'),
+            ('sensor', 'charge_limit', None, '%', 'Charge Limit'))
+    return [], [EntityRecord(f'{domain}.{prefix}_{name}', None, 'mqtt', device_class, unit, f'{prefix} {label}')
+                for prefix in prefixes for domain, name, device_class, unit, label in rows]
+
+
+def test_a_car_of_teslamate_is_a_vehicle_not_a_storage():
+    """The charging power next to the state of charge made it a house battery."""
+    found = detect(*teslamate_package(), registries=PLUGINS)
+    assert found[STORAGE] == [] and found[WALLBOX] == []
+    (car,) = found[VEHICLE]
+    assert (car.name, car.confidence, car.plugin, car.device_id) == ('Tesla Model 3 (TeslaMate) (E-Auto)', HIGH, None, 'tesla')
+    # The charge limit and the charging state are no state of charge, the plug sensor needs no mapping of states.
+    assert car.values == {'soc_entity': 'sensor.tesla_ladestand', 'range_entity': 'sensor.tesla_reichweite',
+                          'connected_entity': 'binary_sensor.tesla_angesteckt'}
+
+
+def test_a_car_of_teslamate_discovery_takes_the_battery_level_and_the_estimated_range():
+    found = detect(*teslamate_discovery(), registries=PLUGINS)
+    assert found[STORAGE] == []
+    (car,) = found[VEHICLE]
+    # Its device says nothing but "teslamate_car_1" and "Tesla 1": still sure, the words say car.
+    assert (car.name, car.confidence) == ('Tesla 1 (E-Auto)', HIGH)
+    assert car.values == {'soc_entity': 'sensor.tesla_1_battery', 'range_entity': 'sensor.tesla_1_range_estimated',
+                          'connected_entity': 'binary_sensor.tesla_1_plug'}
+
+
+def test_the_usable_level_is_taken_when_a_car_reports_nothing_else():
+    devices, entities = teslamate_discovery()
+    only = [row for row in entities if row.entity_id != 'sensor.tesla_1_battery']
+    (car,) = detect(devices, only, registries=PLUGINS)[VEHICLE]
+    assert car.values['soc_entity'] == 'sensor.tesla_1_usable_battery'
+
+
+def test_a_car_without_a_device_is_found_by_the_words_in_its_entity_ids():
+    devices, entities = teslamate_without_device('tesla')
+    found = detect(devices, entities, registries=PLUGINS)
+    assert found[STORAGE] == [] and found[WALLBOX] == []
+    (car,) = found[VEHICLE]
+    # No maker, no device: the user confirms. No device either to look for the other entities on.
+    assert (car.name, car.confidence, car.device_id, car.key) == ('Tesla (E-Auto)', LOW, None, 'vehicle:loose:tesla')
+    assert car.values == {'soc_entity': 'sensor.tesla_battery_level', 'range_entity': 'sensor.tesla_range',
+                          'connected_entity': 'binary_sensor.tesla_plugged_in'}
+
+
+def test_two_cars_without_a_device_are_two_vehicles():
+    cars = detect(*teslamate_without_device('tesla_1', 'teslamate_car_2'), registries=PLUGINS)[VEHICLE]
+    assert {car.name: car.values['soc_entity'] for car in cars} == {
+        'Tesla 1 (E-Auto)': 'sensor.tesla_1_battery_level', 'Teslamate Car 2 (E-Auto)': 'sensor.teslamate_car_2_battery_level'}
+
+
+def test_a_tesla_that_is_a_house_battery_or_a_charger_is_no_car():
+    devices = [DeviceRecord('wall', 'Powerwall', 'Tesla', 'Powerwall 2'), DeviceRecord('conn', 'Wall Connector', 'Tesla', 'Wall Connector Gen 3')]
+    entities = [EntityRecord('sensor.wall_charge', 'wall', 'powerwall', 'battery', '%', 'Powerwall Charge'),
+                EntityRecord('sensor.wall_power', 'wall', 'powerwall', 'power', 'W', 'Powerwall Power'),
+                EntityRecord('sensor.conn_power', 'conn', 'tesla_wall_connector', 'power', 'W', 'Wall Connector Power'),
+                EntityRecord('binary_sensor.conn_plug', 'conn', 'tesla_wall_connector', 'plug', None, 'Vehicle connected'),
+                # Loose sensors of the Powerwall, a Tesla's power and a charge level without range or plug.
+                EntityRecord('sensor.tesla_powerwall_percentage_charged', None, 'mqtt', 'battery', '%', 'Powerwall Charged'),
+                EntityRecord('sensor.tesla_powerwall_range', None, 'mqtt', 'distance', 'km', 'Powerwall Range'),
+                EntityRecord('sensor.tesla_wall_connector_power', None, 'mqtt', 'power', 'W', 'Wall Connector Power'),
+                EntityRecord('sensor.tesla_battery_level', None, 'mqtt', 'battery', '%', 'Tesla Battery Level')]
+    found = detect(devices, entities, registries=PLUGINS)
+    assert found[VEHICLE] == []
+    assert [row.name for row in found[STORAGE]] == ['Tesla Powerwall 2 (Speicher)']
+
+
+def test_a_phone_and_a_wallbox_next_to_a_teslamate_car_stay_what_they_are():
+    devices, entities = teslamate_package()
+    other_devices, other_entities = house()
+    found = detect([*devices, *other_devices], [*entities, *other_entities], registries=PLUGINS)
+    assert sorted(row.name for row in found[VEHICLE]) == ['Tesla Model 3 (TeslaMate) (E-Auto)', 'Volkswagen ID.3 (E-Auto)']
+    assert [row.name for row in found[STORAGE]] == ['Huawei LUNA2000 (Speicher)']
+    assert [row.plugin for row in found[WALLBOX]] == ['goe_http_v2']
+
+
+def test_entities_the_setup_uses_already_leave_the_car_out():
+    devices, entities = teslamate_package()
+    assert detect(devices, entities, taken={'sensor.tesla_ladestand'}, registries=PLUGINS)[VEHICLE] == []
+    loose = teslamate_without_device('tesla')[1]
+    assert detect([], loose, taken={'sensor.tesla_range'}, registries=PLUGINS)[VEHICLE][0].values.keys() == {'soc_entity', 'connected_entity'}

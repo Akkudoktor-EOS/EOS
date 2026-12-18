@@ -2382,6 +2382,14 @@
             }
           }
         }
+      },
+      "vehicle_control_unreadable": {
+        "title": "EOS antwortet nicht",
+        "description": "Für dieses Auto muss Home Assistant wissen, welche Fahrzeuge EOS schon hat. EOS hat nicht rechtzeitig geantwortet. Deshalb wurde nichts gespeichert und in EOS kein neues Fahrzeug angelegt.\n\nIst EOS nur gerade mit dem Planen beschäftigt, hilft ein neuer Versuch. Ein langsames EOS braucht eine längere Wartezeit: Sie lässt sich in den Optionen der EOS Energiezentrale unter **Sprache & Wartezeit (Experte)** erhöhen.",
+        "menu_options": {
+          "vehicle_control_retry": "Noch einmal versuchen",
+          "vehicle_control_cancel": "Abbrechen"
+        }
       }
     },
     "error": {
@@ -5945,6 +5953,14 @@
               }
             }
           }
+        },
+        "control_unreadable": {
+          "title": "EOS antwortet nicht",
+          "description": "Für dieses Auto muss Home Assistant wissen, welche Fahrzeuge EOS schon hat. EOS hat nicht rechtzeitig geantwortet. Deshalb wurde nichts gespeichert und in EOS kein neues Fahrzeug angelegt.\n\nIst EOS nur gerade mit dem Planen beschäftigt, hilft ein neuer Versuch. Ein langsames EOS braucht eine längere Wartezeit: Sie lässt sich in den Optionen der EOS Energiezentrale unter **Sprache & Wartezeit (Experte)** erhöhen.",
+          "menu_options": {
+            "control_retry": "Noch einmal versuchen",
+            "control_cancel": "Abbrechen"
+          }
         }
       },
       "error": {
@@ -5993,7 +6009,8 @@
         "invalid_plugin": "Dieses Plugin gibt es nicht.",
         "reconfigure_successful": "Gespeichert.",
         "no_wallbox": "Dieses Fahrzeug hat keine eigene Wallbox.",
-        "no_control": "Dieses Gerät hat nichts zu steuern."
+        "no_control": "Dieses Gerät hat nichts zu steuern.",
+        "eos_unreadable": "Das Fahrzeug wurde nicht hinzugefügt, weil EOS nicht gelesen werden konnte. In EOS wurde nichts geändert. Bitte erneut versuchen, wenn EOS antwortet."
       }
     },
     "appliance": {

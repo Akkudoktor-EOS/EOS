@@ -902,7 +902,8 @@ class InverterFlow(StorageFlow):
 
 class VehicleFlow(DeviceFlow):
     """A vehicle: with its own wallbox it is a charging point, without one it charges at another."""
-    STEPS = ('user', 'found', 'quick', 'basics', 'measurements', 'wallbox', 'control')
+    STEPS = ('user', 'found', 'quick', 'basics', 'measurements', 'wallbox', 'control', 'control_unreadable',
+             'control_retry', 'control_cancel')
     detected_kind = VEHICLE
     # The wallbox found with the car (``detect.pair``).
     wallbox_seed = None
@@ -1042,7 +1043,7 @@ class VehicleFlow(DeviceFlow):
             hint = HINTS[key]
             if key == 'soc_entity' and not any(entry.split('.', 1)[0] == 'sensor' and self._car(entry) for entry in pool):
                 # Without a car integration only sensors named for a vehicle are suggested.
-                hint = Hint('battery', ('%',), ('fahrzeug', 'vehicle', 'car', 'auto', 'ev_'))
+                hint = Hint('battery', ('%',), ('fahrzeug', 'vehicle', 'car', 'auto', 'ev_', 'tesla'))
             entity_id = best_entity(self.hass, hint, domains, pool, taken | set(result.values()),
                                     affinity(self.hass, result.values(), CAR_PLATFORMS), others)
             if entity_id is not None:
@@ -1103,7 +1104,8 @@ class VehicleFlow(DeviceFlow):
         factory = WALLBOX_DRIVERS[wallbox]
         # A wallbox with an address of its own is asked for it: a default address is no found one.
         asked = any(field.kind == 'text' for field in factory.configuration)
-        if self.quick and not asked and self.wallbox_seed and self.wallbox_seed.plugin == wallbox:
+        if self.quick and not asked and self.wallbox_seed and self.wallbox_seed.plugin == wallbox \
+                and await self.creates_new_resource():
             values = {**self.data['wallbox_parameters'], **await self.wallbox_suggestions(factory, self.data['wallbox_parameters'])}
             try:
                 known = {**self.data, 'wallbox_parameters': configured(factory, values)}
@@ -1146,6 +1148,8 @@ class VehicleFlow(DeviceFlow):
         factory = WALLBOX_DRIVERS[wallbox]
         errors = {}
         resources = await self.resources()
+        if resources is None:
+            return await self.unreadable()
         hidden = WALLBOX_CONTROLS.get(wallbox, ())
         # A wallbox with its own current or phases is not asked twice.
         own_current = next((field.key for field in factory.configuration
@@ -1193,11 +1197,40 @@ class VehicleFlow(DeviceFlow):
         return self.hass.states.get(entity_id) is not None
 
     async def resources(self):
-        """The EOS resource for this vehicle: its own (or a new one) first, then those EOS already has."""
+        """The EOS resource for this vehicle: its own (or a new one) first, then those EOS already has.
+
+        None when EOS could not be read: a list without the vehicles EOS has would let a new one be created
+        although the car belongs to an existing one. A saved vehicle keeps its own resource without it."""
+        existing = await self.hass.async_add_executor_job(_eos_vehicles, global_options(self.entry))
+        saved = self.subentry.data.get('resource') if self.subentry is not None else None
+        if existing is None:
+            if not saved or self.data.get('resource') != saved:
+                return None
+            existing = []
         own = self.data.get('resource') or self.new_resource()
         taken = {row.get('resource') for row in subentry_rows(self.others(), VEHICLE)}
-        existing = await self.hass.async_add_executor_job(_eos_vehicles, global_options(self.entry))
         return [own, *sorted(name for name in existing if name != own and name not in taken)]
+
+    async def creates_new_resource(self):
+        """Whether the vehicle may be saved without asking: EOS answered and has no unused vehicle to take over.
+
+        Otherwise the control page asks, or says that EOS could not be read."""
+        resources = await self.resources()
+        return resources is not None and len(resources) == 1
+
+    async def unreadable(self):
+        """EOS did not answer: say so, with the way on (try again) instead of a list that may be incomplete."""
+        return await show_menu(self, ('config_subentries', self._subentry_type), 'control_unreadable',
+                               ['control_retry', 'control_cancel'])
+
+    async def async_step_control_unreadable(self, user_input=None):
+        return await self.unreadable()
+
+    async def async_step_control_retry(self, user_input=None):
+        return await self.async_step_control()
+
+    async def async_step_control_cancel(self, user_input=None):
+        return self.async_abort(reason='eos_unreadable')
 
     def save_vehicle(self):
         single = next((subentry for subentry in self.others().values()
@@ -1210,14 +1243,23 @@ class VehicleFlow(DeviceFlow):
 
 
 def _eos_vehicles(options):
-    """Vehicle resources EOS already knows; none when EOS cannot be read (executor)."""
-    from ..energy.adapters.eos_api import EOS_TIMEOUT_S, configured_vehicles
+    """Vehicle resources EOS already knows; None when EOS cannot be read (executor).
+
+    EOS answers late while it plans: the waiting time is the one set for EOS (``eos_timeout_s``)."""
+    from ..energy.adapters.eos_api import EOS_TIMEOUT_S, configured_vehicles, eos_timeout
     from ..energy.sdk.http import base_url, request
     try:
-        configuration = request(base_url(options['eos_url']) + '/v1/config', timeout=min(EOS_TIMEOUT_S, 5))
+        timeout = eos_timeout(options.get('eos_timeout_s', EOS_TIMEOUT_S))
+    except ValueError:
+        timeout = EOS_TIMEOUT_S
+    try:
+        configuration = request(base_url(options['eos_url']) + '/v1/config', timeout=timeout)
     except (OSError, ValueError, TypeError) as error:
-        _LOGGER.debug('EOS vehicles are not listed: %s', type(error).__name__)
-        return []
+        _LOGGER.warning('EOS vehicles could not be read, the vehicle is not saved: %s', type(error).__name__)
+        return None
+    if not isinstance(configuration, dict):
+        _LOGGER.warning('EOS vehicles could not be read, the vehicle is not saved: unexpected answer')
+        return None
     vehicles = configured_vehicles(configuration)
     return [name for name in vehicles if isinstance(name, str) and DEVICE_ID.fullmatch(name)] if isinstance(vehicles, dict) else []
 

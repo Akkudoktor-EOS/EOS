@@ -20,7 +20,7 @@ against the registry of a real installation (``seen``); the others are recognize
 their integration and are untested.
 """
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .device_pages import APPLIANCE_WORDS, CAR_PLATFORMS, GENERIC_PLATFORMS
 
@@ -154,6 +154,16 @@ INVERTER = W('inverter', 'wechselrichter', 'hybrid')
 VEHICLES = W('fahrzeug', 'vehicle', 'e_auto', 'eauto', 'elektroauto', 'ev', 'car', 'pkw')
 WALLBOXES = W('wallbox', 'wall_box', 'evse', 'ladestation', 'ladesaule', 'ladepunkt', 'charging_station',
               'charge_point', 'chargepoint', 'ev_charger', 'evcharger', 'car_charger')
+# A car by its maker or its software: Tesla (also "Model 3 (TeslaMate)", device ``teslamate_car_1``). A Tesla can
+# also be a house battery or a wallbox: those words rule it out.
+CAR_NAMES = W('teslamate', 'tesla')
+NOT_CARS = W('powerwall', 'wall_connector', 'gateway')
+# A car reports its state of charge twice (TeslaMate: battery level and usable battery level): the first is shown.
+USABLE = W('usable', 'nutzbar')
+# Leading words of the entity ids of one car without a device (``tesla_model_3_``, ``teslamate_car_1_``).
+CAR_KEY_WORDS = frozenset({'car', 'model', 's', '3', 'x', 'y'})
+# Integrations whose entities may belong to no device (hand-written YAML): Home Assistant has them as sensors.
+LOOSE_PLATFORMS = frozenset({'mqtt', 'template'})
 # A charger or "Lader" is a wallbox only with a vehicle: a battery charger says the same.
 CHARGERS = W('charger', 'lader', 'ladegerat')
 HEATERS = W('heiz', 'heat', 'boiler', 'warmwasser', 'warmepumpe')
@@ -232,12 +242,16 @@ WALLBOX_ROLES = {
 }
 CAR_ROLES = {
     'soc_entity': Role(classes=('battery',), units=('%',), words=W('soc', 'state_of_charge', 'ladezustand'),
-                       weak=(*BATTERY, *VEHICLES), avoid=(*SETTINGS, *W('12v', 'aux', 'starter', 'bordnetz')), need=False),
-    'range_entity': Role(classes=('distance',), units=('km', 'mi'), words=W('range', 'reichweite'),
+                       weak=(*BATTERY, *VEHICLES), need=False,
+                       avoid=(*SETTINGS, *USABLE, *W('12v', 'aux', 'starter', 'bordnetz'))),
+    # Next to the estimated range a car may report the rated and the ideal one: the estimated one is shown.
+    'range_entity': Role(classes=('distance',), units=('km', 'mi'), words=W('range', 'reichweite'), weak=W('estimat', 'est'),
                          avoid=W('odometer', 'kilometerstand', 'mileage', 'service', 'inspektion')),
     'connected_entity': Role(('binary_sensor',), ('plug',), words=W('plug', 'cable', 'kabel', 'angesteckt', 'stecker'),
                              avoid=(*NETWORK, *W('lock', 'verriegel')), need=False),
 }
+# The usable state of charge, for a car that reports nothing else.
+CAR_USABLE_SOC = replace(CAR_ROLES['soc_entity'], avoid=tuple(word for word in CAR_ROLES['soc_entity'].avoid if word not in USABLE))
 APPLIANCE_POWER = Role(classes=('power',), units=WATTS, avoid=SETTINGS, need=False)
 APPLIANCE_SWITCH = Role(SWITCHES, words=W('power', 'start', 'program', 'switch', 'schalter', 'steckdose', 'relay',
                                           'relais', 'socket', 'on_off'))
@@ -403,9 +417,16 @@ def _battery_device(device):
     return _state_of_charge(device) and _has(device.rows, 'sensor', 'power')
 
 
+def _says_car(device):
+    """The maker, model, name or identifier of a device says car (Tesla, TeslaMate), not house battery or wallbox."""
+    named = said(device.text, CAR_NAMES) or any('teslamate' in identifier for identifier in device.record.identifiers)
+    return bool(named) and not said(device.text, NOT_CARS)
+
+
 def _car_device(device):
-    """A car by its entities: a state of charge with a range or a plug, without power sensors of a storage."""
-    return _state_of_charge(device) and not _has(device.rows, 'sensor', 'power') and (
+    """A car by its entities: a state of charge with a range or a plug. Power sensors belong to a storage, unless the
+    device says car: a Tesla reports its charging power."""
+    return _state_of_charge(device) and (not _has(device.rows, 'sensor', 'power') or _says_car(device)) and (
         _has(device.rows, 'sensor', 'distance') or _has(device.rows, 'binary_sensor', 'plug'))
 
 
@@ -521,6 +542,7 @@ def detect(devices, entities, dashboard=None, taken=(), registries=None):
         storages = _packs(kinds.get(PACK, ()))
     wallboxes = _wallboxes(kinds.get(WALLBOX, ()), registries)
     vehicles = [row for row in map(_vehicle, kinds.get(VEHICLE, ())) if row is not None]
+    vehicles += _loose_cars(entities, taken)
     if not vehicles:
         # No car integration: the car a wallbox reports is the one to charge there.
         vehicles = [row for row in (_wallbox_car(device, wallbox) for wallbox, device in wallboxes) if row is not None]
@@ -594,11 +616,52 @@ def _packs(devices):
     return [Candidate(f'{STORAGE}:{device.record.id}', STORAGE, name, LOW, PACK_TITLE, 'generic', values, device.record.id)]
 
 
-def _vehicle(device):
+def _car_values(device):
+    """State of charge, range and plug of a car: the usable state of charge only when it is the only one."""
     values, _ = fill(device, CAR_ROLES, CAR)
     if 'soc_entity' not in values:
+        values.update(fill(device, {**CAR_ROLES, 'soc_entity': CAR_USABLE_SOC}, ('soc_entity',), taken=values.values())[0])
+    return values
+
+
+def _vehicle(device):
+    values = _car_values(device)
+    if 'soc_entity' not in values:
         return None
-    return _make(f'{VEHICLE}:{device.record.id}', VEHICLE, device, HIGH if device.known else LOW, None, values)
+    return _make(f'{VEHICLE}:{device.record.id}', VEHICLE, device, HIGH if device.known or _says_car(device) else LOW,
+                 None, values)
+
+
+def _car_key(row):
+    """The leading words of the entity id of a car without a device: ``tesla_1`` of ``sensor.tesla_1_battery``."""
+    tokens = [token for token in row.entity_id.split('.', 1)[-1].lower().split('_') if token]
+    end = next((index for index, token in enumerate(tokens) if said(token, CAR_NAMES)), None)
+    if end is None:
+        return None
+    while end + 1 < len(tokens) and (tokens[end + 1] in CAR_KEY_WORDS or tokens[end + 1].isdigit()):
+        end += 1
+    return '_'.join(tokens[:end + 1])
+
+
+def _loose_cars(entities, taken):
+    """Cars of sensors without a device (MQTT sensors written by hand): entities whose ids say Tesla, one car per
+    leading words. A state of charge with a range or a plug is needed, and the confidence stays low."""
+    groups = {}
+    for row in entities:
+        if row.device_id is None and row.platform in LOOSE_PLATFORMS and not row.disabled and row.entity_id not in taken \
+                and not said(norm(f'{row.entity_id} {row.name}'), NOT_CARS) and (key := _car_key(row)):
+            groups.setdefault(key, []).append(row)
+    found = []
+    for key, rows in sorted(groups.items()):
+        record = DeviceRecord(f'loose:{key}', key.replace('_', ' ').title())
+        rows = tuple(sorted(rows, key=lambda row: row.entity_id))
+        device = _Device(record, rows, {row.entity_id: own_text(row, record) for row in rows}, norm(record.name), None, None)
+        values = _car_values(device)
+        if 'soc_entity' in values and len(values) > 1:
+            name = plain_name(record, VEHICLE)
+            # No device: nothing to read the other entities from, the page looks at all of them.
+            found.append(Candidate(f'{VEHICLE}:{record.id}', VEHICLE, name, LOW, name.rsplit(' (', 1)[0], None, values, None))
+    return found
 
 
 def _wallboxes(devices, registries):

@@ -81,9 +81,16 @@ def schema_for(group, values, resources=None):
 
 
 def eos_batteries(values):
-    """Storage resources EOS has; none when EOS cannot be read (executor)."""
+    """Storage resources EOS has; none when EOS cannot be read (executor).
+
+    Only offered as a choice next to the stored one: nothing is created when the read fails. EOS answers late
+    while it plans, so the waiting time is the one set for EOS."""
     try:
-        configuration = request(values["eos_url"].rstrip("/") + "/v1/config", timeout=min(EOS_TIMEOUT_S, 5))
+        timeout = eos_timeout(values.get("eos_timeout_s", EOS_TIMEOUT_S))
+    except ValueError:
+        timeout = EOS_TIMEOUT_S
+    try:
+        configuration = request(values["eos_url"].rstrip("/") + "/v1/config", timeout=timeout)
     except (OSError, ValueError, TypeError):
         return []
     devices = configuration.get('devices') if isinstance(configuration, dict) else None

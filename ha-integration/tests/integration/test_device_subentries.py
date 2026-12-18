@@ -22,6 +22,8 @@ from helpers.plugins import generic_wallbox
 
 FLOWS = {'storage': StorageFlow, 'inverter': InverterFlow, 'vehicle': VehicleFlow, 'appliance': ApplianceFlow}
 EOS_CONFIG = 'custom_components.eos_energiezentrale.energy.sdk.http.request'
+# EOS as it answers when it has no vehicle yet: a new one is created for a vehicle with a wallbox.
+EOS_WITHOUT_VEHICLES = {'devices': {'electric_vehicles': {}}}
 GENERIC = {'soc': 'sensor.soc', 'charge_power': 'sensor.charge', 'discharge_power': 'sensor.discharge',
            'mode': 'input_select.battery', 'charge_limit': 'input_number.charge', 'discharge_limit': 'input_number.discharge'}
 # A house as clicked through live: helpers of the device ("ez_"), demo helpers of another setup that fit as
@@ -718,7 +720,7 @@ class Storages(SubentryCase):
 class Vehicles(SubentryCase):
     async def test_a_vehicle_with_its_own_wallbox_gets_a_new_eos_resource(self):
         params, _ = generic_wallbox()
-        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+        with patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             flow = self.flow('vehicle')
             form = await flow.async_step_user()
             self.assertEqual(set(form_fields(form)), {'name', 'capacity_kwh'})
@@ -783,7 +785,7 @@ class Vehicles(SubentryCase):
         await flow.async_step_user({'name': 'Auto', 'capacity_kwh': 60})
         await flow.async_step_measurements({'soc_entity': 'sensor.ez_auto_ladestand', 'soc_scale': 'percent',
                                             'connected_entity': 'input_boolean.ez_auto_angesteckt'})
-        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+        with patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             form = await flow.async_step_wallbox({'wallbox_type': 'generic'})
         self.assertEqual(form['step_id'], 'control')
         return {key: suggested(marker) for key, (marker, _) in form_fields(form).items()}
@@ -816,7 +818,7 @@ class Vehicles(SubentryCase):
         self.assertIsNone(shown['power'])
 
     async def test_vehicle_pages_say_weiter_until_the_control_of_the_wallbox(self):
-        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+        with patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             flow = self.flow('vehicle')
             shown = [((form := await flow.async_step_user())['step_id'], form['last_step'])]
             for step, values in ((flow.async_step_user, {'name': 'Auto', 'capacity_kwh': 60}),
@@ -835,7 +837,7 @@ class Vehicles(SubentryCase):
 
     async def test_a_wrong_or_missing_wallbox_entity_is_named_on_its_field(self):
         params, _ = generic_wallbox()
-        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+        with patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             flow = await self.wallbox_form()
             for change, errors in (({'status': 'select.wallbox_mode'}, {'status': 'pick_select_sensor'}),
                                    ({'plugged': '', 'status': ''}, {'status': 'pick_select_sensor'}),
@@ -854,7 +856,7 @@ class Vehicles(SubentryCase):
 
     async def test_mappings_are_prefilled_in_a_collapsed_section_and_checked(self):
         params, _ = generic_wallbox()
-        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+        with patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             flow = await self.wallbox_form()
             form = await flow.async_step_control()
             advanced = fields(form, 'advanced')
@@ -885,6 +887,68 @@ class Vehicles(SubentryCase):
         self.saved('vehicle', result)
         self.assertEqual([row['resource'] for row in json.loads(self.options()['vehicles'])], ['ev1', 'garage_ev'])
 
+    async def vehicle_control(self, answer=None, **failure):
+        """The control page of a second vehicle with a wallbox, with EOS as it answers (or fails)."""
+        self.add('vehicle', {'id': 'home', 'name': 'Home', 'resource': 'ev1', 'wallbox_type': 'nrgkick', 'wallbox_parameters': {}})
+        flow = self.flow('vehicle')
+        await flow.async_step_user({'name': 'Zoe', 'capacity_kwh': 52})
+        await flow.async_step_measurements({'soc_scale': 'percent'})
+        with patch(EOS_CONFIG, return_value=answer, **failure):
+            return flow, await flow.async_step_wallbox({'wallbox_type': 'generic'})
+
+    async def test_an_eos_that_cannot_be_read_creates_no_resource_and_offers_a_new_try(self):
+        params, _ = generic_wallbox()
+        flow, result = await self.vehicle_control(side_effect=TimeoutError('timed out'))
+        # No list without the vehicles EOS has: the way on is "try again", nothing is saved.
+        self.assertEqual((result['type'], result['step_id'], list(result['menu_options'])),
+                         ('menu', 'control_unreadable', ['control_retry', 'control_cancel']))
+        # A form sent in from before is no way around it.
+        with patch(EOS_CONFIG, side_effect=TimeoutError('timed out')):
+            result = await flow.async_step_control({**params, 'max_current_a': 16, 'max_phases': '3', 'resource': 'ev2'})
+            self.assertEqual((result['type'], result['step_id']), ('menu', 'control_unreadable'))
+            result = await flow.async_step_control_retry()
+            self.assertEqual((result['type'], result['step_id']), ('menu', 'control_unreadable'))
+        self.assertEqual(len(self.entry.subentries), 1)
+        # EOS answers: the vehicle it has is offered, taken over without a new resource.
+        eos = {'devices': {'electric_vehicles': {'ev1': {}, 'e-auto': {}}}}
+        with patch(EOS_CONFIG, return_value=eos):
+            form = await flow.async_step_control_retry()
+            self.assertEqual(form['step_id'], 'control')
+            self.assertEqual(fields(form, 'resource').config['options'], ['ev2', 'e-auto'])
+            result = await flow.async_step_control({**params, 'max_current_a': 16, 'max_phases': '3', 'resource': 'e-auto'})
+        self.assertEqual(self.saved('vehicle', result).data['resource'], 'e-auto')
+
+    async def test_the_new_try_can_be_given_up_without_changing_anything(self):
+        flow, _ = await self.vehicle_control(side_effect=OSError('offline'))
+        result = await flow.async_step_control_cancel()
+        self.assertEqual((result['type'], result['reason']), ('abort', 'eos_unreadable'))
+        self.assertEqual(len(self.entry.subentries), 1)
+        german = json.loads((ROOT / 'custom_components' / DOMAIN / 'translations/de.json').read_text(encoding='utf-8'))
+        vehicle = german['config_subentries']['vehicle']
+        self.assertEqual(set(vehicle['step']['control_unreadable']['menu_options']), {'control_retry', 'control_cancel'})
+        self.assertIn('eos_unreadable', vehicle['abort'])
+
+    async def test_a_slow_eos_is_waited_for_as_long_as_it_is_configured(self):
+        self.hass.config_entries.async_update_entry(self.entry, options={'eos_timeout_s': 40})
+        eos = {'devices': {'electric_vehicles': {'ev1': {}, 'e-auto': {}}}}
+        flow, form = await self.vehicle_control(eos)
+        self.assertEqual(fields(form, 'resource').config['options'], ['ev2', 'e-auto'])
+        with patch(EOS_CONFIG, return_value=eos) as request:
+            await flow.async_step_control()
+        self.assertEqual(request.call_args.kwargs['timeout'], 40.0)
+
+    async def test_a_vehicle_is_saved_without_a_question_only_when_eos_has_nothing_to_take_over(self):
+        """The first setup saves a found vehicle on one page: not when EOS has a vehicle it could belong to."""
+        self.add('vehicle', {'id': 'home', 'name': 'Home', 'resource': 'ev1', 'wallbox_type': 'nrgkick', 'wallbox_parameters': {}})
+        flow = self.flow('vehicle')
+        for answer, expected in (({'devices': {'electric_vehicles': {'ev1': {}}}}, True),
+                                 ({'devices': {'electric_vehicles': {'ev1': {}, 'e-auto': {}}}}, False),
+                                 ({'devices': {}}, True)):
+            with self.subTest(eos=answer), patch(EOS_CONFIG, return_value=answer):
+                self.assertIs(await flow.creates_new_resource(), expected)
+        with patch(EOS_CONFIG, side_effect=TimeoutError('timed out')):
+            self.assertIs(await flow.creates_new_resource(), False)
+
     async def test_a_vehicle_without_own_wallbox_has_no_eos_resource(self):
         self.add('vehicle', {'id': 'home', 'name': 'Home', 'resource': 'ev1', 'wallbox_type': 'nrgkick', 'wallbox_parameters': {}})
         flow = self.flow('vehicle')
@@ -903,7 +967,7 @@ class Vehicles(SubentryCase):
                                            ('switched_socket', {'switch': 'switch.socket', 'power': 'sensor.socket_power',
                                                                 'current': 16, 'phases': '1', 'plugged': '', 'soc': ''}, None)):
             with self.subTest(plugin=plugin), patch('urllib.request.OpenerDirector.open') as opened, \
-                    patch('socket.create_connection') as connect, patch(EOS_CONFIG, side_effect=OSError('offline')):
+                    patch('socket.create_connection') as connect, patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
                 flow = self.flow('vehicle')
                 await flow.async_step_user({'name': plugin, 'capacity_kwh': 60})
                 await flow.async_step_measurements({'soc_scale': 'percent'})
@@ -922,7 +986,7 @@ class Vehicles(SubentryCase):
                                       'wallbox_type': 'nrgkick', 'wallbox_parameters': {}, 'capacity_wh': 77000})
         self.assertEqual(self.options()['vehicles'], '[]')
         self.assertEqual(self.options()['vehicle_resource'], 'ev1')
-        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+        with patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             flow = self.flow('vehicle')
             await flow.async_step_user({'name': 'Second', 'capacity_kwh': 60})
             await flow.async_step_measurements({'soc_scale': 'percent'})
@@ -991,7 +1055,7 @@ class RealFlowManager(SubentryCase):
         params, _ = generic_wallbox()
         manager = self.hass.config_entries.subentries
         with patch('homeassistant.config_entries._async_get_flow_handler', new=AsyncMock(return_value=ConfigFlow)), \
-                patch(EOS_CONFIG, side_effect=OSError('offline')):
+                patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             result = await manager.async_init((self.entry.entry_id, 'vehicle'), context={'source': 'user'})
             result = await manager.async_configure(result['flow_id'], {'name': 'Auto', 'capacity_kwh': 60})
             result = await manager.async_configure(result['flow_id'], {'soc_scale': 'percent'})
@@ -1124,7 +1188,7 @@ class FoundCharger(SubentryCase):
         result = await flow.async_step_measurements({'soc_entity': shown['soc_entity'], 'range_entity': shown['range_entity'],
                                                      'soc_scale': 'percent'})
         self.assertEqual(form_fields(result)['wallbox_type'][0].default(), 'generic')
-        with patch(EOS_CONFIG, side_effect=OSError('offline')):
+        with patch(EOS_CONFIG, return_value=EOS_WITHOUT_VEHICLES):
             form = await flow.async_step_wallbox({'wallbox_type': 'generic'})
         shown = {key: suggested(value[0]) for key, value in form_fields(form).items()}
         # The disabled sensor of the charging power has no state and is not used. What the wallbox is controlled

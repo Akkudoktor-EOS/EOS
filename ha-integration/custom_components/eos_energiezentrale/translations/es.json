@@ -2382,6 +2382,14 @@
             }
           }
         }
+      },
+      "vehicle_control_unreadable": {
+        "title": "EOS no responde",
+        "description": "Para añadir este coche, Home Assistant necesita saber qué vehículos tiene ya EOS. EOS no respondió a tiempo, por lo que no se guardó nada y no se creó ningún vehículo nuevo en EOS.\n\nSi EOS solo está ocupado planificando, inténtalo de nuevo. Un EOS lento puede necesitar más tiempo de espera: se puede aumentar en las opciones de EOS Energiezentrale, en **Idioma y espera (experto)**.",
+        "menu_options": {
+          "vehicle_control_retry": "Intentarlo de nuevo",
+          "vehicle_control_cancel": "Cancelar"
+        }
       }
     },
     "error": {
@@ -5945,6 +5953,14 @@
               }
             }
           }
+        },
+        "control_unreadable": {
+          "title": "EOS no responde",
+          "description": "Para añadir este coche, Home Assistant necesita saber qué vehículos tiene ya EOS. EOS no respondió a tiempo, por lo que no se guardó nada y no se creó ningún vehículo nuevo en EOS.\n\nSi EOS solo está ocupado planificando, inténtalo de nuevo. Un EOS lento puede necesitar más tiempo de espera: se puede aumentar en las opciones de EOS Energiezentrale, en **Idioma y espera (experto)**.",
+          "menu_options": {
+            "control_retry": "Intentarlo de nuevo",
+            "control_cancel": "Cancelar"
+          }
         }
       },
       "error": {
@@ -5993,7 +6009,8 @@
         "invalid_plugin": "Este plugin no existe.",
         "reconfigure_successful": "Guardado.",
         "no_wallbox": "Este vehículo no tiene wallbox propia.",
-        "no_control": "Este equipo no tiene nada que controlar."
+        "no_control": "Este equipo no tiene nada que controlar.",
+        "eos_unreadable": "El coche no se añadió porque no se pudo leer EOS. No se cambió nada en EOS. Inténtalo de nuevo cuando EOS responda."
       }
     },
     "appliance": {

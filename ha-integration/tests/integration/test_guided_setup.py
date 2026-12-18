@@ -565,6 +565,20 @@ class Plan(GuidedSetup):
         self.assertEqual(storage.data['parameters']['mode_map'], {mode: mode for mode in MODES if mode != 'grid_discharge'})
         self.assertEqual(storage.data['parameters']['mode'], 'input_select.battery')
 
+    async def test_a_vehicle_is_not_given_a_new_resource_while_eos_does_not_answer(self):
+        """Without the vehicles EOS has, the control page would not know an existing one: it says so and waits."""
+        result = await self.through_pv(await self.until_site())
+        result = await self.step(result, {'devices': ['manual_vehicle']})
+        self.backend.hosts = set()
+        result = await self.step(result, {'name': 'E-Auto', 'capacity_kwh': 60, 'wallbox_type': 'goe_http_v2'})
+        self.assertEqual((result['type'], result['step_id']), ('menu', 'vehicle_control_unreadable'))
+        self.assertEqual(list(result['menu_options']), ['vehicle_control_retry', 'vehicle_control_cancel'])
+        self.backend.hosts = None
+        result = await self.step(result, {'next_step_id': 'vehicle_control_retry'})
+        self.assertEqual(result['step_id'], 'vehicle_control')
+        # EOS has no vehicles yet: the resource is new and not asked for.
+        self.assertNotIn('resource', form_fields(result))
+
     async def test_a_car_without_a_wallbox_is_shown_as_not_planned(self):
         result = await self.through_pv(await self.until_site())
         result = await self.step(result, {'devices': ['manual_vehicle']})
