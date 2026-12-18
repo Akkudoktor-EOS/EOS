@@ -6,14 +6,15 @@
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import type { Host } from '@/types/host'
 import type {
-  DeleteRequest, DeviceRef, DeviceRow, DeviceType, DocumentAnswer, Doc, Estimates, EstimateAnswer, OverrideKey, Overview, Problem, ProfileEntry,
-  ProfileKind, SaveAnswer, SaveRequest, SingleKey, SingleValues,
+  CheckAnswer, CheckIssue, CurveAnswer, CurveSamples, CurveView, CurveViews, DeleteRequest, DeviceRef, DeviceRow, DeviceType, DocumentAnswer, Doc,
+  OverrideKey, Overview, Problem, ProfileEntry, ProfileKind, SaveAnswer, SaveRequest, SingleKey, SingleValues,
 } from '@/types/profiles'
 import type { Curve, Grid } from '@/utils/profileCurves'
 import {
   COP_GRID, copGrid, curveDefs, documentIssues, editGridValues, editLimitGrid, newHeatPumpProfile, singleKey, startGrid, withStandbyPower,
   writeCop, writeCurve, type CurveDef, type DocumentIssues, type GridDef, type GridEdit,
 } from '@/utils/profileDocs'
+import { writeModel } from '@/utils/profileModel'
 
 export type Status = 'loading' | 'available' | 'unsupported' | 'unavailable'
 export interface Message {
@@ -27,9 +28,25 @@ export interface Message {
   readonly extra?: string
 }
 
-/** Wait this long after the last change before the backend is asked for the curve of a known efficiency. */
-const ESTIMATE_DELAY_MS = 300
+/** Wait this long after the last change before the backend is asked for the curve of a known efficiency, or to check the maps. */
+const REFRESH_DELAY_MS = 300
+const SAVE_WAIT_MS = 25
+const SAVE_WAIT_LIMIT_MS = 10_000
+const LIMIT_KEYS = ['charge_limit_crate', 'discharge_limit_crate']
+/** The curve directions of every device type that has them. */
+export const DIRECTIONS: Readonly<Record<DeviceType, readonly SingleKey[]>> = {
+  battery: ['charge_efficiency', 'discharge_efficiency'], electric_vehicle: ['charge_efficiency', 'discharge_efficiency'],
+  inverter: ['dc_to_ac_efficiency', 'ac_to_dc_efficiency'], heat_pump: [],
+}
+export interface ShownValues { readonly idle: number; readonly proportional: number; readonly full: number }
+export interface FitInput {
+  /** The five handles `[load, efficiency]` after a move. */
+  readonly points?: readonly (readonly [number, number])[]
+  /** The three values the person typed. */
+  readonly shown?: ShownValues
+}
 const EPSILON = 1e-9
+const CURVE_KEYS: readonly SingleKey[] = ['charge_efficiency', 'discharge_efficiency', 'dc_to_ac_efficiency', 'ac_to_dc_efficiency']
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 const KIND: Readonly<Record<DeviceType, ProfileKind | null>> = { battery: 'battery', electric_vehicle: 'battery', inverter: 'inverter', heat_pump: null }
@@ -69,8 +86,18 @@ export interface ProfileEditor {
   readonly clearing: Ref<readonly OverrideKey[]>
   /** Known efficiencies the person set and the next save stores. */
   readonly setting: ShallowRef<SingleValues>
-  /** What the known efficiencies lead to, as the backend derived it. */
-  readonly estimates: ShallowRef<Estimates>
+  /** What EOS uses for each direction of the device, as one physical curve (fitted by the backend). */
+  readonly views: ShallowRef<CurveViews>
+  /** The standard as the model draws it, for the directions where the device differs from it. */
+  readonly standards: ComputedRef<Readonly<Partial<Record<SingleKey, CurveSamples>>>>
+  /** Counts the times the document was replaced as a whole (loaded, discarded, standard restored). */
+  readonly epoch: Ref<number>
+  /** What contradicts physics in the limit maps of the draft; the fix is one click. */
+  readonly limitIssues: ComputedRef<readonly CheckIssue[]>
+  readonly canMakeConsistent: ComputedRef<boolean>
+  /** What contradicts physics in the COP table, and how many cells the last input limited to the Carnot COP. */
+  readonly copIssues: ComputedRef<readonly CheckIssue[]>
+  readonly copClamped: Ref<number>
   /** The map document was edited (not only a known efficiency). */
   readonly docDirty: ComputedRef<boolean>
   /** The profiles of the store the selected device can use. */
@@ -110,6 +137,12 @@ export interface ProfileEditor {
   setCurve(def: CurveDef, curve: Curve): void
   editGrid(def: GridDef, edit: GridEdit): number | null
   clearOverride(key: OverrideKey, clear: boolean): void
+  /** Fit the curve of one direction to the moved handles, to typed values, or (no input) show what EOS uses for it now. */
+  fitCurve(key: SingleKey, input?: FitInput): Promise<void>
+  /** The limit maps made consistent as the backend proposed it; applied as one edit. */
+  makeConsistent(): Promise<void>
+  /** Save for every device that uses the profile, or only for this one. */
+  setPlace(on: boolean): void
   /** The effective known efficiency of a key while editing: staged value, else the stored one, null if removed, none or not applicable. */
   valueOf(key: SingleKey): number | null
   /** The person drew this direction's curve: it applies as drawn, so the known efficiency of the device for it goes at the next save. */
@@ -145,7 +178,11 @@ export function useProfileEditor(host: Host): ProfileEditor {
   const heatGrid = shallowRef<Grid | null>(null)
   const clearing = ref<readonly OverrideKey[]>([])
   const setting = shallowRef<SingleValues>({})
-  const estimates = shallowRef<Estimates>({})
+  const views = shallowRef<CurveViews>({})
+  const epoch = ref(0)
+  const checked = shallowRef<CheckAnswer | null>(null)
+  const copChecked = shallowRef<CheckAnswer | null>(null)
+  const copClamped = ref(0)
   const saveMode = ref<'copy' | 'place'>('copy')
   const placeConfirmed = ref(false)
   const deleting = ref(false)
@@ -159,9 +196,22 @@ export function useProfileEditor(host: Host): ProfileEditor {
   // The loaded state, to tell edits from the original.
   let original = { doc: 'null', grid: 'null' }
   let generation = 0
-  let estimateGeneration = 0
-  let timer: ReturnType<typeof setTimeout> | null = null
-  if (getCurrentScope()) onScopeDispose(() => { if (timer) clearTimeout(timer) })
+  const curveTokens: Partial<Record<SingleKey, number>> = {}
+  const refreshTimers: Partial<Record<SingleKey, ReturnType<typeof setTimeout>>> = {}
+  // Fits of a moved handle or of typed values that are on their way: they change the draft when they are answered, so a save waits for them
+  // and the last move is not lost. A refresh of the picture (a known efficiency was typed) changes no document and does not hold a save back.
+  let running = 0
+  const busy = () => running > 0
+  let checkToken = 0
+  let checkedFor = 'null'
+  let copToken = 0
+  let checkTimer: ReturnType<typeof setTimeout> | null = null
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      if (checkTimer) clearTimeout(checkTimer)
+      for (const timer of Object.values(refreshTimers)) clearTimeout(timer)
+    })
+  }
 
   const devices = computed(() => overview.value?.devices ?? [])
   const writable = computed(() => overview.value?.writable === true)
@@ -180,6 +230,9 @@ export function useProfileEditor(host: Host): ProfileEditor {
   const dirty = computed(() => (answer.value !== null
     && (docDirty.value || clearing.value.length > 0 || Object.keys(setting.value).length > 0)))
   const issues = computed(() => (type.value && draft.value ? documentIssues(type.value, draft.value, heatGrid.value ?? undefined) : null))
+  const limitIssues = computed<readonly CheckIssue[]>(() => checked.value?.issues ?? [])
+  const canMakeConsistent = computed(() => !!checked.value?.fixed && limitIssues.value.length > 0 && checkedFor === json(draft.value))
+  const copIssues = computed<readonly CheckIssue[]>(() => copChecked.value?.issues ?? [])
   const copyNeeded = computed(() => {
     const current = entry.value
     if (!current || type.value === 'heat_pump') return false
@@ -209,10 +262,27 @@ export function useProfileEditor(host: Host): ProfileEditor {
     return null
   })
   const placing = computed(() => saveMode.value === 'place' && canPlace.value && docDirty.value && !standard.value)
+  // A direction without any loss (100 % everywhere) does not exist, but one that was stored that way (EOS 0.4.1 migrations write 1.0
+  // for the efficiencies of an adopted inverter) does not stop any other change from being saved: the view points it out and offers
+  // a curve. What a person asks for is never lossless: a fit that would be is refused, and a known efficiency is at most 99.9 %.
   const canSave = computed(() => writable.value && dirty.value && !saving.value && !loading.value && issues.value?.count === 0 && nameProblem.value === null
     && (!placing.value || placeConfirmed.value))
 
+  /**
+   * Drop every answer of the backend that is still on its way and every request that waits for its pause. The document they
+   * were meant for is being replaced (loaded again, discarded, switched, saved): a late answer must not change the new one.
+   */
+  function dropPendingFits() {
+    for (const key of CURVE_KEYS) {
+      curveTokens[key] = (curveTokens[key] ?? 0) + 1
+      const waiting = refreshTimers[key]
+      if (waiting) clearTimeout(waiting)
+      delete refreshTimers[key]
+    }
+  }
+
   function adopt(result: DocumentAnswer) {
+    dropPendingFits()
     answer.value = result
     baseDoc.value = result.document ? clone(result.document) : null
     draft.value = result.document ? clone(result.document) : null
@@ -220,7 +290,11 @@ export function useProfileEditor(host: Host): ProfileEditor {
     original = { doc: json(draft.value), grid: json(heatGrid.value) }
     clearing.value = []
     setting.value = {}
-    estimates.value = {}
+    views.value = result.curves ?? {}
+    epoch.value += 1
+    copClamped.value = 0
+    checked.value = null
+    copChecked.value = null
     saveMode.value = 'copy'
     placeConfirmed.value = false
     deleting.value = false
@@ -228,7 +302,8 @@ export function useProfileEditor(host: Host): ProfileEditor {
     overwrite.value = false
     name.value = result.entry && result.profile && (result.entry.source !== 'user' || result.entry.packaged || result.entry.users.some(user => !sameDevice(user, result.device)))
       ? suggestName(result.device.id, result.profile, taken.value) : ''
-    scheduleEstimate(true)
+    scheduleCheck(true)
+    if (heatGrid.value) void checkCop(heatGrid.value, false)
   }
 
   /** The known efficiencies in force while editing: staged values over stored ones, removed ones gone. */
@@ -248,36 +323,165 @@ export function useProfileEditor(host: Host): ProfileEditor {
     return measured(key) ? null : rawValueOf(key)
   }
 
-  async function fetchEstimates(): Promise<void> {
-    const device = selected.value
-    const document = draft.value
-    const token = ++estimateGeneration
-    const values: Partial<Record<SingleKey, number>> = {}
-    for (const key of ['charge_efficiency', 'discharge_efficiency', 'dc_to_ac_efficiency', 'ac_to_dc_efficiency'] as const) {
-      const value = valueOf(key)
-      if (value !== null) values[key] = value
-    }
-    if (!device || device.type === 'heat_pump' || !document || Object.keys(values).length === 0) {
-      estimates.value = {}
-      return
-    }
-    try {
-      const result = await host.request<EstimateAnswer>('profiles', {
-        op: 'estimate', device_type: device.type, device_id: device.id, document: clone(document), values, cleared: [...clearing.value],
-      })
-      if (token !== estimateGeneration) return
-      estimates.value = result.status === 'available' && result.estimates ? result.estimates : {}
-    } catch {
-      if (token === estimateGeneration) estimates.value = {}
+  // --- the curve of a direction ---------------------------------------------------------------------------------------------
+
+  /** The directions of the selected device that have a curve. */
+  const directions = (): readonly SingleKey[] => (type.value ? DIRECTIONS[type.value] : [])
+  const curveDef = (key: SingleKey): CurveDef | undefined => (type.value ? curveDefs(type.value).find(def => singleKey(def) === key) : undefined)
+
+  /** An own curve of the device (DC to AC) takes precedence over the profile: a curve that was drawn replaces it. */
+  function dropOwnCurve(key: SingleKey) {
+    if (key === 'dc_to_ac_efficiency' && row.value?.overrides?.dc_to_ac_efficiency_curve !== undefined && !clearing.value.includes('dc_to_ac_efficiency_curve')) {
+      clearing.value = [...clearing.value, 'dc_to_ac_efficiency_curve']
     }
   }
 
-  /** Ask the backend for the curve a known efficiency leads to; after a pause while the person is still typing. */
-  function scheduleEstimate(immediate = false): void {
-    if (timer) clearTimeout(timer)
-    timer = null
-    if (immediate) void fetchEstimates()
-    else timer = setTimeout(() => { timer = null; void fetchEstimates() }, ESTIMATE_DELAY_MS)
+  async function fitCurve(key: SingleKey, input: FitInput = {}): Promise<void> {
+    const changing = input.points !== undefined || input.shown !== undefined
+    if (changing) running += 1
+    try {
+      await fitCurveNow(key, input)
+    } finally {
+      if (changing) running -= 1
+    }
+  }
+
+  async function fitCurveNow(key: SingleKey, input: FitInput): Promise<void> {
+    const device = selected.value
+    const document = draft.value
+    if (!device || device.type === 'heat_pump' || !document) return
+    const token = (curveTokens[key] = (curveTokens[key] ?? 0) + 1)
+    const fitting = input.points !== undefined || input.shown !== undefined
+    const request: Record<string, unknown> = {
+      op: 'curve', device_type: device.type, device_id: device.id, key, document: clone(document),
+      // A curve that is drawn applies as drawn: the known efficiency of the device does not scale it.
+      value: fitting ? null : valueOf(key), cleared: [...clearing.value],
+    }
+    if (input.points) request['points'] = input.points.map(([x, y]) => [x, y])
+    if (input.shown) request['shown'] = { ...input.shown }
+    let view: CurveView | null = null
+    try {
+      const result = await host.request<CurveAnswer>('profiles', request)
+      if (token !== curveTokens[key]) return
+      if (result.status === 'available') {
+        const { status: _status, reason: _reason, ...rest } = result
+        view = rest as CurveView
+      }
+    } catch {
+      if (token !== curveTokens[key]) return
+    }
+    const current = views.value[key]
+    if (fitting && view?.mode === 'lossless' && current) {
+      // The person asked for a curve that does not exist: the draft and the picture stay as they were.
+      views.value = { ...views.value, [key]: { ...current } }
+      message.value = { tone: 'error', key: 'curve_lossless' }
+      return
+    }
+    if (!view) {
+      // Nothing changed: the handles go back to where the curve is.
+      if (current) views.value = { ...views.value, [key]: { ...current } }
+      if (fitting) message.value = { tone: 'error', key: 'curve_failed' }
+      return
+    }
+    views.value = { ...views.value, [key]: view }
+    const def = curveDef(key)
+    if (fitting && def && view.mode === 'fitted' && draft.value && sameDevice(device, selected.value)) {
+      dropOwnCurve(key)
+      edited(writeModel(draft.value, def, view))
+      // A value typed for a direction that is now drawn would scale the points a second time: it is not kept.
+      if (key in setting.value && measured(key)) {
+        const { [key]: _removed, ...rest } = setting.value
+        setting.value = rest
+      }
+    }
+  }
+
+  /** Ask for the curve of one direction again after a pause, e.g. while the person types a known efficiency. */
+  function scheduleRefresh(key: SingleKey, immediate = false): void {
+    const waiting = refreshTimers[key]
+    if (waiting) clearTimeout(waiting)
+    delete refreshTimers[key]
+    if (!type.value || !directions().includes(key)) return
+    if (immediate) void fitCurve(key)
+    else refreshTimers[key] = setTimeout(() => { delete refreshTimers[key]; void fitCurve(key) }, REFRESH_DELAY_MS)
+  }
+  const refreshAll = (immediate = false) => directions().forEach(key => scheduleRefresh(key, immediate))
+
+  /** The standard as the model draws it, only for the directions where this device differs from it. */
+  const standards = computed(() => {
+    const base = answer.value?.reference
+    const doc = draft.value
+    const found: Partial<Record<SingleKey, CurveSamples>> = {}
+    if (!base?.standard || !doc || !type.value) return found
+    for (const key of directions()) {
+      const samples = base.standard[key]
+      if (!samples) continue
+      const ownCurve = key === 'dc_to_ac_efficiency' && row.value?.overrides?.dc_to_ac_efficiency_curve !== undefined && !clearing.value.includes('dc_to_ac_efficiency_curve')
+      if (canonical(doc[key]) !== canonical(base.document[key]) || valueOf(key) !== null || ownCurve) found[key] = samples
+    }
+    return found
+  })
+
+  // --- what contradicts physics -----------------------------------------------------------------------------------------------
+
+  async function fetchCheck(): Promise<void> {
+    const device = selected.value
+    const document = draft.value
+    // Only a document with limit maps has something to check (an inverter has none); a COP table is checked on its own.
+    if (!device || device.type === 'heat_pump' || !document || !LIMIT_KEYS.some(key => key in document)) {
+      checkToken += 1
+      checked.value = null
+      return
+    }
+    const token = ++checkToken
+    const sent = json(document)
+    try {
+      const result = await host.request<CheckAnswer>('profiles', { op: 'check', device_type: device.type, device_id: device.id, document: clone(document) })
+      if (token !== checkToken) return
+      checkedFor = sent
+      checked.value = result.status === 'available' ? result : null
+    } catch {
+      if (token === checkToken) checked.value = null
+    }
+  }
+
+  function scheduleCheck(immediate = false): void {
+    if (checkTimer) clearTimeout(checkTimer)
+    checkTimer = null
+    if (immediate) void fetchCheck()
+    else checkTimer = setTimeout(() => { checkTimer = null; void fetchCheck() }, REFRESH_DELAY_MS)
+  }
+
+  /** The COP table against the Carnot limit and the monotony. An input above the limit is limited at once; a loaded table is only reported. */
+  async function checkCop(grid: Grid, clamp: boolean): Promise<void> {
+    const device = selected.value
+    if (!device || device.type !== 'heat_pump') return
+    const token = ++copToken
+    const sent = json(grid)
+    try {
+      const result = await host.request<CheckAnswer>('profiles', {
+        op: 'check', device_type: device.type, device_id: device.id, grid: { rows: [...grid.rows], cols: [...grid.cols], values: grid.values.map(line => [...line]) },
+      })
+      if (token !== copToken || result.status !== 'available') return
+      if (clamp && (result.clamped_cells ?? 0) > 0 && result.clamped && json(heatGrid.value) === sent) {
+        const next: Grid = { rows: grid.rows, cols: grid.cols, values: result.clamped.map(line => [...line]) }
+        copClamped.value = result.clamped_cells ?? 0
+        heatGrid.value = next
+        // The limited table is what the rules are checked against.
+        await checkCop(next, false)
+        return
+      }
+      copChecked.value = result
+    } catch {
+      if (token === copToken) copChecked.value = null
+    }
+  }
+
+  async function makeConsistent(): Promise<void> {
+    const fixed = checked.value?.fixed
+    if (!fixed || checkedFor !== json(draft.value)) return
+    edited(clone(fixed))
+    scheduleCheck(true)
   }
 
   async function fetchOverview(): Promise<void> {
@@ -329,6 +533,11 @@ export function useProfileEditor(host: Host): ProfileEditor {
     switching.value = null
     message.value = null
     problems.value = []
+    // The page shows the loading line until the document of the new device is there: nothing of the previous device (its
+    // curves, the note which devices share its curve) may stay under the heading of the new one.
+    answer.value = null
+    draft.value = null
+    dropPendingFits()
     await fetchDocument(selected.value)
   }
 
@@ -337,7 +546,7 @@ export function useProfileEditor(host: Host): ProfileEditor {
     standard.value = null
     message.value = null
     problems.value = []
-    scheduleEstimate()
+    scheduleCheck()
   }
 
   async function reload() {
@@ -383,10 +592,36 @@ export function useProfileEditor(host: Host): ProfileEditor {
     void host.refresh()
   }
 
+  /**
+   * The last move of a handle may still be on its way to the backend: wait for its answer so that the save carries it. The page
+   * shows "saving" meanwhile. Returns false where nothing may be saved: the wait ran out (the person is told), or the person
+   * moved on to another device or discarded the draft in the meantime (what was asked for is gone).
+   */
+  async function waitForFits(device: DeviceRef, current: DocumentAnswer): Promise<boolean> {
+    if (!busy()) return true
+    const clicked = epoch.value
+    saving.value = true
+    try {
+      const deadline = Date.now() + SAVE_WAIT_LIMIT_MS
+      while (busy() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, SAVE_WAIT_MS))
+    } finally {
+      saving.value = false
+    }
+    if (!sameDevice(selected.value, device) || answer.value !== current || epoch.value !== clicked) return false
+    if (busy()) {
+      message.value = { tone: 'error', key: 'save_waiting' }
+      return false
+    }
+    return true
+  }
+
   async function save(): Promise<void> {
     const current = answer.value
     const device = selected.value
     if (!canSave.value || !current || !device || !draft.value) return
+    if (!await waitForFits(device, current)) return
+    if (!canSave.value || !draft.value) return
+    dropPendingFits()
     const base = { profile: current.profile, revision: current.revision }
     const request: SaveRequest = { device_type: device.type, device_id: device.id, base }
     if (device.type === 'heat_pump') {
@@ -425,8 +660,8 @@ export function useProfileEditor(host: Host): ProfileEditor {
   }
 
   return {
-    status, overview, devices, writable, selected, row, answer, loading, failed, draft, heatGrid, dirty, docDirty, issues, clearing, setting, estimates,
-    known, entry, sharedWith, copyNeeded, canPlace, saveMode, placeConfirmed, affected, isOverride, canDelete, deleting,
+    status, overview, devices, writable, selected, row, answer, loading, failed, draft, heatGrid, dirty, docDirty, issues, clearing, setting, views, standards,
+    epoch, limitIssues, canMakeConsistent, copIssues, copClamped, known, entry, sharedWith, copyNeeded, canPlace, saveMode, placeConfirmed, affected, isOverride, canDelete, deleting,
     name, overwrite, nameProblem, standard, canSave, saving, message, problems, switching,
     load,
     async select(device) {
@@ -458,7 +693,9 @@ export function useProfileEditor(host: Host): ProfileEditor {
         if (!grid) return null
         const result = editGridValues(grid, edit, COP_GRID.rules)
         heatGrid.value = result.grid
+        copClamped.value = 0
         edited(current)
+        void checkCop(result.grid, true)
         return result.index
       }
       edited(editLimitGrid(current, def, edit))
@@ -471,7 +708,13 @@ export function useProfileEditor(host: Host): ProfileEditor {
         setting.value = rest
       }
       message.value = null
-      scheduleEstimate()
+      scheduleRefresh(key === 'dc_to_ac_efficiency_curve' ? 'dc_to_ac_efficiency' : key as SingleKey)
+    },
+    fitCurve,
+    makeConsistent,
+    setPlace(on) {
+      saveMode.value = on ? 'place' : 'copy'
+      placeConfirmed.value = on
     },
     valueOf,
     measured,
@@ -490,7 +733,7 @@ export function useProfileEditor(host: Host): ProfileEditor {
       }
       message.value = null
       problems.value = []
-      scheduleEstimate()
+      scheduleRefresh(key)
     },
     setStandby(watt) {
       if (draft.value) edited(withStandbyPower(draft.value, watt))
@@ -500,11 +743,15 @@ export function useProfileEditor(host: Host): ProfileEditor {
       const current = answer.value
       if (!device || !current || device.type === 'heat_pump' || saving.value) return
       if (profile === current.profile) {
+        dropPendingFits()
         draft.value = clone(current.document ?? {})
+        views.value = current.curves ?? {}
+        epoch.value += 1
         standard.value = null
         message.value = null
         problems.value = []
-        scheduleEstimate()
+        scheduleCheck()
+        refreshAll()
         return
       }
       const token = ++generation
@@ -513,8 +760,12 @@ export function useProfileEditor(host: Host): ProfileEditor {
         const result = await host.request<DocumentAnswer>('profiles', { op: 'document', device_type: device.type, device_id: device.id, profile })
         if (token !== generation) return
         if (result.status === 'available' && result.document) {
+          dropPendingFits()
           edited(clone(result.document))
           standard.value = profile
+          views.value = result.curves ?? {}
+          epoch.value += 1
+          refreshAll()
         } else {
           message.value = { tone: 'error', key: `reason_${result.reason ?? 'profile_unknown'}` }
         }
@@ -534,9 +785,13 @@ export function useProfileEditor(host: Host): ProfileEditor {
     restoreStandard() {
       const reference = answer.value?.reference
       if (!reference) return
+      dropPendingFits()
       edited(clone(reference.document))
       // With the standard under the same name as the profile, nothing but the original document is restored.
       standard.value = reference.name
+      views.value = reference.curves ?? {}
+      epoch.value += 1
+      refreshAll()
     },
     discard() {
       const current = answer.value

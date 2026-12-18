@@ -153,8 +153,10 @@ class FakeCoordinator:
         self.app = SimpleNamespace(armed=armed, config=SimpleNamespace(eos=SimpleNamespace(url='http://eos-test:8503')))
         self.hass = SimpleNamespace(async_add_executor_job=self.executor)
         self.notices, self.successes = [], []
+        self.jobs = []
 
     async def executor(self, function, *arguments):
+        self.jobs.append(function)
         return function(*arguments)
 
     def report_notice(self, area, code, details=None):
@@ -213,7 +215,7 @@ class ReadingTests(ProfileServiceCase):
 
     async def test_the_standard_is_its_own_reference_and_a_user_profile_is_compared_with_the_standard(self):
         standard = await self.document('battery', 'bat_a')
-        self.assertEqual(standard['reference'], {'name': 'generic-lfp', 'document': LFP})
+        self.assertEqual((standard['reference']['name'], standard['reference']['document']), ('generic-lfp', LFP))
         self.assertEqual((standard['entry']['source'], standard['entry']['packaged']), ('package', True))
         self.assertEqual([user['id'] for user in standard['entry']['users']], ['bat_a', 'bat_b'])
         self.eos.devices['batteries']['bat_a']['battery_profile'] = 'mine'
@@ -514,8 +516,8 @@ class VehicleStandardTests(ProfileServiceCase):
         self.assertEqual([call[1] for call in self.eos.writes() if call[1].startswith('/v1/profile')], [])
 
 
-class EstimateTests(ProfileServiceCase):
-    """The curve a known efficiency leads to, with the packaged vehicle profile of EOS main and two vehicles."""
+class CurveTests(ProfileServiceCase):
+    """The curve of a device as one physical model, with the packaged vehicle profile of EOS main and two vehicles."""
 
     def setUp(self):
         super().setUp()
@@ -527,46 +529,190 @@ class EstimateTests(ProfileServiceCase):
             'ev2': {'device_id': 'ev2', 'battery_profile': 'generic-ev', 'effective_nominal_capacity_wh': 40000.0,
                     'effective_max_charge_power_w': 7400.0, 'effective_max_discharge_power_w': 0.0, 'profile_adjustment': {}}}
 
-    async def estimate(self, device_id, values, **more):
+    async def curve(self, device_id, key='charge_efficiency', value=None, **more):
         document = (await self.document('electric_vehicle', device_id))['document']
-        return await self.ask(op='estimate', device_type='electric_vehicle', device_id=device_id, document=document, values=values, **more)
+        return await self.ask(op='curve', device_type='electric_vehicle', device_id=device_id, key=key, document=document, value=value, **more)
 
-    async def test_94_percent_of_an_11_kw_vehicle_is_87_65_percent_at_2_3_kw_and_the_profile_api_stays_at_85_8(self):
-        shown = await self.document('electric_vehicle', 'ev1')
-        self.assertEqual(shown['device']['overrides'], {'charge_efficiency': 0.94})
-        answer = await self.estimate('ev1', {'charge_efficiency': 0.94})
-        charge = answer['estimates']['charge_efficiency']
-        self.assertEqual((answer['status'], charge['mode']), ('available', 'scaled'))
-        self.assertAlmostEqual(charge['y'][charge['x'].index(0.046)] * 100, 87.65, places=2)
-        # What the profile API delivers is the curve before the adjustment of the device.
-        document = shown['document']
-        self.assertEqual(document['charge_efficiency']['efficiency'][document['charge_efficiency']['c_rate'].index(0.046)], 0.858)
+    async def test_the_document_answer_carries_the_curves_the_device_uses_and_the_standard_as_the_model_draws_it(self):
+        answer = await self.document('electric_vehicle', 'ev1')
+        charge = answer['curves']['charge_efficiency']
+        self.assertEqual((charge['mode'], charge['source'], charge['known']), ('fitted', 'scaled', 'scaled'))
+        # The vehicle cannot discharge: no curve to edit.
+        self.assertEqual(answer['curves']['discharge_efficiency'], {'key': 'discharge_efficiency', 'mode': 'unused'})
+        self.assertEqual(answer['reference']['name'], 'generic-ev')
+        self.assertEqual(list(answer['reference']['standard']), ['charge_efficiency'])
+        # The dots are what EOS uses with the known efficiency applied: 94 % at 11 kW scales 85.8 % at 2.3 kW to 87.65 %.
+        dots = {dot['x']: dot['y'] for dot in charge['dots']}
+        self.assertAlmostEqual(dots[0.046] * 100, 87.65, places=2)
+        # The standard itself is not scaled: it stays at the model of the unscaled curve.
+        plain = self.eos.profiles['battery']['generic-ev'][0]['charge_efficiency']
+        self.assertAlmostEqual(answer['reference']['curves']['charge_efficiency']['dots'][1]['y'], 0.8765, places=3)
+        self.assertEqual(plain['efficiency'][1], 0.858)
         self.assertEqual(self.eos.writes(), [])
 
-    async def test_a_second_vehicle_without_a_known_efficiency_keeps_the_profile_value(self):
-        self.assertEqual((await self.estimate('ev2', {}))['estimates'], {})
-        # The estimate of the first vehicle changed nothing for the second one.
-        await self.estimate('ev1', {'charge_efficiency': 0.94})
-        second = await self.estimate('ev2', {'charge_efficiency': 0.9})
-        self.assertAlmostEqual(second['estimates']['charge_efficiency']['reference'], 7400 / 50000)
+    async def test_a_known_efficiency_in_force_shows_in_the_view_and_a_second_vehicle_without_one_keeps_the_profile_value(self):
+        first = await self.curve('ev1', value=0.94)
+        second = await self.curve('ev2')
+        self.assertEqual((first['source'], second['source']), ('scaled', 'stored'))
+        self.assertLess(second['dots'][1]['y'], first['dots'][1]['y'])
+        self.assertEqual(second['dots'][1]['y'], 0.858)
         self.assertEqual(self.eos.devices['electric_vehicles']['ev2']['profile_adjustment'], {})
         self.assertEqual(self.eos.writes(), [])
 
-    async def test_the_estimate_follows_the_curve_the_person_is_editing_not_the_stored_one(self):
+    async def test_the_handles_of_a_vehicle_are_at_fixed_shares_of_its_highest_c_rate(self):
+        answer = await self.curve('ev2')
+        self.assertEqual([handle['x'] for handle in answer['handles']], [0.011, 0.022, 0.055, 0.11, 0.22])
+        # 50 kWh reference capacity: the highest point is 11 kW.
+        self.assertEqual(answer['scale_w'], 50000)
+        self.assertAlmostEqual(answer['facts']['full']['x'] * answer['scale_w'], 11000)
+
+    async def test_the_axis_of_a_battery_ends_at_the_highest_c_rate_of_the_devices_that_share_its_curve(self):
+        # Two batteries use the flat standard (1000 C in the document): 10 kWh with 5 kW and 5 kWh with 5 kW, so 0.5 and 1 C.
+        self.eos.profiles['battery']['flat'] = ({**deepcopy(LFP), 'charge_efficiency': {'c_rate': [0.1, 500.0, 1000.0], 'efficiency': [0.9, 0.92, 0.95]}}, 'package')
+        for identity, capacity in (('bat_a', 10000.0), ('bat_b', 5000.0)):
+            device = self.eos.devices['batteries'][identity]
+            device.update({'battery_profile': 'flat', 'effective_nominal_capacity_wh': capacity, 'effective_max_charge_power_w': 5000.0,
+                           'effective_max_discharge_power_w': 5000.0})
+        document = (await self.document('battery', 'bat_a'))['document']
+        answer = await self.ask(op='curve', device_type='battery', device_id='bat_a', key='charge_efficiency', document=document, value=None)
+        self.assertEqual((answer['mode'], answer['last']), ('fitted', 1.0))
+        self.assertEqual([handle['x'] for handle in answer['handles']], [0.05, 0.1, 0.25, 0.5, 1.0])
+        shown = (await self.document('battery', 'bat_a'))['curves']['charge_efficiency']
+        self.assertEqual(shown['last'], 1.0)
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_a_flat_standard_starts_from_its_own_efficiency_and_the_standard_line_is_the_packaged_curve(self):
+        self.eos.profiles['battery']['flat'] = ({**deepcopy(LFP), 'charge_efficiency': {'c_rate': [0.0, 1000.0], 'efficiency': [0.88, 0.88]}}, 'package')
+        self.eos.devices['batteries']['bat_a'].update({'battery_profile': 'flat', 'effective_nominal_capacity_wh': 10000.0,
+                                                       'effective_max_charge_power_w': 5000.0})
+        view = (await self.document('battery', 'bat_a'))['curves']['charge_efficiency']
+        self.assertEqual(view['mode'], 'few')
+        self.assertAlmostEqual(view['start']['proportional'], 100 * (1 / 0.88 - 1))
+        self.assertEqual((view['start']['idle'], view['start']['full']), (0, 0))
+        again = await self.ask(op='curve', device_type='battery', device_id='bat_a', key='charge_efficiency',
+                               document=(await self.document('battery', 'bat_a'))['document'], value=None,
+                               shown={key: view['start'][key] for key in ('idle', 'proportional', 'full')})
+        self.assertEqual(again['mode'], 'fitted')
+        self.assertTrue(all(abs(handle['y'] - 0.88) < 1e-6 for handle in again['handles']))
+
+    async def test_a_curve_without_any_loss_is_refused_with_a_start_to_begin_from(self):
+        answer = await self.curve('ev2', shown={'idle': 0.0, 'proportional': 0.0, 'full': 0.0})
+        self.assertEqual(answer['mode'], 'lossless')
+        self.assertNotIn('curve', answer)
+        self.assertGreater(answer['start']['proportional'], 0)
+        flat = await self.curve('ev2', points=[[x, 1.0] for x in (0.011, 0.022, 0.055, 0.11, 0.22)])
+        self.assertEqual(flat['mode'], 'lossless')
+
+    async def test_dragged_handles_are_fitted_and_the_deviation_is_reported(self):
+        handles = [[0.011, 0.7], [0.022, 0.85], [0.055, 0.95], [0.11, 0.8], [0.22, 0.93]]
+        answer = await self.curve('ev2', points=handles)
+        self.assertEqual((answer['mode'], answer['source']), ('fitted', 'handles'))
+        self.assertGreater(answer['deviation_pp'], 1.0)
+        self.assertIn(answer['worst_x'], [item[0] for item in handles])
+        self.assertEqual(len(answer['handles']), 5)
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_three_typed_values_are_exactly_that_model_in_the_units_of_the_device(self):
+        answer = await self.curve('ev2', shown={'idle': 40.0, 'proportional': 2.0, 'full': 600.0})
+        self.assertEqual(answer['source'], 'typed')
+        self.assertAlmostEqual(answer['loss']['a'] * 50000, 40.0)
+        self.assertAlmostEqual(answer['loss']['b'], 0.02)
+        self.assertAlmostEqual(answer['loss']['c'] * 0.22 ** 2 * 50000, 600.0)
+        self.assertEqual(answer['shown']['unit'], 'w')
+        self.assertIsNone(answer['deviation_pp'])
+
+    async def test_fewer_than_three_distinct_loads_are_no_curve(self):
+        answer = await self.curve('ev2', points=[[0.1, 0.9], [0.2, 0.93]])
+        self.assertEqual(answer['mode'], 'few')
+        self.assertNotIn('curve', answer)
+
+    async def test_the_view_follows_the_curve_the_person_is_editing_not_the_stored_one(self):
         document = (await self.document('electric_vehicle', 'ev1'))['document']
         document['charge_efficiency']['efficiency'] = [0.7, 0.8, 0.85, 0.9]
-        answer = await self.ask(op='estimate', device_type='electric_vehicle', device_id='ev1', document=document, values={'charge_efficiency': 0.94})
-        charge = answer['estimates']['charge_efficiency']
-        self.assertAlmostEqual(charge['y'][charge['x'].index(0.22)], 0.94)
-        self.assertAlmostEqual(charge['base'], 0.9)
+        answer = await self.ask(op='curve', device_type='electric_vehicle', device_id='ev1', key='charge_efficiency', document=document, value=0.94)
+        dots = {dot['x']: dot['y'] for dot in answer['dots']}
+        self.assertAlmostEqual(dots[0.22], 0.94)
 
-    async def test_an_estimate_of_a_device_that_is_gone_or_with_wrong_values_is_refused(self):
+    async def test_a_device_that_is_gone_or_a_wrong_request_is_refused(self):
         document = (await self.document('electric_vehicle', 'ev1'))['document']
-        self.assertEqual(await self.ask(op='estimate', device_type='electric_vehicle', device_id='nobody', document=document, values={}),
+        self.assertEqual(await self.ask(op='curve', device_type='electric_vehicle', device_id='nobody', key='charge_efficiency', document=document, value=None),
                          {'status': 'rejected', 'reason': 'device_missing'})
-        for values in ({'charge_efficiency': 1.5}, {'charge_efficiency': 0}, {'charge_efficiency': True}, {'dc_to_ac_efficiency': 0.9}, {'x': 1}, []):
+        base = {'op': 'curve', 'device_type': 'electric_vehicle', 'device_id': 'ev1', 'key': 'charge_efficiency', 'document': document}
+        for extra in ({'value': 1.5}, {'value': 0}, {'value': True}, {'key': 'dc_to_ac_efficiency'}, {'key': 'x'}, {'cleared': ['x']},
+                      {'points': [[0.1]]}, {'points': [[0.1, float('nan')]]}, {'points': 'x'}, {'points': [[0.1, 0.9]] * 65},
+                      {'shown': {'idle': 1, 'proportional': 1}}, {'shown': {'idle': -1, 'proportional': 1, 'full': 1}},
+                      {'shown': {'idle': 1, 'proportional': 1, 'full': 1}, 'points': [[0.1, 0.9]]}, {'document': []}, {'extra': 1}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                await self.ask(**{**base, **extra})
+        with self.assertRaises(ValueError):
+            await self.ask(**{**base, 'device_type': 'heat_pump'})
+
+
+class InverterCurveTests(ProfileServiceCase):
+    def setUp(self):
+        super().setUp()
+        self.eos.profiles['inverter']['generic-hybrid'] = (packaged('inverter', 'generic-hybrid'), 'package')
+        self.eos.devices['inverters']['inv1']['effective_nominal_power_w'] = 8000.0
+
+    async def test_an_inverter_is_drawn_in_watt_with_the_handles_at_five_to_one_hundred_percent_of_its_rated_power(self):
+        answer = (await self.document('inverter', 'inv1'))['curves']['dc_to_ac_efficiency']
+        self.assertEqual((answer['mode'], answer['scale_w']), ('fitted', 8000.0))
+        self.assertEqual([handle['x'] for handle in answer['handles']], [0.05, 0.1, 0.25, 0.5, 1.0])
+        self.assertLess(answer['deviation_pp'], 0.2)
+        self.assertEqual(answer['curve']['x'][0], 0.01)
+        self.assertEqual(answer['curve']['x'][-1], 1.0)
+        self.assertGreaterEqual(len(answer['curve']['x']), 30)
+        self.assertLessEqual(len(answer['curve']['x']), 42)
+
+    async def test_ac_charging_switched_off_has_no_curve_and_a_device_curve_takes_precedence_on_dc_to_ac(self):
+        self.eos.devices['inverters']['inv1']['profile_adjustment']['ac_to_dc_efficiency'] = 0
+        views = (await self.document('inverter', 'inv1'))['curves']
+        self.assertEqual(views['ac_to_dc_efficiency'], {'key': 'ac_to_dc_efficiency', 'mode': 'off'})
+        self.eos.devices['inverters']['inv1']['profile_adjustment']['dc_to_ac_efficiency_curve'] = [[0.1, 0.9], [0.5, 0.95], [1.0, 0.93]]
+        view = (await self.document('inverter', 'inv1'))['curves']['dc_to_ac_efficiency']
+        self.assertEqual((view['source'], view['known']), ('device', 'replaced'))
+        self.assertEqual([dot['y'] for dot in view['dots']], [0.9, 0.95, 0.93])
+        # Removed with the next save: the profile curve applies again.
+        document = (await self.document('inverter', 'inv1'))['document']
+        again = await self.ask(op='curve', device_type='inverter', device_id='inv1', key='dc_to_ac_efficiency', document=document, value=None,
+                               cleared=['dc_to_ac_efficiency_curve'])
+        self.assertEqual(again['source'], 'stored')
+
+
+class CheckTests(ProfileServiceCase):
+    """What contradicts physics in a limit map or a COP table; nothing is written and no EOS request is made."""
+
+    async def test_a_consistent_document_has_no_issue_and_a_broken_one_comes_with_a_fix_that_changes_nothing_itself(self):
+        document = packaged('battery', 'generic-lfp')
+        answer = await self.ask(op='check', device_type='battery', device_id='bat_a', document=document)
+        self.assertEqual(answer, {'status': 'available', 'issues': [], 'fixed': None})
+        document['charge_limit_crate']['values'][12][3] = 2.0
+        answer = await self.ask(op='check', device_type='battery', device_id='bat_a', document=document)
+        self.assertIn({'map': 'charge_limit_crate', 'code': 'charge_rises_when_full'}, answer['issues'])
+        self.assertEqual(answer['fixed']['charge_limit_crate']['values'][12][3], 1.0)
+        self.assertEqual(document['charge_limit_crate']['values'][12][3], 2.0)
+        self.assertEqual(self.eos.calls, [])
+
+    async def test_the_check_runs_in_the_executor_and_not_in_the_event_loop(self):
+        await self.ask(op='check', device_type='battery', device_id='bat_a', document=packaged('battery', 'generic-lfp'))
+        await self.ask(op='check', device_type='heat_pump', device_id='hp1', grid={'rows': [7], 'cols': [35], 'values': [[4.1]]})
+        self.assertEqual([getattr(job, 'func', job) for job in self.coordinator.jobs], [module.run_check, module.run_check])
+
+    async def test_a_cop_above_the_carnot_limit_is_clamped_and_named(self):
+        grid = {'rows': [-7, 7], 'cols': [35, 45], 'values': [[9.0, 2.2], [4.1, 3.3]]}
+        answer = await self.ask(op='check', device_type='heat_pump', device_id='hp1', grid=grid)
+        self.assertEqual(answer['clamped_cells'], 1)
+        self.assertEqual(answer['clamped'][0][0], 7.33)
+        self.assertEqual(answer['issues'][0], {'code': 'above_carnot', 'row': 0, 'col': 0})
+        self.assertEqual(self.eos.calls, [])
+
+    async def test_a_check_needs_the_right_input_for_the_device(self):
+        grid = {'rows': [7], 'cols': [35], 'values': [[4.0]]}
+        for values in ({'device_type': 'battery', 'grid': grid}, {'device_type': 'battery'}, {'device_type': 'heat_pump', 'document': {}},
+                       {'device_type': 'heat_pump'}, {'device_type': 'heat_pump', 'grid': {'rows': [7], 'cols': [35], 'values': [[4.0, 1.0]]}},
+                       {'device_type': 'heat_pump', 'grid': {'rows': [7], 'cols': [35], 'values': [['x']]}}, {'device_type': 'heat_pump', 'grid': {**grid, 'x': 1}}):
             with self.subTest(values=values), self.assertRaises(ValueError):
-                await self.ask(op='estimate', device_type='electric_vehicle', device_id='ev1', document=document, values=values)
+                await self.ask(op='check', device_id='x', **values)
 
 
 class SingleValueTests(ProfileServiceCase):
@@ -598,6 +744,17 @@ class SingleValueTests(ProfileServiceCase):
         self.assertEqual((self.adjustment()['charge_efficiency'], self.adjustment()['discharge_efficiency']), (None, 0.93))
         with self.assertRaises(ValueError):
             await self.single(**{'set': {'charge_efficiency': 0.9}, 'clear': ['charge_efficiency']})
+
+    async def test_an_entered_efficiency_stays_below_100_percent_while_a_stored_one_of_that_size_is_read(self):
+        with self.assertRaises(ValueError):
+            await self.single(**{'set': {'charge_efficiency': 1.0}})
+        with self.assertRaises(ValueError):
+            await self.single(**{'set': {'charge_efficiency': 0.9995}})
+        self.assertEqual((await self.single(**{'set': {'charge_efficiency': 0.999}}))['status'], 'saved')
+        # An adopted inverter has 1.0 stored (EOS 0.4.1): the view of it is asked for with that value and answers.
+        document = (await self.document('battery', 'bat_a'))['document']
+        answer = await self.ask(op='curve', device_type='battery', device_id='bat_a', key='charge_efficiency', document=document, value=1.0)
+        self.assertIn(answer['mode'], ('lossless', 'fitted'))
 
     async def test_ac_charging_of_an_inverter_is_switched_off_with_zero_and_nothing_else_accepts_zero(self):
         base = {'op': 'save', 'device_type': 'inverter', 'device_id': 'inv1', 'profile': 'generic-hybrid', 'base': {'profile': 'generic-hybrid', 'revision': None}}

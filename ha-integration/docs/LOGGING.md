@@ -293,7 +293,12 @@ EOS eine Änderung mit einer Meldung ab (HTTP 400, 409 oder 422), steht diese Me
 Ansicht (höchstens 600 Zeichen, ohne Steuerzeichen); sie kommt weder in den Log noch in die Meldung `profiles`. Ist
 ein Profil in EOS gespeichert, die Konfigurationsdatei aber nicht beschreibbar (HTTP 409), meldet die Ansicht „gespeichert, aber
 nicht dauerhaft“ und der Log enthält eine WARNING `EOS profile change is not saved to the configuration file:
-exception=…`. HTTP-Debugmeldungen der Profil-Endpunkte verwenden `eos_profile`, ohne URL, Rohantwort oder Kennfeldwerte.
+exception=…`. HTTP-Debugmeldungen der Profil-Endpunkte verwenden `eos_profile`, ohne URL, Rohantwort oder Kennfeldwerte. Die Operationen
+`curve` (Verlustmodell anpassen) und `check` (physikalische Prüfung) protokollieren nichts. `check` rechnet nur mit den Angaben
+der Anfrage, greift nicht auf EOS zu und wartet nicht auf die Arbeitssperre; es läuft im Executor, damit eine große Karte
+die Ereignisschleife nicht blockiert. `curve` liest die Geräte aus EOS (für die Achse des Verlustmodells, die höchste C-Rate der
+Geräte, die die Kurve nutzen), unter der Arbeitssperre wie jede andere EOS-Abfrage und ebenfalls im Executor. Scheitert dieses Lesen,
+erscheint wie oben die Kennung `profiles` mit festen Fehlerdetails; die Kurve selbst ist reine Rechnung und verändert nichts.
 
 ## Plugin- und Konfigurationsfehler
 
@@ -755,4 +760,9 @@ name or curve) is no fault: it appears only in the answer, with neither notice n
 echoed. If EOS refuses a change with a message (HTTP 400, 409 or 422), that message appears as plain text in the answer to the
 view (at most 600 characters, no control characters); it reaches neither the log nor the notice `profiles`. If a profile is stored in EOS but the configuration file cannot be written (HTTP 409), the view reports "saved,
 but not permanent" and the log carries a WARNING `EOS profile change is not saved to the configuration file:
-exception=…`. HTTP debug messages of the profile endpoints use `eos_profile`, without URL, raw response or map values.
+exception=…`. HTTP debug messages of the profile endpoints use `eos_profile`, without URL, raw response or map values. The operations
+`curve` (fit the loss model) and `check` (physical check) log nothing. `check` computes only from the data of the request,
+does not access EOS and does not wait for the work lock; it runs in the executor so that a large map does not block the event
+loop. `curve` reads the devices from EOS (for the axis of the loss model: the highest C-rate of the devices that use the curve),
+under the work lock like every other EOS request and in the executor as well. If that read fails, the notice `profiles` appears
+with fixed details as above; the curve itself is plain arithmetic and changes nothing.

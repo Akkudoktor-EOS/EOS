@@ -830,6 +830,7 @@
 #eos-energy-design .pe-estimate {color:var(--heat);font-weight:600;white-space:nowrap;}
 #eos-energy-design .pe-single {display:grid;gap:6px;min-width:0;padding:10px;border:1px dashed var(--edge);border-radius:10px;}
 #eos-energy-design .pe-single p {margin:0;}
+#eos-energy-design .pe-single label {display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:13px;color:var(--dim);}
 #eos-energy-design .pe-single-row {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;}
 #eos-energy-design .pe-single input,#eos-energy-design .pe-section > .pe-single-row input {width:8em;font:inherit;text-align:right;padding:6px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink);}
 #eos-energy-design .pe-pick select {margin-left:6px;font:inherit;padding:4px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--surface2);color:var(--ink);}
@@ -849,3 +850,16 @@
   #eos-energy-design .pe-curve,#eos-energy-design .pe-grid {padding:8px;}
   #eos-energy-design .pe-buttons .btn {flex:1 1 40%;}
 }
+#eos-energy-design .pe-dot {position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:var(--dim);opacity:.8;pointer-events:none;}
+#eos-energy-design .pe-dot-key {display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--dim);vertical-align:middle;}
+#eos-energy-design .pe-values {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 12px;}
+#eos-energy-design .pe-values label {display:grid;gap:4px;font-size:13px;color:var(--dim);}
+#eos-energy-design .pe-values input {width:100%;font:inherit;text-align:right;padding:6px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--surface);color:var(--ink);}
+#eos-energy-design .pe-facts {margin:0;padding-left:18px;font-size:13.5px;}
+#eos-energy-design .pe-link {padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer;}
+#eos-energy-design .pe-fold {display:grid;gap:10px;min-width:0;padding-top:12px;border-top:1px solid var(--edge);}
+#eos-energy-design .pe-fold > summary {cursor:pointer;font-weight:600;font-size:15px;}
+#eos-energy-design .pe-count {margin-left:8px;}
+#eos-energy-design .pe-physics {margin:0;}
+#eos-energy-design .pe-physics small {display:block;}
+#eos-energy-design .pe-place {align-items:center;}

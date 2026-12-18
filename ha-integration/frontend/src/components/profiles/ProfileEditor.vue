@@ -1,31 +1,31 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import CurveEditor from '@/components/profiles/CurveEditor.vue'
+import DirectionEditor from '@/components/profiles/DirectionEditor.vue'
 import GridEditor from '@/components/profiles/GridEditor.vue'
-import { useProfileEditor } from '@/composables/useProfileEditor'
+import { DIRECTIONS, useProfileEditor } from '@/composables/useProfileEditor'
 import { useSettingsStore } from '@/stores/settings'
-import type { DeviceRef, DeviceType, OverrideKey, SingleKey } from '@/types/profiles'
+import type { CheckIssue, DeviceRef, DeviceType, OverrideKey, SingleKey } from '@/types/profiles'
 import { SINGLE_KEYS } from '@/types/profiles'
 import {
-  activeOverride, COP_GRID, curveDefs, emptyCurve, gridDefs, hasStandby, HEAT_PUMP_TYPES, limitScales, readCurve, readGrid, scalesCurves, singleKey,
-  standbyPower, xScales,
+  COP_GRID, curveDefs, emptyCurve, gridDefs, hasStandby, HEAT_PUMP_TYPES, limitScales, readCurve, readGrid, scalesCurves, standbyPower,
   type CurveDef, type GridDef, type Scale,
 } from '@/utils/profileDocs'
 import { roundTo, type Curve } from '@/utils/profileCurves'
 
 /**
- * Characteristic maps of the devices: pick a device, see the maps EOS really uses for it (profile and the
- * constant values of the device together), change them in charts and tables and save. Nothing is written
- * when the page opens. A standard profile or one that other devices use is never changed in place: the
- * edited map is saved as a copy that only this device gets.
+ * Characteristic maps of the devices: pick a device and see what EOS really uses for it as one curve per direction, with
+ * handles to move it and three values it consists of; the limit maps and the heat pump COP are tables. Nothing is written when
+ * the page opens. A standard or a curve that other devices use is never changed in place: the edited curve is saved as a
+ * copy that only this device gets, unless the person asks to change it for all.
  */
 const { host } = useSettingsStore()
 const { t, decimal } = host
 const editor = useProfileEditor(host)
 const {
-  status, devices, selected, row, answer, draft, heatGrid, dirty, docDirty, issues, clearing, setting, estimates, known, entry, sharedWith, copyNeeded,
-  canPlace, saveMode, placeConfirmed, affected, isOverride, canDelete, deleting, name, overwrite,
-  nameProblem, standard, canSave, saving, message, problems, switching, writable, loading, failed,
+  status, devices, selected, row, answer, draft, heatGrid, dirty, docDirty, issues, clearing, views, standards, known, entry, sharedWith, copyNeeded,
+  canPlace, saveMode, placeConfirmed, affected, isOverride, canDelete, deleting, name, overwrite, nameProblem, standard, canSave, saving, message,
+  problems, switching, writable, loading, failed, limitIssues, canMakeConsistent, copIssues, copClamped,
 } = editor
 
 onMounted(() => void editor.load())
@@ -40,36 +40,50 @@ const referenceKwh = computed(() => {
   const wh = draft.value?.['efficiency_reference_capacity_wh']
   return typeof wh === 'number' && Number.isFinite(wh) && wh > 0 ? decimal(wh / 1000, 1) : null
 })
-const referenceLabel = computed(() => (reference.value ? t('profiles.standard_label', { name: reference.value.name }) : ''))
+/** A standard by a readable name; another name stays as it is. */
+const readable = (profile: string) => (host.lookup(`profiles.standard_name_${profile}`) ? t(`profiles.standard_name_${profile}`) : profile)
+const baseLabel = (item: { readonly name: string; readonly source: string }) => (item.source === 'user' ? t('profiles.own_curve_name', { name: item.name }) : readable(item.name))
+const baseName = computed(() => {
+  if (heat.value) return row.value?.preset ? t('profiles.base_preset', { name: row.value.preset }) : t('profiles.own_curve')
+  // The name of an own curve (often made by the page) is only shown where several are told apart.
+  return entry.value?.source === 'user' ? t('profiles.own_curve') : readable(answer.value?.profile ?? '')
+})
+const referenceLabel = computed(() => (reference.value ? t('profiles.standard_label', { name: readable(reference.value.name) }) : ''))
 const unitText = (scale: Scale) => t(`profiles.unit_${scale.unit}`)
 const deviceTitle = (device: DeviceRef) => `${t(`profiles.type_${device.type}`)} ${device.id}`
+const percent = (fraction: number) => `${decimal(fraction * 100, 1)} %`
 
-// The unit of each axis kind; the first one is the most informative one the data allows.
-const choice = reactive<Record<string, number>>({ c_rate: 0, load: 0, limit: 0 })
-const scaleOf = (kind: 'c_rate' | 'load' | 'temperature'): Scale => {
-  const scales = xScales(kind, row.value, draft.value ?? undefined)
-  return scales[Math.min(kind === 'temperature' ? 0 : choice[kind] ?? 0, scales.length - 1)] ?? scales[0]!
+// --- the curves ---------------------------------------------------------------------------------------------------------------
+const directions = computed<readonly SingleKey[]>(() => (type.value ? DIRECTIONS[type.value] : []))
+const directionTitle = (key: SingleKey) => t(type.value === 'electric_vehicle' && key === 'charge_efficiency' ? 'profiles.curve_charge_efficiency_ev' : `profiles.curve_${key}`)
+// A user file (a drawn curve of the person or of somebody else) scales where the profile asks for it: a known efficiency of the device
+// would scale those points once more.
+const doubleScaling = (key: SingleKey) => editor.valueOf(key) !== null && scalesCurves(draft.value) && entry.value?.source === 'user'
+const deratingDef = computed<CurveDef | null>(() => (type.value ? curveDefs(type.value).find(def => def.key === 'power_derating') ?? null : null))
+const derating = computed(() => {
+  const def = deratingDef.value
+  const doc = draft.value
+  if (!def || !doc) return null
+  const points = readCurve(doc, def)
+  const base = reference.value ? readCurve(reference.value.document, def) : null
+  return { def, points: points ?? [], reference: base, missing: points === null }
+})
+function addDerating(def: CurveDef) {
+  editor.setCurve(def, emptyCurve(def, [25, 60]))
 }
+
+// An own curve of the device (DC to AC) takes precedence; it goes with the next save when a curve was drawn, or on request.
+const overrides = computed(() => (Object.entries(row.value?.overrides ?? {}) as [OverrideKey, number | readonly unknown[]][])
+  .filter(([key]) => !(SINGLE_KEYS as readonly string[]).includes(key)))
+const overrideText = (key: OverrideKey, value: number | readonly unknown[]) => t(`profiles.override_${key}`, { value: typeof value === 'number' ? percent(value) : String(value.length) })
+
+// --- the grids --------------------------------------------------------------------------------------------------------------------
+const choice = reactive<Record<string, number>>({ limit: 0 })
 const limitScale = computed<Scale>(() => {
   const scales = limitScales(draft.value ?? {}, row.value)
   return scales[Math.min(choice['limit'] ?? 0, scales.length - 1)] ?? scales[0]!
 })
-const scaleChoices = (kind: 'c_rate' | 'load' | 'limit') => (kind === 'limit' ? limitScales(draft.value ?? {}, row.value) : xScales(kind, row.value, draft.value ?? undefined))
-const pick = (kind: 'c_rate' | 'load' | 'limit', index: number) => { choice[kind] = index }
-
-const curves = computed(() => {
-  const doc = draft.value
-  const kind = type.value
-  if (!doc || !kind) return []
-  const result: { def: CurveDef; points: Curve; reference: Curve | null; missing: boolean }[] = []
-  for (const def of curveDefs(kind)) {
-    const points = readCurve(doc, def)
-    const base = reference.value ? readCurve(reference.value.document, def) : null
-    if (points) result.push({ def, points, reference: base, missing: false })
-    else if (def.optional) result.push({ def, points: [], reference: base, missing: true })
-  }
-  return result
-})
+const scaleChoices = computed(() => limitScales(draft.value ?? {}, row.value))
 const grids = computed(() => {
   const doc = draft.value
   const kind = type.value
@@ -77,103 +91,25 @@ const grids = computed(() => {
   return gridDefs(kind).map(def => ({ def, grid: def.key === 'cop' ? heatGrid.value : readGrid(doc, def), reference: reference.value && def.key !== 'cop' ? readGrid(reference.value.document, def) : null }))
     .filter((item): item is { def: GridDef; grid: NonNullable<typeof item.grid>; reference: typeof item.reference } => item.grid !== null)
 })
-
-// A curve of the device (an own curve DC to AC) replaces the profile curve and takes precedence over a known efficiency.
-const active = (def: CurveDef) => {
-  const found = activeOverride(row.value, def)
-  return found && Array.isArray(found.value) && !clearing.value.includes(found.key) ? found : null
-}
-const percent = (fraction: number) => `${decimal(fraction * 100, 1)} %`
-const estimateOf = (def: CurveDef) => {
-  const key = singleKey(def)
-  return key ? estimates.value[key] ?? null : null
-}
-// One value for every power: from the estimate, and until it arrives from the value itself where the profile does not scale.
-const constantOf = (def: CurveDef): number | null => {
-  const key = singleKey(def)
-  const value = key ? editor.valueOf(key) : null
-  if (value === null || value <= 0 || active(def)) return null
-  const estimate = estimateOf(def)
-  if (estimate) return estimate.mode === 'constant' && typeof estimate.value === 'number' ? estimate.value : null
-  return scalesCurves(draft.value) ? null : value
-}
-const estimateCurve = (def: CurveDef): Curve | null => {
-  const estimate = estimateOf(def)
-  if (!estimate || estimate.mode !== 'scaled' || !estimate.x || !estimate.y || active(def)) return null
-  return estimate.x.map((x, index) => ({ x, y: estimate.y![index]! }))
-}
-const deviceCurveOf = (def: CurveDef): Curve | null => {
-  const found = active(def)
-  if (found && Array.isArray(found.value)) return found.value.map(([x, y]) => ({ x, y }))
-  return estimateCurve(def)
-}
-const deviceCurveLabel = (def: CurveDef) => {
-  const key = singleKey(def)
-  const value = key ? editor.valueOf(key) : null
-  return active(def) ? t('profiles.legend_device_curve') : t('profiles.legend_estimate', { value: percent(value ?? 0) })
-}
-
-// The own curve of the device is the one banner left: a known efficiency has its own input below the curve.
-const overrides = computed(() => (Object.entries(row.value?.overrides ?? {}) as [OverrideKey, number | readonly (readonly [number, number])[]][])
-  .filter(([key]) => !(SINGLE_KEYS as readonly string[]).includes(key)))
-const overrideText = (key: OverrideKey, value: number | readonly unknown[]) => t(`profiles.override_${key}`, { value: typeof value === 'number' ? percent(value) : String(value.length) })
-
-// --- a known efficiency (one number) of the device -------------------------------------------------------------------
-// What is shown while the person types is kept as typed: a value that is not valid stays in the field with a mark.
-const singleDraft = reactive<Record<string, string>>({})
-const singleBad = reactive<Record<string, boolean>>({})
-watch(answer, () => {
-  for (const key of Object.keys(singleDraft)) delete singleDraft[key]
-  for (const key of Object.keys(singleBad)) delete singleBad[key]
-})
-// A direction the person draws takes no value: what was typed for it is gone, and so is its mark.
-watch(() => (SINGLE_KEYS as readonly SingleKey[]).filter(key => editor.measured(key)), keys => {
-  for (const key of keys) {
-    delete singleDraft[key]
-    delete singleBad[key]
+const MAX_LISTED = 5
+const limitTexts = computed(() => {
+  const seen = new Set<string>()
+  const lines: string[] = []
+  for (const item of limitIssues.value) {
+    const key = `${item.map ?? ''}:${item.code}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    lines.push(t(`profiles.limit_issue_${item.code}`, { map: t(`profiles.grid_${item.map ?? 'charge_limit_crate'}`) }))
   }
+  return lines
 })
-const singleShown = (key: SingleKey): string => {
-  if (editor.measured(key)) return ''
-  const typed = singleDraft[key]
-  if (typed !== undefined) return typed
-  const value = editor.valueOf(key)
-  return value === null ? '' : String(roundTo(value * 100, 4))
+const copText = (item: CheckIssue): string => {
+  const grid = heatGrid.value
+  const outdoor = grid && item.row !== undefined ? grid.rows[item.row] : undefined
+  const delivery = grid && item.col !== undefined ? grid.cols[item.col] : undefined
+  return t(`profiles.cop_issue_${item.code}`, { outdoor: outdoor === undefined ? '' : String(outdoor), delivery: delivery === undefined ? '' : String(delivery) })
 }
-function typeSingle(key: SingleKey, event: Event) {
-  if (editor.measured(key)) return
-  const raw = (event.target as HTMLInputElement).value
-  singleDraft[key] = raw
-  if (raw.trim() === '') {
-    singleBad[key] = false
-    editor.setValue(key, null)
-    return
-  }
-  const percentValue = Number(raw.trim().replace(',', '.'))
-  const fraction = percentValue / 100
-  // AC charging can be switched off with 0; no other efficiency is 0 or above 100 %.
-  const valid = Number.isFinite(percentValue) && ((key === 'ac_to_dc_efficiency' && fraction === 0) || (fraction > 0 && fraction <= 1))
-  singleBad[key] = !valid
-  if (valid) editor.setValue(key, roundTo(fraction, 6))
-}
-function removeSingle(key: SingleKey) {
-  delete singleDraft[key]
-  singleBad[key] = false
-  editor.setValue(key, null)
-}
-const singleHint = (key: SingleKey) => (scalesCurves(draft.value) ? t('profiles.single_hint_scaled') : t('profiles.single_hint_constant')) + (key === 'ac_to_dc_efficiency' ? ` ${t('profiles.single_hint_ac')}` : '')
-// A user file (a drawn curve of the person or of somebody else) scales where the profile asks for it: a known efficiency of the device
-// would scale those points once more.
-const doubleScaling = (key: SingleKey) => editor.valueOf(key) !== null && scalesCurves(draft.value) && entry.value?.source === 'user'
-const singleEstimate = (def: CurveDef): string => {
-  const key = singleKey(def)
-  const estimate = estimateOf(def)
-  if (!key || !estimate) return ''
-  const value = editor.valueOf(key)
-  if (estimate.mode === 'scaled') return t('profiles.single_estimate_scaled', { value: percent(value ?? 0) })
-  if (estimate.mode === 'constant') return t(estimate.fallback ? 'profiles.single_estimate_fallback' : 'profiles.single_estimate_constant', { value: percent(estimate.value ?? 0) })
-  return t(`profiles.single_estimate_${estimate.mode}`)
-}
+const copTexts = computed(() => copIssues.value.map(copText))
 
 // The standby consumption of an inverter profile (W); older EOS versions have no such field.
 const standby = computed(() => (type.value === 'inverter' && hasStandby(draft.value) ? standbyPower(draft.value) : null))
@@ -187,11 +123,16 @@ function typeStandby(event: Event) {
 }
 const standbyBad = computed(() => standbyShown.value !== null && !(standbyShown.value.trim() !== '' && Number(standbyShown.value.trim().replace(',', '.')) >= 0))
 
-// The choice of another profile of the store for this device.
+// The choice of another base for this device.
+const picking = ref(false)
 const pickable = computed(() => (type.value && type.value !== 'heat_pump' ? known.value : []))
 const picked = computed(() => standard.value ?? answer.value?.profile ?? '')
-const profileOption = (item: { readonly name: string; readonly source: string }) => (item.source === 'user' ? `${item.name} · ${t('profiles.option_user')}` : item.name)
 const affectedText = computed(() => affected.value.map(deviceTitle).join(', '))
+const sharedText = computed(() => sharedWith.value.map(deviceTitle).join(', '))
+async function pick(event: Event) {
+  await editor.choose((event.target as HTMLSelectElement).value)
+  picking.value = false
+}
 
 const effective = computed(() => {
   const values = row.value?.effective
@@ -223,10 +164,9 @@ const canRestore = computed(() => {
   const base = reference.value
   return !!base && !heat.value && (answer.value?.profile !== base.name || JSON.stringify(draft.value) !== JSON.stringify(base.document))
 })
-const sharedText = computed(() => sharedWith.value.map(deviceTitle).join(', '))
 
 const nameLabel = computed(() => (nameProblem.value ? t(`profiles.${nameProblem.value}`) : ''))
-const blocked = computed(() => (dirty.value && !writable.value ? 'read_mode' : dirty.value && issues.value && issues.value.count > 0 ? 'invalid' : null))
+const blocked = computed(() => (dirty.value && !writable.value ? 'read_mode' : dirty.value && issues.value && issues.value.count > 0 ? 'invalid' : dirty.value && nameProblem.value ? 'name' : null))
 // The result of a save appears under the device head, not in the bar (which is gone once nothing is unsaved): bring it into view.
 const statusBlock = ref<HTMLElement | null>(null)
 const messageText = computed(() => {
@@ -242,10 +182,6 @@ watch(messageText, async text => {
 })
 const problemText = (path: string, code: string) => `${path || t('profiles.problem_document')}: ${host.lookup(`profiles.problem_${code}`) ?? code}`
 
-function addDerating(def: CurveDef) {
-  editor.setCurve(def, emptyCurve(def, [25, 60]))
-}
-
 // A heat pump on a catalog preset: the preset to switch to, or the start of an own map.
 const preset = ref('')
 const heatPumpType = ref<string>(HEAT_PUMP_TYPES[0])
@@ -253,6 +189,7 @@ const thermalMax = ref('')
 const presets = computed(() => editor.overview.value?.heat_pump_presets ?? [])
 const choosePreset = computed(() => preset.value || row.value?.preset || presets.value[0] || '')
 const thermalValid = computed(() => Number(thermalMax.value) > 0)
+const placing = computed(() => saveMode.value === 'place' && canPlace.value)
 </script>
 
 <template>
@@ -290,19 +227,21 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
         <div class="pe-head">
           <div>
             <h2>{{ deviceTitle(row) }}</h2>
-            <p v-if="!heat" class="footnote">{{ t('profiles.profile_name') }}: <b data-profile-name>{{ answer.profile }}</b></p>
-            <label v-if="!heat && pickable.length > 1" class="footnote pe-pick">{{ t('profiles.profile_pick') }}
-              <select name="profile_pick" data-profile-pick :value="picked" :disabled="saving || loading" @change="editor.choose(($event.target as HTMLSelectElement).value)">
-                <option v-for="item in pickable" :key="item.name" :value="item.name">{{ profileOption(item) }}</option>
+            <p class="footnote pe-base" data-base>
+              <span data-base-name>{{ t('profiles.base_line', { name: baseName }) }}</span>
+              <template v-if="pickable.length > 1">
+                · <button type="button" class="pe-link" data-base-change :aria-expanded="picking" @click="picking = !picking">{{ t('profiles.base_change') }}</button>
+              </template>
+            </p>
+            <label v-if="picking && pickable.length > 1" class="footnote pe-pick">{{ t('profiles.base_pick') }}
+              <select name="profile_pick" data-profile-pick :value="picked" :disabled="saving || loading" @change="pick($event)">
+                <option v-for="item in pickable" :key="item.name" :value="item.name">{{ baseLabel(item) }}</option>
               </select>
             </label>
-            <p v-else-if="row.preset" class="footnote">{{ t('profiles.preset_name') }}: <b data-profile-name>{{ row.preset }}</b></p>
-            <p v-else-if="row.profile_id" class="footnote">{{ t('profiles.profile_name') }}: <b data-profile-name>{{ row.profile_id }}</b></p>
           </div>
           <div class="pe-badges">
-            <span v-if="badge" class="tag" :class="{ accent: badge !== 'standard' && badge !== 'preset' }" data-badge>{{ t(`profiles.badge_${badge}`) }}</span>
             <span v-if="dirty" class="tag accent" data-dirty>{{ t('profiles.badge_changed') }}</span>
-            <button v-if="!heat" type="button" class="btn ghost pe-restore" data-restore :disabled="!canRestore || saving" :title="reference ? t('profiles.restore_title', { name: reference.name }) : t('profiles.restore_missing')" @click="editor.restoreStandard()">{{ t('profiles.restore') }}</button>
+            <button v-if="!heat" type="button" class="btn ghost pe-restore" data-restore :disabled="!canRestore || saving" :title="reference ? t('profiles.restore_title', { name: readable(reference.name) }) : t('profiles.restore_missing')" @click="editor.restoreStandard()">{{ t('profiles.restore') }}</button>
           </div>
         </div>
         <div v-if="messageText || !writable || (!heat && !reference)" ref="statusBlock" class="pe-status pe-notes" data-profile-status>
@@ -311,34 +250,9 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
           <p v-if="messageText" class="pe-message" :class="message?.tone" role="status" data-profiles-message>{{ messageText }}</p>
           <p v-if="message?.detail" class="footnote pe-detail" data-profiles-detail>{{ t('profiles.eos_says') }} {{ message.detail }}</p>
         </div>
-        <p v-if="sharedWith.length" class="footnote pe-shared" data-shared>{{ t('profiles.shared', { devices: sharedText }) }}<template v-if="canPlace">{{ ` ${t('profiles.shared_place_hint')}` }}</template></p>
-        <div v-if="isOverride" class="notice-card tone-info pe-override" data-override-file>
-          <span class="sev">{{ t('profiles.override_file_label') }}</span>
-          <div>
-            <b>{{ t('profiles.override_file_title', { profile: answer.profile ?? '' }) }}</b>
-            <small>{{ t('profiles.override_file_text') }}</small>
-          </div>
-          <button type="button" class="btn ghost" data-delete-override :disabled="!canDelete" @click="editor.askDelete()">{{ t('profiles.delete_override') }}</button>
-        </div>
-        <div v-if="deleting" class="notice-card tone-warn pe-override" role="alert" data-delete-confirm>
-          <span class="sev">{{ t('profiles.delete_confirm_label') }}</span>
-          <div>
-            <b>{{ t('profiles.delete_confirm_title', { profile: answer.profile ?? '' }) }}</b>
-            <small>{{ t('profiles.delete_confirm_text', { devices: affectedText || deviceTitle(row), profile: answer.profile ?? '' }) }}</small>
-          </div>
-          <span class="savebar-actions">
-            <button type="button" class="btn ghost" data-delete-cancel @click="editor.cancelDelete()">{{ t('profiles.delete_cancel') }}</button>
-            <button type="button" class="btn primary" data-delete-go :disabled="saving" @click="editor.deleteOverride()">{{ t('profiles.delete_go') }}</button>
-          </span>
-        </div>
-        <p v-if="type === 'electric_vehicle'" class="footnote" data-ev-note>{{ vehicleStandard ? t('profiles.ev_note', { name: vehicleStandard }) : t('profiles.ev_note_old', { name: 'generic-ev' }) }}</p>
+        <p v-if="sharedWith.length && !(canPlace && docDirty && !standard)" class="footnote pe-shared" data-shared>{{ t('profiles.shared', { devices: sharedText }) }}</p>
+        <p v-if="type === 'electric_vehicle'" class="footnote" data-ev-note>{{ vehicleStandard ? t('profiles.ev_note', { name: readable(vehicleStandard) }) : t('profiles.ev_note_old', { name: readable('generic-ev') }) }}</p>
         <p v-if="referenceKwh !== null" class="footnote" data-reference-capacity>{{ t('profiles.reference_capacity', { kwh: referenceKwh }) }}</p>
-
-        <div v-if="effective.length" class="kpis pe-effective" :aria-label="t('profiles.effective_title')">
-          <div v-for="[key, value] in effective" :key="key"><small>{{ t(`profiles.effective_${key}`) }}</small><strong>{{ value }}</strong></div>
-        </div>
-        <p v-if="effective.length" class="footnote">{{ t('profiles.effective_note') }}</p>
-        <p v-if="!heat" class="footnote" data-curve-note>{{ t('profiles.curve_before_note') }}</p>
 
         <div v-for="[key, value] in overrides" :key="key" class="notice-card tone-info pe-override" :class="{ cleared: clearing.includes(key) }" :data-override="key">
           <span class="sev">{{ t('profiles.override_label') }}</span>
@@ -349,81 +263,26 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
           <button type="button" class="btn ghost" @click="editor.clearOverride(key, !clearing.includes(key))">{{ clearing.includes(key) ? t('profiles.override_keep') : t('profiles.override_remove') }}</button>
         </div>
 
-        <!-- batteries, vehicles and inverters: curves -->
+        <!-- batteries, vehicles and inverters: one picture per direction -->
         <template v-if="!heat">
-          <section v-for="group in (['c_rate', 'load'] as const)" v-show="curves.some(item => item.def.xKind === group)" :key="group" class="pe-section" :data-section="group">
-            <div class="pe-section-head">
-              <h3>{{ t(`profiles.section_${group}`) }}</h3>
-              <div class="fc-choice" role="group" :aria-label="t('profiles.unit_choice')">
-                <button v-for="(scale, index) in scaleChoices(group)" :key="scale.unit" type="button" :aria-pressed="(choice[group] ?? 0) === index || scaleChoices(group).length === 1" :data-unit="scale.unit" @click="pick(group, index)">{{ unitText(scale) }}</button>
-              </div>
-            </div>
-            <template v-for="item in curves.filter(entryItem => entryItem.def.xKind === group)" :key="item.def.key">
-              <CurveEditor
-                :id="item.def.key"
-                :title="t(type === 'electric_vehicle' && item.def.key === 'charge_efficiency' ? 'profiles.curve_charge_efficiency_ev' : `profiles.curve_${item.def.key}`)"
-                :points="item.points"
-                :rules="item.def.rules"
-                :x-label="t('profiles.axis_power')"
-                :x-scale="scaleOf(item.def.xKind)"
-                :x-unit-text="unitText(scaleOf(item.def.xKind))"
-                :y-label="t('profiles.axis_efficiency')"
-                y-unit-text="%"
-                :reference="item.reference"
-                :reference-label="referenceLabel"
-                :constant="constantOf(item.def)"
-                :constant-label="t('profiles.legend_constant', { value: percent(constantOf(item.def) ?? 0) })"
-                :device-curve="deviceCurveOf(item.def)"
-                :device-curve-label="deviceCurveLabel(item.def)"
-                :estimate="estimateCurve(item.def)"
-                :estimate-header="t('profiles.estimate_header')"
-                :problems="issues?.curves[item.def.key]"
-                @change="editor.setCurve(item.def, $event)"
-              />
-              <div v-if="singleKey(item.def)" class="pe-single" :data-single="singleKey(item.def)">
-                <div class="pe-single-row">
-                  <label>{{ t('profiles.single_label') }}
-                    <input
-                      type="number" step="any" inputmode="decimal" :name="`single_${singleKey(item.def)}`" :data-single-input="singleKey(item.def)"
-                      :class="{ bad: singleBad[singleKey(item.def)!] }" :value="singleShown(singleKey(item.def)!)" :disabled="editor.measured(singleKey(item.def)!)"
-                      @input="typeSingle(singleKey(item.def)!, $event)" @change="typeSingle(singleKey(item.def)!, $event)"
-                    >
-                  </label>
-                  <button v-if="!editor.measured(singleKey(item.def)!) && (editor.valueOf(singleKey(item.def)!) !== null || singleDraft[singleKey(item.def)!])" type="button" class="btn ghost" data-single-remove @click="removeSingle(singleKey(item.def)!)">{{ t('profiles.single_remove') }}</button>
-                </div>
-                <p v-if="editor.measured(singleKey(item.def)!)" class="footnote" data-single-measured>{{ t('profiles.single_measured') }}</p>
-                <p v-else class="footnote" data-single-hint>{{ singleHint(singleKey(item.def)!) }}</p>
-                <p v-if="singleBad[singleKey(item.def)!]" class="field-error" role="alert" data-single-bad>{{ t(singleKey(item.def) === 'ac_to_dc_efficiency' ? 'profiles.single_invalid_ac' : 'profiles.single_invalid') }}</p>
-                <p v-if="singleEstimate(item.def)" class="footnote pe-single-estimate" data-single-estimate>{{ singleEstimate(item.def) }}</p>
-                <p v-if="doubleScaling(singleKey(item.def)!)" class="footnote" data-single-double>{{ t('profiles.single_double') }}</p>
-              </div>
-            </template>
-          </section>
-          <section v-if="curves.some(item => item.def.xKind === 'temperature')" class="pe-section" data-section="temperature">
-            <h3>{{ t('profiles.section_temperature') }}</h3>
-            <template v-for="item in curves.filter(entryItem => entryItem.def.xKind === 'temperature')" :key="item.def.key">
-              <div v-if="item.missing" class="pe-empty" :data-curve="item.def.key">
-                <p class="footnote">{{ t('profiles.derating_none') }}</p>
-                <p><button type="button" class="btn ghost" data-add-curve @click="addDerating(item.def)">{{ t('profiles.derating_add') }}</button></p>
-              </div>
-              <CurveEditor
-                v-else
-                :id="item.def.key"
-                :title="t(`profiles.curve_${item.def.key}`)"
-                :points="item.points"
-                :rules="item.def.rules"
-                :x-label="t('profiles.axis_temperature')"
-                :x-scale="scaleOf('temperature')"
-                :x-unit-text="unitText(scaleOf('temperature'))"
-                :y-label="t('profiles.axis_derating')"
-                y-unit-text="%"
-                :reference="item.reference"
-                :reference-label="referenceLabel"
-                :problems="issues?.curves[item.def.key]"
-                @change="editor.setCurve(item.def, $event)"
-              />
-            </template>
-          </section>
+          <DirectionEditor
+            v-for="key in directions"
+            :id="key"
+            :key="key"
+            :title="directionTitle(key)"
+            :view="views[key]"
+            :standard="standards[key] ?? null"
+            :known="editor.valueOf(key)"
+            :measured="editor.measured(key)"
+            :switchable="key === 'ac_to_dc_efficiency'"
+            :scales="scalesCurves(draft)"
+            :double-scaling="doubleScaling(key)"
+            :epoch="editor.epoch.value"
+            @commit="editor.fitCurve(key, { points: $event })"
+            @typed="editor.fitCurve(key, { shown: $event })"
+            @known="editor.setValue(key, $event)"
+            @start="editor.fitCurve(key, { shown: $event })"
+          />
 
           <!-- inverters: the standby consumption (only EOS versions that have the field) -->
           <section v-if="standby !== null" class="pe-section" data-section="standby">
@@ -436,13 +295,35 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
             <p v-if="standbyBad || issues?.standby" class="field-error" role="alert">{{ t('profiles.standby_invalid') }}</p>
           </section>
 
+          <details v-if="derating" class="pe-fold" data-section="temperature">
+            <summary>{{ t('profiles.section_temperature') }}</summary>
+            <div v-if="derating.missing" class="pe-empty" :data-curve="derating.def.key">
+              <p class="footnote">{{ t('profiles.derating_none') }}</p>
+              <p><button type="button" class="btn ghost" data-add-curve @click="addDerating(derating.def)">{{ t('profiles.derating_add') }}</button></p>
+            </div>
+            <CurveEditor
+              v-else
+              :id="derating.def.key"
+              :title="t(`profiles.curve_${derating.def.key}`)"
+              :points="derating.points"
+              :rules="derating.def.rules"
+              :x-label="t('profiles.axis_temperature')"
+              :x-scale="{ unit: 'degC', factor: 1, digits: 1 }"
+              :x-unit-text="t('profiles.unit_degC')"
+              :y-label="t('profiles.axis_derating')"
+              y-unit-text="%"
+              :reference="derating.reference"
+              :reference-label="referenceLabel"
+              :problems="issues?.curves[derating.def.key]"
+              @change="editor.setCurve(derating.def, $event)"
+            />
+          </details>
+
           <!-- batteries and vehicles: limits over temperature and state of charge -->
-          <section v-if="grids.length" class="pe-section" data-section="limits">
-            <div class="pe-section-head">
-              <h3>{{ t('profiles.section_limits') }}</h3>
-              <div v-if="scaleChoices('limit').length > 1" class="fc-choice" role="group" :aria-label="t('profiles.unit_choice')">
-                <button v-for="(scale, index) in scaleChoices('limit')" :key="scale.unit" type="button" :aria-pressed="(choice['limit'] ?? 0) === index" :data-unit="scale.unit" @click="pick('limit', index)">{{ unitText(scale) }}</button>
-              </div>
+          <details v-if="grids.length" class="pe-fold" data-section="limits" :open="limitIssues.length > 0 || undefined">
+            <summary>{{ t('profiles.section_limits') }}<span v-if="limitIssues.length" class="tag warn pe-count" data-limit-count>{{ t('profiles.issue_count', { count: limitTexts.length }) }}</span></summary>
+            <div v-if="scaleChoices.length > 1" class="fc-choice" role="group" :aria-label="t('profiles.unit_choice')">
+              <button v-for="(scale, index) in scaleChoices" :key="scale.unit" type="button" :aria-pressed="(choice['limit'] ?? 0) === index" :data-unit="scale.unit" @click="choice['limit'] = index">{{ unitText(scale) }}</button>
             </div>
             <GridEditor
               v-for="item in grids"
@@ -465,7 +346,16 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
               @edit="editor.editGrid(item.def, $event)"
             />
             <p class="footnote">{{ t('profiles.limits_shared_axes') }}</p>
-          </section>
+            <div v-if="limitTexts.length" class="notice-card tone-warn pe-physics" role="status" data-limit-issues>
+              <span class="sev">{{ t('profiles.issue_label') }}</span>
+              <div>
+                <b>{{ t('profiles.limit_issues_title') }}</b>
+                <small v-for="(line, index) in limitTexts" :key="index">{{ line }}</small>
+                <small>{{ t('profiles.limit_fix_note') }}</small>
+              </div>
+              <button type="button" class="btn ghost" data-limit-fix :disabled="!canMakeConsistent || saving" @click="editor.makeConsistent()">{{ t('profiles.limit_fix') }}</button>
+            </div>
+          </details>
         </template>
 
         <!-- heat pump -->
@@ -491,6 +381,15 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
                   tone="cop"
                   @edit="editor.editGrid(COP_GRID, $event)"
                 />
+                <p v-if="copClamped" class="footnote" role="status" data-cop-clamped>{{ t('profiles.cop_clamped', { count: copClamped }) }}</p>
+                <div v-if="copTexts.length" class="notice-card tone-warn pe-physics" role="status" data-cop-issues>
+                  <span class="sev">{{ t('profiles.issue_label') }}</span>
+                  <div>
+                    <b>{{ t('profiles.cop_issues_title') }}</b>
+                    <small v-for="(line, index) in copTexts.slice(0, MAX_LISTED)" :key="index">{{ line }}</small>
+                    <small v-if="copTexts.length > MAX_LISTED">{{ t('profiles.issues_more', { count: copTexts.length - MAX_LISTED }) }}</small>
+                  </div>
+                </div>
                 <p class="footnote">{{ t('profiles.cop_note') }}</p>
               </template>
             </template>
@@ -531,28 +430,20 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
         </template>
 
         <div v-if="(dirty && !heat) || standard || problems.length" class="pe-save-info" data-save-info>
-          <div v-if="canPlace && docDirty && !heat && !standard" class="pe-mode" role="radiogroup" :aria-label="t('profiles.mode_title')" data-save-mode>
-            <label><input v-model="saveMode" type="radio" name="save_mode" value="copy" data-mode-copy> {{ t('profiles.mode_copy') }}</label>
-            <label><input v-model="saveMode" type="radio" name="save_mode" value="place" data-mode-place> {{ t('profiles.mode_place') }}</label>
-          </div>
-          <div v-if="saveMode === 'place' && canPlace && docDirty && !heat && !standard" class="notice-card tone-warn pe-confirm" role="alert" data-place-warning>
+          <label v-if="canPlace && docDirty && !heat && !standard" class="switch pe-place" data-save-mode>
+            <b>{{ sharedWith.length ? t('profiles.place_ask_shared', { devices: sharedText }) : t('profiles.place_ask_own') }}</b>
+            <input type="checkbox" class="toggle" name="place_for_all" data-place :checked="placing" @change="editor.setPlace(($event.target as HTMLInputElement).checked)">
+          </label>
+          <div v-if="placing && docDirty && !heat && !standard" class="notice-card tone-warn pe-confirm" role="alert" data-place-warning>
             <span class="sev">{{ t('profiles.place_label') }}</span>
             <div>
-              <b>{{ t('profiles.place_title', { profile: answer.profile ?? '' }) }}</b>
-              <small>{{ t('profiles.place_warning', { devices: affectedText || deviceTitle(row), profile: answer.profile ?? '' }) }}</small>
+              <b>{{ t('profiles.place_title') }}</b>
+              <small>{{ t('profiles.place_warning', { devices: affectedText || deviceTitle(row) }) }}</small>
             </div>
-            <label class="switch"><b>{{ t('profiles.place_confirm') }}</b><input v-model="placeConfirmed" name="place_confirm" type="checkbox" class="toggle" data-place-confirm></label>
           </div>
-          <div v-else-if="docDirty && !heat && !standard" class="pe-name">
-            <label>{{ copyNeeded ? t('profiles.name_copy') : t('profiles.name_place') }}
-              <input v-model="name" name="profile_name" type="text" maxlength="100" autocomplete="off" :class="{ bad: nameProblem }" :placeholder="copyNeeded ? '' : answer.profile ?? ''">
-            </label>
-            <p class="footnote">{{ copyNeeded ? t('profiles.copy_explain', { profile: answer.profile ?? '', device: deviceTitle(row) }) : t('profiles.place_explain', { profile: answer.profile ?? '' }) }}</p>
-            <label v-if="nameProblem === 'name_exists'" class="switch"><b>{{ t('profiles.overwrite') }}</b><input v-model="overwrite" name="overwrite" type="checkbox" class="toggle"></label>
-            <p v-if="nameLabel" class="field-error" role="alert">{{ nameLabel }}</p>
-          </div>
-          <p v-else-if="dirty && !docDirty && !heat && !standard" class="footnote" data-value-note>{{ t('profiles.value_only_note', { profile: answer.profile ?? '', device: deviceTitle(row) }) }}</p>
-          <p v-if="standard" class="footnote" data-standard-note>{{ standard === reference?.name ? t('profiles.assign_standard', { name: standard }) : t('profiles.assign_profile', { name: standard }) }}</p>
+          <p v-else-if="docDirty && !heat && !standard" class="footnote" data-copy-note>{{ copyNeeded ? t('profiles.copy_plain', { device: deviceTitle(row) }) : t('profiles.place_plain') }}</p>
+          <p v-else-if="dirty && !docDirty && !heat && !standard" class="footnote" data-value-note>{{ t('profiles.value_only_note', { device: deviceTitle(row) }) }}</p>
+          <p v-if="standard" class="footnote" data-standard-note>{{ t('profiles.assign_plain', { name: readable(standard) }) }}</p>
           <ul v-if="problems.length" class="footnote pe-problems">
             <li v-for="(item, index) in problems" :key="index">{{ problemText(item.path, item.code) }}</li>
           </ul>
@@ -560,6 +451,7 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
         <div v-if="dirty || standard" class="pe-actions" data-profile-actions>
           <div v-if="blocked" class="pe-status" data-profile-blocked>
             <p v-if="blocked === 'read_mode'" class="footnote" role="status" data-read-mode-blocked>{{ t('profiles.read_mode') }}</p>
+            <p v-else-if="blocked === 'name'" class="field-error" role="alert">{{ nameLabel }}</p>
             <p v-else class="field-error" role="status">{{ t('profiles.invalid') }}</p>
           </div>
           <div class="savebar-actions pe-buttons">
@@ -567,6 +459,46 @@ const thermalValid = computed(() => Number(thermalMax.value) > 0)
             <button type="button" class="btn ghost" data-discard :disabled="!dirty || saving" @click="editor.discard()">{{ t('profiles.cancel') }}</button>
           </div>
         </div>
+
+        <!-- file names, copies and the values EOS resolved: for people who want to see behind it -->
+        <details class="pe-fold pe-advanced" data-advanced>
+          <summary>{{ t('profiles.advanced') }}</summary>
+          <div v-if="effective.length" class="kpis pe-effective" :aria-label="t('profiles.effective_title')">
+            <div v-for="[key, value] in effective" :key="key"><small>{{ t(`profiles.effective_${key}`) }}</small><strong>{{ value }}</strong></div>
+          </div>
+          <p v-if="effective.length" class="footnote">{{ t('profiles.effective_note') }}</p>
+          <p v-if="!heat" class="footnote">{{ t('profiles.profile_name') }}: <b data-profile-name>{{ answer.profile }}</b></p>
+          <p v-else-if="row.preset" class="footnote">{{ t('profiles.preset_name') }}: <b data-profile-name>{{ row.preset }}</b></p>
+          <p v-else-if="row.profile_id" class="footnote">{{ t('profiles.profile_name') }}: <b data-profile-name>{{ row.profile_id }}</b></p>
+          <p v-if="badge" class="footnote"><span class="tag" :class="{ accent: badge !== 'standard' && badge !== 'preset' }" data-badge>{{ t(`profiles.badge_${badge}`) }}</span></p>
+          <div v-if="docDirty && !heat && !standard && !placing" class="pe-name">
+            <label>{{ copyNeeded ? t('profiles.name_copy') : t('profiles.name_place') }}
+              <input v-model="name" name="profile_name" type="text" maxlength="100" autocomplete="off" :class="{ bad: nameProblem }" :placeholder="copyNeeded ? '' : answer.profile ?? ''">
+            </label>
+            <p class="footnote">{{ copyNeeded ? t('profiles.copy_explain', { profile: answer.profile ?? '', device: deviceTitle(row) }) : t('profiles.place_explain', { profile: answer.profile ?? '' }) }}</p>
+            <label v-if="nameProblem === 'name_exists'" class="switch"><b>{{ t('profiles.overwrite') }}</b><input v-model="overwrite" name="overwrite" type="checkbox" class="toggle"></label>
+            <p v-if="nameLabel" class="field-error" role="alert">{{ nameLabel }}</p>
+          </div>
+          <div v-if="isOverride" class="notice-card tone-info pe-override" data-override-file>
+            <span class="sev">{{ t('profiles.override_file_label') }}</span>
+            <div>
+              <b>{{ t('profiles.override_file_title', { profile: answer.profile ?? '' }) }}</b>
+              <small>{{ t('profiles.override_file_text') }}</small>
+            </div>
+            <button type="button" class="btn ghost" data-delete-override :disabled="!canDelete" @click="editor.askDelete()">{{ t('profiles.delete_override') }}</button>
+          </div>
+          <div v-if="deleting" class="notice-card tone-warn pe-override" role="alert" data-delete-confirm>
+            <span class="sev">{{ t('profiles.delete_confirm_label') }}</span>
+            <div>
+              <b>{{ t('profiles.delete_confirm_title', { profile: answer.profile ?? '' }) }}</b>
+              <small>{{ t('profiles.delete_confirm_text', { devices: affectedText || deviceTitle(row), profile: answer.profile ?? '' }) }}</small>
+            </div>
+            <span class="savebar-actions">
+              <button type="button" class="btn ghost" data-delete-cancel @click="editor.cancelDelete()">{{ t('profiles.delete_cancel') }}</button>
+              <button type="button" class="btn primary" data-delete-go :disabled="saving" @click="editor.deleteOverride()">{{ t('profiles.delete_go') }}</button>
+            </span>
+          </div>
+        </details>
       </article>
     </template>
   </section>

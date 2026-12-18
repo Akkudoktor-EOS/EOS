@@ -115,6 +115,12 @@ def profile_users(rows):
     return users
 
 
+def profile_peers(rows, row):
+    """The devices that use the same profile as ``row``, ``row`` itself included: they share its curves."""
+    kind = DEVICE_TYPES[row['type']][1]
+    return [other for other in rows if DEVICE_TYPES[other['type']][1] == kind and other.get('profile') == row.get('profile')]
+
+
 def profile_entries(entries):
     """The profile list of EOS as ``{name: {'source': ..., 'packaged': ...}}``; malformed rows are skipped."""
     result = {}

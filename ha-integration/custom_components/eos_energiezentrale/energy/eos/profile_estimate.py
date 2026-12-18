@@ -104,7 +104,7 @@ def fitted(points, reference, efficiency):
     return None
 
 
-def _battery_reference(key, document, row):
+def battery_reference(key, document, row):
     """The C-rate over the reference capacity at which EOS fits the curve: the maximum power of the direction."""
     effective = row.get('effective') or {}
     capacity = _positive(document.get('efficiency_reference_capacity_wh')) or _positive(effective.get('nominal_capacity_wh'))
@@ -127,11 +127,18 @@ def _inverter_reference(key, document, row):
     return min(limits) / nominal
 
 
-def valid_value(key, value):
-    """Whether ``value`` can be a known efficiency of this direction: in (0, 1], 0 only to switch AC charging off."""
+# What a person may enter as a known efficiency: 100 % would mean a direction without any loss, which does not exist.
+MAX_ENTERED_EFFICIENCY = 0.999
+
+
+def valid_value(key, value, entered=False):
+    """Whether ``value`` can be a known efficiency of this direction: in (0, 1], 0 only to switch AC charging off.
+
+    A value that is already stored may be 1 (EOS 0.4.1 migrations write it); one that is entered, at most ``MAX_ENTERED_EFFICIENCY``.
+    """
     if not _is_number(value):
         return False
-    return 0 < value <= 1 or (value == 0 and key in ZERO_ALLOWED)
+    return 0 < value <= (MAX_ENTERED_EFFICIENCY if entered else 1) or (value == 0 and key in ZERO_ALLOWED)
 
 
 def estimate(device_type, row, document, values, cleared=()):
@@ -166,7 +173,7 @@ def estimate(device_type, row, document, values, cleared=()):
         elif document.get('scale_efficiency_curves') is not True:
             result[key] = {'mode': 'constant', 'value': float(value), 'fallback': False}
         else:
-            reference = (_inverter_reference if device_type == 'inverter' else _battery_reference)(key, document, row)
+            reference = (_inverter_reference if device_type == 'inverter' else battery_reference)(key, document, row)
             scaled = None if reference is None else fitted(points, reference, float(value))
             if reference is None:
                 result[key] = {'mode': 'unknown'}

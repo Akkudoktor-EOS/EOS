@@ -1031,55 +1031,87 @@ Sie werden jetzt im Panel und über die Zahlenentitäten gepflegt.
 
 Unter **Einstellungen → Kennfelder** stehen die Kennfelder, mit denen EOS die Geräte rechnet, auch ohne eigene Messungen:
 
-- **Speicher** und **Fahrzeug**: Lade- und Entladewirkungsgrad über die Leistung (Anzeige wahlweise in Watt oder als C-Rate), maximale
-  Lade- und Entladeleistung über Ladestand und Temperatur. Ein Fahrzeug nutzt ein Batterieprofil. Neuere EOS-Versionen liefern
+- **Speicher** und **Fahrzeug**: Lade- und Entladewirkungsgrad über die Leistung (in W oder kW; als C-Rate nur, wenn die Kapazität
+  unbekannt ist), maximale Lade- und Entladeleistung über Ladestand und Temperatur (Anzeige wahlweise in Watt oder als C-Rate). Ein Fahrzeug nutzt ein Batterieprofil. Neuere EOS-Versionen liefern
   dafür das Fahrzeug-Standardprofil `generic-ev` (AC-Ladekette einschließlich Bordladegerät, Watt-Werte der Wirkungsgrade
   bezogen auf eine feste Kapazität von 50 kWh); die Ansicht verwendet es dann als Standard. Ein EOS ohne dieses Profil
   (0.4.1) wendet das Batterieprofil `generic-lfp` auf Fahrzeuge an; ein Hinweis sagt das und nennt, dass `generic-ev` eine
   neuere EOS-Version braucht.
-- **Wechselrichter**: Wirkungsgrad DC→AC und AC→DC getrennt über die Leistung (Watt oder Prozent der Nennleistung) und, wenn
-  das Profil sie hat, die Leistungsbegrenzung über die Temperatur.
+- **Wechselrichter**: Wirkungsgrad DC→AC und AC→DC getrennt über die Leistung (in W oder kW der Nennleistung) und, wenn
+  das Profil sie hat, die Leistungsbegrenzung über die Temperatur (eingeklappt).
 - **Wärmepumpe**: COP über Außen- und Vorlauftemperatur als Heatmap, entweder ein EOS-Preset (nur mit Namen sichtbar) oder
   ein eigenes Kennfeld.
 
-So wird bearbeitet: Gerät wählen, dann im Diagramm einen Stützpunkt ziehen (oder mit den Pfeiltasten verschieben, Umschalt
-für große Schritte, Entf zum Entfernen, Doppelklick zum Hinzufügen) oder die Wertetabelle ändern; die Grafik folgt sofort.
-Wirkungsgrade stehen in Prozent. Das Standardprofil bleibt als gestrichelte Vergleichskurve sichtbar, und ein Kennzeichen sagt,
-ob das Gerät ein Standardprofil von EOS, ein benutzerdefiniertes Profil oder eine Voreinstellung nutzt. Der Block **Wirksame Werte** zeigt,
-was EOS für das Gerät tatsächlich verwendet.
+So wird bearbeitet: Gerät wählen. Zu jeder Richtung (Laden, Entladen, DC→AC, AC→DC) gibt es **ein Bild**: den Wirkungsgrad in Prozent
+über der Leistung des Geräts (in W oder kW), die Linie „Ihr Gerät“ und, nur wenn sie sich unterscheidet, den Standard als
+gestrichelte graue Linie. Die Kurve ist keine Linie durch beliebige Punkte, sondern das Verlustmodell des Geräts:
+Wirkungsgrad = Leistung / (Leistung + Verlust), Verlust = Leerlauf + lastabhängige Verluste × Leistung + Widerstandsverluste × Leistung².
+Alle drei Anteile sind nicht negativ; deshalb bleibt der Wirkungsgrad unter 100 %, hat genau ein Maximum und fällt zu kleinen
+Lasten hin. Fünf Griffe an festen Lasten (Wechselrichter und Lader 5/10/25/50/100 % der Nennleistung, Akku 0,05/0,1/0,25/0,5/1,0
+mal die höchste C-Rate) lassen sich nach oben und unten ziehen (oder mit den Pfeiltasten, Umschalt für große Schritte), höchstens bis 99,9 %;
+beim Ziehen bleibt die senkrechte Skala stehen und passt sich erst beim Loslassen an. Beim Loslassen berechnet die Integration das
+Modell neu und die Griffe rasten auf der Kurve ein. Die Achse eines Akkus endet bei der höheren von zwei Größen: der höchsten C-Rate, die ein Gerät dieser Kurve
+tatsächlich erreicht (größte Lade- bzw. Entladeleistung durch Kapazität), und der letzten gespeicherten C-Rate, solange diese höchstens 3 C
+beträgt; so liegen alle gespeicherten Punkte im Bild. Liegt die letzte Stützstelle darüber (das alte flache Profil endet bei 1000 C),
+zählt nur die echte C-Rate der Geräte, ohne Gerätewerte 3 C. Eine Kurve ohne jeden Verlust (100 % bei jeder Leistung)
+gibt es nicht: Ein selbst eingegebener Wirkungsgrad darf höchstens 99,9 % betragen, eine Anpassung ohne Verluste wird abgelehnt, und die
+Griffe gehen nicht über 99,9 %. Eine Richtung, die so gespeichert ist (EOS 0.4.1 schreibt bei einem übernommenen Wechselrichter 1,0 in
+beide Richtungen), zeigt einen ruhigen Hinweis („EOS rechnet hier mit 100 %. Das ist physikalisch nicht möglich. Kurve anpassen?“)
+mit dem Knopf **Kurve anpassen**, hält aber keine andere Änderung vom Speichern ab. Speichern wartet auf eine Anpassung, die noch unterwegs ist
+(der Knopf zeigt solange „Wird gespeichert …“; nach zehn Sekunden kommt die Meldung, noch einmal zu speichern), und speichert nichts, wenn die Person
+inzwischen das Gerät gewechselt oder die Änderungen verworfen hat. Ein Griff, der den Fokus verliert, schickt seine Bewegung sofort. Kann die Kurve nicht genau durch
+alle Griffe gehen, steht die größte Abweichung in Prozentpunkten darunter. Darunter stehen die drei Werte des Modells
+(**Verlust im Leerlauf** in W, **lastabhängige Verluste** in %, **Widerstandsverluste bei Volllast** in W) zum Eintippen, und
+daraus abgeleitete Angaben: bester Wirkungsgrad und bei welcher Leistung, Wirkungsgrad bei Volllast und bei 5 % Last. Ein
+gespeichertes Kennfeld wird beim Öffnen angepasst: Die gespeicherten Punkte erscheinen als kleine graue Punkte, die größte
+Abweichung steht dabei; geändert wird nichts, bevor Sie speichern. Der Punkt bei der Leistung 0 wird nicht verwendet (dort ist der Wirkungsgrad nicht definiert), und die Ansicht sagt das. Die grauen
+Punkte heißen „Gespeicherte Punkte“ nur, wenn sie wirklich gespeichert sind; mit einem bekannten Wirkungsgrad, der die Kurve skaliert,
+heißen sie „auf Ihren Wert skaliert“, und ersetzt der Wert die Kurve durch eine Konstante, gibt es keine Punkte. Aus weniger als
+drei verschiedenen Leistungen lässt sich nichts anpassen; die Ansicht sagt das und bietet an, die Kurve selbst festzulegen, ausgehend
+vom gespeicherten Wirkungsgrad (konstant, also nur ein lastabhängiger Verlust von 1/η − 1). Gespeichert wird die Kurve als
+Stützwerte mit linearer Interpolation (`interpolation: linear`), also im Format, das EOS schon kennt. Es sind nur so viele Punkte, wie
+die Gerade braucht (bei den Standardkurven 10 bis 47): unten, wo der Wirkungsgrad steil fällt, liegen sie dicht, im flachen Teil
+weit auseinander, und die Gerade trifft das Modell überall auf 0,05 Prozentpunkte. Weniger Punkte halten EOS schnell.
 
-Die Kurven, die EOS für ein Profil liefert, gelten **vor der Anpassung an das Gerät**; die Ansicht sagt das an den Kurven. Gibt es
-mehrere Profile, wählt eine Auswahl das Profil des Geräts; Zuweisen geschieht erst mit **Speichern**.
+Die Grenzkennfelder (maximale Leistung über Ladestand und Temperatur) und die Wärmepumpen-COP-Heatmap bleiben Tabellen; die
+Integration prüft sie auf physikalische Regeln: Leistung nie negativ, null außerhalb der Abschaltgrenzen, über der Temperatur
+erst steigend, dann fallend, die Ladeleistung bei fast vollem Akku nicht steigend, die Entladeleistung bei fast leerem Akku nicht
+sinkend; der COP über 1 und höchstens beim Carnot-Wert `(T_Vorlauf + 273,15) / (T_Vorlauf − T_außen)`, mit der Außentemperatur
+steigend und mit der Vorlauftemperatur fallend. Bei einer Grenzkarte erscheint ein Hinweis, nichts wird stillschweigend
+geändert; **Stimmig machen** senkt genau die unmöglichen Werte (nie erhöhen). Ein COP über dem Carnot-Wert wird schon beim
+Eintippen auf den Carnot-Wert begrenzt, und die Ansicht sagt es.
+
+Die Kurven, die EOS für ein Profil liefert, gelten **vor der Anpassung an das Gerät**; die Ansicht zeigt dagegen immer, was
+EOS für dieses Gerät verwendet, einschließlich eines bekannten Wirkungsgrads. Die Grundlage des Geräts steht als eine Zeile
+(„Grundlage: …· ändern“); der Wechsel wirkt erst mit **Speichern**. Dateinamen und Werte, die EOS aus Gerät und Profil
+zusammensetzt, stehen unter **Erweitert**.
 
 Einen **bekannten Wirkungsgrad** des Geräts (zum Beispiel 94 % für ein Fahrzeug mit 11 kW) tragen Sie unter der jeweiligen Kurve
 in Prozent ein; EOS speichert ihn als Bruchteil in `profile_adjustment` des Geräts. Hat das Profil das Feld
 `scale_efficiency_curves`, rechnet EOS die Profilkurve so um, dass sie bei der größten Leistung der Richtung (vor
-vorübergehender Drosselung) genau diesen Wert ergibt; die Ansicht zeigt die geschätzte Kurve als farbige Linie und als Spalte
-„Schätzung“ der Tabelle, die Profilkurve bleibt unverändert. Ohne das Feld gilt der Wert als ein Wirkungsgrad für jede Leistung.
-**Wert entfernen** bringt die Profilkurve zurück. Beim Wechselrichter schaltet 0 % beim Wirkungsgrad AC→DC das Laden aus dem Netz
-ab. Eine **selbst gezeichnete Kurve** gilt beim Speichern genau so, wie sie gezeichnet ist: Der bekannte Wirkungsgrad des Geräts für
-diese Richtung wird entfernt, weil EOS die Messpunkte sonst damit skalieren oder durch eine Konstante ersetzen würde; ein Satz in
-der Speichermeldung sagt das. Das Profil (`scale_efficiency_curves` eingeschlossen) und die andere Richtung bleiben unverändert,
-und eine 0 für das Laden aus dem Netz bleibt, weil sie ein Schalter ist. Trägt man später doch einen Wert für eine eigene Kurve
-ein, warnt die Ansicht, dass er sie erneut skaliert. Der
-**Eigenverbrauch im Leerlauf** des Wechselrichters (`standby_power_w`, 13 W im Standardprofil) ist eine Schätzung für den Leerlauf
-ohne PV; steckt er schon in Ihrer Hauslast, tragen Sie in einem eigenen Profil 0 W ein.
+vorübergehender Drosselung) genau diesen Wert ergibt; die Ansicht zeigt die so umgerechnete Kurve als „Ihr Gerät“. Ohne das Feld
+gilt der Wert als ein Wirkungsgrad für jede Leistung. **Wert entfernen** bringt die Profilkurve zurück. Beim Wechselrichter
+schaltet 0 % beim Wirkungsgrad AC→DC das Laden aus dem Netz ab. Eine **selbst gezeichnete Kurve** gilt beim Speichern genau so, wie
+sie gezeichnet ist: Der bekannte Wirkungsgrad des Geräts für diese Richtung wird entfernt, weil EOS die Messpunkte sonst damit
+skalieren oder durch eine Konstante ersetzen würde; ein Satz in der Speichermeldung sagt das. Das Profil
+(`scale_efficiency_curves` eingeschlossen) und die andere Richtung bleiben unverändert, und eine 0 für das Laden aus dem Netz
+bleibt, weil sie ein Schalter ist. Trägt man später doch einen Wert für eine eigene Kurve ein, warnt die Ansicht, dass er sie
+erneut skaliert. Der **Eigenverbrauch im Leerlauf** des Wechselrichters (`standby_power_w`, 13 W im Standard) ist eine Schätzung
+für den Leerlauf ohne PV; steckt er schon in Ihrer Hauslast, tragen Sie in einer eigenen Anpassung 0 W ein.
 
 Ein anderer **konstanter Wert** am Gerät, der eine Kurve ersetzt (etwa eine Kurve `dc_to_ac_efficiency_curve`), wird angezeigt;
-die Kurve des Profils ist dann in der Grafik ausgegraut. Er wird nur entfernt, wenn **Festen Wert beim Speichern entfernen**
-gewählt und gespeichert wurde.
+ändern Sie die Kurve des Wechselrichters, wird er beim Speichern entfernt, sonst nur auf ausdrücklichen Wunsch.
 
-**Speichern** schreibt standardmäßig nie in ein Standardprofil und nie in ein Profil, das ein anderes Gerät nutzt: Dann entsteht
-ein eigenes Profil (vorgeschlagener Name `<Gerät>-<Profil>`, änderbar), das nur diesem Gerät zugewiesen wird; die Ansicht nennt die
-anderen Geräte, die das bisherige Profil weiter nutzen. Ein eigenes Profil, das nur dieses Gerät nutzt, wird an Ort und Stelle
-überschrieben. Ein eigenes Profil, das auch andere Geräte nutzen, ändern Sie unter seinem Namen nur, wenn Sie **Unter dem Namen des Profils für alle Geräte, die es verwenden** wählen und die Warnung
-bestätigen. EOS prüft das Dokument; erst nach seiner Antwort wird es dem Gerät zugewiesen, und bei
-einer Ablehnung bleiben Ihre Eingaben stehen und die Meldung von EOS steht unter dem Hinweis. Eine eigene Profildatei, die ein
-Standardprofil gleichen Namens ersetzt, entfernen Sie mit **Eigene Datei entfernen** (`DELETE /v1/profile/…`) nach einer
-Bestätigung, die alle betroffenen Geräte nennt; danach gilt das Standardprofil wieder. **Standard wiederherstellen** weist dem Gerät
-das Standardprofil wieder zu, ohne ein Profil zu schreiben. **Abbrechen** verwirft die Änderungen. Beim Öffnen und beim Wechsel
-der Ansicht wird nichts geschrieben; ungespeicherte Änderungen bleiben beim Wechsel zwischen Einstellungsbereichen erhalten, ein
-Gerätewechsel fragt vorher.
+**Speichern** schreibt nie in einen Standard und nie in eine Kurve, die ein anderes Gerät nutzt: Dann entsteht automatisch
+eine eigene Kopie (der Name steht unter **Erweitert**), die nur diesem Gerät zugewiesen wird. Nutzen andere Geräte dieselbe
+Kurve, nennt die Ansicht sie („Diese Kurve nutzt auch: … Für alle ändern?“) und ändert sie für alle nur, wenn Sie den Schalter
+einschalten. Eine eigene Kopie, die nur dieses Gerät nutzt, wird an Ort und Stelle überschrieben. EOS prüft das Dokument; erst nach
+seiner Antwort wird es dem Gerät zugewiesen, und bei einer Ablehnung bleiben Ihre Eingaben stehen und die Meldung von EOS steht
+unter dem Hinweis. Eine eigene Datei, die einen Standard gleichen Namens ersetzt, entfernen Sie unter **Erweitert** mit **Eigene
+Datei entfernen** (`DELETE /v1/profile/…`) nach einer Bestätigung, die alle betroffenen Geräte nennt; danach gilt der Standard wieder.
+**Auf Standard zurücksetzen** weist dem Gerät den Standard wieder zu, ohne eine Kurve zu schreiben. **Verwerfen** nimmt die
+Änderungen zurück. Beim Öffnen und beim Wechsel der Ansicht wird nichts geschrieben; ungespeicherte
+Änderungen bleiben beim Wechsel zwischen Einstellungsbereichen erhalten, ein Gerätewechsel fragt vorher.
 
 Gespeichert wird wie bei den Speichergrenzen oben auch im **Lesemodus**: Es ändert die Konfiguration von EOS, nicht die
 Steuerung der Geräte. Beachten Sie, dass ein Kennfeld die Rechnung von EOS für alle folgenden Läufe ändert. (Eine Konstante

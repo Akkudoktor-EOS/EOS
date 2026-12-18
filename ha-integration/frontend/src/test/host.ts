@@ -29,7 +29,7 @@ export interface TestContext {
   readonly refresh: () => Promise<void>
 }
 
-export function testContext(options: { code?: 'de' | 'en'; snapshot: PanelSnapshot; request: BackendRequest; now: number; refresh?: () => Promise<void> }): TestContext {
+export function testContext(options: { code?: 'de' | 'en' | 'es'; snapshot: PanelSnapshot; request: BackendRequest; now: number; refresh?: () => Promise<void> }): TestContext {
   const pack = languagePack(options.code ?? 'de')
   const clock = { now: options.now }
   const context: TestContext = {

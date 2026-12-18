@@ -28,18 +28,6 @@ const props = defineProps<{
   /** The packaged profile to compare with, and its name. */
   reference?: Curve | null
   referenceLabel?: string
-  /** A constant value of the device that replaces the curve (fraction), and the text for it. */
-  constant?: number | null
-  constantLabel?: string
-  /** A curve of the device that replaces the profile curve, or the curve a known efficiency leads to. */
-  deviceCurve?: Curve | null
-  deviceCurveLabel?: string
-  /**
-   * The estimated curve at the breakpoints of the profile curve, shown as an extra read-only column of the table
-   * (only where its x value is the one of the row), with the heading for it.
-   */
-  estimate?: Curve | null
-  estimateHeader?: string
   problems?: readonly CurveProblem[] | undefined
 }>()
 const emit = defineEmits<{ change: [curve: Curve] }>()
@@ -55,10 +43,9 @@ const dragging = ref<number | null>(null)
 const finite = (curve: Curve | null | undefined): Curve => (curve ?? []).filter(point => Number.isFinite(point.x) && Number.isFinite(point.y))
 
 const model = computed(() => {
-  const everything = [...finite(props.points), ...finite(props.reference), ...finite(props.deviceCurve)]
+  const everything = [...finite(props.points), ...finite(props.reference)]
   const xs = everything.map(point => point.x * props.xScale.factor)
   const ys = everything.map(point => point.y * Y_FACTOR)
-  if (props.constant != null) ys.push(props.constant * Y_FACTOR)
   if (!xs.length) return null
   const low = props.rules.xMin === 0 ? 0 : Math.min(...xs)
   const high = Math.max(...xs)
@@ -74,8 +61,6 @@ const model = computed(() => {
     yTicks: y.ticks.map(value => ({ top: 100 - PAD - ((value - y.min) / (y.max - y.min)) * SPAN, label: `${host.decimal(value, 0)}` })),
     line: path(props.points),
     referenceLine: props.reference ? path(props.reference) : '',
-    deviceLine: props.deviceCurve ? path(props.deviceCurve) : '',
-    constantTop: props.constant != null ? py(props.constant) : null,
     marks: props.points.map((point, index) => ({ index, left: px(point.x), top: py(point.y) })),
   }
 })
@@ -84,18 +69,6 @@ const problems = computed(() => props.problems ?? curveProblems(props.points, pr
 const bad = (index: number, field?: 'x' | 'y') => problems.value.some(item => item.index === index && (!field || (field === 'x') === (item.code === 'x_order' || item.code === 'x_range')))
 const text = (value: number, scale: Scale) => String(roundTo(toDisplay(value, scale), scale.digits + 2))
 const yText = (value: number) => String(roundTo(value * Y_FACTOR, 2))
-const SAME = 1e-9
-const estimateAt = (index: number): number | null => {
-  const point = props.points[index]
-  const found = point ? props.estimate?.find(item => Math.abs(item.x - point.x) < SAME) : undefined
-  return found ? found.y : null
-}
-const showEstimate = computed(() => !!props.estimate && props.points.some((_, index) => estimateAt(index) !== null))
-const estimateText = (index: number): string => {
-  const value = estimateAt(index)
-  return value === null ? '—' : host.decimal(value * Y_FACTOR, 2)
-}
-const yScale: Scale = { unit: 'percent', factor: Y_FACTOR, digits: 1 }
 const pointLabel = (index: number) => t('profiles.point_label', {
   number: index + 1,
   x: host.decimal(toDisplay(props.points[index]?.x ?? 0, props.xScale), props.xScale.digits),
@@ -174,10 +147,8 @@ function commit(index: number, axis: 'x' | 'y', event: Event) {
   <section class="pe-curve" :data-curve="id">
     <h3>{{ title }}</h3>
     <div class="series-legend">
-      <span><i :style="{ '--series': deviceCurve || constant != null ? 'var(--dim)' : 'var(--accent)' }" />{{ t('profiles.legend_profile') }}</span>
+      <span><i style="--series: var(--accent)" />{{ t('profiles.legend_device') }}</span>
       <span v-if="reference"><i class="dashed" style="--series: var(--dim)" />{{ referenceLabel }}</span>
-      <span v-if="constant != null"><i style="--series: var(--heat)" />{{ constantLabel }}</span>
-      <span v-if="deviceCurve"><i style="--series: var(--heat)" />{{ deviceCurveLabel }}</span>
     </div>
     <div v-if="model" class="chart forecast pe-chart">
       <div class="forecast-axis" aria-hidden="true">
@@ -188,9 +159,7 @@ function commit(index: number, axis: 'x' | 'y', event: Event) {
           <path v-for="tick in model.yTicks" :key="`y${tick.top}`" class="guide" :d="`M0 ${tick.top.toFixed(2)}H100`" />
           <path v-for="tick in model.xTicks" :key="`x${tick.left}`" class="guide day" :d="`M${tick.left.toFixed(2)} 0V100`" />
           <path v-if="model.referenceLine" class="curve reference" :d="model.referenceLine" />
-          <path v-if="model.deviceLine" class="curve device" :d="model.deviceLine" />
-          <path v-if="model.constantTop !== null" class="curve device" :d="`M0 ${model.constantTop.toFixed(2)}H100`" />
-          <path class="curve" :class="{ inactive: constant != null || !!deviceCurve }" :d="model.line" />
+          <path class="curve" :d="model.line" />
         </svg>
         <button
           v-for="mark in model.marks"
@@ -211,14 +180,13 @@ function commit(index: number, axis: 'x' | 'y', event: Event) {
     <div class="fc-table-scroll">
       <table class="pe-table">
         <thead>
-          <tr><th scope="col">#</th><th scope="col">{{ xLabel }} ({{ xUnitText }})</th><th scope="col">{{ yLabel }} ({{ yUnitText }})</th><th v-if="showEstimate" scope="col" data-estimate-header>{{ estimateHeader }}</th><th scope="col"><span class="sr-only">{{ t('profiles.remove_point') }}</span></th></tr>
+          <tr><th scope="col">#</th><th scope="col">{{ xLabel }} ({{ xUnitText }})</th><th scope="col">{{ yLabel }} ({{ yUnitText }})</th><th scope="col"><span class="sr-only">{{ t('profiles.remove_point') }}</span></th></tr>
         </thead>
         <tbody>
           <tr v-for="(point, index) in points" :key="index">
             <th scope="row">{{ index + 1 }}</th>
             <td><input type="number" step="any" :class="{ bad: bad(index, 'x') }" :aria-label="`${xLabel} ${index + 1}`" :value="text(point.x, xScale)" :data-x="index" @change="commit(index, 'x', $event)"></td>
             <td><input type="number" step="any" :class="{ bad: bad(index, 'y') }" :aria-label="`${yLabel} ${index + 1}`" :value="yText(point.y)" :data-y="index" @change="commit(index, 'y', $event)"></td>
-            <td v-if="showEstimate" class="pe-estimate" :data-estimate="index">{{ estimateText(index) }}</td>
             <td><button type="button" class="btn ghost pe-remove" :disabled="points.length <= rules.minPoints" :aria-label="t('profiles.remove_point_n', { number: index + 1 })" @click="emit('change', removePoint(points, index, rules))">×</button></td>
           </tr>
         </tbody>

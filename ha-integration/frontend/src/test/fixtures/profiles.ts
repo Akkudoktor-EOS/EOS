@@ -1,11 +1,11 @@
 /**
  * Characteristic maps for the editor tests, and a small stand-in for the `profiles` backend action.
  * The synthetic documents have invented numbers in the shape of the EOS 0.4.1 profile documents; the packaged
- * profiles of EOS main (`packaged`) are unchanged copies of its public files, the efficiency estimate comes from the real Python backend.
+ * profiles of EOS main (`packaged`) are unchanged copies of its public files; the curve fit and the physical checks come from the real Python backend.
  */
 import { createRequire } from 'node:module'
 import { backend as python } from '@/test/backend'
-import type { DeviceRow, Doc, DocumentAnswer, Estimates, Overview, ProfileEntry, SaveAnswer } from '@/types/profiles'
+import type { CheckAnswer, CurveView, CurveViews, DeviceRow, Doc, DocumentAnswer, Overview, ProfileEntry, Reference, SaveAnswer } from '@/types/profiles'
 
 const require = createRequire(import.meta.url)
 
@@ -133,6 +133,8 @@ export function profileBackend(state: FakeState) {
     name, source: item.source, packaged: item.source === 'package' || name in (state.behind?.[kind] ?? {}),
     users: state.devices.filter(device => kindOf(device.type) === kind && device.profile === name).map(device => ({ type: device.type, id: device.id })),
   }))
+  // The devices that use the same profile share its curves; the axis of a battery curve ends at the fastest of them.
+  const peersOf = (device: DeviceRow) => state.devices.filter(other => kindOf(other.type) === kindOf(device.type) && other.profile === device.profile)
   const find = (values: Record<string, unknown>) => state.devices.find(device => device.type === values['device_type'] && device.id === values['device_id'])
 
   const handle = async (action: string, sent: Record<string, unknown> = {}): Promise<unknown> => {
@@ -147,6 +149,8 @@ export function profileBackend(state: FakeState) {
         heat_pump_presets: state.presets, vehicle_standard: state.vehicleStandard ?? null, writable: state.writable, write_block: state.writable ? null : 'read_mode',
       } satisfies Overview
     }
+    // The physical checks need no device: they only look at what the page sends.
+    if (op === 'check') return python<CheckAnswer>('profileCheck', values)
     const device = find(values)
     if (!device) return { status: 'rejected', reason: 'device_missing' }
     if (op === 'document') {
@@ -160,16 +164,19 @@ export function profileBackend(state: FakeState) {
       if (!own) return { status: 'rejected', reason: 'profile_unknown' }
       // The packaged profile of the same name, else the packaged default of the kind; a user file that hides a package one leaves none.
       const reference = [device.profile!, standardOf(state, device)].find(candidate => state.documents[kind][candidate]?.source === 'package')
+      const referenceDoc = reference ? state.documents[kind][reference]!.doc : null
+      const model = python<{ curves: CurveViews; reference: Pick<Reference, 'curves' | 'standard'> | null }>('profileCurves', {
+        device_type: device.type, row: device, peers: peersOf(device), document: own.doc, reference: referenceDoc,
+      })
       return {
         status: 'available', device, profile: wanted, entry: entries(kind).find(entry => entry.name === wanted),
-        document: own.doc, revision: hash(own.doc), reference: reference ? { name: reference, document: state.documents[kind][reference]!.doc } : null,
+        document: own.doc, revision: hash(own.doc), curves: model.curves,
+        reference: reference && referenceDoc ? { name: reference, document: referenceDoc, ...model.reference } : null,
       }
     }
-    if (op === 'estimate') {
-      const known = values['values'] as Record<string, number>
-      if (Object.keys(known).length === 0) return { status: 'available', estimates: {} }
-      const estimates = python<Estimates>('profileEstimate', { device_type: device.type, row: device, document: values['document'], values: known, cleared: values['cleared'] })
-      return { status: 'available', estimates }
+    if (op === 'curve') {
+      const view = python<CurveView>('profileCurve', { request: values, row: device, peers: peersOf(device) })
+      return { status: 'available', ...view }
     }
     if (op === 'delete') {
       if (!state.writable) return { status: 'rejected', reason: 'read_mode' }

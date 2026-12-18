@@ -75,9 +75,91 @@ export interface Overview {
   readonly write_block?: string | null
 }
 
+/** One efficiency curve as the backend draws it: the dense samples of the model, so a chart needs no maths. */
+export interface CurveSamples {
+  readonly x: readonly number[]
+  readonly y: readonly number[]
+}
+
+export interface HandlePoint {
+  readonly x: number
+  readonly y: number
+}
+
+export interface FactPoint {
+  readonly x: number
+  readonly y: number
+}
+
+/**
+ * One direction of a device as one physical loss model, `efficiency = x / (x + a + b*x + c*x^2)`: `x` is the share of the
+ * rated power (inverter, charger) or the C-rate (battery). The backend fits it to what EOS uses for the device, to the five
+ * handles a person moved or to the three values a person typed. `few`: fewer than three distinct loads, no fit; `lossless`: the
+ * curve has no loss at all, which does not exist; both come with `start`, a model to begin from. `off`: AC charging is switched
+ * off; `unused`: the device cannot do this direction; `invalid`: the profile holds no usable curve.
+ */
+export interface CurveView {
+  readonly key: SingleKey
+  readonly mode: 'fitted' | 'few' | 'lossless' | 'off' | 'unused' | 'invalid'
+  /** Where the curve comes from: the stored curve, scaled to the known efficiency, that value alone, an own curve of the device, the handles or the three values. */
+  readonly source?: 'stored' | 'scaled' | 'constant' | 'device' | 'handles' | 'typed'
+  /** How a known efficiency of the device applies to the curve; null while none is in force. */
+  readonly known?: string | null
+  readonly battery?: boolean
+  /** The highest load of the curve (the full load of an inverter, the highest C-rate of a battery). */
+  readonly last?: number
+  /** Watt that one unit of the axis stands for; null when EOS does not know the rated power or the capacity. */
+  readonly scale_w?: number | null
+  readonly loss?: { readonly a: number; readonly b: number; readonly c: number }
+  /** The three values the model consists of: no-load loss (W), proportional loss (%), ohmic loss at full load (W); in percent of the rated power where `unit` is `percent`. */
+  readonly shown?: { readonly idle: number; readonly proportional: number; readonly full: number; readonly unit: 'w' | 'percent' }
+  /** Where a direction without a fit starts from: the stored efficiency as a constant (`few`, `lossless`). */
+  readonly start?: { readonly idle: number; readonly proportional: number; readonly full: number; readonly unit: 'w' | 'percent' }
+  readonly curve?: CurveSamples
+  readonly handles?: readonly HandlePoint[]
+  /** The points the model was fitted to: stored, or stored and scaled; null where there are none (handles, typed values, a constant). */
+  readonly dots?: readonly HandlePoint[] | null
+  /** Loads of stored points the fit leaves out because the efficiency is not defined at a power of zero. */
+  readonly ignored?: readonly number[]
+  /** The largest difference between the curve and the points it was fitted to, in percentage points; null for typed values. */
+  readonly deviation_pp?: number | null
+  readonly worst_x?: number | null
+  readonly facts?: { readonly best: FactPoint; readonly full: FactPoint; readonly low: FactPoint }
+  readonly description?: string
+}
+export type CurveViews = Readonly<Partial<Record<SingleKey, CurveView>>>
+
+export interface CurveAnswer extends Partial<CurveView> {
+  readonly status: 'available' | 'rejected' | 'unavailable'
+  readonly reason?: string
+}
+
+/** A rule of physics a limit map or a COP table breaks. */
+export interface CheckIssue {
+  readonly code: string
+  /** The limit map the issue is in (`charge_limit_crate`, `discharge_limit_crate`); absent for a COP table. */
+  readonly map?: string
+  readonly row?: number
+  readonly col?: number
+}
+
+export interface CheckAnswer {
+  readonly status: 'available' | 'rejected' | 'unavailable'
+  readonly issues?: readonly CheckIssue[]
+  /** The document with the limit maps made consistent (never higher than typed); null if there is nothing to fix. */
+  readonly fixed?: Doc | null
+  /** The COP table limited to the Carnot COP, and how many cells that changed. */
+  readonly clamped?: readonly (readonly (number | null)[])[]
+  readonly clamped_cells?: number
+}
+
 export interface Reference {
   readonly name: string
   readonly document: Doc
+  /** The curves the device would use with this profile assigned. */
+  readonly curves?: CurveViews
+  /** The curves of the profile as the model draws them, without any known efficiency of the device. */
+  readonly standard?: Readonly<Partial<Record<SingleKey, CurveSamples>>>
 }
 
 export interface DocumentAnswer {
@@ -93,30 +175,8 @@ export interface DocumentAnswer {
   readonly revision: string
   /** The packaged profile to compare with; null if EOS has none to read. */
   readonly reference: Reference | null
-}
-
-/**
- * What a known efficiency of a device leads to, as the backend derived it with the rule of EOS:
- * `scaled` the profile curve with all its losses scaled so the value holds at the maximum power (`y` over `x`, the
- * breakpoints of the profile curve), `constant` one value for every power (`fallback`: the curve could not be
- * scaled), `off` AC charging switched off, `replaced` a curve of the device takes precedence, `unknown` the
- * reference power is not known.
- */
-export interface Estimate {
-  readonly mode: 'scaled' | 'constant' | 'off' | 'replaced' | 'unknown'
-  readonly x?: readonly number[]
-  readonly y?: readonly number[]
-  /** The x value (C-rate or load fraction) the known efficiency refers to. */
-  readonly reference?: number
-  readonly value?: number
-  readonly fallback?: boolean
-}
-export type Estimates = Readonly<Partial<Record<SingleKey, Estimate>>>
-
-export interface EstimateAnswer {
-  readonly status: 'available' | 'rejected' | 'unavailable'
-  readonly reason?: string
-  readonly estimates?: Estimates
+  /** What EOS uses for each direction of the device: this profile with the known efficiencies applied. */
+  readonly curves?: CurveViews
 }
 
 export interface Problem {

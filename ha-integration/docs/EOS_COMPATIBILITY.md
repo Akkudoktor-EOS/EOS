@@ -225,10 +225,43 @@ die Ansicht bietet dann nur an, was es gibt):
 | `source` (`package` oder `user`) und `packaged` je Profil in `GET /v1/profile/{kind}` | 0.4.1 | Plakette „Standard von EOS“, „Benutzerdefiniert“ oder „Benutzerdefiniert (ersetzt ein Standardprofil)“. Eine Benutzerdatei gleichen Namens hat in EOS Vorrang vor dem Paketprofil. |
 | `DELETE /v1/profile/{kind}/{name}` | 0.4.1 | „Eigene Datei entfernen“ nur für eine Benutzerdatei, die ein Paketprofil ersetzt, und nur nach Bestätigung mit der Liste aller Geräte, die das Profil nutzen. Danach gilt das Paketprofil wieder. Antwortet EOS mit 409 („in use“), erscheint dessen Meldung. |
 | `profile_adjustment.charge_efficiency`, `discharge_efficiency`, `dc_to_ac_efficiency`, `ac_to_dc_efficiency` | 0.4.1 | Eingabe „Bekannter Wirkungsgrad dieses Geräts (%)“ unter jeder Wirkungsgradkurve; gespeichert wird der Bruchteil (94 % → 0.94). Entfernen bringt die Kurve des Profils zurück. Ein Wirkungsgrad 0 gibt es nur für `ac_to_dc_efficiency` und schaltet das Laden aus dem Netz aus. |
-| Profilfeld `scale_efficiency_curves` (PR Akkudoktor-EOS/EOS#1751) | Hauptzweig | Hat das Profil das Feld, skaliert EOS die Kurve so, dass sie bei der größten Leistung der Richtung (vor vorübergehender Drosselung) genau den bekannten Wert ergibt. Die Ansicht rechnet die geschätzte Kurve mit der Regel von EOS und zeigt sie als farbige Linie und als Spalte „Schätzung“ der Tabelle; die Profilkurve bleibt unverändert. Ohne das Feld (EOS 0.4.1, `legacy-flat`) ist der Wert ein konstanter Wirkungsgrad, und die Ansicht zeigt eine waagerechte Linie. |
+| Profilfeld `scale_efficiency_curves` (PR Akkudoktor-EOS/EOS#1751) | Hauptzweig | Hat das Profil das Feld, skaliert EOS die Kurve so, dass sie bei der größten Leistung der Richtung (vor vorübergehender Drosselung) genau den bekannten Wert ergibt. Die Integration rechnet die umgerechnete Kurve mit der Regel von EOS (Panelaktion `profiles`, Operation `curve`), legt das Verlustmodell darauf und zeigt sie als „Ihr Gerät“. Ohne das Feld (EOS 0.4.1, `legacy-flat`) ist der Wert ein konstanter Wirkungsgrad, und die Ansicht zeigt eine waagerechte Linie. |
 | Batterieprofil `generic-ev` und `efficiency_reference_capacity_wh` (PR Akkudoktor-EOS/EOS#1750) | Hauptzweig | Fahrzeuge ohne eigenes `battery_profile` nutzen `generic-ev` (AC-Kette einschließlich Bordladegerät, feste Referenzkapazität 50 000 Wh). Die Ansicht nimmt es als Standard des Fahrzeugs, wenn EOS es als mitgeliefert auflistet; ohne es zeigt sie das Batterieprofil, das EOS wirklich nutzt, mit einem Hinweis. |
 | Wechselrichterprofil `standby_power_w` | Hauptzweig | Feld „Eigenverbrauch im Leerlauf (W)“ mit dem Hinweis, dass die 13 W des Standardprofils eine Schätzung sind und bei Hauslast mit Eigenverbrauch 0 W im eigenen Profil gehören. Ein Dokument ohne das Feld zeigt es nicht. |
 | `HTTP 400/409/422` mit `detail` bei einer abgelehnten Änderung | 0.4.1 | Die Meldung von EOS erscheint als einfacher Text unter dem festen Hinweis (höchstens 600 Zeichen, ohne Steuerzeichen, nicht im Protokoll). Alle Eingaben bleiben stehen. |
+
+**Verlustmodell der Wirkungsgradkurven.** Die Ansicht zeichnet jede Richtung als `η = x / (x + a + b·x + c·x²)` mit `a, b, c ≥ 0`
+(`x` der Lastanteil des Wechselrichters oder Laders, beim Akku die absolute C-Rate): Leerlaufverlust `a`, lastabhängiger Verlust
+`b` und Widerstandsverlust `c`. Angepasst wird ein gewichteter Kleinste-Quadrate-Fit von `1/η − 1` über die sieben nicht leeren
+Teilmengen von {a, b, c}; gewählt wird die Teilmenge mit der kleinsten Abweichung, bei Gleichstand (Unterschied höchstens
+`max(1e-9 · Bestwert, 1e-16)`) die mit weniger Termen, dann in der Reihenfolge a, b, c, wie im EOS-Kern. Aus
+weniger als drei verschiedenen Leistungen wird nicht angepasst. Gespeichert werden Stützwerte auf einem Raster wie im EOS-Kern (Wechselrichter und Lader
+Lastanteil 0,01 bis 1,00 in Schritten von 0,01, bei letzter Stützstelle unter 1 an dieser abgeschnitten und bei einer über 1 um sie
+ergänzt; Akku 100 Schritte bis zur höheren von höchster C-Rate eines Geräts der Kurve und letzter gespeicherter C-Rate, solange diese höchstens 3 C
+beträgt, darüber nur bis zur C-Rate der Geräte, ohne Gerätewerte 3 C. Ein Akku mit dem Profil `legacy-flat` hat die Stützstellen 0 und 1000 C; mit der Achse bis
+1000 C läge die Form des Modells weit außerhalb jedes Geräts; liegt die erste gespeicherte Stützstelle unter dem Rasteranfang, kommt sie wie
+im Kern als Punkt dazu) in dem Schema, das das
+Profil schon hat; ein Akku-Dokument bekommt `interpolation: linear` und `out_of_range_behavior: clamp_to_nearest`, ein
+Wechselrichter-Dokument behält seine Schlüssel (`description`, `load_fraction`, `efficiency`). Auf dem gleichmäßigen Raster würde die
+lineare Interpolation in den ersten Zellen unterhalb von etwa 5 % Last, wo der Wirkungsgrad steil fällt, bis etwa 1,7 Prozentpunkte
+vom Modell abweichen. Deshalb wird eine Zelle halbiert, solange die Mitte der Geraden um mehr als 0,05 Prozentpunkte vom Modell
+abweicht (höchstens sechsmal); alle Punkte des gleichmäßigen Rasters bleiben dabei zunächst. Die Abstände der Punkte zur Sehne werden
+an den exakten Modellwerten gemessen wie im EOS-Kern, erst die gespeicherten Werte sind auf sechs Stellen gerundet. Dieses verfeinerte Raster (102 bis 115
+Punkte) wird ausgedünnt, weil jeder Stützpunkt EOS bei jedem Nachschlagen Zeit kostet (Douglas-Peucker): Erster und letzter Punkt bleiben;
+für ein Segment bleibt der Rasterpunkt, an dem die Sehne am weitesten vom Modell abweicht, wenn das mehr als 4·10⁻⁴ (0,04 Prozentpunkte)
+ist, und beide Hälften werden weiter geteilt. Danach wird der wahre Höchstfehler der Geraden gegen das exakte Modell auf einem zehnfach
+feineren Gitter geprüft; er muss höchstens 5·10⁻⁴ betragen, sonst bleibt das verfeinerte Raster ganz erhalten. Bei den mitgelieferten
+Kurven bleiben so 36 (generic-hybrid DC→AC), 38 (AC→DC), 10 (generic-lfp Laden), 12 (Entladen) und 47 Punkte (generic-ev Laden) übrig;
+die Gerade weicht nirgends um mehr als 0,05 Prozentpunkte vom Modell ab (gemessen höchstens 0,049). Die Rechnung liegt in
+`energy/eos/profile_loss.py`, die Ansicht in `profile_view.py`, die Prüfungen in `profile_checks.py`; das Panel sendet nur Griffe,
+getippte Werte und die Operation `check`.
+
+**Physikalische Prüfungen.** Grenzkarten und COP werden nicht angepasst, sondern geprüft (Operation `check`, reine Rechnung ohne
+EOS-Zugriff): Leistungsgrenzen nie negativ, null außerhalb der harten Abschaltgrenzen, über der Temperatur erst steigend, dann
+fallend, Ladegrenze bei Ladestand ab 50 % nicht steigend, Entladegrenze bis 50 % nicht fallend; COP über 1 und höchstens
+`(T_Vorlauf + 273,15) / (T_Vorlauf − T_außen)`, mit der Außentemperatur steigend, mit der Vorlauftemperatur fallend. Bei einem
+Verstoß erscheint ein Hinweis; nichts wird stillschweigend geändert. „Stimmig machen“ senkt nur die unmöglichen Werte in einem
+Durchgang und erhöht nie einen. Ein COP über dem Carnot-Wert wird beim Eintippen auf den Carnot-Wert begrenzt.
 
 Gespeichert wird ein bekannter Wirkungsgrad immer am Gerät (`profile_adjustment`), nie im Profil; eine eigene Kurve ist ein
 vollständiges Dokument unter einem neuen Namen (`PUT /v1/profile/{kind}/{name}`), das erst nach der geprüften Antwort von EOS dem
@@ -246,7 +279,8 @@ Was EOS dafür noch fehlt (die Ansicht behilft sich, wie angegeben):
 | Lücke in EOS | Folge in der Ansicht |
 | --- | --- |
 | Kein Endpunkt für die Kennfelder der Wärmepumpen-Presets (COP, Heizleistung); die Preset-Namen stehen nur im Enum von `/openapi.json` (`HeatPumpConfiguration.preset`). | Ein Preset wird nur mit Namen gezeigt; ein eigenes Kennfeld beginnt leer (Typ und maximale Heizleistung eingeben, COP-Werte eintragen). |
-| Kein Endpunkt für die wirksame Kurve eines Geräts. | Siehe unten: Die Schätzung eines bekannten Wirkungsgrads spiegelt die Regeln von EOS und kann abweichen, wenn EOS sie ändert. |
+| Kein Endpunkt für die wirksame Kurve eines Geräts. | Die Umrechnung eines bekannten Wirkungsgrads spiegelt die Regeln von EOS und kann abweichen, wenn EOS sie ändert. |
+| Das Verlustmodell (`a + b·x + c·x²`) kennt EOS 0.4.1 nicht; EOS interpoliert die gespeicherten Stützwerte. | Die Ansicht speichert nur die Stützwerte, die die Gerade braucht (bei den Standardkurven 10 bis 47, unten dicht, im flachen Teil dünn) mit linearer Interpolation; sie weichen höchstens 0,05 Prozentpunkte vom Modell ab. |
 | Überschreibt ein eigenes Profil ein mitgeliefertes gleichen Namens, liefert kein Endpunkt das mitgelieferte Dokument; es gibt es erst nach `DELETE` wieder. | Die gestrichelte Vergleichskurve fehlt, „Standard wiederherstellen“ ist gesperrt; „Eigene Datei entfernen“ bringt das Original zurück. |
 | Kein Endpunkt „welche Geräte nutzen dieses Profil“ (nur in der Antwort von `DELETE`). | Die Integration rechnet es aus `GET /v1/config/devices`. |
 | Das Schema nennt nur den Aufbau, nicht die Regeln (streng steigende Achsen, Wirkungsgrad in (0, 1], Kennfeld passend zu den Achsen). | Die Ansicht prüft diese Regeln selbst und lehnt vor dem Senden ab. |
@@ -393,10 +427,39 @@ what exists):
 | `source` (`package` or `user`) and `packaged` per profile in `GET /v1/profile/{kind}` | 0.4.1 | Badge "Standard from EOS", "Custom" or "Custom (replaces a standard profile)". A user file of the same name takes precedence over the packaged profile in EOS. |
 | `DELETE /v1/profile/{kind}/{name}` | 0.4.1 | "Remove own file" only for a user file that replaces a packaged profile, and only after a confirmation that lists every device that uses the profile. Afterwards the packaged profile applies again. If EOS answers 409 ("in use") its message is shown. |
 | `profile_adjustment.charge_efficiency`, `discharge_efficiency`, `dc_to_ac_efficiency`, `ac_to_dc_efficiency` | 0.4.1 | Input "Known efficiency of this device (%)" under each efficiency curve; the fraction is stored (94 % → 0.94). Removing it brings the curve of the profile back. An efficiency of 0 exists only for `ac_to_dc_efficiency` and switches off charging from the grid. |
-| Profile field `scale_efficiency_curves` (PR Akkudoktor-EOS/EOS#1751) | main | If the profile has the field, EOS scales the curve so that it gives exactly the known value at the maximum power of the direction (before temporary throttling). The view computes the estimated curve with the rule of EOS and shows it as a coloured line and as the "Estimate" column of the table; the profile curve stays unchanged. Without the field (EOS 0.4.1, `legacy-flat`) the value is one constant efficiency and the view shows a horizontal line. |
+| Profile field `scale_efficiency_curves` (PR Akkudoktor-EOS/EOS#1751) | main | If the profile has the field, EOS scales the curve so that it gives exactly the known value at the maximum power of the direction (before temporary throttling). The integration computes the converted curve with the rule of EOS (panel action `profiles`, operation `curve`), lays the loss model on it and shows it as "Your device". Without the field (EOS 0.4.1, `legacy-flat`) the value is one constant efficiency and the view shows a horizontal line. |
 | Battery profile `generic-ev` and `efficiency_reference_capacity_wh` (PR Akkudoktor-EOS/EOS#1750) | main | Vehicles without their own `battery_profile` use `generic-ev` (AC chain including the on-board charger, fixed reference capacity 50,000 Wh). The view uses it as the vehicle default when EOS lists it as packaged; without it, it shows the battery profile EOS really uses, with a note. |
 | Inverter profile `standby_power_w` | main | Field "Own consumption at idle (W)" with the note that the 13 W of the standard profile are an estimate and belong as 0 W in an own profile if the house load already contains it. A document without the field does not show it. |
 | `HTTP 400/409/422` with `detail` for a refused change | 0.4.1 | The message of EOS appears as plain text under the fixed note (at most 600 characters, no control characters, not in the log). Every input stays. |
+
+**Loss model of the efficiency curves.** The view draws every direction as `η = x / (x + a + b·x + c·x²)` with `a, b, c ≥ 0`
+(`x` the load share of the inverter or charger, for a battery the absolute C-rate): idle loss `a`, load-dependent loss `b` and
+resistive loss `c`. A weighted least-squares fit of `1/η − 1` runs over the seven non-empty subsets of {a, b, c}; the subset with
+the smallest deviation wins, ties (a difference of at most `max(1e-9 · best, 1e-16)`) go to the one with fewer terms, then in
+the order a, b, c, as in the EOS core. Fewer than three different powers are not fitted. What is
+stored are samples on a grid like in the EOS core (inverter and charger load share 0.01 to 1.00 in steps of 0.01, cut off at the last
+breakpoint if that is below 1 and extended by it if above 1; battery 100 steps up to the higher of the highest C-rate any device of the curve
+reaches and the last stored C-rate while that is at most 3 C, above that only up to the C-rate of the devices, without device values 3 C. A battery with the profile `legacy-flat` has the
+breakpoints 0 and 1000 C; with the axis up to 1000 C the shape of the model would lie far outside every device; a first stored breakpoint below the start of the grid is added as a point, like in the core) in the schema the profile already has; a battery document gets `interpolation: linear` and
+`out_of_range_behavior: clamp_to_nearest`, an inverter document keeps its keys (`description`, `load_fraction`, `efficiency`).
+On the uniform grid, linear interpolation would differ from the model by up to about 1.7 percentage points in the first cells
+below about 5 % load, where the efficiency falls steeply. So a cell is halved while the middle of its line differs from the
+model by more than 0.05 percentage points (at most six times); all points of the uniform grid stay at first. The distances of the points
+from the chord are measured at the exact model values like in the EOS core; only the stored values are rounded to six decimals. This refined grid
+(102 to 115 points) is thinned, because every stored point costs EOS time on each lookup (Douglas-Peucker): the first and the last point
+stay; for a segment, the grid point where the chord is farthest from the model stays if that is more than 4·10⁻⁴ (0.04 percentage
+points), and both halves are examined again. The true maximum error of the line against the exact model is then checked on a grid ten
+times finer; it must be at most 5·10⁻⁴, otherwise the whole refined grid is kept. The packaged curves keep 36 (generic-hybrid DC to AC),
+38 (AC to DC), 10 (generic-lfp charge), 12 (discharge) and 47 points (generic-ev charge); the line nowhere differs from the model by
+more than 0.05 percentage points (at most 0.049 measured). The computation lives in `energy/eos/profile_loss.py`, the view in `profile_view.py` and the checks in `profile_checks.py`; the panel only sends
+handles, typed values and the operation `check`.
+
+**Physical checks.** Limit maps and COP are not fitted but checked (operation `check`, a pure computation without EOS access):
+power limits never negative, zero outside the hard cut-offs, rising and then falling over temperature, charge limit not rising
+for a state of charge from 50 %, discharge limit not falling up to 50 %; COP above 1 and at most
+`(T_flow + 273.15) / (T_flow − T_outdoor)`, rising with the outdoor temperature, falling with the flow temperature. A violation
+shows a warning; nothing is changed silently. "Make consistent" lowers only the impossible values in one pass and never raises
+one. A COP above the Carnot value is limited to the Carnot value when typed.
 
 A known efficiency is always stored on the device (`profile_adjustment`), never in the profile; an own curve is a complete
 document under a new name (`PUT /v1/profile/{kind}/{name}`) that is assigned to the device only after EOS answered and the answer
@@ -413,7 +476,8 @@ What EOS still lacks for this (the view works around it as stated):
 | Gap in EOS | Consequence in the view |
 | --- | --- |
 | No endpoint for the maps of the heat pump presets (COP, heating power); the preset names exist only in the enum of `/openapi.json` (`HeatPumpConfiguration.preset`). | A preset is shown by name only; an own map starts empty (enter type and maximum heating power, then the COP values). |
-| No endpoint for the effective curve of one device. | See below: the estimate of a known efficiency mirrors the rules of EOS and can deviate if EOS changes them. |
+| No endpoint for the effective curve of one device. | The conversion of a known efficiency mirrors the rules of EOS and can deviate if EOS changes them. |
+| EOS 0.4.1 does not know the loss model (`a + b·x + c·x²`); it interpolates the stored samples. | The view stores only the samples the line needs (10 to 47 on the packaged curves, dense at the low end, thin in the flat part) with linear interpolation; they deviate from the model by at most 0.05 percentage points. |
 | If an own profile overrides a packaged one of the same name, no endpoint delivers the packaged document; it is back only after `DELETE`. | The dashed comparison curve is missing, "Restore standard" is disabled; "Remove own file" brings the original back. |
 | No endpoint "which devices use this profile" (only in the answer of `DELETE`). | The integration works it out from `GET /v1/config/devices`. |
 | The schema gives the structure only, not the rules (strictly increasing axes, efficiency in (0, 1], map matching the axes). | The view checks these rules itself and refuses before sending. |

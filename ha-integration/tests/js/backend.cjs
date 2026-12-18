@@ -55,10 +55,19 @@ elif op=='balancedDiagnostics':
     from custom_components.eos_energiezentrale.energy.measurements.consumption import ConsumptionBalance,apply_balance
     data=args['data'];data['live']=apply_balance(dict(data['live']),ConsumptionBalance().update(data['live'],now))
     result=source_diagnostics(data,now)
-elif op=='profileEstimate':
-    from custom_components.eos_energiezentrale.energy.eos.profile_estimate import estimate
-    item=args['data']
-    result=estimate(item['device_type'],item['row'],item['document'],item['values'],item.get('cleared',[]))
+elif op=='profileCurves':
+    from custom_components.eos_energiezentrale.energy.eos.profile_view import curve_views,standard_curves
+    item=args['data'];kind=item['device_type'];row=item['row'];reference=item.get('reference');peers=item.get('peers',[])
+    result={'curves':curve_views(kind,item['document'],row,peers=peers),
+            'reference':{'curves':curve_views(kind,reference,row,peers=peers),'standard':standard_curves(kind,reference,row,peers)} if reference else None}
+elif op=='profileCurve':
+    from custom_components.eos_energiezentrale.bridge.profiles import validated
+    from custom_components.eos_energiezentrale.energy.eos.profile_view import curve_view
+    item=args['data'];request=validated(item['request'])
+    result=curve_view(request['device_type'],request['key'],request['document'],item['row'],request['value'],request['cleared'],request['points'],request['shown'],item.get('peers',[]))
+elif op=='profileCheck':
+    from custom_components.eos_energiezentrale.bridge.profiles import run_check,validated
+    result=run_check(validated(args['data']))
 elif op=='profileRequests':
     from custom_components.eos_energiezentrale.bridge.profiles import validated
     result=[]
