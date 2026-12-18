@@ -186,6 +186,20 @@ describe('Forecasts view', () => {
     expect(root.querySelector('[role=status]')).toBeNull()
   })
 
+  it('keeps the page when the backend answers a reload with a read error', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(answer())
+      .mockResolvedValueOnce({ status: 'unavailable', overview: null, fetched_at: null }) as unknown as BackendRequest
+    const { context, view, all } = open({ request })
+    await flush()
+    context.clock.now += RELOAD_MS
+    view.update()
+    await flush()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(all('.fc-choice:first-of-type button')).toHaveLength(7)
+    expect(root.querySelector('[role=status]')).toBeNull()
+  })
+
   it('discards the answer of a request that was running when the page was left', async () => {
     let finish: (value: unknown) => void = () => undefined
     const request = vi.fn(() => new Promise(resolve => { finish = resolve })) as unknown as BackendRequest
