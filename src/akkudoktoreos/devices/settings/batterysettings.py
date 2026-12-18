@@ -121,6 +121,7 @@ from akkudoktoreos.devices.settings.batteryresolution import (
     resolve_full_charge,
     resolve_nominal_capacity_wh,
     resolve_soc_range,
+    scaled_efficiency_curve,
 )
 from akkudoktoreos.devices.settings.devicebasesettings import DevicesBaseSettings
 from akkudoktoreos.measurement.batterycapacity import (
@@ -248,8 +249,9 @@ class BatteryProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant charging efficiency. Replaces the efficiency curve of the "
-                "profile. None uses the profile."
+                "Charging efficiency. Scales the efficiency curve of the profile so that "
+                "this is its highest value; the curve keeps its shape over the power. Constant "
+                "with a profile whose curve is flat. None uses the profile."
             ),
             "examples": [None, 0.95],
         },
@@ -261,8 +263,9 @@ class BatteryProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant discharging efficiency. Replaces the efficiency curve of the "
-                "profile. None uses the profile."
+                "Discharging efficiency. Scales the efficiency curve of the profile so that "
+                "this is its highest value; the curve keeps its shape over the power. Constant "
+                "with a profile whose curve is flat. None uses the profile."
             ),
             "examples": [None, 0.95],
         },
@@ -578,16 +581,13 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "max_discharge_power_w": curves.max_discharge_power_w,
             "charge_power_limit_w_by_soc": curves.charge_power_limit_w_by_soc,
             "discharge_power_limit_w_by_soc": curves.discharge_power_limit_w_by_soc,
-            # A constant efficiency of the adjustment replaces the curve of the profile.
-            "charging_efficiency_curve": (
-                None
-                if self.profile_adjustment.charge_efficiency
-                else curves.charging_efficiency_curve
+            # An efficiency of the adjustment scales the curve of the profile, it does not
+            # flatten it: the losses still grow with the power.
+            "charging_efficiency_curve": scaled_efficiency_curve(
+                curves.charging_efficiency_curve, self.profile_adjustment.charge_efficiency
             ),
-            "discharging_efficiency_curve": (
-                None
-                if self.profile_adjustment.discharge_efficiency
-                else curves.discharging_efficiency_curve
+            "discharging_efficiency_curve": scaled_efficiency_curve(
+                curves.discharging_efficiency_curve, self.profile_adjustment.discharge_efficiency
             ),
         }
 

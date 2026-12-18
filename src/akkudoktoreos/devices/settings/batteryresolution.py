@@ -311,6 +311,39 @@ def _efficiency_at_power(
     return curve.efficiency[nearest]
 
 
+def _adjusted_efficiency_at_power(
+    efficiency: Optional[float],
+    curve: "PrecomputedEfficiencyCurve",
+    lookup: Callable[[float], Optional[float]],
+    measured_power_w: Optional[float],
+    max_power_w: float,
+    capacity_wh: int,
+) -> float:
+    """Return the efficiency at the measured, else the maximum power, with the adjustment applied.
+
+    Without an efficiency of the adjustment this is the efficiency of the profile curve
+    (``_efficiency_at_power``). With one, the curve the simulation uses is the profile curve
+    scaled to it (``scaled_efficiency_curve``), and the efficiency here is the value of that
+    scaled curve at the same power, so both agree. Where the scaled curve is constant (flat
+    profile, no reachable power, or an efficiency of 1) it is the efficiency of the adjustment.
+
+    Args:
+        efficiency: Efficiency of the profile adjustment, None or 0 for none.
+        curve: Efficiency curve of the profile.
+        lookup: Efficiency of the profile at a C-rate, as ``_efficiency_curve`` samples it.
+        measured_power_w: Measured power [W], None for none.
+        max_power_w: Maximum power in this direction [W].
+        capacity_wh: Effective nominal capacity [Wh].
+    """
+    at_power = _efficiency_at_power(curve, measured_power_w, max_power_w, capacity_wh)
+    if not efficiency:
+        return at_power
+    sampled = _efficiency_curve(lookup, max_power_w, capacity_wh)
+    if scaled_efficiency_curve(sampled, efficiency) is None or sampled is None:
+        return efficiency
+    return at_power * efficiency / max(value for _, value in sampled)
+
+
 # ---------------------------------------------------------------------------
 # Resolution
 # ---------------------------------------------------------------------------
@@ -460,15 +493,20 @@ def resolve_battery_parameters(
         except ValueError as exc:
             raise _resolution_error(settings, str(exc)) from exc
 
-    # --- efficiencies: adjustment, else measured power, else maximum power
-    charging_efficiency = adjustment.charge_efficiency or _efficiency_at_power(
+    # --- efficiencies: at the measured power, else at the maximum power; an efficiency of the
+    # adjustment scales the curve of the profile (see ``scaled_efficiency_curve``).
+    charging_efficiency = _adjusted_efficiency_at_power(
+        adjustment.charge_efficiency,
         profile.charge_efficiency,
+        profile.charge_efficiency_at,
         operating_point.charge_power_w,
         max_charge_power_w,
         capacity_wh,
     )
-    discharging_efficiency = adjustment.discharge_efficiency or _efficiency_at_power(
+    discharging_efficiency = _adjusted_efficiency_at_power(
+        adjustment.discharge_efficiency,
         profile.discharge_efficiency,
+        profile.discharge_efficiency_at,
         operating_point.discharge_power_w,
         max_discharge_power_w,
         capacity_wh,
@@ -665,6 +703,37 @@ def _efficiency_curve(
             return None
         curve.append((fraction, efficiency))
     return curve
+
+
+def scaled_efficiency_curve(
+    curve: Optional[list[tuple[float, float]]], efficiency: Optional[float]
+) -> Optional[list[tuple[float, float]]]:
+    """Return the efficiency curve of a profile scaled to an efficiency of the adjustment.
+
+    The curve keeps its shape over the power and has ``efficiency`` where it is highest, so it
+    is nowhere above it. A battery that loses more at full power than at low power still does
+    so, and an optimizer sees that full power in one slot costs more than half the power in
+    two.
+
+    Args:
+        curve: ``(power_fraction, efficiency)`` points of the profile, None for none.
+        efficiency: Efficiency of the profile adjustment, None or 0 for none.
+
+    Returns:
+        The curve of the profile without an efficiency of the adjustment. With one: the scaled
+        curve, or None if the profile has no curve or a flat one or the efficiency is 1 (the
+        constant efficiency then applies at every power).
+    """
+    if not efficiency:
+        return curve
+    if curve is None or efficiency >= 1.0:
+        # No losses have no shape to keep.
+        return None
+    values = [value for _, value in curve]
+    highest = max(values)
+    if highest <= 0.0 or min(values) >= highest:
+        return None
+    return [(fraction, value * efficiency / highest) for fraction, value in curve]
 
 
 def resolve_battery_power_curves(
