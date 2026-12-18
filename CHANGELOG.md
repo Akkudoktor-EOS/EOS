@@ -17,7 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Consumption taken from charge the plan kept above the reserve does not use the reserve.
   A reserve that was used is not held until the next cheap period or PV surplus can refill it;
   from then on the configured reserve applies again, also inside one long window.
-  The solution and Home Assistant expose `discharge_allowed` for batteries with a reserve.
+  The solution and Home Assistant expose `discharge_allowed` for batteries with a reserve;
+  following all of its flags together does not use energy kept for a more expensive slot.
   Existing configurations keep `"window"` mode.
 
 ### REST API and EOSdash

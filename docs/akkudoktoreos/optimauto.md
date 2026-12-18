@@ -554,8 +554,11 @@ night charge as well.
 Every battery with a reserve (either mode) gets the solution column `<id>_discharge_allowed` (1.0 or
 0.0 per slot), and the Home Assistant battery instruction entity gets the attribute
 `discharge_allowed`. It is true where the plan lets the battery discharge, and also where the plan
-holds it (`NON_EXPORT` or `IDLE`) only for its reserve, i.e. where discharging in that slot alone
-would cost less without the reserve (the battery's discharge floor of the window reserve left out).
+holds it (`NON_EXPORT` or `IDLE`) only for its reserve, i.e. where discharging in that slot would
+not cost more without the reserve (the battery's discharge floor of the window reserve left out).
+Equal cost counts only where the slot really discharges; a held slot without load to serve stays
+false. The slots are checked together, in time order, each with the slots before it already
+released, so following every flag does not use energy the plan keeps for a more expensive slot.
 It stays false in the slots of a full charge hold. An executor that follows only the operation mode blocks
 discharge in such a slot. Enabling self-consumption can supply both forecast and additional load.
 The actual charge can therefore fall below the planned reserve even if the reserve setting stays

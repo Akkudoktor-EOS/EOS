@@ -894,6 +894,32 @@ class TestReserveObjective:
         flags = reserve_discharge_allowed(problem, objective, plan, SearchSettings())
         assert flags[0].tolist() == [False, False, True]
 
+    def test_discharge_flags_are_released_one_after_the_other(self) -> None:
+        """Two early slots that tie alone must not both take the energy kept for 40 ct.
+
+        2 kWh above the minimum, loads of 1 kWh at 10 / 10 / 40 ct, terminal value 10 ct: the
+        plan imports in the two cheap slots and discharges in the expensive one. Discharging in
+        slot 0 or in slot 1 alone ties; in both, slot 2 imports at 40 ct (0.40 instead of
+        0.20 EUR). Only the first of them is released.
+        """
+        base = _problem(30.0, 1000.0, slots=3)
+        problem = dataclasses.replace(base, import_price_per_wh=np.array([1e-4, 1e-4, 4e-4]))
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[0, :2] = 0.0
+        floor = _floor([(boundary, 0, 20.0) for boundary in range(4)])
+        settings = ObjectiveSettings(
+            planning_floors=(floor,),
+            terminal_value=TerminalValueSettings(mode="FIXED", fixed_price_per_wh=1e-4),
+        )
+        objective = Objective(problem, settings)
+        flags = reserve_discharge_allowed(problem, objective, plan, SearchSettings())
+        assert flags[0].tolist() == [True, False, True]
+        # Following the flags imports 1 kWh less at 10 ct and leaves 1 kWh less, worth 10 ct.
+        followed = plan.copy()
+        followed.battery_discharge_limit[0, 0] = plan.battery_discharge_limit[0, 2]
+        assert simulate(problem, followed).total_cost_eur == pytest.approx(0.1)
+        assert simulate(problem, plan).total_cost_eur == pytest.approx(0.2)
+
     def test_without_planning_floor_the_objective_is_unchanged(self) -> None:
         problem = _problem(60.0, 1000.0)
         plan = _discharging(problem)

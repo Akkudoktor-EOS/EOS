@@ -366,6 +366,11 @@ def reserve_discharge_allowed(
     not contain; this flag tells it otherwise. Holds that keep energy for a more expensive later
     slot stay False, and so do the slots of a full charge hold (``held_slots``).
 
+    The executor may follow every flag, so the released slots are checked together: in time
+    order, each slot that passes alone is released on top of the slots released before it and
+    kept only if it still passes. Two early slots that each tie alone do not both take the
+    energy the plan keeps for a later, more expensive slot.
+
     The trials run without the discharge floor of a window reserve
     (``StorageParams.discharge_floor_pct``): with it, discharging in a slot held at or near the
     reserve would change nothing, so the hold could not be told from one for the reserve.
@@ -435,17 +440,39 @@ def reserve_discharge_allowed(
     batch = objective.evaluate_batch(trials)
     totals = batch.total_eur - batch.reserve_penalty_eur
     discharged = simulate(problem, plan).battery_discharge_ac_wh
-    for (battery, index), total, trial in zip(tried, totals, trials):
-        if float(total) < base_total - tolerance_eur:
-            flags[battery][index] = True
-        elif float(total) <= base_total + tolerance_eur:
-            # A tie counts only where the trial really discharges. A trial that changes nothing
-            # (no load to serve, an empty battery) says nothing about what the energy is kept for.
-            more_wh = (
-                simulate(problem, trial).battery_discharge_ac_wh[battery, index]
-                - discharged[battery, index]
-            )
-            flags[battery][index] = bool(more_wh > TIE_DISCHARGE_WH)
+
+    def passes(trial: Plan, total: float, reference: float, before: np.ndarray, key: tuple) -> bool:
+        """Whether releasing the slot ``key`` costs nothing without the reserve part."""
+        if total < reference - tolerance_eur:
+            return True
+        if total > reference + tolerance_eur:
+            return False
+        # A tie counts only where the trial really discharges. A trial that changes nothing
+        # (no load to serve, an empty battery) says nothing about what the energy is kept for.
+        more_wh = simulate(problem, trial).battery_discharge_ac_wh[key] - before[key]
+        return bool(more_wh > TIE_DISCHARGE_WH)
+
+    candidates = [
+        key
+        for key, total, trial in zip(tried, totals, trials)
+        if passes(trial, float(total), base_total, discharged, key)
+    ]
+    # Released together: in time order, each on top of the slots released before it.
+    released = plan
+    released_total = base_total
+    released_discharged = discharged
+    for battery, index in sorted(candidates, key=lambda key: (key[1], key[0])):
+        trial = released.copy()
+        trial.battery_discharge_limit[battery, index] = settings.discharge_levels_of(battery)[-1]
+        trial.battery_pv_charge[battery, index] = 1.0
+        result = objective.evaluate_batch([trial])
+        total = float(result.total_eur[0] - result.reserve_penalty_eur[0])
+        if not passes(trial, total, released_total, released_discharged, (battery, index)):
+            continue
+        flags[battery][index] = True
+        released = trial
+        released_total = total
+        released_discharged = simulate(problem, trial).battery_discharge_ac_wh
     return flags
 
 
