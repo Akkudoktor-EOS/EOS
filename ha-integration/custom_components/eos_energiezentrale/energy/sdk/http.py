@@ -151,7 +151,7 @@ def request(url, *, method="GET", payload=None, headers=None, timeout=None):
         '/v1/energy-management/optimization/solution/GENETIC':'eos_solution', '/v1/health':'eos_health',
         '/v1/measurement/keys':'eos_measurement_keys', '/v1/measurement/value':'eos_measurement',
         '/v1/prediction/series':'eos_prediction_series', '/v1/prediction/overview':'eos_forecast_overview',
-        '/query':'influx_history'}.get(urlsplit(url).path, 'http')
+        '/query':'influx_history'}.get(urlsplit(url).path, 'eos_profile' if urlsplit(url).path.startswith('/v1/profile') else 'http')
     if timeout is None:
         timeout = backend_timeout(url)
     verb = method if method in {'GET','PUT','POST','PATCH','DELETE'} else 'HTTP'

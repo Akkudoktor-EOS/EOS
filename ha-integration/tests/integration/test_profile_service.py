@@ -1,0 +1,416 @@
+"""Characteristic maps of EOS devices on the settings page: nothing is written while reading, a standard or shared
+profile is copied for the one device that edits it, and the read mode never saves."""
+import asyncio
+from copy import deepcopy
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError, URLError
+
+from custom_components.eos_energiezentrale.bridge import profiles as module
+from custom_components.eos_energiezentrale.bridge.profiles import ProfileService, validated
+
+CURVE = {'c_rate': [0.1, 0.5, 1.0], 'efficiency': [0.97, 0.96, 0.94]}
+LFP = {'battery_model': 'Generic LFP', 'charge_efficiency': {**CURVE, 'description': 'kept'}, 'discharge_efficiency': CURVE,
+       'axes': {'temperature_degC': [0, 25], 'soc_percent': [0, 100]}, 'hard_cutoffs': {'charge_allowed_below_degC': 0.0}}
+HYBRID = {'inverter_model': 'Generic hybrid', 'dc_to_ac_efficiency': {'load_fraction': [0.1, 1], 'efficiency': [0.9, 0.95]},
+          'ac_to_dc_efficiency': {'load_fraction': [0.1, 1], 'efficiency': [0.9, 0.95]}}
+SCHEMAS = {'battery': {'type': 'object', 'additionalProperties': False, 'required': ['battery_model', 'charge_efficiency'], 'properties': {
+    'battery_model': {'type': 'string', 'minLength': 1}, 'charge_efficiency': {'type': 'object'}, 'discharge_efficiency': {'type': 'object'},
+    'axes': {'type': 'object'}, 'hard_cutoffs': {'type': 'object'}}},
+    'inverter': {'type': 'object', 'additionalProperties': False, 'required': ['inverter_model'], 'properties': {
+        'inverter_model': {'type': 'string'}, 'dc_to_ac_efficiency': {'type': 'object'}, 'ac_to_dc_efficiency': {'type': 'object'}}}}
+COP = [{'outdoor_temperature_c': o, 'delivery_temperature_c': d, 'cop': c} for o, d, c in ((-7, 35, 2.6), (7, 35, 4.1), (7, 45, 3.5))]
+HEAT_PUMP = {'preset': None, 'delivery_temperature_c': 35.0, 'defrost': {'mode': 'off'}, 'custom_profile': {
+    'profile_id': 'mine', 'heat_pump_type': 'air_to_water', 'cop_points': COP, 'provenance': {'source': 'me', 'quality': 'user_supplied'},
+    'thermal_max_points': [{'outdoor_temperature_c': 7, 'delivery_temperature_c': 35, 'thermal_power_w': 6000}]}}
+
+
+def http_error(code):
+    return HTTPError('http://eos-test/private', code, 'private body', {}, None)
+
+
+class FakeEOS:
+    """The profile store and the device configuration of an EOS 0.4.1, in memory."""
+
+    def __init__(self):
+        self.profiles = {'battery': {'generic-lfp': (deepcopy(LFP), 'package')}, 'inverter': {'generic-hybrid': (deepcopy(HYBRID), 'package')}}
+        self.devices = {
+            'batteries': {'bat_a': {'device_id': 'bat_a', 'battery_profile': 'generic-lfp', 'min_soc_percentage': 10,
+                                    'profile_adjustment': {'nominal_capacity_wh': 10000, 'charge_efficiency': None, 'discharge_efficiency': None}},
+                          'bat_b': {'device_id': 'bat_b', 'battery_profile': 'generic-lfp',
+                                    'profile_adjustment': {'nominal_capacity_wh': 5000, 'charge_efficiency': 0.92, 'discharge_efficiency': 0.9}}},
+            'electric_vehicles': {}, 'inverters': {'inv1': {'device_id': 'inv1', 'inverter_profile': 'generic-hybrid', 'battery_id': 'bat_a',
+                                                            'profile_adjustment': {'nominal_power_w': 8000, 'dc_to_ac_efficiency': None}}},
+            'heat_sources': {'hp1': {'device_id': 'hp1', 'kind': 'heat_pump', 'enabled': False, 'heat_pump': deepcopy(HEAT_PUMP)},
+                             'hp2': {'device_id': 'hp2', 'kind': 'heat_pump', 'enabled': False,
+                                     'heat_pump': {'preset': 'stiebel_07_2', 'custom_profile': None, 'defrost': {'mode': 'off'}}}}}
+        self.calls, self.fail = [], {}
+        self.persisted = 0
+
+    def writes(self):
+        return [call for call in self.calls if call[0] == 'PUT']
+
+    def request(self, url, *, method='GET', payload=None, **_):
+        path = url.split('eos-test:8503', 1)[1]
+        self.calls.append((method, path, deepcopy(payload)))
+        if (method, path) in self.fail:
+            raise self.fail[method, path]
+        parts = path.strip('/').split('/')
+        if parts[:2] == ['v1', 'profile']:
+            return self.profile(method, parts[2:], payload)
+        if path == '/openapi.json':
+            return {'components': {'schemas': {'HeatPumpConfiguration': {'properties': {'preset': {'anyOf': [{'type': 'string', 'enum': ['stiebel_07_2', 'aira_6']}, {'type': 'null'}]}}}}}}
+        if method == 'PUT' and path == '/v1/config/file':
+            self.persisted += 1
+            return {}
+        if parts[:3] == ['v1', 'config', 'devices']:
+            return self.config(method, parts[3:], payload)
+        raise AssertionError(f'unexpected request {method} {path}')
+
+    def profile(self, method, parts, payload):
+        if not parts:
+            return ['battery', 'inverter']
+        kind, rest = parts[0], parts[1:]
+        store = self.profiles[kind]
+        if not rest:
+            return [{'name': name, 'source': source, 'packaged': source == 'package' or name in self.packaged(kind)}
+                    for name, (_, source) in sorted(store.items())]
+        if rest == ['schema']:
+            return SCHEMAS[kind]
+        name = rest[0]
+        if method == 'PUT':
+            if payload.get('battery_model') == 'EOS refuses this':
+                raise http_error(422)
+            store[name] = (deepcopy(payload), 'user')
+        return deepcopy(store[name][0])
+
+    def packaged(self, kind):
+        return {'generic-lfp', 'generic-hybrid'}
+
+    def config(self, method, parts, payload):
+        if not parts:
+            devices = deepcopy(self.devices)
+            return devices
+        collection, device, *field = parts
+        if method == 'GET':
+            node = deepcopy(self.devices[collection][device])
+            for key in field:
+                node = node[key]
+            return node
+        node = self.devices[collection][device]
+        for key in field[:-1]:
+            node = node[key]
+        node[field[-1]] = deepcopy(payload)
+        return {}
+
+
+class FakeCoordinator:
+    def __init__(self, eos, armed=True):
+        self.closing = False
+        self.work_lock = asyncio.Lock()
+        self.app = SimpleNamespace(armed=armed, config=SimpleNamespace(eos=SimpleNamespace(url='http://eos-test:8503')))
+        self.hass = SimpleNamespace(async_add_executor_job=self.executor)
+        self.notices, self.successes = [], []
+
+    async def executor(self, function, *arguments):
+        return function(*arguments)
+
+    def report_notice(self, area, code, details=None):
+        self.notices.append((area, code, details))
+
+    def report_success(self, area):
+        self.successes.append(area)
+
+
+class ProfileServiceCase(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.eos = FakeEOS()
+        patcher = patch('custom_components.eos_energiezentrale.energy.adapters.eos_profiles.request', self.eos.request)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # The lock of this EOS is shared in the process; nothing else holds it here.
+        self.coordinator = FakeCoordinator(self.eos)
+        self.service = ProfileService(self.coordinator)
+
+    async def ask(self, **values):
+        return await self.service.async_request(values)
+
+    async def document(self, device_type, device_id):
+        return await self.ask(op='document', device_type=device_type, device_id=device_id)
+
+    def save_values(self, document=None, **values):
+        return {'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'document': document or deepcopy(LFP),
+                'base': {'profile': 'generic-lfp', 'revision': None}, **values}
+
+    async def save(self, document=None, **values):
+        return await self.service.async_request(self.save_values(document, **values))
+
+
+class ReadingTests(ProfileServiceCase):
+    async def test_the_overview_lists_devices_profiles_with_their_users_and_the_presets_and_writes_nothing(self):
+        answer = await self.ask(op='overview')
+        self.assertEqual(answer['status'], 'available')
+        self.assertEqual([(row['type'], row['id']) for row in answer['devices']],
+                         [('battery', 'bat_a'), ('battery', 'bat_b'), ('inverter', 'inv1'), ('heat_pump', 'hp1'), ('heat_pump', 'hp2')])
+        lfp = next(row for row in answer['profiles']['battery'] if row['name'] == 'generic-lfp')
+        self.assertEqual((lfp['source'], lfp['packaged']), ('package', True))
+        self.assertEqual([user['id'] for user in lfp['users']], ['bat_a', 'bat_b'])
+        self.assertEqual(answer['heat_pump_presets'], ['aira_6', 'stiebel_07_2'])
+        self.assertEqual((answer['writable'], answer['write_block']), (True, None))
+        self.assertEqual(self.eos.writes(), [])
+        self.assertEqual(self.coordinator.successes, ['profiles'])
+
+    async def test_an_eos_without_the_profile_store_is_unsupported(self):
+        self.eos.fail['GET', '/v1/profile'] = http_error(404)
+        answer = await self.ask(op='overview')
+        self.assertEqual((answer['status'], answer['profiles']), ('unsupported', {}))
+
+    async def test_a_constant_efficiency_of_the_device_is_shown_as_the_effective_one(self):
+        answer = await self.document('battery', 'bat_b')
+        self.assertEqual(answer['device']['overrides'], {'charge_efficiency': 0.92, 'discharge_efficiency': 0.9})
+
+    async def test_the_standard_is_its_own_reference_and_a_user_profile_is_compared_with_the_standard(self):
+        standard = await self.document('battery', 'bat_a')
+        self.assertEqual(standard['reference'], {'name': 'generic-lfp', 'document': LFP})
+        self.assertEqual((standard['entry']['source'], standard['entry']['packaged']), ('package', True))
+        self.assertEqual([user['id'] for user in standard['entry']['users']], ['bat_a', 'bat_b'])
+        self.eos.devices['batteries']['bat_a']['battery_profile'] = 'mine'
+        self.eos.profiles['battery']['mine'] = ({**LFP, 'battery_model': 'Mine'}, 'user')
+        own = await self.document('battery', 'bat_a')
+        self.assertEqual((own['profile'], own['entry']['source'], own['reference']['name']), ('mine', 'user', 'generic-lfp'))
+
+    async def test_a_device_naming_a_profile_that_does_not_exist_is_reported(self):
+        self.eos.devices['batteries']['bat_a']['battery_profile'] = 'gone'
+        self.assertEqual(await self.document('battery', 'bat_a'), {'status': 'rejected', 'reason': 'profile_unknown'})
+        self.assertEqual(await self.document('battery', 'nobody'), {'status': 'rejected', 'reason': 'device_missing'})
+
+    async def test_a_heat_pump_shows_its_own_map_or_its_preset(self):
+        own = await self.document('heat_pump', 'hp1')
+        self.assertEqual(own['document']['cop_points'], COP)
+        self.assertIsNone(own['preset'])
+        preset = await self.document('heat_pump', 'hp2')
+        self.assertEqual((preset['document'], preset['preset']), (None, 'stiebel_07_2'))
+        self.assertNotEqual(own['revision'], preset['revision'])
+
+    async def test_an_unreachable_eos_is_a_notice_without_the_address(self):
+        self.eos.fail['GET', '/v1/config/devices'] = URLError(OSError('http://eos-test:8503/private'))
+        answer = await self.ask(op='overview')
+        self.assertEqual(answer, {'status': 'unavailable', 'reason': 'eos_unreachable'})
+        (area, code, details), = self.coordinator.notices
+        self.assertEqual((area, code, details['exception']), ('profiles', 'profiles', 'URLError'))
+        self.assertNotIn('private', str(self.coordinator.notices) + str(answer))
+        self.assertEqual(self.coordinator.successes, [])
+
+
+class SavingTests(ProfileServiceCase):
+    def edited(self):
+        document = deepcopy(LFP)
+        document['charge_efficiency']['efficiency'] = [0.9, 0.9, 0.9]
+        return document
+
+    async def test_the_read_mode_saves_nothing(self):
+        self.coordinator.app.armed = False
+        overview = await self.ask(op='overview')
+        self.assertEqual((overview['writable'], overview['write_block']), (False, 'read_mode'))
+        answer = await self.save(self.edited(), name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'rejected', 'reason': 'read_mode'})
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_a_standard_profile_is_copied_for_the_one_device_that_edits_it(self):
+        answer = await self.save(self.edited(), name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'bat_a-lfp', 'created': True})
+        self.assertEqual(self.eos.profiles['battery']['bat_a-lfp'][0]['charge_efficiency']['efficiency'], [0.9, 0.9, 0.9])
+        self.assertEqual(self.eos.profiles['battery']['bat_a-lfp'][1], 'user')
+        self.assertEqual(self.eos.profiles['battery']['generic-lfp'], (LFP, 'package'))
+        batteries = self.eos.devices['batteries']
+        self.assertEqual((batteries['bat_a']['battery_profile'], batteries['bat_b']['battery_profile']), ('bat_a-lfp', 'generic-lfp'))
+        self.assertEqual(self.eos.persisted, 1)
+
+    async def test_everything_else_of_the_device_and_the_document_is_kept(self):
+        document = self.edited()
+        await self.save(document, name='bat_a-lfp')
+        stored = self.eos.profiles['battery']['bat_a-lfp'][0]
+        self.assertEqual((stored['charge_efficiency']['description'], stored['axes'], stored['hard_cutoffs']),
+                         ('kept', LFP['axes'], LFP['hard_cutoffs']))
+        device = self.eos.devices['batteries']['bat_a']
+        self.assertEqual((device['min_soc_percentage'], device['profile_adjustment']['nominal_capacity_wh']), (10, 10000))
+        self.assertEqual({call[1] for call in self.eos.writes()},
+                         {'/v1/profile/battery/bat_a-lfp', '/v1/config/devices/batteries/bat_a/battery_profile', '/v1/config/file'})
+
+    async def test_the_own_user_profile_is_updated_in_place_and_the_device_stays_assigned(self):
+        await self.save(self.edited(), name='bat_a-lfp')
+        before = await self.document('battery', 'bat_a')
+        document = deepcopy(before['document'])
+        document['charge_efficiency']['efficiency'] = [0.8, 0.8, 0.8]
+        values = {'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'document': document,
+                  'base': {'profile': 'bat_a-lfp', 'revision': before['revision']}}
+        answer = await self.service.async_request(values)
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'bat_a-lfp', 'created': False})
+        self.assertEqual(self.eos.profiles['battery']['bat_a-lfp'][0]['charge_efficiency']['efficiency'], [0.8, 0.8, 0.8])
+
+    async def test_a_profile_changed_by_someone_else_in_the_meantime_is_not_overwritten(self):
+        await self.save(self.edited(), name='bat_a-lfp')
+        stale = (await self.document('battery', 'bat_a'))['revision']
+        self.eos.profiles['battery']['bat_a-lfp'] = ({**LFP, 'battery_model': 'Edited elsewhere'}, 'user')
+        answer = await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'document': LFP,
+                                                    'base': {'profile': 'bat_a-lfp', 'revision': stale}})
+        self.assertEqual(answer, {'status': 'rejected', 'reason': 'profile_changed'})
+        self.assertEqual(self.eos.profiles['battery']['bat_a-lfp'][0]['battery_model'], 'Edited elsewhere')
+
+    async def test_a_device_that_uses_another_profile_than_the_page_showed_is_not_changed(self):
+        self.eos.devices['batteries']['bat_a']['battery_profile'] = 'other'
+        answer = await self.save(self.edited(), name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'rejected', 'reason': 'device_changed'})
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_names_of_the_standard_or_of_another_devices_profile_are_refused_before_anything_is_written(self):
+        self.eos.profiles['battery']['bat_b-lfp'] = (deepcopy(LFP), 'user')
+        self.eos.devices['batteries']['bat_b']['battery_profile'] = 'bat_b-lfp'
+        for name, reason in ((None, 'name_missing'), ('schema', 'name_invalid'), ('generic-lfp', 'name_packaged'), ('bat_b-lfp', 'name_in_use')):
+            with self.subTest(name=name):
+                answer = await self.save(self.edited(), name=name, overwrite=True)
+                self.assertEqual(answer, {'status': 'rejected', 'reason': reason})
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_an_existing_user_profile_is_replaced_only_when_asked(self):
+        self.eos.profiles['battery']['spare'] = (deepcopy(LFP), 'user')
+        self.assertEqual((await self.save(self.edited(), name='spare'))['reason'], 'name_exists')
+        self.assertEqual((await self.save(self.edited(), name='spare', overwrite=True))['status'], 'saved')
+
+    async def test_a_document_that_does_not_fit_the_schema_is_refused_without_echoing_it(self):
+        document = {**self.edited(), 'battery_model': 'private-name'}
+        document['unknown'] = 1
+        del document['charge_efficiency']
+        answer = await self.save(document, name='bat_a-lfp')
+        self.assertEqual(answer['reason'], 'invalid_document')
+        self.assertIn({'path': 'charge_efficiency', 'code': 'required'}, answer['problems'])
+        self.assertIn({'path': '', 'code': 'unknown_field'}, answer['problems'])
+        self.assertNotIn('private-name', str(answer))
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_a_document_eos_refuses_is_reported_and_the_device_stays_as_it_was(self):
+        answer = await self.save({**self.edited(), 'battery_model': 'EOS refuses this'}, name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'rejected', 'reason': 'eos_rejected'})
+        self.assertEqual(self.eos.devices['batteries']['bat_a']['battery_profile'], 'generic-lfp')
+
+    async def test_a_constant_efficiency_is_removed_only_when_asked_and_only_that_one(self):
+        await self.save(self.edited(), device_id='bat_b', name='bat_b-lfp', clear=['charge_efficiency'])
+        adjustment = self.eos.devices['batteries']['bat_b']['profile_adjustment']
+        self.assertEqual((adjustment['charge_efficiency'], adjustment['discharge_efficiency'], adjustment['nominal_capacity_wh']), (None, 0.9, 5000))
+
+    async def test_an_untouched_constant_efficiency_stays_when_a_map_is_saved(self):
+        await self.save(self.edited(), device_id='bat_b', name='bat_b-lfp')
+        self.assertEqual(self.eos.devices['batteries']['bat_b']['profile_adjustment']['charge_efficiency'], 0.92)
+
+    async def test_going_back_to_the_standard_assigns_it_and_writes_no_profile(self):
+        await self.save(self.edited(), name='bat_a-lfp')
+        answer = await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'profile': 'generic-lfp',
+                                                    'base': {'profile': 'bat_a-lfp', 'revision': None}})
+        self.assertEqual(answer, {'status': 'saved', 'profile': 'generic-lfp', 'created': False})
+        self.assertEqual(self.eos.devices['batteries']['bat_a']['battery_profile'], 'generic-lfp')
+        self.assertIn('bat_a-lfp', self.eos.profiles['battery'])
+        missing = await self.service.async_request({'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a', 'profile': 'nope',
+                                                     'base': {'profile': 'generic-lfp', 'revision': None}})
+        self.assertEqual(missing, {'status': 'rejected', 'reason': 'profile_unknown'})
+
+    async def test_an_inverter_profile_is_copied_the_same_way(self):
+        document = deepcopy(HYBRID)
+        document['ac_to_dc_efficiency']['efficiency'] = [0.8, 0.85]
+        answer = await self.service.async_request({'op': 'save', 'device_type': 'inverter', 'device_id': 'inv1', 'document': document,
+                                                    'base': {'profile': 'generic-hybrid', 'revision': None}, 'name': 'inv1-hybrid'})
+        self.assertEqual(answer['status'], 'saved')
+        self.assertEqual(self.eos.devices['inverters']['inv1']['inverter_profile'], 'inv1-hybrid')
+        self.assertEqual(self.eos.profiles['inverter']['generic-hybrid'], (HYBRID, 'package'))
+
+    async def test_a_profile_that_is_stored_but_not_assigned_is_reported_as_partial(self):
+        self.eos.fail['PUT', '/v1/config/devices/batteries/bat_a/battery_profile'] = URLError(OSError('private'))
+        answer = await self.save(self.edited(), name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'partial', 'profile': 'bat_a-lfp', 'created': True})
+        self.assertEqual(self.eos.devices['batteries']['bat_a']['battery_profile'], 'generic-lfp')
+        self.assertEqual(self.eos.persisted, 0)
+
+    async def test_a_change_that_could_not_be_written_to_the_file_is_active_but_not_kept(self):
+        self.eos.fail['PUT', '/v1/config/file'] = http_error(409)
+        answer = await self.save(self.edited(), name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'saved_unpersisted', 'profile': 'bat_a-lfp', 'created': True})
+        self.assertEqual(self.eos.devices['batteries']['bat_a']['battery_profile'], 'bat_a-lfp')
+
+    async def test_an_unreachable_eos_fails_without_details(self):
+        self.eos.fail['PUT', '/v1/profile/battery/bat_a-lfp'] = URLError(OSError('http://private-host'))
+        answer = await self.save(self.edited(), name='bat_a-lfp')
+        self.assertEqual(answer, {'status': 'failed', 'reason': 'eos_unreachable'})
+        self.assertNotIn('private', str(self.coordinator.notices) + str(answer))
+
+
+class HeatPumpTests(ProfileServiceCase):
+    async def values(self, identity='hp1', **values):
+        current = await self.document('heat_pump', identity)
+        return {'op': 'save', 'device_type': 'heat_pump', 'device_id': identity, 'base': {'profile': None, 'revision': current['revision']}, **values}
+
+    def edited(self):
+        profile = deepcopy(HEAT_PUMP['custom_profile'])
+        profile['cop_points'][0]['cop'] = 2.9
+        return profile
+
+    async def test_an_edited_map_is_written_to_the_heat_pump_of_the_device_and_the_rest_of_it_is_kept(self):
+        answer = await self.service.async_request(await self.values(document=self.edited()))
+        self.assertEqual(answer, {'status': 'saved', 'profile': None, 'created': False})
+        stored = self.eos.devices['heat_sources']['hp1']['heat_pump']
+        self.assertEqual(stored['custom_profile']['cop_points'][0]['cop'], 2.9)
+        self.assertEqual((stored['delivery_temperature_c'], stored['defrost'], stored['preset']), (35.0, {'mode': 'off'}, None))
+        self.assertEqual([call[1] for call in self.eos.writes()], ['/v1/config/devices/heat_sources/hp1/heat_pump', '/v1/config/file'])
+        self.assertEqual(self.eos.devices['heat_sources']['hp2']['heat_pump']['preset'], 'stiebel_07_2')
+
+    async def test_a_catalog_preset_replaces_the_own_map_and_the_other_way_round(self):
+        await self.service.async_request(await self.values(preset='aira_6'))
+        stored = self.eos.devices['heat_sources']['hp1']['heat_pump']
+        self.assertEqual((stored['preset'], stored['custom_profile']), ('aira_6', None))
+        await self.service.async_request(await self.values(document=self.edited()))
+        self.assertEqual(self.eos.devices['heat_sources']['hp1']['heat_pump']['preset'], None)
+
+    async def test_an_unknown_preset_and_a_broken_map_are_refused_before_anything_is_written(self):
+        self.assertEqual((await self.service.async_request(await self.values(preset='nope')))['reason'], 'profile_unknown')
+        broken = self.edited()
+        broken['cop_points'][0]['cop'] = -1
+        answer = await self.service.async_request(await self.values(document=broken))
+        self.assertEqual((answer['reason'], answer['problems']), ('invalid_document', [{'path': 'cop_points[0].cop', 'code': 'range'}]))
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_a_map_changed_by_someone_else_in_the_meantime_is_not_overwritten(self):
+        values = await self.values(document=self.edited())
+        self.eos.devices['heat_sources']['hp1']['heat_pump']['custom_profile']['cop_points'][1]['cop'] = 9.9
+        self.assertEqual(await self.service.async_request(values), {'status': 'rejected', 'reason': 'profile_changed'})
+        self.assertEqual(self.eos.writes(), [])
+
+    async def test_the_read_mode_saves_nothing_for_a_heat_pump_either(self):
+        values = await self.values(document=self.edited())
+        self.coordinator.app.armed = False
+        self.assertEqual(await self.service.async_request(values), {'status': 'rejected', 'reason': 'read_mode'})
+        self.assertEqual(self.eos.writes(), [])
+
+
+class RequestShapeTests(unittest.TestCase):
+    def test_only_known_operations_and_keys_are_accepted(self):
+        for values in ({}, {'op': 'delete'}, {'op': 'overview', 'device_id': 'x'}, {'op': 'document', 'device_type': 'toaster', 'device_id': 'x'},
+                       {'op': 'document', 'device_type': 'battery', 'device_id': '../x'}, 'overview', None):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                validated(values)
+
+    def test_a_save_names_exactly_one_thing_to_store(self):
+        base = {'op': 'save', 'device_type': 'battery', 'device_id': 'bat_a'}
+        for extra in ({}, {'document': {}, 'profile': 'a'}, {'document': {}, 'preset': 'a'}, {'document': []}, {'profile': '../a'},
+                      {'document': {}, 'clear': ['nominal_capacity_wh']}, {'document': {}, 'name': 5}, {'document': {}, 'overwrite': 1},
+                      {'document': {}, 'base': {'other': 'x'}}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                validated({**base, **extra})
+        self.assertEqual(validated({**base, 'document': {}})['clear'], [])
+        heat = {'op': 'save', 'device_type': 'heat_pump', 'device_id': 'hp1'}
+        for extra in ({}, {'document': {}, 'preset': 'a'}, {'profile': 'a'}, {'document': {}, 'clear': ['charge_efficiency']}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                validated({**heat, **extra})
+        self.assertEqual(validated({**heat, 'preset': 'aira_6'})['preset'], 'aira_6')
+
+    def test_a_huge_document_is_refused(self):
+        with self.assertRaises(ValueError):
+            validated({'op': 'save', 'device_type': 'battery', 'device_id': 'a', 'document': {'x': 'y' * module.MAX_DOCUMENT_BYTES}})
