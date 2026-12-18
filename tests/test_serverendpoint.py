@@ -360,7 +360,9 @@ class TestDeprecatedForecasts:
 
         valid = {"time": "2026-07-01T07:00", "Last": 1.0}
         body = {"year_energy": 1000.0, "measured_data": [valid, entry], "hours": 48}
-        assert client.post("/gesamtlast", json=body).status_code in (400, 404)
+        response = client.post("/gesamtlast", json=body)
+        assert response.status_code == 400
+        assert response.json()["title"] == "Total load prediction failed"
 
         assert client.get("/v1/measurement/series", params={"key": KEY}).json() == before
 
