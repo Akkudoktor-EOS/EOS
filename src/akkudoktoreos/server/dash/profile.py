@@ -168,7 +168,7 @@ SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("battery_model", "Model", ""),
     ("chemistry", "Chemistry", ""),
     ("nominal_capacity_wh", "Nominal capacity", "Wh"),
-    ("efficiency_reference_capacity_wh", "Efficiency reference capacity", "Wh"),
+    ("efficiency_reference_capacity_wh", "Reference capacity for efficiency", "Wh"),
     ("nominal_voltage_v", "Nominal voltage", "V"),
     ("max_charge_power_w", "Max. charge power", "W"),
     ("max_discharge_power_w", "Max. discharge power", "W"),
