@@ -11,8 +11,11 @@ from akkudoktoreos.devices.devices import DevicesCommonSettings
 from akkudoktoreos.devices.models.inverter import InverterParams
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.profile.inverterprofile import InverterProfileSettings
+from akkudoktoreos.devices.profile.profilecurve import PrecomputedCurve
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
+from akkudoktoreos.devices.settings.batteryresolution import BatteryOperatingPoint
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
+from akkudoktoreos.devices.settings.inverterresolution import InverterOperatingPoint
 from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
 from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
 
@@ -79,10 +82,11 @@ class TestVehicleEfficiency:
                     "custom": {"battery_profile": "custom"},
                     "legacy": {"battery_profile": "legacy-flat"},
                     "manual": {
+                        "battery_profile": "legacy-flat",
                         "profile_adjustment": {
                             "nominal_capacity_wh": 62000,
                             "charge_efficiency": 0.83,
-                        }
+                        },
                     },
                 }
             }
@@ -104,6 +108,122 @@ class TestVehicleEfficiency:
         )
         assert unit.charging_efficiency == 0.83
         assert unit.charging_efficiency_curve is None
+
+
+class TestEfficiencyCalibration:
+    """Check that the configured power sets the reference for each direction."""
+
+    @pytest.mark.parametrize("capacity", [40000, 80000])
+    def test_vehicle_known_at_wallbox_limit(self, config_eos: ConfigEOS, capacity: int) -> None:
+        car = BatteriesCommonSettings.model_validate(
+            {
+                "device_id": "car",
+                "battery_profile": "generic-ev",
+                "profile_adjustment": {
+                    "nominal_capacity_wh": capacity,
+                    "max_charge_power_w": 11000,
+                    "charge_efficiency": 0.94,
+                },
+            }
+        )
+        partial = car.resolve_operating_parameters(BatteryOperatingPoint(charge_power_w=2300))
+        expected = 1 - (1 - 0.858) * (1 - 0.94) / (1 - 0.931)
+        assert partial.charging_efficiency == pytest.approx(expected)
+        unit = car.to_storage_params(None, True, initial_soc_percentage=50, is_vehicle=True)
+        assert unit.charging_efficiency == pytest.approx(0.94)
+        assert unit.charging_efficiency_curve is not None
+        assert unit.charging_efficiency_curve[-1][1] == pytest.approx(0.94)
+        problem = replace(
+            problem_for(InverterParams(5000, battery_index=None), 2), vehicles=(unit,)
+        )
+        plan = Plan.idle(problem)
+        plan.vehicle_charge[0] = [2300 / 11000, 1]
+        result = simulate(problem, plan)
+        assert result.charge_stored_wh[0] == pytest.approx([575 * expected, 2750 * 0.94], abs=1)
+        assert result.energy_balance_residual_wh == pytest.approx(np.zeros(2), abs=1e-8)
+        # Another vehicle sharing the same cached profile retains the original curve.
+        assert partial.profile is not None
+        assert partial.profile.charge_efficiency_at(0.22) == pytest.approx(0.931)
+
+    def test_limited_wallbox(self, config_eos: ConfigEOS) -> None:
+        car = BatteriesCommonSettings.model_validate(
+            {
+                "device_id": "car",
+                "battery_profile": "generic-ev",
+                "profile_adjustment": {
+                    "nominal_capacity_wh": 72000,
+                    "max_charge_power_w": 4100,
+                    "charge_efficiency": 0.9,
+                },
+            }
+        )
+        unit = car.to_storage_params(None, True, initial_soc_percentage=50, is_vehicle=True)
+        assert unit.charging_efficiency == pytest.approx(0.9)
+        assert unit.charging_efficiency_curve
+        assert unit.charging_efficiency_curve[0][1] == pytest.approx(1 - 0.2 * 0.1 / 0.094)
+        assert unit.charging_efficiency_curve[-1][1] == pytest.approx(0.9)
+
+    def test_battery_direction_and_temperature(self, config_eos: ConfigEOS) -> None:
+        battery = BatteriesCommonSettings.model_validate(
+            {
+                "device_id": "house",
+                "profile_adjustment": {
+                    "nominal_capacity_wh": 10000,
+                    "max_charge_power_w": 5000,
+                    "max_discharge_power_w": 2500,
+                    "charge_efficiency": 0.92,
+                    "discharge_efficiency": 0.94,
+                },
+            }
+        )
+        unit = battery.to_storage_params(None, True, initial_soc_percentage=40)
+        assert unit.charging_efficiency_curve and unit.discharging_efficiency_curve
+        assert unit.charging_efficiency_curve[-1][1] == pytest.approx(0.92)
+        assert unit.discharging_efficiency_curve[-1][1] == pytest.approx(0.94)
+        assert unit.charging_efficiency_curve[0][1] == pytest.approx(0.95)
+        assert unit.discharging_efficiency_curve[0][1] == pytest.approx(0.95)
+        cold = battery.resolve_operating_parameters(BatteryOperatingPoint(temperature_degC=5))
+        assert cold.max_charge_power_w == pytest.approx(1000)
+        assert cold.charging_efficiency == pytest.approx(0.95)
+
+    def test_inverter_caps_and_explicit_curve(self, config_eos: ConfigEOS) -> None:
+        settings = InverterCommonSettings.model_validate(
+            {
+                "device_id": "hybrid",
+                "profile_adjustment": {
+                    "nominal_power_w": 10000,
+                    "max_power_w": 5000,
+                    "max_ac_charge_power_w": 3000,
+                    "dc_to_ac_efficiency": 0.96,
+                    "ac_to_dc_efficiency": 0.95,
+                },
+            }
+        )
+        unit = settings.to_inverter_params()
+        assert unit.dc_to_ac_efficiency_curve and unit.ac_to_dc_efficiency_curve
+        assert unit.dc_to_ac_efficiency_curve[-1][1] == pytest.approx(0.96)
+        assert unit.dc_to_ac_efficiency_curve[0][1] == pytest.approx(0.84)
+        assert unit.ac_to_dc_efficiency == pytest.approx(0.95)
+        assert unit.ac_to_dc_efficiency_curve[0][1] == pytest.approx(0.825)
+        hot = settings.resolve_operating_parameters(InverterOperatingPoint(temperature_degC=63))
+        assert hot.max_ac_charge_power_w == pytest.approx(2400)
+        assert hot.ac_to_dc_efficiency == pytest.approx(1 - (1 - 0.954) * 0.05 / 0.04)
+        settings.profile_adjustment.dc_to_ac_efficiency_curve = [(0.0, 0.77), (1.0, 0.97)]
+        settings.profile_adjustment.ac_to_dc_efficiency = 0
+        override = settings.to_inverter_params()
+        assert override.dc_to_ac_efficiency_curve
+        assert override.dc_to_ac_efficiency_curve[0][1] == pytest.approx(0.77)
+        assert override.dc_to_ac_efficiency_curve[-1][1] == pytest.approx(0.87)
+        assert override.max_ac_charge_power_w == 0
+
+    def test_invalid_fits_are_constant(self) -> None:
+        curve = PrecomputedCurve.from_points([0.0, 1.0], [0.8, 0.99])
+        assert curve.with_efficiency_at(1, 0.4).y == (0.4, 0.4)
+        assert curve.with_efficiency_at(1, 1).y == (1, 1)
+        flat = PrecomputedCurve.from_points([0.0, 1.0], [1, 1])
+        assert flat.with_efficiency_at(1, 0.95).y == (0.95, 0.95)
+        with pytest.raises(ValueError):
+            curve.with_efficiency_at(1, 0)
 
 
 class TestInverterStandby:

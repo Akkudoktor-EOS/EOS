@@ -133,19 +133,43 @@ def _curve_over_max_power(
     return tuple(points)
 
 
-def _adjusted_profile_values(settings: "InverterCommonSettings") -> dict[str, Any]:
-    """Return the inverter profile values that the profile adjustment replaces."""
+def _adjusted_profile_values(
+    settings: "InverterCommonSettings",
+    profile: "InverterProfile | None" = None,
+    nominal_power_w: float = 0.0,
+) -> dict[str, Any]:
+    """Use installed limits before temperature derating when fitting a scalar."""
     adjustment = settings.profile_adjustment
     values: dict[str, Any] = {}
+    dc_curve = ac_curve = None
+    if profile is not None and profile.scale_efficiency_curves and nominal_power_w > 0.0:
+        output_w = min(nominal_power_w, adjustment.max_power_w or nominal_power_w)
+        input_w = min(
+            limit
+            for limit in (output_w, profile.max_ac_charge_power_w, adjustment.max_ac_charge_power_w)
+            if limit is not None
+        )
+        if adjustment.dc_to_ac_efficiency and adjustment.dc_to_ac_efficiency_curve is None:
+            dc_curve = profile.dc_to_ac_efficiency.with_efficiency_at(
+                output_w / nominal_power_w, adjustment.dc_to_ac_efficiency
+            )
+        if adjustment.ac_to_dc_efficiency and input_w > 0.0:
+            ac_curve = profile.ac_to_dc_efficiency.with_efficiency_at(
+                input_w / nominal_power_w, adjustment.ac_to_dc_efficiency
+            )
     if adjustment.dc_to_ac_efficiency_curve is not None:
         fractions, efficiencies = zip(*adjustment.dc_to_ac_efficiency_curve)
         values["dc_to_ac_efficiency"] = PrecomputedCurve.from_points(fractions, efficiencies)
     elif adjustment.dc_to_ac_efficiency:
         constant = [adjustment.dc_to_ac_efficiency] * 2
-        values["dc_to_ac_efficiency"] = PrecomputedCurve.from_points((0.0, 1.0), constant)
+        values["dc_to_ac_efficiency"] = dc_curve or PrecomputedCurve.from_points(
+            (0.0, 1.0), constant
+        )
     if adjustment.ac_to_dc_efficiency:
         constant = [adjustment.ac_to_dc_efficiency] * 2
-        values["ac_to_dc_efficiency"] = PrecomputedCurve.from_points((0.0, 1.0), constant)
+        values["ac_to_dc_efficiency"] = ac_curve or PrecomputedCurve.from_points(
+            (0.0, 1.0), constant
+        )
     if adjustment.ac_charge_limits_total_charge is not None:
         values["ac_charge_limits_total_charge"] = adjustment.ac_charge_limits_total_charge
     return values
@@ -198,8 +222,8 @@ def resolve_inverter_parameters(
             ``allow_zero_power``.
     """
     adjustment = settings.profile_adjustment
-    profile = replace(profile, **_adjusted_profile_values(settings))
     nominal_power_w = resolve_nominal_power_w(settings, profile)
+    profile = replace(profile, **_adjusted_profile_values(settings, profile, nominal_power_w))
     power_fraction = profile.power_fraction_at(operating_point.temperature_degC)
     max_power_w = nominal_power_w * power_fraction
     if adjustment.max_power_w is not None:

@@ -339,12 +339,36 @@ For symmetric (or unknown) power distribution:
 }
 ```
 
+## Using one known efficiency
+
+The packaged `generic-lfp`, `generic-ev` and `generic-hybrid` profiles set
+`scale_efficiency_curves` to `true`. For each direction independently, a single efficiency
+in `profile_adjustment` sets the value at the maximum configured power for that direction.
+This is an estimate for a missing measurement point. Use a dedicated curve when a datasheet
+reports peak, weighted or round-trip efficiency.
+
+For example, set `charge_efficiency` to `0.94` for a vehicle limited to 11 kW.
+The generic profile has 93.1% efficiency at 11 kW. EOS multiplies each loss fraction
+by `(1 - 0.94) / (1 - 0.931)`. The estimated efficiency at 2.3 kW is then 87.65%.
+The profile file stays unchanged. Two devices can use the same profile with different values.
+
+For battery and vehicle limits, EOS uses 25 °C and 50% SoC as the reference conditions.
+For inverters it uses the nominal power capped by the installation limits, including the
+AC charge cap in the charging direction. Temporary derating changes the operating point
+without moving the reference. An explicit `dc_to_ac_efficiency_curve` takes precedence.
+Zero AC charging efficiency still disables grid charging.
+
+Setting `scale_efficiency_curves` to `false` in a profile keeps scalar overrides constant.
+This also applies to older profiles without the field, including `legacy-flat`.
+EOS uses the constant if the reference has zero losses, is unavailable or scaling would
+produce a nonpositive efficiency. With no override, EOS uses the original curve.
+
 ## Electric Vehicle
 
 EOS uses the battery profile store for vehicles. A vehicle without an explicit
 `battery_profile` uses `generic-ev`. Existing selections such as `legacy-flat`, `generic-lfp`
-and custom profiles remain active. To switch, select `generic-ev` and remove any constant
-`profile_adjustment.charge_efficiency` that would override the curve. Set the actual
+and custom profiles remain active. To switch, select `generic-ev`. If you want the original
+curve, clear `profile_adjustment.charge_efficiency`. Set the actual
 `profile_adjustment.nominal_capacity_wh` and the AC limit `profile_adjustment.max_charge_power_w`
 of the installation, taking both the vehicle and the wallbox into account.
 

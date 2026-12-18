@@ -442,6 +442,17 @@ class BatteryProfileSettings(ProfileBaseModel, ProfileDocument[BatteryProfile]):
             "examples": [102.4],
         },
     )
+    scale_efficiency_curves: bool = Field(
+        default=False,
+        json_schema_extra={
+            "description": (
+                "Use a single efficiency adjustment as the value at the configured maximum "
+                "power for its direction. Scale the profile's loss fractions at other loads. "
+                "False keeps single values constant."
+            ),
+            "examples": [True, False],
+        },
+    )
     efficiency_reference_capacity_wh: Optional[int] = Field(
         default=None,
         gt=0,

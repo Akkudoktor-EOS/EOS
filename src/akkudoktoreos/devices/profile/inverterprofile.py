@@ -78,6 +78,7 @@ class InverterProfile:
     ac_to_dc_efficiency: PrecomputedCurve
     power_derating: Optional[PrecomputedCurve] = None
     standby_power_w: float = 0.0
+    scale_efficiency_curves: bool = False
 
     def dc_to_ac_efficiency_at(self, load_fraction: float) -> float:
         """Return the DC→AC efficiency at a load fraction."""
@@ -103,6 +104,7 @@ def compile_inverter_profile(document: "InverterProfileSettings") -> InverterPro
     return InverterProfile(
         inverter_model=document.inverter_model,
         standby_power_w=document.standby_power_w,
+        scale_efficiency_curves=document.scale_efficiency_curves,
         nominal_power_w=document.nominal_power_w,
         max_ac_charge_power_w=document.max_ac_charge_power_w,
         ac_charge_limits_total_charge=document.ac_charge_limits_total_charge,
@@ -269,6 +271,17 @@ class InverterProfileSettings(ProfileBaseModel, ProfileDocument[InverterProfile]
         json_schema_extra={
             "description": "Model name of the inverter.",
             "examples": ["Generic hybrid inverter"],
+        },
+    )
+    scale_efficiency_curves: bool = Field(
+        default=False,
+        json_schema_extra={
+            "description": (
+                "Use a single efficiency adjustment as the value at the configured maximum "
+                "power for its direction. Scale the profile's loss fractions at other loads. "
+                "False keeps single values constant."
+            ),
+            "examples": [True, False],
         },
     )
     standby_power_w: float = Field(

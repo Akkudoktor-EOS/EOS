@@ -105,8 +105,9 @@ class InverterProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant AC to DC efficiency. Replaces the efficiency curve of the "
-                "profile. 0 disables AC charging. None uses the profile."
+                "AC to DC efficiency at the configured maximum power when the "
+                "profile scales efficiency curves, otherwise constant. "
+                "0 disables AC charging. None uses the profile."
             ),
             "examples": [None, 0.95],
         },
@@ -118,8 +119,9 @@ class InverterProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant DC to AC efficiency. Replaces the efficiency curve of the "
-                "profile. None uses the profile."
+                "DC to AC efficiency at the configured maximum power when the "
+                "profile scales efficiency curves, otherwise constant. "
+                "None uses the profile."
             ),
             "examples": [None, 0.95],
         },

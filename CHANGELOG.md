@@ -34,6 +34,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Planning and control
 
+- A single efficiency adjustment on `generic-lfp`, `generic-ev` or `generic-hybrid` now
+  calibrates the curve at the configured maximum power. Part-load estimates may change.
+  Set `scale_efficiency_curves` to false in a custom profile to keep a constant value.
+
 - Electric vehicles without a selected battery profile use `generic-ev`. Its AC charging
   curve includes the on-board charger and depends on input watts across battery sizes.
 - The packaged `generic-hybrid` profile now counts 13 W during idle slots without PV.

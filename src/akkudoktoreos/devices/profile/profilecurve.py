@@ -175,6 +175,26 @@ class PrecomputedCurve:
             midpoints=midpoints,
         )
 
+    def with_efficiency_at(self, reference: float, efficiency: float) -> Self:
+        """Fit losses to a single efficiency without modifying the cached curve.
+
+        The input axis is a C-rate or load fraction. Multiplying losses preserves
+        the relative shape and keeps efficiency at most one. A lossless reference
+        cannot determine a factor. If the fit is undefined or would give zero or
+        negative efficiency, use the known constant instead.
+        """
+        if not 0.0 < efficiency <= 1.0:
+            raise ValueError("efficiency must be in (0, 1]")
+        base = self.lookup(reference)
+        if reference > 0 and base is not None and 0.0 < base < 1.0:
+            factor = (1.0 - efficiency) / (1.0 - base)
+            values = tuple(1.0 - factor * (1.0 - y) for y in self.y)
+            if all(0.0 < value <= 1.0 for value in values):
+                return type(self).from_points(
+                    self.x, values, self.interpolation, self.out_of_range_behavior
+                )
+        return type(self).from_points((0.0, 1.0), (efficiency, efficiency))
+
     def lookup(self, query: float) -> Optional[float]:
         """Return the value at ``query``, see ``reference_curve_lookup``."""
         if query < self.x[0]:

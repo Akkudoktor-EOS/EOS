@@ -1,5 +1,6 @@
 {
   "schema_version": "1.0",
+  "scale_efficiency_curves": true,
   "battery_model": "Generic LFP home battery",
   "chemistry": "LFP",
   "nominal_voltage_v": null,
