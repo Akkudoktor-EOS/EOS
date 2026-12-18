@@ -374,6 +374,25 @@
 #eos-energy-design .plan-axis span {position:absolute;top:0;white-space:nowrap;transform:translateX(-50%);}
 #eos-energy-design .plan-axis span:first-child {transform:none;}
 #eos-energy-design .plan-axis span:last-child {transform:translateX(-100%);}
+#eos-energy-design .plan-ranges {display:flex;flex-wrap:wrap;gap:6px;}
+#eos-energy-design .plan-ranges button {background:var(--surface);color:var(--ink);border:1px solid var(--edge);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;}
+#eos-energy-design .plan-ranges button[aria-pressed="true"] {background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600;}
+#eos-energy-design .plan-ranges button:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+#eos-energy-design .plan-lane + .plan-lane {margin-top:8px;}
+#eos-energy-design .plan-lane-title {position:relative;z-index:1;display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px;margin:0 0 3px;background:var(--surface);font-size:12px;font-weight:650;}
+#eos-energy-design .plan-lane-title span {font-weight:400;color:var(--dim);}
+#eos-energy-design .plan-strip {position:relative;height:16px;border-radius:5px;overflow:hidden;}
+#eos-energy-design .price-cell {position:absolute;top:0;bottom:0;left:calc(var(--start) * 100%);width:calc(var(--duration) * 100%);box-sizing:border-box;min-width:0;padding:0;border:0;border-right:1px solid var(--surface);background:color-mix(in srgb,var(--accent) calc(12% + var(--level) * 78%),var(--surface));cursor:pointer;}
+#eos-energy-design .price-cell.estimated {background-image:repeating-linear-gradient(135deg,transparent 0 4px,color-mix(in srgb,var(--surface) 45%,transparent) 4px 7px);}
+#eos-energy-design .plan-bars {position:relative;height:30px;border-radius:6px;overflow:hidden;background:color-mix(in srgb,var(--edge) 35%,transparent);}
+#eos-energy-design .plan-bar {position:absolute;bottom:0;box-sizing:border-box;min-width:2px;padding:0;border:0;background:var(--mode);cursor:pointer;}
+#eos-energy-design .plan-bar.planned {left:calc(var(--start) * 100%);width:calc(var(--duration) * 100%);height:max(14%,calc(var(--level) * 100%));border-right:1px solid var(--surface);}
+#eos-energy-design .plan-bar.planned:not(.future) {opacity:.5;}
+#eos-energy-design .plan-bar.actual {left:calc((var(--start) + var(--duration) * .3) * 100%);width:calc(var(--duration) * 40%);height:max(8%,calc(var(--level) * 100%));}
+#eos-energy-design .price-cell[aria-pressed="true"],#eos-energy-design .plan-bar[aria-pressed="true"] {outline:2px solid var(--ink);outline-offset:-2px;}
+#eos-energy-design .price-cell:focus-visible,#eos-energy-design .plan-bar:focus-visible {z-index:1;outline:2px solid var(--accent);outline-offset:-2px;}
+#eos-energy-design .plan-outlook {position:absolute;top:0;bottom:0;right:0;background:color-mix(in srgb,var(--surface) 55%,transparent);border-left:1px dashed var(--dim);pointer-events:none;}
+#eos-energy-design .plan-outlook-note {margin:4px 0 0;}
 #eos-energy-design .list-title {font-size:14px;margin:14px 0 2px;}
 #eos-energy-design .next-details > summary {cursor:pointer;display:flex;align-items:center;gap:8px;min-height:44px;font-weight:700;list-style:none;}
 #eos-energy-design .next-details > summary::-webkit-details-marker {display:none;}

@@ -5,6 +5,7 @@ import AppHeader from '@/components/app/AppHeader.vue'
 import StartupFailure from '@/components/app/StartupFailure.vue'
 import DayBalance from '@/components/overview/DayBalance.vue'
 import StatusArea from '@/components/status/StatusArea.vue'
+import { useForecastOverview } from '@/composables/useForecastOverview'
 import { HOST, SNAPSHOT } from '@/composables/useHost'
 import { consumerEnabled, resolveRoute, useHash } from '@/router'
 import { APP_STORE, type AppStore } from '@/stores/app'
@@ -44,7 +45,9 @@ const version = buildVersion(window.location.href)
 const logo = `./logo.svg${version ? `?v=${encodeURIComponent(version)}` : ''}#mark`
 
 const status = createStatusStore(host, snapshot as unknown as ShallowRef<StatusSnapshot>, computed(() => route.value.key), app.browserNotices)
-const overview = createOverviewStore(host, snapshot as unknown as ShallowRef<OverviewSnapshot>, now, logo)
+// The plan panel of the overview and the Forecasts page read the forecast overview of EOS once for both.
+const forecastLoader = useForecastOverview(host)
+const overview = createOverviewStore(host, snapshot as unknown as ShallowRef<OverviewSnapshot>, now, logo, forecastLoader)
 const device = createDeviceStore(host, snapshot as unknown as ShallowRef<DeviceSnapshot>, history, now)
 const car = createCarStore(device)
 const usage = createUsageStore(host, {
@@ -62,7 +65,7 @@ provide(OVERVIEW_STORE, overview)
 provide(DEVICE_STORE, device)
 provide(CAR_STORE, car)
 provide(PV_WEATHER_STORE, createPvWeatherStore(host, snapshot))
-provide(FORECASTS_STORE, createForecastsStore(host, snapshot))
+provide(FORECASTS_STORE, createForecastsStore(host, snapshot, forecastLoader))
 provide(USAGE_STORE, usage)
 provide(SETTINGS_STORE, settings)
 

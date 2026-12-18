@@ -30,8 +30,18 @@ Gerät gehört, legt das Backend fest. Ein Klick auf PV öffnet die Auswertung
 die Verbrauchsauswertung, auf das Auto die Fahrzeugseite und auf das EOS-Symbol
 in der Mitte die Gesamtbilanz. Der
 Link **Leistungsverlauf** unter dem Diagramm öffnet alle Leistungskurven.
-Darunter steht in voller Breite der EOS-Plan der nächsten 12 Stunden als bedienbarer
-Zeitstrahl und die einklappbare Liste **Was als Nächstes passiert** (mit Anzahl der
+Darunter steht in voller Breite der EOS-Plan: ein bedienbarer Zeitstrahl mit den
+letzten 3 Stunden und den nächsten 12 Stunden, 24 Stunden oder 3 Tagen (die Zeiträume
+wählt man oben rechts; angeboten wird nur, was der Plan erreicht, und was weiter als
+24 Stunden voraus liegt, ist blasser als grobe Vorschau gezeichnet). Über den Spuren
+steht eine Preisleiste mit dem Netzstrompreis je Stunde, blass für günstig und kräftig
+für teuer (geschätzte Stunden schraffiert), so ist zu sehen, warum EOS wann lädt.
+Darunter folgt je Gerät eine Spur: Speicher, Auto und jede geplante Wärmepumpe
+(geplante Leistung als Blöcke, die gemessene Leistung der Vergangenheit als schmale
+Balken). Eine Spur oder die Preisleiste erscheint nur, wenn EOS dafür Daten hat; ein
+Tipp auf einen Abschnitt nennt Zeit, Leistung, Energie und Preis. Die Wärmepumpe und
+alles ab 24 Stunden liest die Seite aus derselben EOS-Abfrage wie die Seite
+**Prognosen**, es kommt keine zweite Abfrage hinzu. Dazu steht die einklappbare Liste **Was als Nächstes passiert** (mit Anzahl der
 Einträge; der Browser merkt sich, ob sie auf- oder zugeklappt ist): geplante Moduswechsel von
 Speicher und Fahrzeugen, der erwartete Zeitpunkt für einen vollen Speicher und
 für das Erreichen des Ladeziels, jeweils mit dem Netzstrompreis zu diesem

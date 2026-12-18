@@ -19,8 +19,13 @@ function reset() {
 beforeEach(reset)
 afterEach(() => root.remove())
 
-function open(data: Record<string, unknown>, code: 'de' | 'en' = 'de', request: BackendRequest = (async () => ({})) as BackendRequest) {
-  const context = testContext({ code, snapshot: data as PanelSnapshot, request, now: NOW })
+/**
+ * `forecast` is what the forecast overview of EOS answers (the plan panel reads it for the heat pump and the
+ * outlook); that read is kept apart from `request`, so the requests the tests count stay the tile requests.
+ */
+function open(data: Record<string, unknown>, code: 'de' | 'en' = 'de', request: BackendRequest = (async () => ({})) as BackendRequest, forecast: unknown = {}) {
+  const routed = (async (action: string, values?: Record<string, unknown>) => (action === 'forecast_overview' ? forecast : request(action, values))) as BackendRequest
+  const context = testContext({ code, snapshot: data as PanelSnapshot, request: routed, now: NOW })
   const view = mountOverview(context, MOUNT_ID)
   view.show()
   const node = (id: string) => root.querySelector<HTMLAnchorElement>(`.node[data-node="${id}"]`)
@@ -584,5 +589,179 @@ describe('arranging the overview in place', () => {
     expect(request).not.toHaveBeenCalledWith('overview', expect.objectContaining({ layout: expect.anything() }))
     await page.edit(true)
     expect(items()).toEqual(['pv_today::', 'flow::', 'grid::'])
+  })
+})
+
+describe('EOS plan panel: price, lanes and range', () => {
+  const at = (hours: number) => NOW + hours * HOUR
+  const iso = (hours: number) => new Date(at(hours)).toISOString()
+  /** Grid price of the slot that starts `hour` hours after now, 20 … 32 ct/kWh. */
+  const price = (hour: number) => 20 + (((hour + 3) * 7) % 13 + 13) % 13
+  const priceRows = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => ({ time: iso(from + index), end: iso(from + index + 1), price: price(from + index) }))
+  const hourly = (from: number, to: number, value: (hour: number) => number) => Array.from({ length: to - from + 1 }, (_, index): [number, number] => [at(from + index), value(from + index)])
+  const interval = (from: number, to: number, mode: string, kind: 'history' | 'plan', effect?: string) => ({ start: at(from), end: at(to), mode, kind, ...(effect ? { effect } : {}) })
+
+  /** Battery and car plan of the next 24 hours, hourly prices: what the backend puts into the snapshot. */
+  const full = () => base({
+    forecast: priceRows(-3, 24),
+    mode_timeline: {
+      battery: [
+        interval(-3, 0, 'SELF_CONSUMPTION', 'history'),
+        interval(0, 4, 'NON_EXPORT', 'plan', 'hold'),
+        interval(4, 8, 'FORCED_CHARGE', 'plan', 'charge_grid'),
+        interval(8, 24, 'SELF_CONSUMPTION', 'plan'),
+      ],
+      car: [interval(2, 6, 'CHARGING', 'plan')],
+    },
+  })
+  /** The forecast overview: heat pump plan for 48 hours, measured power of the past, prices for three days. */
+  const forecastOverview = () => ({
+    status: 'available',
+    fetched_at: iso(0),
+    overview: {
+      price: {
+        unit: 'ct/kWh',
+        price: hourly(0, 47, () => 25),
+        estimated_from: at(36),
+        estimate_beyond_horizon: hourly(48, 71, () => 30),
+        daily: [],
+      },
+      battery: { batteries: [{ battery_id: 'akku', modes: hourly(24, 47, hour => (hour < 30 ? 1 : 0)).map(([time, flag]) => [time, flag ? 'forced_charge' : 'self_consumption']) }] },
+      heat: {
+        zones: [{
+          zone_id: 'wohnzimmer',
+          source_id: 'klima',
+          room_target: [],
+          power_planned: hourly(-3, 48, hour => (((hour % 4) + 4) % 4 === 1 ? 800 : 0)),
+          power_measured: [[at(-3), 600], [at(-2), 0], [at(-1), 700], [at(1), 900]],
+        }],
+        absences: null,
+      },
+    },
+  })
+  const lanes = () => [...root.querySelectorAll<HTMLElement>('#plan-panel [data-lane]')].map(item => item.dataset.lane)
+  const ranges = () => [...root.querySelectorAll('#plan-panel .plan-ranges button')].map(item => item.textContent)
+  const nowAt = () => Number.parseFloat(root.querySelector<HTMLElement>('#plan-panel .plan-now')?.style.left ?? '')
+  const detail = () => root.querySelector('#plan-panel .mode-detail')?.textContent
+
+  it('draws only the battery for a minimal setup: no price strip, no heat lane, no range switch', async () => {
+    open(base({
+      features: { car: false, heat: false },
+      mode_timeline: { battery: [interval(-3, 0, 'SELF_CONSUMPTION', 'history'), interval(0, 10, 'NON_EXPORT', 'plan', 'hold')] },
+    }), 'de', undefined, { status: 'unavailable', overview: null, fetched_at: null })
+    await flush()
+    expect(lanes()).toEqual(['battery'])
+    expect(root.querySelector('#plan-panel .plan-ranges')).toBeNull()
+    expect(root.querySelector('#plan-panel .plan-outlook')).toBeNull()
+    expect(root.querySelector('#plan-panel h2')?.textContent).toBe('EOS-Plan · nächste 12 h')
+    expect([...root.querySelectorAll('#plan-panel .mode-legend span')].map(item => item.textContent)).toEqual(['Eigenverbrauch', 'PV-Laden'])
+  })
+
+  it('shows price, battery, car and heat pump on one time axis for a full setup', async () => {
+    open(full(), 'de', undefined, forecastOverview())
+    await flush()
+    expect(lanes()).toEqual(['price', 'battery', 'car', 'heat:klima'])
+    expect([...root.querySelectorAll('#plan-panel .plan-lane-title')].map(item => item.firstChild?.textContent)).toEqual(['Netzstrompreis', 'Hausspeicher', 'E-Auto', 'Wärmepumpe'])
+    // Prices from 3 h ago to 12 h ahead, shaded from the cheapest to the most expensive slot.
+    const cells = [...root.querySelectorAll<HTMLElement>('#plan-panel .price-cell')]
+    expect(cells).toHaveLength(15)
+    const levels = cells.map(cell => Number(cell.style.getPropertyValue('--level')))
+    expect(Math.min(...levels)).toBe(0)
+    expect(Math.max(...levels)).toBe(1)
+    expect(root.querySelector('#plan-panel .plan-lane-title span')?.textContent).toBe('blass = günstig (20 ct/kWh), kräftig = teuer (32 ct/kWh)')
+    // One axis for all lanes: a single "now" line at 3 h of 15 h.
+    expect(root.querySelectorAll('#plan-panel .plan-now')).toHaveLength(1)
+    expect(nowAt()).toBeCloseTo(20.00, 1)
+    expect([...root.querySelectorAll('#plan-panel .mode-legend span')].map(item => item.textContent)).toEqual(['Eigenverbrauch', 'PV-Laden', 'Netzladen', 'Lädt', 'Geplant', 'Gemessen'])
+  })
+
+  it('shows the planned heat power as blocks and the measured power of the past as thin bars', async () => {
+    open(full(), 'de', undefined, forecastOverview())
+    await flush()
+    const planned = [...root.querySelectorAll<HTMLElement>('.plan-bars .plan-bar.planned')]
+    // 800 W at 1, 5 and 9 h ahead and 3 h ago; the one of the past is the only one not in the future.
+    expect(planned).toHaveLength(4)
+    expect(planned.map(item => item.classList.contains('future'))).toEqual([false, true, true, true])
+    // Only what has happened is measured: the value after "now" and the zero are left out.
+    const actual = [...root.querySelectorAll<HTMLElement>('.plan-bars .plan-bar.actual')]
+    expect(actual).toHaveLength(2)
+    actual.forEach(item => expect(Number(item.style.getPropertyValue('--start')) + Number(item.style.getPropertyValue('--duration'))).toBeLessThanOrEqual(0.2 + 1e-9))
+    planned[1]!.click()
+    await flush()
+    expect(detail()).toBe(`Wärmepumpe · Geplant · 14:00 – 15:00 · 800 W · 0,8 kWh · ${price(1)} ct/kWh`)
+    actual[0]!.click()
+    await flush()
+    expect(detail()).toBe(`Wärmepumpe · Gemessen · 10:00 – 11:00 · 600 W · 0,6 kWh · ${price(-3)} ct/kWh`)
+  })
+
+  it('names the price of a slot when it is tapped', async () => {
+    open(full(), 'de', undefined, forecastOverview())
+    await flush()
+    root.querySelectorAll<HTMLButtonElement>('#plan-panel .price-cell')[3]!.click()
+    await flush()
+    expect(detail()).toBe(`Strompreis · 13:00 bis 14:00 · ${price(0)} ct/kWh`)
+  })
+
+  it('switches between 12 h, 24 h and 3 days and draws what lies beyond 24 h lighter', async () => {
+    open(full(), 'de', undefined, forecastOverview())
+    await flush()
+    expect(ranges()).toEqual(['12 h', '24 h', '3 Tage'])
+    const choose = async (hours: number) => {
+      root.querySelector<HTMLButtonElement>(`#plan-panel .plan-ranges [data-range="${hours}"]`)!.click()
+      await flush()
+    }
+    await choose(24)
+    expect(root.querySelector('#plan-panel h2')?.textContent).toBe('EOS-Plan · nächste 24 h')
+    expect(nowAt()).toBeCloseTo(11.11, 1)
+    expect(root.querySelectorAll('#plan-panel .price-cell')).toHaveLength(27)
+    expect(root.querySelector('#plan-panel .plan-outlook')).toBeNull()
+    await choose(72)
+    // The plan ends 49 h ahead: the window is 3 h of history and 49 h of plan, the outlook starts at 24 h.
+    expect(root.querySelector('#plan-panel h2')?.textContent).toBe('EOS-Plan · nächste 3 Tage')
+    expect(nowAt()).toBeCloseTo(5.77, 1)
+    expect(Number.parseFloat(root.querySelector<HTMLElement>('#plan-panel .plan-outlook')?.style.left ?? '')).toBeCloseTo(51.92, 1)
+    expect(root.querySelector('#plan-panel .plan-outlook-note')?.textContent).toMatch(/grobe Vorschau/)
+    const cells = [...root.querySelectorAll<HTMLElement>('#plan-panel .price-cell')]
+    expect(cells).toHaveLength(52)
+    // Published prices end at 36 h; what follows (and the estimate beyond the series) is marked as estimated.
+    expect(cells.filter(cell => cell.classList.contains('estimated'))).toHaveLength(13)
+    cells.at(-1)!.click()
+    await flush()
+    expect(detail()).toMatch(/geschätzt$/)
+    // The battery plan goes on with the forecast overview: two stretches of one mode each.
+    expect([...root.querySelectorAll('#plan-panel [data-lane="battery"] .mode-segment')].length).toBe(4 + 2)
+    expect([...root.querySelectorAll('#plan-panel .plan-axis span')].map(item => item.textContent)).toHaveLength(3)
+    await choose(12)
+    expect(nowAt()).toBeCloseTo(20.00, 1)
+  })
+
+  it('offers only the ranges the plan reaches and falls back when it shrinks', async () => {
+    const plan = (hours: number) => base({ mode_timeline: { battery: [interval(-3, 0, 'SELF_CONSUMPTION', 'history'), interval(0, hours, 'NON_EXPORT', 'plan', 'hold')] } })
+    const page = open(plan(14), 'en')
+    await flush()
+    expect(ranges()).toEqual(['12 h', '24 h'])
+    root.querySelector<HTMLButtonElement>('#plan-panel .plan-ranges [data-range="24"]')!.click()
+    await flush()
+    // The plan ends after 14 h, so the range ends there as well.
+    expect(root.querySelector('#plan-panel h2')?.textContent).toBe('EOS plan · next 24 h')
+    expect(nowAt()).toBeCloseTo(17.65, 1)
+    await page.update(plan(10))
+    expect(root.querySelector('#plan-panel .plan-ranges')).toBeNull()
+    expect(root.querySelector('#plan-panel h2')?.textContent).toBe('EOS plan · next 12 h')
+    expect(nowAt()).toBeCloseTo(20.00, 1)
+  })
+
+  it('leaves out the heat pump when EOS has no heat plan and keeps the plan without the forecast overview', async () => {
+    const withoutHeat = forecastOverview()
+    ;(withoutHeat.overview as { heat: unknown }).heat = null
+    open(full(), 'de', undefined, withoutHeat)
+    await flush()
+    expect(lanes()).toEqual(['price', 'battery', 'car'])
+    reset()
+    // Without the forecast overview the panel shows what the snapshot holds: price, battery and car.
+    open(full(), 'de', undefined, { status: 'unavailable', overview: null, fetched_at: null })
+    await flush()
+    expect(lanes()).toEqual(['price', 'battery', 'car'])
+    expect(ranges()).toEqual(['12 h', '24 h'])
   })
 })
