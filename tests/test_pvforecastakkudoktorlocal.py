@@ -13,6 +13,7 @@ import pytest_asyncio
 import requests
 
 from akkudoktoreos.core.coreabc import get_ems, get_measurement, get_prediction
+from akkudoktoreos.measurement import energy
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
 from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
@@ -1350,3 +1351,260 @@ async def test_pv_meter_window_skips_readings_that_vanish_between_scans(
     )
 
     assert await pvforecast_instance._pv_measurement_window() is None
+
+
+@pytest.mark.asyncio
+class TestSharedMeterGrids:
+    """Compare production meter sharing with independent calibration and snow reads."""
+
+    async def test_snow_ceiling_preserves_hourly_rounding(
+        self, pvforecast_instance: PVForecastAkkudoktorLocal
+    ) -> None:
+        """Identical quarters can lead to opposite decisions at the 10 kW plant ceiling."""
+        pv = pvforecast_instance
+        pv.config.pvforecast.akkudoktor = _calibration_settings(
+            snow_enabled=True, snow_lookback_days=1
+        )
+        frame = await pv._forecast_frame(synthetic_openmeteo(), calibrate=False)
+        start = START.subtract(hours=1)
+        key = "pv_threshold_emr"
+        common = [(0, 0.0), (1800, 4.549880527425557), (2700, 9.23009504401125), (3600, 11.0)]
+        quarters = []
+        hourly = []
+        accepted = []
+        for point in [(2691, 8.72167120987103), (2151, 8.850415197661192)]:
+            await get_measurement().delete_by_datetime()
+            # Earlier dense readings select quarters for calibration. Recent
+            # hourly readings select hours for snow, including the final hour.
+            history = [(t, 0.0) for t in range(-172800, -86400, 900)]
+            history.extend((t, 0.0) for t in range(-86400, 0, 3600))
+            history.extend(sorted([*common, point]))
+            series = pd.Series(
+                [value for _, value in history],
+                index=pd.DatetimeIndex([start.add(seconds=t) for t, _ in history]),
+            )
+            await _feed_meters(pv, {key: series})
+            period = await pv._pv_measurement_window()
+            assert period is not None
+            calibration, snow = await pv._shared_meter_grids(frame, period)
+            assert (calibration.interval_minutes, snow.interval_minutes) == (15, 60)
+            assert isinstance(calibration.meters_kwh, dict)
+            assert isinstance(snow.meters_kwh, dict)
+            quarters.append(calibration.meters_kwh[key][-4:])
+            hourly.append(snow.meters_kwh[key][-1])
+            observations, hours = await pv._snow_observations(frame, period, snow)
+            assert (observations, hours) == await pv._snow_observations(frame, period)
+            accepted.append([value for _, _, value in observations if value > 0])
+
+        np.testing.assert_array_equal(quarters[0], quarters[1])
+        assert hourly == [11.0, 11.000000000000002]
+        assert accepted == [[11.0], []]
+
+    @pytest.mark.parametrize(
+        ("older", "recent", "resolution", "start_labels", "expected"),
+        [
+            (15, 60, 15, True, (900, 3600)),
+            (60, 15, 15, False, (3600, 900)),
+            (15, 15, 15, True, (900, 900)),
+            (60, 60, 60, True, (3600, 3600)),
+        ],
+    )
+    async def test_forecast_matches_separate_reads(
+        self,
+        pvforecast_instance: PVForecastAkkudoktorLocal,
+        older: int,
+        recent: int,
+        resolution: int,
+        start_labels: bool,
+        expected: tuple[int, int],
+    ) -> None:
+        """Infer each grid from its own history even with two unaligned meters."""
+        pv = pvforecast_instance
+        pv.config.pvforecast.akkudoktor = _calibration_settings(
+            calibration_days=3,
+            calibration_reference_days=9,
+            snow_enabled=True,
+            snow_lookback_days=1,
+            resolution_minutes=resolution,
+            shift_to_interval_start=start_labels,
+        )
+        data = synthetic_openmeteo(resolution)
+        frame = await pv._forecast_frame(data, calibrate=False)
+        cutoff = START.subtract(days=1, hours=2)
+        meters = {}
+        for key, bias in (("pv_east", 0.32), ("pv_west", 0.47)):
+            meters[key] = pd.concat(
+                [
+                    _unaligned_meter_series(
+                        frame, bias, first, last, cadence, interval_start_labels=start_labels
+                    )
+                    for first, last, cadence in [
+                        (START.subtract(days=10), cutoff, older),
+                        (cutoff, START, recent),
+                    ]
+                ]
+            )
+        await _feed_meters(pv, meters)
+        meter = get_measurement()
+        with patch.object(
+            PVForecastAkkudoktorLocal, "_shared_meter_grids", return_value=(None, None)
+        ):
+            separate = await pv._forecast_frame(data)
+        with patch.object(
+            type(meter), "cumulative_meter_intervals", wraps=meter.cumulative_meter_intervals
+        ) as read:
+            shared = await pv._forecast_frame(data)
+        read.assert_awaited_once()
+        windows = read.await_args_list[0].args[1]
+        assert tuple(seconds for _, _, seconds in windows) == expected
+        assert not separate["ac_power"].equals(frame["ac_power"])
+        pd.testing.assert_frame_equal(shared, separate, check_exact=True)
+
+    @pytest.mark.parametrize(
+        ("calibration", "snow", "feedback", "single", "shared"),
+        [
+            (False, False, False, 0, 0),
+            (False, False, True, 0, 0),
+            (False, True, False, 0, 0),
+            (False, True, True, 1, 0),
+            (True, False, False, 1, 0),
+            (True, False, True, 1, 0),
+            (True, True, False, 1, 0),
+            (True, True, True, 0, 1),
+        ],
+    )
+    async def test_enabled_consumers(
+        self,
+        pvforecast_instance: PVForecastAkkudoktorLocal,
+        calibration: bool,
+        snow: bool,
+        feedback: bool,
+        single: int,
+        shared: int,
+    ) -> None:
+        """Convert only for active consumers and skip all reads for the raw model."""
+        pv = pvforecast_instance
+        pv.config.pvforecast.akkudoktor = _calibration_settings(
+            calibration_enabled=calibration, snow_enabled=snow, snow_feedback_enabled=feedback
+        )
+        await _feed_meters(
+            pv,
+            {
+                "pv_meter": pd.Series(
+                    [0.0, 1.0], index=pd.DatetimeIndex([START.subtract(hours=1), START])
+                )
+            },
+        )
+        meter = get_measurement()
+        data = synthetic_openmeteo()
+        with (
+            patch.object(type(meter), "meter_energy_kwh", wraps=meter.meter_energy_kwh) as one,
+            patch.object(
+                type(meter), "cumulative_meter_intervals", wraps=meter.cumulative_meter_intervals
+            ) as both,
+        ):
+            await pv._forecast_frame(data, calibrate=False)
+            one.assert_not_awaited()
+            both.assert_not_awaited()
+            await pv._forecast_frame(data)
+        assert (one.await_count, both.await_count) == (single, shared)
+
+    @pytest.mark.parametrize("failed_step", [900, 3600], ids=["calibration", "snow"])
+    async def test_integration_failure_is_local_to_one_grid(
+        self, pvforecast_instance: PVForecastAkkudoktorLocal, failed_step: int
+    ) -> None:
+        """A failed integration must leave the other consumer's result intact."""
+        pv = pvforecast_instance
+        pv.config.pvforecast.akkudoktor = _calibration_settings(
+            snow_enabled=True, snow_lookback_days=1
+        )
+        frame = await pv._forecast_frame(synthetic_openmeteo(), calibrate=False)
+        cutoff = START.subtract(days=1, hours=2)
+        readings = pd.concat(
+            [
+                _unaligned_meter_series(frame, 0.8, START.subtract(days=6), cutoff, 15),
+                _unaligned_meter_series(frame, 0.8, cutoff, START, 60),
+            ]
+        )
+        await _feed_meters(pv, {"pv_meter": readings})
+        period = await pv._pv_measurement_window()
+        assert period is not None
+        expected_fit = await pv._fit_calibration(frame, period)
+        expected_snow = await pv._snow_observations(frame, period)
+        assert expected_fit is not None and expected_snow[0]
+
+        integrate = energy._integrate_energy_segments
+
+        def fail_one_grid(*args: Any) -> list[energy.EnergyInterval]:
+            if args[4] == failed_step:
+                raise ValueError("Integration failed for one grid")
+            return integrate(*args)
+
+        with patch.object(energy, "_integrate_energy_segments", fail_one_grid):
+            calibration, snow = await pv._shared_meter_grids(frame, period)
+            fit = await pv._fit_calibration(frame, period, calibration)
+            observations = await pv._snow_observations(frame, period, snow)
+
+        if failed_step == 900:
+            assert fit is None
+            assert observations == expected_snow
+        else:
+            assert observations == ([], None)
+            assert fit is not None
+            assert fit[0] == expected_fit[0]
+            np.testing.assert_array_equal(fit[1], expected_fit[1])
+
+    async def test_shared_conversion_failure(
+        self, pvforecast_instance: PVForecastAkkudoktorLocal, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A failed shared read keeps both existing fallbacks without retrying."""
+        pv = pvforecast_instance
+        pv.config.pvforecast.akkudoktor = _calibration_settings(snow_enabled=True)
+        await _feed_meters(
+            pv,
+            {
+                "pv_meter": pd.Series(
+                    [0.0, 1.0], index=pd.DatetimeIndex([START.subtract(hours=1), START])
+                )
+            },
+        )
+        data = synthetic_openmeteo()
+        with (
+            patch.object(
+                type(get_measurement()),
+                "cumulative_meter_intervals",
+                side_effect=ValueError("broken meter"),
+            ) as read,
+            caplog.at_level("ERROR"),
+        ):
+            result = await pv._forecast_frame(data)
+        read.assert_awaited_once()
+        assert "calibration: PV meter energy conversion failed" in caplog.text
+        assert "snow feedback: PV meter energy conversion failed" in caplog.text
+        raw = await pv._forecast_frame(data, calibrate=False)
+        np.testing.assert_array_equal(result["ac_power"], raw["ac_power"])
+
+    @pytest.mark.parametrize(
+        ("older", "recent", "reads"), [(15, 60, 1), (60, 15, 1), (60, 60, 0)]
+    )
+    async def test_model_only_covers_quarters(
+        self, pvforecast_instance: PVForecastAkkudoktorLocal, older: int, recent: int, reads: int
+    ) -> None:
+        """Only grids with whole slots after the first model row trigger a read."""
+        pv = pvforecast_instance
+        pv.config.pvforecast.akkudoktor = _calibration_settings(
+            snow_enabled=True, snow_lookback_days=1
+        )
+        end = WINDOW_START.add(minutes=45)
+        cutoff = end.subtract(days=1)
+        early = pd.date_range(end.subtract(days=7), cutoff, freq=f"{older}min", inclusive="left")
+        stamps = early.append(pd.date_range(cutoff, end, freq=f"{recent}min"))
+        await _feed_meters(pv, {"pv_meter": pd.Series(np.arange(len(stamps)), index=stamps)})
+        meter = get_measurement()
+        with (
+            patch.object(type(meter), "meter_energy_kwh", wraps=meter.meter_energy_kwh) as one,
+            patch.object(type(meter), "cumulative_meter_intervals") as both,
+        ):
+            await pv._forecast_frame(synthetic_openmeteo())
+        both.assert_not_awaited()
+        assert one.await_count == reads
