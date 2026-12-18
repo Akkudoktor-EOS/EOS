@@ -84,6 +84,8 @@ export interface DeviceSnapshot extends Omit<CarSnapshot, 'live' | 'display' | '
   readonly upcoming_plan?: Readonly<Partial<Record<'battery' | 'car', readonly { readonly time: string; readonly mode: string }[]>>>
   readonly pv_forecast_totals?: readonly PvForecastTotal[]
   readonly features?: Readonly<Record<string, boolean>>
+  /** Devices of the storage plugin's site; a count of 0 says that no storage is set up (backend `storage_absent`). */
+  readonly battery_group?: { readonly battery_count?: number } | null
   readonly vehicle_forecast_source?: string | null
   readonly appliances?: readonly Appliance[]
   readonly appliances_status?: 'unreadable' | 'unsupported' | 'unconfirmed' | null

@@ -940,4 +940,89 @@ describe('EOS plan: price band, heat pump band and range', () => {
     expect(bandIds()).toEqual([])
     expect(text('#plan-panel > .footnote')).toBe(messages['plan.no_valid'])
   })
+
+  it('says that EOS has planned when there is nothing to switch yet, keeps the link and offers no range', async () => {
+    // A fresh installation: EOS answers with a valid plan without any instruction; no storage, vehicle or heat pump is set up.
+    // The forecast overview carries a battery plan for three days all the same.
+    const fresh = () => base({ features: { car: false, heat: false }, eos_status: 'plan_available', forecast: priceRows(0, 24) })
+    for (const code of ['de', 'en'] as const) {
+      reset()
+      const { text, messages } = open({ ...fresh(), battery_group: { battery_count: 0 } }, code, undefined, forecastOverview())
+      await flush()
+      expect(text('#plan-panel > .footnote')).toBe(messages['plan.nothing_to_switch'])
+      expect(text('#plan-panel .plan-link')).toBe(messages['plan.appliances_link'])
+      expect(root.querySelector('#plan-panel .plan-link')?.getAttribute('href')).toBe('#appliances')
+      expect(bandIds()).toEqual([])
+      expect(root.querySelector('#plan-panel .plan-ranges')).toBeNull()
+    }
+    // The same without any word about the storage: no plan of the storage, so nothing to choose from either.
+    reset()
+    open(fresh(), 'de', undefined, forecastOverview())
+    await flush()
+    expect(root.querySelector('#plan-panel .plan-ranges')).toBeNull()
+  })
+
+  it('keeps saying that there is no valid plan unless EOS reports one', async () => {
+    for (const status of ['no_plan', 'fetch_failed', 'updating', undefined]) {
+      reset()
+      const { text, messages } = open(base({ features: { car: false, heat: false }, eos_status: status, battery_group: { battery_count: 0 } }), 'de', undefined, forecastOverview())
+      await flush()
+      expect(text('#plan-panel > .footnote')).toBe(messages['plan.no_valid'])
+    }
+  })
+
+  it('leaves the storage out of the plan while none is set up, and keeps it where one is', async () => {
+    const data = (group: unknown) => ({ ...full(), battery_group: group })
+    open(data({ battery_count: 0 }), 'de', undefined, forecastOverview())
+    await flush()
+    // The car's plan is a plan: its band and the ranges stay, the battery's band goes.
+    expect(bandIds()).toEqual(['price', 'car', 'heat/klima'])
+    expect(root.querySelector('#plan-panel > .footnote')).toBeNull()
+    for (const group of [{ battery_count: 1 }, undefined, null]) {
+      reset()
+      open(data(group), 'de', undefined, forecastOverview())
+      await flush()
+      expect(bandIds()).toEqual(['price', 'battery', 'car', 'heat/klima'])
+      expect(ranges()).toEqual(['12 h', '24 h', '3 Tage'])
+    }
+  })
+})
+
+describe('the overview of an installation without a storage', () => {
+  const layout = [{ id: 'pv_today' }, { id: 'battery' }, { id: 'battery_outlook' }, { id: 'battery_energy', period: 'year' }, { id: 'grid' }, { id: 'flow' }, { id: 'plan' }]
+  const none = { battery_group: { battery_count: 0 } }
+  const titles = () => [...root.querySelectorAll('.overview-kpis > div > :first-child')].map(item => item.textContent)
+  const items = () => [...root.querySelectorAll<HTMLElement>('[data-item]')].map(item => item.dataset['item'])
+  const data = (values: Record<string, unknown> = {}) => base({ pv_today_kwh: 3, overview: { layout, default: layout, consumers: [{ key: 'total' }] }, ...values })
+
+  it('shows no storage card, no storage node in the flow and no storage band in the plan', async () => {
+    const { messages, node } = open(data(none), 'de')
+    await flush()
+    expect(titles()).toEqual([messages['metric.pv_today'], messages['metric.grid_connection']])
+    expect(root.textContent).not.toContain(messages['overview.kind_battery_outlook'])
+    expect(node('battery')).toBeNull()
+    expect(node('solar')).not.toBeNull()
+    expect(node('grid')).not.toBeNull()
+    expect(root.querySelector('#plan-panel [data-band="battery"]')).toBeNull()
+  })
+
+  it('shows the storage card and node as before while a storage exists or the site says nothing', async () => {
+    for (const group of [{ battery_count: 1 }, { battery_count: 2 }, null, undefined]) {
+      reset()
+      const { messages, node } = open(data({ battery_group: group, mode_timeline: { battery: [{ start: NOW, end: NOW + 4 * HOUR, mode: 'FORCED_CHARGE', kind: 'plan', effect: 'charge_grid' }] } }), 'de')
+      await flush()
+      expect(titles()).toEqual([messages['metric.pv_today'], messages['node.battery'], messages['overview.kind_battery_outlook'], 'Aus Akku dieses Jahr', messages['metric.grid_connection']])
+      expect(node('battery')).not.toBeNull()
+      expect(root.querySelector('#plan-panel [data-band="battery"]')).not.toBeNull()
+    }
+  })
+
+  it('still lists the storage tiles in the arrangement mode, so they can be moved or removed', async () => {
+    const page = open(data(none), 'de', (async () => ({})) as BackendRequest)
+    await page.edit(true)
+    expect(items()).toEqual(['pv_today::', 'battery::', 'battery_outlook::', 'battery_energy:year:', 'grid::', 'flow::', 'plan::'])
+    await page.edit(false)
+    expect(items()).toEqual([])
+    expect(root.querySelector('.node[data-node="battery"]')).toBeNull()
+  })
 })

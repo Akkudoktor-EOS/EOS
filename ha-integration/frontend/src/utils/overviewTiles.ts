@@ -4,7 +4,7 @@
  */
 import type { Host } from '@/types/host'
 import type { ConsumerOption, ItemKind, OverviewItem, OverviewSnapshot, TilePeriod, TileValue } from '@/types/overview'
-import type { Card } from '@/utils/devicePage'
+import { storageAbsent, type Card } from '@/utils/devicePage'
 import { isNumber, type Format } from '@/utils/format'
 import type { PlanOverview } from '@/utils/planOverview'
 
@@ -23,6 +23,11 @@ export const TILE_PERIODS: Readonly<Partial<Record<ItemKind, readonly TilePeriod
 export const periodsOf = (kind: ItemKind): readonly TilePeriod[] => TILE_PERIODS[kind] ?? PERIODS
 /** Same limit as the backend. */
 export const MAX_ITEMS = 24
+
+/** Tiles that are about the storage; they stay out of the page while no storage is set up. */
+export const STORAGE_TILES: readonly ItemKind[] = ['battery', 'battery_outlook', 'battery_energy', 'battery_cost']
+/** Whether the page leaves the tile out: it shows only what exists. The arrangement mode lists every tile. */
+export const tileHidden = (item: OverviewItem, snapshot: OverviewSnapshot) => STORAGE_TILES.includes(item.id) && storageAbsent(snapshot)
 
 /** The previous start page; shown when the snapshot carries no layout. */
 export const DEFAULT_LAYOUT: readonly OverviewItem[] = [

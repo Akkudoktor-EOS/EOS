@@ -246,7 +246,9 @@ describe('Forecasts view', () => {
   it('names an EOS without the overview and an unreachable EOS, and shows no tabs then', async () => {
     const unsupported = open({ request: vi.fn(async () => ({ status: 'unsupported', overview: null, fetched_at: null })) as unknown as BackendRequest })
     await flush()
-    expect(unsupported.text('p[role=status]')).toContain('Dieses EOS liefert die Prognoseübersicht noch nicht')
+    expect(unsupported.text('p[role=status]')).toBe('Diese Seite braucht eine neuere EOS-Version. Alles andere in der Energiezentrale funktioniert auch ohne sie.')
+    // Plain words for laypeople: no address of an endpoint, no version number that is not released yet.
+    expect(unsupported.text('p[role=status]')).not.toMatch(/\/v1|endpoint|Endpunkt|\d\.\d/i)
     expect(root.querySelector('.fc-choice')).toBeNull()
     unsupported.view.close()
 

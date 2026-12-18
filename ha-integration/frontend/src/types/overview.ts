@@ -22,6 +22,8 @@ export interface OverviewSnapshot extends DeviceSnapshot {
   readonly node_problems?: Readonly<Record<string, 'error' | 'warning'>>
   readonly heat_load_configured?: boolean
   readonly battery_low?: boolean
+  /** EOS status of the backend; "plan_available" also holds for a valid plan without any instruction. */
+  readonly eos_status?: string
   readonly plan_events?: readonly PlanEvent[]
   readonly pv_daily_forecast?: readonly { readonly kwh?: number | null }[]
   readonly weather?: WeatherNow

@@ -33,8 +33,12 @@ const NODES: readonly (readonly [DeviceKey, string])[] = [
 ]
 const VEHICLE_FORECASTS = new Set(['eos', 'pv_estimate', 'fast_estimate', 'constant', 'unavailable'])
 
-/** Car and heat pump can be switched off; their pages and figures then disappear. */
-export const consumerEnabled = (snapshot: DeviceSnapshot, key: string) => !['car', 'heat'].includes(key) || snapshot.features?.[key] !== false
+/** The device list names no storage (same rule as the backend's `storage_absent`); a site that says nothing has one. */
+export const storageAbsent = (snapshot: DeviceSnapshot) => snapshot.battery_group?.battery_count === 0
+
+/** Car and heat pump can be switched off, and without a storage there is no storage: their pages and figures then disappear. */
+export const consumerEnabled = (snapshot: DeviceSnapshot, key: string) =>
+  key === 'battery' ? !storageAbsent(snapshot) : !['car', 'heat'].includes(key) || snapshot.features?.[key] !== false
 
 /** Name of the vehicle in texts such as "{vehicle} & Wallbox" (the panel's default name without one). */
 export const vehicleName = (snapshot: DeviceSnapshot) => snapshot.vehicle_name || 'E-Auto'

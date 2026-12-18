@@ -27,10 +27,14 @@ watch(area, element => {
 onBeforeUnmount(() => observer?.disconnect())
 
 const overview = computed(() => forecast.data.value?.overview ?? null)
-const ranges = computed(() => plan.ranges(snapshot.value, now.value, overview.value))
+const offered = computed(() => plan.ranges(snapshot.value, now.value, overview.value))
 // A range the plan does not offer falls back to the longest shorter one, and to the usual 24 hours.
-const range = computed(() => [...ranges.value].reverse().find(hours => hours <= planRange.value) ?? PLAN_DEFAULT)
+const range = computed(() => [...offered.value].reverse().find(hours => hours <= planRange.value) ?? PLAN_DEFAULT)
 const view = computed(() => plan.bands(snapshot.value, now.value, width.value, range.value, overview.value))
+// Only a plan that holds something to switch has ranges to choose from.
+const ranges = computed(() => (view.value?.valid ? offered.value : []))
+// EOS may have planned although nothing is set up that the plan could switch.
+const planned = computed(() => snapshot.value.eos_status === 'plan_available')
 const events = computed(() => plan.events(snapshot.value))
 const selected = ref<string | null>(null)
 const detail = computed(() => (selected.value ? view.value?.info.get(selected.value) : undefined) ?? t('plan.track_hint'))
@@ -136,7 +140,7 @@ const toggled = (event: Event) => { open.value = (event.target as HTMLDetailsEle
       </div>
     </div>
     <p v-if="view?.outlook" class="footnote plan-outlook-note">{{ t('plan.outlook_note') }}</p>
-    <p v-if="!view?.valid" class="footnote">{{ t('plan.no_valid') }}</p>
+    <p v-if="!view?.valid" class="footnote">{{ t(planned ? 'plan.nothing_to_switch' : 'plan.no_valid') }}</p>
     <p class="mode-detail" aria-live="polite">{{ detail }}</p>
     <details class="next-details" :open="open" @toggle="toggled">
       <summary class="list-title"><span>{{ t('plan.what_next') }}</span><span v-if="events.length" class="tag">{{ events.length }}</span></summary>

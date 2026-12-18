@@ -236,8 +236,10 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
   function reach(snapshot: OverviewSnapshot, now: number, overview: ForecastOverview | null): number {
     const timeline = snapshot.mode_timeline
     let end = now
-    for (const row of [...plannedRows(timeline?.battery), ...plannedRows(timeline?.car)]) end = Math.max(end, row.end)
-    for (const row of outlookModes(overview, outlookStart(snapshot, now))) if (row.mode) end = Math.max(end, row.end)
+    // Without a storage there is no battery plan, however the forecast overview fills its modes.
+    const storage = consumerEnabled(snapshot, 'battery')
+    for (const row of [...(storage ? plannedRows(timeline?.battery) : []), ...plannedRows(timeline?.car)]) end = Math.max(end, row.end)
+    if (storage) for (const row of outlookModes(overview, outlookStart(snapshot, now))) if (row.mode) end = Math.max(end, row.end)
     for (const zone of heatZones(snapshot, overview)) end = Math.max(end, intervals(zone.power_planned ?? []).at(-1)?.end ?? end)
     return end
   }
@@ -385,11 +387,12 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
           : [{ id: 'car', name: vehicleName(snapshot), href: '#car', rows: snapshot.mode_timeline?.car }]
         : []
       const planned = (rows: readonly ModeInterval[] | undefined) => (rows ?? []).some(row => row.kind === 'plan' && row.mode && row.mode !== 'DISCONNECTED')
-      const battery = snapshot.mode_timeline?.battery
+      const storage = consumerEnabled(snapshot, 'battery')
+      const battery = storage ? snapshot.mode_timeline?.battery : undefined
       // The battery plan goes on with the forecast overview where the backend's plan ends.
       const batteryRows = [...(battery ?? []), ...(battery ? outlookModes(overview, outlookStart(snapshot, now)) : [])]
       const own = [
-        { id: 'battery', name: t('device.battery'), icon: 'battery', href: '#battery', rows: batteryRows },
+        ...(storage ? [{ id: 'battery', name: t('device.battery'), icon: 'battery', href: '#battery', rows: batteryRows }] : []),
         ...cars.map(car => ({ ...car, icon: 'car' })),
       ]
       const appliances = (snapshot.appliances ?? []).map(item => ({ id: `appliance/${item.id}`, name: item.name, icon: item.kind, href: '#appliances', rows: item.mode_timeline }))

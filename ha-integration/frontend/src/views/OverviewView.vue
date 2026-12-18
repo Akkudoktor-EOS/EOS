@@ -7,7 +7,7 @@ import { useLayoutDraft } from '@/composables/useLayoutDraft'
 import { useOverviewStore } from '@/stores/overview'
 import type { OverviewItem, OverviewLayoutData, TileValue } from '@/types/overview'
 import type { Card } from '@/utils/devicePage'
-import { createOverviewTiles, DEFAULT_LAYOUT, isBlock, needsReports, tileKey } from '@/utils/overviewTiles'
+import { createOverviewTiles, DEFAULT_LAYOUT, isBlock, needsReports, tileHidden, tileKey } from '@/utils/overviewTiles'
 
 /**
  * Start page in the stored order: tiles of one fixed size fill the key-figure grid, energy flow
@@ -85,6 +85,7 @@ const groups = computed<readonly Group[]>(() => {
       else result.push({ kind: 'blocks', key: `blocks-${result.length}`, entries: [entry] })
       return
     }
+    if (!props.edit && tileHidden(item, snapshot.value)) return
     const card = tiles.card(item, snapshot.value, values.value, waiting.value && !(entry.key in values.value))
     if (last?.kind === 'tiles') result[result.length - 1] = { ...last, entries: [...last.entries, { ...entry, card }] }
     else result.push({ kind: 'tiles', key: `tiles-${result.length}`, entries: [{ ...entry, card }] })
