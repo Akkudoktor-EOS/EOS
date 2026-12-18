@@ -1,6 +1,6 @@
 /** Backend-shaped answer of the `forecast_overview` action for 2026-12-17 14:30 in Berlin (a Thursday). */
 import type { PanelSnapshot } from '@/types/host'
-import type { ForecastAnswer, ForecastOverview, Point } from '@/types/forecasts'
+import type { ForecastAnswer, ForecastOverview, PlanValue, Point } from '@/types/forecasts'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -174,4 +174,22 @@ export function minimalOverview(values: Partial<ForecastOverview> = {}): Forecas
 
 export function answer(values: Partial<ForecastAnswer> = {}): ForecastAnswer {
   return { status: 'available', overview: overview(), fetched_at: new Date(NOW - 60_000).toISOString(), ...values }
+}
+
+/**
+ * What EOS credits for the battery left at the end of the plan: invented, a curve of five intervals whose worth falls
+ * from 30 to 6 ct/kWh, 3.2 kWh left (so the worth of the next kWh is 12 ct) and parts of the objective that add up:
+ * 1.25 - 0.87 + 0.05 = 0.43 EUR.
+ */
+export function planValue(values: Partial<PlanValue> = {}): PlanValue {
+  return {
+    terminal: {
+      battery_energy_wh: 3200,
+      credited_euro: 0.87,
+      control_horizon_hours: 48,
+      curve: { energy_wh: [0, 1000, 2000, 3000, 4000, 5000], marginal_euro_per_kwh: [0.3, 0.24, 0.18, 0.12, 0.06] },
+    },
+    objective: { balance_eur: 1.25, terminal_value_eur: 0.87, vehicle_value_eur: 0, heat_terminal_eur: 0.05, comfort_penalty_eur: 0, total_eur: 0.43 },
+    ...values,
+  }
 }

@@ -440,12 +440,15 @@
 #eos-energy-design .appliance-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;max-width:380px;}
 @media(max-width:760px){#eos-energy-design .appliance-card {grid-template-columns:auto minmax(0,1fr);} #eos-energy-design .appliance-actions {grid-column:1/-1;justify-content:flex-start;max-width:none;}}
 #eos-energy-design .list-title {font-size:14px;margin:14px 0 2px;}
-#eos-energy-design .next-details > summary {cursor:pointer;display:flex;align-items:center;gap:8px;min-height:44px;font-weight:700;list-style:none;}
-#eos-energy-design .next-details > summary::-webkit-details-marker {display:none;}
-#eos-energy-design .next-details > summary::before {content:'';width:7px;height:7px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:rotate(-45deg);transition:transform .15s;margin:0 4px 0 2px;}
-#eos-energy-design .next-details[open] > summary::before {transform:rotate(45deg);}
-#eos-energy-design .next-details > summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px;border-radius:6px;}
-#eos-energy-design .next-details > summary .tag {font-weight:600;}
+#eos-energy-design :is(.next-details,.cost-details) > summary {cursor:pointer;display:flex;align-items:center;gap:8px;min-height:44px;font-weight:700;list-style:none;}
+#eos-energy-design :is(.next-details,.cost-details) > summary::-webkit-details-marker {display:none;}
+#eos-energy-design :is(.next-details,.cost-details) > summary::before {content:'';width:7px;height:7px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:rotate(-45deg);transition:transform .15s;margin:0 4px 0 2px;}
+#eos-energy-design :is(.next-details,.cost-details)[open] > summary::before {transform:rotate(45deg);}
+#eos-energy-design :is(.next-details,.cost-details) > summary:focus-visible {outline:2px solid var(--accent);outline-offset:2px;border-radius:6px;}
+#eos-energy-design :is(.next-details,.cost-details) > summary .tag {font-weight:600;}
+#eos-energy-design .cost-details .list .row.total {font-weight:700;}
+#eos-energy-design .cost-details .list .row .tag {font-variant-numeric:tabular-nums;white-space:nowrap;}
+#eos-energy-design .cost-details .list > .footnote {margin:0 0 6px;}
 @media(max-width:640px){
   #eos-energy-design .node {--orb:44px;}
   #eos-energy-design .node > strong {font-size:15px;}

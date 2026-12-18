@@ -213,8 +213,37 @@ export interface ForecastOverview {
   readonly notes?: readonly ForecastNote[]
 }
 
+/**
+ * What the planning credited for the energy left in the battery at the end of the plan: the worth of the next
+ * kWh over the charge (one value per interval between two points of `energy_wh`, so one value fewer).
+ */
+export interface TerminalValue {
+  /** Charge the plan leaves in the battery at its end [Wh]. */
+  readonly battery_energy_wh: number
+  /** What the plan credited for that charge [EUR]. */
+  readonly credited_euro: number
+  readonly control_horizon_hours?: number | null
+  readonly curve: {
+    /** Ascending breakpoints of the charge [Wh]. */
+    readonly energy_wh: readonly number[]
+    /** Worth of the next kWh in each interval [EUR/kWh]. */
+    readonly marginal_euro_per_kwh: readonly number[]
+  }
+}
+
+/** The parts of the objective of the plan in EUR by name, e.g. `balance_eur`; a credit is a positive number too. */
+export type ObjectiveParts = Readonly<Record<string, number>>
+
+/** Null parts when EOS has none (no battery, an optimizer without the figures). */
+export interface PlanValue {
+  readonly terminal?: TerminalValue | null
+  readonly objective?: ObjectiveParts | null
+}
+
 export interface ForecastAnswer {
   readonly status: string
   readonly overview: ForecastOverview | null
   readonly fetched_at: string | null
+  /** Only with an overview, and null when EOS has no figures of the plan. */
+  readonly plan_value?: PlanValue | null
 }

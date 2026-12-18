@@ -7,6 +7,7 @@ import { hostOf, mountOverview } from '@/test/mount'
 import { backend } from '@/test/backend'
 import { flush, languagePack, testContext } from '@/test/host'
 import type { BackendRequest, PanelSnapshot } from '@/types/host'
+import { planValue } from '@/test/fixtures/forecasts'
 
 const NOW = Date.parse('2026-11-11T12:00:00Z')
 const HOUR = 3_600_000
@@ -917,6 +918,65 @@ describe('EOS plan: price band, heat pump band and range', () => {
     await flush()
     expect(bandIds()).toEqual(['price', 'battery', 'car'])
     expect(ranges()).toEqual(['12 h', '24 h'])
+  })
+
+  describe('cost split under the plan', () => {
+    const withParts = (parts: unknown) => ({ ...forecastOverview(), plan_value: parts })
+    const rows = () => [...root.querySelectorAll('#plan-panel [data-cost-row]')].map(row => [...row.children].map(cell => cell.textContent?.replace(/\s+/g, ' ').trim()))
+    const fold = () => root.querySelector<HTMLDetailsElement>('#plan-panel [data-cost]')
+
+    it('folds what the objective is made of, in plain words and without the parts that are zero', async () => {
+      localStorage.clear()
+      const { messages } = open(full(), 'de', undefined, withParts(planValue()))
+      await flush()
+      expect(fold()?.open).toBe(false)
+      expect(fold()?.querySelector('summary')?.textContent?.trim()).toBe('Wie setzt sich das zusammen?')
+      expect(fold()?.querySelector('.footnote')?.textContent).toBe(messages['plan.cost_intro'])
+      expect(rows()).toEqual([
+        ['Stromkosten im Planzeitraum', '+1,25 €'],
+        ['Gutschrift für die Restladung im Akku', '−0,87 €'],
+        ['Zuschlag für weniger Wärme im Haus am Planende', '+0,05 €'],
+        ['Summe, die der Plan klein hält', '0,43 €'],
+      ])
+      expect(fold()?.querySelector('[data-cost-row="total_eur"]')?.classList.contains('total')).toBe(true)
+      // Opening it is not remembered: the plan stays as calm as it was.
+      fold()!.open = true
+      fold()!.dispatchEvent(new Event('toggle'))
+      await flush()
+      expect(localStorage.length).toBe(0)
+    })
+
+    it('does not touch the list of what happens next', async () => {
+      open(full(), 'de', undefined, withParts(planValue()))
+      await flush()
+      expect(root.querySelectorAll('#plan-panel .next-details')).toHaveLength(1)
+      expect(root.querySelector('#plan-panel .next-details')?.hasAttribute('data-cost')).toBe(false)
+    })
+
+    it('is absent without parts, with parts that are all zero and while EOS has no overview', async () => {
+      open(full(), 'de', undefined, forecastOverview())
+      await flush()
+      expect(fold()).toBeNull()
+      reset()
+      open(full(), 'de', undefined, withParts({ terminal: null, objective: { balance_eur: 0, terminal_value_eur: 0, total_eur: 0 } }))
+      await flush()
+      expect(fold()).toBeNull()
+      reset()
+      open(full(), 'de', undefined, withParts(null))
+      await flush()
+      expect(fold()).toBeNull()
+      reset()
+      open(full(), 'de', undefined, { status: 'unavailable', overview: null, fetched_at: null })
+      await flush()
+      expect(fold()).toBeNull()
+    })
+
+    it('reads the names from the English pack', async () => {
+      open(full(), 'en', undefined, withParts(planValue()))
+      await flush()
+      expect(fold()?.querySelector('summary')?.textContent?.trim()).toBe('How does this add up?')
+      expect(rows()[1]).toEqual(['Credit for the charge left in the battery', '−€0.87'])
+    })
   })
 
   it('lets the overview and the Forecasts page use one loader, so EOS is asked once for both', () => {

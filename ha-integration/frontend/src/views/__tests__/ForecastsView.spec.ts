@@ -3,7 +3,7 @@ import type { BackendRequest } from '@/types/host'
 import { flush, testContext, type TestContext } from '@/test/host'
 import { mountForecasts } from '@/test/mount'
 import { RELOAD_MS } from '@/composables/useForecastOverview'
-import { answer, minimalOverview, NOW, overview, snapshot, TODAY } from '@/test/fixtures/forecasts'
+import { answer, minimalOverview, NOW, overview, planValue, snapshot, TODAY } from '@/test/fixtures/forecasts'
 
 const HOUR = 3_600_000
 
@@ -622,6 +622,77 @@ describe('Forecasts view', () => {
       await flush()
       expect(all('.fc-choice:first-of-type button')).toEqual(['Übersicht', 'PV'])
       expect(greyed()).toEqual([])
+    })
+  })
+
+  describe('worth of the battery at the end of the plan', () => {
+    const CARD = '[data-card="terminal-value"]'
+    const cardTitles = (all: (selector: string) => string[]) => all('.fc-card h3')
+
+    it('adds a card after the battery card and a figure to the overview, with the curve over the charge', async () => {
+      const { all, text } = open({ request: serve(answer({ plan_value: planValue() })) })
+      await flush()
+      expect(cardTitles(all)).toEqual(['Strompreis', 'PV-Erzeugung', 'Verbrauch', 'Akku und Plan', 'Restwert der Akkuladung', 'Wetter', 'Heizung'])
+      expect(text(`${CARD} [data-chip]`)).toBe('12 ct/kWh')
+      expect(text(`${CARD} [data-sentence]`)).toBe('Am Planende bleiben 3,2 kWh im Akku. Die nächste kWh wäre dann 12 ct wert.')
+      expect(text(`${CARD} [data-note]`)).toContain('je voller der Akku am Planende ist')
+      expect(all(`${CARD} .forecast-axis span`)).toEqual(['0 ct', '10 ct', '20 ct', '30 ct'])
+      expect(all(`${CARD} .forecast-hours span`)).toEqual(['0', '2', '4'])
+      expect(text(`${CARD} .forecast-days`)).toBe('Restladung im Akku in kWh · Wert der nächsten kWh in ct/kWh')
+      expect(all(`${CARD} [data-mark]`)).toEqual(['12 ct/kWh bei 3,2 kWh'])
+      expect(all(`${CARD} .series-legend span`)).toEqual(['Wert der nächsten kWh', 'Restladung am Planende'])
+      expect(root.querySelectorAll(`${CARD} path.curve`)).toHaveLength(1)
+      expect(root.querySelectorAll(`${CARD} line.marker`)).toHaveLength(1)
+      expect(text('.kpis')).toContain('Wert der Restladung am Planende')
+      expect(text('.kpis')).toContain('3,2 kWh bleiben im Akku, die nächste kWh ist 12 ct wert')
+      expect(all('.kpis > div:last-child strong')[0]).toMatch(/^0,87\s€$/)
+    })
+
+    it('is shown on the battery tab too, and not on the others', async () => {
+      const { all } = open({ request: serve(answer({ plan_value: planValue() })) })
+      await flush()
+      await show('battery')
+      expect(root.querySelectorAll(CARD)).toHaveLength(1)
+      expect(all('.kpis small')).toContain('Wert der Restladung am Planende')
+      await show('pv')
+      expect(root.querySelector(CARD)).toBeNull()
+      expect(all('.kpis small')).not.toContain('Wert der Restladung am Planende')
+    })
+
+    it.each([
+      ['without figures', () => answer()],
+      ['with null figures', () => answer({ plan_value: null })],
+      ['with empty figures', () => answer({ plan_value: {} })],
+      ['without a battery (no terminal value)', () => answer({ plan_value: planValue({ terminal: null }) })],
+      ['with only the parts of the objective', () => answer({ plan_value: { objective: { balance_eur: 1, total_eur: 1 } } })],
+    ])('stays away %s', async (_name, data) => {
+      const { all, text } = open({ request: serve(data()) })
+      await flush()
+      expect(root.querySelector(CARD)).toBeNull()
+      expect(cardTitles(all)).toEqual(['Strompreis', 'PV-Erzeugung', 'Verbrauch', 'Akku und Plan', 'Wetter', 'Heizung'])
+      expect(text('.kpis')).not.toContain('Restladung')
+    })
+
+    it('comes last when the overview has no battery card', async () => {
+      const { all } = open({ request: serve(answer({ overview: overview({ battery: null }), plan_value: planValue() })) })
+      await flush()
+      expect(cardTitles(all)).toEqual(['Strompreis', 'PV-Erzeugung', 'Verbrauch', 'Wetter', 'Heizung', 'Restwert der Akkuladung'])
+    })
+
+    it('leaves out the sentence about a fuller battery where the curve does not fall', async () => {
+      const terminal = { ...planValue().terminal!, curve: { energy_wh: [0, 1000, 2000], marginal_euro_per_kwh: [0.1, 0.2] } }
+      const { text } = open({ request: serve(answer({ plan_value: planValue({ terminal }) })) })
+      await flush()
+      expect(root.querySelector(`${CARD} [data-note]`)).toBeNull()
+      expect(text(`${CARD} [data-sentence]`)).toContain('Die nächste kWh wäre dann')
+    })
+
+    it('reads the English pack', async () => {
+      const { text } = open({ code: 'en', request: serve(answer({ plan_value: planValue() })) })
+      await flush()
+      expect(text(`${CARD} h3`)).toBe('Value of the battery charge left')
+      expect(text(`${CARD} [data-mark]`)).toBe('12 ct/kWh at 3.2 kWh')
+      expect(text('.kpis')).toContain('Value of the charge left at the end of the plan')
     })
   })
 

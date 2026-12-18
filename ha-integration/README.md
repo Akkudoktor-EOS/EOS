@@ -227,6 +227,20 @@ Einheit; die Einheit nennt dann die Legende. Beim Akku zeigen farbige Abschnitte
 mit PV geladen wird, und der Satz nennt den nächsten Block, in dem der Plan aus dem Netz lädt. Eine Karte
 erscheint nur, wenn EOS Daten dafür hat; die Diagramme der Reiter bleiben unverändert.
 
+Mit einem Akku in EOS (Optimierer OHMRAKEL42, ab EOS 0.4.1) zeigt die Übersicht und der Reiter Akku außerdem die
+Karte **Restwert der Akkuladung**: Am Planende bleibt Strom im Akku, und der ist nicht wertlos, weil er später den
+Netzbezug ersetzt. Die Karte zeigt, was die nächste kWh im Akku wert ist (ct/kWh), aufgetragen über der Restladung
+in kWh, mit einer Markierung bei der Ladung, die der Plan am Ende übrig lässt, und erklärt in einem Satz, warum
+ein voller Akku je kWh weniger wert ist. Der Gesamtwert steht als Kennzahl „Wert der Restladung am Planende“
+daneben. Ohne Akku oder bei einem EOS ohne diese Angaben gibt es weder Karte noch Kennzahl.
+
+In der Übersicht steht unter „Was passiert wann?“ eine eingeklappte Liste **Wie setzt sich das zusammen?**: Sie
+zeigt, woraus EOS den Wert des Plans rechnet, in einfachen Worten und ohne die Teile, die null sind: Stromkosten
+im Planzeitraum, Gutschriften (etwa für die Restladung im Akku, mit Minus) und Zuschläge (etwa für ein
+verfehltes Ladeziel des Autos). Gutschriften und Zuschläge sind Rechengrößen, die den Plan steuern, kein Geld,
+das fließt. Teile, die diese Version noch nicht benennt, stehen gesammelt als „Weitere Teile“, damit die Zeilen
+zur Summe passen.
+
 Die Seite zeigt nur, was das eigene EOS liefert, und braucht nichts Besonderes: Eine Anlage mit nur
 einer PV-Prognose sieht die Übersicht und den PV-Reiter. Bereiche, die EOS nicht hat, bleiben als
 ausgegraute Reiter stehen; ein Klick nennt in einer Zeile den Grund, etwa „In EOS ist kein Akku

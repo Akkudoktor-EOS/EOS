@@ -4,10 +4,12 @@ import DayTable from '@/components/forecasts/DayTable.vue'
 import ForecastCard from '@/components/forecasts/ForecastCard.vue'
 import ForecastChart from '@/components/forecasts/ForecastChart.vue'
 import PriceHeatmap from '@/components/forecasts/PriceHeatmap.vue'
+import ValueCard from '@/components/forecasts/ValueCard.vue'
 import { useHost, useSnapshot } from '@/composables/useHost'
 import { BACK_CHOICES, useForecastsStore } from '@/stores/forecasts'
 import { cardsOf } from '@/utils/forecastCards'
 import { buildTab, tabsOf, windowOf, type TabEntry, type TabKey } from '@/utils/forecastTabs'
+import { valueCard, valueKpi } from '@/utils/planValue'
 
 /**
  * Forecasts, measurements and plans side by side: what EOS expects for PV, load, price, weather,
@@ -32,6 +34,20 @@ const model = computed(() => (overview.value ? buildTab(active.value, labels, ov
 // The overview shows a card per section: price, PV, consumption, battery, weather and heating.
 const cards = computed(() => (overview.value && active.value === 'overview' ? cardsOf(labels, overview.value, back.value) : []))
 const range = computed(() => (overview.value ? windowOf(overview.value, back.value) : null))
+// What the plan credits for the battery left at its end: a card and a figure on the overview and the battery tab, only
+// with a battery and a curve of EOS.
+const plan = computed(() => loader.data.value?.plan_value ?? null)
+const worth = computed(() => (overview.value && (active.value === 'overview' || active.value === 'battery') ? valueCard(labels, plan.value) : null))
+const kpis = computed(() => {
+  const figure = worth.value ? valueKpi(labels, plan.value) : null
+  return [...(model.value?.kpis ?? []), ...(figure ? [figure] : [])]
+})
+// On the overview the card follows the battery card; without one it comes last.
+const split = computed(() => {
+  let index = cards.value.length
+  cards.value.forEach((card, position) => { if (card.id.startsWith('battery')) index = position + 1 })
+  return index
+})
 // The panel replaces its snapshot on every refresh, which moves the "now" line along.
 const now = computed(() => {
   void snapshot.value
@@ -63,19 +79,22 @@ const choose = (days: number) => { back.value = days }
       </div>
     </div>
     <p v-for="(hint, index) in model.hints" :key="index" class="footnote fc-hint" data-hint>{{ hint }}</p>
-    <div v-if="model.kpis.length" class="kpis">
-      <div v-for="item in model.kpis" :key="item.id">
+    <div v-if="kpis.length" class="kpis">
+      <div v-for="item in kpis" :key="item.id">
         <small>{{ item.label }}</small><strong>{{ item.value }}</strong><small>{{ item.note }}</small>
       </div>
     </div>
     <div v-if="cards.length" class="fc-cards">
-      <ForecastCard v-for="card in cards" :key="card.id" :card="card" :start="range.start" :end="range.end" :now="now" />
+      <ForecastCard v-for="card in cards.slice(0, split)" :key="card.id" :card="card" :start="range.start" :end="range.end" :now="now" />
+      <ValueCard v-if="worth && active === 'overview'" :spec="worth" />
+      <ForecastCard v-for="card in cards.slice(split)" :key="card.id" :card="card" :start="range.start" :end="range.end" :now="now" />
     </div>
+    <div v-if="worth && active === 'battery'" class="fc-cards"><ValueCard :spec="worth" /></div>
     <section v-for="chart in model.charts" :key="chart.id" class="plan-panel">
       <ForecastChart :spec="chart" :start="range.start" :end="range.end" :now="now" />
     </section>
     <PriceHeatmap v-if="model.heat" :heat="model.heat" />
     <DayTable v-for="table in model.tables" :key="table.id" :table="table" />
-    <p v-if="!model.kpis.length && !cards.length && !model.charts.length && !model.tables.length && !model.hints.length" class="footnote">{{ host.t('chart.no_data') }}</p>
+    <p v-if="!kpis.length && !cards.length && !model.charts.length && !model.tables.length && !model.hints.length" class="footnote">{{ host.t('chart.no_data') }}</p>
   </template>
 </template>

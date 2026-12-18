@@ -3,13 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import DeviceIcon from '@/components/overview/DeviceIcon.vue'
 import { useOverviewStore } from '@/stores/overview'
 import { consumerEnabled } from '@/utils/devicePage'
+import { createFormat } from '@/utils/format'
+import { costRows } from '@/utils/planValue'
 import { PLAN_DEFAULT, type BandSegment, type PlanRange } from '@/utils/planOverview'
 
 /**
  * "What happens when?": the grid price and one band per device (storage, vehicles, heat pump, appliances) on
  * a common time axis, for the next 24 hours or the range the viewer chooses, and the collapsible list of what
  * happens next. The bands show at once; the heat pump, the prices and the outlook join when the forecast
- * overview of EOS arrives (it takes a while), and without it the panel shows what the snapshot holds.
+ * overview of EOS arrives (it takes a while), and without it the panel shows what the snapshot holds. A folded
+ * list below says what the objective of the plan is made of, once EOS has delivered its parts.
  */
 const { host, snapshot, now, plan, forecast, planRange } = useOverviewStore()
 const { t } = host
@@ -36,6 +39,9 @@ const ranges = computed(() => (view.value?.valid ? offered.value : []))
 // EOS may have planned although nothing is set up that the plan could switch.
 const planned = computed(() => snapshot.value.eos_status === 'plan_available')
 const events = computed(() => plan.events(snapshot.value))
+// The parts of the objective that are not zero; the list stays folded until the viewer opens it.
+const format = createFormat(host, () => overview.value?.timezone ?? snapshot.value.zone)
+const cost = computed(() => costRows({ t, decimal: host.decimal, format, lookup: host.lookup }, forecast.data.value?.plan_value?.objective))
 const selected = ref<string | null>(null)
 const detail = computed(() => (selected.value ? view.value?.info.get(selected.value) : undefined) ?? t('plan.track_hint'))
 const choose = (hours: PlanRange) => { planRange.value = hours }
@@ -150,6 +156,15 @@ const toggled = (event: Event) => { open.value = (event.target as HTMLDetailsEle
           <span class="tag">{{ event.time }}</span>
         </div>
         <p v-if="!events.length" class="footnote">{{ t('status.no_next_mode') }}</p>
+      </div>
+    </details>
+    <details v-if="cost.length" class="cost-details" data-cost>
+      <summary class="list-title"><span>{{ t('plan.cost_title') }}</span></summary>
+      <div class="list">
+        <p class="footnote">{{ t('plan.cost_intro') }}</p>
+        <div v-for="row in cost" :key="row.id" class="row" :class="{ total: row.total }" :data-cost-row="row.id">
+          <span>{{ row.label }}</span><span class="tag">{{ row.text }}</span>
+        </div>
       </div>
     </details>
     <div class="plan-links">

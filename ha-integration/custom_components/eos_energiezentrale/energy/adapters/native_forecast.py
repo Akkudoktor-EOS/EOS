@@ -4,6 +4,7 @@ Unlike the GENETIC compatibility format they cover any number of batteries and v
 absolute slot times and describe plans with a partial discharge limit. No network access here.
 """
 from datetime import timedelta
+import re
 
 from ..sdk.values import instant, number
 
@@ -167,3 +168,52 @@ def native_rows(solution, now, battery=None):
             if row['end'] > now:
                 rows.append({**row, 'time': max(now, row['time']).isoformat(), 'end': row['end'].isoformat()})
     return rows
+
+
+# The value curve of EOS has about a hundred points; a longer list is not what EOS sends.
+MAX_CURVE_POINTS = 1000
+MAX_OBJECTIVE_PARTS = 30
+
+
+def _numbers(values):
+    """A list of finite numbers as floats; None when it is no list, is too long or holds anything else."""
+    if not isinstance(values, list) or len(values) > MAX_CURVE_POINTS:
+        return None
+    result = [number(value) for value in values]
+    return None if None in result else result
+
+
+def _terminal_value(report):
+    """What the planning credited for the battery left at the plan end, with the worth of the next kWh.
+
+    ``curve.marginal_euro_per_kwh`` holds one value per interval between two breakpoints of
+    ``curve.energy_wh``. A report without such a curve is of no use for the diagram and is left out.
+    """
+    curve = report.get('curve') if isinstance(report, dict) else None
+    if not isinstance(curve, dict):
+        return None
+    energy, marginal = _numbers(curve.get('energy_wh')), _numbers(curve.get('marginal_euro_per_kwh'))
+    left, credited = number(report.get('battery_energy_wh')), number(report.get('credited_euro'))
+    if (energy is None or marginal is None or len(energy) < 2 or len(marginal) != len(energy) - 1
+            or energy != sorted(energy) or left is None or credited is None):
+        return None
+    return {'battery_energy_wh': left, 'credited_euro': credited,
+            'control_horizon_hours': number(report.get('control_horizon_hours')),
+            'curve': {'energy_wh': energy, 'marginal_euro_per_kwh': marginal}}
+
+
+def plan_value(solution):
+    """The terminal value and the parts of the objective of a native OHMRAKEL42 answer, or None without either.
+
+    The parts are the keys of ``objective`` that hold a number; the panel names the ones it knows and sums up
+    the rest. The battery path of the tail and the other curves stay behind: the panel does not draw them.
+    """
+    if not is_native(solution):
+        return None
+    terminal = _terminal_value(solution.get('terminal_value'))
+    parts = solution.get('objective')
+    objective = {}
+    for key, value in (parts.items() if isinstance(parts, dict) else ()):
+        if isinstance(key, str) and re.fullmatch(r'[a-z0-9_]{1,60}', key) and number(value) is not None and len(objective) < MAX_OBJECTIVE_PARTS:
+            objective[key] = number(value)
+    return {'terminal': terminal, 'objective': objective} if terminal or objective else None
