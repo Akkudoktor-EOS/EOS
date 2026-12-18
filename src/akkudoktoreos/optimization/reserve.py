@@ -623,8 +623,17 @@ def carry_floor(
     total = before + deviation
     change = _counted(total) - _counted(before)
     if change != 0.0:
+        # Consumption is measured from the lower end of the expected range (a controller may use
+        # the discharge permission), so the spare is the room below that course as well.
         spare = _plan_spare(
-            memory, key, moment, expected, max(previous, unclipped), full_percent, moments
+            memory,
+            key,
+            moment,
+            lower if change > 0.0 else upper,
+            max(previous, unclipped),
+            full_percent,
+            moments,
+            use_permission=change > 0.0,
         )
         unclipped -= math.copysign(max(0.0, abs(change) - spare), change)
     if change > 0.0 and expected < min(previous, memory.soc_percent[0]) - 1e-9:
@@ -649,6 +658,8 @@ def _plan_spare(
     floor_percent: float,
     full_percent: float,
     moments: Optional[Sequence[float]],
+    *,
+    use_permission: bool = False,
 ) -> float:
     """Return how far the last plan stayed above its floor [percent points], 0.0 if it did not.
 
@@ -656,13 +667,16 @@ def _plan_spare(
         memory: The last run.
         key: The running window occurrence.
         moment: Now [s since the epoch].
-        expected_percent: State of charge the last run planned for now [%].
+        expected_percent: State of charge the last run expected for now [%]: the end of its
+            expected range the deviation is measured from.
         floor_percent: Floor the last run used for the occurrence [%]: the unlimited one where
             it carried energy above its plan. After the end of its lowering it used the full
             floor.
         full_percent: Floor of the occurrence from the configuration [%].
         moments: Moments from now on that count (see ``carry_floor``), None for all boundaries
             of the last run.
+        use_permission: Measure from the course with all permitted discharges where it lies
+            below the planned one (consumption), False for the planned course (energy above it).
     """
     until = memory.lowered_until.get(key)
     spare = expected_percent - floor_percent
@@ -672,6 +686,9 @@ def _plan_spare(
         planned = memory.expected_percent(instant)
         if planned is None:
             continue
+        if use_permission:
+            permitted = memory.expected_percent(instant, use_permission=True)
+            planned = planned if permitted is None else min(planned, permitted)
         lowered = until is None or instant < until - 0.5
         spare = min(spare, planned - (floor_percent if lowered else full_percent))
     return max(0.0, spare)

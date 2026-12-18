@@ -261,6 +261,25 @@ class TestCarriedFloor:
         assert carry_floor(used, KEY, 3600.0, 45.0, 50.0, 10.0)[0] == 40.0
         assert carry_floor(used, KEY, 3600.0, 35.0, 50.0, 10.0)[0] == 35.0
 
+    def test_the_spare_of_a_permitted_discharge_is_measured_from_the_lower_course(self) -> None:
+        """The plan holds 60 %, the discharge permission leads to 55 %, the floor is 50 %.
+
+        A controller that uses the permission is expected at 55 %: only 5 points lie between it
+        and the floor, so a reading below 55 % has to lower the floor by all that goes further.
+        The floor must not stay above the measured charge.
+        """
+        memory = ReserveMemory(
+            (0.0, 3600.0, 7200.0),
+            (60.0, 60.0, 60.0),
+            {KEY: 50.0},
+            allowed_soc_percent=(60.0, 55.0, 55.0),
+        )
+        # Inside the expected range: nothing is missing.
+        assert carry_floor(memory, KEY, 3600.0, 57.0, 50.0, 10.0)[0] == pytest.approx(50.0)
+        # 10 and 15 points below the permitted course, 5 of them above the floor.
+        assert carry_floor(memory, KEY, 3600.0, 45.0, 50.0, 10.0)[0] == pytest.approx(45.0)
+        assert carry_floor(memory, KEY, 3600.0, 40.0, 50.0, 10.0)[0] == pytest.approx(40.0)
+
     def test_readings_far_above_the_floor_leave_no_credit_behind(self) -> None:
         """Noisy readings while the plan stays 10 points above the floor, then a real load.
 
