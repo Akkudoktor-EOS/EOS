@@ -23,7 +23,12 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
-from akkudoktoreos.devices.models.inverter import reference_dc_to_ac_efficiency
+from akkudoktoreos.devices.models.inverter import (
+    ac_charge_factor,
+    pack_inverters,
+    reference_dc_to_ac_efficiency,
+    solve_ac_for_charge_dc_energy,
+)
 from akkudoktoreos.optimization.kernel.problem import (
     GridConnection,
     Plan,
@@ -337,21 +342,66 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         return tuple(valued)
 
     @staticmethod
-    def _reserve_efficiencies(problem: PlanningProblem, index: int) -> tuple[float, float]:
+    def _grid_charge_level(problem: PlanningProblem, index: int) -> float:
+        """Return the highest grid charge level of a battery that its inverter can execute.
+
+        A fraction of the rated charge power, as in the simulation (``ac_charge_factor``): the
+        highest charge level, capped by the AC charge limit of the inverter. 0 where the battery
+        cannot charge from the grid: no inverter, an AC charge limit of 0 or an AC to DC
+        efficiency of 0.
+        """
+        unit = problem.batteries[index]
+        top = max((float(rate) for rate in unit.charge_rates), default=0.0)
+        position = next(
+            (
+                position
+                for position, inverter in enumerate(problem.inverters)
+                if inverter.battery_index == index
+            ),
+            None,
+        )
+        if position is None or top <= 0.0:
+            return 0.0
+        fields, _, _ = pack_inverters(problem.inverters)
+        return float(ac_charge_factor(fields, unit.max_charge_power_w, position, top))
+
+    @classmethod
+    def _reserve_efficiencies(cls, problem: PlanningProblem, index: int) -> tuple[float, float]:
         """Return the efficiency of grid energy into a battery and of its energy to the load.
 
         Both count the inverter as the simulation does: grid energy passes the AC to DC
         conversion and the charging losses, stored energy the discharging losses and the DC to
-        AC conversion. The latter depends on the load, so it is read at the reference load
-        (``reference_dc_to_ac_efficiency``), as for the break-even of grid charging
-        (``break_even_unit_cost``). PV surplus is stored without the inverter.
+        AC conversion. Grid energy is counted at the power of a refill, the highest grid charge
+        level the inverter can execute (``_grid_charge_level``), on the efficiency curves where
+        the battery or the inverter has one. Stored energy depends on the load, so it is read at
+        the reference load (``reference_dc_to_ac_efficiency``), as for the break-even of grid
+        charging (``break_even_unit_cost``). PV surplus is stored without the inverter.
         """
         unit = problem.batteries[index]
         inverter = next((item for item in problem.inverters if item.battery_index == index), None)
         if inverter is None:
             return unit.charging_efficiency, unit.discharging_efficiency
+        charging = unit.charging_efficiency
+        conversion = inverter.ac_to_dc_efficiency
+        level = cls._grid_charge_level(problem, index)
+        if level > 0.0:
+            if unit.charging_efficiency_curve is not None:
+                fractions, efficiencies = zip(*unit.charging_efficiency_curve)
+                charging = float(np.interp(level, fractions, efficiencies))
+            curve = inverter.ac_to_dc_efficiency_curve
+            if curve is not None and unit.max_charge_power_w > 0.0:
+                # The DC energy of one hour at the level and the AC energy drawn for it.
+                _, curve_x, curve_y = pack_inverters((inverter,))
+                dc_wh = unit.max_charge_power_w * level
+                ac_wh = float(
+                    solve_ac_for_charge_dc_energy(
+                        curve_x, curve_y, 0, len(curve), dc_wh, inverter.max_power_w
+                    )
+                )
+                if ac_wh > 0.0:
+                    conversion = dc_wh / ac_wh
         return (
-            inverter.ac_to_dc_efficiency * unit.charging_efficiency,
+            conversion * charging,
             unit.discharging_efficiency
             * reference_dc_to_ac_efficiency(inverter, problem.slot_duration_h),
         )
@@ -368,29 +418,32 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         from the prices of the run per kWh at the load (``auto_reserve_value``): there the
         price is divided by the whole round trip from the grid into the battery and to the load,
         so energy is not bought for the reserve where no price of the run pays it back
-        (``_reserve_efficiencies``).
+        (``_reserve_efficiencies``). A battery its inverter cannot charge from the grid has no
+        refill slot (``_grid_charge_level``).
         """
+        prices = np.asarray(problem.import_price_per_wh, dtype=float) * 1000.0
+        if cls._grid_charge_level(problem, index) <= 0.0:
+            return np.zeros(prices.shape, dtype=bool)
         grid_charging, delivery = cls._reserve_efficiencies(problem, index)
         efficiency = grid_charging * delivery if automatic else grid_charging
-        prices = np.asarray(problem.import_price_per_wh, dtype=float) * 1000.0
         with np.errstate(divide="ignore", invalid="ignore"):
             return np.asarray(
                 np.isfinite(prices) & (efficiency > 0.0) & (prices / efficiency < value)
             )
 
-    @staticmethod
-    def _refill_points(problem: PlanningProblem, index: int, grid: np.ndarray) -> np.ndarray:
+    @classmethod
+    def _refill_points(cls, problem: PlanningProblem, index: int, grid: np.ndarray) -> np.ndarray:
         """Return per slot the charge the battery can take for the reserve [percent points].
 
-        PV surplus, plus grid charging at the highest level in the refill slots, limited to the
-        rated charge power and counted after the charging losses. The current slot counts with
-        the part of it that is still ahead.
+        PV surplus, plus grid charging in the refill slots at the highest level the inverter can
+        execute (``_grid_charge_level``), limited to the rated charge power and counted after
+        the charging losses. The current slot counts with the part of it that is still ahead.
         """
         unit = problem.batteries[index]
         slot_wh = np.full(problem.slots, unit.max_charge_power_w * problem.slot_duration_h)
         if problem.slots:
             slot_wh[0] *= problem.first_slot_fraction
-        top = max((float(rate) for rate in unit.charge_rates), default=0.0)
+        top = cls._grid_charge_level(problem, index)
         surplus = np.maximum(
             0.0, np.asarray(problem.pv_wh, dtype=float) - np.asarray(problem.load_wh, dtype=float)
         )

@@ -593,6 +593,68 @@ class TestAutoReserveValue:
         # No stored kWh is bought for less than it costs through the inverter.
         assert value < 1e-4 / (0.95 * 0.96) * 1000
 
+    @staticmethod
+    def _grid_problem(inverter: InverterParams, max_charge_w: float = 5_000.0) -> PlanningProblem:
+        """A lossless 10 kWh battery at 30 %, cheap import, no load and no PV."""
+        battery = StorageParams(
+            capacity_wh=10_000.0,
+            initial_soc_pct=30.0,
+            min_soc_pct=10.0,
+            charging_efficiency=1.0,
+            discharging_efficiency=1.0,
+            max_charge_power_w=max_charge_w,
+            max_discharge_power_w=5_000.0,
+        )
+        return PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(4),
+            load_wh=np.zeros(4),
+            import_price_per_wh=np.full(4, CHEAP),
+            feed_in_tariff_per_wh=np.full(4, 7e-5),
+            batteries=(battery,),
+            inverters=(inverter,),
+        )
+
+    def test_no_refill_where_the_inverter_cannot_charge_from_the_grid(self) -> None:
+        """An AC charge limit of 0: no refill slot and no grid charge in the refill points."""
+        problem = self._grid_problem(InverterParams(10_000.0, 0, max_ac_charge_power_w=0.0))
+        assert not PlanningRequest._refill_slots(problem, 0, 1.0).any()
+        assert not PlanningRequest._refill_slots(problem, 0, 1.0, automatic=True).any()
+        points = PlanningRequest._refill_points(problem, 0, np.ones(4, dtype=bool))
+        assert points.tolist() == [0.0] * 4
+        # The same battery behind an inverter that can charge it refills.
+        able = self._grid_problem(InverterParams(10_000.0, 0))
+        assert PlanningRequest._refill_slots(able, 0, 1.0).all()
+
+    def test_refill_points_follow_the_ac_charge_limit(self) -> None:
+        """2 kW AC charge limit on a 5 kW battery: 20 points per hour, as the simulation charges."""
+        problem = self._grid_problem(InverterParams(10_000.0, 0, max_ac_charge_power_w=2_000.0))
+        points = PlanningRequest._refill_points(problem, 0, np.ones(4, dtype=bool))
+        assert points.tolist() == pytest.approx([20.0] * 4)
+        plan = Plan.idle(problem)
+        plan.battery_grid_charge[0, 0] = 1.0
+        result = simulate(problem, plan)
+        assert result.charge_stored_wh[0, 0] / 10_000.0 * 100.0 == pytest.approx(points[0])
+
+    def test_grid_charging_efficiency_is_read_at_the_charge_power(self) -> None:
+        """A 400 W battery on a 10 kW inverter: the AC to DC curve at 4 % load, not at 100 %."""
+        curve = ((0.0, 0.80), (0.04, 0.85), (1.0, 0.97))
+        inverter = InverterParams(
+            10_000.0, 0, ac_to_dc_efficiency=0.97, ac_to_dc_efficiency_curve=curve
+        )
+        problem = self._grid_problem(inverter, max_charge_w=400.0)
+        grid_charging, _ = PlanningRequest._reserve_efficiencies(problem, 0)
+        plan = Plan.idle(problem)
+        plan.battery_grid_charge[0, 0] = 1.0
+        result = simulate(problem, plan)
+        simulated = result.charge_stored_wh[0, 0] / result.battery_grid_charge_ac_wh[0, 0]
+        assert grid_charging == pytest.approx(simulated, rel=1e-6)
+        assert grid_charging < 0.86
+        # 0.18 EUR per stored kWh: 16.5 ct pays through 0.97 (17.0 ct), not through 0.85 (19.4 ct).
+        assert not PlanningRequest._refill_slots(problem, 0, 0.18).any()
+        full = self._grid_problem(inverter, max_charge_w=10_000.0)
+        assert PlanningRequest._refill_slots(full, 0, 0.18).all()
+
 
 # --- the requirement of the planners ---------------------------------------------
 
@@ -1064,12 +1126,22 @@ class TestReservePlanning:
         assert floor is not None and floor.count == 1
         assert task.problem.batteries[0].discharge_floor_pct is None
         # "auto": between the cheap refill and the expensive price. The refill counts the whole
-        # way from the grid into the battery and to the load, with both inverter conversions.
+        # way from the grid into the battery and to the load, with both inverter conversions;
+        # the way into the battery as the simulation charges at the highest grid charge level.
         unit = task.problem.batteries[0]
         inverter = task.problem.inverters[0]
+        quiet = dataclasses.replace(
+            task.problem,
+            pv_wh=np.zeros(task.problem.slots),
+            load_wh=np.zeros(task.problem.slots),
+        )
+        plan = Plan.idle(quiet)
+        plan.battery_discharge_limit[0, :] = 0.0
+        plan.battery_grid_charge[0, 1] = max(unit.charge_rates)
+        charged = simulate(quiet, plan)
+        grid_charging = charged.charge_stored_wh[0, 1] / charged.battery_grid_charge_ac_wh[0, 1]
         round_trip = (
-            inverter.ac_to_dc_efficiency
-            * unit.charging_efficiency
+            grid_charging
             * unit.discharging_efficiency
             * reference_dc_to_ac_efficiency(inverter, task.problem.slot_duration_h)
         )

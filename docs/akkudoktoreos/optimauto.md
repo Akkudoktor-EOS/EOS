@@ -544,7 +544,12 @@ value in EUR per stored kWh, the unit of the shortfall: a slot is then a refill 
 price divided by the efficiency from the grid into the battery (the AC to DC conversion of the
 inverter and charging) lies below the value. For example 0.20 EUR/kWh refills at 16.5 ct through
 an inverter of 0.96 into a battery of 0.97 (17.7 ct per stored kWh). A refill group counts its
-largest shortfall once with either value (see above).
+largest shortfall once with either value (see above). Both values count the way into the battery
+at the power of a refill, as the simulation charges: the highest charge level the inverter can
+execute within its AC charge limit, on the efficiency curves of the inverter and the battery where
+they have one. A small battery on a large inverter therefore counts the conversion at part load.
+A battery whose inverter cannot charge it from the grid (an AC charge limit of 0) has no refill
+slots; only PV surplus refills it.
 
 The window decides where the lowest point is
 looked for: a window that starts after the cheap night (for example 05:00 for 19 hours) checks the

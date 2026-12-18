@@ -11,9 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Soft battery reserve.** Set `reserve_mode` to `"planning_floor"` to price the largest
   shortfall per reserve window; windows without a cheap slot or PV surplus between them count
   their largest shortfall once, and the reserve is only refilled where that is cheaper than its
-  value (cheap slots, PV surplus), never at the expensive price. The automatic value counts the
-  losses of the battery and of its inverter. EOS accounts for unexpected consumption between
-  runs, also where it is below one percentage point per run, while reading errors cancel out.
+  value (cheap slots, PV surplus), never at the expensive price. The value and the refills count
+  the losses of the battery and of its inverter at the power of a refill; a battery its inverter
+  cannot charge from the grid is refilled only from PV. EOS accounts for unexpected consumption
+  between runs, also where it is below one percentage point per run, while reading errors cancel
+  out.
   Consumption taken from charge the plan kept above the reserve does not use the reserve.
   A reserve that was used is not held until the next cheap period or PV surplus can refill it;
   from then on the configured reserve applies again, also inside one long window.
