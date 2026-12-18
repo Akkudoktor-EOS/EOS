@@ -125,7 +125,7 @@
           "home_id": "Home ID (optional)"
         },
         "data_description": {
-          "tibber_token": "From developer.tibber.com. It goes to EOS only and is not stored in Home Assistant.",
+          "tibber_token": "You get it at developer.tibber.com: sign in with your Tibber account, it is shown there as \"Access Token\". It only goes to EOS and is not stored in Home Assistant.",
           "home_id": "Only needed if you have several homes at Tibber."
         }
       },
@@ -139,7 +139,7 @@
       },
       "tariff_timed_later": {
         "title": "Example values",
-        "description": "Example values, please adapt them to your contract later (Options → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
+        "description": "Example values, please adapt them to your contract later (Settings → Devices & services → EOS Energiezentrale → Configure → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
         "data": {
           "example": "Example",
           "normal_ct": "Normal price (ct/kWh)",
@@ -313,7 +313,7 @@
         }
       },
       "storage_basics": {
-        "title": "Key data",
+        "title": "Battery: key data",
         "description": "How much electricity does the battery hold? It is on the data sheet or in the app of the maker. You set the minimum state of charge afterwards on the device page.",
         "data": {
           "name": "Name",
@@ -331,7 +331,7 @@
         }
       },
       "storage_measurements": {
-        "title": "Measurements",
+        "title": "Battery: measurements",
         "description": "How does EOS see how full the battery is and how hard it charges? Fitting measurements from Home Assistant are already suggested; please check them briefly. Rather empty than wrong: without the power EOS still plans with the state of charge.",
         "data": {
           "grid_source": "Measures the grid connection",
@@ -604,7 +604,7 @@
         }
       },
       "storage_control_observe": {
-        "title": "Only observe",
+        "title": "Battery: show only",
         "description": "EOS reads the storage and plans with it but switches nothing. Next saves it.",
         "data": {
           "ac_pv_input_enabled": "Read PV on the grid input",
@@ -842,7 +842,7 @@
         }
       },
       "storage_control_modes": {
-        "title": "Mode and limits",
+        "title": "Battery: mode and limits",
         "description": "EOS sets the operating mode and the charge and discharge limit. It needs these three controls from Home Assistant; suggestions are already filled in. If one is missing, the battery stays at \"Show only\".",
         "data": {
           "ac_pv_input_enabled": "Read PV on the grid input",
@@ -1080,7 +1080,7 @@
         }
       },
       "storage_control_setpoint": {
-        "title": "Grid setpoint",
+        "title": "Battery: grid setpoint",
         "description": "EOS tells the Victron how much power should flow at the grid (ESS mode 2). EOS restores the release values when it stops controlling.",
         "data": {
           "ac_pv_input_enabled": "Read PV on the grid input",
@@ -1318,7 +1318,7 @@
         }
       },
       "storage_control_remote": {
-        "title": "Control the storage",
+        "title": "Control the battery",
         "description": "EOS controls the storage directly. The firmware of your device must allow this.",
         "data": {
           "ac_pv_input_enabled": "Read PV on the grid input",
@@ -1556,7 +1556,7 @@
         }
       },
       "storage_control_device": {
-        "title": "Control",
+        "title": "Battery: control",
         "description": "The device needs these controls so EOS can control it.",
         "data": {
           "ac_pv_input_enabled": "Read PV on the grid input",
@@ -1794,7 +1794,7 @@
         }
       },
       "storage_mode_map": {
-        "title": "What means what?",
+        "title": "Battery: what means what?",
         "description": "Your battery has the selection {entity}. Which entry means what? EOS does not use what you leave empty.",
         "data": {
           "auto": "Normal (the battery controls itself)",
@@ -1820,7 +1820,7 @@
         }
       },
       "storage_found": {
-        "title": "Found: storage",
+        "title": "Found: battery",
         "description": "**🔋 Storage**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
         "data": {
           "device": "Which one should be added?"
@@ -2080,26 +2080,29 @@
         }
       },
       "vehicle_user": {
-        "title": "Key data",
+        "title": "Electric car: key data",
         "description": "What is the car called and how big is its battery? EOS plans when and how much to charge.",
         "data": {
           "name": "Name",
           "capacity_kwh": "Battery size (kWh)"
         },
         "data_description": {
-          "capacity_kwh": "In the vehicle documents or data sheet."
+          "capacity_kwh": "It is in the app of the car or in the data sheet (usable kWh), e.g. 58."
         }
       },
       "vehicle_basics": {
-        "title": "Key data",
+        "title": "Electric car: key data",
         "description": "What is the car called and how big is its battery?",
         "data": {
           "name": "Name",
           "capacity_kwh": "Battery size (kWh)"
+        },
+        "data_description": {
+          "capacity_kwh": "It is in the app of the car or in the data sheet (usable kWh), e.g. 58."
         }
       },
       "vehicle_measurements": {
-        "title": "Data source",
+        "title": "Electric car: measurements of the car",
         "description": "Where does EOS get the state of charge? Suggestions come from your car integration. Without it EOS uses an estimate.",
         "data": {
           "soc_entity": "State of charge (optional)",
@@ -2112,7 +2115,7 @@
         }
       },
       "vehicle_control": {
-        "title": "Wallbox",
+        "title": "Electric car: set up the wallbox",
         "description": "What EOS needs from the wallbox. Fitting measurements from Home Assistant are already suggested; please check them briefly.\n\nDon't worry: nothing happens yet. It is only switched once you turn on the control in the panel.",
         "data": {
           "max_current_a": "Maximum charge current (A)",
@@ -2238,7 +2241,7 @@
         }
       },
       "vehicle_wallbox": {
-        "title": "Wallbox",
+        "title": "Electric car: wallbox",
         "description": "Where does the car charge? EOS can only plan the charging if it knows the wallbox. Without a wallbox the car is only shown.",
         "data": {
           "wallbox_type": "Where does the car charge?"
@@ -2248,7 +2251,7 @@
         }
       },
       "vehicle_found": {
-        "title": "Found: car",
+        "title": "Found: electric car",
         "description": "**🚗 Electric car**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
         "data": {
           "device": "Which one should be added?"
@@ -2267,7 +2270,7 @@
           "wallbox_type": "Where does the car charge?"
         },
         "data_description": {
-          "capacity_kwh": "It is in the registration papers, the data sheet or the app of the car, e.g. 58.",
+          "capacity_kwh": "It is in the app of the car or in the data sheet (usable kWh), e.g. 58.",
           "soc_entity": "Measurement from Home Assistant given by the integration of the car or by the wallbox. Without it EOS works with an estimate.",
           "wallbox_type": "EOS can only plan the charging if it knows the wallbox. Without a wallbox the car is only shown."
         },
@@ -2303,7 +2306,7 @@
         }
       },
       "appliance_measurements": {
-        "title": "Consumption",
+        "title": "Household appliance: consumption",
         "description": "How much electricity does a run need, and how long does it take? The presets fit most appliances.",
         "data": {
           "energy_kwh": "Electricity per run (kWh)",
@@ -2316,7 +2319,7 @@
         }
       },
       "appliance_window": {
-        "title": "Time window",
+        "title": "Household appliance: time window",
         "description": "When may the appliance run and when must it be done? The same time twice means: around the clock.",
         "data": {
           "window_start": "May run from",
@@ -2325,7 +2328,7 @@
         }
       },
       "appliance_control": {
-        "title": "Switching",
+        "title": "Household appliance: switching",
         "description": "How does EOS start the appliance? Without a switch EOS only shows the best start time.",
         "data": {
           "entity": "Switch or button (optional)",
@@ -2671,7 +2674,7 @@
           "home_id": "Home ID (optional)"
         },
         "data_description": {
-          "tibber_token": "From developer.tibber.com. It goes to EOS only and is not stored in Home Assistant.",
+          "tibber_token": "You get it at developer.tibber.com: sign in with your Tibber account, it is shown there as \"Access Token\". It only goes to EOS and is not stored in Home Assistant.",
           "home_id": "Only needed if you have several homes at Tibber."
         }
       },
@@ -2685,7 +2688,7 @@
       },
       "tariff_timed_later": {
         "title": "Example values",
-        "description": "Example values, please adapt them to your contract later (Options → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
+        "description": "Example values, please adapt them to your contract later (Settings → Devices & services → EOS Energiezentrale → Configure → Run the setup again). Without own prices EOS uses 10 ct/kWh below the normal price for cheap and 10 ct/kWh above it for expensive times.",
         "data": {
           "example": "Example",
           "normal_ct": "Normal price (ct/kWh)",
@@ -3514,7 +3517,7 @@
     },
     "appliance_repeat": {
       "options": {
-        "request": "Only on request",
+        "request": "Only when I ask for it in the panel",
         "daily": "Every day"
       }
     },
@@ -3660,7 +3663,7 @@
     },
     "detected": {
       "options": {
-        "manual": "Add another by hand",
+        "manual": "Enter another one by hand",
         "manual_storage": "Enter a battery by hand",
         "manual_vehicle": "Enter an electric car by hand",
         "manual_appliance": "Enter a household appliance by hand (e.g. dishwasher)",
@@ -3745,7 +3748,7 @@
           }
         },
         "basics": {
-          "title": "Key data",
+          "title": "Battery: key data",
           "description": "How much electricity does the battery hold? It is on the data sheet or in the app of the maker. You set the minimum state of charge afterwards on the device page.",
           "data": {
             "name": "Name",
@@ -3763,7 +3766,7 @@
           }
         },
         "measurements": {
-          "title": "Measurements",
+          "title": "Battery: measurements",
           "description": "How does EOS see how full the battery is and how hard it charges? Fitting measurements from Home Assistant are already suggested; please check them briefly. Rather empty than wrong: without the power EOS still plans with the state of charge.",
           "data": {
             "grid_source": "Measures the grid connection",
@@ -4036,7 +4039,7 @@
           }
         },
         "control_observe": {
-          "title": "Only observe",
+          "title": "Battery: show only",
           "description": "EOS reads the storage and plans with it but switches nothing. Next saves it.",
           "data": {
             "ac_pv_input_enabled": "Read PV on the grid input",
@@ -4274,7 +4277,7 @@
           }
         },
         "control_modes": {
-          "title": "Mode and limits",
+          "title": "Battery: mode and limits",
           "description": "EOS sets the operating mode and the charge and discharge limit. It needs these three controls from Home Assistant; suggestions are already filled in. If one is missing, the battery stays at \"Show only\".",
           "data": {
             "ac_pv_input_enabled": "Read PV on the grid input",
@@ -4512,7 +4515,7 @@
           }
         },
         "control_setpoint": {
-          "title": "Grid setpoint",
+          "title": "Battery: grid setpoint",
           "description": "EOS tells the Victron how much power should flow at the grid (ESS mode 2). EOS restores the release values when it stops controlling.",
           "data": {
             "ac_pv_input_enabled": "Read PV on the grid input",
@@ -4750,7 +4753,7 @@
           }
         },
         "control_remote": {
-          "title": "Control the storage",
+          "title": "Control the battery",
           "description": "EOS controls the storage directly. The firmware of your device must allow this.",
           "data": {
             "ac_pv_input_enabled": "Read PV on the grid input",
@@ -4988,7 +4991,7 @@
           }
         },
         "control_device": {
-          "title": "Control",
+          "title": "Battery: control",
           "description": "The device needs these controls so EOS can control it.",
           "data": {
             "ac_pv_input_enabled": "Read PV on the grid input",
@@ -5226,7 +5229,7 @@
           }
         },
         "mode_map": {
-          "title": "What means what?",
+          "title": "Battery: what means what?",
           "description": "Your battery has the selection {entity}. Which entry means what? EOS does not use what you leave empty.",
           "data": {
             "auto": "Normal (the battery controls itself)",
@@ -5252,7 +5255,7 @@
           }
         },
         "found": {
-          "title": "Found: storage",
+          "title": "Found: battery",
           "description": "**🔋 Storage**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
           "data": {
             "device": "Which one should be added?"
@@ -5587,7 +5590,7 @@
           }
         },
         "basics": {
-          "title": "Key data",
+          "title": "PV inverter: key data",
           "description": "What should the inverter be called?",
           "data": {
             "name": "Name",
@@ -5595,7 +5598,7 @@
           }
         },
         "measurements": {
-          "title": "Measurements",
+          "title": "PV inverter: measurements",
           "description": "Where EOS reads the PV power. Matching values are suggested; please check them.",
           "data": {
             "grid_source": "Measures the grid connection",
@@ -5715,14 +5718,14 @@
       "entry_type": "Vehicle",
       "step": {
         "user": {
-          "title": "Key data",
+          "title": "Electric car: key data",
           "description": "What is the car called and how big is its battery? EOS plans when and how much to charge.",
           "data": {
             "name": "Name",
             "capacity_kwh": "Battery size (kWh)"
           },
           "data_description": {
-            "capacity_kwh": "In the vehicle documents or data sheet."
+            "capacity_kwh": "It is in the app of the car or in the data sheet (usable kWh), e.g. 58."
           }
         },
         "reconfigure": {
@@ -5736,15 +5739,18 @@
           }
         },
         "basics": {
-          "title": "Key data",
+          "title": "Electric car: key data",
           "description": "What is the car called and how big is its battery?",
           "data": {
             "name": "Name",
             "capacity_kwh": "Battery size (kWh)"
+          },
+          "data_description": {
+            "capacity_kwh": "It is in the app of the car or in the data sheet (usable kWh), e.g. 58."
           }
         },
         "measurements": {
-          "title": "Data source",
+          "title": "Electric car: measurements of the car",
           "description": "Where does EOS get the state of charge? Suggestions come from your car integration. Without it EOS uses an estimate.",
           "data": {
             "soc_entity": "State of charge (optional)",
@@ -5757,7 +5763,7 @@
           }
         },
         "control": {
-          "title": "Wallbox",
+          "title": "Electric car: set up the wallbox",
           "description": "What EOS needs from the wallbox. Fitting measurements from Home Assistant are already suggested; please check them briefly.\n\nDon't worry: nothing happens yet. It is only switched once you turn on the control in the panel.",
           "data": {
             "max_current_a": "Maximum charge current (A)",
@@ -5883,7 +5889,7 @@
           }
         },
         "wallbox": {
-          "title": "Wallbox",
+          "title": "Electric car: wallbox",
           "description": "Where does the car charge? EOS can only plan the charging if it knows the wallbox. Without a wallbox the car is only shown.",
           "data": {
             "wallbox_type": "Where does the car charge?"
@@ -5893,7 +5899,7 @@
           }
         },
         "found": {
-          "title": "Found: car",
+          "title": "Found: electric car",
           "description": "**🚗 Electric car**\n\nHome Assistant already knows these devices. A found one fills in the following pages.",
           "data": {
             "device": "Which one should be added?"
@@ -5912,7 +5918,7 @@
             "wallbox_type": "Where does the car charge?"
           },
           "data_description": {
-            "capacity_kwh": "It is in the registration papers, the data sheet or the app of the car, e.g. 58.",
+            "capacity_kwh": "It is in the app of the car or in the data sheet (usable kWh), e.g. 58.",
             "soc_entity": "Measurement from Home Assistant given by the integration of the car or by the wallbox. Without it EOS works with an estimate.",
             "wallbox_type": "EOS can only plan the charging if it knows the wallbox. Without a wallbox the car is only shown."
           },
@@ -6015,7 +6021,7 @@
           }
         },
         "measurements": {
-          "title": "Consumption",
+          "title": "Household appliance: consumption",
           "description": "How much electricity does a run need, and how long does it take? The presets fit most appliances.",
           "data": {
             "energy_kwh": "Electricity per run (kWh)",
@@ -6028,7 +6034,7 @@
           }
         },
         "window": {
-          "title": "Time window",
+          "title": "Household appliance: time window",
           "description": "When may the appliance run and when must it be done? The same time twice means: around the clock.",
           "data": {
             "window_start": "May run from",
@@ -6037,7 +6043,7 @@
           }
         },
         "control": {
-          "title": "Switching",
+          "title": "Household appliance: switching",
           "description": "How does EOS start the appliance? Without a switch EOS only shows the best start time.",
           "data": {
             "entity": "Switch or button (optional)",

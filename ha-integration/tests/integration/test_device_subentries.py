@@ -1013,12 +1013,25 @@ class FoundDevices(SubentryCase):
         flow = self.flow('storage', topology=None)
         form = await flow.async_step_user()
         self.assertEqual((form['step_id'], self.options_of(form)), ('found', {
-            f"storage:{self.devices['luna']}": 'Huawei LUNA2000', 'manual': 'Anderen von Hand hinzufügen'}))
+            f"storage:{self.devices['luna']}": 'Huawei LUNA2000', 'manual': 'Ein anderes von Hand eintragen'}))
         result = await flow.async_step_found({'device': f"storage:{self.devices['luna']}"})
         # A Huawei storage hangs at the inverter of the PV: no question.
         self.assertEqual(result['step_id'], 'basics')
         self.assertEqual((flow.data['plugin'], flow.data['topology'], form_fields(result)['name'][0].default()),
                          ('huawei_modbus', 'hybrid', 'Huawei LUNA2000'))
+
+    def test_the_pages_of_a_device_name_the_device_and_the_list_fits_every_kind(self):
+        texts = json.loads((ROOT / 'custom_components/eos_energiezentrale/translations/de.json').read_text(encoding='utf-8'))
+        for kind, word, steps in (('storage', 'Speicher', ('basics', 'measurements', 'control_modes', 'mode_map')),
+                                  ('vehicle', 'E-Auto', ('user', 'measurements', 'wallbox', 'control')),
+                                  ('appliance', 'Haushaltsgerät', ('user', 'measurements', 'window', 'control'))):
+            for step in steps:
+                with self.subTest(kind=kind, step=step):
+                    self.assertIn(word, texts['config_subentries'][kind]['step'][step]['title'])
+        # "Anderen" fitted the storage only.
+        self.assertEqual(texts['selector']['detected']['options']['manual'], 'Ein anderes von Hand eintragen')
+        # The battery size of a car is not in its registration papers.
+        self.assertNotIn('Fahrzeugschein', json.dumps(texts['config_subentries']['vehicle'], ensure_ascii=False))
 
     async def test_a_found_device_is_called_as_the_user_named_it(self):
         from homeassistant.helpers import device_registry as dr
@@ -1057,7 +1070,7 @@ class FoundDevices(SubentryCase):
         flow = self.flow('appliance')
         form = await flow.async_step_user()
         self.assertEqual(sorted(self.options_of(form).values()), [
-            'Anderen von Hand hinzufügen', 'Geschirrspüler (Bosch SMV6ZCX42E)', 'Steckdose Waschmaschine (Shelly Plug S)'])
+            'Ein anderes von Hand eintragen', 'Geschirrspüler (Bosch SMV6ZCX42E)', 'Steckdose Waschmaschine (Shelly Plug S)'])
         result = await flow.async_step_found({'device': f"appliance:{self.devices['plug']}"})
         self.assertEqual(form_fields(result)['kind'][0].default(), 'washer')
         self.assertEqual((flow.config['entity'], flow.config['power_entity']), ('switch.plug_relay', 'sensor.plug_power'))
@@ -1084,7 +1097,7 @@ class FoundCharger(SubentryCase):
         # One piece of hardware (the same address in both identifiers): the device that fills more fields.
         car = f"vehicle:{self.devices['evse_mqtt']}"
         self.assertEqual({row['value']: row['label'] for row in fields(form, 'device').config['options']}, {
-            car: 'Beispiel Elektronik OpenEVSE V5 (E-Auto an der Wallbox)', 'manual': 'Anderen von Hand hinzufügen'})
+            car: 'Beispiel Elektronik OpenEVSE V5 (E-Auto an der Wallbox)', 'manual': 'Ein anderes von Hand eintragen'})
         english = await self.flow('vehicle', language='en').async_step_user()
         self.assertEqual(fields(english, 'device').config['options'][0]['label'],
                          'Beispiel Elektronik OpenEVSE V5 (electric car at the wallbox)')

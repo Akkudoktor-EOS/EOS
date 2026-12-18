@@ -125,7 +125,7 @@
           "home_id": "Zuhause-ID (optional)"
         },
         "data_description": {
-          "tibber_token": "Aus developer.tibber.com. Er geht nur an EOS und wird nicht in Home Assistant gespeichert.",
+          "tibber_token": "Du bekommst ihn auf developer.tibber.com: mit deinem Tibber-Konto anmelden, dort steht er unter „Access Token“. Er geht nur an EOS und wird nicht in Home Assistant gespeichert.",
           "home_id": "Nur nötig, wenn du bei Tibber mehrere Zuhause hast."
         }
       },
@@ -139,7 +139,7 @@
       },
       "tariff_timed_later": {
         "title": "Beispielwerte",
-        "description": "Beispielwerte, bitte später an deinen Vertrag anpassen (Optionen → Einrichtung erneut ausführen). Ohne eigene Preise rechnet EOS günstig mit 10 ct/kWh unter und teuer mit 10 ct/kWh über dem normalen Preis.",
+        "description": "Beispielwerte, bitte später an deinen Vertrag anpassen (Einstellungen → Geräte & Dienste → EOS Energiezentrale → Konfigurieren → Einrichtung erneut ausführen). Ohne eigene Preise rechnet EOS günstig mit 10 ct/kWh unter und teuer mit 10 ct/kWh über dem normalen Preis.",
         "data": {
           "example": "Beispiel",
           "normal_ct": "Normaler Preis (ct/kWh)",
@@ -313,7 +313,7 @@
         }
       },
       "storage_basics": {
-        "title": "Eckdaten",
+        "title": "Speicher: Eckdaten",
         "description": "Wie viel Strom passt in den Speicher? Das steht im Datenblatt oder in der App des Herstellers. Den Mindest-Ladestand stellst du danach auf der Geräteseite ein.",
         "data": {
           "name": "Name",
@@ -331,7 +331,7 @@
         }
       },
       "storage_measurements": {
-        "title": "Messwerte",
+        "title": "Speicher: Messwerte",
         "description": "Woran sieht EOS, wie voll der Speicher ist und wie stark er lädt? Passende Messwerte aus Home Assistant sind schon vorgeschlagen; bitte kurz prüfen. Lieber leer als falsch: Fehlt die Leistung, plant EOS trotzdem mit dem Ladestand.",
         "data": {
           "grid_source": "Misst den Netzanschluss",
@@ -604,7 +604,7 @@
         }
       },
       "storage_control_observe": {
-        "title": "Nur beobachten",
+        "title": "Speicher: nur anzeigen",
         "description": "EOS liest den Speicher und plant mit ihm, schaltet aber nichts. Mit Weiter wird er gespeichert.",
         "data": {
           "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -842,7 +842,7 @@
         }
       },
       "storage_control_modes": {
-        "title": "Modus und Grenzen",
+        "title": "Speicher: Modus und Grenzen",
         "description": "EOS stellt den Betriebsmodus und die Lade- und Entladegrenze ein. Dafür braucht es diese drei Regler aus Home Assistant; Vorschläge sind schon eingetragen. Fehlt einer, bleibt der Speicher bei „Nur anzeigen“.",
         "data": {
           "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -1080,7 +1080,7 @@
         }
       },
       "storage_control_setpoint": {
-        "title": "Netz-Sollwert",
+        "title": "Speicher: Netz-Sollwert",
         "description": "EOS gibt dem Victron vor, wie viel Strom am Netz fließen soll (ESS Modus 2). Die Werte bei Rückgabe stellt EOS wieder her, wenn es aufhört zu steuern.",
         "data": {
           "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -1556,7 +1556,7 @@
         }
       },
       "storage_control_device": {
-        "title": "Steuerung",
+        "title": "Speicher: Steuerung",
         "description": "Diese Regler braucht das Gerät, damit EOS es steuern kann.",
         "data": {
           "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -1794,7 +1794,7 @@
         }
       },
       "storage_mode_map": {
-        "title": "Was heißt was?",
+        "title": "Speicher: Was heißt was?",
         "description": "Dein Speicher hat die Auswahl {entity}. Welcher Eintrag bedeutet was? Was du leer lässt, nutzt EOS nicht.",
         "data": {
           "auto": "Normal (Speicher regelt selbst)",
@@ -2080,26 +2080,29 @@
         }
       },
       "vehicle_user": {
-        "title": "Eckdaten",
+        "title": "E-Auto: Eckdaten",
         "description": "Wie heißt das Auto und wie groß ist sein Akku? Damit plant EOS, wann und wie viel geladen wird.",
         "data": {
           "name": "Name",
           "capacity_kwh": "Akkugröße (kWh)"
         },
         "data_description": {
-          "capacity_kwh": "Steht im Fahrzeugschein oder Datenblatt."
+          "capacity_kwh": "Steht in der App des Autos oder im Datenblatt (nutzbare kWh), z. B. 58."
         }
       },
       "vehicle_basics": {
-        "title": "Eckdaten",
+        "title": "E-Auto: Eckdaten",
         "description": "Wie heißt das Auto und wie groß ist sein Akku?",
         "data": {
           "name": "Name",
           "capacity_kwh": "Akkugröße (kWh)"
+        },
+        "data_description": {
+          "capacity_kwh": "Steht in der App des Autos oder im Datenblatt (nutzbare kWh), z. B. 58."
         }
       },
       "vehicle_measurements": {
-        "title": "Datenquelle",
+        "title": "E-Auto: Messwerte des Autos",
         "description": "Woher kennt EOS den Ladestand? Vorschläge kommen aus deiner Auto-Integration. Ohne Ladestand rechnet EOS mit einem Schätzwert.",
         "data": {
           "soc_entity": "Ladestand (optional)",
@@ -2112,7 +2115,7 @@
         }
       },
       "vehicle_control": {
-        "title": "Wallbox",
+        "title": "E-Auto: Wallbox einrichten",
         "description": "Was EOS von der Wallbox braucht. Passende Messwerte aus Home Assistant sind schon vorgeschlagen; bitte kurz prüfen.\n\nKeine Sorge: Es passiert noch nichts. Geschaltet wird erst, wenn du im Panel die Steuerung einschaltest.",
         "data": {
           "max_current_a": "Größter Ladestrom (A)",
@@ -2238,7 +2241,7 @@
         }
       },
       "vehicle_wallbox": {
-        "title": "Wallbox",
+        "title": "E-Auto: Wallbox",
         "description": "Woran lädt das Auto? EOS kann das Laden nur planen, wenn es die Wallbox kennt. Ohne Wallbox wird das Auto nur angezeigt.",
         "data": {
           "wallbox_type": "Woran lädt das Auto?"
@@ -2267,7 +2270,7 @@
           "wallbox_type": "Woran lädt das Auto?"
         },
         "data_description": {
-          "capacity_kwh": "Steht im Fahrzeugschein, im Datenblatt oder in der App des Autos, z. B. 58.",
+          "capacity_kwh": "Steht in der App des Autos oder im Datenblatt (nutzbare kWh), z. B. 58.",
           "soc_entity": "Messwert aus Home Assistant, den die Anbindung des Autos oder die Wallbox liefert. Ohne ihn rechnet EOS mit einem Schätzwert.",
           "wallbox_type": "EOS kann das Laden nur planen, wenn es die Wallbox kennt. Ohne Wallbox wird das Auto nur angezeigt."
         },
@@ -2303,7 +2306,7 @@
         }
       },
       "appliance_measurements": {
-        "title": "Verbrauch",
+        "title": "Haushaltsgerät: Verbrauch",
         "description": "Wie viel Strom braucht ein Lauf, und wie lange dauert er? Die Vorgaben passen für die meisten Geräte.",
         "data": {
           "energy_kwh": "Strom je Lauf (kWh)",
@@ -2316,7 +2319,7 @@
         }
       },
       "appliance_window": {
-        "title": "Zeitfenster",
+        "title": "Haushaltsgerät: Zeitfenster",
         "description": "Wann darf das Gerät laufen und wann muss es fertig sein? Zweimal dieselbe Zeit heißt: rund um die Uhr.",
         "data": {
           "window_start": "Darf laufen ab",
@@ -2325,7 +2328,7 @@
         }
       },
       "appliance_control": {
-        "title": "Schalten",
+        "title": "Haushaltsgerät: Schalten",
         "description": "Womit startet EOS das Gerät? Ohne Schalter zeigt EOS nur die beste Startzeit an.",
         "data": {
           "entity": "Schalter oder Taste (optional)",
@@ -2671,7 +2674,7 @@
           "home_id": "Zuhause-ID (optional)"
         },
         "data_description": {
-          "tibber_token": "Aus developer.tibber.com. Er geht nur an EOS und wird nicht in Home Assistant gespeichert.",
+          "tibber_token": "Du bekommst ihn auf developer.tibber.com: mit deinem Tibber-Konto anmelden, dort steht er unter „Access Token“. Er geht nur an EOS und wird nicht in Home Assistant gespeichert.",
           "home_id": "Nur nötig, wenn du bei Tibber mehrere Zuhause hast."
         }
       },
@@ -2685,7 +2688,7 @@
       },
       "tariff_timed_later": {
         "title": "Beispielwerte",
-        "description": "Beispielwerte, bitte später an deinen Vertrag anpassen (Optionen → Einrichtung erneut ausführen). Ohne eigene Preise rechnet EOS günstig mit 10 ct/kWh unter und teuer mit 10 ct/kWh über dem normalen Preis.",
+        "description": "Beispielwerte, bitte später an deinen Vertrag anpassen (Einstellungen → Geräte & Dienste → EOS Energiezentrale → Konfigurieren → Einrichtung erneut ausführen). Ohne eigene Preise rechnet EOS günstig mit 10 ct/kWh unter und teuer mit 10 ct/kWh über dem normalen Preis.",
         "data": {
           "example": "Beispiel",
           "normal_ct": "Normaler Preis (ct/kWh)",
@@ -3514,7 +3517,7 @@
     },
     "appliance_repeat": {
       "options": {
-        "request": "Nur auf Wunsch",
+        "request": "Nur wenn ich es im Panel anstoße",
         "daily": "Jeden Tag"
       }
     },
@@ -3660,7 +3663,7 @@
     },
     "detected": {
       "options": {
-        "manual": "Anderen von Hand hinzufügen",
+        "manual": "Ein anderes von Hand eintragen",
         "manual_storage": "Speicher von Hand eintragen",
         "manual_vehicle": "E-Auto von Hand eintragen",
         "manual_appliance": "Haushaltsgerät von Hand eintragen (z. B. Spülmaschine)",
@@ -3745,7 +3748,7 @@
           }
         },
         "basics": {
-          "title": "Eckdaten",
+          "title": "Speicher: Eckdaten",
           "description": "Wie viel Strom passt in den Speicher? Das steht im Datenblatt oder in der App des Herstellers. Den Mindest-Ladestand stellst du danach auf der Geräteseite ein.",
           "data": {
             "name": "Name",
@@ -3763,7 +3766,7 @@
           }
         },
         "measurements": {
-          "title": "Messwerte",
+          "title": "Speicher: Messwerte",
           "description": "Woran sieht EOS, wie voll der Speicher ist und wie stark er lädt? Passende Messwerte aus Home Assistant sind schon vorgeschlagen; bitte kurz prüfen. Lieber leer als falsch: Fehlt die Leistung, plant EOS trotzdem mit dem Ladestand.",
           "data": {
             "grid_source": "Misst den Netzanschluss",
@@ -4036,7 +4039,7 @@
           }
         },
         "control_observe": {
-          "title": "Nur beobachten",
+          "title": "Speicher: nur anzeigen",
           "description": "EOS liest den Speicher und plant mit ihm, schaltet aber nichts. Mit Weiter wird er gespeichert.",
           "data": {
             "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -4274,7 +4277,7 @@
           }
         },
         "control_modes": {
-          "title": "Modus und Grenzen",
+          "title": "Speicher: Modus und Grenzen",
           "description": "EOS stellt den Betriebsmodus und die Lade- und Entladegrenze ein. Dafür braucht es diese drei Regler aus Home Assistant; Vorschläge sind schon eingetragen. Fehlt einer, bleibt der Speicher bei „Nur anzeigen“.",
           "data": {
             "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -4512,7 +4515,7 @@
           }
         },
         "control_setpoint": {
-          "title": "Netz-Sollwert",
+          "title": "Speicher: Netz-Sollwert",
           "description": "EOS gibt dem Victron vor, wie viel Strom am Netz fließen soll (ESS Modus 2). Die Werte bei Rückgabe stellt EOS wieder her, wenn es aufhört zu steuern.",
           "data": {
             "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -4988,7 +4991,7 @@
           }
         },
         "control_device": {
-          "title": "Steuerung",
+          "title": "Speicher: Steuerung",
           "description": "Diese Regler braucht das Gerät, damit EOS es steuern kann.",
           "data": {
             "ac_pv_input_enabled": "PV am Netzeingang lesen",
@@ -5226,7 +5229,7 @@
           }
         },
         "mode_map": {
-          "title": "Was heißt was?",
+          "title": "Speicher: Was heißt was?",
           "description": "Dein Speicher hat die Auswahl {entity}. Welcher Eintrag bedeutet was? Was du leer lässt, nutzt EOS nicht.",
           "data": {
             "auto": "Normal (Speicher regelt selbst)",
@@ -5587,7 +5590,7 @@
           }
         },
         "basics": {
-          "title": "Eckdaten",
+          "title": "PV-Wechselrichter: Eckdaten",
           "description": "Wie soll der Wechselrichter heißen?",
           "data": {
             "name": "Name",
@@ -5595,7 +5598,7 @@
           }
         },
         "measurements": {
-          "title": "Messwerte",
+          "title": "PV-Wechselrichter: Messwerte",
           "description": "Woher EOS die PV-Leistung liest. Passende Werte sind schon vorgeschlagen, bitte kurz prüfen.",
           "data": {
             "grid_source": "Misst den Netzanschluss",
@@ -5715,14 +5718,14 @@
       "entry_type": "Fahrzeug",
       "step": {
         "user": {
-          "title": "Eckdaten",
+          "title": "E-Auto: Eckdaten",
           "description": "Wie heißt das Auto und wie groß ist sein Akku? Damit plant EOS, wann und wie viel geladen wird.",
           "data": {
             "name": "Name",
             "capacity_kwh": "Akkugröße (kWh)"
           },
           "data_description": {
-            "capacity_kwh": "Steht im Fahrzeugschein oder Datenblatt."
+            "capacity_kwh": "Steht in der App des Autos oder im Datenblatt (nutzbare kWh), z. B. 58."
           }
         },
         "reconfigure": {
@@ -5736,15 +5739,18 @@
           }
         },
         "basics": {
-          "title": "Eckdaten",
+          "title": "E-Auto: Eckdaten",
           "description": "Wie heißt das Auto und wie groß ist sein Akku?",
           "data": {
             "name": "Name",
             "capacity_kwh": "Akkugröße (kWh)"
+          },
+          "data_description": {
+            "capacity_kwh": "Steht in der App des Autos oder im Datenblatt (nutzbare kWh), z. B. 58."
           }
         },
         "measurements": {
-          "title": "Datenquelle",
+          "title": "E-Auto: Messwerte des Autos",
           "description": "Woher kennt EOS den Ladestand? Vorschläge kommen aus deiner Auto-Integration. Ohne Ladestand rechnet EOS mit einem Schätzwert.",
           "data": {
             "soc_entity": "Ladestand (optional)",
@@ -5757,7 +5763,7 @@
           }
         },
         "control": {
-          "title": "Wallbox",
+          "title": "E-Auto: Wallbox einrichten",
           "description": "Was EOS von der Wallbox braucht. Passende Messwerte aus Home Assistant sind schon vorgeschlagen; bitte kurz prüfen.\n\nKeine Sorge: Es passiert noch nichts. Geschaltet wird erst, wenn du im Panel die Steuerung einschaltest.",
           "data": {
             "max_current_a": "Größter Ladestrom (A)",
@@ -5883,7 +5889,7 @@
           }
         },
         "wallbox": {
-          "title": "Wallbox",
+          "title": "E-Auto: Wallbox",
           "description": "Woran lädt das Auto? EOS kann das Laden nur planen, wenn es die Wallbox kennt. Ohne Wallbox wird das Auto nur angezeigt.",
           "data": {
             "wallbox_type": "Woran lädt das Auto?"
@@ -5912,7 +5918,7 @@
             "wallbox_type": "Woran lädt das Auto?"
           },
           "data_description": {
-            "capacity_kwh": "Steht im Fahrzeugschein, im Datenblatt oder in der App des Autos, z. B. 58.",
+            "capacity_kwh": "Steht in der App des Autos oder im Datenblatt (nutzbare kWh), z. B. 58.",
             "soc_entity": "Messwert aus Home Assistant, den die Anbindung des Autos oder die Wallbox liefert. Ohne ihn rechnet EOS mit einem Schätzwert.",
             "wallbox_type": "EOS kann das Laden nur planen, wenn es die Wallbox kennt. Ohne Wallbox wird das Auto nur angezeigt."
           },
@@ -6015,7 +6021,7 @@
           }
         },
         "measurements": {
-          "title": "Verbrauch",
+          "title": "Haushaltsgerät: Verbrauch",
           "description": "Wie viel Strom braucht ein Lauf, und wie lange dauert er? Die Vorgaben passen für die meisten Geräte.",
           "data": {
             "energy_kwh": "Strom je Lauf (kWh)",
@@ -6028,7 +6034,7 @@
           }
         },
         "window": {
-          "title": "Zeitfenster",
+          "title": "Haushaltsgerät: Zeitfenster",
           "description": "Wann darf das Gerät laufen und wann muss es fertig sein? Zweimal dieselbe Zeit heißt: rund um die Uhr.",
           "data": {
             "window_start": "Darf laufen ab",
@@ -6037,7 +6043,7 @@
           }
         },
         "control": {
-          "title": "Schalten",
+          "title": "Haushaltsgerät: Schalten",
           "description": "Womit startet EOS das Gerät? Ohne Schalter zeigt EOS nur die beste Startzeit an.",
           "data": {
             "entity": "Schalter oder Taste (optional)",

@@ -386,7 +386,7 @@ ist, was sicher erkannt wurde. Für jedes angehakte Gerät folgt eine Seite, sch
 Plugin (die Auswahl entfällt), Name, Messwerte, beim E-Auto die Wallbox, an der es gefunden
 wurde, sonst die einzige gefundene. Nichts angehakt heißt: keins. Auf der Integrationsseite
 zeigen **Speicher hinzufügen**, **Fahrzeug hinzufügen** und **Haushaltsgerät hinzufügen** die
-Liste zum Auswählen eines Geräts, mit **Anderen von Hand hinzufügen**. Ein Gerät, dessen
+Liste zum Auswählen eines Geräts, mit **Ein anderes von Hand eintragen**. Ein Gerät, dessen
 Entitäten schon ein Gerät dieser Einrichtung nutzt, wird nicht mehr angeboten. Was die Erkennung
 ein Gerät nennt („Speicher über Home Assistant“, „E-Auto an der Wallbox“, „Akkupacks (nur
 Messwerte)“), steht in der Sprache des Nutzers.
