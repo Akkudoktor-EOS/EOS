@@ -97,13 +97,13 @@ If your configuration changed since the downgrade, you may restore a previous ba
 ### 1) Pull the desired image version (M3/M4)
 
 ```bash
-docker pull akkudoktor/eos:v<version>
+docker pull akkudoktor/eos:<version>
 ```
 
-Example:
+Example (release tags have no leading `v`):
 
 ```bash
-docker pull akkudoktor/eos:v0.1.0
+docker pull akkudoktor/eos:0.4.0
 ```
 
 ### 2) Stop and remove the current container (M3/M4)
