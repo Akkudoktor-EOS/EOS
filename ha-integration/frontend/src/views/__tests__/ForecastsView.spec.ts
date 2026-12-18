@@ -118,6 +118,17 @@ describe('Forecasts view', () => {
     expect(figures).toContain('7,5 ct/kWh')
   })
 
+  it('says in the tooltip of a heat map cell that the hour happens twice where the clocks went back', async () => {
+    const base = priceFacts()
+    const rows = base.heat!.rows.map((row, index) => (index === 0 ? { ...row, cells: row.cells.map((cell, hour) => (hour === 2 && cell ? { ...cell, repeated: true } : cell)) } : row))
+    open({ request: serve(answer({ price_facts: priceFactsByWindow(priceFacts({ heat: { ...base.heat!, rows } })) })) })
+    await flush()
+    await show('price')
+    const titles = [...root.querySelectorAll('.fc-heat tbody tr:first-child td')].map(cell => cell.getAttribute('title') ?? '')
+    expect(titles[2]).toContain('Diese Stunde gibt es wegen der Zeitumstellung zweimal')
+    expect(titles.filter(title => title.includes('Zeitumstellung'))).toHaveLength(1)
+  })
+
   it('shows the battery plan: charge level, limits, grid charging window and the plan figures', async () => {
     const { all, text } = open()
     await flush()
@@ -340,7 +351,7 @@ describe('Forecasts view', () => {
       const points = values.map((value, index) => [TODAY + 16 * HOUR + index * HOUR, value] as [number, number])
       const data = overview({ price: { ...price, price: points, estimate_beyond_horizon: [], estimated_from: null, now: values[0] ?? null } })
       const hours = points.map(([time, value]) => [time, value, null] as [number, number, null])
-      const delivered = priceFacts({ limits: null, hours, now: { value: values[0] ?? 0, level: null }, cheapest: null, flat: null, heat: null, ...facts })
+      const delivered = priceFacts({ limits: null, hours, now: { value: values[0] ?? 0, level: null }, cheapest: null, flat: null, lowest: null, highest: null, heat: null, ...facts })
       return serve(answer({ overview: data, price_facts: priceFactsByWindow(delivered) }))
     }
 
@@ -374,6 +385,18 @@ describe('Forecasts view', () => {
       open({ request: priced([5, 20], { cheapest: { from: TODAY + 16 * HOUR, until: TODAY + 24 * HOUR, low: 5, high: 5 } }) })
       await flush()
       expect(one('price', '[data-sentence]')).toBe('Am günstigsten heute 16–24 Uhr (5 ct).')
+    })
+
+    it('marks the lowest and the highest hour the backend names', async () => {
+      open({ request: priced([20, 30], { lowest: [TODAY + 16 * HOUR, 20], highest: [TODAY + 17 * HOUR, 30] }) })
+      await flush()
+      expect(inside('price', '[data-mark]')).toEqual(['20 ct um 16:00', '30 ct um 17:00'])
+    })
+
+    it('does not look for the lowest and the highest hour itself: none delivered, none marked, however the prices differ', async () => {
+      open({ request: priced([20, 30, 10, 40]) })
+      await flush()
+      expect(card('price')?.querySelectorAll('[data-mark]')).toHaveLength(0)
     })
 
     it('says nothing about a stretch where the backend names none', async () => {

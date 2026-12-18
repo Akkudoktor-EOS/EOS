@@ -176,7 +176,8 @@ export function minimalOverview(values: Partial<ForecastOverview> = {}): Forecas
  * What the backend delivers for the price of `overview()` (two published days at 20 + hour ct, one estimated day at
  * 18 + hour / 2 ct): a stand-in for this fixture, not the calculation, which is tested in
  * tests/energy/views/test_forecast_facts.py. The hours are hourly already; the limits are those of their thirds, and the
- * cheapest stretch is Saturday 00:00 to 14:00 at 18 to 24.5 ct.
+ * cheapest stretch is Saturday 00:00 to 14:00 at 18 to 24.5 ct, the lowest hour ahead Saturday 00:00 (18 ct) and the highest
+ * today 23:00 (43 ct).
  */
 export function priceFacts(values: Partial<PriceFacts> = {}): PriceFacts {
   const price = overview().price!
@@ -190,6 +191,8 @@ export function priceFacts(values: Partial<PriceFacts> = {}): PriceFacts {
     now: { value: 24.5, level: 'low' },
     cheapest: { from: TODAY + 2 * DAY, until: TODAY + 2 * DAY + 14 * HOUR, low: 18, high: 24.5 },
     flat: null,
+    lowest: [TODAY + 2 * DAY, 18],
+    highest: [TODAY + 23 * HOUR, 43],
     heat: {
       low: 18,
       high: 43,
@@ -199,7 +202,7 @@ export function priceFacts(values: Partial<PriceFacts> = {}): PriceFacts {
         return {
           day,
           time: cells[0]![0],
-          cells: cells.map(([time, value]) => ({ time, value, level: (value - 18) / 25, cheapest: value === cheapest, estimated: time >= TODAY + 2 * DAY })),
+          cells: cells.map(([time, value]) => ({ time, value, level: (value - 18) / 25, cheapest: value === cheapest, estimated: time >= TODAY + 2 * DAY, repeated: false })),
         }
       }),
     },

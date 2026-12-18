@@ -30,6 +30,8 @@ MIN_WORTH_EUR = 0.005
 TAIL_TOLERANCE_EUR = 0.005
 # Prices closer than this [ct/kWh] do not differ.
 FLAT_PRICE = 1e-9
+# The times in ms a date can be made of (1970 to the end of the year 9998, so that every zone can name its local day); a sample outside is not a time.
+MAX_TIME_MS = 253_370_764_799_000
 
 # Parts of the objective in the order they are shown: (key at EOS, sign in the sum, id of the line). A credit is
 # subtracted, a surcharge added. The balance and the surcharges are costs, the value of the battery and of the
@@ -202,12 +204,12 @@ def plan_facts(plan):
 
 
 def _points(values):
-    """The ``[time in ms, value]`` samples of a series that hold finite numbers, in their order."""
+    """The ``[time in ms, value]`` samples of a series that hold a time and a finite number, in their order."""
     samples = []
     for item in values if isinstance(values, list) else ():
         if isinstance(item, (list, tuple)) and len(item) >= 2:
             time, value = number(item[0]), number(item[1])
-            if time is not None and value is not None:
+            if time is not None and 0 <= time <= MAX_TIME_MS and value is not None:
                 samples.append((time, value))
     return samples
 
@@ -221,9 +223,9 @@ def _zone(name, fallback):
 
 
 def _local(zone, time):
-    """The local date and hour of a time in ms."""
+    """The local date, the local hour and whether it is the second time that hour happens (the clocks went back)."""
     local = datetime.fromtimestamp(time / 1000, zone)
-    return local.date().isoformat(), local.hour
+    return local.date().isoformat(), local.hour, bool(local.fold)
 
 
 def hourly_means(samples, origin):
@@ -287,20 +289,15 @@ def _sample_at(samples, time, step):
     return found if found is not None and time - found[0] < step else None
 
 
-def _cheapest(upcoming, limits, zone):
-    """The cheapest stretch ahead, or the price when it does not change; (None, None) without hours.
+def _cheapest(upcoming, lowest, limits, zone):
+    """The cheapest stretch ahead around the lowest hour; None without a time zone.
 
     The stretch is the run of hours around the lowest price that belong to the lower third (without levels, the
     hours at the lowest price), within the local day of that price. ``from`` and ``until`` are times in ms,
     ``low`` and ``high`` the lowest and the highest price in the run.
     """
-    lowest, highest = _extreme(upcoming, False), _extreme(upcoming, True)
-    if lowest is None or highest is None:
-        return None, None
-    if highest[1] == lowest[1]:
-        return None, lowest[1]
     if zone is None:
-        return None, None
+        return None
     limit = limits['low'] if limits else lowest[1]
     day = _local(zone, lowest[0])[0]
 
@@ -318,27 +315,31 @@ def _cheapest(upcoming, limits, zone):
     run = upcoming[first:last + 1]
     begin = run[0][0]
     values = [value for _, value in run]
-    return {'from': _ms(begin), 'until': _ms(begin + len(run) * HOUR_MS), 'low': min(values), 'high': max(values)}, None
+    return {'from': _ms(begin), 'until': _ms(begin + len(run) * HOUR_MS), 'low': min(values), 'high': max(values)}
 
 
 def _heat(samples, zone, estimated_from):
     """The price of every local hour as days by hours: the mean of its samples, its shade (0 for the cheapest
-    hour shown, 1 for the dearest), whether it is the cheapest of its day and whether it is estimated.
+    hour shown, 1 for the dearest), whether it is the cheapest of its day, whether it is estimated and whether the
+    hour happens twice that day.
 
-    Hours after the published prices are estimates. None without samples or a time zone.
+    Hours after the published prices are estimates. When the clocks go back, the hour that happens twice is one cell
+    with the mean of both (``repeated``); when they go forward, the hour that is skipped has no cell. None without
+    samples or a time zone.
     """
     if not samples or zone is None:
         return None
     sums = {}
     for time, value in samples:
-        key = _local(zone, time)
-        known = sums.get(key)
+        day, hour, second = _local(zone, time)
+        known = sums.get((day, hour))
         if known:
             known[0] += value
             known[1] += 1
+            known[3].add(second)
         else:
-            sums[key] = [value, 1, time]
-    means = {key: total / count for key, (total, count, _) in sums.items()}
+            sums[(day, hour)] = [value, 1, time, {second}]
+    means = {key: total / count for key, (total, count, _, _) in sums.items()}
     low, high = min(means.values()), max(means.values())
     rows = []
     for day in dict.fromkeys(day for day, _ in sums):
@@ -349,7 +350,8 @@ def _heat(samples, zone, estimated_from):
             time = sums[key][2]
             value = means[key]
             cells[key[1]] = {'time': _ms(time), 'value': value, 'level': (value - low) / (high - low) if high > low else 0.5,
-                             'cheapest': value == cheapest, 'estimated': time >= estimated_from}
+                             'cheapest': value == cheapest, 'estimated': time >= estimated_from,
+                             'repeated': len(sums[key][3]) == 2}
         rows.append({'day': day, 'time': _ms(min(sums[key][2] for key in hours)), 'cells': cells})
     return {'low': low, 'high': high, 'rows': rows}
 
@@ -369,14 +371,18 @@ def _window(price, today, start, end, generated, back, zone):
         sample = _sample_at(hours, generated, HOUR_MS)
         now = sample[1] if sample else None
     upcoming = [hour for hour in hours if hour[0] + HOUR_MS > generated]
-    cheapest, flat = _cheapest(upcoming, limits, zone)
+    # The lowest and the highest hour ahead; where they are the same price it does not change.
+    lowest, highest = _extreme(upcoming, False), _extreme(upcoming, True)
+    varies = lowest is not None and highest is not None and highest[1] != lowest[1]
     estimated = number(price.get('estimated_from'))
     return {
         'limits': limits,
         'hours': [[_ms(time), value, level_of(value, limits) if limits else None] for time, value in hours],
         'now': {'value': now, 'level': level_of(now, limits) if limits else None} if now is not None else None,
-        'cheapest': cheapest,
-        'flat': flat,
+        'cheapest': _cheapest(upcoming, lowest, limits, zone) if varies else None,
+        'flat': lowest[1] if lowest is not None and not varies else None,
+        'lowest': [_ms(lowest[0]), lowest[1]] if varies else None,
+        'highest': [_ms(highest[0]), highest[1]] if varies else None,
         'heat': _heat(samples, zone, inf if estimated is None else estimated),
     }
 

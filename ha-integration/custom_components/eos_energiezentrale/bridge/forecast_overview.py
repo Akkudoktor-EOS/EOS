@@ -45,30 +45,48 @@ class ForecastOverview:
                     # The previous answer stays on the page; the next request asks EOS again.
                     coordinator.report_notice('forecast_overview', 'forecast_overview', failure_details(error))
                     return {'status': 'unavailable', 'overview': None, 'fetched_at': None}
-                value = await self.read_plan_value() if overview is not None else None
-                # Loading a time zone reads a file, so the facts are worked out in the executor.
-                facts = (await coordinator.hass.async_add_executor_job(price_facts, overview, coordinator.app.config.zone)
-                         if overview is not None else None)
+                value, failed = await self.read_plan_value() if overview is not None else (None, False)
+                facts = await self.read_price_facts(overview) if overview is not None else None
             coordinator.report_success('forecast_overview')
             result = {'status': 'available' if overview is not None else 'unsupported', 'overview': overview,
                       'fetched_at': datetime.now(timezone.utc).isoformat() if overview is not None else None}
             if overview is not None:
                 result['plan_value'] = value
                 result['price_facts'] = facts
-            self.cached = (monotonic(), result)
+            # An answer without the plan value because reading it failed is not kept: the next request reads again.
+            if not failed:
+                self.cached = (monotonic(), result)
             return result
 
     async def read_plan_value(self):
-        """What the battery left at the plan end saves and what the plan cost is made of; None where EOS has none.
+        """What the battery left at the plan end saves and what the plan cost is made of, and whether reading failed.
 
-        A read error does not hide the forecasts: the answer is kept without it, the failure is reported as a notice
-        of its own (``plan_value``, resolved by the next read that works) and the next read asks again.
+        Returns ``(facts, failed)``; the facts are None where EOS has none. A failure does not hide the forecasts: the
+        answer goes out without the facts, the failure is reported as a notice of its own (``plan_value``, resolved
+        by the next read that works) and the caller does not keep the answer, so the next request reads again.
         """
         coordinator = self.coordinator
         try:
             value = await coordinator.hass.async_add_executor_job(coordinator.app.config.eos.plan_value)
+            facts = plan_facts(value)
         except (OSError, ValueError, HTTPException) as error:
             coordinator.report_notice('plan_value', 'plan_value', failure_details(error))
-            return None
+            return None, True
         coordinator.report_success('plan_value')
-        return plan_facts(value)
+        return facts, False
+
+    async def read_price_facts(self, overview):
+        """The price levels, the cheapest stretch and the price by days and hours of the overview; None without them.
+
+        They are worked out from what EOS delivered, so data they cannot read drops the facts, never the page: the
+        failure is a notice of its own (``price_facts``). It does not depend on a connection, so the answer is kept
+        like any other. Loading a time zone reads a file, which is why this runs in the executor.
+        """
+        coordinator = self.coordinator
+        try:
+            facts = await coordinator.hass.async_add_executor_job(price_facts, overview, coordinator.app.config.zone)
+        except Exception as error:  # a pure calculation on foreign data: whatever it chokes on is a notice, not a broken page
+            coordinator.report_notice('price_facts', 'price_facts', failure_details(error))
+            return None
+        coordinator.report_success('price_facts')
+        return facts

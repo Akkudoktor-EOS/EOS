@@ -268,6 +268,8 @@ export interface PriceHeatCell {
   readonly cheapest: boolean
   /** The price is an estimate, not published. */
   readonly estimated: boolean
+  /** The hour happens twice that day (the clocks went back); the value is the mean of both. */
+  readonly repeated: boolean
 }
 
 export interface PriceHeatRow {
@@ -309,6 +311,9 @@ export interface PriceFacts {
   readonly cheapest: CheapestStretch | null
   /** The price where it does not change over the hours ahead; then there is no stretch. */
   readonly flat: number | null
+  /** `[start of the hour, price]` of the lowest and the highest hour ahead (the earliest when several are equal); null for a price that does not change. */
+  readonly lowest: readonly [number, number] | null
+  readonly highest: readonly [number, number] | null
   readonly heat: PriceHeatFacts | null
 }
 

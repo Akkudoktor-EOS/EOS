@@ -274,7 +274,11 @@ trägt den Status `unsupported`, es gibt weder Meldung noch Logeintrag. Prognose
 werden nicht protokolliert. Der Wert der Restladung und die Kostenaufteilung des Plans stammen aus einer
 zweiten Abfrage; schlägt sie fehl, bleibt die Übersicht vollständig, die Kennung `plan_value` erscheint mit
 festen Fehlerdetails (Ausnahmeklasse, HTTP-Status), und der nächste erfolgreiche Abruf behebt sie. Ein EOS ohne
-diese Werte (HTTP 404 oder 422, noch kein Lauf) ist keine Störung.
+diese Werte (HTTP 404 oder 422, noch kein Lauf) ist keine Störung. Die Antwort mit einem Lesefehler wird nicht
+zwischengespeichert, der nächste Abruf liest also gleich wieder. Die Preisstufen, das günstigste Fenster und die
+Preistabelle des Backends werden aus den Preisdaten der Übersicht berechnet; kann es sie nicht lesen (etwa wegen
+eines unmöglichen Zeitstempels), fehlen nur diese Angaben, die Kennung `price_facts` erscheint mit festen
+Fehlerdetails (Ausnahmeklasse), und der nächste Abruf mit lesbaren Daten behebt sie.
 
 Die Kennfeld-Ansicht (Einstellungen → **Kennfelder**) liest und schreibt über die Panelaktion `profiles`. Das Öffnen
 schreibt nichts. Ein Speichern wird mit INFO protokolliert (`EOS map saved: device_type=… device=… profile=… status=…`:
@@ -735,7 +739,10 @@ status `unsupported`, with neither notice nor log entry. Forecast, measurement a
 logged. The worth of the battery charge left at the plan end and the cost split of the plan come from a second
 request; if it fails, the overview stays complete, the notice `plan_value` appears with fixed details
 (exception class, HTTP status) and the next successful read resolves it. An EOS without these values (HTTP 404
-or 422, no run yet) is no fault.
+or 422, no run yet) is no fault. An answer with a read error is not cached, so the next request reads again.
+The price levels, the cheapest stretch and the price table of the backend are worked out from the price data of the
+overview; if it cannot read them (an impossible time stamp, say), only these facts are missing, the notice
+`price_facts` appears with fixed details (exception class) and the next request with readable data resolves it.
 
 The characteristic-map view (Settings → **Characteristic maps**) reads and writes through the panel action `profiles`.
 Opening it writes nothing. A save is logged at INFO (`EOS map saved: device_type=… device=… profile=… status=…`: device

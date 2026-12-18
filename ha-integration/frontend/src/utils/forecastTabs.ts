@@ -457,7 +457,7 @@ export function priceHeat(l: Labels, heat: PriceHeatFacts | null | undefined): P
         ? {
             time: cell.time,
             text: l.decimal(cell.value, 0),
-            label: `${l.format.date(cell.time, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}: ${l.format.price(cell.value)}`,
+            label: `${l.format.date(cell.time, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}: ${l.format.price(cell.value)}${cell.repeated ? ` (${l.t('forecasts.heat_repeated')})` : ''}`,
             level: cell.level,
             cheapest: cell.cheapest,
             estimated: cell.estimated,

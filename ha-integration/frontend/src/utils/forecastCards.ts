@@ -73,11 +73,15 @@ function dayOf(l: Labels, o: ForecastOverview, time: number): string {
   return l.format.date(time, { weekday: 'long' })
 }
 
+/** A mark at a point, written with its time. */
+function markAt(l: Labels, id: string, found: readonly [number, number], text: (value: number) => string, color: string): ChartMark {
+  return { id, time: found[0], value: found[1], color, text: l.t('forecasts.mark_at', { value: text(found[1]), time: l.format.whenDated(found[0]) }) }
+}
+
 /** A mark at the highest or the lowest of the values from `from` on, written with its time. */
 function mark(l: Labels, id: string, points: readonly Point[], kind: 'max' | 'min', from: number, text: (value: number) => string, color: string): ChartMark | null {
   const found = extreme(points, kind, from)
-  if (!found) return null
-  return { id, time: found[0], value: found[1], color, text: l.t('forecasts.mark_at', { value: text(found[1]), time: l.format.whenDated(found[0]) }) }
+  return found ? markAt(l, id, found, text, color) : null
 }
 
 const chip = (text: string, level: PriceLevel | null = null): CardChip => ({ text, level })
@@ -101,8 +105,8 @@ function energyNotes(l: Labels, o: ForecastOverview, rows: readonly DayEnergy[],
 
 /**
  * The price as hourly bars in three levels. The backend decided the limits of the thirds, the level of every hour and
- * of the price now, and the cheapest stretch; this words them, lays out the bars and marks the lowest and the highest
- * hour ahead.
+ * of the price now, the cheapest stretch and the lowest and the highest hour ahead; this words them and lays out the
+ * bars.
  */
 function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow, facts: PriceFacts | null | undefined): CardSpec | null {
   const price = o.price
@@ -132,17 +136,11 @@ function priceCard(l: Labels, o: ForecastOverview, w: TimeWindow, facts: PriceFa
         { id: 'level-high', label: names.high, value: limits.high, text: ct(limits.high), color: 'var(--level-high)' },
       ]
     : []
-  const upcoming = hours.filter(([time]) => time + HOUR > o.generated_at)
-  const lowest = extreme(upcoming, 'min')
-  const highest = extreme(upcoming, 'max')
-  // A price that does not change has no lowest and no highest point.
-  const varies = lowest !== null && highest !== null && highest[1] !== lowest[1]
-  const marks = varies
-    ? present([
-        mark(l, 'price-lowest', upcoming, 'min', -Infinity, ct, 'var(--level-low)'),
-        mark(l, 'price-highest', upcoming, 'max', -Infinity, ct, 'var(--level-high)'),
-      ])
-    : []
+  // A price that does not change has no lowest and no highest hour.
+  const marks = present([
+    facts.lowest ? markAt(l, 'price-lowest', facts.lowest, ct, 'var(--level-low)') : null,
+    facts.highest ? markAt(l, 'price-highest', facts.highest, ct, 'var(--level-high)') : null,
+  ])
   const estimatedFrom = price.estimated_from
   const spec = chart('card-price', t('forecasts.card_price'), {
     series: [series('price', t('forecasts.series_price'), COLOR.price, 'bars', hours, w, (value, time) => `${format.price(value)}${word(time)}`)],

@@ -295,6 +295,31 @@ class PriceFactsTests(unittest.TestCase):
         self.assertEqual(window['cheapest'], {'from': TODAY + 2 * DAY, 'until': TODAY + 2 * DAY + 14 * HOUR, 'low': 18.0, 'high': 24.5})
         self.assertIsNone(window['flat'])
 
+    def test_the_lowest_and_the_highest_hour_ahead_are_named_the_earliest_one_where_several_are_equal(self):
+        window = price_facts(overview(), BERLIN)['1']
+        # The cheapest hour is Saturday 00:00 (18 ct) and the dearest today 23:00 (43 ct); today 14:00 (34 ct) is past.
+        self.assertEqual(window['lowest'], [TODAY + 2 * DAY, 18.0])
+        self.assertEqual(window['highest'], [TODAY + 23 * HOUR, 43])
+        # Past hours do not count: 1 ct at 10:00 is no longer ahead at 14:30, and of two equal prices the earlier wins.
+        points = [[TODAY + 10 * HOUR, 1], [TODAY + 16 * HOUR, 9], [TODAY + 17 * HOUR, 9], [TODAY + 18 * HOUR, 40], [TODAY + 19 * HOUR, 40]]
+        window = price_facts(overview({'price': points, 'estimate_beyond_horizon': [], 'estimated_from': None}), BERLIN)['1']
+        self.assertEqual(window['lowest'], [TODAY + 16 * HOUR, 9])
+        self.assertEqual(window['highest'], [TODAY + 18 * HOUR, 40])
+        # Without a time zone the stretch is left out, the two hours stay.
+        window = price_facts(overview(timezone=None), None)['1']
+        self.assertIsNone(window['cheapest'])
+        self.assertEqual(window['lowest'], [TODAY + 2 * DAY, 18.0])
+
+    def test_a_price_that_does_not_change_has_neither_a_lowest_nor_a_highest_hour(self):
+        window = price_facts(priced([25, 25, 25]), BERLIN)['1']
+        self.assertEqual((window['flat'], window['lowest'], window['highest'], window['cheapest']), (25, None, None, None))
+        # A single hour ahead cannot differ from itself.
+        window = price_facts(priced([25]), BERLIN)['1']
+        self.assertEqual((window['flat'], window['lowest'], window['highest']), (25, None, None))
+        # With the hours that vary it is the other way round.
+        window = price_facts(priced([20, 30]), BERLIN)['1']
+        self.assertEqual((window['flat'], window['lowest'], window['highest']), (None, [TODAY + 16 * HOUR, 20], [TODAY + 17 * HOUR, 30]))
+
     def test_the_price_that_does_not_change_has_no_levels_and_no_stretch_only_the_price(self):
         flat = overview({'price': [[TODAY + index * HOUR, 25] for index in range(48)], 'estimate_beyond_horizon': [], 'now': 25})
         window = price_facts(flat, BERLIN)['1']
@@ -398,6 +423,44 @@ class PriceFactsTests(unittest.TestCase):
         self.assertEqual(row['cells'][3]['value'], 14)
         self.assertEqual(result['heat']['rows'][1]['day'], '2026-10-26')
 
+    def test_the_day_the_clocks_go_back_has_one_cell_for_the_hour_that_happens_twice_and_says_so(self):
+        # 2026-10-25 in Berlin: 02:00 happens twice (00:00Z and 01:00Z), the day has 25 hours.
+        midnight = int(datetime(2026, 10, 24, 22, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        points = [[midnight + index * HOUR, 10 + index] for index in range(25)]
+        result = price_facts({'generated_at': midnight, 'timezone': 'Europe/Berlin', 'start': midnight - DAY, 'end': midnight + 3 * DAY,
+                              'today': midnight, 'price': {'price': points}}, BERLIN)['1']
+        row = result['heat']['rows'][0]
+        self.assertEqual(row['day'], '2026-10-25')
+        self.assertEqual([hour for hour, cell in enumerate(row['cells']) if cell and cell['repeated']], [2])
+        self.assertEqual(row['cells'][2]['value'], (12 + 13) / 2)
+        self.assertEqual(row['cells'][2]['time'], midnight + 2 * HOUR)
+        # The hours of the day around it are in their own cells, 24 cells for 25 hours.
+        self.assertEqual([cell['value'] for cell in row['cells'][:2]], [10, 11])
+        self.assertEqual([cell['value'] for cell in row['cells'][3:6]], [14, 15, 16])
+        self.assertEqual(sum(cell is not None for cell in row['cells']), 24)
+        self.assertEqual(len(result['heat']['rows']), 1)
+        # The hourly list for the bars keeps both hours, they are two hours of the clock.
+        self.assertEqual(len(result['hours']), 25)
+        self.assertEqual([value for _, value, _ in result['hours'][2:4]], [12, 13])
+
+    def test_the_day_the_clocks_go_forward_has_no_cell_for_the_hour_that_does_not_exist(self):
+        # 2026-03-29 in Berlin: 02:00 does not exist (01:00Z jumps to 03:00 local), the day has 23 hours.
+        midnight = int(datetime(2026, 3, 28, 23, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        points = [[midnight + index * HOUR, 10 + index] for index in range(24)]
+        result = price_facts({'generated_at': midnight, 'timezone': 'Europe/Berlin', 'start': midnight - DAY, 'end': midnight + 3 * DAY,
+                              'today': midnight, 'price': {'price': points}}, BERLIN)['1']
+        first, second = result['heat']['rows']
+        self.assertEqual((first['day'], second['day']), ('2026-03-29', '2026-03-30'))
+        self.assertEqual([hour for hour, cell in enumerate(first['cells']) if cell is None], [2])
+        self.assertEqual(first['cells'][1]['value'], 11)
+        self.assertEqual(first['cells'][3]['value'], 12)
+        self.assertEqual(first['cells'][22]['value'], 31)
+        self.assertEqual(sum(cell is not None for cell in first['cells']), 23)
+        self.assertFalse(any(cell and cell['repeated'] for row in (first, second) for cell in row['cells']))
+        # The first hour of the next day is the 24th of the clock.
+        self.assertEqual(second['cells'][0]['value'], 33)
+        self.assertEqual(second['cells'][0]['time'], midnight + 23 * HOUR)
+
     def test_a_missing_or_unknown_zone_falls_back_to_the_one_of_the_installation(self):
         for name in (None, '', 'Mars/Olympus', 5):
             heat = price_facts(overview(timezone=name), BERLIN)['1']['heat']
@@ -408,6 +471,15 @@ class PriceFactsTests(unittest.TestCase):
         self.assertIsNone(window['cheapest'])
         self.assertEqual(len(window['hours']), 72)
         self.assertIsNotNone(window['limits'])
+
+    def test_a_time_no_date_can_hold_is_skipped_like_a_value_that_is_no_number(self):
+        points = [[1e300, 5], [253_402_300_800_000, 6], [-1, 7], [TODAY + 16 * HOUR, 20], [TODAY + 17 * HOUR, 30], [TODAY + 18 * HOUR, 40]]
+        window = price_facts(overview({'price': points, 'estimate_beyond_horizon': [[10 ** 30, 1]], 'estimated_from': None}), BERLIN)['1']
+        self.assertEqual([time for time, _, _ in window['hours']], [TODAY + 16 * HOUR, TODAY + 17 * HOUR, TODAY + 18 * HOUR])
+        for key in ('today', 'start', 'end', 'generated_at'):
+            # A bad time of the overview itself gives no facts or ones that have no hours, but never an exception.
+            result = price_facts(overview(**{key: 1e300}), BERLIN)
+            self.assertTrue(result is None or all(window is None or window['hours'] is not None for window in result.values()), key)
 
     def test_samples_that_are_not_numbers_are_skipped(self):
         points = [[TODAY, 20], [TODAY + HOUR, None], ['x', 5], [TODAY + 2 * HOUR], None, [TODAY + 3 * HOUR, float('nan')], [TODAY + 4 * HOUR, 22], [TODAY + 5 * HOUR, 30]]

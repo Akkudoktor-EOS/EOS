@@ -256,8 +256,11 @@ und hält die Antwort fünf Minuten vor; der Browser spricht nie selbst mit EOS.
 Endpunkt führt zu einem Hinweis auf der Seite, alles andere funktioniert wie bisher. Was die Seite daraus
 aussagt, entscheidet ebenfalls das Backend: die Grenzen der drei Preisstufen und die Stufe jeder Stunde, das
 günstigste Fenster, der Preis nach Tagen und Stunden mit der günstigsten Stunde jedes Tages, die Ersparnis der
-Restladung und die Zeilen der Kostenaufteilung mit ihrer Summe. Die Oberfläche formuliert, formatiert und zeichnet
-sie nur.
+Restladung und die Zeilen der Kostenaufteilung mit ihrer Summe sowie die niedrigste und die höchste Stunde, die noch
+kommt. Die Oberfläche formuliert, formatiert und zeichnet sie nur. Am Tag der Zeitumstellung hat das Stundenraster im
+Herbst für die doppelte Stunde (2 Uhr) eine Zelle mit dem Mittelwert, die im Hinweis darauf verweist; im Frühjahr fehlt
+die Zelle der ausgefallenen Stunde. Kann das Backend die Preisangaben von EOS nicht lesen, fehlen nur die Preisstufen
+und das Raster, die Prognosen bleiben (Kennung `price_facts`, siehe [LOGGING.md](docs/LOGGING.md)).
 
 </details>
 
