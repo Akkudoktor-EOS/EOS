@@ -46,6 +46,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /v1/control` lists the device controllers of the Control adapter with their state.
   `GET /v1/control/{device_id}/status`, `.../diagnostics` and `.../events` give the status, the
   diagnostic series and the last diagnostic events of one controller.
+- EOSdash has a Control tab: the state, active command and readings of each device controller,
+  its diagnostic graphs and its last diagnostic events. The Config page edits the device
+  controllers without JSON, and `?open=<name>` shows a configuration value expanded.
 
 ## 0.4.1
 

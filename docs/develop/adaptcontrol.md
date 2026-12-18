@@ -126,7 +126,7 @@ starts and stops it.
 ## Status REST API
 
 The REST API `/v1/control` (`server/rest/control.py`) provides the read-only status of the device
-controllers, e.g. for a dashboard:
+controllers, e.g. for the Control tab of EOSdash:
 
 | Endpoint | Content |
 |---|---|
@@ -147,7 +147,7 @@ restarts.
 What a controller provides for the status:
 
 - Readings: the data its thread publishes (`ControlStatus.data`). Keys with a unit suffix
-  (`_w`, `_kwh`, `_percent`, `_c`, `_factor`) state their unit.
+  (`_w`, `_kwh`, `_percent`, `_c`, `_factor`) are shown with their unit by EOSdash.
 - Active command: the command dataclass. The fields of `ControlCommand` are shown as command data,
   the fields a subclass adds (e.g. `mode`, `operation_factor`) as its payload; enums are shown by
   their value.
