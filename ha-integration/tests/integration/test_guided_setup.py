@@ -754,7 +754,12 @@ class Questions(GuidedSetup):
         config = await self.finished(result, 'hybrid_ev_appliance')
         self.assertEqual((set(config['devices']['batteries']), set(config['devices']['electric_vehicles'])),
                          ({'battery1'}, {'ev1'}))
+        # No power was asked for: EOS plans with half the size per hour (10.2 kWh), not with a made-up 4.76 kW.
+        adjusted = config['devices']['batteries']['battery1']['profile_adjustment']
+        self.assertEqual((adjusted['nominal_capacity_wh'], adjusted['max_charge_power_w'], adjusted['max_discharge_power_w']),
+                         (10200, 5100, 5100))
         entry = self.created_entry()
+        self.assertEqual((entry.data['battery_charge_w'], entry.data['battery_discharge_w']), (5100, 5100))
         self.assertEqual([subentry.data.get('topology') for subentry in entry.subentries.values()
                           if subentry.subentry_type == 'storage'], ['hybrid'])
 

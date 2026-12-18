@@ -173,7 +173,13 @@ class ConfigFlow(FirstSetupDevicesMixin, GuidedSetupMixin, config_entries.Config
         return dict(SUBENTRY_FLOWS)
 
     def global_values(self):
-        return without_devices(self.values)
+        from .bridge.configuration import STORAGE
+        values = without_devices(self.values)
+        storages = [subentry.data for subentry in self.of_kind(STORAGE) if subentry.data.get('kind') == 'battery']
+        if len(storages) == 1:
+            # One storage: its power is what EOS plans with (the core sums several), not the preset of the options.
+            values.update({f'battery_{key}': storages[0][key] for key in ('charge_w', 'discharge_w') if storages[0].get(key)})
+        return values
 
     async def async_step_user(self, user_input=None):
         await self.async_set_unique_id(DOMAIN)
