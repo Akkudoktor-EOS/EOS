@@ -510,3 +510,42 @@ def test_entities_the_setup_uses_already_leave_the_car_out():
     assert detect(devices, entities, taken={'sensor.tesla_ladestand'}, registries=PLUGINS)[VEHICLE] == []
     loose = teslamate_without_device('tesla')[1]
     assert detect([], loose, taken={'sensor.tesla_range'}, registries=PLUGINS)[VEHICLE][0].values.keys() == {'soc_entity', 'connected_entity'}
+
+
+# --- The devices and entities of this integration are never offered ---------------------------------------------------
+
+def own_devices():
+    """What the integration registers itself, as seen live: the device of a vehicle ("Tesla") carries its state of charge,
+    its range and its power, the model is the one of its wallbox; the hub carries the storage."""
+    devices = [DeviceRecord('own-car', 'Tesla', '', 'go-e Charger – lokale HTTP-API v2', 'own-entry'),
+               DeviceRecord('own-hub', 'EOS Energiezentrale', 'Akkudoktor', 'Energiezentrale', 'own-entry')]
+    car = (('sensor', 'tesla_car', 'power', 'kW', 'Tesla Ladeleistung'), ('sensor', 'tesla_car_soc', 'battery', '%', 'Tesla Ladestand'),
+           ('sensor', 'tesla_range', 'distance', 'km', 'Tesla Reichweite'), ('sensor', 'tesla_car_status', None, None, 'Tesla Status'))
+    hub = (('sensor', 'battery_soc', 'battery', '%', 'Batterie Ladestand'), ('sensor', 'battery', 'power', 'kW', 'Batterie Leistung'),
+           ('sensor', 'car_soc', 'battery', '%', 'Auto Ladestand'))
+    return devices, [*(EntityRecord(f'{domain}.{name}', 'own-car', 'eos_energiezentrale', device_class, unit, label)
+                       for domain, name, device_class, unit, label in car),
+                     *(EntityRecord(f'{domain}.ez_{name}', 'own-hub', 'eos_energiezentrale', device_class, unit, label)
+                       for domain, name, device_class, unit, label in hub)]
+
+
+def test_the_devices_of_this_integration_are_offered_as_nothing():
+    """The vehicle of the setup was offered again as "E-Auto an der Wallbox" (and as a wallbox): its model says go-e."""
+    found = detect(*own_devices(), registries=PLUGINS)
+    assert found == {STORAGE: [], VEHICLE: [], WALLBOX: [], APPLIANCE: []}
+
+
+def test_the_entities_of_this_integration_are_left_out_of_a_device_that_has_others():
+    """A device shared with another integration (same hardware) stays a candidate for what the other one reports."""
+    devices, entities = teslamate_package()
+    mixed = [*entities, EntityRecord('sensor.tesla_own_soc', 'tesla', 'eos_energiezentrale', 'battery', '%', 'Tesla Ladestand')]
+    (car,) = detect(devices, mixed, registries=PLUGINS)[VEHICLE]
+    assert car.values['soc_entity'] == 'sensor.tesla_ladestand'
+
+
+def test_next_to_the_devices_of_this_integration_only_the_real_ones_are_found():
+    own_devs, own_entities = own_devices()
+    devices, entities = teslamate_package()
+    found = detect([*own_devs, *devices], [*own_entities, *entities], registries=PLUGINS)
+    assert [(row.device_id, row.name) for row in found[VEHICLE]] == [('tesla', 'Tesla Model 3 (TeslaMate) (E-Auto)')]
+    assert found[STORAGE] == [] and found[WALLBOX] == []

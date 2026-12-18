@@ -22,6 +22,7 @@ their integration and are untested.
 import re
 from dataclasses import dataclass, field, replace
 
+from ..const import DOMAIN
 from .device_pages import APPLIANCE_WORDS, CAR_PLATFORMS, GENERIC_PLATFORMS
 
 STORAGE, VEHICLE, WALLBOX, APPLIANCE = 'storage', 'vehicle', 'wallbox', 'appliance'
@@ -95,6 +96,9 @@ PLUG_PLATFORMS = frozenset({'shelly', 'tasmota', 'tplink', 'fritzbox', 'zha'})
 PLUG_BRIDGES = frozenset({'mqtt'})
 # Integrations that show the entities of another Home Assistant: the devices themselves are found there.
 MIRROR_PLATFORMS = frozenset({'remote_homeassistant'})
+# The devices and entities of this integration show what the setup made (a vehicle with its state of charge, its range
+# and its power; the model of its wallbox says "go-e Charger"): never a device to set up.
+OWN_PLATFORMS = frozenset({DOMAIN})
 SWITCHES = ('switch', 'button')
 # Words of a kind for the name of a candidate.
 KIND_NAMES = {STORAGE: 'Speicher', VEHICLE: 'E-Auto', WALLBOX: 'Wallbox', APPLIANCE: 'Gerät',
@@ -519,7 +523,7 @@ def detect(devices, entities, dashboard=None, taken=(), registries=None):
     taken = set(taken)
     by_device = {}
     for row in entities:
-        if row.device_id and row.platform not in MIRROR_PLATFORMS:
+        if row.device_id and row.platform not in MIRROR_PLATFORMS | OWN_PLATFORMS:
             by_device.setdefault(row.device_id, []).append(row)
     battery_soc = dashboard.get('battery_soc')
     consumption = set(dashboard.get('device_consumption') or ())
