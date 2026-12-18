@@ -195,8 +195,16 @@ PV-Erzeugung mit den gelernten Korrekturen, Verbrauch mit üblicher Schwankung, 
 Diagramm und als Stundenraster mit der günstigsten Stunde jedes Tages; später als geschätzt
 gekennzeichnete Stunden sind schraffiert), den Akku mit Plan und Netzladefenster, das Wetter und den
 Heizplan. Der Rückblick lässt sich auf einen, drei oder sieben Tage stellen; Tabellen zeigen je
-vergangenem Tag, um wie viel die Prognose danebenlag. Bereiche, für die EOS keine Daten hat, werden
-nicht angezeigt.
+vergangenem Tag, um wie viel die Prognose danebenlag. Im Reiter Heizung stehen die laufende und die
+nächste in EOS eingetragene Abwesenheit („Abwesend bis Fr. 18:00“) und, falls der letzte Planlauf keine
+Wärme geplant hat, der Grund dafür.
+
+Die Seite zeigt nur, was das eigene EOS liefert, und braucht nichts Besonderes: Eine Anlage mit nur
+einer PV-Prognose sieht die Übersicht und den PV-Reiter. Bereiche, die EOS nicht hat, bleiben als
+ausgegraute Reiter stehen; ein Klick nennt in einer Zeile den Grund, etwa „In EOS ist kein Akku
+eingerichtet“ oder „In EOS sind keine PV-Zähler eingerichtet, darum fehlt der Vergleich mit der
+gemessenen Erzeugung“. Nur der Preisbereich mit Unsicherheitsband, der Heizplan und die gelernten
+PV-Korrekturen setzen bestimmte EOS-Anbieter voraus (siehe `docs/EOS_COMPATIBILITY.md`).
 
 Die Daten liefert der EOS-Endpunkt `GET /v1/prediction/overview`. Die Integration liest sie im Backend
 und hält die Antwort fünf Minuten vor; der Browser spricht nie selbst mit EOS. Ein EOS ohne diesen

@@ -4,14 +4,17 @@
  */
 import type { FormatDecimal, Translate } from '@/types/host'
 import type {
+  Absence,
   Accuracy,
   BatteryEntry,
   BatterySection,
   DayComparison,
   DayEnergy,
   DayEnergyComparison,
+  ForecastNote,
   ForecastOverview,
-  HeatZone,
+  HeatAbsences,
+  HeatSection,
   LoadSection,
   Point,
   PriceDay,
@@ -133,6 +136,17 @@ export interface TabModel {
   readonly charts: readonly ChartSpec[]
   readonly tables: readonly TableSpec[]
   readonly heat: PriceHeat | null
+  /** One line each for what is missing or off in this section, in the language of the panel. */
+  readonly hints: readonly string[]
+}
+
+/** What a tab builder returns; `buildTab` adds the hints. */
+type TabBody = Omit<TabModel, 'hints'>
+
+export interface TabEntry {
+  readonly key: TabKey
+  /** EOS delivers nothing for it: the button is greyed out and the tab says why. */
+  readonly empty: boolean
 }
 
 export interface TimeWindow {
@@ -268,7 +282,7 @@ function learningState(l: Labels, learning: PvLearning): string {
   return l.lookup(`forecasts.learning_${learning.state}`) ?? learning.message ?? learning.state
 }
 
-function pvTab(l: Labels, o: ForecastOverview, pv: PvSection, w: TimeWindow): TabModel {
+function pvTab(l: Labels, o: ForecastOverview, pv: PvSection, w: TimeWindow): TabBody {
   const { t, decimal, format } = l
   const learning = pv.learning ?? null
   const trained = learning && isNumber(learning.training_days) && isNumber(learning.minimum_training_days)
@@ -331,7 +345,7 @@ function pvTab(l: Labels, o: ForecastOverview, pv: PvSection, w: TimeWindow): Ta
   }
 }
 
-function loadTab(l: Labels, o: ForecastOverview, load: LoadSection, w: TimeWindow): TabModel {
+function loadTab(l: Labels, o: ForecastOverview, load: LoadSection, w: TimeWindow): TabBody {
   const { t, format } = l
   const text = watt(l)
   const band: ChartBand | null = load.band?.length
@@ -402,7 +416,7 @@ export function priceHeat(l: Labels, price: PriceSection, w: TimeWindow): PriceH
   return { rows, low: l.format.price(low), high: l.format.price(high) }
 }
 
-function priceTab(l: Labels, o: ForecastOverview, price: PriceSection, w: TimeWindow): TabModel {
+function priceTab(l: Labels, o: ForecastOverview, price: PriceSection, w: TimeWindow): TabBody {
   const { t, format } = l
   const today = price.daily.find(day => Math.round((day.day - o.today) / DAY) === 0)
   const feedIn = valueAt(price.feed_in, o.generated_at)
@@ -471,7 +485,7 @@ function batteryChart(l: Labels, section: BatterySection, entry: BatteryEntry, w
   })
 }
 
-function batteryTab(l: Labels, section: BatterySection, w: TimeWindow): TabModel {
+function batteryTab(l: Labels, section: BatterySection, w: TimeWindow): TabBody {
   const { t, decimal, format } = l
   const several = section.batteries.length > 1
   const kpis: Kpi[] = []
@@ -507,7 +521,7 @@ function batteryTab(l: Labels, section: BatterySection, w: TimeWindow): TabModel
   return { key: 'battery', kpis, charts: present(section.batteries.map(entry => batteryChart(l, section, entry, w))), tables: [], heat: null }
 }
 
-function weatherTab(l: Labels, o: ForecastOverview, weather: WeatherSection, w: TimeWindow): TabModel {
+function weatherTab(l: Labels, o: ForecastOverview, weather: WeatherSection, w: TimeWindow): TabBody {
   const { t, decimal } = l
   const now = valueAt(weather.temperature_forecast, o.generated_at)
   const rows = o.days.flatMap(day =>
@@ -552,12 +566,32 @@ function weatherTab(l: Labels, o: ForecastOverview, weather: WeatherSection, w: 
   }
 }
 
-function heatTab(l: Labels, o: ForecastOverview, zones: readonly HeatZone[], w: TimeWindow): TabModel {
-  const { t, decimal } = l
+/** The running and the next stored absence: the heating plans for an empty house meanwhile. */
+function absenceKpis(l: Labels, absences: HeatAbsences | null | undefined): Kpi[] {
+  if (!absences) return []
+  const { t, format } = l
+  const { active, next } = absences
+  const who = (absence: Absence): string | null => absence.label || absence.zone_ids.join(', ') || null
   const kpis: Kpi[] = []
+  if (active) {
+    const value = active.end != null ? t('forecasts.absent_until', { when: format.whenDated(active.end) }) : t('forecasts.absent_open')
+    kpis.push(kpi('absence-now', t('forecasts.absence'), value, who(active)))
+  } else {
+    kpis.push(kpi('absence-now', t('forecasts.absence'), next ? t('forecasts.absence_not_now') : t('forecasts.absence_none')))
+  }
+  if (next) {
+    const end = next.end != null ? format.whenDated(next.end) : t('forecasts.absence_open_end')
+    kpis.push(kpi('absence-next', t('forecasts.absence_next'), `${format.whenDated(next.start)} – ${end}`, who(next)))
+  }
+  return kpis
+}
+
+function heatTab(l: Labels, o: ForecastOverview, heat: HeatSection, w: TimeWindow): TabBody {
+  const { t, decimal } = l
+  const kpis: Kpi[] = absenceKpis(l, heat.absences)
   const charts: (ChartSpec | null)[] = []
-  const several = zones.length > 1
-  for (const zone of zones) {
+  const several = heat.zones.length > 1
+  for (const zone of heat.zones) {
     const name = several ? ` ${zone.zone_id}` : ''
     const room = valueAt(zone.room_measured, o.generated_at)
     const target = zone.room_target.find(([time]) => time >= o.generated_at) ?? zone.room_target[0]
@@ -591,7 +625,7 @@ function heatTab(l: Labels, o: ForecastOverview, zones: readonly HeatZone[], w: 
   return { key: 'heat', kpis, charts: present(charts), tables: [], heat: null }
 }
 
-function overviewTab(l: Labels, o: ForecastOverview, w: TimeWindow): TabModel {
+function overviewTab(l: Labels, o: ForecastOverview, w: TimeWindow): TabBody {
   const { t, format, decimal } = l
   const first = (rows: readonly DayEnergy[] | undefined) => rows?.find(row => Math.round((row.day - o.today) / DAY) === 0)
   const pvDay = first(o.pv?.daily)
@@ -655,9 +689,16 @@ function overviewTab(l: Labels, o: ForecastOverview, w: TimeWindow): TabModel {
   }
 }
 
-/** The tabs that have data: the overview always, a section only when EOS delivered it. */
-export function tabsOf(o: ForecastOverview): TabKey[] {
-  return TAB_KEYS.filter(key => key === 'overview' || (key === 'heat' ? (o.heat?.zones.length ?? 0) > 0 : o[key] != null))
+/**
+ * The tabs of the page: the overview always, a section when EOS delivered it, and a section it
+ * did not deliver only when EOS says why, so that the button can be greyed out with that reason.
+ */
+export function tabsOf(o: ForecastOverview): TabEntry[] {
+  const noted = new Set((o.notes ?? []).map(note => note.section))
+  return TAB_KEYS.flatMap((key): TabEntry[] => {
+    if (key === 'overview' || o[key] != null) return [{ key, empty: false }]
+    return noted.has(key) ? [{ key, empty: true }] : []
+  })
 }
 
 /** The window of the charts: `back` days before today until the end of the overview. */
@@ -665,24 +706,44 @@ export function windowOf(o: ForecastOverview, back: number): TimeWindow {
   return { start: Math.max(o.start, o.today - back * DAY), end: o.end }
 }
 
-/** What a tab shows; a tab without a section is empty. */
+const MEASUREMENT_CODES: ReadonlySet<string> = new Set(['measurement_not_configured', 'no_measurements'])
+
+/** The line for a note; the text EOS adds to a heat plan note follows the panel's own words. */
+function noteText(l: Labels, note: ForecastNote): string {
+  const known = l.lookup(`forecasts.note_${note.section}_${note.code}`)
+  if (known === undefined) return note.message || note.code
+  return note.message ? `${known} ${l.t('forecasts.note_detail', { message: note.message })}` : known
+}
+
+/** What EOS says about a section; the past days note belongs to the sections compared with meters. */
+function hintsOf(key: TabKey, l: Labels, o: ForecastOverview): string[] {
+  const notes = o.notes ?? []
+  const own = notes.filter(note => note.section === key)
+  const meters = (key === 'pv' || key === 'load') && o[key] != null && !own.some(note => MEASUREMENT_CODES.has(note.code))
+  return [...own, ...(meters ? notes.filter(note => note.section === 'days') : [])].map(note => noteText(l, note))
+}
+
+/** What a tab shows; a tab without a section shows only the reason EOS gives. */
 export function buildTab(key: TabKey, l: Labels, o: ForecastOverview, back: number): TabModel {
   const w = windowOf(o, back)
-  const empty: TabModel = { key, kpis: [], charts: [], tables: [], heat: null }
-  switch (key) {
-    case 'overview':
-      return overviewTab(l, o, w)
-    case 'pv':
-      return o.pv ? pvTab(l, o, o.pv, w) : empty
-    case 'load':
-      return o.load ? loadTab(l, o, o.load, w) : empty
-    case 'price':
-      return o.price ? priceTab(l, o, o.price, w) : empty
-    case 'battery':
-      return o.battery ? batteryTab(l, o.battery, w) : empty
-    case 'weather':
-      return o.weather ? weatherTab(l, o, o.weather, w) : empty
-    case 'heat':
-      return o.heat?.zones.length ? heatTab(l, o, o.heat.zones, w) : empty
-  }
+  const empty: TabBody = { key, kpis: [], charts: [], tables: [], heat: null }
+  const body = ((): TabBody => {
+    switch (key) {
+      case 'overview':
+        return overviewTab(l, o, w)
+      case 'pv':
+        return o.pv ? pvTab(l, o, o.pv, w) : empty
+      case 'load':
+        return o.load ? loadTab(l, o, o.load, w) : empty
+      case 'price':
+        return o.price ? priceTab(l, o, o.price, w) : empty
+      case 'battery':
+        return o.battery ? batteryTab(l, o.battery, w) : empty
+      case 'weather':
+        return o.weather ? weatherTab(l, o, o.weather, w) : empty
+      case 'heat':
+        return o.heat ? heatTab(l, o, o.heat, w) : empty
+    }
+  })()
+  return { ...body, hints: hintsOf(key, l, o) }
 }

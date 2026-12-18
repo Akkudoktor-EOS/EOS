@@ -621,6 +621,9 @@
 #eos-energy-design .fc-choice button {background:var(--surface);color:var(--ink);border:1px solid var(--edge);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;}
 #eos-energy-design .fc-choice button[aria-pressed="true"] {background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600;}
 #eos-energy-design .fc-choice button:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+#eos-energy-design .fc-choice button.is-empty {color:var(--dim);border-style:dashed;}
+#eos-energy-design .fc-choice button.is-empty[aria-pressed="true"] {background:var(--surface);border-color:var(--accent);color:var(--ink);font-weight:400;}
+#eos-energy-design .fc-hint {margin:10px 0 0;font-size:13px;}
 #eos-energy-design .forecast-chart h3,#eos-energy-design .fc-table h3,#eos-energy-design .fc-heat h3 {margin:0 0 4px;font-size:15px;}
 #eos-energy-design .chart.forecast {grid-template-columns:44px minmax(0,1fr);}
 #eos-energy-design .forecast-axis {position:relative;font-size:11px;color:var(--dim);}
