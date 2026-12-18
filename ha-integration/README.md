@@ -39,7 +39,8 @@ für teuer (geschätzte Stunden schraffiert), so ist zu sehen, warum EOS wann l�
 Darunter folgt je Gerät eine Spur: Speicher, Auto und jede geplante Wärmepumpe
 (geplante Leistung als Blöcke, die gemessene Leistung der Vergangenheit als schmale
 Balken). Eine Spur oder die Preisleiste erscheint nur, wenn EOS dafür Daten hat; ein
-Tipp auf einen Abschnitt nennt Zeit, Leistung, Energie und Preis. Die Wärmepumpe und
+Tipp auf einen Abschnitt nennt seine Zeit und bei Speicher und Auto den Modus, bei der
+Wärmepumpe Leistung, Energie und Preis und bei der Preisleiste den Preis. Die Wärmepumpe und
 alles ab 24 Stunden liest die Seite aus derselben EOS-Abfrage wie die Seite
 **Prognosen**, es kommt keine zweite Abfrage hinzu. Dazu steht die einklappbare Liste **Was als Nächstes passiert** (mit Anzahl der
 Einträge; der Browser merkt sich, ob sie auf- oder zugeklappt ist): geplante Moduswechsel von

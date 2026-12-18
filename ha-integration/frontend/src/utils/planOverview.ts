@@ -22,7 +22,12 @@ const OUTLOOK_FROM = 24 * HOUR
 
 export interface TrackSegment {
   readonly id: string
+  /** Text of the tap detail. */
   readonly info: string
+  /** Text for assistive technology: the info, led by the lane when the info does not name it. */
+  readonly aria: string
+  /** Power lanes only: planned power or measured power of the past. */
+  readonly part?: 'plan' | 'actual'
   readonly label: string
   readonly color: string
   readonly future: boolean
@@ -95,18 +100,21 @@ const parse = (stamp: unknown): number | null => {
 }
 
 /** The EOS mode name of a mode the forecast overview gives in lower case, e.g. `forced_charge`. */
-const eosMode = (mode: string): string | null => (MODES[mode.toUpperCase()] ? mode.toUpperCase() : null)
+const eosMode = (mode: unknown): string | null => (typeof mode === 'string' && MODES[mode.toUpperCase()] ? mode.toUpperCase() : null)
 
-/** The intervals of a series of `[start, value]` points: each lasts until the next point or one step. */
+/**
+ * The intervals of a series of `[start, value]` points: each lasts until the next point, but at most one usual
+ * step, so a gap in the series (a sensor that was away) is not filled with the value before it.
+ */
 function intervals<T>(points: readonly (readonly [number, T])[]): { start: number; end: number; value: T }[] {
-  const step = medianStep(points.map(([time]): Point => [time, 0]))
-  return points.map(([start, value], index) => ({ start, end: points[index + 1]?.[0] ?? start + step, value }))
+  const sorted = points.filter(([time]) => Number.isFinite(time)).sort((a, b) => a[0] - b[0])
+  const step = medianStep(sorted.map(([time]): Point => [time, 0]))
+  return sorted.map(([start, value], index) => ({ start, end: Math.min(sorted[index + 1]?.[0] ?? Infinity, start + step), value }))
 }
 
 export function createPlanOverview(host: Host, format: Format, states: StateLabels) {
   const { t } = host
   const clock = (stamp: number) => format.clock(new Date(stamp).toISOString())
-  const dayClock = (stamp: number) => format.date(stamp, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
 
   function eventText(event: PlanEvent, snapshot: OverviewSnapshot): string {
     const vehicle = event.vehicle_name ?? (snapshot.vehicle_name || t('node.car', { vehicle: vehicleName(snapshot) }))
@@ -150,12 +158,16 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
     return [...bySource.values()]
   }
 
+  /** Where the battery plan of the forecast overview takes over: after the backend's plan, never before 24 h. */
+  const outlookStart = (snapshot: OverviewSnapshot, now: number): number =>
+    Math.max(now + OUTLOOK_FROM, ...(snapshot.mode_timeline?.battery ?? []).map(row => row.end))
+
   /** How far the plan reaches: the end of its last planned interval, at least `now`. */
   function reach(snapshot: OverviewSnapshot, now: number, overview: ForecastOverview | null): number {
     const timeline = snapshot.mode_timeline
     let end = now
     for (const row of [...planned(timeline?.battery), ...planned(timeline?.car)]) end = Math.max(end, row.end)
-    for (const row of outlookModes(overview, now)) if (row.mode) end = Math.max(end, row.end)
+    for (const row of outlookModes(overview, outlookStart(snapshot, now))) if (row.mode) end = Math.max(end, row.end)
     for (const zone of heatZones(overview)) {
       const blocks = intervals(zone.power_planned ?? [])
       end = Math.max(end, blocks.at(-1)?.end ?? end)
@@ -169,8 +181,13 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
     return PLAN_RANGES.filter((_, index) => index === 0 || end > now + PLAN_RANGES[index - 1]! * HOUR)
   }
 
-  /** Grid price per slot: the plan's own slots first, the forecast overview for what lies beyond. */
+  /**
+   * Grid price per slot: the plan's own slots first. The forecast overview fills in what they do not cover: the
+   * hours already gone (the plan's slots start at "now") and everything beyond the plan.
+   */
   function priceSlots(snapshot: OverviewSnapshot, overview: ForecastOverview | null): Slot[] {
+    const estimatedFrom = overview?.price?.estimated_from
+    const estimatedAt = (start: number) => isNumber(estimatedFrom) && start >= estimatedFrom
     const slots: Slot[] = []
     const rows = snapshot.forecast ?? []
     rows.forEach((row, index) => {
@@ -178,19 +195,20 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
       const price = typeof row['price'] === 'number' && Number.isFinite(row['price']) ? row['price'] : null
       if (start === null || price === null) return
       const end = parse(row.end) ?? parse(rows[index + 1]?.time) ?? start + HOUR
-      if (end > start) slots.push({ start, end, price, estimated: false })
+      if (end > start) slots.push({ start, end, price, estimated: estimatedAt(start) })
     })
-    const covered = slots.reduce((end, slot) => Math.max(end, slot.end), -Infinity)
-    const beyond = (points: readonly Point[] | null | undefined) => {
+    const own = [...slots]
+    const add = (points: readonly Point[] | null | undefined, estimated: (start: number) => boolean) => {
       for (const row of intervals(points ?? [])) {
-        if (row.start >= covered && isNumber(row.value)) slots.push({ start: row.start, end: row.end, price: row.value, estimated: true })
+        if (!isNumber(row.value)) continue
+        const overlapping = own.filter(slot => row.start < slot.end && row.end > slot.start)
+        // A slot of the overview that the plan covers only in part keeps the part before it.
+        const end = overlapping.length ? Math.min(row.end, ...overlapping.map(slot => slot.start)) : row.end
+        if (end > row.start) slots.push({ start: row.start, end, price: row.value, estimated: estimated(row.start) })
       }
     }
-    const estimatedFrom = overview?.price?.estimated_from
-    for (const row of intervals(overview?.price?.price ?? [])) {
-      if (row.start >= covered && isNumber(row.value)) slots.push({ start: row.start, end: row.end, price: row.value, estimated: isNumber(estimatedFrom) && row.start >= estimatedFrom })
-    }
-    beyond(overview?.price?.estimate_beyond_horizon)
+    add(overview?.price?.price, estimatedAt)
+    add(overview?.price?.estimate_beyond_horizon, () => true)
     return slots.sort((a, b) => a.start - b.start)
   }
 
@@ -235,9 +253,11 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
     const segments = shown.map((row): TrackSegment => {
       const { label, detail } = states.interval(row)
       const color = colorOf(row.mode)
+      const info = t('timeline.interval', { kind: t(`timeline.${row.kind}`), start: format.whenDated(row.start), end: format.whenDated(row.end), mode: detail })
       return {
         id: `${id}:${row.kind}:${row.start}`,
-        info: t('timeline.interval', { kind: t(`timeline.${row.kind}`), start: format.whenDated(row.start), end: format.whenDated(row.end), mode: detail }),
+        info,
+        aria: `${title} · ${info}`,
         // Only a segment of a tenth of the window (1.5 h in the 12 h range) has room for its name.
         label: (row.end - row.start) / span(win) >= 0.1 - 1e-9 ? label : '',
         color,
@@ -254,7 +274,7 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
     const name = zone.source_id ?? zone.zone_id
     const id = `heat:${name}`
     const title = several ? t('plan.lane_heat_named', { name }) : t('plan.lane_heat')
-    const maximum = Math.max(1, ...(zone.power_planned ?? []).map(([, watts]) => watts), ...(zone.power_measured ?? []).map(([, watts]) => watts))
+    const maximum = Math.max(1, ...[...(zone.power_planned ?? []), ...(zone.power_measured ?? [])].map(([, watts]) => watts).filter(isNumber))
     const text = (kind: string, start: number, end: number, watts: number, price: number | null) =>
       [
         title,
@@ -267,12 +287,16 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
     const part = (kind: 'plan' | 'actual', start: number, end: number, watts: number): TrackSegment => {
       const from = Math.max(start, win.start)
       const to = Math.min(end, win.end)
+      const info = text(t(kind === 'plan' ? 'plan.heat_plan' : 'plan.heat_actual'), start, end, watts, priceOver(slots, start, end))
       return {
         id: `${id}:${kind}:${start}`,
-        info: text(t(kind === 'plan' ? 'plan.heat_plan' : 'plan.heat_actual'), start, end, watts, priceOver(slots, start, end)),
+        info,
+        aria: info,
+        part: kind,
         label: '',
         color: kind === 'plan' ? 'heat' : 'ink',
-        future: kind === 'plan' && start >= win.now,
+        // A block that is running now still belongs to the plan.
+        future: kind === 'plan' && end > win.now,
         style: { '--start': String(share(win, from)), '--duration': String((to - from) / span(win)), '--level': String(Math.min(1, watts / maximum)), '--mode': `var(--${kind === 'plan' ? 'heat' : 'ink'})` },
       }
     }
@@ -280,22 +304,22 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
     const blocks = within(intervals(zone.power_planned ?? []))
     // A plan without power in the window is still a plan: the lane shows that the heat pump stays off.
     if (!blocks.length) return null
-    const segments = blocks.filter(row => row.value > 0).map(row => part('plan', row.start, row.end, row.value))
+    const segments = blocks.filter(row => isNumber(row.value) && row.value > 0).map(row => part('plan', row.start, row.end, row.value))
     // Measured power only counts where it has happened.
     const actual = within(intervals(zone.power_measured ?? []))
-      .filter(row => row.start < win.now && row.value > 0)
+      .filter(row => row.start < win.now && isNumber(row.value) && row.value > 0)
       .map(row => part('actual', row.start, Math.min(row.end, win.now), row.value))
     return { id, title, kind: 'power', segments, actual, legend: [[t('plan.heat_plan'), 'heat'], [t('plan.heat_actual'), 'ink']] }
   }
 
   function axis(win: PlanWindow, hours: PlanRange): PlanTick[] {
-    const label = hours > 24 ? dayClock : clock
     const step = (hours > 24 ? 24 : 6) * HOUR
-    // The start has no label of its own when "now" is so close to it that the two would overlap.
-    const ticks: PlanTick[] = share(win, win.now) >= 0.08 ? [{ left: '0', label: label(win.start) }] : []
+    // The start has no label of its own when "now" is so close to it that the two would overlap; the empty tick
+    // keeps "now" from being the first element, which the stylesheet aligns to the left edge.
+    const ticks: PlanTick[] = [{ left: '0', label: share(win, win.now) >= 0.08 ? format.whenDated(win.start) : '' }]
     ticks.push({ left: percent(win, win.now), label: t('chart.now') })
-    for (let stamp = win.now + step; stamp < win.end - 0.08 * span(win); stamp += step) ticks.push({ left: percent(win, stamp), label: label(stamp) })
-    ticks.push({ left: '100%', label: label(win.end) })
+    for (let stamp = win.now + step; stamp < win.end - 0.08 * span(win); stamp += step) ticks.push({ left: percent(win, stamp), label: format.whenDated(stamp) })
+    ticks.push({ left: '100%', label: format.whenDated(win.end) })
     return ticks
   }
 
@@ -311,7 +335,7 @@ export function createPlanOverview(host: Host, format: Format, states: StateLabe
       const timeline = snapshot.mode_timeline
       const batteryRows = timeline?.battery ?? []
       const lanes: PlanLane[] = []
-      const battery = modeLane('battery', t('device.battery'), [...batteryRows, ...outlookModes(overview, Math.max(now + OUTLOOK_FROM, batteryRows.reduce((last, row) => Math.max(last, row.end), 0)))], win)
+      const battery = modeLane('battery', t('device.battery'), [...batteryRows, ...outlookModes(overview, outlookStart(snapshot, now))], win)
       if (battery) lanes.push(battery)
       const carRows = consumerEnabled(snapshot, 'car') ? (timeline?.car ?? []) : []
       const car = modeLane('car', vehicleName(snapshot), carRows, win)

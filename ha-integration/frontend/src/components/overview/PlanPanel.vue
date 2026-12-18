@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useOverviewStore } from '@/stores/overview'
 import { consumerEnabled } from '@/utils/devicePage'
 import type { PlanRange } from '@/utils/planOverview'
@@ -23,9 +23,9 @@ const events = computed(() => plan.events(snapshot.value))
 const selected = ref<string | null>(null)
 const choose = (hours: PlanRange) => { planRange.value = hours }
 const detail = computed(() => (selected.value ? board.value?.info.get(selected.value) : undefined) ?? t('plan.track_hint'))
-onMounted(() => (forecast.data.value ? forecast.refreshIfStale() : void forecast.load()))
+// An answer without an overview (EOS without the endpoint, a read error) is tried again when the page is opened.
+onMounted(() => (forecast.data.value?.overview ? forecast.refreshIfStale() : void forecast.load()))
 watch(snapshot, () => forecast.refreshIfStale())
-onBeforeUnmount(() => forecast.cancel())
 const car = computed(() => consumerEnabled(snapshot.value, 'car'))
 
 // Opened or closed is a per-viewer convenience; blocked storage keeps the list open.
@@ -57,7 +57,7 @@ const toggled = (event: Event) => { open.value = (event.target as HTMLDetailsEle
       </div>
     </div>
     <template v-if="board">
-      <div class="plan-track-wrap" role="group" :aria-label="t('timeline.aria')">
+      <div class="plan-track-wrap" role="group" :aria-label="t('plan.aria')">
         <div v-if="board.price" class="plan-lane" data-lane="price">
           <p class="plan-lane-title">{{ t('plan.lane_price') }}<span>{{ t('plan.price_scale', { low: board.price.low, high: board.price.high }) }}</span></p>
           <div class="plan-strip">
@@ -84,7 +84,7 @@ const toggled = (event: Event) => { open.value = (event.target as HTMLDetailsEle
               class="mode-segment"
               :class="{ future: segment.future }"
               :style="segment.style"
-              :aria-label="segment.info"
+              :aria-label="segment.aria"
               :aria-pressed="selected === segment.id"
               @click="selected = segment.id"
             >
@@ -97,9 +97,9 @@ const toggled = (event: Event) => { open.value = (event.target as HTMLDetailsEle
               :key="segment.id"
               type="button"
               class="plan-bar"
-              :class="[segment.color === 'ink' ? 'actual' : 'planned', { future: segment.future }]"
+              :class="[segment.part === 'actual' ? 'actual' : 'planned', { future: segment.future }]"
               :style="segment.style"
-              :aria-label="segment.info"
+              :aria-label="segment.aria"
               :aria-pressed="selected === segment.id"
               @click="selected = segment.id"
             />

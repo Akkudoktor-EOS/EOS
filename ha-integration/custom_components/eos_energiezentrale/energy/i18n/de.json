@@ -689,6 +689,7 @@
     "plan_event.price": "Netzstrom {price}",
     "metric.battery_idle": "ohne Lade- oder Entladeleistung",
     "plan.track_hint": "Abschnitt antippen für Details.",
+    "plan.aria": "EOS-Plan nach Gerät",
     "plan.range": "Zeitraum des Plans",
     "plan.range_12": "12 h",
     "plan.range_24": "24 h",
