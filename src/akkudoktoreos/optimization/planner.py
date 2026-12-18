@@ -115,25 +115,22 @@ def devices_of(task: PlanningTask, ids: Sequence[str]) -> list[DeviceRef]:
     return [known[name] for name in dict.fromkeys(ids)]
 
 
-def shifted_start(task: PlanningTask, previous: Optional[WarmStart]) -> tuple[Optional[Plan], int]:
-    """Return the previous plan moved to the slot grid of the task and the elapsed slots.
-
-    The plan is None when it cannot be used (the slots are then 0).
-    """
+def shifted_start(task: PlanningTask, previous: Optional[WarmStart]) -> Optional[Plan]:
+    """Return the previous plan moved to the slot grid of the task, None when it cannot be used."""
     if previous is None:
-        return None, 0
+        return None
     if previous.signature != signature_of(task):
         logger.info("Warm start ignored: the devices, horizon or slot duration changed.")
-        return None, 0
+        return None
     elapsed = (task.grid.start - previous.start).total_seconds()
     if elapsed < 0:
         logger.warning("Warm start ignored: it starts after this run ({}).", previous.start)
-        return None, 0
+        return None
     shift = int(elapsed // task.grid.interval_seconds)
     if shift >= task.problem.slots:
         logger.info("Warm start ignored: all {} slots have elapsed.", task.problem.slots)
-        return None, 0
-    return shift_plan(task.problem, previous.plan, shift, task.space, task.search), shift
+        return None
+    return shift_plan(task.problem, previous.plan, shift, task.space, task.search)
 
 
 def run_planning(
@@ -258,8 +255,8 @@ def _plan(
     problem = task.problem
     objective = Objective(problem, task.objective)
     search = DeviceSearch(problem, objective, task.space, task.search)
-    start, shift = shifted_start(task, previous)
-    found = search.solve(start, affected=affected, start_shift=shift)
+    start = shifted_start(task, previous)
+    found = search.solve(start, affected=affected)
     held: dict[str, int] = {}
     if any(violation.device == "thermal" for violation in found.violations):
         found, held = _hold_valid_heat(task, objective, search, found, start)
@@ -290,7 +287,6 @@ def _plan(
         "full_simulations": stats.full_simulations,
         "partial_simulations": stats.partial_simulations,
         "clipped_slots": stats.clipped_slots,
-        "held_active_slot": stats.held_active_slot,
         "seconds": round(stats.seconds.get("total", 0.0), 3),
     }
     failed = stats.unchanged.get("thermal_failed", 0)
