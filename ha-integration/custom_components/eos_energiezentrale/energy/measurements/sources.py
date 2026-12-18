@@ -100,6 +100,11 @@ def resolve_sources(options, states, providers, now, keys=None, eos_prices=None)
     if options.get("wallbox_type") != "none": required.add("car_soc")
     if opts.get("heat_entity"): required.add("heat")
     required &= sources.keys()
+    if ('house_total' in required and sources['house_total']['source'] is None
+            and all(sources.get(key, {}).get('source') is not None for key in ('solar', 'grid'))):
+        # Without a sensor of its own the house consumption is the balance of PV, grid and storage
+        # (``consumption.py``); it is missing only when one of those is.
+        required.discard('house_total')
     report = {"sources": sources,
               "missing": sorted(key for key in required if sources[key]["source"] is None),
               "unavailable": sorted(key for key in required if sources[key]["source"] is not None and not sources[key]["available"]

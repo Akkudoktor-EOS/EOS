@@ -564,6 +564,11 @@ class StorageFlow(DeviceFlow):
         values = {**self.data['parameters'], **(submitted or {})}
         hybrid = tuple(key for key in HYBRID_KEYS if self.data.get('topology') == HYBRID)
         suggestions = await self.entity_suggestions(shown, values, hybrid)
+        if values.get('battery_power') or suggestions.get('battery_power'):
+            # One signed sensor is enough. A second pair suggested in the collapsed section would be sent by the
+            # browser and saved without the user ever seeing it.
+            suggestions = {key: value for key, value in suggestions.items()
+                           if key not in ('charge_power', 'discharge_power')}
         values = await self.with_sign(values, suggestions)
         self.hidden = power_layout(factory, values, suggestions)
         given = user_input or {}

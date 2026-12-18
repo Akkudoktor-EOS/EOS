@@ -730,6 +730,10 @@ class Buttons(GuidedSetup):
                              set(forms))
         storage = browser_view(forms['storage_quick'])
         self.assertEqual(browser_missing(storage, browser_start(storage)), [])
+        # With the signed power sensor no second pair of sensors rides along in the collapsed section.
+        sent = browser_start(storage)
+        self.assertEqual(sent['battery_power'], 'sensor.battery_power')
+        self.assertFalse({'charge_power', 'discharge_power'} & set(sent.get('advanced', {})))
 
     async def test_only_the_summary_and_the_result_finish_the_setup(self):
         shown = await self.walk(('storage', 'vehicle', 'appliance'))

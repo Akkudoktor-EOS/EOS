@@ -51,6 +51,18 @@ def test_missing_configuration_is_distinct_from_a_temporarily_unavailable_provid
     assert 'grid' not in report['missing'] and 'grid' in report['unavailable']
 
 
+def test_the_house_consumption_needs_no_sensor_when_pv_and_grid_are_measured():
+    """The balance of PV, grid and storage gives the house consumption: no "Hausverbrauch fehlt" then."""
+    opts={**DEFAULTS,'pv_entity':'sensor.pv','grid_entity':'sensor.grid','house_entity':''}
+    _,_,report=resolve_sources(opts,{},(),NOW)
+    assert 'house_total' not in report['missing'] and 'house_total' not in report['unavailable']
+    for gap in ('pv_entity','grid_entity'):
+        _,_,report=resolve_sources({**opts,gap:''},{},(),NOW)
+        assert 'house_total' in report['missing'], gap
+    _,_,report=resolve_sources({**opts,'house_entity':'sensor.house'},{},(),NOW)
+    assert 'house_total' in report['unavailable']
+
+
 def test_absent_sensor_keys_are_normalized_to_empty_configuration():
     effective,_,report=resolve_sources({'wallbox_type':'none'}, {}, (), NOW)
     assert effective['grid_entity']==effective['pv_entity']==''
