@@ -162,6 +162,7 @@ EV_SOC_VALUE_STEPS_DESCRIPTION = (
 
 # Name of the battery profile used when the user selects none.
 BATTERY_DEFAULT_PROFILE: str = "generic-lfp"
+VEHICLE_DEFAULT_PROFILE: str = "generic-ev"
 
 
 class BatteryProfileAdjustment(SettingsBaseModel):
@@ -276,6 +277,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     Note: Used for the OHMRAKEL42 optimizer.
     """
+
+    _fallback_profile: str = PrivateAttr(default=BATTERY_DEFAULT_PROFILE)
 
     # Reference resolution shared by the effective_* computed fields, see
     # _reference_resolution(): (settings key, compiled profile or load error,
@@ -679,6 +682,16 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         operating_point = await self.measure_operating_point(target_datetime)
         return self.resolve_operating_parameters(operating_point)
 
+    def as_vehicle(self) -> "BatteriesCommonSettings":
+        """Return a vehicle copy, preserving explicit profiles and partial update semantics."""
+        vehicle = self.model_copy()
+        vehicle._fallback_profile = VEHICLE_DEFAULT_PROFILE
+        if "battery_profile" not in self.model_fields_set:
+            vehicle.battery_profile = VEHICLE_DEFAULT_PROFILE
+            # A partial config update must not overwrite an existing profile.
+            vehicle.model_fields_set.discard("battery_profile")
+        return vehicle
+
     def _load_generic_battery_profile(self) -> "BatteryProfile":
         """Return the packaged generic battery profile, the fallback for an unusable profile.
 
@@ -689,11 +702,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         from akkudoktoreos.devices.profile.profilestore import get_profile_store
 
         try:
-            return get_profile_store().get(BatteryProfileSettings, BATTERY_DEFAULT_PROFILE)
+            return get_profile_store().get(BatteryProfileSettings, self._fallback_profile)
         except (OSError, ValueError) as exc:
             raise BatteryResolutionError(
                 f"Battery '{self.device_id}': generic battery profile "
-                f"'{BATTERY_DEFAULT_PROFILE}' is not usable: {exc}"
+                f"'{self._fallback_profile}' is not usable: {exc}"
             ) from exc
 
     def _resolve_with_profile_or_defaults(
@@ -759,7 +772,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         - The profile cannot be used (missing, unreadable, invalid, limits not
           convertible to power): the packaged generic profile
-          ``generic-lfp``.
+          ``generic-lfp`` for a house battery or ``generic-ev`` for a vehicle.
         - The generic profile cannot be used either: the profile adjustment
           where set, else 8000 Wh, 5000 W charge and discharge power,
           efficiencies 0.88, no SoC dependent power limits.
@@ -810,8 +823,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             # Defaults of the failed attempt do not apply.
             defaults.clear()
             problems.append(str(exc))
-        if parameters is None and self.battery_profile != BATTERY_DEFAULT_PROFILE:
-            generic_defaults = [f"battery profile '{BATTERY_DEFAULT_PROFILE}'"]
+        if parameters is None and self.battery_profile != self._fallback_profile:
+            generic_defaults = [f"battery profile '{self._fallback_profile}'"]
             try:
                 parameters = self._resolve_with_profile_or_defaults(
                     self._load_generic_battery_profile(),

@@ -180,7 +180,7 @@ To keep other values, save an own inverter profile and select it.
         "electric_vehicles": {
             "ev1": {
                 "device_id": "ev1",
-                "battery_profile": "generic-lfp",
+                "battery_profile": "generic-ev",
                 "profile_adjustment": {
                     "nominal_capacity_wh": 50000,
                     "max_charge_power_w": 10000

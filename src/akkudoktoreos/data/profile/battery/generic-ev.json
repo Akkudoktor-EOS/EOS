@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "battery_model": "Generic AC electric vehicle including on-board charger",
+  "chemistry": null,
+  "nominal_voltage_v": null,
+  "technical_min_soc_percent": 0.0,
+  "technical_max_soc_percent": 100.0,
+  "efficiency_reference_capacity_wh": 50000,
+  "units": {"temperature": "degC", "soc": "percent", "limit": "C-rate"},
+  "interpolation": "bilinear",
+  "out_of_range_behavior": "clamp_to_nearest",
+  "axes": {"temperature_degC": [-50.0, 100.0], "soc_percent": [0, 100]},
+  "charge_limit_crate": {
+    "description": "AC charging up to 1 C, capped by the installation. Set the actual AC limit of the vehicle and wallbox on the device.",
+    "values": [[1.0, 1.0], [1.0, 1.0]]
+  },
+  "discharge_limit_crate": {
+    "description": "Unidirectional charging only.",
+    "values": [[0.0, 0.0], [0.0, 0.0]]
+  },
+  "charge_efficiency": {
+    "description": "Estimated AC input to stored energy, including on-board charger, auxiliaries and pack. Fixed reference 50 kWh gives 1.4, 2.3, 4.1 and 11 kW. ADAC AC charging test (2026) medians at 2.3, 4.1 and 11 kW. Extrapolated at 1.4 kW. No additional conversion loss.",
+    "c_rate": [0.028, 0.046, 0.082, 0.22],
+    "efficiency": [0.80, 0.858, 0.906, 0.931],
+    "interpolation": "linear",
+    "out_of_range_behavior": "clamp_to_nearest"
+  },
+  "discharge_efficiency": {
+    "description": "Unused, vehicle discharge is disabled.",
+    "c_rate": [0.0, 1.0],
+    "efficiency": [1.0, 1.0]
+  },
+  "hard_cutoffs": {
+    "charge_allowed_below_degC": -50.0,
+    "charge_allowed_above_degC": 100.0,
+    "discharge_allowed_below_degC": -50.0,
+    "discharge_allowed_above_degC": 100.0,
+    "description": "Illustrative range. The vehicle BMS and the wallbox enforce the physical limits."
+  }
+}

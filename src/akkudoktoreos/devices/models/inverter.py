@@ -30,7 +30,8 @@ F_AC_LIMITS_TOTAL_CHARGE = 4
 F_DC_TO_AC_POINTS = 5
 F_AC_TO_DC_POINTS = 6
 F_BATTERY = 7  # index of the attached battery, -1 without
-N_FIELDS = 8
+F_STANDBY_POWER_W = 8
+N_FIELDS = 9
 
 DC_TO_AC = 0
 AC_TO_DC = 1
@@ -50,6 +51,7 @@ class InverterParams:
         max_ac_charge_power_w: Limit of the AC power drawn for charging, None for none.
         ac_charge_limits_total_charge: The grid charge level caps the total charge power,
             PV included (surplus above it is exported instead of stored).
+        standby_power_w: AC input in watts while idle without PV generation.
         dc_to_ac_efficiency_reference_load_fraction: Load fraction at which the DC to AC curve
             values stored energy where no single conversion is known (terminal value,
             break-even of grid charging).
@@ -64,6 +66,7 @@ class InverterParams:
     max_ac_charge_power_w: Optional[float] = None
     ac_charge_limits_total_charge: bool = False
     dc_to_ac_efficiency_reference_load_fraction: float = 0.06
+    standby_power_w: float = 0.0
 
 
 def reference_dc_to_ac_efficiency(inverter: InverterParams, slot_duration_h: float) -> float:
@@ -109,6 +112,9 @@ def pack_inverters(
         )
         row[F_AC_LIMITS_TOTAL_CHARGE] = 1.0 if inverter.ac_charge_limits_total_charge else 0.0
         row[F_BATTERY] = -1 if inverter.battery_index is None else inverter.battery_index
+        if not math.isfinite(inverter.standby_power_w) or inverter.standby_power_w < 0:
+            raise ValueError("standby_power_w must be finite and non-negative")
+        row[F_STANDBY_POWER_W] = inverter.standby_power_w
         for kind, curve in (
             (DC_TO_AC, inverter.dc_to_ac_efficiency_curve),
             (AC_TO_DC, inverter.ac_to_dc_efficiency_curve),

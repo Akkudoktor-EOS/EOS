@@ -207,6 +207,16 @@ class DevicesCommonSettings(SettingsBaseModel):
             result[key] = device
         return result
 
+    @field_validator("electric_vehicles", mode="after")
+    @classmethod
+    def _default_vehicle_profile(
+        cls, vehicles: Optional[dict[str, BatteriesCommonSettings]]
+    ) -> Optional[dict[str, BatteriesCommonSettings]]:
+        """Choose the AC charger profile only for vehicles without an explicit profile."""
+        if vehicles is None:
+            return None
+        return {key: vehicle.as_vehicle() for key, vehicle in vehicles.items()}
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def measurement_keys(self) -> list[str]:
