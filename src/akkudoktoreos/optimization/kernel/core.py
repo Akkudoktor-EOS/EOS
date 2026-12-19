@@ -8,7 +8,8 @@ The order within a slot is fixed:
 3. Batteries cover the remaining load in their configured order, each up to its discharge
    ceiling, its inverter and its state of charge. With a grid import limit, the held ones that
    shave peaks then cover only the load above it.
-4. PV surplus charges the batteries that may charge from PV, in order.
+4. PV surplus charges the batteries that may charge from PV, in order, each up to its PV charge
+   ceiling.
 5. What is left is fed in up to the inverter capacity; the rest is curtailed (a loss).
 6. Direct marketing: batteries with an export level discharge into the grid.
 7. Grid charging of the batteries; its AC energy is load and grid import. The batteries that
@@ -291,7 +292,7 @@ def run_plan(
         pinned: Appliance fixed load.
         plan_grid_charge: Battery grid charge levels.
         plan_discharge_limit: Battery discharge ceilings.
-        plan_pv_charge: Battery PV charge permissions.
+        plan_pv_charge: Battery PV charge ceilings.
         plan_export: Battery grid export levels.
         plan_vehicle_charge: Vehicle charge levels.
         plan_starts: Appliance start slots.
@@ -506,8 +507,14 @@ def run_plan(
             remaining_surplus = pv_surplus
             for inverter in range(inverters):
                 battery = int(i_fields[inverter, inv.F_BATTERY])
-                if battery < 0 or remaining_surplus <= 0.0 or plan_pv_charge[battery, slot] == 0.0:
+                if battery < 0 or remaining_surplus <= 0.0 or plan_pv_charge[battery, slot] <= 0.0:
                     continue
+                offered = remaining_surplus
+                pv_ceiling = plan_pv_charge[battery, slot]
+                if pv_ceiling < 1.0:  # 1 leaves only the limits of the battery itself
+                    ceiling_wh = pv_ceiling * s_fields[battery, sto.F_MAX_CHARGE_W] * slot_h * scale
+                    if ceiling_wh < offered:
+                        offered = ceiling_wh
                 stored, losses = sto.charge(
                     s_fields,
                     s_tables,
@@ -517,7 +524,7 @@ def run_plan(
                     charged_stored,
                     charge_cap,
                     battery,
-                    remaining_surplus,
+                    offered,
                     0.0,
                     False,
                     slot_h,

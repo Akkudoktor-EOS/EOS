@@ -90,6 +90,8 @@ class NodeREDAdapter(AdapterProvider):
                     data[f"{resource_id}_peak_shaving_threshold_w"] = values[
                         "peak_shaving_threshold_w"
                     ]
+                if "pv_charge_limit_w" in values:
+                    data[f"{resource_id}_pv_charge_limit_w"] = values["pv_charge_limit_w"]
         elif stage == EnergyManagementStage.DATA_ACQUISITION:
             data = {}
 

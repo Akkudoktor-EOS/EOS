@@ -32,6 +32,10 @@ former implementation maps it to SELF_CONSUMPTION, so the output could not tell 
 export with a discharge ceiling below 1. The search never chooses them (its action
 sets and its check, ``optimization.search``); if such a plan reaches this module anyway, a
 ``ValueError`` names the slot as a safeguard; no mode is guessed.
+
+A battery whose adapter applies a PV charge limit (``adapter_supports_pv_charge_limit``) carries
+``p`` as a power next to the mode: ``pv_charge_limit_w`` of its instructions and the column
+``<id>_pv_charge_limit_w``. SELF_CONSUMPTION then carries every ``p``, NON_EXPORT every ``p`` above 0.
 """
 
 from dataclasses import dataclass
@@ -114,20 +118,33 @@ PLAN_SOURCE = "EOS OHMRAKEL42 optimizer"
 
 
 def battery_operation(
-    grid_charge: float, discharge_limit: float, pv_charge: float, export: float
+    grid_charge: float,
+    discharge_limit: float,
+    pv_charge: float,
+    export: float,
+    *,
+    carries_pv_limit: bool = False,
 ) -> tuple[BatteryOperationMode, float]:
     """Return the operation mode and factor of the controls of one battery and slot.
+
+    Args:
+        grid_charge: Grid charge level.
+        discharge_limit: Discharge ceiling.
+        pv_charge: PV charge ceiling.
+        export: Grid export level.
+        carries_pv_limit: The instructions of the battery carry the PV charge ceiling as a power.
 
     Raises:
         ValueError: For a combination the operation modes cannot carry (see the module
             documentation) or an illegal one (grid charging with discharging or export).
     """
     g, d, p, e = grid_charge, discharge_limit, pv_charge, export
-    pv_on = p > 0.5
+    pv_on = p > LEVEL_TOLERANCE
+    pv_full = p > 1.0 - LEVEL_TOLERANCE
     if g > 0.0:
-        if d > 0.0 or e > 0.0 or not pv_on:
+        if d > 0.0 or e > 0.0 or not pv_full:
             raise ValueError(
-                f"Grid charging together with discharging, export or no PV charging is illegal "
+                f"Grid charging together with discharging, export or limited PV charging is illegal "
                 f"(g={g}, d={d}, p={p}, e={e})."
             )
         return BatteryOperationMode.FORCED_CHARGE, g
@@ -138,8 +155,13 @@ def battery_operation(
                 f"discharge ceiling below 1 (d={d}, p={p}, e={e})."
             )
         return BatteryOperationMode.GRID_SUPPORT_EXPORT, e
+    if pv_on and not pv_full and not carries_pv_limit:
+        raise ValueError(
+            f"No operation mode carries a PV charge limit (p={p}); set "
+            "adapter_supports_pv_charge_limit of the battery."
+        )
     if d > 0.0:
-        if not pv_on:
+        if not pv_on and not carries_pv_limit:
             raise ValueError(
                 "No operation mode carries discharging with PV charging switched off "
                 f"(d={d}); disable pv_charge_switchable of the battery."
@@ -433,6 +455,7 @@ def _mode_columns(
 def battery_modes(task: PlanningTask, plan: Plan, index: int) -> list[tuple[str, float]]:
     """Return the operation mode and factor per slot of a battery."""
     modes: list[tuple[str, float]] = []
+    carries_pv_limit = task.search.pv_limitable_of(index)
     for slot in range(task.problem.slots):
         try:
             modes.append(
@@ -441,11 +464,22 @@ def battery_modes(task: PlanningTask, plan: Plan, index: int) -> list[tuple[str,
                     float(plan.battery_discharge_limit[index, slot]),
                     float(plan.battery_pv_charge[index, slot]),
                     float(plan.battery_export[index, slot]),
+                    carries_pv_limit=carries_pv_limit,
                 )
             )
         except ValueError as exc:
             raise ValueError(f"Battery {task.battery_ids[index]}, slot {slot}: {exc}") from exc
     return modes
+
+
+def pv_charge_limits_w(task: PlanningTask, plan: Plan, index: int) -> Optional[np.ndarray]:
+    """Return the PV charge limit of a battery per slot [W], None if its adapter applies none.
+
+    The rated charge power stands for "no limit", so every slot has a power to apply.
+    """
+    if not task.search.pv_limitable_of(index):
+        return None
+    return plan.battery_pv_charge[index] * task.problem.batteries[index].max_charge_power_w
 
 
 def vehicle_modes(plan: Plan, index: int) -> list[tuple[str, float]]:
@@ -493,6 +527,9 @@ def solution_frames(
     for number, device in enumerate(task.battery_ids):
         frame[f"{device}_soc_factor"] = (result.soc_pct[number] / 100.0).tolist()
         _mode_columns(frame, device, battery_modes(task, plan, number), BatteryOperationMode)
+        limits = pv_charge_limits_w(task, plan, number)
+        if limits is not None:
+            frame[f"{device}_pv_charge_limit_w"] = limits.tolist()
     for number, device in enumerate(task.vehicle_ids):
         frame[f"{device}_soc_factor"] = (result.vehicle_soc_pct[number] / 100.0).tolist()
         frame[f"{device}_energy_wh"] = result.charge_raw_wh[len(task.battery_ids) + number].tolist()
@@ -590,7 +627,7 @@ def optimization_solution_of(
 
 
 def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagementPlan:
-    """Return the plan as instructions: a new one only where the mode or factor changes."""
+    """Return the plan as instructions: a new one only where the mode, factor or limit changes."""
     start = task.grid.start
     interval = task.grid.interval_seconds
     result = EnergyManagementPlan(
@@ -620,19 +657,34 @@ def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagemen
         )
 
     def add(
-        resource: str, modes: list[tuple[str, float]], kind: type, **fields: Optional[float]
+        resource: str,
+        modes: list[tuple[str, float]],
+        kind: type,
+        pv_limits: Optional[np.ndarray] = None,
+        **fields: Optional[float],
     ) -> None:
-        last: Optional[tuple[str, float]] = None
+        last: Optional[tuple[str, float, Optional[float]]] = None
         for slot, (mode, factor) in enumerate(modes):
-            if (mode, factor) != last:
-                last = (mode, factor)
-                emit(resource, kind, start.add(seconds=interval * slot), mode, factor, **fields)
+            limit = None if pv_limits is None else float(pv_limits[slot])
+            if (mode, factor, limit) != last:
+                last = (mode, factor, limit)
+                limits = {} if limit is None else {"pv_charge_limit_w": limit}
+                emit(
+                    resource,
+                    kind,
+                    start.add(seconds=interval * slot),
+                    mode,
+                    factor,
+                    **fields,
+                    **limits,
+                )
 
     for number, device in enumerate(task.battery_ids):
         shaves = task.problem.batteries[number].peak_shaving
         threshold = task.problem.grid.import_limit_w if shaves else None
         modes = battery_modes(task, plan, number)
-        add(device, modes, FRBCInstruction, peak_shaving_threshold_w=threshold)
+        limits = pv_charge_limits_w(task, plan, number)
+        add(device, modes, FRBCInstruction, pv_limits=limits, peak_shaving_threshold_w=threshold)
     for number, device in enumerate(task.vehicle_ids):
         add(device, vehicle_modes(plan, number), FRBCInstruction)
     for number, device in enumerate(task.appliance_ids):
@@ -762,6 +814,7 @@ def _plan_from_modes(
     vehicle_modes_by_id: dict[str, list[tuple[str, float]]],
     starts_by_id: dict[str, list[int]],
     heat_by_id: dict[str, np.ndarray],
+    pv_limits_by_id: dict[str, np.ndarray],
 ) -> Plan:
     plan = Plan.idle(task.problem)
     for number, device in enumerate(task.battery_ids):
@@ -771,6 +824,11 @@ def _plan_from_modes(
             plan.battery_discharge_limit[number, slot] = d
             plan.battery_pv_charge[number, slot] = p
             plan.battery_export[number, slot] = e
+        rated_w = task.problem.batteries[number].max_charge_power_w
+        if device in pv_limits_by_id and rated_w > 0.0:
+            ceiling = pv_limits_by_id[device] / rated_w
+            given = ~np.isnan(ceiling)  # without a limit the operation mode alone counts
+            plan.battery_pv_charge[number, given] = ceiling[given]
     for number, device in enumerate(task.vehicle_ids):
         for slot, (mode, factor) in enumerate(vehicle_modes_by_id[device]):
             plan.vehicle_charge[number, slot] = vehicle_level(mode, factor)
@@ -823,6 +881,11 @@ def plan_from_frames(
         {d: modes_of(d, BatteryOperationMode) for d in task.vehicle_ids},
         starts_by_id,
         heat,
+        {
+            d: solution[f"{d}_pv_charge_limit_w"].to_numpy(dtype=float)
+            for d in task.battery_ids
+            if f"{d}_pv_charge_limit_w" in solution
+        },
     )
 
 
@@ -843,11 +906,11 @@ def plan_from_instructions(
             key=lambda i: i.execution_time.timestamp(),
         )
 
-    def per_slot(device: str) -> list[tuple[str, float]]:
+    def active_per_slot(device: str) -> list[FRBCInstruction | DDBCInstruction]:
         own = own_instructions(device)
         if not own:
             raise ValueError(f"The plan has no instruction for {device}.")
-        modes: list[tuple[str, float]] = []
+        active: list[FRBCInstruction | DDBCInstruction] = []
         for moment in starts:
             held = [i for i in own if i.execution_time.timestamp() <= moment + 1e-6]
             if not held:
@@ -855,8 +918,19 @@ def plan_from_instructions(
             chosen = held[-1]
             if not isinstance(chosen, (FRBCInstruction, DDBCInstruction)):
                 raise ValueError(f"Unexpected instruction type for {device}.")
-            modes.append((str(chosen.operation_mode_id), float(chosen.operation_mode_factor)))
-        return modes
+            active.append(chosen)
+        return active
+
+    def per_slot(device: str) -> list[tuple[str, float]]:
+        return [
+            (str(one.operation_mode_id), float(one.operation_mode_factor))
+            for one in active_per_slot(device)
+        ]
+
+    pv_limits: dict[str, np.ndarray] = {}
+    for device in task.battery_ids:
+        limits = [getattr(one, "pv_charge_limit_w", None) for one in active_per_slot(device)]
+        pv_limits[device] = np.array([np.nan if one is None else one for one in limits], float)
 
     def cycle_starts(number: int, device: str) -> list[int]:
         if not task.appliance_inputs:
@@ -882,6 +956,7 @@ def plan_from_instructions(
         {d: per_slot(d) for d in task.vehicle_ids},
         {device: cycle_starts(n, device) for n, device in enumerate(task.appliance_ids)},
         heat_by_id,
+        pv_limits,
     )
 
 

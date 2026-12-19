@@ -31,7 +31,8 @@ def instruction_payload(instruction: Any) -> Optional[tuple[str, dict[str, float
 
     Returns:
         ``(operation_mode_id, values)`` with ``values["operation_mode_factor"]`` and, for a
-        battery with a peak shaving threshold, ``values["peak_shaving_threshold_w"]``.
+        battery with a peak shaving threshold, ``values["peak_shaving_threshold_w"]`` and, for a
+        battery whose PV charge power is limited, ``values["pv_charge_limit_w"]``.
         None for other instruction types, which the adapters do not send.
     """
     if not isinstance(instruction, (DDBCInstruction, FRBCInstruction)):
@@ -42,6 +43,8 @@ def instruction_payload(instruction: Any) -> Optional[tuple[str, dict[str, float
         and instruction.peak_shaving_threshold_w is not None
     ):
         values["peak_shaving_threshold_w"] = instruction.peak_shaving_threshold_w
+    if isinstance(instruction, FRBCInstruction) and instruction.pv_charge_limit_w is not None:
+        values["pv_charge_limit_w"] = instruction.pv_charge_limit_w
     return instruction.operation_mode_id, values
 
 

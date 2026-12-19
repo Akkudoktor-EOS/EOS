@@ -124,6 +124,7 @@ class TestHomeAssistantRequests:
         instruction.operation_mode_id = "SELF_CONSUMPTION"
         instruction.operation_mode_factor = 1.0
         instruction.peak_shaving_threshold_w = None
+        instruction.pv_charge_limit_w = None
         adapter.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.CONTROL_DISPATCH,
             optimization_solution=lambda: None,
@@ -231,6 +232,7 @@ class TestHomeAssistantFailuresOfOneEntity:
             instruction.operation_mode_id = "SELF_CONSUMPTION"
             instruction.operation_mode_factor = 1.0
             instruction.peak_shaving_threshold_w = None
+            instruction.pv_charge_limit_w = None
             instructions.append(instruction)
         adapter.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.CONTROL_DISPATCH,

@@ -104,6 +104,11 @@ grid import at or below the threshold: charging from the grid is reduced, and wh
 mode holds the battery, the battery still discharges to cover the import above the threshold.
 Otherwise it is `null`.
 
+The optional **PV charge limit** (`pv_charge_limit_w`, W) is the power the battery charges with from
+PV surplus at most; the rest is fed in. Only the instructions of batteries with
+`adapter_supports_pv_charge_limit` carry it, otherwise it is `null`. The rated charge power means no
+limit. See [PV charging under an export limit](optimohmrakel42.md).
+
 The **fill level** (0.0–1.0) specifies the normalized fill level relative to the
 battery's nominal maximum charge. A value of 1.0 corresponds to full while 0.0 indicates empty.
 Intermediate values scale the fill level proportionally.

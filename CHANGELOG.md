@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   stops with `Missing or invalid feed-in tariff within the control horizon`. It plans with a
   feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A
   provider that is set and delivers no values still stops the planning.
+- **PV charge limit under an export limit.** With `adapter_supports_pv_charge_limit` the plan sets
+  the power a battery takes from PV surplus per time slot (`pv_charge_limit_w` of the instructions).
+  PV is fed in up to `export_limit_w` first and the battery stores the rest. Off by default.
+  [OHMRAKEL42 documentation](docs/akkudoktoreos/optimohmrakel42.md),
+  [#1636](https://github.com/Akkudoktor-EOS/EOS/issues/1636)
 
 ### Server
 

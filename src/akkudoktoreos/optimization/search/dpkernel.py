@@ -197,7 +197,8 @@ def _usable(
     if state >= high_wh - 1e-6 and action[0] > 0.0:
         return False
     if state <= low_wh + 1e-6 and (action[1] > 0.0 or action[3] > 0.0):
-        return False
+        # An empty battery cannot discharge, but the PV charge ceiling of the action still counts.
+        return action[2] < 1.0 and action[3] <= 0.0
     return True
 
 

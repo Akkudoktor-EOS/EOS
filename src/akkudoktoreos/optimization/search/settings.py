@@ -30,6 +30,8 @@ class SearchSettings:
             An empty tuple for a battery disables its grid export.
         battery_pv_switchable: PV charging switchable per battery; a missing entry takes
             ``pv_charge_switchable``.
+        battery_pv_limitable: Per battery whether a plan may limit its PV charge power; a missing
+            entry means no. Only used with a grid export limit.
         soc_nodes: Least number of nodes of the state of charge grid of the single device
             planning.
         soc_nodes_max: Most nodes. The grid is refined while the planning stays below
@@ -101,6 +103,7 @@ class SearchSettings:
     time_budget_s: Optional[float] = None
     min_improvement_eur: float = 1e-9
     appliance_joint_limit: int = 400
+    battery_pv_limitable: tuple[bool, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate the levels."""
@@ -138,6 +141,11 @@ class SearchSettings:
         """Return whether PV charging of a battery may be switched off."""
         own = self.battery_pv_switchable
         return own[battery] if battery < len(own) else self.pv_charge_switchable
+
+    def pv_limitable_of(self, battery: int) -> bool:
+        """Return whether a plan may limit the power a battery charges from PV (default no)."""
+        own = self.battery_pv_limitable
+        return battery < len(own) and own[battery]
 
 
 @dataclass(frozen=True, eq=False)

@@ -11,6 +11,9 @@ Battery
     keeps the import below the connection limit (also a multiple of ``charge_power_step_w``). Grid charging never comes with discharging.
     Local discharge and grid charging allow PV charging. Idling with PV charging off requires
     a switchable battery. Battery export disables PV charging and allows full discharge.
+    With a feed-in limit and a battery whose PV charge power can be limited also "fill the export
+    limit": PV charging takes only the surplus the limit would curtail, the rest is fed in; and up
+    to the last slot with such a surplus "feed all PV in", which keeps the room for it.
     While a full charge is being held (``StorageParams.full_charge_hold_slots``), the held
     slots allow only the held action: grid charging at the highest level (PV charging only
     where the inverter cannot charge from the grid), no discharging, no export.
@@ -22,6 +25,7 @@ level. Finished plans also use the largest equivalent level, leaving room to cov
 actual demand while preserving deliberate limits on forecast discharge.
 """
 
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -43,6 +47,9 @@ COL_DISCHARGE = 1
 COL_PV = 2
 COL_EXPORT = 3
 N_COLUMNS = 4
+
+# Two plans that cost the same can differ by the rounding of their sums [EUR].
+ROUNDING_EUR = 1e-9
 
 
 @dataclass(frozen=True, eq=False)
@@ -194,6 +201,66 @@ def import_headroom(
     return limit_w * problem.slot_duration_h * slot_scale(problem) - used_wh
 
 
+def pv_limit_possible(problem: PlanningProblem, settings: SearchSettings, battery: int) -> bool:
+    """Return whether a plan may limit the PV charge power of a battery to fill the export limit."""
+    unit = problem.batteries[battery]
+    return (
+        settings.pv_limitable_of(battery)
+        and problem.grid.export_limit_w is not None
+        and unit.max_charge_power_w > 0.0
+        and unit.capacity_wh > 0.0
+    )
+
+
+def _export_limit_ceiling(
+    problem: PlanningProblem,
+    plan: Plan,
+    battery: int,
+    discharge_limit: float | np.ndarray,
+    soc_wh: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Return per slot the PV charge ceiling that takes just the surplus that is curtailed.
+
+    The surplus is the one left while the battery takes no PV: what the feed-in limit and the
+    inverters cut off, after the other devices as planned. A battery that covers load beside the
+    surplus uses inverter capacity, so more is cut off. 0 where nothing is curtailed, 1 where the
+    battery cannot take more than the whole of it.
+
+    Args:
+        problem: The planning task.
+        plan: The current plan of the other devices.
+        battery: Index of the battery.
+        discharge_limit: Discharge ceiling of the battery beside the PV charge ceiling.
+        soc_wh: State of charge of the storages at the start of each slot; None for a battery
+            that has energy in every slot (an empty one where it may not discharge), beside the
+            others as planned.
+    """
+    idle = neutral_plan(plan, battery=battery)
+    idle.battery_pv_charge[battery] = 0.0
+    if soc_wh is None:
+        # Left out of the whole plan, the battery would change the energy in the other ones.
+        unit = problem.batteries[battery]
+        soc_wh = simulate(problem, plan).soc_wh.copy()
+        # Above its minimum a battery that shaves peaks would discharge even at a limit of zero.
+        level_pct = unit.max_soc_pct if np.any(discharge_limit) else unit.min_soc_pct
+        soc_wh[battery] = level_pct / 100.0 * unit.capacity_wh
+    idle.battery_discharge_limit[battery] = discharge_limit
+    result = simulate(problem, idle, slot_soc_wh=soc_wh)
+    # The AC balance of the house, without the battery. What has no other use is curtailed.
+    curtailed_wh = (
+        problem.pv_wh
+        + result.grid_import_wh
+        + result.battery_discharge_ac_wh.sum(axis=0)
+        - result.load_wh
+        - result.battery_pv_charge_wh.sum(axis=0)
+        - result.grid_export_wh
+    )
+    unit = problem.batteries[battery]
+    rated_wh = unit.max_charge_power_w * problem.slot_duration_h * slot_scale(problem)
+    # Less than a millionth of the rated power is rounding, not a surplus.
+    return np.where(curtailed_wh > 1e-6 * rated_wh, np.minimum(curtailed_wh / rated_wh, 1.0), 0.0)
+
+
 def drop_cut_charge(problem: PlanningProblem, plan: Plan) -> Plan:
     """Return ``plan`` without grid charging that the import limit cuts to nothing.
 
@@ -283,6 +350,175 @@ def normalize_discharge(
     return candidate
 
 
+def _same_slots(
+    result: SimulationResult, reference: SimulationResult, tolerance_wh: float = 0.0
+) -> np.ndarray:
+    """Return the slots in which two simulations move the same energy in every device and the grid."""
+    same = np.ones(len(result.grid_import_wh), dtype=bool)
+    for name in (
+        "grid_import_wh",
+        "grid_export_wh",
+        "charge_raw_wh",
+        "charge_stored_wh",
+        "discharge_raw_wh",
+        "discharge_dc_wh",
+        "battery_discharge_ac_wh",
+        "battery_grid_charge_ac_wh",
+    ):
+        apart = np.abs(getattr(result, name) - getattr(reference, name)) > tolerance_wh
+        same &= ~np.any(np.atleast_2d(apart), axis=0)
+    return same
+
+
+def _slots_to_last_curtailed(problem: PlanningProblem, plan: Plan, batteries: list[int]) -> int:
+    """Return how many slots there are up to the last one in which PV is cut off, 0 without one.
+
+    ``plan`` has the batteries waiting. Without later curtailment there is nothing to wait for.
+    """
+    curtailed = np.zeros(problem.slots, dtype=bool)
+    for battery in batteries:
+        discharge = 1.0 if problem.batteries[battery].max_discharge_power_w > 0.0 else 0.0
+        for limit in {0.0, discharge}:
+            curtailed |= _export_limit_ceiling(problem, plan, battery, limit) > 0.0
+    return int(np.flatnonzero(curtailed)[-1]) + 1 if curtailed.any() else 0
+
+
+def end_waiting(problem: PlanningProblem, plan: Plan, settings: SearchSettings) -> Plan:
+    """Return ``plan`` without the PV charge ceilings after the last slot in which PV is cut off.
+
+    The plan of the last run may wait for a peak that the new forecast does not have any more.
+    """
+    batteries = [
+        battery
+        for battery in range(len(problem.batteries))
+        if pv_limit_possible(problem, settings, battery)
+    ]
+    if not batteries or not (plan.battery_pv_charge[batteries] < 1.0).any():
+        return plan
+    waiting = plan.copy()
+    waiting.battery_pv_charge[batteries] = 0.0
+    later = np.arange(problem.slots) >= _slots_to_last_curtailed(problem, waiting, batteries)
+    ended = plan.copy()
+    for battery in batteries:
+        # No PV charging without discharging is the idle mode, and part of the export mode.
+        limited = (plan.battery_pv_charge[battery] > 0.0) | (
+            plan.battery_discharge_limit[battery] > 0.0
+        )
+        lifted = later & limited & (plan.battery_export[battery] == 0.0)
+        lifted[: held_slots(problem, battery)] = False  # a held full charge keeps its own action
+        ended.battery_pv_charge[battery, lifted] = 1.0
+    return ended
+
+
+def feed_in_first(problem: PlanningProblem, plan: Plan, settings: SearchSettings) -> Optional[Plan]:
+    """Return ``plan`` with every battery waiting for the PV that is cut off, as a start plan.
+
+    Several batteries can take the surplus of each other: one that waits alone gains nothing, and
+    the search takes no move that gains nothing. From this plan each battery finds what it stores
+    of the curtailed PV. None with fewer than two such batteries or where nothing is cut off.
+    """
+    waiting = plan.copy()
+    batteries = [
+        battery
+        for battery in range(len(problem.batteries))
+        if pv_limit_possible(problem, settings, battery)
+    ]
+    if len(batteries) < 2:
+        return None
+    for battery in batteries:
+        # Without discharging, no PV charging is the idle mode, which needs a switchable battery.
+        waits = (plan.battery_discharge_limit[battery] > 0.0) | settings.pv_switchable_of(battery)
+        waits = waits & (problem.pv_wh > 0.0) & (plan.battery_grid_charge[battery] == 0.0)
+        waits[: held_slots(problem, battery)] = False  # a held full charge keeps its own action
+        waiting.battery_pv_charge[battery, waits] = 0.0
+    later = _slots_to_last_curtailed(problem, waiting, batteries)
+    if later == 0:
+        return None
+    waiting.battery_pv_charge[:, later:] = plan.battery_pv_charge[:, later:]
+    return waiting
+
+
+def release_pv_limit(
+    problem: PlanningProblem,
+    objective: Objective,
+    plan: Plan,
+    settings: SearchSettings,
+    deadline: Optional[float] = None,
+) -> Plan:
+    """Raise the PV charge ceilings that the plan does not need, so the battery fills early.
+
+    Where more PV is cut off than the battery can store, it costs the same to store the first or
+    the last of it. The forecast does not know which of it arrives, so the first counts: every
+    ceiling takes at least what is curtailed, if the objective of the plan does not rise. A
+    ceiling that does not bind then (a full battery, less surplus than the ceiling) is lifted if
+    the simulation stays the same: a real battery that holds less, or sees more PV than the
+    forecast, charges without it. A ceiling that feeds PV in stays.
+
+    After ``deadline`` (``time.perf_counter()``) no further ceiling is tried on its own.
+    """
+    candidate = plan
+    for battery in range(len(problem.batteries)):
+        ceilings = plan.battery_pv_charge[battery]
+        # With export PV charging off is part of the mode, without PV an idle battery may idle.
+        limited = (
+            (ceilings < 1.0)
+            & (plan.battery_export[battery] == 0.0)
+            & (
+                (ceilings > 0.0)
+                | (plan.battery_discharge_limit[battery] > 0.0)
+                | (problem.pv_wh > 0.0)
+            )
+        )
+        if not pv_limit_possible(problem, settings, battery) or not limited.any():
+            continue
+        reference = simulate(problem, candidate)
+        trial = candidate.copy()
+        needed = _export_limit_ceiling(
+            problem, candidate, battery, plan.battery_discharge_limit[battery], reference.soc_wh
+        )
+        raised = limited & (needed > ceilings)
+        trial.battery_pv_charge[battery, raised] = needed[raised]
+        now_eur = objective.evaluate(candidate, reference).total_eur
+        result = simulate(problem, trial)
+        if objective.evaluate(trial, result).total_eur <= now_eur + ROUNDING_EUR:
+            candidate, reference = trial, result
+        else:
+            # One ceiling has to stay: raise the others, the earliest first.
+            for slot in np.flatnonzero(raised):
+                if deadline is not None and time.perf_counter() >= deadline:
+                    break
+                trial = candidate.copy()
+                trial.battery_pv_charge[battery, slot] = needed[slot]
+                result = simulate(problem, trial)
+                trial_eur = objective.evaluate(trial, result).total_eur
+                if trial_eur <= now_eur + ROUNDING_EUR:
+                    candidate, reference, now_eur = trial, result, trial_eur
+        trial = candidate.copy()
+        trial.battery_pv_charge[battery, limited] = 1.0
+        result = simulate(problem, trial, slot_soc_wh=reference.soc_wh)
+        # A battery at its upper limit has room for a rounding error.
+        free = limited & _same_slots(result, reference, tolerance_wh=1e-6)
+        if not free.any():
+            continue
+        released = candidate.copy()
+        released.battery_pv_charge[battery, free] = 1.0
+        # The slots were compared one by one: the rounding errors of one slot reach the next.
+        now_eur = objective.evaluate(candidate, reference).total_eur
+        result = simulate(problem, released)
+        if objective.evaluate(released, result).total_eur <= now_eur + ROUNDING_EUR:
+            candidate = released
+            continue
+        for slot in np.flatnonzero(free):
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
+            released = candidate.copy()
+            released.battery_pv_charge[battery, slot] = 1.0
+            result = simulate(problem, released)
+            if objective.evaluate(released, result).total_eur <= now_eur + ROUNDING_EUR:
+                candidate = released
+    return candidate
+
+
 def release_reserve(
     problem: PlanningProblem,
     plan: Plan,
@@ -298,7 +534,8 @@ def release_reserve(
     (no grid charging, no export, no discharging) where a floor applies gets the largest
     discharge ceiling with PV charging on; it is only changed if its simulation stays the same,
     so a hold that keeps energy above the reserve for later stays a hold. The mandatory hold of a
-    full charge keeps its action as well.
+    full charge keeps its action as well. A battery whose PV charge power can be limited keeps its
+    PV ceiling (``release_pv_limit`` decides on it).
     """
     floors = np.asarray(problem.kernel_arrays()["storage_floor"])
     candidate = plan
@@ -320,23 +557,17 @@ def release_reserve(
             reference = simulate(problem, plan)
         trial = candidate.copy()
         trial.battery_discharge_limit[battery, held] = levels[-1]
-        trial.battery_pv_charge[battery, held] = 1.0
+        if not pv_limit_possible(problem, settings, battery):
+            trial.battery_pv_charge[battery, held] = 1.0  # else a PV ceiling goes with discharging
         result = simulate(problem, trial, slot_soc_wh=reference.soc_wh)
-        same = held.copy()
-        for name in ("charge_raw_wh", "discharge_raw_wh", "discharge_dc_wh"):
-            same &= np.all(getattr(result, name) == getattr(reference, name), axis=0)
-        for name in ("battery_discharge_ac_wh", "battery_grid_charge_ac_wh"):
-            same &= np.all(getattr(result, name) == getattr(reference, name), axis=0)
-        same &= (result.grid_import_wh == reference.grid_import_wh) & (
-            result.grid_export_wh == reference.grid_export_wh
-        )
+        same = held & _same_slots(result, reference)
         if same.any():
             released = candidate.copy()
             released.battery_discharge_limit[battery] = np.where(
                 same, levels[-1], candidate.battery_discharge_limit[battery]
             )
             released.battery_pv_charge[battery] = np.where(
-                same, 1.0, candidate.battery_pv_charge[battery]
+                same, trial.battery_pv_charge[battery], candidate.battery_pv_charge[battery]
             )
             candidate = released
     return candidate
@@ -387,6 +618,31 @@ def battery_actions(
         discharge_rank.append(rank)
         export_row.append(export)
 
+    top_discharge = discharge_levels[-1] if discharge_levels else 0.0
+    # What is curtailed beside an empty battery and, where that is more, beside a discharging one.
+    # Each comes with the discharge limit of its column.
+    ceilings: list[tuple[float, np.ndarray]] = []
+    if pv_limit_possible(problem, settings, battery):
+        resting = _export_limit_ceiling(problem, plan, battery, 0.0)
+        ceilings = [(0.0, resting)]
+        if top_discharge > 0.0:
+            ceilings.append((top_discharge, resting))
+            discharging = _export_limit_ceiling(problem, plan, battery, top_discharge)
+            more = discharging > resting + 1e-9
+            if more.any():
+                ceilings.append((top_discharge, np.where(more, discharging, 0.0)))
+    curtailed = (
+        np.any([ceiling for _, ceiling in ceilings], axis=0)
+        if ceilings
+        else np.zeros(slots, dtype=bool)
+    )
+    limits_pv = bool(curtailed.any())  # without curtailment there is nothing to make room for
+    # Without discharging, no PV charging at all is the idle mode: only for a switchable battery.
+    feeds_all = limits_pv and (top_discharge > 0.0 or pv_switchable)
+    if feeds_all:
+        # First, so that it wins a tie: a battery that takes no PV anyway then does not stand in
+        # the way of the plans of the others. ``release_pv_limit`` lifts such a ceiling at the end.
+        add((0.0, top_discharge, 0.0, 0.0))
     if pv_switchable:
         add((0.0, 0.0, 0.0, 0.0))
     add((0.0, 0.0, 1.0, 0.0))
@@ -397,9 +653,12 @@ def battery_actions(
     for level in export_levels:
         add((0.0, 1.0, 0.0, level), export=True)
 
-    count = len(rows) + 1  # the last column is "fill the grid limit"
+    # One column follows for "fill the grid limit" and, if possible, those for "fill the export
+    # limit".
+    fill = len(rows)
+    count = fill + 1 + len(ceilings) if limits_pv else fill + 1
     values = np.zeros((slots, count, N_COLUMNS))
-    values[:, : count - 1, :] = np.asarray(rows)
+    values[:, :fill, :] = np.asarray(rows)
     valid = np.ones((slots, count), dtype=np.uint8)
     extra = np.zeros((slots, count))
     cost_per_level = objective.break_even_cost_per_level(battery)
@@ -433,7 +692,6 @@ def battery_actions(
         if is_export:
             valid[:, index] = problem.feed_in_tariff_per_wh > 0.0
 
-    fill = count - 1
     valid[:, fill] = 0
     if grid_levels and problem.grid.import_limit_w is not None:
         baseline = simulate(problem, neutral_plan(plan, battery=battery))
@@ -464,13 +722,23 @@ def battery_actions(
         values[:, fill, COL_PV] = 1.0
         extra[:, fill] = level_fill * cost_per_level
         valid[:, fill] = (level_fill > 0.0) & ~listed
+    if limits_pv:
+        for column, (discharge, ceiling) in enumerate(ceilings, start=fill + 1):
+            values[:, column, COL_DISCHARGE] = discharge
+            values[:, column, COL_PV] = ceiling
+            valid[:, column] = (ceiling > 0.0) & (ceiling < 1.0)  # 1 is plain PV charging
+    if feeds_all:
+        # Feeding all PV in makes room for what is curtailed later. Without PV it changes nothing.
+        last = int(np.flatnonzero(curtailed)[-1])
+        valid[:, 0] = (problem.pv_wh > 0.0) & (np.arange(slots) <= last)
     hold = held_slots(problem, battery)
     if hold:
-        # A held full charge leaves only its own action (one of the rows, never the fill).
+        # A held full charge leaves only its own action: one of the rows before the fill, never
+        # the fill or a PV ceiling after it.
         wanted = np.asarray(held_action(problem, battery))
-        same = np.all(np.abs(values[:hold, : count - 1, :] - wanted) <= 1e-12, axis=2)
-        valid[:hold, : count - 1] = np.where(same, MANDATORY, 0)
-        valid[:hold, fill] = 0
+        same = np.all(np.abs(values[:hold, :fill, :] - wanted) <= 1e-12, axis=2)
+        valid[:hold, :fill] = np.where(same, MANDATORY, 0)
+        valid[:hold, fill:] = 0
     return ActionTable(values=values, valid=valid, extra=extra)
 
 
