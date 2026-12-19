@@ -3,7 +3,6 @@ import threading
 import traceback
 import urllib.request
 from asyncio import Lock, get_running_loop
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Callable, ClassVar, Optional, Sequence
@@ -32,9 +31,6 @@ if TYPE_CHECKING:
     from akkudoktoreos.optimization.planner import WarmStart
     from akkudoktoreos.optimization.request import PlanningRequest
     from akkudoktoreos.optimization.solution import PlanningOutcome
-
-# The executor to execute the CPU heavy energy management run
-executor = ThreadPoolExecutor(max_workers=1)
 
 
 class EnergyManagementStage(StrEnum):

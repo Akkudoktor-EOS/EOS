@@ -345,10 +345,37 @@ class TestHomeAssistantAddon:
         print(f"✓ Ingress configuration valid (port {ingress_port})")
 
 
+class _NestedNamespace(SimpleNamespace):
+    """A configuration stand-in with the nested value access of ``ConfigEOS``."""
+
+    def get_nested_value(self, path: str):
+        value = self
+        for key in path.split("/"):
+            value = getattr(value, key)
+        return value
+
+    def set_nested_value(self, path: str, value) -> None:
+        *parents, name = path.split("/")
+        setattr(self.get_nested_value("/".join(parents)), name, value)
+
+    def add_to_nested_list(self, path: str, items: list) -> bool:
+        current = list(self.get_nested_value(path) or [])
+        missing = [item for item in items if item not in current]
+        if missing:
+            self.set_nested_value(path, [*current, *missing])
+        return bool(missing)
+
+
 class _HomeAssistantAdapterHarness:
     """Provide synthetic adapter dependencies without a Home Assistant instance."""
 
     _update_data = HomeAssistantAdapter._update_data
+    _acquire_data = HomeAssistantAdapter._acquire_data
+    _dispatch_control = HomeAssistantAdapter._dispatch_control
+    _request = HomeAssistantAdapter._request
+    _read_energy_meters = HomeAssistantAdapter._read_energy_meters
+    _meter_groups = HomeAssistantAdapter._meter_groups
+    _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
     _resolve_device_measurement_key = staticmethod(
@@ -364,7 +391,7 @@ class _HomeAssistantAdapterHarness:
             grid_import_emr_entity_ids=None,
             pv_production_emr_entity_ids=None,
         )
-        self.config = SimpleNamespace(
+        self.config = _NestedNamespace(
             adapter=SimpleNamespace(homeassistant=homeassistant),
             devices=SimpleNamespace(measurement_keys=list(registered_keys)),
         )
@@ -536,6 +563,11 @@ class _ConfigEntityHarness:
     """Run the configuration sync of the adapter against a real EOS configuration."""
 
     _update_data = HomeAssistantAdapter._update_data
+    _acquire_data = HomeAssistantAdapter._acquire_data
+    _request = HomeAssistantAdapter._request
+    _read_energy_meters = HomeAssistantAdapter._read_energy_meters
+    _meter_groups = HomeAssistantAdapter._meter_groups
+    _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
 
     def __init__(self, config, states: dict[str, str]) -> None:
@@ -544,6 +576,8 @@ class _ConfigEntityHarness:
             stage=lambda: EnergyManagementStage.DATA_ACQUISITION,
             observation_datetime=object(),
         )
+        self.ems_start_datetime = object()
+        self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = lambda entity_id: states[entity_id]
 
 

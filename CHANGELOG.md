@@ -100,6 +100,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `thermal.zones` are listed by `GET /v1/measurement/keys`, and `PUT /v1/measurement/value` accepts
   them instead of answering 404 ([#1690](https://github.com/Akkudoktor-EOS/EOS/issues/1690)).
 - Provider requests no longer block the server and are cached independently of stored forecasts.
+- **Adapters.** The Home Assistant and Node-RED adapters wait for their requests in a worker
+  thread, so the REST API and EOSdash keep answering while Home Assistant or Node-RED is slow. An
+  unreachable Home Assistant, one that refuses or cannot be connected, is asked once per stage of
+  a run instead of once per entity, with one error in the log; an entity that does not answer in
+  time or whose connection breaks is still skipped on its own. The measurement file is written in a worker thread as well, one save at a
+  time. The Home Assistant adapter registers its meter entities as measurement keys through the
+  configuration, also while Home Assistant is not reachable, and the
+  configuration reuses the list of Home Assistant entities for 60 seconds instead of requesting
+  all states on every read. Node-RED may answer the data acquisition with any text.
 
 ### Configuration
 

@@ -22,6 +22,7 @@ from akkudoktoreos.config.readiness import (
     config_readiness,
     config_value,
 )
+from akkudoktoreos.core.coreabc import get_adapter
 from akkudoktoreos.server import eos
 from akkudoktoreos.server.eos import app
 
@@ -625,6 +626,10 @@ class TestReadinessEndpoint:
         monkeypatch.setattr(HomeAssistantAdapter, "get_homeassistant_entity_ids", entity_ids)
         monkeypatch.setattr(eos, "is_home_assistant_addon", lambda: True)
         config_eos.merge_settings_from_dict({"adapter": {"provider": ["HomeAssistant"]}})
+        # The adapter reuses the entity ids for a minute: start without a list from earlier tests
+        adapter = get_adapter().provider_by_id("HomeAssistant")
+        assert isinstance(adapter, HomeAssistantAdapter)
+        adapter._entity_ids_cache = None
         assert client.get("/v1/config/readiness").status_code == 200
         assert asked == []
         # The full configuration does ask, which is why the checks leave it out
