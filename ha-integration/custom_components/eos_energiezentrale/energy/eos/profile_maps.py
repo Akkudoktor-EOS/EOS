@@ -105,6 +105,40 @@ def _heat_pump_row(identity, device):
             'enabled': device.get('enabled') is True}
 
 
+def operating_point_view(profile):
+    """The paired operating points of a heat pump profile as series for a chart, or None without a valid point.
+
+    A series holds the points of one pair of outdoor and delivery temperature, sorted by heat output; the series are
+    sorted by outdoor, then delivery temperature. ``cop`` is the heat output divided by the electric power. A point that
+    is not finite, takes no electric power or gives negative heat is left out and counted in ``skipped``.
+
+    Args:
+        profile: The custom heat pump profile of the device configuration (or None).
+
+    Returns:
+        ``{'series': [{'outdoor_c', 'delivery_c', 'points': [{'heat_w', 'electric_w', 'cop'}]}], 'delivery_varies',
+        'count', 'skipped', 'heat_max_w', 'cop_min', 'cop_max'}``, or None if no point is usable.
+    """
+    points = profile.get('operating_points') if isinstance(profile, dict) else None
+    grouped, skipped = {}, 0
+    for point in points if isinstance(points, list) else ():
+        values = [number(point.get(key)) if isinstance(point, dict) else None
+                  for key in ('outdoor_temperature_c', 'delivery_temperature_c', 'thermal_power_w', 'electric_power_w')]
+        if any(value is None for value in values) or values[3] <= 0 or values[2] < 0:
+            skipped += 1
+            continue
+        outdoor, delivery, heat, electric = values
+        grouped.setdefault((outdoor, delivery), []).append({'heat_w': heat, 'electric_w': electric, 'cop': heat / electric})
+    if not grouped:
+        return None
+    series = [{'outdoor_c': outdoor, 'delivery_c': delivery, 'points': sorted(items, key=lambda item: (item['heat_w'], item['electric_w']))}
+              for (outdoor, delivery), items in sorted(grouped.items())]
+    every = [item for entry in series for item in entry['points']]
+    return {'series': series, 'delivery_varies': len({entry['delivery_c'] for entry in series}) > 1, 'count': len(every), 'skipped': skipped,
+            'heat_max_w': max(item['heat_w'] for item in every), 'cop_min': min(item['cop'] for item in every),
+            'cop_max': max(item['cop'] for item in every)}
+
+
 def profile_users(rows):
     """Devices by profile kind and name: ``{kind: {name: [{'type': ..., 'id': ...}, ...]}}``."""
     users = {kind: {} for kind in PROFILE_KINDS}

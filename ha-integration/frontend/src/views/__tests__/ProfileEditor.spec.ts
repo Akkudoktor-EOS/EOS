@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { backend as python } from '@/test/backend'
-import { BATTERY_STANDARD, freshState, HEAT_PUMP_PROFILE, INVERTER_STANDARD, packaged, profileBackend, rows, type FakeState } from '@/test/fixtures/profiles'
+import { BATTERY_STANDARD, freshState, HEAT_PUMP_OPERATING, HEAT_PUMP_PROFILE, INVERTER_STANDARD, packaged, profileBackend, rows, type FakeState } from '@/test/fixtures/profiles'
 import { flush, languagePack, testContext } from '@/test/host'
 import { mountSettings } from '@/test/mount'
 import type { BackendRequest, PanelSnapshot } from '@/types/host'
@@ -79,6 +79,7 @@ async function open(state: FakeState = freshState(), code: 'de' | 'en' | 'es' = 
   return { page, state, backend, messages, $, $$, text, click, type, saves, curves, settle, nudge, mainText, gate }
 }
 
+const cells = (selector: string) => Array.from(root.querySelector(selector)?.querySelectorAll('td') ?? []).map(item => item.textContent)
 const asDoc = (value: unknown) => value as Doc & Record<string, Record<string, unknown>>
 const cell = (grid: string, position: string) => `[data-grid="${grid}"] [data-cell="${position}"]`
 
@@ -884,6 +885,72 @@ describe('characteristic map editor', () => {
     // The inverter curves keep the keys their schema knows: no interpolation field is added.
     expect(Object.keys(doc['dc_to_ac_efficiency']!).sort()).toEqual(['description', 'efficiency', 'load_fraction'])
     function $$count(selector: string) { return root.querySelectorAll(selector).length }
+  })
+
+  it('show the paired operating points of a heat pump as a chart and a table, read-only, instead of the COP table', async () => {
+    const state = freshState()
+    state.devices = [rows.heatPump('hp1', null, true)]
+    state.heatPumps['hp1'] = HEAT_PUMP_OPERATING
+    const { $, $$, text, messages, backend } = await open(state)
+    expect(text('[data-section="cop"] h3')).toBe(messages['profiles.section_operating'])
+    expect(text('[data-operating-points]')).toBe(messages['profiles.op_explain'])
+    expect($('[data-grid="cop"]')).toBeNull()
+    // One line per outdoor temperature; the point without electric power is left out and said so.
+    expect($$('[data-operating-line]')).toHaveLength(3)
+    expect($$('[data-operating-point]')).toHaveLength(9)
+    expect($$('[data-operating-row]')).toHaveLength(9)
+    expect(text('[data-operating-skipped]')).toBe(messages['profiles.op_skipped']!.replace('{count}', '1'))
+    // The coldest and the warmest line carry their temperature; the delivery temperature is the same everywhere and stays out.
+    expect($$('[data-operating-name]').map(item => item.textContent)).toEqual(['\u221215 °C', '7 °C'])
+    expect(text('[data-operating-legend]')).toContain('\u221215 °C')
+    expect($('[data-operating-table] thead')?.textContent).not.toContain(messages['profiles.axis_delivery'])
+    expect($('[data-operating-table] summary')?.textContent).toBe('Alle Betriebspunkte als Tabelle')
+    // A point is reachable by keyboard and says the same as its tooltip.
+    const point = $$<HTMLButtonElement>('[data-operating-point]')[0]!
+    expect(point.tagName).toBe('BUTTON')
+    expect(point.getAttribute('aria-label')).toBe('Außentemperatur \u221215 °C, Wärmeleistung 2 kW, Stromaufnahme 1.000 W, Leistungszahl 2')
+    expect($('[data-operating-tooltip]')).toBeNull()
+    point.dispatchEvent(new FocusEvent('focus'))
+    await flush()
+    expect(text('[data-operating-tooltip]')).toBe(point.getAttribute('aria-label')!.split(', ').join(''))
+    point.dispatchEvent(new FocusEvent('blur'))
+    await flush()
+    expect($('[data-operating-tooltip]')).toBeNull()
+    // First row of the table: coldest series, lowest heat output.
+    expect(cells('[data-operating-row]')).toEqual(['\u221215 °C', '2 kW', '1.000 W', '2'])
+    // Looking at the points writes nothing.
+    expect(backend.calls.map(call => call['op'])).not.toContain('save')
+  })
+
+  it('name the delivery temperature in tooltip and table only where it varies', async () => {
+    const state = freshState()
+    state.devices = [rows.heatPump('hp1', null, true)]
+    state.heatPumps['hp1'] = {
+      ...HEAT_PUMP_OPERATING,
+      operating_points: [
+        { outdoor_temperature_c: 2, delivery_temperature_c: 35, thermal_power_w: 3000, electric_power_w: 750 },
+        { outdoor_temperature_c: 2, delivery_temperature_c: 45, thermal_power_w: 3000, electric_power_w: 1000 },
+      ],
+    }
+    const { $, $$, text, messages } = await open(state)
+    expect($$('[data-operating-line]')).toHaveLength(0)
+    expect($$('[data-operating-point]')).toHaveLength(2)
+    expect($('[data-operating-table] thead')?.textContent).toContain(messages['profiles.axis_delivery'])
+    expect($$('[data-operating-point]')[1]!.getAttribute('aria-label')).toContain('Vorlauftemperatur 45 °C')
+    expect(cells('[data-operating-row]')).toEqual(['2 °C', '35 °C', '3 kW', '750 W', '4'])
+    // One outdoor temperature: no colour legend to read.
+    expect($('[data-operating-legend]')).toBeNull()
+  })
+
+  it('keep a short note when no operating point of a heat pump is usable', async () => {
+    const state = freshState()
+    state.devices = [rows.heatPump('hp1', null, true)]
+    state.heatPumps['hp1'] = { ...HEAT_PUMP_OPERATING, operating_points: [{ outdoor_temperature_c: 7, delivery_temperature_c: 35, thermal_power_w: 3000, electric_power_w: 0 }] }
+    const { $, text, messages } = await open(state)
+    expect(text('[data-operating-none]')).toBe(messages['profiles.op_none'])
+    expect(text('[data-section="cop"] h3')).toBe(messages['profiles.section_cop'])
+    expect($('[data-operating-chart]')).toBeNull()
+    expect($('[data-operating-table]')).toBeNull()
   })
 
   it('edit the COP map of a heat pump, clamp a value above the Carnot limit and warn about a map that falls with the outdoor temperature', async () => {

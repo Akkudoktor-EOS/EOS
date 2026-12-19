@@ -2,7 +2,7 @@
 import pytest
 
 from custom_components.eos_energiezentrale.energy.eos.profile_maps import (
-    Rejected, default_profile, device_rows, heat_pump_problems, profile_entries, profile_users, revision, save_target, schema_problems,
+    Rejected, default_profile, device_rows, heat_pump_problems, operating_point_view, profile_entries, profile_users, revision, save_target, schema_problems,
     vehicle_standard)
 
 DEVICES = {
@@ -176,3 +176,39 @@ def test_a_user_profile_named_like_the_vehicle_standard_is_not_the_packaged_stan
 def test_batteries_and_inverters_keep_their_packaged_default_whatever_the_vehicle_has():
     assert default_profile('battery', ENTRIES_EV) == 'generic-lfp'
     assert default_profile('inverter', ENTRIES_EV) == 'generic-hybrid'
+
+
+def _point(outdoor, delivery, heat, electric, **extra):
+    return {'outdoor_temperature_c': outdoor, 'delivery_temperature_c': delivery, 'thermal_power_w': heat, 'electric_power_w': electric, **extra}
+
+
+def test_operating_points_are_grouped_by_temperature_pair_and_sorted():
+    view = operating_point_view({'operating_points': [
+        _point(7, 35, 4000, 1000), _point(-7, 35, 3000, 1200, point_id='a'), _point(7, 35, 2000, 400), _point(-7, 45, 2800, 1400)]})
+    assert [(entry['outdoor_c'], entry['delivery_c']) for entry in view['series']] == [(-7, 35), (-7, 45), (7, 35)]
+    assert [point['heat_w'] for point in view['series'][2]['points']] == [2000, 4000]
+    assert view['count'] == 4 and view['skipped'] == 0 and view['heat_max_w'] == 4000
+    assert view['delivery_varies'] is True
+
+
+def test_operating_point_cop_is_heat_over_electric_power():
+    view = operating_point_view({'operating_points': [_point(7, 35, 3000, 1000), _point(7, 35, 1000, 500)]})
+    assert [point['cop'] for point in view['series'][0]['points']] == [2.0, 3.0]
+    assert (view['cop_min'], view['cop_max']) == (2.0, 3.0)
+    assert view['delivery_varies'] is False
+
+
+def test_unusable_operating_points_are_skipped_and_counted():
+    view = operating_point_view({'operating_points': [
+        _point(7, 35, 3000, 1000), _point(7, 35, 3000, 0), _point(7, 35, 3000, -5), _point(7, 35, -1, 500),
+        _point(7, 35, float('nan'), 500), _point(float('inf'), 35, 3000, 500), _point(7, 35, None, 500), 'x', {'outdoor_temperature_c': 1}]})
+    assert (view['count'], view['skipped']) == (1, 8)
+    assert len(view['series']) == 1
+
+
+def test_operating_point_view_is_none_without_a_valid_point():
+    assert operating_point_view(None) is None
+    assert operating_point_view({'cop_points': []}) is None
+    assert operating_point_view({'operating_points': []}) is None
+    assert operating_point_view({'operating_points': 'x'}) is None
+    assert operating_point_view({'operating_points': [_point(7, 35, 3000, 0)]}) is None

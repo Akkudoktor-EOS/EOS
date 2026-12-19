@@ -5,7 +5,7 @@
  */
 import { createRequire } from 'node:module'
 import { backend as python } from '@/test/backend'
-import type { CheckAnswer, CurveView, CurveViews, DeviceRow, Doc, DocumentAnswer, Overview, ProfileEntry, Reference, SaveAnswer } from '@/types/profiles'
+import type { CheckAnswer, CurveView, CurveViews, DeviceRow, Doc, DocumentAnswer, OperatingView, Overview, ProfileEntry, Reference, SaveAnswer } from '@/types/profiles'
 
 const require = createRequire(import.meta.url)
 
@@ -72,6 +72,24 @@ export const HEAT_PUMP_PROFILE: Doc = {
   provenance: { source: 'user', quality: 'user_supplied' },
 }
 
+const operatingPoint = (outdoor: number, delivery: number, heat: number, electric: number) =>
+  ({ outdoor_temperature_c: outdoor, delivery_temperature_c: delivery, thermal_power_w: heat, electric_power_w: electric })
+
+/** A heat pump map with paired operating points (invented numbers): three outdoor temperatures at one delivery temperature, and one point without electric power. */
+export const HEAT_PUMP_OPERATING: Doc = {
+  profile_id: 'test-operating',
+  heat_pump_type: 'air_to_water',
+  cop_points: [],
+  thermal_max_points: [{ outdoor_temperature_c: 7, delivery_temperature_c: 35, thermal_power_w: 7000 }],
+  operating_points: [
+    operatingPoint(-15, 35, 2000, 1000), operatingPoint(-15, 35, 4000, 2000), operatingPoint(-15, 35, 5000, 2800),
+    operatingPoint(-7, 35, 2500, 1000), operatingPoint(-7, 35, 4500, 1800), operatingPoint(-7, 35, 6000, 2400),
+    operatingPoint(7, 35, 3000, 800), operatingPoint(7, 35, 5000, 1100), operatingPoint(7, 35, 7000, 1500),
+    operatingPoint(7, 35, 1000, 0),
+  ],
+  provenance: { source: 'user', quality: 'user_supplied' },
+}
+
 const battery = (id: string, profile: string, overrides: DeviceRow['overrides'] = {}, type: 'battery' | 'electric_vehicle' = 'battery',
   effective: Record<string, number | null> = {}): DeviceRow => ({
   type, id, profile, overrides,
@@ -82,9 +100,9 @@ const inverter = (id: string, profile: string, overrides: DeviceRow['overrides']
   adjustment: { nominal_power_w: 8000, max_power_w: null, max_ac_charge_power_w: null },
   effective: { nominal_power_w: 8000, max_power_w: 8000, max_ac_charge_power_w: 4000, dc_to_ac_efficiency: 0.96, ac_to_dc_efficiency: 0.95 },
 })
-const heatPump = (id: string, preset: string | null): DeviceRow => ({
+const heatPump = (id: string, preset: string | null, operatingPoints = false): DeviceRow => ({
   type: 'heat_pump', id, source: preset ? 'preset' : 'custom', preset, profile_id: preset ? null : 'test-air-water',
-  heat_pump_type: preset ? null : 'air_to_water', operating_points: false, enabled: false,
+  heat_pump_type: preset ? null : 'air_to_water', operating_points: operatingPoints, enabled: false,
 })
 
 export const rows = { battery, inverter, heatPump }
@@ -156,7 +174,12 @@ export function profileBackend(state: FakeState) {
     if (op === 'document') {
       if (device.type === 'heat_pump') {
         const profile = state.heatPumps[device.id] ?? null
-        return { status: 'available', device, profile: null, entry: null, document: profile, preset: device.preset ?? null, revision: hash(profile ?? device.preset), reference: null } satisfies DocumentAnswer
+        // The chart series come from the real backend, like the curve fits.
+        const operatingView = python<OperatingView | null>('operatingView', { document: profile })
+        return {
+          status: 'available', device, profile: null, entry: null, document: profile, preset: device.preset ?? null, revision: hash(profile ?? device.preset), reference: null,
+          operating_view: operatingView,
+        } satisfies DocumentAnswer
       }
       const kind = kindOf(device.type)!
       const wanted = typeof values['profile'] === 'string' ? values['profile'] : device.profile!

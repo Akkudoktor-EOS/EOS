@@ -162,6 +162,33 @@ export interface Reference {
   readonly standard?: Readonly<Partial<Record<SingleKey, CurveSamples>>>
 }
 
+/** One measured operating point of a heat pump: heat output, electric power and their quotient. */
+export interface OperatingPoint {
+  readonly heat_w: number
+  readonly electric_w: number
+  readonly cop: number
+}
+
+/** The points of one pair of outdoor and delivery temperature, sorted by heat output. */
+export interface OperatingSeries {
+  readonly outdoor_c: number
+  readonly delivery_c: number
+  readonly points: readonly OperatingPoint[]
+}
+
+/** The paired operating points of a heat pump profile for the chart (backend `operating_point_view`); the series are sorted by temperature. */
+export interface OperatingView {
+  readonly series: readonly OperatingSeries[]
+  /** More than one delivery temperature occurs: only then the tooltip and the table name it. */
+  readonly delivery_varies: boolean
+  readonly count: number
+  /** Points left out because they are not finite, take no electric power or give negative heat. */
+  readonly skipped: number
+  readonly heat_max_w: number
+  readonly cop_min: number
+  readonly cop_max: number
+}
+
 export interface DocumentAnswer {
   readonly status: 'available' | 'rejected' | 'unavailable'
   readonly reason?: string
@@ -177,6 +204,8 @@ export interface DocumentAnswer {
   readonly reference: Reference | null
   /** What EOS uses for each direction of the device: this profile with the known efficiencies applied. */
   readonly curves?: CurveViews
+  /** The paired operating points of a custom heat pump map; null without a usable one. */
+  readonly operating_view?: OperatingView | null
 }
 
 export interface Problem {

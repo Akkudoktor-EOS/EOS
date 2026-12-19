@@ -28,8 +28,8 @@ from ..energy.adapters.eos_profiles import ProfileAccess, eos_message
 from ..energy.eos.profile_checks import check_cop, fix_limit_maps, limit_map_issues
 from ..energy.eos.profile_estimate import SINGLE_VALUES, edited_efficiencies, keeps_value, valid_value
 from ..energy.eos.profile_maps import (
-    DEFAULT_PROFILES, DEVICE_ID, DEVICE_TYPES, NAME, OVERRIDES, Rejected, default_profile, device_rows, heat_pump_problems, profile_entries,
-    profile_peers, profile_users, revision, save_target, schema_problems, vehicle_standard)
+    DEFAULT_PROFILES, DEVICE_ID, DEVICE_TYPES, NAME, OVERRIDES, Rejected, default_profile, device_rows, heat_pump_problems, operating_point_view,
+    profile_entries, profile_peers, profile_users, revision, save_target, schema_problems, vehicle_standard)
 from ..energy.eos.profile_view import curve_view, curve_views, standard_curves
 from ..energy.sdk.issues import failure_details
 from ..energy.sdk.values import number
@@ -201,7 +201,8 @@ def read_document(access, values):
         configuration = devices['heat_sources'][row['id']]['heat_pump']
         profile = configuration.get('custom_profile') if isinstance(configuration.get('custom_profile'), dict) else None
         return {'status': 'available', 'device': row, 'profile': None, 'entry': None, 'document': profile,
-                'preset': row['preset'], 'revision': revision(profile if profile is not None else row['preset']), 'reference': None}
+                'preset': row['preset'], 'revision': revision(profile if profile is not None else row['preset']), 'reference': None,
+                'operating_view': operating_point_view(profile)}
     kind = DEVICE_TYPES[row['type']][1]
     entries = profile_entries(access.entries(kind))
     name = values.get('profile') or row['profile']

@@ -236,6 +236,16 @@ class ReadingTests(ProfileServiceCase):
         self.assertEqual((preset['document'], preset['preset']), (None, 'stiebel_07_2'))
         self.assertNotEqual(own['revision'], preset['revision'])
 
+    async def test_a_heat_pump_with_operating_points_delivers_them_as_series_for_the_chart(self):
+        profile = self.eos.devices['heat_sources']['hp1']['heat_pump']['custom_profile']
+        profile['operating_points'] = [
+            {'outdoor_temperature_c': 7, 'delivery_temperature_c': 35, 'thermal_power_w': 3000, 'electric_power_w': 1000},
+            {'outdoor_temperature_c': -7, 'delivery_temperature_c': 35, 'thermal_power_w': 2000, 'electric_power_w': 0}]
+        own = await self.document('heat_pump', 'hp1')
+        view = own['operating_view']
+        self.assertEqual((view['count'], view['skipped'], [entry['outdoor_c'] for entry in view['series']]), (1, 1, [7]))
+        self.assertIsNone((await self.document('heat_pump', 'hp2'))['operating_view'])
+
     async def test_an_unreachable_eos_is_a_notice_without_the_address(self):
         self.eos.fail['GET', '/v1/config/devices'] = URLError(OSError('http://eos-test:8503/private'))
         answer = await self.ask(op='overview')

@@ -65,6 +65,9 @@ elif op=='profileCurve':
     from custom_components.eos_energiezentrale.energy.eos.profile_view import curve_view
     item=args['data'];request=validated(item['request'])
     result=curve_view(request['device_type'],request['key'],request['document'],item['row'],request['value'],request['cleared'],request['points'],request['shown'],item.get('peers',[]))
+elif op=='operatingView':
+    from custom_components.eos_energiezentrale.energy.eos.profile_maps import operating_point_view
+    result=operating_point_view(args['data']['document'])
 elif op=='profileCheck':
     from custom_components.eos_energiezentrale.bridge.profiles import run_check,validated
     result=run_check(validated(args['data']))

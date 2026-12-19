@@ -1041,6 +1041,9 @@ Unter **Einstellungen → Kennfelder** stehen die Kennfelder, mit denen EOS die 
   das Profil sie hat, die Leistungsbegrenzung über die Temperatur (eingeklappt).
 - **Wärmepumpe**: COP über Außen- und Vorlauftemperatur als Heatmap, entweder ein EOS-Preset (nur mit Namen sichtbar) oder
   ein eigenes Kennfeld.
+  Hat ein eigenes Kennfeld gepaarte Betriebspunkte (Wärmeleistung und Stromaufnahme je Außentemperatur), rechnet EOS mit ihnen
+  und ignoriert die COP-Tabelle. Die Ansicht zeigt dann die Leistungszahl über der Wärmeleistung, eine Linie je Außentemperatur
+  (blau kalt, grau um 0 °C, orange warm), mit den Werten bei Zeigen oder Fokus und allen Punkten in einer Tabelle darunter. Die Punkte lassen sich nur ansehen, nicht ändern.
 
 So wird bearbeitet: Gerät wählen. Zu jeder Richtung (Laden, Entladen, DC→AC, AC→DC) gibt es **ein Bild**: den Wirkungsgrad in Prozent
 über der Leistung des Geräts (in W oder kW), die Linie „Ihr Gerät“ und, nur wenn sie sich unterscheidet, den Standard als

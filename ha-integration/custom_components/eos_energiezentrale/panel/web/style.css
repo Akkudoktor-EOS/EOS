@@ -784,6 +784,24 @@
 #eos-energy-design .pe-point.bad::after {background:var(--crit);}
 #eos-energy-design .pe-point:focus-visible {outline:2px solid var(--accent);outline-offset:0;}
 @media(prefers-reduced-motion:reduce){#eos-energy-design .pe-point::after {transition:none;}}
+/* Operating points of a heat pump: lines coloured by outdoor temperature, text always in the text colour. */
+#eos-energy-design .op-chart {display:grid;gap:8px;min-width:0;}
+#eos-energy-design .op-line {fill:none;stroke:var(--series);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;}
+#eos-energy-design .op-point {position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;padding:0;border:0;border-radius:50%;background:transparent;cursor:default;}
+#eos-energy-design .op-point::after {content:"";position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--series);box-shadow:0 0 0 2px var(--surface);}
+#eos-energy-design .op-point:hover::after {width:14px;height:14px;margin:-7px 0 0 -7px;}
+#eos-energy-design .op-point:focus-visible {outline:2px solid var(--accent);outline-offset:0;}
+#eos-energy-design .op-name {position:absolute;transform:translate(10px,-50%);font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums;}
+#eos-energy-design .op-tip {position:absolute;z-index:4;display:grid;gap:2px;padding:8px 10px;max-width:220px;box-sizing:border-box;background:var(--surface2);border:1px solid var(--edge);border-radius:8px;box-shadow:0 4px 16px #0008;color:var(--ink);font-size:12px;pointer-events:none;transform:translate(14px,14px);}
+#eos-energy-design .op-tip.flip {transform:translate(calc(-100% - 14px),14px);}
+#eos-energy-design .op-tip.up {transform:translate(14px,calc(-100% - 14px));}
+#eos-energy-design .op-tip.flip.up {transform:translate(calc(-100% - 14px),calc(-100% - 14px));}
+#eos-energy-design .op-axes {margin:0;}
+#eos-energy-design .op-legend {display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink);}
+#eos-energy-design .op-legend i {display:block;width:120px;height:8px;border-radius:4px;flex:0 1 120px;}
+#eos-energy-design .op-legend-end {font-variant-numeric:tabular-nums;}
+#eos-energy-design .op-table > summary {font-size:13.5px;}
+#eos-energy-design .op-scroll {overflow-x:auto;}
 #eos-energy-design .pe-axes {margin:0;}
 #eos-energy-design .pe-table {width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums;}
 #eos-energy-design .pe-table th,#eos-energy-design .pe-table td {padding:4px 6px;text-align:right;border-top:1px solid var(--edge);}

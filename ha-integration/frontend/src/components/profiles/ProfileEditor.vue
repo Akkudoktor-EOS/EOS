@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import CurveEditor from '@/components/profiles/CurveEditor.vue'
 import DirectionEditor from '@/components/profiles/DirectionEditor.vue'
 import GridEditor from '@/components/profiles/GridEditor.vue'
+import OperatingPointsChart from '@/components/profiles/OperatingPointsChart.vue'
 import { DIRECTIONS, useProfileEditor } from '@/composables/useProfileEditor'
 import { useSettingsStore } from '@/stores/settings'
 import type { CheckIssue, DeviceRef, DeviceType, OverrideKey, SingleKey } from '@/types/profiles'
@@ -361,9 +362,15 @@ const placing = computed(() => saveMode.value === 'place' && canPlace.value)
         <!-- heat pump -->
         <template v-else>
           <section class="pe-section" data-section="cop">
-            <h3>{{ t('profiles.section_cop') }}</h3>
+            <h3>{{ t(row.operating_points && answer?.operating_view ? 'profiles.section_operating' : 'profiles.section_cop') }}</h3>
             <template v-if="draft && heatGrid">
-              <p v-if="row.operating_points" class="footnote" data-operating-points>{{ t('profiles.cop_operating_points') }}</p>
+              <template v-if="row.operating_points">
+                <template v-if="answer?.operating_view">
+                  <p class="footnote" data-operating-points>{{ t('profiles.op_explain') }}</p>
+                  <OperatingPointsChart id="operating-points" :view="answer.operating_view" />
+                </template>
+                <p v-else class="footnote" data-operating-points data-operating-none>{{ t('profiles.op_none') }}</p>
+              </template>
               <template v-else>
                 <GridEditor
                   :id="COP_GRID.key"

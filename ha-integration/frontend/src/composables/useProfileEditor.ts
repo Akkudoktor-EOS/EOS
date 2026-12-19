@@ -303,7 +303,8 @@ export function useProfileEditor(host: Host): ProfileEditor {
     name.value = result.entry && result.profile && (result.entry.source !== 'user' || result.entry.packaged || result.entry.users.some(user => !sameDevice(user, result.device)))
       ? suggestName(result.device.id, result.profile, taken.value) : ''
     scheduleCheck(true)
-    if (heatGrid.value) void checkCop(heatGrid.value, false)
+    // A map with operating points only has no COP table to check.
+    if (heatGrid.value?.rows.length) void checkCop(heatGrid.value, false)
   }
 
   /** The known efficiencies in force while editing: staged values over stored ones, removed ones gone. */
