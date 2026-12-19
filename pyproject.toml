@@ -46,6 +46,7 @@ dependencies = [
     "linkify-it-py==2.2.0",
     "loguru==0.8.0",
     "lmdb==3.0.0",
+    "paho-mqtt==2.1.0",
 ]
 
 [project.optional-dependencies]
