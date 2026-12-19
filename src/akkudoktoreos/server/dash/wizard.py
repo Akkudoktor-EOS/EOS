@@ -181,9 +181,11 @@ def check_horizon(config_details: dict[str, dict]) -> list[str]:
     if isinstance(horizon, (int, float)) and (prediction is None or prediction < horizon):
         todo.append(
             tr(
-                "prediction.hours ({value0}) is shorter than optimization.horizon_hours ({value1}). Optimization runs fail until the predictions cover the optimization horizon.",
-                value0=prediction,
-                value1=horizon,
+                "prediction.hours ({prediction}) is shorter than {horizon_name} ({horizon}). "
+                "Optimization runs fail until the predictions cover the optimization horizon.",
+                prediction=prediction,
+                horizon_name=horizon_name,
+                horizon=horizon,
             )
         )
     if config_value(config_details, "ems.mode") == "DISABLED":

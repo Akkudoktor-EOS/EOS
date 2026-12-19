@@ -909,7 +909,7 @@
   "Open energy overview": "Energieübersicht öffnen",
   "Check forecasts": "Prognosen prüfen",
   "Continue changes the page only. Add edited values to review first; nothing is applied by continuing.": "Weiter wechselt nur die Seite. Merke bearbeitete Werte vorher zur Prüfung vor; durch Weiter wird nichts übernommen.",
-  "prediction.hours ({value0}) is shorter than optimization.horizon_hours ({value1}). Optimization runs fail until the predictions cover the optimization horizon.": "Die Prognose reicht nur {value0} Stunden, der Plan benötigt aber {value1} Stunden. Verlängere den Prognosezeitraum in den weiteren Einstellungen, damit die Berechnung funktioniert.",
+  "prediction.hours ({prediction}) is shorter than {horizon_name} ({horizon}). Optimization runs fail until the predictions cover the optimization horizon.": "prediction.hours ({prediction}) ist kürzer als {horizon_name} ({horizon}). Die Optimierung schlägt fehl, bis die Prognosen den Optimierungszeitraum abdecken.",
   "ems.mode is DISABLED: EOS does not run the energy management. Set it to OPTIMIZATION to get a plan, or to PREDICTION to only update the predictions.": "EOS ist pausiert. Wähle „Energiepläne automatisch berechnen“ für einen Plan oder „Nur Prognosen aktualisieren“ für Vorhersagen.",
   "{value0} is not set.": "{value0} fehlt noch.",
   "{value0} needs at least one plane with a peakpower in pvforecast.planes.": "Für {value0} fehlt mindestens eine Modulgruppe mit ihrer Leistung. Ergänze sie in den Anlagendaten.",

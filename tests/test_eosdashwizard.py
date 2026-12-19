@@ -11,7 +11,7 @@ from fasthtml.common import to_xml
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.server.dash import wizard
 from akkudoktoreos.server.dash import geocoding
-from akkudoktoreos.server.dash.translation import CATALOGUES
+from akkudoktoreos.server.dash.translation import CATALOGUES, LANGUAGE
 from akkudoktoreos.server.dash.configuration import create_config_details
 from akkudoktoreos.server.dash.wizard import (
     PV_PLANES_PROVIDERS,
@@ -285,6 +285,19 @@ class TestWizardChecks:
         todo = check_horizon(config_details)
         assert len(todo) == 1
         assert "optimization.horizon_hours (24)" in todo[0]
+
+    @pytest.mark.parametrize("language", ["en", "de"])
+    def test_horizon_message_names_settings_and_values(self, config_details, language):
+        set_value(config_details, "ems.mode", "OPTIMIZATION")
+        set_value(config_details, "optimization.horizon_hours", 24)
+        set_value(config_details, "prediction.hours", 12)
+        token = LANGUAGE.set(language)
+        try:
+            message = check_horizon(config_details)[0]
+        finally:
+            LANGUAGE.reset(token)
+        assert "prediction.hours (12)" in message
+        assert "optimization.horizon_hours (24)" in message
 
     def test_pv(self, config_details):
         set_value(config_details, "pvforecast.provider", None)
