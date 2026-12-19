@@ -238,6 +238,9 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         fraction = grid.first_slot_fraction
         pv = forecasts.pv_wh[:control].copy()
         load = forecasts.load_wh[:control].copy()
+        if devices.load_margin_wh:
+            # A reserve as a margin on the load forecast (reserve_mode "load_margin").
+            load = load + np.asarray(devices.load_margin_wh, dtype=float)
         if fraction < 1.0:
             pv[0] *= fraction
             load[0] *= fraction

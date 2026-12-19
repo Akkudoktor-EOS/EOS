@@ -459,6 +459,48 @@ A reserve by season needs one window per month. Here the reserve is 40 % in Dece
 }
 ```
 
+###### Reserve as a margin on the load forecast
+
+`reserve_mode` (default `"window"`) selects how the reserve of a battery is planned. With
+`"load_margin"` the reserve is not a state of charge the plan has to keep. The energy between
+`min_soc_percentage` and the reserve is treated as consumption the forecast may miss: it is added
+to the load forecast of the plan, spread evenly over each window. A reserve of 50 % with a minimum
+of 10 % of a 10 kWh battery is 4 kWh; in the default window of 16 hours the plan counts 250 W on
+top of the forecast load.
+
+The plan provides for this consumption as for any other load:
+
+- It charges for it where that is cheaper than importing later, for example in a cheap night or
+  from PV surplus. With a flat price it charges nothing for it, as buying earlier only adds the
+  losses.
+- The battery has no discharge floor. It covers consumption as usual, also the part the forecast
+  did not contain. What is not consumed stays in the battery and reduces the next charge.
+- A run inside a window counts only the part of the margin that is still ahead, so the reserve
+  shrinks towards the end of the window. A reserve that was used is refilled only where the plan
+  would charge for consumption anyway, never at a price above that of the import it replaces.
+- Nothing is carried from one run to the next, and the objective has no reserve penalty
+  (`battery_reserve_miss` does not apply).
+
+The load and the grid import the plan shows include the margin, so they are higher than the
+forecast inside a window. Where the battery cannot hold the forecast load and the margin, the
+plan spends its energy on the most expensive slots of the remaining window, as it does whenever
+the load exceeds the stored energy; a slot it holds for that imports from the grid.
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_soc_percentage": 50,
+                "reserve_mode": "load_margin"
+            }
+        }
+    }
+}
+```
+
 #### Home appliance simulation configuration
 
 **Example:**

@@ -17,9 +17,14 @@ likely and grid energy is expensive:
   for the expensive evening, but not at the expensive prices themselves. Without prices the
   window keeps the start SoC. The next window again requires the full reserve.
 
+With ``reserve_mode = "load_margin"`` a battery has no such floor. The energy of its reserve is
+added to the load forecast inside the windows instead (``reserve_load_margin_wh``): the plan
+then provides for that consumption as for any other load, and what is not consumed stays in the
+battery.
+
 The functions here are pure. The request applies the result as a discharge floor of the battery
 (``StorageParams.discharge_floor_pct``) and as a penalty of the objective
-(``ObjectiveSettings.reserve_targets``). The settings, names and semantics are those of the
+(``ObjectiveSettings.reserve_targets``), or as load (``PlanningProblem.load_wh``). The settings, names and semantics are those of the
 reserve of the former GENETIC optimizer (Akkudoktor-EOS pull request 1552).
 """
 
@@ -105,6 +110,73 @@ def reserve_window_percent(
                 break
         percent.append(value)
     return percent
+
+
+def _occurrence_hours(window: TimeWindow, moment: DateTime) -> float:
+    """Return the duration of the occurrence of a window around a moment [h].
+
+    The occurrence may have started on an earlier day (overnight windows); the first start day
+    at or before the moment that the window applies to gives the duration.
+    """
+    days_back = max(1, math.ceil(window.duration.total_seconds() / 86400) + 1)
+    for offset in range(days_back + 1):
+        available = window.available_duration(moment.subtract(days=offset))
+        if available is not None:
+            return float(available.total_seconds()) / 3600.0
+    return float(window.duration.total_seconds()) / 3600.0
+
+
+def reserve_load_margin_wh(
+    windows: TimeWindowSequence,
+    reserve_percent: Optional[float],
+    min_soc_percent: float,
+    max_soc_percent: float,
+    capacity_wh: float,
+    slot0_datetime: DateTime,
+    start_slot: int,
+    end_slot: int,
+    slot_seconds: float,
+) -> list[float]:
+    """Return the load per slot that stands for the reserve of a battery [Wh].
+
+    The reserve as a margin on the load forecast (``reserve_mode = "load_margin"``): the energy
+    between the minimum SoC and the reserve is consumption the forecast may miss during a
+    window. It is spread evenly over the duration of the window, so a slot carries the share of
+    its own duration. A run inside a window therefore plans only the part of the margin that is
+    still ahead. The first window that contains a slot applies, as for the reserve itself
+    (``reserve_window_percent``).
+
+    Args:
+        windows: Reserve windows in local wall-clock time; windows may carry a ``value`` [%].
+        reserve_percent: Reserve of windows without a value [%], None for none.
+        min_soc_percent: Minimum SoC of the battery [%].
+        max_soc_percent: Maximum SoC of the battery [%]; the reserve is kept within the range.
+        capacity_wh: Capacity of the battery [Wh].
+        slot0_datetime: Start of slot 0, in the local time zone the windows are read in.
+        start_slot: First slot (the current one).
+        end_slot: Exclusive end slot.
+        slot_seconds: Slot duration [s].
+
+    Returns:
+        One margin per slot ``start_slot ... end_slot - 1``; 0.0 outside the windows.
+    """
+    margin: list[float] = []
+    for slot in range(start_slot, end_slot):
+        moment = slot0_datetime.add(seconds=slot * slot_seconds)
+        energy_wh = 0.0
+        for window in windows.windows:
+            if not window.contains(moment):
+                continue
+            own = getattr(window, "value", None)
+            percent = float(own) if own is not None else reserve_percent
+            hours = _occurrence_hours(window, moment)
+            if percent is not None and hours > 0.0:
+                percent = min(max(percent, min_soc_percent), max_soc_percent)
+                reserve_wh = (percent - min_soc_percent) / 100.0 * capacity_wh
+                energy_wh = reserve_wh * (slot_seconds / 3600.0) / hours
+            break
+        margin.append(energy_wh)
+    return margin
 
 
 @dataclass(frozen=True)

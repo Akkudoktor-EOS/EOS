@@ -46,6 +46,7 @@ from akkudoktoreos.optimization.request.grid import TimeGrid
 from akkudoktoreos.optimization.reserve import (
     ReserveTargets,
     default_reserve_time_windows,
+    reserve_load_margin_wh,
     reserve_targets,
     reserve_window_percent,
 )
@@ -89,7 +90,10 @@ class ElectricDevices:
         vehicle_targets: Charge target per vehicle (None where none is active).
         full_charge_targets: Periodic full charge per battery (None where not due).
         reserve_targets: Reserve for unplanned consumption per battery (None where it has none
-            or no reserve window lies in the control horizon).
+            or no reserve window lies in the control horizon). Only for ``reserve_mode =
+            "window"``.
+        load_margin_wh: Load per control slot that stands for the reserves of the batteries
+            with ``reserve_mode = "load_margin"`` [Wh]; empty without such a battery.
         battery_settings: Settings behind the batteries (for the search levels).
         vehicle_settings: Settings behind the vehicles.
         charge_rates: Positive grid charge levels of the batteries together, ascending, see
@@ -109,6 +113,7 @@ class ElectricDevices:
     vehicle_targets: list[Optional[VehicleTarget]] = field(default_factory=list)
     full_charge_targets: list[Optional[FullChargeTarget]] = field(default_factory=list)
     reserve_targets: list[Optional[ReserveTargets]] = field(default_factory=list)
+    load_margin_wh: list[float] = field(default_factory=list)
     battery_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     vehicle_settings: list[BatteriesCommonSettings] = field(default_factory=list)
     charge_rates: tuple[float, ...] = (1.0,)
@@ -429,6 +434,42 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             hold_until = limit
         return hold_until, remaining
 
+    def _load_margin(self, device: BatteriesCommonSettings, unit: StorageParams) -> list[float]:
+        """Return the load per control slot that stands for the reserve of a battery [Wh].
+
+        For ``reserve_mode = "load_margin"``: the energy between the minimum SoC and the reserve
+        of the resolved battery, spread over the reserve windows (``reserve_load_margin_wh``).
+        Empty without a reserve or without a reserve window in the control horizon.
+        """
+        windows = device.reserve_soc_time_windows
+        reserve = device.reserve_soc_percentage
+        if reserve is None and (
+            windows is None or all(window.value is None for window in windows.windows)
+        ):
+            return []
+        grid = self.grid
+        margin = reserve_load_margin_wh(
+            windows or default_reserve_time_windows(),
+            None if reserve is None else float(reserve),
+            unit.min_soc_pct,
+            unit.max_soc_pct,
+            unit.capacity_wh,
+            grid.start,
+            0,
+            grid.control_slots,
+            grid.interval_seconds,
+        )
+        if not any(value > 0.0 for value in margin):
+            return []
+        logger.debug(
+            "Battery reserve of {} as load margin: {:.0f} Wh in {} of {} slots.",
+            device.device_id,
+            sum(margin),
+            sum(value > 0.0 for value in margin),
+            len(margin),
+        )
+        return margin
+
     def _reserve(
         self, device: BatteriesCommonSettings, unit: StorageParams
     ) -> Optional[ReserveTargets]:
@@ -635,7 +676,15 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                     full_charge_hold_slots=due[2],
                 )
                 target = due[1]
-            reserve = self._reserve(device, unit)
+            reserve: Optional[ReserveTargets] = None
+            if device.reserve_mode == "load_margin":
+                # The reserve is consumption the forecast may miss: no floor, no target.
+                margin = self._load_margin(device, unit)
+                if margin:
+                    held = result.load_margin_wh or [0.0] * len(margin)
+                    result.load_margin_wh = [a + b for a, b in zip(held, margin)]
+            else:
+                reserve = self._reserve(device, unit)
             if reserve is not None:
                 # Planned discharge stops at the reserve (the battery itself does not).
                 unit = replace(unit, discharge_floor_pct=reserve.floor_percent)

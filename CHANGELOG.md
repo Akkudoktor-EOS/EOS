@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Planning and control
+
+- **Battery reserve as a margin on the load forecast.** Set `reserve_mode` of a battery to
+  `"load_margin"` to plan its reserve as consumption the forecast may miss: the energy between
+  `min_soc_percentage` and the reserve is added to the load forecast, spread evenly over each
+  reserve window. The plan charges for it where that is cheaper than importing later, the battery
+  has no discharge floor, and what is not consumed stays in the battery. The default `"window"`
+  keeps the reserve as before.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an

@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612161731263021"
+    "version": "v0.4.1.dev2612190361331744"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -4688,6 +4688,23 @@
             "x-scope": [
               "OHMRAKEL42"
             ]
+          },
+          "reserve_mode": {
+            "type": "string",
+            "enum": [
+              "window",
+              "load_margin"
+            ],
+            "title": "Reserve Mode",
+            "description": "How the reserve of a stationary battery is planned. 'window': planned discharge stops at the reserve inside the windows, and the reserve is reached by each window start. 'load_margin': the energy between 'min_soc_percentage' and the reserve is added to the load forecast, spread evenly over each window. The plan provides for it as for any other consumption (it charges where that is cheaper than importing later), the battery has no discharge floor, and what is not consumed stays in the battery. The load and the grid import of the plan include this margin.",
+            "default": "window",
+            "examples": [
+              "window",
+              "load_margin"
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
           }
         },
         "type": "object",
@@ -5216,6 +5233,23 @@
                   }
                 ]
               }
+            ],
+            "x-scope": [
+              "OHMRAKEL42"
+            ]
+          },
+          "reserve_mode": {
+            "type": "string",
+            "enum": [
+              "window",
+              "load_margin"
+            ],
+            "title": "Reserve Mode",
+            "description": "How the reserve of a stationary battery is planned. 'window': planned discharge stops at the reserve inside the windows, and the reserve is reached by each window start. 'load_margin': the energy between 'min_soc_percentage' and the reserve is added to the load forecast, spread evenly over each window. The plan provides for it as for any other consumption (it charges where that is cheaper than importing later), the battery has no discharge floor, and what is not consumed stays in the battery. The load and the grid import of the plan include this margin.",
+            "default": "window",
+            "examples": [
+              "window",
+              "load_margin"
             ],
             "x-scope": [
               "OHMRAKEL42"

@@ -1322,6 +1322,24 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             ],
         },
     )
+    reserve_mode: Literal["window", "load_margin"] = Field(
+        default="window",
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "How the reserve of a stationary battery is planned. "
+                "'window': planned discharge stops at the reserve inside the windows, and the "
+                "reserve is reached by each window start. "
+                "'load_margin': the energy between 'min_soc_percentage' and the reserve is "
+                "added to the load forecast, spread evenly over each window. The plan provides "
+                "for it as for any other consumption (it charges where that is cheaper than "
+                "importing later), the battery has no discharge floor, and what is not consumed "
+                "stays in the battery. The load and the grid import of the plan include this "
+                "margin."
+            ),
+            "examples": ["window", "load_margin"],
+        },
+    )
 
     def resolve_full_charge(self) -> BatteryFullCharge:
         """Return the effective periodic full charge policy of this battery.
