@@ -17,10 +17,17 @@ likely and grid energy is expensive:
   for the expensive evening, but not at the expensive prices themselves. Without prices the
   window keeps the start SoC. The next window again requires the full reserve.
 
+With ``reserve_mode = "load_margin"`` a battery has no such floor. The energy of its reserve is
+added to the load forecast of the windows ahead instead (``reserve_load_margin_wh``): the plan
+then charges for that consumption before a window as for any other load. Once a window has
+begun the plan follows the forecast again, the battery covers whatever comes, and what is not
+consumed stays in it.
+
 The functions here are pure. The request applies the result as a discharge floor of the battery
 (``StorageParams.discharge_floor_pct``) and as a penalty of the objective
-(``ObjectiveSettings.reserve_targets``). The settings, names and semantics are those of the
-reserve of the former GENETIC optimizer (Akkudoktor-EOS pull request 1552).
+(``ObjectiveSettings.reserve_targets``), or as load (``PlanningProblem.load_margin_wh``). The
+settings, names and semantics are those of the reserve of the former GENETIC optimizer
+(Akkudoktor-EOS pull request 1552).
 """
 
 import math
@@ -28,7 +35,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence, Union
 
 from akkudoktoreos.config.configabc import TimeWindow, TimeWindowSequence
-from akkudoktoreos.utils.datetimeutil import DateTime
+from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_duration
 
 # Default reserve window when only the reserve is configured: before the first demand in the
 # morning until the end of the evening peak.
@@ -105,6 +112,135 @@ def reserve_window_percent(
                 break
         percent.append(value)
     return percent
+
+
+def _window_occurrences(
+    window: TimeWindow, first: DateTime, last: DateTime
+) -> list[tuple[float, float]]:
+    """Return the occurrences of a window that overlap a period.
+
+    An occurrence belongs to the calendar day it starts on (date, weekday and month restrictions
+    apply to that day) and may have started before the period.
+
+    Args:
+        window: Window in local wall-clock time.
+        first: Start of the period, in the local time zone the window is read in.
+        last: Exclusive end of the period.
+
+    Returns:
+        Start and end of each occurrence as elapsed seconds since ``first``, in order of time.
+    """
+    days_back = max(1, math.ceil(window.duration.total_seconds() / 86400) + 1)
+    day = start_of_day(start_of_day(first).subtract(days=days_back))
+    period_seconds = (last - first).total_seconds()
+    occurrences: list[tuple[float, float]] = []
+    while (last - day).total_seconds() > 0:
+        start = window.earliest_start_time(to_duration(0), day)
+        available = window.available_duration(day)
+        if start is not None and available is not None:
+            begin = (start - first).total_seconds()
+            end = begin + available.total_seconds()
+            if end > max(begin, 0.0) and begin < period_seconds:
+                occurrences.append((begin, end))
+        day = start_of_day(day.add(days=1))
+    return occurrences
+
+
+def _uncovered(
+    begin: float, end: float, covered: list[tuple[float, float]]
+) -> list[tuple[float, float]]:
+    """Return the parts of ``begin ... end`` that none of the covered periods contains."""
+    parts = [(begin, end)]
+    for covered_begin, covered_end in covered:
+        remaining: list[tuple[float, float]] = []
+        for part_begin, part_end in parts:
+            if covered_end <= part_begin or covered_begin >= part_end:
+                remaining.append((part_begin, part_end))
+                continue
+            if covered_begin > part_begin:
+                remaining.append((part_begin, covered_begin))
+            if covered_end < part_end:
+                remaining.append((covered_end, part_end))
+        parts = remaining
+    return parts
+
+
+def reserve_load_margin_wh(
+    windows: TimeWindowSequence,
+    reserve_percent: Optional[float],
+    min_soc_percent: float,
+    max_soc_percent: float,
+    capacity_wh: float,
+    slot0_datetime: DateTime,
+    start_slot: int,
+    end_slot: int,
+    slot_seconds: float,
+    first_slot_fraction: float = 1.0,
+) -> list[float]:
+    """Return the load per slot that stands for the reserve of a battery [Wh].
+
+    The reserve as a margin on the load forecast (``reserve_mode = "load_margin"``): the energy
+    between the minimum SoC and the reserve is consumption the forecast may miss during a
+    window. Every occurrence of a window that begins after the time of the run stands for that
+    energy once, spread evenly over its duration: a slot carries the share of the time it
+    overlaps the occurrence, also where a window does not start or end on a slot boundary.
+
+    An occurrence that has begun carries no margin. The reserve is charged before a window;
+    inside it the plan follows the forecast and the battery is free to cover whatever comes.
+
+    Where windows overlap, the first window applies for the time they share, as for the reserve
+    itself (``reserve_window_percent``); the later window keeps its rate for the rest of its
+    time.
+
+    Args:
+        windows: Reserve windows in local wall-clock time; windows may carry a ``value`` [%].
+        reserve_percent: Reserve of windows without a value [%], None for none.
+        min_soc_percent: Minimum SoC of the battery [%].
+        max_soc_percent: Maximum SoC of the battery [%]; the reserve is kept within the range.
+        capacity_wh: Capacity of the battery [Wh].
+        slot0_datetime: Start of slot 0, in the local time zone the windows are read in.
+        start_slot: First slot (the current one).
+        end_slot: Exclusive end slot.
+        slot_seconds: Slot duration [s].
+        first_slot_fraction: Part of the first slot still ahead, in (0, 1]; gives the time of
+            the run.
+
+    Returns:
+        One margin per slot ``start_slot ... end_slot - 1``; 0.0 outside the windows and in an
+        occurrence that has begun.
+    """
+    count = max(end_slot - start_slot, 0)
+    margin = [0.0] * count
+    if count == 0:
+        return margin
+    first = slot0_datetime.add(seconds=start_slot * slot_seconds)
+    last = slot0_datetime.add(seconds=end_slot * slot_seconds)
+    now = (1.0 - first_slot_fraction) * slot_seconds
+    covered: list[tuple[float, float]] = []
+    for window in windows.windows:
+        own = getattr(window, "value", None)
+        percent = float(own) if own is not None else reserve_percent
+        reserve_wh = 0.0
+        if percent is not None:
+            percent = min(max(percent, min_soc_percent), max_soc_percent)
+            reserve_wh = (percent - min_soc_percent) / 100.0 * capacity_wh
+        occurrences = _window_occurrences(window, first, last)
+        for begin, end in occurrences:
+            if begin <= now + 1e-6:
+                # Begun: nothing can be charged ahead of it any more.
+                continue
+            rate_wh_per_second = reserve_wh / (end - begin)
+            for part_begin, part_end in _uncovered(begin, end, covered):
+                lowest = max(int(part_begin // slot_seconds), 0)
+                highest = min(math.ceil(part_end / slot_seconds), count)
+                for index in range(lowest, highest):
+                    overlap = min(part_end, (index + 1) * slot_seconds) - max(
+                        part_begin, index * slot_seconds
+                    )
+                    if overlap > 0.0:
+                        margin[index] += rate_wh_per_second * overlap
+        covered.extend(occurrences)
+    return margin
 
 
 @dataclass(frozen=True)

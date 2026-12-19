@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Planning and control
 
+- **Battery reserve as a margin on the load forecast.** Set `reserve_mode` of a battery to
+  `"load_margin"` to plan its reserve as consumption the forecast may miss: the energy between
+  `min_soc_percentage` and the reserve is added to the load forecast of the reserve windows
+  ahead, spread evenly over each window. The plan charges for it before a window where that is
+  cheaper than importing later, so the cheap hours have to lie before the window start. Inside a
+  window the plan follows the forecast and keeps no energy back for that window: the battery
+  covers the consumption as it comes. The battery has no reserve floor and no state of charge is
+  kept for a given time. The default `"window"` keeps the reserve as before.
 - Without a feed-in tariff provider (`feedintariff.provider` is not set) the planning no longer
   stops with `Missing or invalid feed-in tariff within the control horizon`. It plans with a
   feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A

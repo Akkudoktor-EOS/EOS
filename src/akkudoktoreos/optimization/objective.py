@@ -987,7 +987,12 @@ class Objective:
         terminal = self.settings.terminal_value
         tail_slots = len(problem.tail_pv_wh)
         pv_full = np.concatenate([problem.pv_wh, problem.tail_pv_wh])
-        load_full = np.concatenate([problem.load_wh, problem.tail_load_wh])
+        # The value of stored energy follows the forecast: a reserve planned as a margin on the
+        # load is no consumption to expect after the horizon.
+        forecast_load = problem.load_wh
+        if problem.load_margin_wh.size:
+            forecast_load = forecast_load - problem.load_margin_wh
+        load_full = np.concatenate([forecast_load, problem.tail_load_wh])
         price_full = np.concatenate([problem.import_price_per_wh, problem.tail_import_price_per_wh])
         tariff_full = np.concatenate(
             [problem.feed_in_tariff_per_wh, problem.tail_feed_in_tariff_per_wh]
