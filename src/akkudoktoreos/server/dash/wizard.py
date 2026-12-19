@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional, Union
 
 import requests
-from fasthtml.common import Div
+from fasthtml.common import A, Button, Div, Form, Input, Label, Option, Select
 from monsterui.franken import (
     H3,
     Card,
@@ -47,7 +47,15 @@ from akkudoktoreos.server.dash.configuration import (
     remember_eos_server,
 )
 from akkudoktoreos.server.dash.context import request_url_for
+from akkudoktoreos.server.dash.geocoding import (
+    Location,
+    LocationServiceError,
+    coordinates,
+    search_locations,
+)
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.translation import LANGUAGE, LANGUAGES
+from akkudoktoreos.server.dash.translation import translate as tr
 
 WIZARD_PATH = "/eosdash/wizard"
 
@@ -150,8 +158,12 @@ def check_location(config_details: dict[str, dict]) -> list[str]:
         defaults = None
     if defaults == (latitude, longitude):
         todo.append(
-            f"Latitude and longitude are still the default values ({latitude}, {longitude}). "
-            "Set the location of your home."
+            tr(
+                "Latitude and longitude are still the default values ({latitude}, {longitude}). "
+                "Set the location of your home.",
+                latitude=latitude,
+                longitude=longitude,
+            )
         )
     if not config_value(config_details, "general.timezone"):
         todo.append(
@@ -169,8 +181,13 @@ def check_horizon(config_details: dict[str, dict]) -> list[str]:
     prediction = config_value(config_details, "prediction.hours")
     if isinstance(horizon, (int, float)) and (prediction is None or prediction < horizon):
         todo.append(
-            f"prediction.hours ({prediction}) is shorter than {horizon_name} ({horizon}). "
-            "Optimization runs fail until the predictions cover the optimization horizon."
+            tr(
+                "prediction.hours ({prediction}) is shorter than {horizon_name} ({horizon}). "
+                "Optimization runs fail until the predictions cover the optimization horizon.",
+                prediction=prediction,
+                horizon_name=horizon_name,
+                horizon=horizon,
+            )
         )
     if config_value(config_details, "ems.mode") == "DISABLED":
         todo.append(
@@ -197,7 +214,9 @@ def _is_empty(value: Any) -> bool:
 def _missing(config_details: dict[str, dict], *names: str) -> list[str]:
     """Report the configuration values of the given names that are not set."""
     return [
-        f"{name} is not set." for name in names if _is_empty(config_value(config_details, name))
+        tr("{name} is not set.", name=name)
+        for name in names
+        if _is_empty(config_value(config_details, name))
     ]
 
 
@@ -212,7 +231,12 @@ def check_pv(config_details: dict[str, dict]) -> list[str]:
     if provider in PV_PLANES_PROVIDERS:
         planes = config_value(config_details, "pvforecast.planes") or []
         if not any(isinstance(plane, dict) and plane.get("peakpower") for plane in planes):
-            return [f"{provider} needs at least one plane with a peakpower in pvforecast.planes."]
+            return [
+                tr(
+                    "{provider} needs at least one plane with a peakpower in pvforecast.planes.",
+                    provider=provider,
+                )
+            ]
     elif provider == "PVForecastSolcast":
         return _missing(config_details, "pvforecast.solcast.api_key", "pvforecast.solcast.site_id")
     elif provider == "PVForecastPVNode":
@@ -309,8 +333,12 @@ def check_devices(config_details: dict[str, dict]) -> list[str]:
         for device_id, device in devices.items():
             if isinstance(device, dict) and device.get(f"effective_{setting}") is None:
                 todo.append(
-                    f"{device_id} has no {setting}: its profile does not give one. Set "
-                    f"profile_adjustment.{setting}, or select a profile that has it."
+                    tr(
+                        "{device_id} has no {setting}: its profile does not give one. "
+                        "Set profile_adjustment.{setting}, or select a profile that has it.",
+                        device_id=device_id,
+                        setting=setting,
+                    )
                 )
     return todo
 
@@ -324,11 +352,14 @@ def check_measurements(config_details: dict[str, dict]) -> list[str]:
         for device_id in _device_ids(config_details, kind)
     ]
     if not providers:
-        devices = f" of {', '.join(device_ids)}" if device_ids else ""
+        devices = tr(" of {devices}", devices=", ".join(device_ids)) if device_ids else ""
         return [
-            "No adapter is selected, so no source for the state of charge"
-            f"{devices} is known. Select an adapter, or make sure your own system sends the "
-            "state of charge with PUT /v1/measurement/value."
+            tr(
+                "No adapter is selected, so no source for the state of charge{devices} is known. "
+                "Select an adapter, or make sure your own system sends the state of charge "
+                "with PUT /v1/measurement/value.",
+                devices=devices,
+            )
         ]
     # The mapping of the Home Assistant adapter is checked in the Home Assistant step
     return []
@@ -359,8 +390,12 @@ def check_homeassistant(config_details: dict[str, dict]) -> list[str]:
             key = f"{device_id}-soc-factor"
             if not entity_ids.get(key):
                 todo.append(
-                    f"No Home Assistant entity is set for the state of charge of {device_id} "
-                    f"({key}) in adapter.homeassistant.device_measurement_entity_ids."
+                    tr(
+                        "No Home Assistant entity is set for the state of charge of {device_id} "
+                        "({key}) in adapter.homeassistant.device_measurement_entity_ids.",
+                        device_id=device_id,
+                        key=key,
+                    )
                 )
 
     if _is_empty(
@@ -1007,10 +1042,131 @@ def save_config(eos_host: str, eos_port: Union[str, int]) -> Any:
             detail = result.json().get("detail", result.text)
         except ValueError:
             detail = result.text
-        return Error(f"Can not save the configuration on '{eos_host}': {e}, {detail}")
+        return Error(
+            tr(
+                "Can not save the configuration on '{host}': {error}, {detail}",
+                host=eos_host,
+                error=e,
+                detail=detail,
+            )
+        )
     except Exception as e:
-        return Error(f"Can not save the configuration on '{eos_host}': {e}")
-    return Success(f"Saved the configuration to '{config_file_path}' on '{eos_host}'.")
+        return Error(
+            tr("Can not save the configuration on '{host}': {error}", host=eos_host, error=e)
+        )
+    return Success(
+        tr(
+            "Saved the configuration to '{path}' on '{host}'.",
+            path=config_file_path,
+            host=eos_host,
+        )
+    )
+
+
+def location_search(
+    data: dict, eos_host: str, eos_port: Union[str, int]
+) -> tuple[list[Location], Any]:
+    """Handle a search or apply a selected location through the EOS configuration API."""
+    action = data.get("action")
+    if action == "search_location":
+        try:
+            locations = search_locations(str(data.get("location_query", "")), LANGUAGE.get())
+        except ValueError:
+            return [], Error(
+                tr("Enter a place or postal code with 2 to 120 characters, or try again.")
+            )
+        except (LocationServiceError, requests.RequestException):
+            return [], Error(
+                tr("Location search is unavailable. Try again or enter coordinates manually.")
+            )
+        if not locations:
+            return [], P(tr("No places found. Try another search or enter coordinates manually."))
+        return locations, None
+    if action == "apply_location":
+        try:
+            lat, lon = coordinates(data.get("latitude"), data.get("longitude"))
+            response = requests.put(
+                f"http://{eos_host}:{eos_port}/v1/config",
+                json={"general": {"latitude": lat, "longitude": lon}},
+                timeout=10,
+            )
+            response.raise_for_status()
+        except (ValueError, TypeError, OverflowError, requests.RequestException):
+            return [], Error(
+                tr(
+                    "Could not confirm the location update. Check the displayed coordinates before trying again."
+                )
+            )
+        return [], Success(tr("Location applied. You can adjust the coordinates below."))
+    return [], None
+
+
+def LocationSearch(locations: list[Location], status: Any, query: str = "") -> Card:
+    """Render the explicit place search and the selectable results."""
+    return Card(
+        P(tr("Search for a town or postal code. The search term is sent to Open-Meteo.")),
+        Form(
+            Label(tr("Town or postal code"), fr="wizard-location-query"),
+            Input(
+                id="wizard-location-query",
+                name="location_query",
+                value=query,
+                minlength="2",
+                maxlength="120",
+                required=True,
+            ),
+            Input(type="hidden", name="action", value="search_location"),
+            Button(tr("Search"), type="submit", cls="px-4 py-2 rounded border"),
+            hx_post=request_url_for(WIZARD_PATH),
+            hx_target="#page-content",
+            hx_swap="innerHTML",
+        ),
+        status,
+        *[
+            Div(
+                P(f"{place['name']} ({place['latitude']:.4f}, {place['longitude']:.4f})"),
+                ConfigButton(
+                    tr("Use this location"),
+                    hx_post=request_url_for(WIZARD_PATH),
+                    hx_target="#page-content",
+                    hx_swap="innerHTML",
+                    hx_vals=json.dumps(
+                        {
+                            "action": "apply_location",
+                            "latitude": place["latitude"],
+                            "longitude": place["longitude"],
+                        }
+                    ),
+                ),
+            )
+            for place in locations
+        ],
+        P(
+            tr("Location data: GeoNames via Open-Meteo (CC BY 4.0)."),
+            " ",
+            A(
+                "Open-Meteo",
+                href="https://open-meteo.com/",
+                target="_blank",
+                rel="noopener noreferrer",
+            ),
+            " · ",
+            A(
+                "GeoNames",
+                href="https://www.geonames.org/",
+                target="_blank",
+                rel="noopener noreferrer",
+            ),
+            " · ",
+            A(
+                "CC BY 4.0",
+                href="https://creativecommons.org/licenses/by/4.0/",
+                target="_blank",
+                rel="noopener noreferrer",
+            ),
+        ),
+        header=H3(tr("Find location")),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1033,9 +1189,9 @@ def _step_button(label: Any, step: WizardStep, **kwargs: Any) -> Any:
 def _todo_list(todo: list[str]) -> Any:
     """What is still to do in a step, or that nothing is left to do."""
     if not todo:
-        return DivLAligned(UkIcon("circle-check"), P("Nothing left to do in this step."))
+        return DivLAligned(UkIcon("circle-check"), P(tr("Nothing left to do in this step.")))
     return Div(
-        *[DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(item)) for item in todo],
+        *[DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(tr(item))) for item in todo],
         cls="space-y-2",
     )
 
@@ -1054,7 +1210,9 @@ def WizardSteps(current: WizardStep, config_details: dict[str, dict]) -> Card:
         badges.append(
             Div(
                 Badge(
-                    icon, f"{number + 1}. {step.title}", "accent" if step is current else "muted"
+                    icon,
+                    f"{number + 1}. {tr(step.title)}",
+                    "accent" if step is current else "muted",
                 ),
                 hx_get=request_url_for(WIZARD_PATH),
                 hx_target="#page-content",
@@ -1067,13 +1225,22 @@ def WizardSteps(current: WizardStep, config_details: dict[str, dict]) -> Card:
     return Card(
         Div(*badges, cls="flex flex-wrap gap-2"),
         DivHStacked(
-            _step_button("Back", WIZARD_STEPS[index - 1], id="wizard-back") if index > 0 else None,
-            _step_button("Next", WIZARD_STEPS[index + 1], id="wizard-next")
+            _step_button(tr("Back"), WIZARD_STEPS[index - 1], id="wizard-back")
+            if index > 0
+            else None,
+            _step_button(tr("Next"), WIZARD_STEPS[index + 1], id="wizard-next")
             if index + 1 < len(WIZARD_STEPS)
             else None,
             cls="gap-2 mt-4",
         ),
-        header=H3(f"Step {index + 1} of {len(WIZARD_STEPS)}: {current.title}"),
+        header=H3(
+            tr(
+                "Step {step} of {total}: {title}",
+                step=index + 1,
+                total=len(WIZARD_STEPS),
+                title=tr(current.title),
+            )
+        ),
     )
 
 
@@ -1094,6 +1261,16 @@ def Wizard(
         Div: The wizard page showing one step.
     """
     data = data or {}
+    language = data.get("wizard_language", "en")
+    token = LANGUAGE.set(language if language in LANGUAGES else "en")
+    try:
+        return _wizard(eos_host, eos_port, data)
+    finally:
+        LANGUAGE.reset(token)
+
+
+def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
+    """Render a wizard with its request-local language selected."""
     step = wizard_step(data.get("wizard_step"))
 
     # The lazily loaded options of some configuration cards are fetched from the EOS server
@@ -1106,18 +1283,44 @@ def Wizard(
     elif action == "save_to_file":
         save_status = save_config(eos_host, eos_port)
 
+    locations, location_status = (
+        location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
+    )
+
     # (Re-)read the configuration to show the actual state
     config_details = create_config_details(ConfigEOS, get_config(eos_host, eos_port))
 
     content: list[Any] = [
+        Div(
+            Label(tr("Language"), fr="wizard-language"),
+            Select(
+                *[
+                    Option(label, value=key, selected=key == LANGUAGE.get())
+                    for key, label in LANGUAGES.items()
+                ],
+                id="wizard-language",
+                name="wizard_language",
+                hx_get=request_url_for(WIZARD_PATH),
+                hx_trigger="change",
+                hx_target="#page-content",
+                hx_swap="innerHTML",
+                hx_vals='js:{"wizard_language": this.value}',
+                onchange="document.cookie='eos_wizard_language='+encodeURIComponent(this.value)+'; path=/; max-age=31536000; samesite=lax'",
+            ),
+        ),
         WizardSteps(step, config_details),
-        Card(Markdown(step.intro)),
+        Card(Markdown(tr(step.intro))),
     ]
     if step.example:
-        content.append(Card(Markdown(step.example), header=H3("Example")))
+        content.append(Card(Markdown(tr(step.example)), header=H3(tr("Example"))))
 
     if step.check:
-        content.append(Card(_todo_list(step_todo(step, config_details)), header=H3("Status")))
+        content.append(Card(_todo_list(step_todo(step, config_details)), header=H3(tr("Status"))))
+
+    if step.id == "location":
+        content.append(
+            LocationSearch(locations, location_status, str(data.get("location_query", "")))
+        )
 
     for name in step_config_names(step, config_details):
         card = config_card(config_details[name], config_details)
@@ -1127,20 +1330,20 @@ def Wizard(
     if step is WIZARD_STEPS[-1]:
         summary = [
             Div(
-                P(f"{WIZARD_STEPS.index(other) + 1}. {other.title}", cls="font-bold"),
+                P(f"{WIZARD_STEPS.index(other) + 1}. {tr(other.title)}", cls="font-bold"),
                 _todo_list(step_todo(other, config_details)),
                 cls="space-y-2",
             )
             for other in WIZARD_STEPS
             if other.check
         ]
-        content.append(Card(*summary, header=H3("Status"), cls="space-y-4"))
+        content.append(Card(*summary, header=H3(tr("Status")), cls="space-y-4"))
         content.append(
             Card(
                 DivHStacked(
                     Div(
                         ConfigButton(
-                            "Save configuration",
+                            tr("Save configuration"),
                             hx_post=request_url_for(WIZARD_PATH),
                             hx_target="#page-content",
                             hx_swap="innerHTML",
@@ -1158,7 +1361,11 @@ def Wizard(
     # hx-vals is inherited: all requests from within the wizard carry the current step
     return Div(
         *content,
-        hx_vals=json.dumps({"wizard_step": step.id}),
+        hx_vals=json.dumps({"wizard_step": step.id, "wizard_language": LANGUAGE.get()}),
         id="wizard",
+        lang=LANGUAGE.get(),
+        data_copy_label=tr("Copy"),
+        data_copied_label=tr("Copied!"),
+        data_copy_alert=tr("Copied to clipboard"),
         cls="space-y-4",
     )

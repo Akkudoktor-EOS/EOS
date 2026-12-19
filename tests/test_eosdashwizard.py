@@ -4,11 +4,14 @@ import json
 from typing import Any
 
 import pytest
+import requests
 import yaml
 from fasthtml.common import to_xml
 
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.server.dash import wizard
+from akkudoktoreos.server.dash import geocoding
+from akkudoktoreos.server.dash.translation import CATALOGUES, LANGUAGE
 from akkudoktoreos.server.dash.configuration import create_config_details
 from akkudoktoreos.server.dash.wizard import (
     PV_PLANES_PROVIDERS,
@@ -47,8 +50,100 @@ def set_value(config_details: dict[str, dict], name: str, value: Any) -> None:
     config_details[name]["value"] = json.dumps(value)
 
 
+class TestLocationSearch:
+    """The external location service is explicit, bounded and validated."""
+
+    def test_search_uses_open_meteo_and_filters_bad_results(self, monkeypatch):
+        calls = []
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "results": [
+                        {
+                            "name": "München",
+                            "admin1": "Bayern",
+                            "country": "Deutschland",
+                            "latitude": 48.137,
+                            "longitude": 11.575,
+                        },
+                        {"name": "Bad", "latitude": 999, "longitude": 1},
+                    ]
+                }
+
+        def get(url, **kwargs):
+            calls.append((url, kwargs))
+            return Response()
+
+        monkeypatch.setattr(geocoding.requests, "get", get)
+        assert geocoding.search_locations(" München ", "de") == [
+            {"name": "München, Bayern, Deutschland", "latitude": 48.137, "longitude": 11.575}
+        ]
+        assert calls[0][0] == geocoding.GEOCODING_URL
+        assert calls[0][1]["params"]["name"] == "München"
+        assert calls[0][1]["params"]["language"] == "de"
+
+    @pytest.mark.parametrize("query", ["", "a", "x" * 121])
+    def test_rejects_bad_queries_without_network(self, monkeypatch, query):
+        monkeypatch.setattr(
+            geocoding.requests, "get", lambda *a, **k: pytest.fail("network called")
+        )
+        with pytest.raises(ValueError):
+            geocoding.search_locations(query, "en")
+
+    def test_empty_results_and_malformed_response(self, monkeypatch):
+        class Response:
+            def __init__(self, value):
+                self.value = value
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.value
+
+        monkeypatch.setattr(geocoding.requests, "get", lambda *a, **k: Response({}))
+        assert geocoding.search_locations("Berlin", "en") == []
+        monkeypatch.setattr(geocoding.requests, "get", lambda *a, **k: Response({"results": {}}))
+        with pytest.raises(geocoding.LocationServiceError):
+            geocoding.search_locations("Berlin", "en")
+
+    @pytest.mark.parametrize("lat,lon", [("nan", 1), (91, 1), (1, -181), (True, 1), (None, 1)])
+    def test_rejects_invalid_coordinates(self, lat, lon):
+        with pytest.raises((ValueError, TypeError)):
+            geocoding.coordinates(lat, lon)
+
+
 class TestWizardSteps:
     """The step definitions."""
+
+    def test_german_catalogue_covers_step_configuration_descriptions(self, config_details):
+        names = {name for step in WIZARD_STEPS for name in step.config_names}
+        for step in WIZARD_STEPS:
+            for choice in step.choices:
+                for values in choice.config_names.values():
+                    names.update(values)
+        missing = [
+            name for name in sorted(names)
+            if name in config_details and config_details[name]["description"] not in CATALOGUES["de"]
+        ]
+        assert not missing, f"Untranslated configuration descriptions: {missing}"
+
+    def test_german_catalogue_covers_device_details(self):
+        from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
+        from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
+        from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
+
+        for model in (BatteriesCommonSettings, InverterCommonSettings, HomeApplianceCommonSettings):
+            details = create_config_details(model, {})
+            missing = [
+                name for name, value in details.items()
+                if value["description"] and value["description"] not in CATALOGUES["de"]
+            ]
+            assert not missing, f"Untranslated {model.__name__} descriptions: {missing}"
 
     def test_step_ids_are_unique(self):
         ids = [step.id for step in WIZARD_STEPS]
@@ -191,6 +286,38 @@ class TestWizardChecks:
         assert len(todo) == 1
         assert "optimization.horizon_hours (24)" in todo[0]
 
+    @pytest.mark.parametrize("language", ["en", "de"])
+    def test_horizon_message_names_settings_and_values(self, config_details, language):
+        set_value(config_details, "ems.mode", "OPTIMIZATION")
+        set_value(config_details, "optimization.horizon_hours", 24)
+        set_value(config_details, "prediction.hours", 12)
+        token = LANGUAGE.set(language)
+        try:
+            message = check_horizon(config_details)[0]
+        finally:
+            LANGUAGE.reset(token)
+        assert "prediction.hours (12)" in message
+        assert "optimization.horizon_hours (24)" in message
+
+    @pytest.mark.parametrize("language", ["en", "de"])
+    def test_dynamic_messages_keep_their_values(self, config_details, language):
+        set_value(config_details, "devices.batteries", {"battery1": {}})
+        set_value(config_details, "adapter.provider", None)
+        set_value(config_details, "load.provider", "LoadAkkudoktor")
+        set_value(config_details, "load.loadakkudoktor.loadakkudoktor_year_energy_kwh", None)
+        token = LANGUAGE.set(language)
+        try:
+            location = check_location(config_details)[0]
+            device = check_devices(config_details)[0]
+            measurement = check_measurements(config_details)[0]
+            load = check_load(config_details)[0]
+        finally:
+            LANGUAGE.reset(token)
+        assert "52.52" in location and "13.405" in location
+        assert "battery1" in device and "nominal_capacity_wh" in device
+        assert "battery1" in measurement
+        assert "load.loadakkudoktor.loadakkudoktor_year_energy_kwh" in load
+
     def test_pv(self, config_details):
         set_value(config_details, "pvforecast.provider", None)
         assert "can not plan without a PV forecast" in check_pv(config_details)[0]
@@ -210,6 +337,17 @@ class TestWizardChecks:
 
         set_value(config_details, "pvforecast.provider", "PVForecastVrm")
         assert check_pv(config_details) == []
+
+    def test_pv_missing_plane_is_translated(self, config_details):
+        set_value(config_details, "pvforecast.provider", "PVForecastAkkudoktor")
+        set_value(config_details, "pvforecast.planes", None)
+        token = LANGUAGE.set("de")
+        try:
+            message = check_pv(config_details)[0]
+        finally:
+            LANGUAGE.reset(token)
+        assert "PVForecastAkkudoktor" in message
+        assert "benötigt mindestens eine Fläche" in message
 
     def test_weather(self, config_details):
         set_value(config_details, "weather.provider", None)
@@ -413,6 +551,30 @@ class TestWizardPage:
         assert 'id="wizard-next"' in html
         assert 'id="wizard-back"' not in html
 
+    @pytest.mark.parametrize("step", WIZARD_STEPS, ids=lambda step: step.id)
+    def test_german_step_text_is_available(self, eos, step):
+        """Every step has German explanations and keeps the selected language."""
+        assert step.title in CATALOGUES["de"]
+        assert step.intro in CATALOGUES["de"]
+        if step.example:
+            assert step.example in CATALOGUES["de"]
+        page = Wizard("localhost", 8503, {"wizard_step": step.id, "wizard_language": "de"})
+        html = to_xml(page)
+        assert "Schritt" in html
+        assert json.loads(page.attrs["hx-vals"])["wizard_language"] == "de"
+
+    def test_german_location_cards_are_translated(self, eos):
+        html = to_xml(
+            Wizard("localhost", 8503, {"wizard_step": "location", "wizard_language": "de"})
+        )
+        assert "Breitengrad" in html
+        assert "Ort oder Postleitzahl" in html
+        assert "Diesen Standort übernehmen" not in html
+
+    def test_invalid_language_falls_back_to_english(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_language": "unsupported"}))
+        assert "Step 1" in html
+
     @pytest.mark.parametrize("step_id", [step.id for step in WIZARD_STEPS])
     def test_every_step_renders(self, eos, step_id):
         html = to_xml(Wizard("localhost", 8503, {"wizard_step": step_id}))
@@ -437,7 +599,10 @@ class TestWizardPage:
         """Updates sent by the configuration cards must come back to the wizard."""
         page = Wizard("localhost", 8503, {"wizard_step": "horizon"})
         assert page.attrs["id"] == "wizard"
-        assert json.loads(page.attrs["hx-vals"]) == {"wizard_step": "horizon"}
+        assert json.loads(page.attrs["hx-vals"]) == {
+            "wizard_step": "horizon",
+            "wizard_language": "en",
+        }
 
     def test_provider_settings_are_shown(self, eos, config):
         config["pvforecast"]["provider"] = "PVForecastSolcast"
@@ -456,6 +621,91 @@ class TestWizardPage:
         assert eos["update"] == [data]
         assert eos["save"] == []
         assert f"Step 2 of {len(WIZARD_STEPS)}: Location" in html
+
+    def test_search_does_not_change_config(self, eos, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            wizard,
+            "search_locations",
+            lambda query, language: [
+                {"name": "München, Bayern, Deutschland", "latitude": 48.137, "longitude": 11.575}
+            ],
+        )
+        monkeypatch.setattr(wizard.requests, "put", lambda *a, **kw: calls.append((a, kw)))
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "wizard_language": "de",
+                    "action": "search_location",
+                    "location_query": "München",
+                },
+            )
+        )
+        assert "München, Bayern, Deutschland" in html
+        assert "Diesen Standort übernehmen" in html
+        assert not calls
+
+    def test_apply_location_updates_both_coordinates(self, eos, monkeypatch):
+        calls = []
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+        def put(url, **kwargs):
+            calls.append((url, kwargs))
+            return Response()
+
+        monkeypatch.setattr(wizard.requests, "put", put)
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "action": "apply_location",
+                    "latitude": "48.137",
+                    "longitude": "11.575",
+                },
+            )
+        )
+        assert calls[0][1]["json"] == {"general": {"latitude": 48.137, "longitude": 11.575}}
+        assert "Location applied" in html
+
+    def test_invalid_coordinates_are_not_applied(self, eos, monkeypatch):
+        calls = []
+        monkeypatch.setattr(wizard.requests, "put", lambda *a, **kw: calls.append((a, kw)))
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "action": "apply_location",
+                    "latitude": "NaN",
+                    "longitude": "11",
+                },
+            )
+        )
+        assert not calls
+        assert "Could not confirm the location update" in html
+
+    def test_failed_search_never_updates_coordinates(self, eos, monkeypatch):
+        def fail(*args, **kwargs):
+            raise requests.Timeout("service unavailable")
+
+        monkeypatch.setattr(wizard, "search_locations", fail)
+        monkeypatch.setattr(wizard.requests, "put", lambda *a, **k: pytest.fail("unexpected write"))
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location", "wizard_language": "de", "action": "search_location", "location_query": "Berlin"}))
+        assert "Die Ortssuche ist nicht erreichbar" in html
+
+    def test_german_device_card_controls(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "devices", "wizard_language": "de"}))
+        assert "0 Einträge" in html
+        assert "Eintrag hinzufügen" in html
 
     def test_finish_step(self, eos):
         html = to_xml(Wizard("localhost", 8503, {"wizard_step": "finish"}))

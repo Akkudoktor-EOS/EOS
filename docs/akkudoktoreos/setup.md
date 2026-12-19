@@ -10,6 +10,10 @@ EOSdash takes you through these settings step by step.
 Open EOSdash - by default at [http://localhost:8504](http://localhost:8504), or with **Open Web UI**
 in the Home Assistant add-on - and select **Setup** in the menu.
 
+Choose **English** or **Deutsch** in the language selector at the top of the assistant.
+The choice is kept in a browser cookie, independently for each browser. Configuration keys,
+provider names, device identifiers, and machine-readable values do not change with the language.
+
 ![EOSdash setup assistant](../_static/eosdash_setup.png)
 
 ## How the Assistant Works
@@ -63,6 +67,22 @@ save the configuration in the last step of the assistant. See the
 10. **Home Assistant**: what EOS reads from and writes to Home Assistant, with a template sensor
     and an automation as example. See the [Home Assistant adapter](#adapter-homeassistant-page).
 11. **Finish** shows the status of all steps and a button to save the configuration.
+
+In **Location**, you can search for a place name or postal code using Open-Meteo's geocoding
+service. The search term is sent to Open-Meteo only when you choose **Search**. Select the
+appropriate result to apply both coordinates, and adjust them manually if a more precise home
+location is needed. Open-Meteo searches places and postal codes, not street addresses. If the
+service is unavailable, coordinates can still be entered in the configuration cards.
+Open-Meteo's free service is for non-commercial use; see its
+[terms](https://open-meteo.com/en/terms) for limits and conditions. Geocoding data are from
+[GeoNames](https://www.geonames.org/) via [Open-Meteo](https://open-meteo.com/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+To add another assistant language, add its JSON catalogue to `server/dash/translations/`,
+register it and its display name in `server/dash/translation.py`, and translate the English
+message keys. Unknown
+languages and untranslated messages fall back to English. The initial German catalogue incorporates
+work from [EOS pull request 1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
 
 You do not need every step. Skip the **Home Assistant** step if you do not use Home Assistant, and
 set up only the devices you have. EOS needs a PV forecast and an inverter also if you have no PV
