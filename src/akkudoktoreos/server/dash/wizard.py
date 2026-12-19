@@ -696,7 +696,10 @@ Every device has a `device_id`. Choose a short name and keep it: EOS names the m
 of the device after it, e.g. `battery1-soc-factor` for the state of charge of `battery1`.
 
 Batteries, electric vehicles and inverters take their technical data from a **profile**:
-`battery_profile` (default `generic-lfp`) and `inverter_profile` (default `generic-hybrid`).
+`battery_profile` defaults to `generic-lfp` for home batteries and `generic-ev` for electric
+vehicles including the on-board charger. The default `inverter_profile` is `generic-hybrid`.
+Its 13 W standby estimate can be set to zero in a copy of the profile if the load
+forecast already includes it.
 A profile holds the efficiency curves and the power limits of a model; the **Profiles** page
 shows and edits them. Whatever differs for your unit goes into `profile_adjustment`. The
 packaged profiles are generic and know no size, so set it there:

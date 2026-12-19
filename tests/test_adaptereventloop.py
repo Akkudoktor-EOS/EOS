@@ -18,6 +18,7 @@ from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
 from akkudoktoreos.adapter.nodered import NodeREDAdapter
 from akkudoktoreos.core.coreabc import get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
+from akkudoktoreos.core.emplan import FRBCInstruction
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
@@ -118,7 +119,7 @@ class TestHomeAssistantRequests:
         loop_thread = threading.get_ident()
         senders: list[int] = []
         adapter = _Adapter(config, Mock())
-        instruction = Mock(spec=homeassistant_module.FRBCInstruction)
+        instruction = Mock(spec=FRBCInstruction)
         instruction.resource_id = "battery1"
         instruction.operation_mode_id = "SELF_CONSUMPTION"
         instruction.operation_mode_factor = 1.0
@@ -225,7 +226,7 @@ class TestHomeAssistantFailuresOfOneEntity:
         adapter = _Adapter(config, Mock())
         instructions = []
         for resource_id in ("battery1", "battery2"):
-            instruction = Mock(spec=homeassistant_module.FRBCInstruction)
+            instruction = Mock(spec=FRBCInstruction)
             instruction.resource_id = resource_id
             instruction.operation_mode_id = "SELF_CONSUMPTION"
             instruction.operation_mode_factor = 1.0

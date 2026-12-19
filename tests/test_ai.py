@@ -1,6 +1,7 @@
 """Tests for the AI agent development support in ``ai/``."""
 
 import json
+import os
 import re
 import stat
 import sys
@@ -243,6 +244,13 @@ class TestMattpocockSkills:
         assert upstream == skills_updater.local_hashes(skills_dir)
         assert set(upstream) == set(self.VENDORED_FILES)
 
+    def test_upstream_clone_turns_off_the_windows_defaults(self, upstream_url: str) -> None:
+        """Git for Windows would not see fetched contents and would write CRLF line endings."""
+        with skills_updater.upstream_clone(upstream_url) as repo:
+            with repo.config_reader("repository") as config:
+                assert config.get_value("core", "fscache") is False
+                assert config.get_value("core", "autocrlf") is False
+
     def test_upstream_clone_unknown_ref(self, upstream_url: str) -> None:
         """An unknown branch or tag is reported as upstream error."""
         with pytest.raises(skills_updater.UpstreamSkillsError, match="Cannot clone"):
@@ -297,7 +305,8 @@ class TestMattpocockSkills:
 
         assert self.read_files(skills_dir) == self.VENDORED_FILES
         assert not (skills_dir / "stale").exists()
-        assert (skills_dir / "wizard" / "template.sh").stat().st_mode & stat.S_IXUSR
+        if os.name != "nt":  # Windows has no executable bit.
+            assert (skills_dir / "wizard" / "template.sh").stat().st_mode & stat.S_IXUSR
         assert skills_updater.main(["--check", *args]) == 0
 
     def test_main_upstream_error(self, tmp_path: Path, skills_dir: Path) -> None:

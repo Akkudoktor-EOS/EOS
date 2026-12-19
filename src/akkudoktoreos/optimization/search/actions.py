@@ -28,7 +28,11 @@ from typing import Optional
 import numpy as np
 
 from akkudoktoreos.devices.models.storage import StorageParams, levels_with_steps
-from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
+from akkudoktoreos.optimization.kernel.problem import (
+    BatteryControls,
+    Plan,
+    PlanningProblem,
+)
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
 from akkudoktoreos.optimization.objective import Objective
 from akkudoktoreos.optimization.search.dpkernel import MANDATORY
@@ -115,7 +119,7 @@ def held_slots(problem: PlanningProblem, battery: int) -> int:
     return min(max(hold, 0), problem.slots)
 
 
-def held_action(problem: PlanningProblem, battery: int) -> tuple[float, float, float, float]:
+def held_action(problem: PlanningProblem, battery: int) -> BatteryControls:
     """Return the control values of a held full charge.
 
     Grid charging at the highest level with PV charging, or PV charging only where the
@@ -123,7 +127,9 @@ def held_action(problem: PlanningProblem, battery: int) -> tuple[float, float, f
     """
     unit = problem.batteries[battery]
     levels = positive_levels(unit.charge_rates) if ac_charge_possible(problem, battery) else ()
-    return (levels[-1] if levels else 0.0, 0.0, 1.0, 0.0)
+    return BatteryControls(
+        grid_charge=levels[-1] if levels else 0.0, discharge_limit=0.0, pv_charge=1.0, export=0.0
+    )
 
 
 def slot_scale(problem: PlanningProblem) -> np.ndarray:

@@ -245,5 +245,7 @@ def test_http_reads_database_and_stores_only_explicit_estimate(database_case):
     assert stored["profile_adjustment"]["nominal_capacity_wh"] == 12000
     previous = battery.capacity_estimate
     body["start_soc_percentage"] = 100
-    assert client.post("/v1/measurement/battery-capacity/battery", json=body).status_code == 422
+    response = client.post("/v1/measurement/battery-capacity/battery", json=body)
+    assert response.status_code == 422
+    assert response.json()["title"] == "Battery capacity estimation failed"
     assert battery.capacity_estimate is previous

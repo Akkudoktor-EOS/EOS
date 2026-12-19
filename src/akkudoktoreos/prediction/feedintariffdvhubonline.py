@@ -2,7 +2,7 @@
 
 import time
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import pandas as pd
 import requests
@@ -157,7 +157,9 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
             # Without a second timestamp the planning takes the price for an hourly one.
             await self.key_from_series(
                 self._gross_key,
-                pd.Series([float("nan")], index=series_data.index + FEE_INTERVAL),
+                pd.Series(
+                    [float("nan")], index=cast(pd.DatetimeIndex, series_data.index) + FEE_INTERVAL
+                ),
             )
         self._market_updated(market)
         self.highest_orig_datetime = series_data.index.max()
