@@ -11,7 +11,9 @@ from pathlib import Path
 
 LANGUAGE: ContextVar[str] = ContextVar("wizard_language", default="en")
 CATALOGUES: dict[str, dict[str, str]] = {
-    "de": json.loads(Path(__file__).with_name("german.json").read_text(encoding="utf-8")),
+    "de": json.loads(
+        (Path(__file__).parent / "translations" / "german.json").read_text(encoding="utf-8")
+    ),
 }
 LANGUAGES = {"en": "English", "de": "Deutsch"}
 
