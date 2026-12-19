@@ -63,7 +63,9 @@ class TestNodeREDAdapter:
 
         mock_get.assert_called_once()
         assert adapter.update_datetime is not None
-        assert compare_datetimes(adapter.update_datetime, now).approximately_equal
+        # Some seconds of tolerance: the request runs in a worker thread, and the run may
+        # cross a second boundary on a loaded machine.
+        assert compare_datetimes(adapter.update_datetime, now, tolerance=5).approximately_equal
 
     @pytest.mark.asyncio
     @patch("requests.get")

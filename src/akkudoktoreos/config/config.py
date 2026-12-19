@@ -16,9 +16,20 @@ import shutil
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Callable, ClassVar, Optional, Type, TypeVar, Union, cast
+from typing import (
+    Any,
+    Callable,
+    ClassVar,
+    Iterator,
+    Optional,
+    Type,
+    TypeVar,
+    Union,
+    cast,
+)
 
 import pendulum
 import pydantic_settings
@@ -215,6 +226,17 @@ def _one_at_a_time(method: _Method) -> _Method:
             return method(*args, **kwargs)
 
     return cast(_Method, locked)
+
+
+@contextmanager
+def configuration_change() -> Iterator[None]:
+    """Change the configuration without another thread changing or saving it meanwhile.
+
+    Lets a check of the current configuration and the change that depends on it run as one, e.g.
+    a REST precondition. The lock is reentrant: the changes inside take it again.
+    """
+    with _settings_lock:
+        yield
 
 
 # Path of a setting, e.g. ("devices", "batteries")
@@ -1608,6 +1630,67 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         return super().get_nested_value(path)
 
     @_one_at_a_time
+    def add_to_nested_list(self, path: str, items: list[Any]) -> bool:
+        """Append the items a configured list does not hold yet, as one change.
+
+        Reading and writing the list hold the configuration lock together, so a change of the
+        list by another thread meanwhile is kept. Unlike set_nested_value(), the list is not
+        remembered as runtime setting: a later change of the list in a configuration source,
+        e.g. the configuration file, still takes effect. The caller adds the items again if
+        it still needs them.
+
+        Args:
+            path (str): A '/'-separated path to a list setting, e.g. "measurement/load_emr_keys".
+                A setting of ``None`` counts as an empty list.
+            items (list[Any]): The items the list has to hold.
+
+        Returns:
+            bool: True if items were added, False if the list held them already.
+
+        Raises:
+            ValueError: If the extended list is not valid; the configuration is not changed,
+                but counts as changed, like after set_nested_value().
+        """
+        current = list(self.get_nested_value(path) or [])
+        missing = [item for item in items if item not in current]
+        if not missing:
+            return False
+        self._apply_nested_value(path, [*current, *missing])
+        return True
+
+    def _apply_nested_value(self, path: str, value: Any) -> tuple[str, Any]:
+        """Set a nested value in the model and count it as a settings change.
+
+        The common part of set_nested_value() and add_to_nested_list(), without remembering
+        the value as runtime setting. The caller holds the configuration lock.
+
+        Args:
+            path (str): A '/'-separated path to the nested attribute.
+            value (Any): The new value.
+
+        Returns:
+            tuple[str, Any]: The changed section and a copy of it before the change, to restore
+            it if a later step fails.
+
+        Raises:
+            ValueError: If the value is not valid; its section is restored.
+        """
+        section = path.strip("/").split("/")[0]
+        previous = deepcopy(self.__dict__.get(section))
+        try:
+            super().set_nested_value(path, value)
+        except Exception:
+            # A check of several fields refuses a value that is already set. Restore only its
+            # section: some settings are in none of the sources, e.g. those of adapters.
+            if section in self.__dict__:
+                self.__dict__[section] = previous
+            raise
+        finally:
+            # Also after a partly applied change.
+            ConfigEOS._settings_generation += 1
+        return section, previous
+
+    @_one_at_a_time
     def set_nested_value(self, path: str, value: Any) -> None:
         """Set a nested configuration value and remember it as runtime setting.
 
@@ -1639,19 +1722,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         path, value, import_limit_w = convert_client_value(
             path, value, self.devices, uses_direct_marketing({}, self.feedintariff)
         )
-        section = path.strip("/").split("/")[0]
-        previous = deepcopy(self.__dict__.get(section))
-        try:
-            super().set_nested_value(path, value)
-        except Exception:
-            # A check of several fields refuses a value that is already set. Restore only its
-            # section: some settings are in none of the sources, e.g. those of adapters.
-            if section in self.__dict__:
-                self.__dict__[section] = previous
-            raise
-        finally:
-            # Also after a partly applied change.
-            ConfigEOS._settings_generation += 1
+        section, previous = self._apply_nested_value(path, value)
         runtime = (ConfigEOS._runtime_settings, ConfigEOS._runtime_groups)
         if import_limit_w is not None:
             self.set_nested_value("devices/grid_connection/import_limit_w", import_limit_w)

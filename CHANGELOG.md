@@ -48,6 +48,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   A former `max_grid_import_power_w` of a removed or replaced inverter stays as
   `devices.grid_connection.import_limit_w`.
 
+### Features
+
+- **Change configuration values only if unchanged since read.** `GET /v1/config/{path}` answers
+  an `ETag`. `PUT /v1/config/{path}` with that tag as `If-Match` answers 412 and changes nothing
+  if the value was changed since it was read. EOSdash uses it, so it no longer removes devices,
+  PV planes, list items or time windows that were added elsewhere after the page was shown.
+
 ### Planning and control
 
 - A single efficiency adjustment on `generic-lfp`, `generic-ev` or `generic-hybrid` now
@@ -100,6 +107,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `thermal.zones` are listed by `GET /v1/measurement/keys`, and `PUT /v1/measurement/value` accepts
   them instead of answering 404 ([#1690](https://github.com/Akkudoktor-EOS/EOS/issues/1690)).
 - Provider requests no longer block the server and are cached independently of stored forecasts.
+- **Adapters.** The Home Assistant and Node-RED adapters wait for their requests in a worker
+  thread, so the REST API and EOSdash keep answering while Home Assistant or Node-RED is slow. An
+  unreachable Home Assistant, one that refuses or cannot be connected, is asked once per stage of
+  a run instead of once per entity, with one error in the log; an entity that does not answer in
+  time or whose connection breaks is still skipped on its own. The measurement file is written in a worker thread as well, one save at a
+  time. The Home Assistant adapter registers its meter entities as measurement keys through the
+  configuration, also while Home Assistant is not reachable, and the
+  configuration reuses the list of Home Assistant entities for 60 seconds instead of requesting
+  all states on every read. Node-RED may answer the data acquisition with any text.
 
 ### Configuration
 
@@ -148,6 +164,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /v1/prediction/dataframe` answers 400 for an invalid time or interval.
 - `GET /v1/logging/log` answers 404 if the log file is missing.
 - The search of the EOSdash configuration page works.
+- EOSdash adds and deletes a device or PV plane without removing entries that were added
+  elsewhere after the page was shown, e.g. in another tab, the wizard or by REST. A PV plane is
+  deleted only if it is still the one shown at that position.
+- The EOSdash list, map and time window forms change nothing if the value was changed elsewhere
+  after the page was shown, and show it as it is instead of overwriting it.
 - The cache actions **Clear all** and **Clear expired** on the EOSdash Admin page show their
   result.
 - `POST /v1/admin/server/shutdown` and `/restart` no longer log "Task exception was never

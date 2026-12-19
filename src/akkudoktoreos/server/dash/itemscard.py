@@ -73,7 +73,6 @@ from akkudoktoreos.server.dash.uihints import (
 def _add_control(
     config_name: str,
     item_model: Any,
-    items_list: list,
     read_only: str,
 ) -> Any:
     """Build the 'Add item' control for the outer card header.
@@ -85,6 +84,9 @@ def _add_control(
     inline form that collects those values first and only builds the PUT
     payload once every required input is non-empty (enforced via HTML
     `required`).
+
+    Only the new item is sent: the EOSdash server appends it to the list as it
+    is at that moment, so items added meanwhile elsewhere are kept.
     """
     if read_only != "rw":
         return None
@@ -92,14 +94,14 @@ def _add_control(
     new_item_defaults, required_missing = item_model_defaults(item_model)
 
     if not required_missing:
-        appended_json = json.dumps(json.dumps(items_list + [new_item_defaults]))
+        entry_json = json.dumps(json.dumps(new_item_defaults))
         return ConfigButton(
             UkIcon("plus"),
             " Add item",
             hx_put=request_url_for("/eosdash/configuration"),
             hx_target="#page-content",
             hx_swap="innerHTML",
-            hx_vals=f'js:{{ action: "update", key: "{config_name}", value: {appended_json} }}',
+            hx_vals=f'js:{{ action: "add_entry", key: "{config_name}", entry: {entry_json} }}',
             cls="ml-4 px-3 py-1 text-sm",
         )
 
@@ -107,13 +109,11 @@ def _add_control(
     inputs, js_pairs = required_field_inputs(item_model, required_missing, id_prefix)
 
     defaults_json = json.dumps(new_item_defaults)
-    items_json = json.dumps(items_list)
-    build_value_expr = (
+    build_entry_expr = (
         "(function(){"
         f"var base = {defaults_json};"
         f"var extra = {{ {', '.join(js_pairs)} }};"
-        f"var items = {items_json};"
-        "return JSON.stringify(items.concat([Object.assign({}, base, extra)]));"
+        "return JSON.stringify(Object.assign({}, base, extra));"
         "})()"
     )
 
@@ -130,7 +130,7 @@ def _add_control(
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
-                hx_vals=f'js:{{ action: "update", key: "{config_name}", value: {build_value_expr} }}',
+                hx_vals=f'js:{{ action: "add_entry", key: "{config_name}", entry: {build_entry_expr} }}',
                 cls="mt-2 px-3 py-1 text-sm",
             ),
             cls="absolute z-10 mt-1 p-3 rounded-md border bg-background shadow-md space-y-2",
@@ -144,8 +144,10 @@ def _delete_control(config_name: str, items_list: list, index: int) -> Details:
 
     The first click opens a ``<details>`` panel revealing a red "Confirm
     delete" button.  Clicking outside collapses it.  The second click
-    (on the confirm button) submits an ``hx_put`` with the list minus the
-    given index.
+    (on the confirm button) asks the EOSdash server to delete the item at
+    the index, together with the item as rendered: it is deleted only if it
+    is still the item at that index, so a list changed meanwhile never loses
+    another item.
 
     Args:
         config_name: Dotted config key name, e.g. ``"pvforecast.planes"``.
@@ -155,7 +157,7 @@ def _delete_control(config_name: str, items_list: list, index: int) -> Details:
     Returns:
         A ``Details`` component implementing the two-click confirm pattern.
     """
-    remaining_json = json.dumps(json.dumps([w for j, w in enumerate(items_list) if j != index]))
+    entry_json = json.dumps(json.dumps(items_list[index]))
     return Details(
         Summary(
             UkIcon("trash-2", cls="text-muted-foreground hover:text-destructive cursor-pointer"),
@@ -168,7 +170,10 @@ def _delete_control(config_name: str, items_list: list, index: int) -> Details:
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
-                hx_vals=f'js:{{ action: "update", key: "{config_name}", value: {remaining_json} }}',
+                hx_vals=(
+                    f'js:{{ action: "delete_entry", key: "{config_name}", '
+                    f'entry_key: "{index}", entry: {entry_json} }}'
+                ),
                 cls="px-3 py-1 text-sm bg-destructive text-destructive-foreground hover:bg-destructive/90",
             ),
             cls="absolute z-10 mt-1 p-2 rounded-md border bg-background shadow-md",
@@ -470,7 +475,7 @@ def ConfigItemsCard(
     # One-click append when the item model is fully defaulted, otherwise an inline form that
     # collects required fields before the PUT fires (see _add_control / _item_model_defaults
     # docstrings).
-    add_button = _add_control(config_name, item_model, items_list, read_only)
+    add_button = _add_control(config_name, item_model, read_only)
 
     # Build inner cards
     rows = []
