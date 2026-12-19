@@ -4,7 +4,7 @@ import EfficiencyChart from '@/components/profiles/EfficiencyChart.vue'
 import { useSettingsStore } from '@/stores/settings'
 import type { CurveSamples, CurveView, SingleKey } from '@/types/profiles'
 import { roundTo } from '@/utils/profileCurves'
-import { axisUnit, axisUnitText, MAX_EFFICIENCY } from '@/utils/profileModel'
+import { axisUnit, axisUnitText, deviationBound, efficiencyPercent, MAX_EFFICIENCY } from '@/utils/profileModel'
 
 /**
  * One direction of a device (charging, discharging, DC to AC, AC to DC) as one picture: the efficiency curve of the device
@@ -84,7 +84,7 @@ const startValues = computed(() => {
 const deviation = computed(() => {
   const view = fitted.value
   if (!view || view.deviation_pp == null || view.worst_x == null) return null
-  return { pp: decimal(view.deviation_pp, 2), x: at(view.worst_x) }
+  return { pp: decimal(deviationBound(view.deviation_pp), 2), x: at(view.worst_x) }
 })
 const fitText = computed(() => {
   const found = deviation.value
@@ -104,9 +104,9 @@ const facts = computed(() => {
   const found = fitted.value?.facts
   if (!found) return []
   return [
-    t('profiles.fact_best', { y: decimal(found.best.y * 100, 1), x: at(found.best.x) }),
-    t('profiles.fact_full', { y: decimal(found.full.y * 100, 1) }),
-    t('profiles.fact_low', { y: decimal(found.low.y * 100, 1) }),
+    t('profiles.fact_best', { y: decimal(efficiencyPercent(found.best.y), 1), x: at(found.best.x) }),
+    t('profiles.fact_full', { y: decimal(efficiencyPercent(found.full.y), 1) }),
+    t('profiles.fact_low', { y: decimal(efficiencyPercent(found.low.y), 1) }),
   ]
 })
 const sourceNote = computed(() => {

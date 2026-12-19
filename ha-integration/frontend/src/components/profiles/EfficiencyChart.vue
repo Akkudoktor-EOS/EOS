@@ -4,7 +4,7 @@ import { useSettingsStore } from '@/stores/settings'
 import type { CurveSamples, CurveView } from '@/types/profiles'
 import { axisOf } from '@/utils/forecastGeometry'
 import { roundTo } from '@/utils/profileCurves'
-import { axisUnit, axisUnitText, MAX_EFFICIENCY, MIN_EFFICIENCY } from '@/utils/profileModel'
+import { axisUnit, axisUnitText, efficiencyPercent, MAX_EFFICIENCY, MIN_EFFICIENCY } from '@/utils/profileModel'
 
 /**
  * The efficiency of one direction over the power of the device: the curve of the physical loss model as a solid line, the
@@ -70,7 +70,7 @@ const pointLabel = (index: number) => t('profiles.point_label', {
   number: index + 1,
   x: host.decimal((props.view.handles?.[index]?.x ?? 0) * unit.value.factor, unit.value.digits),
   xUnit: unitText.value,
-  y: host.decimal((local.value[index] ?? 0) * 100, 1),
+  y: host.decimal(efficiencyPercent(local.value[index] ?? 0), 1),
   yUnit: '%',
 })
 

@@ -273,6 +273,26 @@ describe('characteristic map editor', () => {
     expect(text('[data-curve="charge_efficiency"] [data-facts]')).toContain('Bei Volllast: 88 %')
   })
 
+  it('never round a curve with only resistance losses up to 100 % and never call a deviation 0', async () => {
+    const state = freshState()
+    // Measured as 1 / (1 + 0.1 * C): no idle loss, so the curve comes within 0.05 points of 100 % at the smallest load.
+    const measured = { c_rate: [0.05, 0.15, 0.3], efficiency: [0.995, 0.9852, 0.9709] }
+    state.documents.battery['generic-lfp'] = {
+      source: 'package', doc: {
+        ...BATTERY_STANDARD,
+        charge_efficiency: { ...(BATTERY_STANDARD['charge_efficiency'] as Doc), ...measured },
+        discharge_efficiency: { ...(BATTERY_STANDARD['discharge_efficiency'] as Doc), ...measured },
+      },
+    }
+    const { text } = await open(state)
+    const facts = text('[data-curve="charge_efficiency"] [data-facts]')
+    expect(facts).toContain('Bester Wirkungsgrad: 99,9 %')
+    expect(facts).not.toContain('100 %')
+    const deviation = text('[data-curve="charge_efficiency"] [data-deviation]')
+    expect(deviation).toMatch(/höchstens 0,\d+ Prozentpunkte/)
+    expect(deviation).not.toContain('höchstens 0 Prozentpunkte')
+  })
+
   it('point out a direction that is stored without loss and offer a curve, but let every other change be saved', async () => {
     const state = freshState()
     state.documents.battery['generic-lfp'] = {

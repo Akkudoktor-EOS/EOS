@@ -34,6 +34,25 @@ export function axisUnit(view: Pick<CurveView, 'battery' | 'last' | 'scale_w'>):
 /** The text of an axis unit: the symbols of watt and kilowatt are the same in every language, the others are translated. */
 export const axisUnitText = (unit: AxisUnit['unit'], t: (key: string) => string): string => (unit === 'watt' ? 'W' : unit === 'kilowatt' ? 'kW' : t(`profiles.unit_${unit}`))
 
+/**
+ * An efficiency in percent, ready to be shown with `digits` decimals. A curve with only resistance losses comes close to
+ * 100 % at a small load without reaching it; rounding would show such a value as 100 %, so it is cut down instead.
+ */
+export function efficiencyPercent(fraction: number, digits = 1): number {
+  const value = fraction * 100
+  const step = 10 ** digits
+  return value < 100 && Math.round(value * step) / step >= 100 ? Math.floor(value * step) / step : value
+}
+
+/**
+ * A deviation in percentage points, ready to be shown with `digits` decimals after "at most": rounded up so the statement
+ * stays true, and never shown as 0.
+ */
+export function deviationBound(points: number, digits = 2): number {
+  const step = 10 ** digits
+  return Math.max(Math.ceil(points * step - 1e-9) / step, 1 / step)
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
