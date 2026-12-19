@@ -8758,7 +8758,7 @@
         "properties": {
           "bidding_zone": {
             "$ref": "#/components/schemas/EnergyChartsBiddingZones",
-            "description": "Bidding Zone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'",
+            "description": "Bidding Zone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', 'HR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'",
             "default": "DE-LU",
             "examples": [
               "AT"
@@ -8941,6 +8941,7 @@
           "DK1",
           "DK2",
           "FR",
+          "HR",
           "HU",
           "IT-NORTH",
           "NL",
@@ -9737,7 +9738,7 @@
         "properties": {
           "bidding_zone": {
             "$ref": "#/components/schemas/EnergyChartsBiddingZones",
-            "description": "Bidding Zone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'",
+            "description": "Bidding Zone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', 'HR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'",
             "default": "DE-LU",
             "examples": [
               "DE-LU"

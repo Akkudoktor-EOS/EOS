@@ -4,6 +4,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 import pandas as pd
@@ -256,10 +257,14 @@ class TestFeedInTariffEnergyCharts:
             assert provider.highest_orig_datetime == last_original
 
 
+    @pytest.mark.parametrize("bidding_zone", ["AT", "HR"])
     @patch("requests.get")
     def test_request_forecast_uses_feedintariff_bidding_zone(
-        self, mock_get, provider, sample_energycharts_json
+        self, mock_get, provider, sample_energycharts_json, bidding_zone
     ):
+        provider.config.merge_settings_from_dict(
+            {"feedintariff": {"energycharts": {"bidding_zone": bidding_zone}}}
+        )
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.content = json.dumps(sample_energycharts_json)
@@ -269,7 +274,7 @@ class TestFeedInTariffEnergyCharts:
         provider._request_forecast(start_date="2024-12-10", force_update=True)
 
         actual_url = mock_get.call_args[0][0]
-        assert "bzn=AT" in actual_url
+        assert parse_qs(urlparse(actual_url).query)["bzn"] == [bidding_zone]
 
     @pytest.mark.asyncio
     async def test_update_data_keeps_quarter_hour_resolution(self, provider):
