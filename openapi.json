@@ -1545,6 +1545,28 @@
         }
       }
     },
+    "/v1/config/readiness": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Readiness Get",
+        "description": "Report what EOS still needs before it can predict and optimize.\n\nThe setup wizard of EOSdash shows the same result. Each area (location, horizon, pv,\nweather, prices, load, devices, measurements, homeassistant) lists what is still to do,\none sentence each; an empty list means the area is done.\n\nReturns:\n    readiness (ConfigReadiness): What is still to do, by area.",
+        "operationId": "fastapi_config_readiness_get_v1_config_readiness_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigReadiness"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/logging/log": {
       "get": {
         "tags": [
@@ -6863,6 +6885,44 @@
         ],
         "title": "ConfigOptimizationResponse",
         "description": "GENETIC wire format shared by clients of 0.4.0rc3 and main."
+      },
+      "ConfigReadiness": {
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "title": "Ready",
+            "description": "Whether no area has anything left to do, so EOS can predict and optimize. Hints do not count."
+          },
+          "areas": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Areas",
+            "description": "What is still to do, by area (location, horizon, pv, weather, prices, load, devices, measurements, homeassistant), one sentence each. An empty list means the area is done."
+          },
+          "hints": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Hints",
+            "description": "Advice for optional settings, by area, one sentence each. They do not count against ready."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ready",
+          "areas"
+        ],
+        "title": "ConfigReadiness",
+        "description": "What EOS still needs before it can predict and optimize."
       },
       "ConfigSaveMode": {
         "type": "string",
