@@ -18,9 +18,10 @@ likely and grid energy is expensive:
   window keeps the start SoC. The next window again requires the full reserve.
 
 With ``reserve_mode = "load_margin"`` a battery has no such floor. The energy of its reserve is
-added to the load forecast inside the windows instead (``reserve_load_margin_wh``): the plan
-then provides for that consumption as for any other load, and what is not consumed stays in the
-battery.
+added to the load forecast of the windows ahead instead (``reserve_load_margin_wh``): the plan
+then charges for that consumption before a window as for any other load. Once a window has
+begun the plan follows the forecast again, the battery covers whatever comes, and what is not
+consumed stays in it.
 
 The functions here are pure. The request applies the result as a discharge floor of the battery
 (``StorageParams.discharge_floor_pct``) and as a penalty of the objective
@@ -180,10 +181,12 @@ def reserve_load_margin_wh(
 
     The reserve as a margin on the load forecast (``reserve_mode = "load_margin"``): the energy
     between the minimum SoC and the reserve is consumption the forecast may miss during a
-    window. Every occurrence of a window stands for that energy once, spread evenly over its
-    duration: a slot carries the share of the time it overlaps the occurrence, also where a
-    window does not start or end on a slot boundary. A run inside a window therefore plans only
-    the part of the margin that is still ahead.
+    window. Every occurrence of a window that begins after the time of the run stands for that
+    energy once, spread evenly over its duration: a slot carries the share of the time it
+    overlaps the occurrence, also where a window does not start or end on a slot boundary.
+
+    An occurrence that has begun carries no margin. The reserve is charged before a window;
+    inside it the plan follows the forecast and the battery is free to cover whatever comes.
 
     Where windows overlap, the first window applies for the time they share, as for the reserve
     itself (``reserve_window_percent``); the later window keeps its rate for the rest of its
@@ -199,11 +202,12 @@ def reserve_load_margin_wh(
         start_slot: First slot (the current one).
         end_slot: Exclusive end slot.
         slot_seconds: Slot duration [s].
-        first_slot_fraction: Part of the first slot still ahead, in (0, 1]; the time before
-            carries no margin.
+        first_slot_fraction: Part of the first slot still ahead, in (0, 1]; gives the time of
+            the run.
 
     Returns:
-        One margin per slot ``start_slot ... end_slot - 1``; 0.0 outside the windows.
+        One margin per slot ``start_slot ... end_slot - 1``; 0.0 outside the windows and in an
+        occurrence that has begun.
     """
     count = max(end_slot - start_slot, 0)
     margin = [0.0] * count
@@ -222,10 +226,11 @@ def reserve_load_margin_wh(
             reserve_wh = (percent - min_soc_percent) / 100.0 * capacity_wh
         occurrences = _window_occurrences(window, first, last)
         for begin, end in occurrences:
-            if end <= now:
+            if begin <= now + 1e-6:
+                # Begun: nothing can be charged ahead of it any more.
                 continue
             rate_wh_per_second = reserve_wh / (end - begin)
-            for part_begin, part_end in _uncovered(max(begin, now), end, covered):
+            for part_begin, part_end in _uncovered(begin, end, covered):
                 lowest = max(int(part_begin // slot_seconds), 0)
                 highest = min(math.ceil(part_end / slot_seconds), count)
                 for index in range(lowest, highest):

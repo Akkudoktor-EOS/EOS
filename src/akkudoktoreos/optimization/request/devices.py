@@ -439,8 +439,9 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         """Return the load per control slot that stands for the reserve of a battery [Wh].
 
         For ``reserve_mode = "load_margin"``: the energy between the minimum SoC and the reserve
-        of the resolved battery, spread over the reserve windows (``reserve_load_margin_wh``).
-        Empty without a reserve or without a reserve window in the control horizon.
+        of the resolved battery, spread over the reserve windows ahead
+        (``reserve_load_margin_wh``). Empty without a reserve or without a reserve window that
+        begins after the run in the control horizon.
         """
         windows = device.reserve_soc_time_windows
         reserve = device.reserve_soc_percentage

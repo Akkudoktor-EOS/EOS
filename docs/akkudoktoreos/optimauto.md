@@ -464,40 +464,50 @@ A reserve by season needs one window per month. Here the reserve is 40 % in Dece
 `reserve_mode` (default `"window"`) selects how the reserve of a battery is planned. With
 `"load_margin"` the reserve is not a state of charge the plan has to keep. The energy between
 `min_soc_percentage` and the reserve is treated as consumption the forecast may miss: it is added
-to the load forecast of the plan, spread evenly over each window. A reserve of 50 % with a minimum
-of 10 % of a 10 kWh battery is 4 kWh; in the default window of 16 hours the plan counts 250 W on
-top of the forecast load.
+to the load forecast of the windows ahead, spread evenly over each window. A reserve of 50 % with
+a minimum of 10 % of a 10 kWh battery is 4 kWh; in the default window of 16 hours the plan counts
+250 W on top of the forecast load.
 
-The plan provides for this consumption as for any other load:
+The reserve is charged before a window and free to use inside it:
 
-- It charges for it where that is cheaper than importing later, for example in a cheap night.
-  With a flat price it charges nothing for it, as buying earlier only adds the losses.
+- Before a window the plan provides for the margin as for any other load. It charges for it
+  where that is cheaper than importing later, for example in a cheap night. With a flat price it
+  charges nothing for it, as buying earlier only adds the losses.
+- A window that has begun carries no margin. The plan follows the forecast there and keeps no
+  energy back for that window, so the battery covers the consumption as it comes, also
+  consumption the forecast did not contain. What is not consumed stays in the battery for the
+  plan to use.
+- A reserve that was used is not refilled inside the window. The next window is charged for
+  where the plan would charge for consumption anyway, never at a price above that of the import
+  it replaces.
 - The battery has no reserve floor and the objective no reserve penalty
-  (`battery_reserve_miss` does not apply). What is not consumed stays in the battery.
-- A run inside a window counts only the part of the margin that is still ahead, from the time
-  of the run on, so the margin of a window shrinks towards its end. A reserve that was used is
-  refilled only where the plan would charge for consumption anyway, never at a price above that
-  of the import it replaces.
-- Nothing is carried from one run to the next.
+  (`battery_reserve_miss` does not apply). Nothing is carried from one run to the next.
 
-Every occurrence of a window stands for the reserve once: two windows of eight hours plan twice
-the energy of one window of sixteen hours. A window that does not start or end on a slot boundary
-gives a slot the share of the time it covers. Where windows overlap, the first one applies for
-the time they share.
+The reserve of a window is bought before the window begins, so the cheap hours have to lie
+before its start. With the default window from 06:00 a cheap night does. A window that contains
+its cheapest hours gets less reserve or none: an all-day window, or a window from 06:00 when the
+cheapest hours of the day come at noon. Choose the windows accordingly, or use `"window"`.
 
-The plan includes the margin: its load, grid import and costs are higher and its state of charge
-is lower inside a window than what is to be expected. The value of the energy left at the end of
-the horizon and the tail after it follow the forecast without the margin.
+Every occurrence of a window that begins after the run stands for the reserve once, as far as it
+lies in the horizon: two windows of eight hours plan twice the energy of one window of sixteen
+hours. A window that does not start or end on a slot boundary gives a slot the share of the time
+it covers. Where windows overlap, the first one applies for the time they share.
 
-The margin is a wish, not a promise: no state of charge is kept for a given time. If the battery
-cannot cover the forecast load and the margin until the next cheap charge, the plan decides where
-its energy is worth most, as it does whenever the load exceeds the stored energy, and holds the
-battery in the other slots. In a held slot the grid covers the consumption, also consumption the
-forecast did not contain, and energy held for a margin that is not consumed stays in the battery
-until a later run uses it. A battery that enters a window with less than the reserve can
-therefore be held for hours. Use the mode where the reserve is charged before the window (a
-cheap night, PV); for a reserve that must be there at a given time, and for a battery that
-should stay free to discharge while it is below the reserve, use `"window"`.
+Ahead of a window the plan includes the margin: its load, grid import and costs are higher and
+its state of charge is lower in the slots of that window than what is to be expected. The value
+of the energy left at the end of the horizon and the tail after it follow the forecast without
+the margin.
+
+No state of charge is kept for a given time:
+
+- Inside a window nothing keeps the energy for the reserve. The plan may use it for planned
+  consumption and, with direct marketing, export it.
+- A battery that enters a window with less than the reserve is not held for that window.
+- The margin of the next window is in the plan as soon as that window is in the horizon. Where
+  no cheaper hour lies before it, the plan can keep energy for it and hold the battery in hours
+  of the running window.
+
+For a reserve the plan must not touch, for example for backup power, use `"window"`.
 
 ```json
 {

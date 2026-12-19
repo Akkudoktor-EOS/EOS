@@ -1,9 +1,11 @@
 """Battery reserve as a margin on the load forecast (``reserve_mode = "load_margin"``).
 
 The energy between the minimum SoC and the reserve of a battery is consumption the forecast may
-miss inside the reserve windows. It is added to the load forecast, spread evenly over each
-window; the plan then provides for it as for any other consumption. The battery has no reserve
-floor, the objective no reserve penalty, and a run keeps nothing for the next one.
+miss inside the reserve windows. It is added to the load forecast of the windows ahead, spread
+evenly over each window; the plan then charges for it before the window as for any other
+consumption. A window that has begun carries no margin: the plan follows the forecast and the
+battery is free. The battery has no reserve floor, the objective no reserve penalty, and a run
+keeps nothing for the next one.
 
 Tests marked "Guard test" protect behaviour that must not change; they also pass without the
 mode. All other tests fail without it.
@@ -159,11 +161,18 @@ class TestReserveLoadMarginWh:
         assert margin[24:88] == pytest.approx([62.5] * 64)
         assert sum(margin) == pytest.approx(4000.0)
 
-    def test_a_run_inside_the_window_plans_only_the_part_still_ahead(self) -> None:
-        """From 14:00 eight of the sixteen hours are left: half of the margin."""
-        margin = _margin(default_reserve_time_windows(), start_slot=14, end_slot=24)
-        assert sum(margin) == pytest.approx(2000.0)
-        assert margin[:8] == pytest.approx([250.0] * 8)
+    def test_a_window_that_has_begun_carries_no_margin(self) -> None:
+        """A run at 14:00 for 24 hours: nothing for today, tomorrow's window until 14:00."""
+        margin = _margin(default_reserve_time_windows(), start_slot=14, end_slot=38)
+        assert margin[:16] == [0.0] * 16
+        assert margin[16:] == pytest.approx([250.0] * 8)
+
+    def test_a_window_begins_with_its_first_moment(self) -> None:
+        """At 06:00 sharp the window has begun; a minute earlier it is still ahead."""
+        window = default_reserve_time_windows()
+        assert sum(_margin(window, start_slot=6, end_slot=24)) == 0.0
+        before = _margin(window, start_slot=5, end_slot=24, first_slot_fraction=1 / 60)
+        assert sum(before) == pytest.approx(4000.0)
 
     @pytest.mark.parametrize(
         ("start_time", "duration", "expected"),
@@ -190,20 +199,23 @@ class TestReserveLoadMarginWh:
             expected
         )
 
-    def test_the_current_slot_counts_from_the_time_of_the_run(self) -> None:
-        """06:30 for 16 hours, a run at 06:45: a quarter of slot 6 is ahead, all in the window."""
+    def test_a_window_that_begins_inside_the_current_slot(self) -> None:
+        """06:30 for 16 hours on hourly slots: ahead at 06:15, begun at 06:45."""
         window = _windows({"start_time": "06:30", "duration": "16 hours"})
-        margin = _margin(window, start_slot=6, first_slot_fraction=0.25)
-        assert margin[:2] == pytest.approx([62.5, 250.0])
-        # At 22:45 the window has ended.
-        assert _margin(window, start_slot=22, first_slot_fraction=0.25)[0] == 0.0
+        ahead = _margin(window, start_slot=6, end_slot=24, first_slot_fraction=0.75)
+        assert ahead[:2] == pytest.approx([125.0, 250.0])
+        assert sum(ahead) == pytest.approx(4000.0)
+        assert sum(_margin(window, start_slot=6, end_slot=24, first_slot_fraction=0.25)) == 0.0
 
     def test_a_window_over_midnight_keeps_its_share_per_hour(self) -> None:
-        """22:00 for 8 hours: the hours after midnight belong to the window of the day before."""
+        """22:00 for 8 hours: the hours after midnight belong to the window of the day before.
+
+        The night that is running at midnight has begun and carries nothing.
+        """
         margin = _margin(_windows({"start_time": "22:00", "duration": "8 hours"}), end_slot=48)
         inside = [slot for slot, value in enumerate(margin) if value > 0.0]
-        assert inside == [0, 1, 2, 3, 4, 5, 22, 23, 24, 25, 26, 27, 28, 29, 46, 47]
-        assert [margin[slot] for slot in inside] == pytest.approx([500.0] * 16)
+        assert inside == [22, 23, 24, 25, 26, 27, 28, 29, 46, 47]
+        assert [margin[slot] for slot in inside] == pytest.approx([500.0] * 10)
 
     def test_every_occurrence_of_a_window_stands_for_the_reserve_once(self) -> None:
         """Two windows of eight hours plan twice the energy of one window of sixteen."""
@@ -306,13 +318,22 @@ class TestLoadMarginProblem:
         assert "reserve_penalty_eur" not in outcome.solution.objective
 
     @pytest.mark.asyncio
-    async def test_the_current_slot_carries_the_part_of_its_margin_still_ahead(
+    async def test_a_run_before_the_window_reduces_only_the_forecast_of_the_current_slot(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
-        """A run at 10:30 on hourly slots: half of the load and of the margin of slot 0."""
+        """A run at 05:30 on hourly slots: half of the load of slot 0, the window from slot 1."""
+        problem = (await _task(config_eos, MARGIN, start=f"{DAY}T05:30:00+01:00")).problem
+        assert problem.load_wh[:2] == pytest.approx([100.0, 450.0])
+        assert problem.load_margin_wh[:2] == pytest.approx([0.0, 250.0])
+
+    @pytest.mark.asyncio
+    async def test_a_run_inside_the_window_plans_the_forecast(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """A run at 10:30: today's window has begun; tomorrow's starts in slot 20."""
         problem = (await _task(config_eos, MARGIN, start=f"{DAY}T10:30:00+01:00")).problem
-        assert problem.load_wh[:2] == pytest.approx([225.0, 450.0])
-        assert problem.load_margin_wh[:2] == pytest.approx([125.0, 250.0])
+        assert problem.load_wh[:20] == pytest.approx([100.0] + [200.0] * 19)
+        assert problem.load_wh[20:] == pytest.approx([450.0] * 4)
 
     @pytest.mark.asyncio
     async def test_quarter_hour_slots_carry_a_quarter_of_the_hour(
@@ -469,25 +490,27 @@ class TestLoadMarginPlan:
         assert all(outcome.plan.battery_discharge_limit[0, 6:22] > 0.0)
 
     @pytest.mark.asyncio
-    async def test_a_battery_short_of_forecast_and_margin_is_held_in_some_slots(
+    async def test_a_battery_short_of_the_margin_is_not_held_in_the_running_window(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
-        """The documented limit: 60 % at 06:00 cover the forecast of the day, not the margin.
+        """45 % at 10:00 cover the forecast until the night, but not 3 kWh of margin on top.
 
-        Without a reserve the battery discharges in every slot of the window. With the margin
-        the plan saves energy for consumption that may not come and imports in the held slots.
+        The window has begun, so the plan keeps no energy back for it: the battery discharges
+        in every slot until 22:00. Tomorrow's window is in the horizon and is charged for in
+        the night.
         """
-        at_six = f"{DAY}T06:00:00+01:00"
-        without = run_planning(await _task(config_eos, NO_RESERVE, soc=60.0, start=at_six))
-        margin = run_planning(await _task(config_eos, MARGIN, soc=60.0, start=at_six))
-        assert all(without.plan.battery_discharge_limit[0, :16] > 0.0)
-        assert any(margin.plan.battery_discharge_limit[0, :16] <= 0.0)
+        outcome = run_planning(
+            await _task(config_eos, MARGIN, soc=45.0, start=f"{DAY}T10:00:00+01:00")
+        )
+        assert sum(outcome.task.problem.load_margin_wh) == pytest.approx(1000.0)
+        assert all(outcome.plan.battery_discharge_limit[0, :12] > 0.0)
+        assert outcome.result.grid_import_wh[:12] == pytest.approx([0.0] * 12, abs=1.0)
 
     @pytest.mark.asyncio
     async def test_a_used_reserve_is_not_refilled_at_the_day_price(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
-        """A run at 15:00 with an empty battery: buying for the margin would only add losses."""
+        """A run at 15:00 with an empty battery: nothing is bought at the day price."""
         outcome = run_planning(await _task(config_eos, MARGIN, start=f"{DAY}T15:00:00+01:00"))
         day_slots = 9  # 15:00 ... 24:00 at the day price
         assert _grid_charge_wh(outcome, 0, day_slots) == 0.0
@@ -513,17 +536,19 @@ async def _day(
     config_eos: ConfigEOS,
     battery: dict[str, Any],
     unexpected_wh: Optional[dict[int, float]] = None,
+    *,
+    first_hour: int = 0,
+    soc: float = 10.0,
 ) -> Day:
-    """Plan every hour from midnight and run the first slot against the real load.
+    """Plan every hour until midnight and run the first slot against the real load.
 
     Each run plans from the state of charge the hour before really ended with. The real load is
     the forecast of 200 W plus the unexpected consumption of that hour.
     """
     midnight = to_datetime(f"{DAY}T00:00:00", in_timezone=BERLIN)
-    soc = 10.0
     previous = None
     day = Day()
-    for hour in range(24):
+    for hour in range(first_hour, 24):
         task = await _task(
             config_eos,
             battery,
@@ -579,3 +604,16 @@ class TestLoadMarginDay:
         assert margin.day_price_import_wh == pytest.approx(0.0, abs=1.0)
         assert margin.day_price_charge_wh == 0.0
         assert margin.final_soc_pct > 45.0
+
+    @pytest.mark.asyncio
+    async def test_a_battery_that_enters_the_window_short_is_used_up_as_without_a_reserve(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """40 % at 06:00 are less than the forecast of the day: nothing is kept back.
+
+        Every run inside the window plans the forecast, so the battery covers the consumption
+        until it is empty instead of holding energy for a margin.
+        """
+        margin = await _day(config_eos, MARGIN, first_hour=6, soc=40.0)
+        assert margin.final_soc_pct == pytest.approx(10.0, abs=1.0)
+        assert margin.day_price_charge_wh == 0.0
