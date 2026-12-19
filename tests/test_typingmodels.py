@@ -103,6 +103,8 @@ def test_homeassistant_settings_preserve_entity_lookup_and_unavailability(
     monkeypatch: pytest.MonkeyPatch, property_name: str
 ) -> None:
     provider = HomeAssistantAdapter()
+    # The adapter is a singleton: start without an entity list of another test.
+    provider._entity_ids_cache = None
     lookup = MagicMock(return_value=["sensor.eos_example"])
     monkeypatch.setattr(HomeAssistantAdapter, f"get_{property_name}", lookup)
     adapter = MagicMock()
@@ -112,6 +114,8 @@ def test_homeassistant_settings_preserve_entity_lookup_and_unavailability(
     settings = HomeAssistantAdapterCommonSettings()
     assert getattr(settings, property_name) == ["sensor.eos_example"]
     lookup.side_effect = ConnectionError("Home Assistant is unavailable")
+    # The list of Home Assistant entities is reused for a while; let it expire.
+    provider._entity_ids_cache = None
     assert getattr(settings, property_name) == []
     adapter.provider_by_id.side_effect = ValueError("Provider unavailable during initialization")
     assert getattr(settings, property_name) == []
