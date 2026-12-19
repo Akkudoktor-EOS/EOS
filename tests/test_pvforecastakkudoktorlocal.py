@@ -12,12 +12,19 @@ import pytest
 import pytest_asyncio
 import requests
 
+from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems, get_measurement, get_prediction
 from akkudoktoreos.measurement import energy
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
 from akkudoktoreos.optimization.forecast import bounded_forecast_array
+from akkudoktoreos.optimization.request.grid import (
+    build_time_grid,
+    read_series,
+    slice_forecasts,
+)
 from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
 from akkudoktoreos.prediction.pvforecastakkudoktorlocal import (
+    OPENMETEO_VARIABLES,
     PVForecastAkkudoktorLocal,
     PVForecastAkkudoktorLocalCommonSettings,
     SlotWindow,
@@ -718,6 +725,77 @@ def test_weather_request_cache_follows_the_configuration(pvforecast_instance, mo
         pvforecast_instance._request_local_forecast()
 
     assert sent == [(2, LATITUDE), (30, LATITUDE), (30, 48.14)]
+
+
+def _openmeteo_whole_utc_days(url: str, params: dict[str, Any], timeout: float) -> Mock:
+    """Answer like Open-Meteo: whole UTC days from the day of the request, end stamps."""
+    block = "minutely_15" if "minutely_15" in params else "hourly"
+    step = 15 if block == "minutely_15" else 60
+    first = to_datetime(in_timezone="UTC").start_of("day").subtract(days=params["past_days"])
+    count = (params["past_days"] + params["forecast_days"]) * 24 * 60 // step
+    times = [first.add(minutes=i * step).format("YYYY-MM-DDTHH:mm") for i in range(count)]
+    response = Mock()
+    response.url = url
+    response.raise_for_status.return_value = None
+    response.json.return_value = {
+        "elevation": 37.0,
+        block: {"time": times, **{name: [100.0] * count for name in OPENMETEO_VARIABLES}},
+    }
+    return response
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("hours", "resolution_minutes", "interval_seconds", "day"),
+    [
+        (72, 15, 900, "2026-12-18"),
+        (72, 15, 3600, "2026-12-18"),
+        (24, 15, 900, "2026-12-18"),
+        (48, 60, 3600, "2026-12-18"),
+        (47, 60, 900, "2026-12-18"),  # only the one-interval reserve adds the day
+        (22, 60, 900, "2026-12-18"),  # the reserve adds no day
+        (72, 15, 900, "2026-03-28"),  # spring DST change inside the horizon
+        (72, 15, 900, "2026-10-24"),  # autumn DST change inside the horizon
+    ],
+)
+async def test_forecast_cached_before_utc_midnight_covers_the_horizon(
+    pvforecast_instance, hours, resolution_minutes, interval_seconds, day
+):
+    """A run in the hour after UTC midnight still gets PV for its whole horizon (#1763)."""
+    pvforecast_instance.config.merge_settings_from_dict(
+        {
+            "general": {"timezone": "Europe/Berlin"},
+            "prediction": {"hours": hours},
+            "pvforecast": {"akkudoktor": {"resolution_minutes": resolution_minutes}},
+        }
+    )
+    CacheFileStore().clear(clear_all=True)
+    sent = Mock(side_effect=_openmeteo_whole_utc_days)
+
+    async def run_at(moment: DateTime) -> None:
+        with patch("pendulum.now", lambda tz=None: moment.in_timezone(tz or "Europe/Berlin")):
+            start = get_ems().set_start_datetime(
+                to_datetime(in_timezone="Europe/Berlin"), interval_seconds
+            )
+            await pvforecast_instance._update_local_data()
+            grid = build_time_grid(
+                interval_seconds=interval_seconds,
+                horizon_hours=hours,
+                tail_horizon_hours=0,
+                prediction_hours=hours,
+                start=start,
+                observation=get_ems().observation_datetime,
+            )
+            pv = await read_series(pvforecast_instance, grid, "pvforecast_ac_power", energy=True)
+            ones = np.ones(len(pv))
+            slice_forecasts(grid, pv, ones, ones, ones)
+
+    fetched = to_datetime(f"{day}T23:59:50+00:00", in_timezone="UTC")
+    with patch("akkudoktoreos.prediction.pvforecastakkudoktorlocal.requests.get", sent):
+        await run_at(fetched)
+        await run_at(fetched.add(minutes=59, seconds=59))
+
+    assert sent.call_count == 1  # the second run used the cached response
 
 
 @pytest.mark.asyncio

@@ -45,7 +45,7 @@ from pydantic import Field, PrivateAttr, field_validator, model_validator
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.measurement.measurement import MeterPeriod
-from akkudoktoreos.prediction.predictionabc import cache_request
+from akkudoktoreos.prediction.predictionabc import REQUEST_CACHE_TTL, cache_request
 from akkudoktoreos.prediction.pvforecastabc import (
     PVForecastDataRecordT,
     PVForecastProvider,
@@ -617,10 +617,14 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
         forecast_days = settings.forecast_days
         if forecast_days is None:
-            # +1 day so the last requested hour is still covered when the run starts
-            # late in the day.
+            # Open-Meteo answers whole UTC days, ending one interval before midnight, and a
+            # response is reused for REQUEST_CACHE_TTL: reserve both, plus the elapsed day.
             hours = self.config.prediction.hours or 48
-            forecast_days = min(MAX_FORECAST_DAYS, max(1, math.ceil(hours / 24) + 1))
+            reserve_hours = (
+                to_duration(REQUEST_CACHE_TTL).total_seconds() / 3600
+                + settings.resolution_minutes / 60
+            )
+            forecast_days = min(MAX_FORECAST_DAYS, math.ceil((hours + reserve_hours) / 24) + 1)
 
         past_days = settings.past_days
         if past_days is None:
