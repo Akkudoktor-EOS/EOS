@@ -7,6 +7,7 @@
 
 | Name | Environment Variable | Type | Read-Only | Default | Description |
 | ---- | -------------------- | ---- | --------- | ------- | ----------- |
+| control | `EOS_ADAPTER__CONTROL` | `ControlAdapterCommonSettings` | `rw` | `required` | Device control adapter settings. |
 | homeassistant | `EOS_ADAPTER__HOMEASSISTANT` | `HomeAssistantAdapterCommonSettings` | `rw` | `required` | Home Assistant adapter settings. |
 | nodered | `EOS_ADAPTER__NODERED` | `NodeREDAdapterCommonSettings` | `rw` | `required` | NodeRED adapter settings. |
 | provider | `EOS_ADAPTER__PROVIDER` | `Optional[list[str]]` | `rw` | `None` | List of adapter provider id(s) of provider(s) to be used. |
@@ -25,6 +26,14 @@
            "provider": [
                "HomeAssistant"
            ],
+           "control": {
+               "controllers": {},
+               "load_emr_data_keys": null,
+               "grid_export_emr_data_keys": null,
+               "grid_import_emr_data_keys": null,
+               "pv_production_emr_data_keys": null,
+               "device_measurement_data_keys": null
+           },
            "homeassistant": {
                "config_entity_ids": null,
                "load_emr_entity_ids": null,
@@ -55,6 +64,15 @@
            "provider": [
                "HomeAssistant"
            ],
+           "control": {
+               "controllers": {},
+               "load_emr_data_keys": null,
+               "grid_export_emr_data_keys": null,
+               "grid_import_emr_data_keys": null,
+               "pv_production_emr_data_keys": null,
+               "device_measurement_data_keys": null,
+               "shared_data_keys": []
+           },
            "homeassistant": {
                "config_entity_ids": null,
                "load_emr_entity_ids": null,
@@ -73,6 +91,7 @@
                "port": 1880
            },
            "providers": [
+               "Control",
                "HomeAssistant",
                "NodeRED"
            ]
@@ -232,6 +251,119 @@ E.g. solution key 'battery1_idle_op_mode' becomes the entity_id 'sensor.eos_batt
                "homeassistant_entity_ids": [],
                "eos_solution_entity_ids": [],
                "eos_device_instruction_entity_ids": []
+           }
+       }
+   }
+```
+<!-- pyml enable line-length -->
+
+### Common settings for the device control adapter
+
+<!-- pyml disable line-length -->
+:::{table} adapter::control
+:widths: 10 10 5 5 30
+:align: left
+
+| Name | Type | Read-Only | Default | Description |
+| ---- | ---- | --------- | ------- | ----------- |
+| controllers | `dict[str, Annotated[Union[akkudoktoreos.adapter.controllers.sma.smaenergymeter.SmaEnergyMeterSettings, akkudoktoreos.adapter.controllers.sma.smastpe.SmaStpeSettings, akkudoktoreos.adapter.controllers.byd.bydbatterybox.BydBatteryBoxSettings], FieldInfo(annotation=NoneType, required=True, discriminator='controller_type')]]` | `rw` | `required` | Device controller settings, keyed by device_id. |
+| device_measurement_data_keys | `Optional[dict[str, str]]` | `rw` | `None` | Measurements of devices fed by the controllers: maps the measurement key of a device (see `devices.measurement_keys`, e.g. the SoC of a battery) to the shared data key `<device_id>:<key>` of the reading. |
+| grid_export_emr_data_keys | `Optional[list[str]]` | `rw` | `None` | Shared data keys `<device_id>:<key>` of the energy meter readings of energy export to grid [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a grid export energy meter reading. |
+| grid_import_emr_data_keys | `Optional[list[str]]` | `rw` | `None` | Shared data keys `<device_id>:<key>` of the energy meter readings of energy import from grid [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a grid import energy meter reading. |
+| load_emr_data_keys | `Optional[list[str]]` | `rw` | `None` | Shared data keys `<device_id>:<key>` of the load energy meter readings [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a load energy meter reading. |
+| pv_production_emr_data_keys | `Optional[list[str]]` | `rw` | `None` | Shared data keys `<device_id>:<key>` of the PV production energy meter readings [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a PV production energy meter reading. |
+| shared_data_keys | `list[str]` | `ro` | `N/A` | Read-only: shared data keys `<device_id>:<key>` the configured controllers provide in the device control shared data store, sorted. |
+:::
+<!-- pyml enable line-length -->
+
+<!-- pyml disable no-emphasis-as-heading -->
+**Example Input**
+<!-- pyml enable no-emphasis-as-heading -->
+
+<!-- pyml disable line-length -->
+```json
+   {
+       "adapter": {
+           "control": {
+               "controllers": {
+                   "meter1": {
+                       "measurement_max_age_s": 60.0,
+                       "diagnostic_log_capacity": 0,
+                       "controller_type": "sma:energy-meter",
+                       "serial": 1900123456,
+                       "interface_ip": "0.0.0.0",
+                       "rejoin_after": 60.0
+                   }
+               },
+               "load_emr_data_keys": [
+                   "meter2:load_kwh"
+               ],
+               "grid_export_emr_data_keys": [
+                   "meter1:grid_export_kwh"
+               ],
+               "grid_import_emr_data_keys": [
+                   "meter1:grid_import_kwh"
+               ],
+               "pv_production_emr_data_keys": [
+                   "meter3:pv_production_kwh"
+               ],
+               "device_measurement_data_keys": {
+                   "battery1-soc-factor": "inverter1:bat_soc_factor"
+               }
+           }
+       }
+   }
+```
+<!-- pyml enable line-length -->
+
+<!-- pyml disable no-emphasis-as-heading -->
+**Example Output**
+<!-- pyml enable no-emphasis-as-heading -->
+
+<!-- pyml disable line-length -->
+```json
+   {
+       "adapter": {
+           "control": {
+               "controllers": {
+                   "meter1": {
+                       "measurement_max_age_s": 60.0,
+                       "diagnostic_log_capacity": 0,
+                       "controller_type": "sma:energy-meter",
+                       "serial": 1900123456,
+                       "interface_ip": "0.0.0.0",
+                       "rejoin_after": 60.0,
+                       "shared_data_keys": [
+                           "grid_import_kwh",
+                           "grid_export_kwh",
+                           "grid_import_w",
+                           "grid_export_w",
+                           "grid_net_w"
+                       ]
+                   }
+               },
+               "load_emr_data_keys": [
+                   "meter2:load_kwh"
+               ],
+               "grid_export_emr_data_keys": [
+                   "meter1:grid_export_kwh"
+               ],
+               "grid_import_emr_data_keys": [
+                   "meter1:grid_import_kwh"
+               ],
+               "pv_production_emr_data_keys": [
+                   "meter3:pv_production_kwh"
+               ],
+               "device_measurement_data_keys": {
+                   "battery1-soc-factor": "inverter1:bat_soc_factor"
+               },
+               "shared_data_keys": [
+                   "meter1:grid_export_kwh",
+                   "meter1:grid_export_w",
+                   "meter1:grid_import_kwh",
+                   "meter1:grid_import_w",
+                   "meter1:grid_net_w"
+               ]
            }
        }
    }
