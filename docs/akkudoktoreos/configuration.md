@@ -61,6 +61,25 @@ file or an environment variable still defines them. Once the configuration is sa
 longer in the file either. EOS refuses to remove a thermal zone, presence
 zone or measurement channel that a heat source, thermal zone or presence forecast needs.
 
+As a group is replaced as a whole, a client that sends a group it read earlier also removes what
+others added since. `GET /v1/config/{path}` answers an `ETag` header for the value. Send it back as
+`If-Match` with `PUT /v1/config/{path}`: if the value was changed since, EOS answers
+`412 Precondition Failed` and changes nothing. Read the value again and repeat the change. A tag
+changes with every change of the value, also of a masked secret, and is valid only while EOS
+runs. For example:
+
+1. A client reads `GET /v1/config/devices/batteries` with `ETag: "1a2b…"`.
+2. Another client adds a battery.
+3. The first client sends `PUT /v1/config/devices/batteries` with `If-Match: "1a2b…"` and gets 412;
+   the battery added by the other client stays.
+
+EOSdash adds and deletes devices and PV planes this way: it changes only the one entry in the
+group as it is at that moment. A PV plane is deleted only if it is still the one shown at that
+position. Its list, map and time window forms set the whole value only if it is still the one
+shown; otherwise they change nothing and show the value as it is.
+
+The tag of a value depends on its path, too: the same value at two paths has two tags.
+
 The former `max_grid_import_power_w` of an inverter limits the whole grid connection. If the
 inverter is replaced or removed, the limit stays as `devices.grid_connection.import_limit_w` until
 another limit is set there. Clearing it does not lift the former limit.

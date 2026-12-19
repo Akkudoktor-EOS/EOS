@@ -1449,7 +1449,7 @@
           "config"
         ],
         "summary": "Fastapi Config Put Key",
-        "description": "Update a nested key or index in the config model.\n\nArgs:\n    path (str): The nested path to the key (e.g., \"general/latitude\" or \"optimize/nested_list/0\").\n    value (Any): The new value to assign to the key or index at path.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after the update.",
+        "description": "Update a nested key or index in the config model.\n\nArgs:\n    path (str): The nested path to the key (e.g., \"general/latitude\" or \"optimize/nested_list/0\").\n    value (Any): The new value to assign to the key or index at path.\n    if_match (Optional[str]): Entity tag of the value as read, see ``GET /v1/config/{path}``.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after the update.",
         "operationId": "fastapi_config_put_key_v1_config__path__put",
         "parameters": [
           {
@@ -1462,6 +1462,24 @@
               "title": "Path"
             },
             "description": "The nested path to the configuration key (e.g., general/latitude)."
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ETag of GET /v1/config/{path}: 412 if the value changed since.",
+              "title": "If-Match"
+            },
+            "description": "ETag of GET /v1/config/{path}: 412 if the value changed since."
           }
         ],
         "requestBody": {
@@ -1491,6 +1509,12 @@
               }
             }
           },
+          "412": {
+            "description": "The value was changed since it was read: nothing was changed.",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1508,7 +1532,7 @@
           "config"
         ],
         "summary": "Fastapi Config Get Key",
-        "description": "Get the value of a nested key or index with credentials masked as ``***``.\n\nArgs:\n    path (str): The nested path to the key (e.g., \"general/latitude\" or \"optimize/nested_list/0\").\n\nReturns:\n    value (Any): The value of the selected nested key.",
+        "description": "Get the value of a nested key or index with credentials masked as ``***``.\n\nArgs:\n    path (str): The nested path to the key (e.g., \"general/latitude\" or \"optimize/nested_list/0\").\n\nReturns:\n    value (Any): The value of the selected nested key. Its ``ETag`` header is the precondition\n        for changing it only if nobody else did meanwhile, see ``PUT /v1/config/{path}``.",
         "operationId": "fastapi_config_get_key_v1_config__path__get",
         "parameters": [
           {
@@ -1529,6 +1553,14 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "Tag of the value, for If-Match of PUT /v1/config/{path}.",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },

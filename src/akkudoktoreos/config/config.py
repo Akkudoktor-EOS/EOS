@@ -16,9 +16,20 @@ import shutil
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Callable, ClassVar, Optional, Type, TypeVar, Union, cast
+from typing import (
+    Any,
+    Callable,
+    ClassVar,
+    Iterator,
+    Optional,
+    Type,
+    TypeVar,
+    Union,
+    cast,
+)
 
 import pendulum
 import pydantic_settings
@@ -215,6 +226,17 @@ def _one_at_a_time(method: _Method) -> _Method:
             return method(*args, **kwargs)
 
     return cast(_Method, locked)
+
+
+@contextmanager
+def configuration_change() -> Iterator[None]:
+    """Change the configuration without another thread changing or saving it meanwhile.
+
+    Lets a check of the current configuration and the change that depends on it run as one, e.g.
+    a REST precondition. The lock is reentrant: the changes inside take it again.
+    """
+    with _settings_lock:
+        yield
 
 
 # Path of a setting, e.g. ("devices", "batteries")
