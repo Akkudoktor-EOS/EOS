@@ -23,6 +23,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
   it answered 404.
 
+### Configuration
+
+- The migration of a configuration file no longer stops when a device or thermal zone is stored
+  under another key than its `device_id` (`zone_id`), e.g. a battery `"Sungrow SBR096"` with the
+  `device_id` `"battery1"`. Before, EOS kept the file and did not plan. The entry moves to the key
+  of its id and the log names it, because other settings, e.g. `battery_id` of an inverter, refer
+  to the id. Home Assistant config paths with the old key follow. Two entries with the same id
+  still stop the migration, and the message names both.
+
 ## 0.4.1
 
 - **Removed devices stay removed.** Devices left out of a group set with
