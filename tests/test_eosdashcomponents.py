@@ -28,6 +28,16 @@ class TestTimeWindowLanguage:
         assert "Zeitfenster hinzufügen" in html
         assert 'value="0"' in html
 
+    @pytest.mark.parametrize(("language", "word"), [("en", "or  until"), ("de", "oder  bis")])
+    def test_time_window_summary(self, language, word):
+        value = '[{"start_time":"08:00","duration":"1 hour","end_time":"09:00"}]'
+        token = LANGUAGE.set(language)
+        try:
+            html = to_xml(make_config_update_time_windows_windows_form()("prices.windows", value))
+        finally:
+            LANGUAGE.reset(token)
+        assert f"08:00  ·  +1 hour  {word} 09:00" in html
+
 
 class TestStatusMessages:
     """Status messages use the colors of the EOSdash theme, readable in light and dark mode."""
