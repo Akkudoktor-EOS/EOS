@@ -512,12 +512,29 @@ class TestChecks:
             )
 
     def test_homeassistant_outside_of_addon(self, config):
-        """The adapter cannot reach Home Assistant outside of an add-on."""
+        """Outside of an add-on the adapter needs base_url and token."""
         set_value(config, "adapter.provider", ["HomeAssistant"])
         set_value(config, "adapter.homeassistant.device_instruction_entity_ids", ["x"])
         todo = check_homeassistant(config, addon=False)
         assert len(todo) == 1
-        assert "add-on" in todo[0]
+        assert "adapter.homeassistant.base_url" in todo[0]
+
+    def test_homeassistant_base_url_without_token(self, config):
+        """A base_url without a token is reported, also in an add-on."""
+        set_value(config, "adapter.provider", ["HomeAssistant"])
+        set_value(config, "adapter.homeassistant.device_instruction_entity_ids", ["x"])
+        set_value(config, "adapter.homeassistant.base_url", "http://homeassistant.local:8123")
+        todo = check_homeassistant(config, addon=True)
+        assert len(todo) == 1
+        assert "adapter.homeassistant.token" in todo[0]
+
+    def test_homeassistant_base_url_and_token(self, config):
+        """With base_url and token the adapter reaches Home Assistant outside of an add-on."""
+        set_value(config, "adapter.provider", ["HomeAssistant"])
+        set_value(config, "adapter.homeassistant.device_instruction_entity_ids", ["x"])
+        set_value(config, "adapter.homeassistant.base_url", "http://homeassistant.local:8123")
+        set_value(config, "adapter.homeassistant.token", "secret")
+        assert check_homeassistant(config, addon=False) == []
 
     def test_checks_do_not_change_the_configuration(self, config):
         before = json.dumps(config, sort_keys=True)
