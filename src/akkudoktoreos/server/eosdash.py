@@ -31,6 +31,12 @@ from akkudoktoreos.server.dash.context import (
     display_parameters,
     safe_asset_path,
 )
+from akkudoktoreos.server.dash.control import (
+    Control,
+    DiagnosticsPartial,
+    EventsPartial,
+    StatusPartial,
+)
 from akkudoktoreos.server.dash.footer import Footer
 from akkudoktoreos.server.dash.plan import Plan
 from akkudoktoreos.server.dash.prediction import Prediction
@@ -301,6 +307,7 @@ def get_eosdash(request: Request):  # type: ignore
                 "Prediction": "/eosdash/prediction",
                 "Config": "/eosdash/configuration",
                 "Profiles": "/eosdash/profile",
+                "Control": "/eosdash/control",
                 "Setup": "/eosdash/wizard",
                 "Admin": "/eosdash/admin",
                 "About": "/eosdash/about",
@@ -379,21 +386,26 @@ def get_eosdash_configuration_options(  # type: ignore
 
 
 @app.get("/eosdash/configuration")
-def get_eosdash_configuration(request: Request, search: str = "", dark: str = "") -> Div:
+def get_eosdash_configuration(
+    request: Request, search: str = "", dark: str = "", open: str = ""
+) -> Div:
     """Serve the EOSdash Config page.
 
-    The route gives only the search text and the dark mode to the page.
-    Then a GET request cannot change a configuration value.
+    The route gives only the search text, the value to show expanded and the dark mode to the
+    page (e.g. ``?search=latitude`` as sent by the search box, or
+    ``?open=adapter.control.controllers.inverter1`` from a link). Then a GET request cannot
+    change a configuration value.
 
     Args:
         request (Request): The incoming FastHTML request.
         search (str): The text of the search box. An empty text shows all cards.
         dark (str): "true" when the browser is in dark mode.
+        open (str): Configuration value or map entry to show expanded.
 
     Returns:
         Div: The Config page component.
     """
-    return Configuration(*eos_server(), {"search": search, "dark": dark})
+    return Configuration(*eos_server(), {"search": search, "dark": dark, "open": open})
 
 
 @app.put("/eosdash/configuration")
@@ -509,6 +521,76 @@ def post_eosdash_plan(request: Request, data: dict):  # type: ignore
         Plan: The Plan page component.
     """
     return Plan(*eos_server(), data)
+
+
+@app.get("/eosdash/control")
+def get_eosdash_control(request: Request, data: dict):  # type: ignore
+    """Serve the EOSdash Control page.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Optional query data (selected ``device_id``, dark mode).
+
+    Returns:
+        Control: The Control page component.
+    """
+    return Control(*eos_server(), data)
+
+
+@app.post("/eosdash/control")
+def post_eosdash_control(request: Request, data: dict):  # type: ignore
+    """Serve the EOSdash Control page for the selected device controller.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): User-submitted data (selected ``device_id``, dark mode).
+
+    Returns:
+        Control: The Control page component.
+    """
+    return Control(*eos_server(), data)
+
+
+@app.get("/eosdash/control/status")
+def get_eosdash_control_status(request: Request, data: dict):  # type: ignore
+    """Serve the status of one device controller (polled by the Control page).
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Query data with the ``device_id``.
+
+    Returns:
+        StatusPartial: The status content.
+    """
+    return StatusPartial(*eos_server(), data)
+
+
+@app.get("/eosdash/control/diagnostics")
+def get_eosdash_control_diagnostics(request: Request, data: dict):  # type: ignore
+    """Serve the diagnostic graphs of one device controller (polled by the Control page).
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Query data with the ``device_id`` and dark mode.
+
+    Returns:
+        DiagnosticsPartial: The diagnostic graphs.
+    """
+    return DiagnosticsPartial(*eos_server(), data)
+
+
+@app.get("/eosdash/control/events")
+def get_eosdash_control_events(request: Request, data: dict):  # type: ignore
+    """Serve the raw diagnostic events of one device controller (polled by the Control page).
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Query data with the ``device_id``.
+
+    Returns:
+        EventsPartial: The events table.
+    """
+    return EventsPartial(*eos_server(), data)
 
 
 @app.get("/eosdash/prediction")

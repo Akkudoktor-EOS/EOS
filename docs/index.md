@@ -43,6 +43,7 @@ akkudoktoreos/smalldevices.md
 develop/revert.md
 akkudoktoreos/adapter/adapterhomeassistant.md
 akkudoktoreos/adapter/adapternodered.md
+akkudoktoreos/adapter/adaptercontrol.md
 
 ```
 
@@ -77,6 +78,7 @@ develop/develop.md
 develop/ai.md
 develop/release.md
 develop/async.md
+develop/adaptcontrol.md
 adr/index.md
 develop/CHANGELOG.md
 

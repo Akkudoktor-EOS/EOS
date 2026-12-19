@@ -8,9 +8,221 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612161731263021"
+    "version": "v0.4.1.dev2612181970798239"
   },
   "paths": {
+    "/v1/control": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Controllers",
+        "description": "Return the configured device controllers with their state, sorted by device id.",
+        "operationId": "get_controllers_v1_control_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ControllerSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Get Controllers V1 Control Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/control/{device_id}/status": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Controller Status",
+        "description": "Return the status of a device controller: state, active command, readings, settings.\n\nRaises:\n    EOSProblem: 404 if no controller with this device id is configured.",
+        "operationId": "get_controller_status_v1_control__device_id__status_get",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Device id of the controller, e.g. 'inverter1'.",
+              "title": "Device Id"
+            },
+            "description": "Device id of the controller, e.g. 'inverter1'."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControllerStatusView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/control/{device_id}/diagnostics": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Controller Diagnostics",
+        "description": "Return the diagnostic series and suggested graphs of a device controller.\n\nThe series are collected while the diagnostic log of the controller is enabled and\nsurvive controller restarts. Pass the ``last_seq`` of the previous view as ``since_seq``\nto get new points only.\n\nRaises:\n    EOSProblem: 404 if no controller with this device id is configured.",
+        "operationId": "get_controller_diagnostics_v1_control__device_id__diagnostics_get",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Device id of the controller, e.g. 'inverter1'.",
+              "title": "Device Id"
+            },
+            "description": "Device id of the controller, e.g. 'inverter1'."
+          },
+          {
+            "name": "since_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Return diagnostic data after this sequence number.",
+              "title": "Since Seq"
+            },
+            "description": "Return diagnostic data after this sequence number."
+          },
+          {
+            "name": "max_points",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "description": "Maximum number of diagnostic points to return.",
+              "default": 500,
+              "title": "Max Points"
+            },
+            "description": "Maximum number of diagnostic points to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/control/{device_id}/events": {
+      "get": {
+        "tags": [
+          "control"
+        ],
+        "summary": "Get Controller Events",
+        "description": "Return the last raw events of the diagnostic log of a device controller, newest first.\n\nEmpty while the diagnostic log is off.\n\nRaises:\n    EOSProblem: 404 if no controller with this device id is configured.",
+        "operationId": "get_controller_events_v1_control__device_id__events_get",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Device id of the controller, e.g. 'inverter1'.",
+              "title": "Device Id"
+            },
+            "description": "Device id of the controller, e.g. 'inverter1'."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "description": "Maximum number of events to return.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Maximum number of events to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DiagnosticEvent"
+                  },
+                  "title": "Response Get Controller Events V1 Control  Device Id  Events Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/measurement/battery-capacity/{battery_id}": {
       "post": {
         "tags": [
@@ -3994,10 +4206,15 @@
                 "HomeAssistant"
               ],
               [
+                "Control",
                 "HomeAssistant",
                 "NodeRED"
               ]
             ]
+          },
+          "control": {
+            "$ref": "#/components/schemas/ControlAdapterCommonSettings-Input",
+            "description": "Device control adapter settings."
           },
           "homeassistant": {
             "$ref": "#/components/schemas/HomeAssistantAdapterCommonSettings-Input",
@@ -4033,10 +4250,15 @@
                 "HomeAssistant"
               ],
               [
+                "Control",
                 "HomeAssistant",
                 "NodeRED"
               ]
             ]
+          },
+          "control": {
+            "$ref": "#/components/schemas/ControlAdapterCommonSettings-Output",
+            "description": "Device control adapter settings."
           },
           "homeassistant": {
             "$ref": "#/components/schemas/HomeAssistantAdapterCommonSettings-Output",
@@ -5796,6 +6018,280 @@
         "title": "BlockedInterval",
         "description": "A period in which a heat source must not run (a block by the user or the grid operator).\n\nA time without timezone is local time of the configured location (``general.timezone``)."
       },
+      "BydBatteryBoxSettings-Input": {
+        "properties": {
+          "measurement_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Measurement Max Age S",
+            "description": "Maximum age in seconds of a reading of this controller to be written to the measurement store (see `adapter.control.*_data_keys`). Older values are skipped.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "diagnostic_log_capacity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Diagnostic Log Capacity",
+            "description": "Maximum number of controller diagnostic events retained in memory. Zero disables diagnostic collection.",
+            "default": 0,
+            "examples": [
+              0,
+              500
+            ]
+          },
+          "controller_type": {
+            "type": "string",
+            "const": "byd:battery-box-premium",
+            "title": "Controller Type",
+            "description": "Controller type: selects the device and the settings of the controller.",
+            "examples": [
+              "byd:battery-box-premium"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "title": "Host",
+            "description": "Host name or IP address of the battery management unit (BMU). Its fixed Ethernet address is 192.168.16.254; EOS needs a route to 192.168.16.0/24 or a forwarded address.",
+            "examples": [
+              "192.168.16.254"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "description": "TCP port of the BMU (Modbus RTU over TCP).",
+            "default": 8080,
+            "examples": [
+              8080
+            ]
+          },
+          "unit_id": {
+            "type": "integer",
+            "maximum": 255.0,
+            "minimum": 0.0,
+            "title": "Unit Id",
+            "description": "Modbus unit id of the BMU.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Timeout S",
+            "description": "Timeout of one Modbus transaction and of a mailbox request [s].",
+            "default": 5.0,
+            "examples": [
+              5.0
+            ]
+          },
+          "status_interval_s": {
+            "type": "number",
+            "minimum": 10.0,
+            "title": "Status Interval S",
+            "description": "Seconds between two reads of the BMU status.",
+            "default": 30.0,
+            "examples": [
+              30.0
+            ]
+          },
+          "bms_info_interval_s": {
+            "type": "number",
+            "minimum": 60.0,
+            "title": "Bms Info Interval S",
+            "description": "Seconds between two requests of the BMS information (cells, warnings, faults) of a tower.",
+            "default": 600.0,
+            "examples": [
+              600.0
+            ]
+          },
+          "event_log_interval_s": {
+            "type": "number",
+            "minimum": 120.0,
+            "title": "Event Log Interval S",
+            "description": "Seconds between two requests of the newest event log page of the BMU and of each tower. The event log is only read while the diagnostic log is enabled.",
+            "default": 600.0,
+            "examples": [
+              600.0
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "HVS",
+                  "HVM",
+                  "HVL"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model",
+            "description": "Model of the towers. Empty: detected from the cell count (32 cells per module: HVS, 16: HVM), else from the BMU configuration, which is not always right.",
+            "examples": [
+              null,
+              "HVS"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "controller_type",
+          "host"
+        ],
+        "title": "BydBatteryBoxSettings",
+        "description": "Settings of the BYD Battery-Box Premium (HVS, HVM, HVL) monitor."
+      },
+      "BydBatteryBoxSettings-Output": {
+        "properties": {
+          "measurement_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Measurement Max Age S",
+            "description": "Maximum age in seconds of a reading of this controller to be written to the measurement store (see `adapter.control.*_data_keys`). Older values are skipped.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "diagnostic_log_capacity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Diagnostic Log Capacity",
+            "description": "Maximum number of controller diagnostic events retained in memory. Zero disables diagnostic collection.",
+            "default": 0,
+            "examples": [
+              0,
+              500
+            ]
+          },
+          "controller_type": {
+            "type": "string",
+            "const": "byd:battery-box-premium",
+            "title": "Controller Type",
+            "description": "Controller type: selects the device and the settings of the controller.",
+            "examples": [
+              "byd:battery-box-premium"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "title": "Host",
+            "description": "Host name or IP address of the battery management unit (BMU). Its fixed Ethernet address is 192.168.16.254; EOS needs a route to 192.168.16.0/24 or a forwarded address.",
+            "examples": [
+              "192.168.16.254"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "description": "TCP port of the BMU (Modbus RTU over TCP).",
+            "default": 8080,
+            "examples": [
+              8080
+            ]
+          },
+          "unit_id": {
+            "type": "integer",
+            "maximum": 255.0,
+            "minimum": 0.0,
+            "title": "Unit Id",
+            "description": "Modbus unit id of the BMU.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Timeout S",
+            "description": "Timeout of one Modbus transaction and of a mailbox request [s].",
+            "default": 5.0,
+            "examples": [
+              5.0
+            ]
+          },
+          "status_interval_s": {
+            "type": "number",
+            "minimum": 10.0,
+            "title": "Status Interval S",
+            "description": "Seconds between two reads of the BMU status.",
+            "default": 30.0,
+            "examples": [
+              30.0
+            ]
+          },
+          "bms_info_interval_s": {
+            "type": "number",
+            "minimum": 60.0,
+            "title": "Bms Info Interval S",
+            "description": "Seconds between two requests of the BMS information (cells, warnings, faults) of a tower.",
+            "default": 600.0,
+            "examples": [
+              600.0
+            ]
+          },
+          "event_log_interval_s": {
+            "type": "number",
+            "minimum": 120.0,
+            "title": "Event Log Interval S",
+            "description": "Seconds between two requests of the newest event log page of the BMU and of each tower. The event log is only read while the diagnostic log is enabled.",
+            "default": 600.0,
+            "examples": [
+              600.0
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "HVS",
+                  "HVM",
+                  "HVL"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model",
+            "description": "Model of the towers. Empty: detected from the cell count (32 cells per module: HVS, 16: HVM), else from the BMU configuration, which is not always right.",
+            "examples": [
+              null,
+              "HVS"
+            ]
+          },
+          "shared_data_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shared Data Keys",
+            "description": "Read-only: key suffixes (without the '<device_id>:' prefix) this controller provides in the device control shared data store.",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "controller_type",
+          "host",
+          "shared_data_keys"
+        ],
+        "title": "BydBatteryBoxSettings",
+        "description": "Settings of the BYD Battery-Box Premium (HVS, HVM, HVL) monitor."
+      },
       "CacheCommonSettings": {
         "properties": {
           "subpath": {
@@ -7370,6 +7866,514 @@
         "title": "ConsumerScheduleMode",
         "description": "Schedule mode of a flexible consumer (home appliance).\n\nDetermines how often a consumer's load profile is scheduled within the\noptimization horizon.\n\nModes\n-----\n- ONCE:\n    The consumer runs exactly once somewhere within the optimization\n    horizon (\"fire and forget\"). The optimizer picks the start.\n\n- DAILY:\n    The consumer runs once per local calendar day, but only on days for\n    which at least one complete, allowed run still fits into the remaining\n    horizon. The optimizer picks one start per eligible day."
       },
+      "ControlAdapterCommonSettings-Input": {
+        "properties": {
+          "controllers": {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SmaEnergyMeterSettings-Input"
+                },
+                {
+                  "$ref": "#/components/schemas/SmaStpeSettings-Input"
+                },
+                {
+                  "$ref": "#/components/schemas/BydBatteryBoxSettings-Input"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "controller_type",
+                "mapping": {
+                  "byd:battery-box-premium": "#/components/schemas/BydBatteryBoxSettings-Input",
+                  "sma:energy-meter": "#/components/schemas/SmaEnergyMeterSettings-Input",
+                  "sma:sunny-tripower-smart-energy": "#/components/schemas/SmaStpeSettings-Input"
+                }
+              }
+            },
+            "type": "object",
+            "title": "Controllers",
+            "description": "Device controller settings, keyed by device_id.",
+            "examples": [
+              {
+                "meter1": {
+                  "controller_type": "sma:energy-meter",
+                  "serial": 1900123456
+                }
+              }
+            ]
+          },
+          "load_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the load energy meter readings [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a load energy meter reading.",
+            "examples": [
+              [
+                "meter2:load_kwh"
+              ]
+            ]
+          },
+          "grid_export_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Export Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the energy meter readings of energy export to grid [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a grid export energy meter reading.",
+            "examples": [
+              [
+                "meter1:grid_export_kwh"
+              ]
+            ]
+          },
+          "grid_import_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Import Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the energy meter readings of energy import from grid [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a grid import energy meter reading.",
+            "examples": [
+              [
+                "meter1:grid_import_kwh"
+              ]
+            ]
+          },
+          "pv_production_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pv Production Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the PV production energy meter readings [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a PV production energy meter reading.",
+            "examples": [
+              [
+                "meter3:pv_production_kwh"
+              ]
+            ]
+          },
+          "device_measurement_data_keys": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Measurement Data Keys",
+            "description": "Measurements of devices fed by the controllers: maps the measurement key of a device (see `devices.measurement_keys`, e.g. the SoC of a battery) to the shared data key `<device_id>:<key>` of the reading.",
+            "examples": [
+              {
+                "battery1-soc-factor": "inverter1:bat_soc_factor"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "ControlAdapterCommonSettings",
+        "description": "Common settings for the device control adapter."
+      },
+      "ControlAdapterCommonSettings-Output": {
+        "properties": {
+          "controllers": {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SmaEnergyMeterSettings-Output"
+                },
+                {
+                  "$ref": "#/components/schemas/SmaStpeSettings-Output"
+                },
+                {
+                  "$ref": "#/components/schemas/BydBatteryBoxSettings-Output"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "controller_type",
+                "mapping": {
+                  "byd:battery-box-premium": "#/components/schemas/BydBatteryBoxSettings-Output",
+                  "sma:energy-meter": "#/components/schemas/SmaEnergyMeterSettings-Output",
+                  "sma:sunny-tripower-smart-energy": "#/components/schemas/SmaStpeSettings-Output"
+                }
+              }
+            },
+            "type": "object",
+            "title": "Controllers",
+            "description": "Device controller settings, keyed by device_id.",
+            "examples": [
+              {
+                "meter1": {
+                  "controller_type": "sma:energy-meter",
+                  "serial": 1900123456
+                }
+              }
+            ]
+          },
+          "load_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the load energy meter readings [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a load energy meter reading.",
+            "examples": [
+              [
+                "meter2:load_kwh"
+              ]
+            ]
+          },
+          "grid_export_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Export Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the energy meter readings of energy export to grid [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a grid export energy meter reading.",
+            "examples": [
+              [
+                "meter1:grid_export_kwh"
+              ]
+            ]
+          },
+          "grid_import_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Import Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the energy meter readings of energy import from grid [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a grid import energy meter reading.",
+            "examples": [
+              [
+                "meter1:grid_import_kwh"
+              ]
+            ]
+          },
+          "pv_production_emr_data_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pv Production Emr Data Keys",
+            "description": "Shared data keys `<device_id>:<key>` of the PV production energy meter readings [kWh] the controllers provide. Each is stored as measurement `<device_id>_<key>` and counts as a PV production energy meter reading.",
+            "examples": [
+              [
+                "meter3:pv_production_kwh"
+              ]
+            ]
+          },
+          "device_measurement_data_keys": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Measurement Data Keys",
+            "description": "Measurements of devices fed by the controllers: maps the measurement key of a device (see `devices.measurement_keys`, e.g. the SoC of a battery) to the shared data key `<device_id>:<key>` of the reading.",
+            "examples": [
+              {
+                "battery1-soc-factor": "inverter1:bat_soc_factor"
+              }
+            ]
+          },
+          "shared_data_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shared Data Keys",
+            "description": "Read-only: shared data keys `<device_id>:<key>` the configured controllers provide in the device control shared data store, sorted.",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "shared_data_keys"
+        ],
+        "title": "ControlAdapterCommonSettings",
+        "description": "Common settings for the device control adapter."
+      },
+      "ControlCommandView": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Label of the command, e.g. the operation mode."
+          },
+          "date_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Date Time",
+            "description": "Start of the command."
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until",
+            "description": "End of the command; None: until the next command."
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload",
+            "description": "Controller specific fields of the command, e.g. 'mode' and 'operation_factor'."
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "date_time"
+        ],
+        "title": "ControlCommandView",
+        "description": "Command a controller executes."
+      },
+      "ControllerStatusView": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id",
+            "description": "Device id of the controller."
+          },
+          "controller_type": {
+            "type": "string",
+            "title": "Controller Type",
+            "description": "Controller type, e.g. 'sma:energy-meter'."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "start_failed",
+              "stopped"
+            ],
+            "title": "State",
+            "description": "'running': started; 'start_failed': the last start failed (see 'error'); 'stopped': not running, e.g. until the next start after a reconfiguration."
+          },
+          "connected": {
+            "type": "boolean",
+            "title": "Connected",
+            "description": "Whether the device is connected.",
+            "default": false
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Start error, or the last error of the running controller."
+          },
+          "status_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Time",
+            "description": "Time of the last status of the running controller."
+          },
+          "diagnostics_enabled": {
+            "type": "boolean",
+            "title": "Diagnostics Enabled",
+            "description": "Whether diagnostic series and events are collected (log capacity > 0)."
+          },
+          "settings_pending": {
+            "type": "boolean",
+            "title": "Settings Pending",
+            "description": "Whether the configured settings differ from the ones the running controller uses. While the Control adapter is enabled, they are applied when the controller is restarted: right after a change of a setting by PUT /v1/config/{path} (as the Config tab does), otherwise (e.g. after the whole configuration was replaced or reverted) at the next energy management run.",
+            "default": false
+          },
+          "active_command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ControlCommandView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Command in effect; None: no command (safe state)."
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data",
+            "description": "Readings the controller published last."
+          },
+          "settings": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Settings",
+            "description": "Settings of the controller."
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_id",
+          "controller_type",
+          "state",
+          "diagnostics_enabled"
+        ],
+        "title": "ControllerStatusView",
+        "description": "Status of one device controller."
+      },
+      "ControllerSummary": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id",
+            "description": "Device id of the controller."
+          },
+          "controller_type": {
+            "type": "string",
+            "title": "Controller Type",
+            "description": "Controller type, e.g. 'sma:energy-meter'."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "start_failed",
+              "stopped"
+            ],
+            "title": "State",
+            "description": "'running': started; 'start_failed': the last start failed (see 'error'); 'stopped': not running, e.g. until the next start after a reconfiguration."
+          },
+          "connected": {
+            "type": "boolean",
+            "title": "Connected",
+            "description": "Whether the device is connected.",
+            "default": false
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Start error, or the last error of the running controller."
+          },
+          "status_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Time",
+            "description": "Time of the last status of the running controller."
+          },
+          "diagnostics_enabled": {
+            "type": "boolean",
+            "title": "Diagnostics Enabled",
+            "description": "Whether diagnostic series and events are collected (log capacity > 0)."
+          },
+          "settings_pending": {
+            "type": "boolean",
+            "title": "Settings Pending",
+            "description": "Whether the configured settings differ from the ones the running controller uses. While the Control adapter is enabled, they are applied when the controller is restarted: right after a change of a setting by PUT /v1/config/{path} (as the Config tab does), otherwise (e.g. after the whole configuration was replaced or reverted) at the next energy management run.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_id",
+          "controller_type",
+          "state",
+          "diagnostics_enabled"
+        ],
+        "title": "ControllerSummary",
+        "description": "State of one configured device controller."
+      },
       "CycleTimeWindowSequence-Input": {
         "properties": {
           "windows": {
@@ -8192,6 +9196,173 @@
         ],
         "title": "DevicesCommonSettings",
         "description": "Configuration for all controllable devices in the simulation.\n\nEvery device collection is a ``dict[str, <Settings>]`` keyed by\n``device_id``.  This makes config paths stable regardless of\ndeclaration order and lets each device settings class build its own\nconfig path from ``self.device_id`` without needing an external index."
+      },
+      "DiagnosticEvent": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq",
+            "description": "Sequence number in the diagnostic log."
+          },
+          "date_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Date Time",
+            "description": "Time of the event."
+          },
+          "event": {
+            "type": "string",
+            "title": "Event",
+            "description": "Event name, e.g. 'register_write'."
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data",
+            "description": "Event data."
+          }
+        },
+        "type": "object",
+        "required": [
+          "seq",
+          "date_time",
+          "event"
+        ],
+        "title": "DiagnosticEvent",
+        "description": "One raw event of the diagnostic log of a controller."
+      },
+      "DiagnosticGraph": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "numeric",
+              "state",
+              "profile",
+              "heatmap"
+            ],
+            "title": "Kind"
+          },
+          "series": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Series",
+            "description": "Keys into DiagnosticView.series (numeric, state) or DiagnosticView.vectors (profile, heatmap)."
+          },
+          "index_label": {
+            "type": "string",
+            "title": "Index Label",
+            "description": "Name of the numbered elements of vector series (profile and heatmap), e.g. 'Cell'.",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "unit",
+          "kind",
+          "series"
+        ],
+        "title": "DiagnosticGraph",
+        "description": "A suggested graph: series that belong together."
+      },
+      "DiagnosticVectorSeries": {
+        "properties": {
+          "date_time": {
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "type": "array",
+            "title": "Date Time",
+            "description": "Time of each point."
+          },
+          "values": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Values",
+            "description": "Element values of each point, None for a missing value."
+          }
+        },
+        "type": "object",
+        "required": [
+          "date_time",
+          "values"
+        ],
+        "title": "DiagnosticVectorSeries",
+        "description": "Points of a vector series: all element values per point, element 1 first."
+      },
+      "DiagnosticView": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id",
+            "default": ""
+          },
+          "last_seq": {
+            "type": "integer",
+            "title": "Last Seq",
+            "description": "Pass as since_seq on the next call for new points only."
+          },
+          "reset": {
+            "type": "boolean",
+            "title": "Reset",
+            "description": "The requested since_seq is ahead of the log (restart): drop what you have.",
+            "default": false
+          },
+          "graphs": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticGraph"
+            },
+            "type": "array",
+            "title": "Graphs"
+          },
+          "series": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PydanticDateTimeSeries"
+            },
+            "type": "object",
+            "title": "Series"
+          },
+          "vectors": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DiagnosticVectorSeries"
+            },
+            "type": "object",
+            "title": "Vectors",
+            "description": "Vector series, e.g. the voltages of all cells."
+          }
+        },
+        "type": "object",
+        "required": [
+          "last_seq",
+          "graphs",
+          "series"
+        ],
+        "title": "DiagnosticView",
+        "description": "Device independent view of the control operation for graphs.\n\nThe series hold the points newer than the requested sequence number. numeric series have\ndtype float64, state series bool or object, the index is timezone aware."
       },
       "DirectDistributionSettings": {
         "properties": {
@@ -14473,7 +15644,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional household energy balance definition.",
+            "description": "Optional household energy balance definition. The input keys are measurement keys: of `measurement.keys`, of the devices (`devices.measurement_keys`) or energy meter readings of device controllers (`adapter.control.*_emr_data_keys`, stored as `<device_id>_<key>`).",
             "examples": [
               null
             ]
@@ -14624,7 +15795,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional household energy balance definition.",
+            "description": "Optional household energy balance definition. The input keys are measurement keys: of `measurement.keys`, of the devices (`devices.measurement_keys`) or energy meter readings of device controllers (`adapter.control.*_emr_data_keys`, stored as `<device_id>_<key>`).",
             "examples": [
               null
             ]
@@ -16158,7 +17329,7 @@
           "snow_feedback_enabled": {
             "type": "boolean",
             "title": "Snow Feedback Enabled",
-            "description": "Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys`. Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings.",
+            "description": "Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys` (or `adapter.control.pv_production_emr_data_keys`). Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings.",
             "default": true,
             "examples": [
               true
@@ -16577,7 +17748,7 @@
           "calibration_enabled": {
             "type": "boolean",
             "title": "Calibration Enabled",
-            "description": "Correct systematic model error against measured PV production. Requires `measurement.pv_production_emr_keys` to be configured and fed. Fits a global scale factor plus per-solar-azimuth factors, which is what catches near-field shading the horizon profile misses.",
+            "description": "Correct systematic model error against measured PV production. Requires `measurement.pv_production_emr_keys` (or `adapter.control.pv_production_emr_data_keys`) to be configured and fed. Fits a global scale factor plus per-solar-azimuth factors, which is what catches near-field shading the horizon profile misses.",
             "default": false,
             "examples": [
               true
@@ -16730,7 +17901,7 @@
           "snow_feedback_enabled": {
             "type": "boolean",
             "title": "Snow Feedback Enabled",
-            "description": "Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys`. Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings.",
+            "description": "Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys` (or `adapter.control.pv_production_emr_data_keys`). Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings.",
             "default": true,
             "examples": [
               true
@@ -18686,6 +19857,520 @@
         "type": "object",
         "title": "SettingsEOS",
         "description": "Settings for all EOS.\n\nOnly used to update the configuration with specific settings."
+      },
+      "SmaEnergyMeterSettings-Input": {
+        "properties": {
+          "measurement_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Measurement Max Age S",
+            "description": "Maximum age in seconds of a reading of this controller to be written to the measurement store (see `adapter.control.*_data_keys`). Older values are skipped.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "diagnostic_log_capacity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Diagnostic Log Capacity",
+            "description": "Maximum number of controller diagnostic events retained in memory. Zero disables diagnostic collection.",
+            "default": 0,
+            "examples": [
+              0,
+              500
+            ]
+          },
+          "controller_type": {
+            "type": "string",
+            "const": "sma:energy-meter",
+            "title": "Controller Type",
+            "description": "Controller type: selects the device and the settings of the controller.",
+            "examples": [
+              "sma:energy-meter"
+            ]
+          },
+          "serial": {
+            "type": "integer",
+            "title": "Serial",
+            "description": "Serial number of the SMA Energy Meter. Telegrams of other meters are ignored.",
+            "examples": [
+              1900123456
+            ]
+          },
+          "interface_ip": {
+            "type": "string",
+            "title": "Interface Ip",
+            "description": "Local IPv4 address of the network interface that joins the Speedwire multicast group. 0.0.0.0 selects the default interface of the operating system.",
+            "default": "0.0.0.0",
+            "examples": [
+              "0.0.0.0",
+              "192.168.1.10"
+            ]
+          },
+          "rejoin_after": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Rejoin After",
+            "description": "Seconds without any telegram after which the multicast group is re-joined.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "controller_type",
+          "serial"
+        ],
+        "title": "SmaEnergyMeterSettings",
+        "description": "Settings of the SMA Energy Meter controller."
+      },
+      "SmaEnergyMeterSettings-Output": {
+        "properties": {
+          "measurement_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Measurement Max Age S",
+            "description": "Maximum age in seconds of a reading of this controller to be written to the measurement store (see `adapter.control.*_data_keys`). Older values are skipped.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "diagnostic_log_capacity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Diagnostic Log Capacity",
+            "description": "Maximum number of controller diagnostic events retained in memory. Zero disables diagnostic collection.",
+            "default": 0,
+            "examples": [
+              0,
+              500
+            ]
+          },
+          "controller_type": {
+            "type": "string",
+            "const": "sma:energy-meter",
+            "title": "Controller Type",
+            "description": "Controller type: selects the device and the settings of the controller.",
+            "examples": [
+              "sma:energy-meter"
+            ]
+          },
+          "serial": {
+            "type": "integer",
+            "title": "Serial",
+            "description": "Serial number of the SMA Energy Meter. Telegrams of other meters are ignored.",
+            "examples": [
+              1900123456
+            ]
+          },
+          "interface_ip": {
+            "type": "string",
+            "title": "Interface Ip",
+            "description": "Local IPv4 address of the network interface that joins the Speedwire multicast group. 0.0.0.0 selects the default interface of the operating system.",
+            "default": "0.0.0.0",
+            "examples": [
+              "0.0.0.0",
+              "192.168.1.10"
+            ]
+          },
+          "rejoin_after": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Rejoin After",
+            "description": "Seconds without any telegram after which the multicast group is re-joined.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "shared_data_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shared Data Keys",
+            "description": "Read-only: key suffixes (without the '<device_id>:' prefix) this controller provides in the device control shared data store.",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "controller_type",
+          "serial",
+          "shared_data_keys"
+        ],
+        "title": "SmaEnergyMeterSettings",
+        "description": "Settings of the SMA Energy Meter controller."
+      },
+      "SmaPvCurtailmentSettings": {
+        "properties": {
+          "rated_power_w": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rated Power W",
+            "description": "Rated AC power of the inverter in W, the 100 % of the power limit. None: the nominal power of the battery's inverter device (the inverter device whose 'battery_id' is the battery of this controller).",
+            "examples": [
+              null,
+              10000
+            ]
+          },
+          "deadband_w": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Deadband W",
+            "description": "Export in W that is tolerated without limiting the PV production.",
+            "default": 50.0,
+            "examples": [
+              50.0
+            ]
+          },
+          "hold_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Hold S",
+            "description": "Seconds the export must last, with the battery unable to take it, before the PV limit is changed.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "min_write_interval_s": {
+            "type": "number",
+            "minimum": 10.0,
+            "title": "Min Write Interval S",
+            "description": "Minimum seconds between two writes of the PV limit to the inverter.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "step_percent": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Step Percent",
+            "description": "Smallest change of the PV limit in percent that is written.",
+            "default": 2,
+            "examples": [
+              2
+            ]
+          },
+          "headroom_w": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Headroom W",
+            "description": "Export in W that is left on purpose while the PV production is limited, so that the grid power controller keeps charging the battery at its maximum power.",
+            "default": 100.0,
+            "examples": [
+              100.0
+            ]
+          },
+          "keepalive_s": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keepalive S",
+            "description": "Write an unchanged PV limit this often while limiting. Needed if the inverter falls back from the plant control limit without regular communication (event 'Timeout in communication for active power limitation'). None: off.",
+            "examples": [
+              null,
+              240.0
+            ]
+          }
+        },
+        "type": "object",
+        "title": "SmaPvCurtailmentSettings",
+        "description": "PV curtailment of the mode NON_EXPORT. Configuring it enables the feature.\n\nThe limit is a persistent parameter of the inverter, so the defaults write rarely."
+      },
+      "SmaStpeSettings-Input": {
+        "properties": {
+          "measurement_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Measurement Max Age S",
+            "description": "Maximum age in seconds of a reading of this controller to be written to the measurement store (see `adapter.control.*_data_keys`). Older values are skipped.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "diagnostic_log_capacity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Diagnostic Log Capacity",
+            "description": "Maximum number of controller diagnostic events retained in memory. Zero disables diagnostic collection.",
+            "default": 0,
+            "examples": [
+              0,
+              500
+            ]
+          },
+          "controller_type": {
+            "type": "string",
+            "const": "sma:sunny-tripower-smart-energy",
+            "title": "Controller Type",
+            "description": "Controller type: selects the device and the settings of the controller.",
+            "examples": [
+              "sma:sunny-tripower-smart-energy"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "title": "Host",
+            "description": "Host name or IP address of the inverter (Modbus TCP).",
+            "examples": [
+              "192.168.178.6"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "description": "Modbus TCP port.",
+            "default": 502,
+            "examples": [
+              502
+            ]
+          },
+          "unit_id": {
+            "type": "integer",
+            "maximum": 255.0,
+            "minimum": 0.0,
+            "title": "Unit Id",
+            "description": "Modbus unit id of the SMA Modbus register profile.",
+            "default": 3,
+            "examples": [
+              3
+            ]
+          },
+          "battery_id": {
+            "type": "string",
+            "title": "Battery Id",
+            "description": "Resource id of the battery in the energy management plan whose instructions this inverter executes. The battery device 'devices/batteries/<battery_id>' and its inverter device (the inverter device with this 'battery_id') limit the battery power.",
+            "examples": [
+              "battery1"
+            ]
+          },
+          "grid_power_key": {
+            "type": "string",
+            "pattern": "^[^:\\s]+:[^:\\s]+$",
+            "title": "Grid Power Key",
+            "description": "Shared data key `<device_id>:<key>` of the grid power in W, positive when drawing from the grid. Used by the grid power controller, typically the 'grid_net_w' value of an SMA Energy Meter device.",
+            "examples": [
+              "meter1:grid_net_w"
+            ]
+          },
+          "grid_power_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Grid Power Max Age S",
+            "description": "Maximum age in seconds of the grid power. Older values are not used for control, the battery is held at 0 W.",
+            "default": 3.0,
+            "examples": [
+              3.0
+            ]
+          },
+          "inverter_grid_meter": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "present",
+              "absent"
+            ],
+            "title": "Inverter Grid Meter",
+            "description": "Grid connection point meter registered in the inverter, which the modes the inverter regulates itself need. 'auto': detected on every connect from the grid power the inverter reports (a heuristic, not yet verified on a real STP-SE). 'present' or 'absent' overrides the detection. Without a meter the grid power controller and battery setpoints take over.",
+            "default": "auto",
+            "examples": [
+              "auto",
+              "absent"
+            ]
+          },
+          "pv_curtailment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmaPvCurtailmentSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Let the mode NON_EXPORT curtail PV production when the battery cannot take the surplus. Needs the inverter parameter 'active power limitation mode' (register 40210) set to plant control (1079). None: no PV curtailment.",
+            "examples": [
+              null,
+              {
+                "rated_power_w": 10000
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "controller_type",
+          "host",
+          "battery_id",
+          "grid_power_key"
+        ],
+        "title": "SmaStpeSettings",
+        "description": "Settings of one SMA Sunny Tripower Smart Energy."
+      },
+      "SmaStpeSettings-Output": {
+        "properties": {
+          "measurement_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Measurement Max Age S",
+            "description": "Maximum age in seconds of a reading of this controller to be written to the measurement store (see `adapter.control.*_data_keys`). Older values are skipped.",
+            "default": 60.0,
+            "examples": [
+              60.0
+            ]
+          },
+          "diagnostic_log_capacity": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Diagnostic Log Capacity",
+            "description": "Maximum number of controller diagnostic events retained in memory. Zero disables diagnostic collection.",
+            "default": 0,
+            "examples": [
+              0,
+              500
+            ]
+          },
+          "controller_type": {
+            "type": "string",
+            "const": "sma:sunny-tripower-smart-energy",
+            "title": "Controller Type",
+            "description": "Controller type: selects the device and the settings of the controller.",
+            "examples": [
+              "sma:sunny-tripower-smart-energy"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "title": "Host",
+            "description": "Host name or IP address of the inverter (Modbus TCP).",
+            "examples": [
+              "192.168.178.6"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "description": "Modbus TCP port.",
+            "default": 502,
+            "examples": [
+              502
+            ]
+          },
+          "unit_id": {
+            "type": "integer",
+            "maximum": 255.0,
+            "minimum": 0.0,
+            "title": "Unit Id",
+            "description": "Modbus unit id of the SMA Modbus register profile.",
+            "default": 3,
+            "examples": [
+              3
+            ]
+          },
+          "battery_id": {
+            "type": "string",
+            "title": "Battery Id",
+            "description": "Resource id of the battery in the energy management plan whose instructions this inverter executes. The battery device 'devices/batteries/<battery_id>' and its inverter device (the inverter device with this 'battery_id') limit the battery power.",
+            "examples": [
+              "battery1"
+            ]
+          },
+          "grid_power_key": {
+            "type": "string",
+            "pattern": "^[^:\\s]+:[^:\\s]+$",
+            "title": "Grid Power Key",
+            "description": "Shared data key `<device_id>:<key>` of the grid power in W, positive when drawing from the grid. Used by the grid power controller, typically the 'grid_net_w' value of an SMA Energy Meter device.",
+            "examples": [
+              "meter1:grid_net_w"
+            ]
+          },
+          "grid_power_max_age_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Grid Power Max Age S",
+            "description": "Maximum age in seconds of the grid power. Older values are not used for control, the battery is held at 0 W.",
+            "default": 3.0,
+            "examples": [
+              3.0
+            ]
+          },
+          "inverter_grid_meter": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "present",
+              "absent"
+            ],
+            "title": "Inverter Grid Meter",
+            "description": "Grid connection point meter registered in the inverter, which the modes the inverter regulates itself need. 'auto': detected on every connect from the grid power the inverter reports (a heuristic, not yet verified on a real STP-SE). 'present' or 'absent' overrides the detection. Without a meter the grid power controller and battery setpoints take over.",
+            "default": "auto",
+            "examples": [
+              "auto",
+              "absent"
+            ]
+          },
+          "pv_curtailment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmaPvCurtailmentSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Let the mode NON_EXPORT curtail PV production when the battery cannot take the surplus. Needs the inverter parameter 'active power limitation mode' (register 40210) set to plant control (1079). None: no PV curtailment.",
+            "examples": [
+              null,
+              {
+                "rated_power_w": 10000
+              }
+            ]
+          },
+          "shared_data_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shared Data Keys",
+            "description": "Read-only: key suffixes (without the '<device_id>:' prefix) this controller provides in the device control shared data store.",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "controller_type",
+          "host",
+          "battery_id",
+          "grid_power_key",
+          "shared_data_keys"
+        ],
+        "title": "SmaStpeSettings",
+        "description": "Settings of one SMA Sunny Tripower Smart Energy."
       },
       "StorageControlLimits": {
         "properties": {

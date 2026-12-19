@@ -7,6 +7,14 @@
            "provider": [
                "HomeAssistant"
            ],
+           "control": {
+               "controllers": {},
+               "load_emr_data_keys": null,
+               "grid_export_emr_data_keys": null,
+               "grid_import_emr_data_keys": null,
+               "pv_production_emr_data_keys": null,
+               "device_measurement_data_keys": null
+           },
            "homeassistant": {
                "config_entity_ids": null,
                "load_emr_entity_ids": null,
@@ -110,7 +118,7 @@
                    "device_id": "ev0",
                    "capacity_estimation": null,
                    "capacity_estimate": null,
-                   "battery_profile": "generic-lfp",
+                   "battery_profile": "generic-ev",
                    "profile_adjustment": {
                        "nominal_capacity_wh": 60000,
                        "max_charge_power_w": null,
