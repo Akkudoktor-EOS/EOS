@@ -8,8 +8,9 @@ on the Config page.
 The steps are data: add a ``WizardStep`` to ``WIZARD_STEPS`` to add a step.
 
 The wizard keeps no state of its own. The current step travels with the requests
-(``wizard_step``) and whether a step is done is derived from the EOS configuration. The
-configuration is read and written through the EOS server only.
+(``wizard_step``). Whether a step is done is checked by the EOS server
+(``GET /v1/config/readiness``, see ``akkudoktoreos.config.readiness``); the wizard only shows
+the result. The configuration is read and written through the EOS server only.
 
 The configuration cards send their updates to ``/eosdash/configuration``. The wizard content
 is wrapped in an element that adds ``wizard_step`` to all requests from within (``hx-vals`` is
@@ -18,7 +19,7 @@ inherited), which makes that route answer with the wizard instead of the Config 
 
 import json
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Union
+from typing import Any, Optional, Union
 
 import requests
 from fasthtml.common import Div
@@ -32,7 +33,7 @@ from monsterui.franken import (
 )
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.readiness import ConfigReadiness
 from akkudoktoreos.server.dash.components import (
     Badge,
     ConfigButton,
@@ -86,8 +87,8 @@ class WizardStep:
         config_names: Dotted names of the configuration values to show.
         choices: Further configuration values to show depending on the value of another one.
             They are shown right after the configuration value that decides.
-        check: Function that takes the configuration details and returns what is still to do
-            in this step, one sentence each. An empty list means the step is done.
+        checked: Whether EOS reports what is still to do in this step. The EOS server checks the
+            configuration (``GET /v1/config/readiness``); its area of the same id is the step's.
     """
 
     id: str
@@ -96,7 +97,7 @@ class WizardStep:
     example: str = ""
     config_names: tuple[str, ...] = ()
     choices: tuple[WizardChoice, ...] = ()
-    check: Optional[Callable[[dict[str, dict]], list[str]]] = None
+    checked: bool = False
 
 
 def config_value(config_details: dict[str, dict], name: str, default: Any = None) -> Any:
@@ -126,251 +127,6 @@ def step_config_names(step: WizardStep, config_details: dict[str, dict]) -> list
                 names.extend(choice.config_names.get(str(chosen), ()))
     # A configuration value is shown once, even if several choices name it
     return [name for name in dict.fromkeys(names) if name in config_details]
-
-
-# ---------------------------------------------------------------------------
-# Checks
-# ---------------------------------------------------------------------------
-
-
-def check_location(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for the location."""
-    latitude = config_value(config_details, "general.latitude")
-    longitude = config_value(config_details, "general.longitude")
-    if latitude is None or longitude is None:
-        return ["Latitude and longitude are not set."]
-
-    todo = []
-    try:
-        defaults = (
-            json.loads(config_details["general.latitude"]["default"]),
-            json.loads(config_details["general.longitude"]["default"]),
-        )
-    except (KeyError, TypeError, ValueError):
-        defaults = None
-    if defaults == (latitude, longitude):
-        todo.append(
-            f"Latitude and longitude are still the default values ({latitude}, {longitude}). "
-            "Set the location of your home."
-        )
-    if not config_value(config_details, "general.timezone"):
-        todo.append(
-            "EOS has no time zone for this location. Check latitude and longitude or set "
-            "general.timezone_override."
-        )
-    return todo
-
-
-def check_horizon(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for the horizons and the energy management."""
-    todo = []
-    horizon_name = "optimization.horizon_hours"
-    horizon = config_value(config_details, horizon_name)
-    prediction = config_value(config_details, "prediction.hours")
-    if isinstance(horizon, (int, float)) and (prediction is None or prediction < horizon):
-        todo.append(
-            f"prediction.hours ({prediction}) is shorter than {horizon_name} ({horizon}). "
-            "Optimization runs fail until the predictions cover the optimization horizon."
-        )
-    if config_value(config_details, "ems.mode") == "DISABLED":
-        todo.append(
-            "ems.mode is DISABLED: EOS does not run the energy management. Set it to "
-            "OPTIMIZATION to get a plan, or to PREDICTION to only update the predictions."
-        )
-    return todo
-
-
-# PV forecast providers that calculate the forecast from the planes of the PV system
-PV_PLANES_PROVIDERS = (
-    "PVForecastAkkudoktor",
-    "PVForecastAdaptiveAkkudoktor",
-    "PVForecastForecastSolar",
-    "PVForecastPVLib",
-)
-
-
-def _is_empty(value: Any) -> bool:
-    """Whether a configuration value is not set."""
-    return value is None or value == "" or value == [] or value == {}
-
-
-def _missing(config_details: dict[str, dict], *names: str) -> list[str]:
-    """Report the configuration values of the given names that are not set."""
-    return [
-        f"{name} is not set." for name in names if _is_empty(config_value(config_details, name))
-    ]
-
-
-def check_pv(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for the PV system."""
-    provider = config_value(config_details, "pvforecast.provider")
-    if not provider:
-        return [
-            "No PV forecast provider is selected, but EOS can not plan without a PV forecast. "
-            "If you have no PV system, select PVForecastImport and import a forecast of zeros."
-        ]
-    if provider in PV_PLANES_PROVIDERS:
-        planes = config_value(config_details, "pvforecast.planes") or []
-        if not any(isinstance(plane, dict) and plane.get("peakpower") for plane in planes):
-            return [f"{provider} needs at least one plane with a peakpower in pvforecast.planes."]
-    elif provider == "PVForecastSolcast":
-        return _missing(config_details, "pvforecast.solcast.api_key", "pvforecast.solcast.site_id")
-    elif provider == "PVForecastPVNode":
-        return _missing(config_details, "pvforecast.pvnode.api_key")
-    return []
-
-
-def check_weather(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for the weather forecast."""
-    if not config_value(config_details, "weather.provider"):
-        return ["No weather provider is selected."]
-    return []
-
-
-def check_prices(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for prices, fees and the feed-in tariff."""
-    todo = []
-    provider = config_value(config_details, "elecprice.provider")
-    if not provider:
-        todo.append(
-            "No electricity price provider is selected. EOS needs the price of electricity "
-            "from the grid to optimize."
-        )
-    elif provider == "ElecPriceFixed":
-        todo += _missing(
-            config_details, "elecprice.elecpricefixed.elecprice_marketprice_amt_kwh.windows"
-        )
-    elif provider == "ElecPriceTibber":
-        todo += _missing(config_details, "elecprice.tibber.access_token")
-
-    if config_value(config_details, "elecfee.provider") == "ElecFeeFixed" and all(
-        _is_empty(config_value(config_details, f"elecfee.elecfeefixed.{name}.windows"))
-        for name in (
-            "consumption_amt_kwh",
-            "consumption_percent_amt",
-            "feedin_amt_kwh",
-            "feedin_percent_amt",
-        )
-    ):
-        todo.append("ElecFeeFixed is selected, but no fee is set.")
-
-    provider = config_value(config_details, "feedintariff.provider")
-    if not provider:
-        todo.append(
-            "No feed-in tariff provider is selected. Select one if you are paid for the "
-            "energy you feed into the grid."
-        )
-    elif provider == "FeedInTariffFixed":
-        todo += _missing(
-            config_details, "feedintariff.feedintarifffixed.feed_in_tariff_amt_kwh.windows"
-        )
-    return todo
-
-
-def check_load(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for the load forecast."""
-    provider = config_value(config_details, "load.provider")
-    if not provider:
-        return [
-            "No load provider is selected. EOS needs a forecast of your consumption to optimize."
-        ]
-    if provider in ("LoadAkkudoktor", "LoadAkkudoktorAdjusted"):
-        todo = _missing(config_details, "load.loadakkudoktor.loadakkudoktor_year_energy_kwh")
-        if provider == "LoadAkkudoktorAdjusted":
-            todo += _missing(config_details, "measurement.load_emr_keys")
-        return todo
-    return []
-
-
-def _device_ids(config_details: dict[str, dict], kind: str) -> list[str]:
-    """Return the ids of the configured devices of a kind, e.g. ``batteries``."""
-    devices = config_value(config_details, f"devices.{kind}")
-    return list(devices) if isinstance(devices, dict) else []
-
-
-def check_devices(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for the devices."""
-    if not any(
-        _device_ids(config_details, kind)
-        for kind in ("batteries", "electric_vehicles", "home_appliances")
-    ):
-        return [
-            "No battery, electric vehicle or home appliance is configured, so there is "
-            "nothing EOS can schedule."
-        ]
-    # The packaged profiles are generic: the unit has to give its size
-    todo = []
-    for kind, setting in (
-        ("batteries", "nominal_capacity_wh"),
-        ("electric_vehicles", "nominal_capacity_wh"),
-        ("inverters", "nominal_power_w"),
-    ):
-        devices = config_value(config_details, f"devices.{kind}") or {}
-        for device_id, device in devices.items():
-            if isinstance(device, dict) and device.get(f"effective_{setting}") is None:
-                todo.append(
-                    f"{device_id} has no {setting}: its profile does not give one. Set "
-                    f"profile_adjustment.{setting}, or select a profile that has it."
-                )
-    return todo
-
-
-def check_measurements(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for measurements and the home automation."""
-    providers = config_value(config_details, "adapter.provider") or []
-    device_ids = [
-        device_id
-        for kind in ("batteries", "electric_vehicles")
-        for device_id in _device_ids(config_details, kind)
-    ]
-    if not providers:
-        devices = f" of {', '.join(device_ids)}" if device_ids else ""
-        return [
-            "No adapter is selected, so no source for the state of charge"
-            f"{devices} is known. Select an adapter, or make sure your own system sends the "
-            "state of charge with PUT /v1/measurement/value."
-        ]
-    # The mapping of the Home Assistant adapter is checked in the Home Assistant step
-    return []
-
-
-def check_homeassistant(config_details: dict[str, dict]) -> list[str]:
-    """Report what is still to do for the Home Assistant adapter.
-
-    Nothing is to do if the Home Assistant adapter is not selected.
-    """
-    providers = config_value(config_details, "adapter.provider") or []
-    if "HomeAssistant" not in providers:
-        return []
-
-    todo = []
-    if not is_home_assistant_addon():
-        # EOSdash is started by the EOS server and inherits its environment
-        todo.append(
-            "EOS does not run as a Home Assistant add-on, so the Home Assistant adapter "
-            "cannot reach Home Assistant. Run EOS as an add-on, or remove HomeAssistant "
-            "from adapter.provider and send the measurements with PUT /v1/measurement/value."
-        )
-
-    entity_ids = config_value(config_details, "adapter.homeassistant.device_measurement_entity_ids")
-    entity_ids = entity_ids if isinstance(entity_ids, dict) else {}
-    for kind in ("batteries", "electric_vehicles"):
-        for device_id in _device_ids(config_details, kind):
-            key = f"{device_id}-soc-factor"
-            if not entity_ids.get(key):
-                todo.append(
-                    f"No Home Assistant entity is set for the state of charge of {device_id} "
-                    f"({key}) in adapter.homeassistant.device_measurement_entity_ids."
-                )
-
-    if _is_empty(
-        config_value(config_details, "adapter.homeassistant.device_instruction_entity_ids")
-    ):
-        todo.append(
-            "adapter.homeassistant.device_instruction_entity_ids is not set, so EOS writes "
-            "no instructions to Home Assistant and your automations get nothing to act on."
-        )
-    return todo
 
 
 # ---------------------------------------------------------------------------
@@ -422,7 +178,7 @@ A house in Munich: latitude `48.137`, longitude `11.575`. EOS looks up the time 
 To set the time zone yourself use an IANA name such as `Europe/Vienna`.
 """,
         config_names=("general.latitude", "general.longitude", "general.timezone_override"),
-        check=check_location,
+        checked=True,
     ),
     WizardStep(
         id="horizon",
@@ -454,7 +210,7 @@ Use `PREDICTION` while you are still setting up the forecasts and want to look a
             "ems.mode",
             "ems.interval",
         ),
-        check=check_horizon,
+        checked=True,
     ),
     WizardStep(
         id="pv",
@@ -526,7 +282,7 @@ with the peak power of its side.
                 },
             ),
         ),
-        check=check_pv,
+        checked=True,
     ),
     WizardStep(
         id="weather",
@@ -555,7 +311,7 @@ settings; it takes the location from the **Location** step.
                 },
             ),
         ),
-        check=check_weather,
+        checked=True,
     ),
     WizardStep(
         id="prices",
@@ -638,10 +394,15 @@ time window of `0.0786`.
                         "feedintariff.feedintariffimport.import_file_path",
                         "feedintariff.feedintariffimport.import_json",
                     ),
+                    # Shares the access token of the electricity price
+                    "FeedInTariffTibber": (
+                        "elecprice.tibber.access_token",
+                        "elecprice.tibber.home_id",
+                    ),
                 },
             ),
         ),
-        check=check_prices,
+        checked=True,
     ),
     WizardStep(
         id="load",
@@ -678,7 +439,7 @@ consumption on your electricity bill.
                 },
             ),
         ),
-        check=check_load,
+        checked=True,
     ),
     WizardStep(
         id="devices",
@@ -740,7 +501,7 @@ between 10:00 and 16:00: add a home appliance with `device_id` = `dishwasher`,
             "devices.electric_vehicles",
             "devices.home_appliances",
         ),
-        check=check_devices,
+        checked=True,
     ),
     WizardStep(
         id="measurements",
@@ -787,7 +548,7 @@ step.
                 },
             ),
         ),
-        check=check_measurements,
+        checked=True,
     ),
     WizardStep(
         id="homeassistant",
@@ -950,7 +711,7 @@ send new instructions, e.g. because it is stopped.
             "adapter.homeassistant.device_instruction_entity_ids",
             "adapter.homeassistant.solution_entity_ids",
         ),
-        check=check_homeassistant,
+        checked=True,
     ),
     WizardStep(
         id="finish",
@@ -981,9 +742,44 @@ def wizard_step(step_id: Optional[str]) -> WizardStep:
     return WIZARD_STEPS[0]
 
 
-def step_todo(step: WizardStep, config_details: dict[str, dict]) -> list[str]:
-    """Return what is still to do in a step. An empty list means the step is done."""
-    return step.check(config_details) if step.check else []
+def step_todo(step: WizardStep, readiness: Optional[ConfigReadiness]) -> list[str]:
+    """Return what is still to do in a step, as the EOS server reports it.
+
+    Args:
+        step: The step.
+        readiness: The readiness the EOS server reports, or None if it is unknown.
+    """
+    if not step.checked or readiness is None:
+        return []
+    return readiness.areas.get(step.id, [])
+
+
+def step_hints(step: WizardStep, readiness: Optional[ConfigReadiness]) -> list[str]:
+    """Return the advice for optional settings of a step, as the EOS server reports it.
+
+    Args:
+        step: The step.
+        readiness: The readiness the EOS server reports, or None if it is unknown.
+    """
+    if not step.checked or readiness is None:
+        return []
+    return readiness.hints.get(step.id, [])
+
+
+def get_readiness(eos_host: str, eos_port: Union[str, int]) -> Optional[ConfigReadiness]:
+    """Read from the EOS server what is still to do, by area.
+
+    Returns:
+        The readiness, or None if the EOS server does not answer.
+    """
+    server = f"http://{eos_host}:{eos_port}"
+    try:
+        result = requests.get(f"{server}/v1/config/readiness", timeout=10)
+        result.raise_for_status()
+        return ConfigReadiness.model_validate(result.json())
+    except (requests.exceptions.RequestException, ValueError):
+        # A pydantic ValidationError is a ValueError
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -1030,24 +826,33 @@ def _step_button(label: Any, step: WizardStep, **kwargs: Any) -> Any:
     )
 
 
-def _todo_list(todo: list[str]) -> Any:
-    """What is still to do in a step, or that nothing is left to do."""
+def _todo_list(step: WizardStep, readiness: Optional[ConfigReadiness]) -> Any:
+    """What is still to do in a step, that nothing is left to do, or that it is unknown.
+
+    Hints for optional settings follow; they do not make the step undone.
+    """
+    if readiness is None:
+        return Error("Can not read from EOS what is still to do.")
+    todo = step_todo(step, readiness)
+    items: list[Any] = [
+        DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(item)) for item in todo
+    ]
     if not todo:
-        return DivLAligned(UkIcon("circle-check"), P("Nothing left to do in this step."))
-    return Div(
-        *[DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(item)) for item in todo],
-        cls="space-y-2",
-    )
+        items.append(DivLAligned(UkIcon("circle-check"), P("Nothing left to do in this step.")))
+    items += [
+        DivLAligned(UkIcon("info", cls="shrink-0"), P(item)) for item in step_hints(step, readiness)
+    ]
+    return Div(*items, cls="space-y-2")
 
 
-def WizardSteps(current: WizardStep, config_details: dict[str, dict]) -> Card:
+def WizardSteps(current: WizardStep, readiness: Optional[ConfigReadiness]) -> Card:
     """Overview of all steps with their state and the navigation between the steps."""
     index = WIZARD_STEPS.index(current)
     badges = []
     for number, step in enumerate(WIZARD_STEPS):
-        if step.check is None:
+        if not step.checked or readiness is None:
             icon = "circle"
-        elif step_todo(step, config_details):
+        elif step_todo(step, readiness):
             icon = "triangle-alert"
         else:
             icon = "circle-check"
@@ -1101,23 +906,38 @@ def Wizard(
 
     save_status = None
     action = data.get("action")
-    if action == "update":
-        config_update(eos_host, eos_port, data)
-    elif action == "save_to_file":
-        save_status = save_config(eos_host, eos_port)
+    try:
+        if action == "update":
+            config_update(eos_host, eos_port, data)
+        elif action == "save_to_file":
+            save_status = save_config(eos_host, eos_port)
 
-    # (Re-)read the configuration to show the actual state
-    config_details = create_config_details(ConfigEOS, get_config(eos_host, eos_port))
+        # (Re-)read the configuration to show the actual state
+        config = get_config(eos_host, eos_port)
+        if not config:
+            # get_config() logs the error of the server and returns nothing
+            raise requests.exceptions.RequestException("no configuration")
+    except requests.exceptions.RequestException as e:
+        # The navigation stays, so the user can go on once EOS answers again
+        return Div(
+            WizardSteps(step, None),
+            Error(f"Can not read the configuration from '{eos_host}': {e}"),
+            hx_vals=json.dumps({"wizard_step": step.id}),
+            id="wizard",
+            cls="space-y-4",
+        )
+    config_details = create_config_details(ConfigEOS, config)
+    readiness = get_readiness(eos_host, eos_port)
 
     content: list[Any] = [
-        WizardSteps(step, config_details),
+        WizardSteps(step, readiness),
         Card(Markdown(step.intro)),
     ]
     if step.example:
         content.append(Card(Markdown(step.example), header=H3("Example")))
 
-    if step.check:
-        content.append(Card(_todo_list(step_todo(step, config_details)), header=H3("Status")))
+    if step.checked:
+        content.append(Card(_todo_list(step, readiness), header=H3("Status")))
 
     for name in step_config_names(step, config_details):
         card = config_card(config_details[name], config_details)
@@ -1128,11 +948,11 @@ def Wizard(
         summary = [
             Div(
                 P(f"{WIZARD_STEPS.index(other) + 1}. {other.title}", cls="font-bold"),
-                _todo_list(step_todo(other, config_details)),
+                _todo_list(other, readiness),
                 cls="space-y-2",
             )
             for other in WIZARD_STEPS
-            if other.check
+            if other.checked
         ]
         content.append(Card(*summary, header=H3("Status"), cls="space-y-4"))
         content.append(
