@@ -504,6 +504,10 @@ def _without_secrets(key: str, value: Any, value_text: str) -> str:
     return value_text
 
 
+class EntryChanged(ValueError):
+    """The value or entry to change is not the one shown any more: it changed meanwhile."""
+
+
 def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
     """Set a configuration value on the EOS server.
 
@@ -511,10 +515,16 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
     value shows the error, if any, and stays open when the page is rendered again. All visitors
     share it, so secrets are never remembered.
 
+    A form that builds the new value from the value it shows, e.g. a list with one item more,
+    also sends that shown value as JSON text in ``shown``. The value is then set only if it is
+    still the one shown, with the ``ETag`` of the value read, so nothing changed elsewhere
+    meanwhile is lost. Otherwise nothing is changed and the card shows the value as it is.
+
     Args:
         eos_host (str): The hostname of the EOS server.
         eos_port (Union[str, int]): The port of the EOS server.
-        data (dict): Request data with the config name in ``key`` and the new value in ``value``.
+        data (dict): Request data with the config name in ``key``, the new value in ``value`` and
+            optionally the value the form showed in ``shown``.
     """
     key = data["key"]
     value_json_str: str = data.get("value", "")
@@ -527,27 +537,195 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
             value = value_json_str
     shown_value = _without_secrets(key, value, value_json_str)
 
+    secret = shown_value != value_json_str
+    shown_text = data.get("shown")
+    if shown_text is not None:
+        # The card shows the value as it is after the change, not one built from an old one
+        shown_value = ""
+
     error = None
     config = None
+    server = f"http://{eos_host}:{eos_port}"
+    path = key.replace(".", "/")
+    response = None
     try:
-        server = f"http://{eos_host}:{eos_port}"
-        path = key.replace(".", "/")
-        response = requests.put(f"{server}/v1/config/{path}", json=value, timeout=10)
+        url = f"{server}/v1/config/{path}"
+        if shown_text is None:
+            response = requests.put(url, json=value, timeout=10)
+        else:
+            response = requests.get(url, timeout=10)
+            response.raise_for_status()
+            if not (tag := response.headers.get("ETag")):
+                raise ValueError("EOS can not change it safely, update EOS.")
+            if response.json() != json.loads(shown_text):
+                raise EntryChanged(
+                    "It was changed meanwhile, nothing was changed. Check it and try again."
+                )
+            response = requests.put(url, json=value, headers={"If-Match": tag}, timeout=10)
+        if response.status_code == 412:
+            raise EntryChanged(
+                "It was changed meanwhile, nothing was changed. Check it and try again."
+            )
         response.raise_for_status()
         config = response.json()
+    except (EntryChanged, ValueError) as exc:
+        error = f"Can not set {key}: {exc}"
     except requests.exceptions.HTTPError as err:
-        try:
-            # Try to get 'detail' from the JSON response
-            detail = response.json().get(
-                "detail", f"No error details for value '{value}' '{response.text}'"
-            )
-        except ValueError:
-            # Response is not JSON
-            detail = f"No error details for value '{value}' '{response.text}'"
-        if shown_value != value_json_str:
-            # The details may contain the value
-            detail = "the details are not shown, as the value contains a secret"
-        error = f"Can not set {key} on {server}: {err}, {detail}"
+        error = _update_error(key, server, err, response, value, secret)
+    _remember_update(key, error, config, shown_value)
+
+
+def changed_group(
+    group: Any, items: bool, action: str, entry_key: Optional[str], entry: Any
+) -> Any:
+    """Return a group of configuration entries with one entry added or deleted.
+
+    Args:
+        group (Any): The group as it is now: a map of entries by key, or a list of items.
+            None is an empty group.
+        items (bool): Whether the group is a list of items, not a map of entries by key.
+        action (str): ``add_entry`` or ``delete_entry``.
+        entry_key (Optional[str]): Key of the entry in a map; index of the item in a list.
+            Not needed to add an item to a list.
+        entry (Any): The entry to add, or for a list the item to delete as it was shown.
+
+    Returns:
+        Any: The group with the change. Every other entry stays as it is now.
+
+    Raises:
+        ValueError: If the key is missing or the action is unknown.
+        EntryChanged: If the entry to delete is not there any more, or the item to delete is no
+            longer the one at its index.
+    """
+    if not items:
+        entries = dict(group or {})
+        if not entry_key:
+            raise ValueError("The name of the entry is missing.")
+        if action == "add_entry":
+            entries[entry_key] = entry
+        elif action == "delete_entry":
+            if entry_key not in entries:
+                raise EntryChanged(
+                    f"'{entry_key}' is not there any more, nothing was deleted. "
+                    "Check the current entries."
+                )
+            del entries[entry_key]
+        else:
+            raise ValueError(f"Unknown change '{action}'.")
+        return entries
+    listed = list(group or [])
+    if action == "add_entry":
+        return [*listed, entry]
+    if action != "delete_entry":
+        raise ValueError(f"Unknown change '{action}'.")
+    index = int(entry_key) if entry_key is not None and entry_key.isdigit() else -1
+    if not 0 <= index < len(listed) or listed[index] != entry:
+        raise EntryChanged(
+            "The list was changed meanwhile, nothing was deleted. Check the current items."
+        )
+    return listed[:index] + listed[index + 1 :]
+
+
+def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
+    """Add or delete one entry of a group of configuration values on the EOS server.
+
+    The group is read as it is now and changed by this one entry, so entries that were added or
+    changed elsewhere since the page was shown are kept. The change is sent with the ``ETag`` of
+    the value read: if the group changes in between, EOS refuses it and nothing changes. Without
+    an ``ETag``, e.g. from an older EOS, nothing is changed.
+
+    The group itself is never remembered for the card: its editor shows the group as it is.
+
+    Args:
+        eos_host (str): The hostname of the EOS server.
+        eos_port (Union[str, int]): The port of the EOS server.
+        data (dict): Request data: the config name in ``key``, the change in ``action``
+            (``add_entry`` or ``delete_entry``), and ``entry_key`` and ``entry`` as needed by
+            ``changed_group``. ``entry`` is JSON text.
+    """
+    key = data["key"]
+    server = f"http://{eos_host}:{eos_port}"
+    path = key.replace(".", "/")
+    error = None
+    config = None
+    secret = False
+    response = None
+    hint = UI_HINTS.get(key)
+    try:
+        entry_text = data.get("entry")
+        entry = json.loads(entry_text) if entry_text else None
+        response = requests.get(f"{server}/v1/config/{path}", timeout=10)
+        response.raise_for_status()
+        if not (tag := response.headers.get("ETag")):
+            raise ValueError("EOS can not change it safely, update EOS.")
+        group = changed_group(
+            response.json(),
+            hint is not None and hint.form == "items",
+            data["action"],
+            data.get("entry_key"),
+            entry,
+        )
+        group_text = json.dumps(group)
+        secret = _without_secrets(key, group, group_text) != group_text
+        response = requests.put(
+            f"{server}/v1/config/{path}", json=group, headers={"If-Match": tag}, timeout=10
+        )
+        if response.status_code == 412:
+            error = f"{key} was changed meanwhile, nothing was changed. Check it and try again."
+        else:
+            response.raise_for_status()
+            config = response.json()
+    except (EntryChanged, ValueError) as exc:
+        error = f"Can not change {key}: {exc}"
+    except requests.exceptions.HTTPError as err:
+        error = _update_error(key, server, err, response, None, secret)
+    _remember_update(key, error, config, "")
+
+
+def _update_error(
+    key: str,
+    server: str,
+    err: Exception,
+    response: Any,
+    value: Any,
+    secret: bool,
+) -> str:
+    """Message of a configuration change that EOS refused.
+
+    Args:
+        key (str): Name of the configuration value.
+        server (str): Address of the EOS server.
+        err (Exception): The HTTP error.
+        response (Any): The response of EOS.
+        value (Any): The value sent, shown if EOS gives no details.
+        secret (bool): Whether the value may contain a secret: then no details are shown.
+
+    Returns:
+        str: The message.
+    """
+    try:
+        # Try to get 'detail' from the JSON response
+        detail = response.json().get(
+            "detail", f"No error details for value '{value}' '{response.text}'"
+        )
+    except ValueError:
+        # Response is not JSON
+        detail = f"No error details for value '{value}' '{response.text}'"
+    if secret:
+        # The details may contain the value
+        detail = "the details are not shown, as the value contains a secret"
+    return f"Can not set {key} on {server}: {err}, {detail}"
+
+
+def _remember_update(key: str, error: Optional[str], config: Any, shown_value: str) -> None:
+    """Remember the result of a configuration change for the card of the value.
+
+    Args:
+        key (str): Name of the configuration value.
+        error (Optional[str]): The error, if any.
+        config (Any): The configuration after the change, if it succeeded.
+        shown_value (str): The value as it may be shown to every visitor.
+    """
     # Mark all updates as closed
     for k in config_update_latest:
         config_update_latest[k]["open"] = False
@@ -654,6 +832,8 @@ def Configuration(
                 config_visible[renderer]["visible"] = bool(data.get(f"{renderer}-visible", False))
         elif data["action"] == "update":
             config_update(eos_host, eos_port, data)
+        elif data["action"] in ("add_entry", "delete_entry"):
+            config_entry_change(eos_host, eos_port, data)
 
     # (Re-)read configuration details to be shure we display actual data
     config = get_config(eos_host, eos_port)
