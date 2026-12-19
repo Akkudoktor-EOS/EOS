@@ -2,6 +2,7 @@
 
 # ruff: noqa: S101
 
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,8 +11,9 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from akkudoktoreos.core.coreabc import get_database, get_measurement
-from akkudoktoreos.measurement.measurement import MeasurementCommonSettings
+from akkudoktoreos.measurement.measurement import Measurement, MeasurementCommonSettings
 from akkudoktoreos.measurement.quality import MeasurementSample
+from akkudoktoreos.server.rest.error import register_problem_handlers
 from akkudoktoreos.server.rest.measurement import router
 
 START = datetime(2026, 9, 10, tzinfo=timezone.utc)
@@ -187,10 +189,39 @@ async def test_quality_reset_even_with_increasing_meter(setup_measurement):
     assert set(row.flags) == {"meter_reset", "estimated"}
 
 
+def test_api_names_the_problem_of_a_client_error(setup_measurement: Callable[..., Measurement]):
+    """Each route answers a bad request with its own title, not with a title of the framework."""
+    setup_measurement()
+    app = FastAPI()
+    register_problem_handlers(app)
+    app.include_router(router)
+    # The routes refuse a range of more than 31 days.
+    quarter = dict(start="2026-09-10T00:00:00Z", end="2026-09-10T00:15:00Z")
+    too_long = dict(start="2026-09-10T00:00:00Z", end="2026-10-12T00:00:00Z")
+    with TestClient(app) as client:
+        answers = [
+            client.put(
+                "/v1/measurement/samples",
+                json=[dict(date_time="2026-09-10T00:00:00Z", key="unknown", value=1.0)],
+            ),
+            client.get("/v1/measurement/samples", params=quarter | dict(key="unknown")),
+            client.get("/v1/measurement/energy", params=too_long | dict(key="site")),
+            client.get("/v1/measurement/household", params=too_long),
+        ]
+    assert [answer.status_code for answer in answers] == [422] * 4
+    assert [answer.json()["title"] for answer in answers] == [
+        "Measurement sample merge failed",
+        "Measurement sample retrieval failed",
+        "Measurement energy retrieval failed",
+        "Household energy retrieval failed",
+    ]
+
+
 @pytest.mark.asyncio
 async def test_api_upsert_outage_validation_and_readback(setup_measurement):
     m = setup_measurement()
     app = FastAPI()
+    register_problem_handlers(app)
     app.include_router(router)
     with TestClient(app) as client:
         payload = [

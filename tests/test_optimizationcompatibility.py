@@ -151,7 +151,7 @@ def test_configured_legacy_contract_uses_ohmrakel42(ems_world, config_eos):
     assert old["parameters"]["ems"]["pv_prognose_wh"] == series["pv_forecast_wh"]
     assert "dishwasher" in old["appliance_starts"]
     assert old["result"]["home_appliance_energy_wh"]["dishwasher"]
-    assert old["start_solution"] is None and old["start_solution_datetime"] is None
+    assert old["start_solution"] is None
     assert client.get("/v1/energy-management/plan").status_code == 200
     assert client.get("/v1/energy-management/optimization/solution").status_code == 200
     assert config_eos.model_dump_json(exclude_computed_fields=True) == before
@@ -165,6 +165,35 @@ def test_configured_legacy_contract_uses_ohmrakel42(ems_world, config_eos):
     assert paths["/optimize"]["post"]["deprecated"] is True
     assert paths[PDF]["get"]["deprecated"] is True
     assert paths[LEGACY_PDF]["get"]["deprecated"] is True
+
+
+def test_genetic_solution_names_the_start_of_the_plan_with_its_offset(ems_world, config_eos):
+    """``start_hour`` is a local hour: the time stamp gives it with the offset of the location."""
+    configure(config_eos, SIMPLE_DEVICES, interval=900, horizon=24)
+    client = TestClient(eos.app)
+    series = forecast_series("optimize_input_1.json", 900)
+    body = {
+        "soc": SIMPLE_SOC,
+        "forecasts": {
+            "pv_prognose_wh": series["pv_forecast_wh"],
+            "gesamtlast": series["total_load"],
+            "strompreis_euro_pro_wh": series["electricity_price_per_wh"],
+            "einspeiseverguetung_euro_pro_wh": series["feed_in_tariff_per_wh"],
+            "temperature_forecast": [15.0],
+        },
+    }
+    posted = client.post("/v1/optimize", json=body)
+    assert posted.status_code == 200, posted.text
+    read = client.get("/v1/energy-management/optimization/solution/GENETIC")
+    assert read.status_code == 200, read.text
+
+    for solution in (posted.json(), read.json()):
+        value = solution["start_solution_datetime"]
+        assert value is not None
+        start = to_datetime(value, in_timezone=config_eos.general.timezone)
+        assert value == start.isoformat()  # local time with its offset, not UTC
+        assert start.hour == solution["start_hour"]
+    assert read.json()["start_solution_datetime"] == posted.json()["start_solution_datetime"]
 
 
 def test_configured_contract_carries_the_vehicle_value_steps(ems_world, config_eos):

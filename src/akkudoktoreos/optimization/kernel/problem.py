@@ -6,7 +6,7 @@ decides: one value per device and slot for each control. Neither knows how a pla
 """
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 import numpy as np
 
@@ -210,6 +210,20 @@ class PlanningProblem:
         }
         object.__setattr__(self, "_kernel_cache", cache)
         return cache
+
+
+class BatteryControls(NamedTuple):
+    """The control values of one battery in one slot, as stored in a ``Plan``.
+
+    The order is the column order of the battery action tables
+    (``COL_GRID``, ``COL_DISCHARGE``, ``COL_PV``, ``COL_EXPORT``), so the tuple can be
+    compared with a table row via ``np.asarray``.
+    """
+
+    grid_charge: float
+    discharge_limit: float
+    pv_charge: float
+    export: float
 
 
 @dataclass

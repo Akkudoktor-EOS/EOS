@@ -7,22 +7,19 @@ import pytest
 import yaml
 from fasthtml.common import to_xml
 
+from akkudoktoreos.config.config import GeneralSettings
+from akkudoktoreos.config.readiness import (
+    PROVIDER_REQUIREMENTS,
+    PV_PLANES,
+    ConfigReadiness,
+    config_readiness,
+)
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
-from akkudoktoreos.server.dash import wizard
+from akkudoktoreos.server.dash import configuration, wizard
 from akkudoktoreos.server.dash.configuration import create_config_details
 from akkudoktoreos.server.dash.wizard import (
-    PV_PLANES_PROVIDERS,
     WIZARD_STEPS,
     Wizard,
-    check_devices,
-    check_homeassistant,
-    check_horizon,
-    check_load,
-    check_location,
-    check_measurements,
-    check_prices,
-    check_pv,
-    check_weather,
     config_value,
     step_config_names,
     step_todo,
@@ -81,10 +78,22 @@ class TestWizardSteps:
                 for value in choice.config_names:
                     assert value in available, f"Step {step.id}: unknown {value}."
 
-    def test_pv_planes_providers_exist(self, config_details):
-        available = config_value(config_details, "pvforecast.providers")
-        for provider in PV_PLANES_PROVIDERS:
-            assert provider in available
+    def test_checked_steps_are_the_readiness_areas(self, config):
+        """Each checked step shows the area of the same id, and every area has a step."""
+        fields = GeneralSettings.model_fields
+        areas = config_readiness(
+            config,
+            default_location=(fields["latitude"].default, fields["longitude"].default),
+            addon=False,
+        ).areas
+        assert {step.id for step in WIZARD_STEPS if step.checked} == set(areas)
+
+    def test_planes_providers_show_the_planes(self):
+        """Providers that need planes show them in the PV step."""
+        choice = wizard_step("pv").choices[0]
+        for provider, names in PROVIDER_REQUIREMENTS["pvforecast"].items():
+            if PV_PLANES in names:
+                assert PV_PLANES in choice.config_names[provider], provider
 
     def test_choice_follows_value(self, config_details):
         step = wizard_step("load")
@@ -145,247 +154,63 @@ class TestWizardSteps:
         assert config_value(config_details, "no.such.value", "default") == "default"
 
 
-class TestWizardChecks:
-    """What the steps report as still to do."""
+class TestWizardStatus:
+    """What the steps show as still to do: the result of the EOS server."""
 
-    def test_location_default(self, config_details):
-        todo = check_location(config_details)
-        assert len(todo) == 1
-        assert "default" in todo[0]
-
-    def test_location_set(self, config_details):
-        set_value(config_details, "general.latitude", 48.137)
-        set_value(config_details, "general.longitude", 11.575)
-        set_value(config_details, "general.timezone", "Europe/Berlin")
-        assert check_location(config_details) == []
-
-    def test_location_missing(self, config_details):
-        set_value(config_details, "general.latitude", None)
-        todo = check_location(config_details)
-        assert len(todo) == 1
-        assert "not set" in todo[0]
-
-    def test_location_without_timezone(self, config_details):
-        set_value(config_details, "general.latitude", 48.137)
-        set_value(config_details, "general.timezone", None)
-        todo = check_location(config_details)
-        assert len(todo) == 1
-        assert "time zone" in todo[0]
-
-    def test_horizon_done(self, config_details):
-        set_value(config_details, "ems.mode", "OPTIMIZATION")
-        assert check_horizon(config_details) == []
-
-    def test_horizon_disabled(self, config_details):
-        set_value(config_details, "ems.mode", "DISABLED")
-        todo = check_horizon(config_details)
-        assert len(todo) == 1
-        assert "DISABLED" in todo[0]
-
-    @pytest.mark.parametrize("hours", [None, 12])
-    def test_horizon_prediction_too_short(self, config_details, hours):
-        set_value(config_details, "ems.mode", "OPTIMIZATION")
-        set_value(config_details, "optimization.horizon_hours", 24)
-        set_value(config_details, "prediction.hours", hours)
-        todo = check_horizon(config_details)
-        assert len(todo) == 1
-        assert "optimization.horizon_hours (24)" in todo[0]
-
-    def test_pv(self, config_details):
-        set_value(config_details, "pvforecast.provider", None)
-        assert "can not plan without a PV forecast" in check_pv(config_details)[0]
-
-        set_value(config_details, "pvforecast.provider", "PVForecastAkkudoktor")
-        set_value(config_details, "pvforecast.planes", None)
-        assert "at least one plane" in check_pv(config_details)[0]
-        set_value(config_details, "pvforecast.planes", [{"peakpower": None}])
-        assert "at least one plane" in check_pv(config_details)[0]
-        set_value(config_details, "pvforecast.planes", [{"peakpower": 8.0}])
-        assert check_pv(config_details) == []
-
-        set_value(config_details, "pvforecast.provider", "PVForecastSolcast")
-        set_value(config_details, "pvforecast.solcast.api_key", "")
-        set_value(config_details, "pvforecast.solcast.site_id", "abcd")
-        assert check_pv(config_details) == ["pvforecast.solcast.api_key is not set."]
-
-        set_value(config_details, "pvforecast.provider", "PVForecastVrm")
-        assert check_pv(config_details) == []
-
-    def test_weather(self, config_details):
-        set_value(config_details, "weather.provider", None)
-        assert len(check_weather(config_details)) == 1
-        set_value(config_details, "weather.provider", "BrightSky")
-        assert check_weather(config_details) == []
-
-    def test_prices(self, config_details):
-        set_value(config_details, "elecprice.provider", None)
-        set_value(config_details, "elecfee.provider", None)
-        set_value(config_details, "feedintariff.provider", None)
-        todo = check_prices(config_details)
-        assert len(todo) == 2
-        assert "electricity price provider" in todo[0]
-        assert "feed-in tariff provider" in todo[1]
-
-        set_value(config_details, "elecprice.provider", "ElecPriceEnergyCharts")
-        set_value(config_details, "feedintariff.provider", "FeedInTariffEnergyCharts")
-        assert check_prices(config_details) == []
-
-        set_value(config_details, "elecprice.provider", "ElecPriceFixed")
-        set_value(config_details, "elecfee.provider", "ElecFeeFixed")
-        set_value(config_details, "feedintariff.provider", "FeedInTariffFixed")
-        for name in (
-            "elecprice.elecpricefixed.elecprice_marketprice_amt_kwh.windows",
-            "elecfee.elecfeefixed.consumption_amt_kwh.windows",
-            "elecfee.elecfeefixed.consumption_percent_amt.windows",
-            "elecfee.elecfeefixed.feedin_amt_kwh.windows",
-            "elecfee.elecfeefixed.feedin_percent_amt.windows",
-            "feedintariff.feedintarifffixed.feed_in_tariff_amt_kwh.windows",
-        ):
-            set_value(config_details, name, [])
-        assert len(check_prices(config_details)) == 3
-
-        set_value(config_details, "elecfee.elecfeefixed.consumption_percent_amt.windows", [{}])
-        assert len(check_prices(config_details)) == 2
-
-    def test_load(self, config_details):
-        set_value(config_details, "load.provider", None)
-        assert len(check_load(config_details)) == 1
-
-        set_value(config_details, "load.provider", "LoadAkkudoktor")
-        set_value(config_details, "load.loadakkudoktor.loadakkudoktor_year_energy_kwh", None)
-        assert len(check_load(config_details)) == 1
-        set_value(config_details, "load.loadakkudoktor.loadakkudoktor_year_energy_kwh", 4500)
-        assert check_load(config_details) == []
-
-        set_value(config_details, "load.provider", "LoadAkkudoktorAdjusted")
-        set_value(config_details, "measurement.load_emr_keys", None)
-        assert check_load(config_details) == ["measurement.load_emr_keys is not set."]
-
-    def test_devices(self, config_details):
-        for kind in ("batteries", "electric_vehicles", "home_appliances"):
-            set_value(config_details, f"devices.{kind}", None)
-        assert len(check_devices(config_details)) == 1
-        set_value(
-            config_details,
-            "devices.batteries",
-            {"battery1": {"device_id": "battery1", "effective_nominal_capacity_wh": 10000}},
+    def test_step_shows_its_area(self):
+        readiness = ConfigReadiness(
+            ready=False, areas={"location": ["one"], "pv": []}, hints={"pv": ["hint"]}
         )
-        assert check_devices(config_details) == []
+        assert step_todo(wizard_step("location"), readiness) == ["one"]
+        assert step_todo(wizard_step("pv"), readiness) == []
+        assert wizard.step_hints(wizard_step("pv"), readiness) == ["hint"]
+        assert wizard.step_hints(wizard_step("location"), readiness) == []
 
-    def test_devices_without_size(self, config_details):
-        """The packaged profiles are generic: each unit needs its size."""
-        set_value(
-            config_details,
-            "devices.batteries",
-            {"battery1": {"device_id": "battery1", "effective_nominal_capacity_wh": None}},
+    def test_step_without_check_has_nothing_to_do(self):
+        readiness = ConfigReadiness(ready=False, areas={"start": ["x"]}, hints={"start": ["y"]})
+        assert step_todo(wizard_step("start"), readiness) == []
+        assert wizard.step_hints(wizard_step("start"), readiness) == []
+
+    def test_unknown_readiness_reports_nothing(self):
+        assert step_todo(wizard_step("location"), None) == []
+        assert wizard.step_hints(wizard_step("location"), None) == []
+
+    def test_hints_do_not_make_a_step_undone(self):
+        readiness = ConfigReadiness(ready=True, areas={"prices": []}, hints={"prices": ["hint"]})
+        html = to_xml(wizard._todo_list(wizard_step("prices"), readiness))
+        assert "Nothing left to do in this step." in html
+        assert "hint" in html
+
+    def test_get_readiness(self, monkeypatch):
+        class Response:
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {"ready": False, "areas": {"location": ["one"]}}
+
+        urls: list[str] = []
+
+        def get(url: str, timeout: float) -> Response:
+            urls.append(url)
+            return Response()
+
+        monkeypatch.setattr(wizard.requests, "get", get)
+        readiness = wizard.get_readiness("localhost", 8503)
+        assert readiness is not None
+        assert (readiness.ready, readiness.areas, readiness.hints) == (
+            False,
+            {"location": ["one"]},
+            {},
         )
-        set_value(
-            config_details,
-            "devices.electric_vehicles",
-            {"ev1": {"device_id": "ev1", "effective_nominal_capacity_wh": 60000}},
-        )
-        set_value(
-            config_details,
-            "devices.inverters",
-            {"inverter1": {"device_id": "inverter1", "effective_nominal_power_w": None}},
-        )
-        todo = check_devices(config_details)
-        assert len(todo) == 2
-        assert "battery1 has no nominal_capacity_wh" in todo[0]
-        assert "profile_adjustment.nominal_capacity_wh" in todo[0]
-        assert "inverter1 has no nominal_power_w" in todo[1]
+        assert urls == ["http://localhost:8503/v1/config/readiness"]
 
-    def test_devices_size_of_a_configured_device(self, config_eos):
-        """The check reads the effective size as the EOS server reports it."""
-        config_eos.merge_settings_from_dict(
-            {
-                "devices": {
-                    "max_batteries": 1,
-                    "max_inverters": 1,
-                    "batteries": {"battery1": {"device_id": "battery1"}},
-                    "inverters": {
-                        "inverter1": {
-                            "device_id": "inverter1",
-                            "profile_adjustment": {"nominal_power_w": 10000},
-                        }
-                    },
-                }
-            }
-        )
-        details = create_config_details(type(config_eos), json.loads(config_eos.model_dump_json()))
-        todo = check_devices(details)
-        assert len(todo) == 1
-        assert todo[0].startswith("battery1 has no nominal_capacity_wh")
+    def test_get_readiness_without_server(self, monkeypatch):
+        def get(url: str, timeout: float) -> None:
+            raise wizard.requests.exceptions.ConnectionError("down")
 
-    def test_measurements(self, config_details):
-        set_value(config_details, "devices.batteries", {"battery1": {}})
-        set_value(config_details, "devices.electric_vehicles", {"ev1": {}})
-
-        # Without an adapter no source for the SoC is known
-        set_value(config_details, "adapter.provider", None)
-        todo = check_measurements(config_details)
-        assert len(todo) == 1
-        assert "No adapter is selected" in todo[0]
-        assert "of battery1, ev1 is known" in todo[0]
-
-        # The mapping of the Home Assistant adapter is checked in its own step
-        for providers in (["NodeRED"], ["HomeAssistant"]):
-            set_value(config_details, "adapter.provider", providers)
-            assert check_measurements(config_details) == []
-
-    def test_homeassistant_not_selected(self, config_details, monkeypatch):
-        monkeypatch.setattr(wizard, "is_home_assistant_addon", lambda: False)
-        set_value(config_details, "devices.batteries", {"battery1": {}})
-        for providers in (None, ["NodeRED"]):
-            set_value(config_details, "adapter.provider", providers)
-            assert check_homeassistant(config_details) == []
-
-    def test_homeassistant(self, config_details, monkeypatch):
-        monkeypatch.setattr(wizard, "is_home_assistant_addon", lambda: True)
-        set_value(config_details, "devices.batteries", {"battery1": {}})
-        set_value(config_details, "devices.electric_vehicles", {"ev1": {}})
-        set_value(config_details, "adapter.provider", ["HomeAssistant"])
-        measurements = "adapter.homeassistant.device_measurement_entity_ids"
-        instructions = "adapter.homeassistant.device_instruction_entity_ids"
-
-        set_value(config_details, measurements, None)
-        set_value(config_details, instructions, None)
-        todo = check_homeassistant(config_details)
-        assert len(todo) == 3
-        assert "battery1-soc-factor" in todo[0]
-        assert "ev1-soc-factor" in todo[1]
-        assert instructions in todo[2]
-
-        set_value(config_details, measurements, {"battery1-soc-factor": "sensor.battery_soc"})
-        set_value(config_details, instructions, ["sensor.eos_battery1"])
-        todo = check_homeassistant(config_details)
-        assert len(todo) == 1
-        assert "ev1-soc-factor" in todo[0]
-
-        set_value(
-            config_details,
-            measurements,
-            {"battery1-soc-factor": "sensor.battery_soc", "ev1-soc-factor": "sensor.ev_soc"},
-        )
-        assert check_homeassistant(config_details) == []
-
-    def test_homeassistant_outside_of_addon(self, config_details, monkeypatch):
-        """The adapter cannot reach Home Assistant outside of an add-on."""
-        monkeypatch.setattr(wizard, "is_home_assistant_addon", lambda: False)
-        set_value(config_details, "adapter.provider", ["HomeAssistant"])
-        set_value(config_details, "adapter.homeassistant.device_instruction_entity_ids", ["x"])
-        todo = check_homeassistant(config_details)
-        assert len(todo) == 1
-        assert "add-on" in todo[0]
-
-    def test_measurements_fresh_system(self, config_details):
-        """A fresh system has no adapter and no devices: the step must not look done."""
-        todo = check_measurements(config_details)
-        assert len(todo) == 1
-        assert "state of charge is known" in todo[0]
-
-    def test_step_without_check_has_nothing_to_do(self, config_details):
-        assert step_todo(wizard_step("start"), config_details) == []
+        monkeypatch.setattr(wizard.requests, "get", get)
+        assert wizard.get_readiness("localhost", 8503) is None
 
 
 class TestWizardPage:
@@ -401,6 +226,16 @@ class TestWizardPage:
             return "saved-by-test"
 
         monkeypatch.setattr(wizard, "get_config", lambda eos_host, eos_port: config)
+        fields = GeneralSettings.model_fields
+        monkeypatch.setattr(
+            wizard,
+            "get_readiness",
+            lambda eos_host, eos_port: config_readiness(
+                config,
+                default_location=(fields["latitude"].default, fields["longitude"].default),
+                addon=False,
+            ),
+        )
         monkeypatch.setattr(
             wizard, "config_update", lambda eos_host, eos_port, data: calls["update"].append(data)
         )
@@ -464,6 +299,75 @@ class TestWizardPage:
         # Summary of all steps with a check
         assert "still the default values" in html
         assert eos["save"] == []
+
+    def test_unknown_readiness_is_reported(self, eos, monkeypatch):
+        monkeypatch.setattr(wizard, "get_readiness", lambda eos_host, eos_port: None)
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        assert "Can not read from EOS what is still to do." in html
+        assert "Nothing left to do" not in html
+
+    def test_unavailable_server(self, monkeypatch):
+        """Without an answer of EOS the wizard says so instead of failing."""
+
+        def get(url: str, timeout: float) -> None:
+            raise wizard.requests.exceptions.ConnectionError("refused")
+
+        monkeypatch.setattr(wizard.requests, "get", get)
+        page = Wizard("localhost", 8503, {"wizard_step": "location"})
+        html = to_xml(page)
+        assert "Can not read the configuration from &#x27;localhost&#x27;" in html or (
+            "Can not read the configuration from 'localhost'" in html
+        )
+        assert json.loads(page.attrs["hx-vals"]) == {"wizard_step": "location"}
+        # The navigation stays
+        assert 'id="wizard-next"' in html
+        assert 'id="wizard-step-pv"' in html
+
+    def test_unavailable_server_on_update(self, eos, monkeypatch):
+        """A failing update shows the error instead of failing the page."""
+
+        def put(url: str, json: Any, timeout: float) -> None:
+            raise wizard.requests.exceptions.Timeout("timeout")
+
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(wizard, "config_update", configuration.config_update)
+        page = Wizard(
+            "localhost",
+            8503,
+            {"wizard_step": "location", "action": "update", "key": "general.latitude", "value": "1"},
+        )
+        assert "Can not read the configuration from" in to_xml(page)
+
+    def test_configuration_error_of_the_server(self, eos, monkeypatch):
+        """A configuration the server could not give is no empty setup."""
+        monkeypatch.setattr(wizard, "get_config", lambda eos_host, eos_port: {})
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        assert "Can not read the configuration from" in html
+        assert "Nothing left to do" not in html
+        assert 'id="wizard-back"' in html
+
+    def test_server_error_without_detail(self, monkeypatch):
+        """An error answer of the server without ``detail`` is no crash."""
+
+        class Response:
+            text = "Internal Server Error"
+            status_code = 500
+
+            def raise_for_status(self) -> None:
+                raise wizard.requests.exceptions.HTTPError("500 Server Error")
+
+            def json(self) -> dict:
+                return {"title": "Internal Server Error"}
+
+        monkeypatch.setattr(configuration.requests, "get", lambda url, timeout: Response())
+        assert configuration.get_config("localhost", 8503) == {}
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        assert "Can not read the configuration from" in html
+
+    def test_tibber_feed_in_shows_the_tibber_token(self):
+        """FeedInTariffTibber needs the token of the electricity price: the step shows it."""
+        choice = next(c for c in wizard_step("prices").choices if c.name == "feedintariff.provider")
+        assert "elecprice.tibber.access_token" in choice.config_names["FeedInTariffTibber"]
 
     def test_save(self, eos):
         html = to_xml(

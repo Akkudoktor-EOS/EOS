@@ -51,7 +51,7 @@ from akkudoktoreos.devices.devicesabc import (
     ApplianceOperationMode,
     BatteryOperationMode,
 )
-from akkudoktoreos.optimization.kernel.problem import Plan
+from akkudoktoreos.optimization.kernel.problem import BatteryControls, Plan
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult
 from akkudoktoreos.optimization.objective import ObjectiveBreakdown
 from akkudoktoreos.optimization.optimization import OptimizationSolution
@@ -150,8 +150,8 @@ def battery_operation(
     return BatteryOperationMode.IDLE, 1.0
 
 
-def battery_controls(mode: str, factor: float) -> tuple[float, float, float, float]:
-    """Return ``(grid charge, discharge ceiling, PV charge, export)`` of a mode and factor.
+def battery_controls(mode: str, factor: float) -> BatteryControls:
+    """Return the control values (grid charge, discharge ceiling, PV charge, export) of a mode.
 
     The inverse of ``battery_operation``.
 
@@ -159,15 +159,15 @@ def battery_controls(mode: str, factor: float) -> tuple[float, float, float, flo
         ValueError: For a mode the optimizer does not use.
     """
     if mode == BatteryOperationMode.IDLE:
-        return 0.0, 0.0, 0.0, 0.0
+        return BatteryControls(0.0, 0.0, 0.0, 0.0)
     if mode == BatteryOperationMode.NON_EXPORT:
-        return 0.0, 0.0, 1.0, 0.0
+        return BatteryControls(0.0, 0.0, 1.0, 0.0)
     if mode == BatteryOperationMode.SELF_CONSUMPTION:
-        return 0.0, float(factor), 1.0, 0.0
+        return BatteryControls(0.0, float(factor), 1.0, 0.0)
     if mode == BatteryOperationMode.FORCED_CHARGE:
-        return float(factor), 0.0, 1.0, 0.0
+        return BatteryControls(float(factor), 0.0, 1.0, 0.0)
     if mode == BatteryOperationMode.GRID_SUPPORT_EXPORT:
-        return 0.0, 1.0, 0.0, float(factor)
+        return BatteryControls(0.0, 1.0, 0.0, float(factor))
     raise ValueError(f"The operation mode {mode!r} is not used for batteries of this optimizer.")
 
 

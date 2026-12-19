@@ -29,6 +29,7 @@ from loguru import logger
 from akkudoktoreos.config.configabc import validating_with
 from akkudoktoreos.core.pydantic import BaseModel
 from akkudoktoreos.core.version import __version__
+from akkudoktoreos.devices.devices import DEVICE_MAP_GROUPS
 from akkudoktoreos.devices.settings.formersettings import (
     FORMER_FIELDS,
     PROFILE_KEYS,
@@ -422,6 +423,109 @@ def _convert_devices_before_profiles(config_data: Dict[str, Any]) -> Dict[str, A
     return {**config_data, "devices": move_former_import_limit(devices)}
 
 
+# Maps that are keyed by the id of their entries, see `DevicesCommonSettings.validate_device_ids`
+# and `ThermalCommonSettings.validate_zone_ids`: (section, map name, id field).
+_ID_KEYED_MAPS = (
+    *(("devices", group, "device_id") for group in DEVICE_MAP_GROUPS),
+    ("thermal", "zones", "zone_id"),
+)
+
+
+def _key_maps_by_id(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Key the device maps and the thermal zones by the id of their entries.
+
+    An entry whose key differs from its ``device_id`` (``zone_id``) moves to the key of its id and
+    a warning names both. The id is what other settings refer to, e.g. ``battery_id`` of an
+    inverter, ``zone_ids`` of a heat source and the measurement keys of a device; the key only
+    addresses the entry in a configuration path. Home Assistant config paths that name the old key
+    follow the entry. Entries without an id keep their key.
+
+    Args:
+        config_data (Dict[str, Any]): The configuration data to migrate.
+
+    Returns:
+        Dict[str, Any]: The configuration data, with the changed maps in a copy.
+
+    Raises:
+        ValueError: If two entries of a map would get the same key.
+    """
+    result = config_data
+    renamed: Dict[Tuple[str, str, str], str] = {}  # (section, map, old key) -> new key
+    for section, name, id_field in _ID_KEYED_MAPS:
+        container = result.get(section)
+        entries = container.get(name) if isinstance(container, dict) else None
+        if not isinstance(entries, dict):
+            continue
+        keyed: Dict[Any, Any] = {}
+        old_key_of: Dict[Any, Any] = {}
+        moved = False
+        for key, entry in entries.items():
+            entry_id = entry.get(id_field) if isinstance(entry, dict) else None
+            new_key = entry_id if isinstance(entry_id, str) and entry_id else key
+            if new_key in keyed:
+                raise ValueError(
+                    f"{section}/{name}: the entries {old_key_of[new_key]!r} and {key!r} both "
+                    f"have the {id_field} {new_key!r}. Give every entry its own {id_field}."
+                )
+            keyed[new_key] = entry
+            old_key_of[new_key] = key
+            if new_key != key:
+                moved = True
+                renamed[(section, name, key)] = new_key
+                logger.warning(
+                    f"{section}/{name}: the entry {key!r} has the {id_field} {new_key!r}. It "
+                    f"is stored under {new_key!r}, as other settings refer to the {id_field}."
+                )
+        if moved:
+            result = {**result, section: {**result[section], name: keyed}}
+    return _follow_renamed_keys(result, renamed) if renamed else result
+
+
+def _follow_renamed_keys(
+    config_data: Dict[str, Any], renamed: Dict[Tuple[str, str, str], str]
+) -> Dict[str, Any]:
+    """Rename the old keys of moved entries in the Home Assistant settings, see `_key_maps_by_id`.
+
+    The config paths ``devices/batteries/<old key>/min_soc_percentage`` get the new key. A path
+    with the old key addressed the entry, so it wins over a path that has the new key already.
+    Measurement keys are not renamed, as a key that starts with the old key may belong to another
+    device; a warning names them.
+    """
+    adapter = config_data.get("adapter")
+    homeassistant = adapter.get("homeassistant") if isinstance(adapter, dict) else None
+    if not isinstance(adapter, dict) or not isinstance(homeassistant, dict):
+        return config_data
+
+    entity_ids = homeassistant.get("config_entity_ids")
+    if isinstance(entity_ids, dict):
+        kept: Dict[Any, Any] = {}
+        moved: Dict[Any, Any] = {}
+        for path, entity_id in entity_ids.items():
+            parts = path.strip("/").split("/") if isinstance(path, str) else []
+            new_key = renamed.get((parts[0], parts[1], parts[2])) if len(parts) >= 3 else None
+            if new_key is None:
+                kept[path] = entity_id
+            else:
+                moved["/".join([*parts[:2], new_key, *parts[3:]])] = entity_id
+        homeassistant = {**homeassistant, "config_entity_ids": {**kept, **moved}}
+
+    measurement_ids = homeassistant.get("device_measurement_entity_ids")
+    if isinstance(measurement_ids, dict):
+        for (section, _, old_key), new_key in renamed.items():
+            stale = [
+                key
+                for key in measurement_ids
+                if section == "devices" and isinstance(key, str) and key.startswith(f"{old_key}-")
+            ]
+            if stale:
+                logger.warning(
+                    f"adapter/homeassistant/device_measurement_entity_ids: {stale} start with the "
+                    f"old key {old_key!r} of a device, its measurement keys start with "
+                    f"{new_key!r}. Change them by hand."
+                )
+    return {**config_data, "adapter": {**adapter, "homeassistant": homeassistant}}
+
+
 # -----------------------------
 # Global migration map constant
 # -----------------------------
@@ -686,6 +790,8 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     # Before the device lists become maps: config paths with list positions follow the device id.
     config_data = _migrate_config_entity_device_positions(config_data)
     config_data = _convert_devices_before_profiles(config_data)
+    # Before the device maps are validated: an entry may have another key than its device_id.
+    config_data = _key_maps_by_id(config_data)
 
     new_config = SettingsEOSDefaults()
     if isinstance(optimization := config_data.get("optimization"), dict):

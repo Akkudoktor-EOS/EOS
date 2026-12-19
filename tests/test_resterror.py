@@ -93,3 +93,41 @@ def test_http_and_validation_errors_preserve_public_details():
         "instance": "/validate",
     }
     assert "private-invalid-input" not in validation_response.text
+
+
+class TestProblemHandlers:
+    """The handlers write the traceback of a server error and not of a client error."""
+
+    def test_client_errors_log_no_traceback(self, caplog: pytest.LogCaptureFixture) -> None:
+        app = FastAPI()
+        register_problem_handlers(app)
+
+        @app.get("/missing")
+        def missing() -> None:
+            raise HTTPException(status_code=404, detail="The requested item does not exist.")
+
+        @app.get("/validate")
+        def validate(value: int) -> dict[str, int]:
+            return {"value": value}
+
+        with TestClient(app) as client:
+            missing_response = client.get("/missing")
+            validation_response = client.get("/validate?value=private-invalid-input")
+
+        assert missing_response.status_code == 404
+        assert validation_response.status_code == 422
+        assert "Traceback" not in caplog.text
+
+    def test_server_error_logs_traceback(self, caplog: pytest.LogCaptureFixture) -> None:
+        app = FastAPI()
+        register_problem_handlers(app)
+
+        @app.get("/unavailable")
+        def unavailable() -> None:
+            raise HTTPException(status_code=503, detail="The service is temporarily unavailable.")
+
+        with TestClient(app) as client:
+            response = client.get("/unavailable")
+
+        assert response.status_code == 503
+        assert "Traceback" in caplog.text
