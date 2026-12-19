@@ -433,7 +433,9 @@ Configuration options:
 
 - `feedintariff`: Feed in tariff configuration.
 
-  - `provider`: Feed in tariff provider id of provider to be used.
+  - `provider`: Feed in tariff provider id of provider to be used. Without a provider the
+    planning has no remuneration: it plans with a feed-in tariff of 0 and logs a warning once. A
+    provider that delivers no values stops the planning.
 
     - `FeedInTariffAkkudoktor`: Retrieves raw day-ahead market prices from the public
       Akkudoktor API.
