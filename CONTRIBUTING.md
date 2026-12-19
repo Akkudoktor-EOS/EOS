@@ -14,10 +14,10 @@ Please report flaws or vulnerabilities in the [GitHub Issue Tracker](https://git
 
 ## Ideas & Features
 
-Issues in the [GitHub Issue Tracker](https://github.com/Akkudoktor-EOS/EOS/issues) are also fine
-to discuss ideas and features.
-
-You may first discuss the idea in the [Akkudoktor Forum](https://www.akkudoktor.net/forum/diy-energie-optimierungssystem-opensource-projekt/) before opening an issue.
+Ask questions in [Fragen und Hilfe](https://akkudoktor.net/c/akkudoktor-eos/fragen-und-hilfe/85) and discuss ideas in
+[Weiterentwicklung](https://akkudoktor.net/c/akkudoktor-eos/weiterentwicklung/132), both in the Akkudoktor forum.
+Once an idea is concrete, open a feature request in the
+[GitHub Issue Tracker](https://github.com/Akkudoktor-EOS/EOS/issues).
 
 ## Code Contributions
 

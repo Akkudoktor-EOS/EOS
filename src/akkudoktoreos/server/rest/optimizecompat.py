@@ -426,6 +426,7 @@ def configured_response(outcome: PlanningOutcome) -> ConfigOptimizationResponse:
             feed_in_tariff=result.feed_in_tariff_per_wh.tolist(),
         ),
         start_hour=grid.start.hour,
+        start_solution_datetime=grid.start,
         battery_grid_export_allowed=(export > 0).astype(int).tolist(),
         battery_grid_export_factor=export.tolist(),
         appliance_starts=starts,

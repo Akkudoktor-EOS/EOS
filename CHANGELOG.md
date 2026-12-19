@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Planning and control
+
+- Without a feed-in tariff provider (`feedintariff.provider` is not set) the planning no longer
+  stops with `Missing or invalid feed-in tariff within the control horizon`. It plans with a
+  feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A
+  provider that is set and delivers no values still stops the planning.
+
+### REST API and EOSdash
+
+- EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
+  invalid JSON body or an unknown provider. It still logs one for an error of EOS (5xx).
+- The routes under `/v1/admin/cache` and `/v1/admin/database` answer 500 instead of 400 when EOS
+  fails, for example when the disk is full.
+- `/v1/measurement/battery-capacity/{battery_id}`, `/v1/measurement/samples`,
+  `/v1/measurement/energy`, `/v1/measurement/household`, `/v1/prediction/pv-adaptive/samples` and
+  `/v1/resource/status` name the problem in the `title` of an error answer. Before, each of them
+  answered an error that the route itself reported with the title `HTTP Error`.
+- `PUT /v1/resource/status` and `GET /pvforecast` answer 500 when EOS fails. `PUT /v1/config` and
+  `PUT /v1/config/{path}` answer 500 when an unexpected exception occurs. Before,
+  `PUT /v1/resource/status` and the two configuration routes answered 400 for every exception.
+  `GET /pvforecast` answered 404 when EOS could not read the forecast.
+- `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
+  it answered 404.
+
+### Configuration
+
+- The migration of a configuration file no longer stops when a device or thermal zone is stored
+  under another key than its `device_id` (`zone_id`), e.g. a battery `"Sungrow SBR096"` with the
+  `device_id` `"battery1"`. Before, EOS kept the file and did not plan. The entry moves to the key
+  of its id and the log names it, because other settings, e.g. `battery_id` of an inverter, refer
+  to the id. Home Assistant config paths with the old key follow. Two entries with the same id
+  still stop the migration, and the message names both.
+
+## 0.4.1
+
 - **Removed devices stay removed.** Devices left out of a group set with
   `PUT /v1/config/devices/<group>` no longer come back with the next configuration update. The same
   applies to other groups, e.g. `thermal/zones`, `measurement/channels` and
@@ -14,6 +49,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `devices.grid_connection.import_limit_w`.
 
 ### Planning and control
+
+- A single efficiency adjustment on `generic-lfp`, `generic-ev` or `generic-hybrid` now
+  calibrates the curve at the configured maximum power. Part-load estimates may change.
+  Set `scale_efficiency_curves` to false in a custom profile to keep a constant value.
+
+- Electric vehicles without a selected battery profile use `generic-ev`. Its AC charging
+  curve includes the on-board charger and depends on input watts across battery sizes.
+- The packaged `generic-hybrid` profile now counts 13 W during idle slots without PV.
+  Set `standby_power_w` to zero in a custom profile if the load forecast includes it.
 
 - **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
   frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
@@ -42,11 +86,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   speed are correct. A changed resolution replaces the former PV values, also for
   `PVForecastHomeAssistant`. A forced update of a single PV provider also works if another provider
   is configured.
+- **Local PV forecast by default.** `PVForecastAkkudoktor` calculates the forecast inside EOS from
+  Open-Meteo weather with pvlib (`pvforecast.akkudoktor.backend = "local"`). The online service
+  api.akkudoktor.net/forecast is overloaded and rejects azimuth 0, so it is only used with the
+  explicit setting `"remote"`, which logs a warning. Saved configuration files hold no `backend`
+  entry for the default, so existing installations switch to the local forecast with the update.
 - **Import.** `FeedInTariffImport` reads its import file. Clearing a fixed schedule ends the
   former price, tariff or fee.
 - **Measurements and database.** Invalid device readings are ignored, and valid ones count for a
   full hour. The database keeps the whole retention period and values written during a vacuum.
   Failed saves are reported and keep the previous file. `date_time` cannot be deleted as a value.
+- **Sensors of heat sources and zones.** The measurement keys of `devices.heat_sources` and
+  `thermal.zones` are listed by `GET /v1/measurement/keys`, and `PUT /v1/measurement/value` accepts
+  them instead of answering 404 ([#1690](https://github.com/Akkudoktor-EOS/EOS/issues/1690)).
 - Provider requests no longer block the server and are cached independently of stored forecasts.
 
 ### Configuration
@@ -89,13 +141,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   removed: it never returned entries, and a user-supplied pattern could keep a server thread busy
   for minutes; use `contains` ([#1602](https://github.com/Akkudoktor-EOS/EOS/issues/1602)).
 - `GET /v1/health` reports no last run (`null`) before the first one, instead of the current time.
+- `GET /v1/energy-management/optimization/solution/GENETIC` and the answer of `POST /v1/optimize`
+  set `start_solution_datetime` to the start of the plan, with the offset of the configured time
+  zone. `start_hour` is the hour of that time, not of the UTC time stamps of `GET /v1/health`
+  ([#1691](https://github.com/Akkudoktor-EOS/EOS/issues/1691)).
 - `GET /v1/prediction/dataframe` answers 400 for an invalid time or interval.
 - `GET /v1/logging/log` answers 404 if the log file is missing.
 - The search of the EOSdash configuration page works.
+- The cache actions **Clear all** and **Clear expired** on the EOSdash Admin page show their
+  result.
+- `POST /v1/admin/server/shutdown` and `/restart` no longer log "Task exception was never
+  retrieved" with a traceback. EOS now ends on its own signal like on `SIGTERM`, running its
+  normal shutdown. Started directly on Linux or macOS, the exit status is that of `SIGTERM`
+  (143) instead of 0; in the Docker image and on Windows it stays 0.
 - The Home Assistant templates for the state of charge become unavailable without a reading,
   instead of reporting 0% or 100%.
 - The EOSdash plan shows both hours when daylight saving time ends and works without presence
   history.
+- EOSdash shows the plan in UTC when no location is configured, like the backend, instead of
+  Europe/Berlin.
+- The EOSdash plan shows the charging icon for a battery that charges from the grid
+  (`FORCED_CHARGE`); it waited for a mode `CHARGE` the optimizer never sends.
+- The EOSdash plan page logs its requests at debug level instead of printing them to standard
+  output.
 
 ### Security
 
@@ -103,6 +171,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - EOSdash no longer shows submitted secrets to other visitors, runs no actions for links, keeps
   ingress paths per visitor and exports only into its export directory.
 - EOS and EOSdash do not start as root if they cannot switch to the configured user.
+
+### Upgrading
+
+These changes of the behavior can need an adjustment of a configuration, a client or an
+automation.
+
+- **Configuration.**
+  - A duration EOS does not understand completely, e.g. `1 hour foo`, is refused instead of
+    shortened. Correct such a value in the configuration before the upgrade, otherwise EOS
+    refuses it.
+  - `PUT` of a group, e.g. `/v1/config/devices/batteries`, `thermal/zones` or
+    `measurement/channels`, replaces the whole group. Send all entries that should stay, not only
+    the changed one. A zone or channel other settings need can no longer be removed.
+- **Times without an offset** in REST requests and in vehicle, appliance and heat source settings
+  are local times of the configured location, no longer of the EOS host (UTC without a time zone
+  of the location). This changes instants where the time zone of the EOS host differs from the
+  location's, e.g. EOS in a container in UTC for a location in Berlin. Send times with an offset,
+  or check such settings after the upgrade.
+- **REST clients.**
+  - `GET /v1/logging/log` no longer knows `regex`. A request that still sends it gets the entries
+    without this filter; use `contains`.
+  - `GET /v1/health` returns `last_run_datetime: null` before the first energy management run.
+    Clients have to accept `null`.
+  - Hourly market price sources give four values per hour for `elecprice_marketprice_wh` and
+    `feed_in_tariff_wh`, because quarter-hour fees apply (import providers keep their values).
+    These are prices per Wh: a client that expects one value per hour should check the
+    timestamps and average per hour, or read hourly means with `GET /v1/prediction/list`.
+  - `/strompreis` includes the configured fees. `/gesamtlast` no longer sets the load provider,
+    `loadakkudoktor_year_energy_kwh`, `load_emr_keys` or `prediction.hours`, and ignores `hours`.
+    Configure the load provider and the measurement keys in the configuration.
+- **Node-RED.** For a device id containing `@`, e.g. `battery@roof`, the keys contain the whole id
+  (`battery@roof_op_mode`) instead of the part before `@` (`battery_op_mode`). Adjust flows that
+  use such ids.
+- **Planning.** The changes listed under "Planning and control" change plans: e.g. charge levels
+  below `min_charge_power_w` are no longer planned, and energy above the operating ceiling is used.
+  Automations that depend on a former plan should be checked.
 
 ## 0.4.0
 

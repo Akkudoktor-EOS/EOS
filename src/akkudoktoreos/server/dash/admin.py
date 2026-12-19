@@ -54,6 +54,8 @@ def AdminCache(
 
     category = "cache"
 
+    status_clear = (None,)
+    status_clear_expired = (None,)
     if data and data.get("category", None) == category:
         # This data is for us
         if data["action"] == "clear":
@@ -61,25 +63,29 @@ def AdminCache(
             try:
                 result = requests.post(f"{server}/v1/admin/cache/clear", timeout=10)
                 result.raise_for_status()
-                status = Success(f"Cleared all cache files on '{eos_hostname}'")
+                status_clear = Success(f"Cleared all cache files on '{eos_hostname}'")
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
-                status = Error(f"Can not clear all cache files on '{eos_hostname}': {e}, {detail}")
+                status_clear = Error(
+                    f"Can not clear all cache files on '{eos_hostname}': {e}, {detail}"
+                )
             except Exception as e:
-                status = Error(f"Can not clear all cache files on '{eos_hostname}': {e}")
+                status_clear = Error(f"Can not clear all cache files on '{eos_hostname}': {e}")
         elif data["action"] == "clear-expired":
             # Clear expired cache files
             try:
                 result = requests.post(f"{server}/v1/admin/cache/clear-expired", timeout=10)
                 result.raise_for_status()
-                status = Success(f"Cleared expired cache files on '{eos_hostname}'")
+                status_clear_expired = Success(f"Cleared expired cache files on '{eos_hostname}'")
             except requests.exceptions.HTTPError as e:
                 detail = result.json()["detail"]
-                status = Error(
+                status_clear_expired = Error(
                     f"Can not clear expired cache files on '{eos_hostname}': {e}, {detail}"
                 )
             except Exception as e:
-                status = Error(f"Can not clear expired cache files on '{eos_hostname}': {e}")
+                status_clear_expired = Error(
+                    f"Can not clear expired cache files on '{eos_hostname}': {e}"
+                )
 
     return (
         category,
@@ -99,6 +105,7 @@ def AdminCache(
                                 ),
                                 P(f"cache files on '{eos_hostname}'"),
                             ),
+                            status_clear,
                         ),
                         cls="list-none",
                     ),
@@ -120,6 +127,7 @@ def AdminCache(
                                 ),
                                 P(f"cache files on '{eos_hostname}'"),
                             ),
+                            status_clear_expired,
                         ),
                         cls="list-none",
                     ),

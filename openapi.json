@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.0.dev2612142138498925"
+    "version": "v0.4.1.dev2612161731263021"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -5767,7 +5767,7 @@
               }
             ],
             "title": "Charge Efficiency",
-            "description": "Constant charging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "Charging efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -5785,7 +5785,7 @@
               }
             ],
             "title": "Discharge Efficiency",
-            "description": "Constant discharging efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "Discharging efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -13881,7 +13881,7 @@
               }
             ],
             "title": "Ac To Dc Efficiency",
-            "description": "Constant AC to DC efficiency. Replaces the efficiency curve of the profile. 0 disables AC charging. None uses the profile.",
+            "description": "AC to DC efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. 0 disables AC charging. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -13899,7 +13899,7 @@
               }
             ],
             "title": "Dc To Ac Efficiency",
-            "description": "Constant DC to AC efficiency. Replaces the efficiency curve of the profile. None uses the profile.",
+            "description": "DC to AC efficiency at the configured maximum power when the profile scales efficiency curves, otherwise constant. None uses the profile.",
             "examples": [
               null,
               0.95
@@ -16497,11 +16497,11 @@
               "local"
             ],
             "title": "Backend",
-            "description": "Akkudoktor forecast backend: remote API or local Open-Meteo/pvlib model.",
-            "default": "remote",
+            "description": "Akkudoktor forecast backend. `local` (default) computes the forecast inside EOS from Open-Meteo weather with pvlib. `remote` uses the api.akkudoktor.net forecast service, which is overloaded and rejects some orientations; it is kept only for an explicit opt-in.",
+            "default": "local",
             "examples": [
-              "remote",
-              "local"
+              "local",
+              "remote"
             ]
           },
           "resolution_minutes": {
@@ -17839,7 +17839,7 @@
           "message"
         ],
         "title": "PlanningWarning",
-        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon; an appliance whose cycles fail these checks is left out\nof the solution, a daily one without any start stays in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the\ncompleted cycles of the home appliance is invalid; a count above its cycles means that all\nare done, else the last valid count of the day is used, and without one only a run in\nprogress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or\nthere are too many home appliances, for the exact rule; a cycle that may already have been\nserved is not planned). The other devices are planned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power)."
+        "description": "A machine readable note that part of the planning was left out or degraded.\n\nCodes: ``thermal_not_planned`` (the heat pumps listed in ``devices`` are not planned; the\nelectrical planning ran without them, ``message`` names the cause);\n``thermal_heat_plan_failed`` (the solver could not compute the heat plan of the heat pumps\nlisted in ``devices`` during the search, the heat plan of the other results was kept,\n``message`` gives how often; or the heat plan violated the allowed values and was replaced\nby the last valid heat plan or by no heat, ``message`` names the device);\n``thermal_protection_violated`` (the planned room temperature of the zone of the heat pump\nlisted in ``devices`` falls below its protection minimum, for example during a long heating\nblock; ``message`` names the zone, the first slot and the lowest temperature);\n``vehicle_target_unreachable`` (the plan charges the vehicle as much as it can but does not\nreach its target, ``message`` gives the state reached and the shortfall);\n``vehicle_deadline_adjusted`` (the deadline of the vehicle has passed or is shorter than a\nslot and is judged at the end of the first slot; or it is not after the earliest charge\nstart and the target applies at the end of the horizon);\n``battery_soc_missing`` and ``vehicle_soc_missing`` (neither the request nor a fresh\nmeasurement gave the state of charge; the device is planned as 0 %);\n``appliance_not_planned`` (no run of the home appliance is planned, as none fits its\nwindows, deadline and the horizon; an appliance whose cycles fail these checks is left out\nof the solution, a daily one without any start stays in it without a run);\n``appliance_cycles_reduced`` (not all cycles of the home appliance are planned, as the\nothers do not fit; a run in progress is kept); ``appliance_count_invalid`` (a report of the\ncompleted cycles of the home appliance is invalid; a count above its cycles means that all\nare done, else the last valid count of the day is used, and without one only a run in\nprogress is planned); ``appliance_rule_strict`` (the home appliance has too many cycles, or\nthere are too many home appliances, for the exact rule; a cycle that may already have been\nserved is not planned). The other devices are planned;\n``inverter_no_power`` (the profile of the inverter allows no power at its ambient\ntemperature; it is planned with 0 W AC power);\n``prediction_update_failed`` (a prediction provider failed on update; the plan uses the\npredictions held from earlier updates, ``message`` names the cause)."
       },
       "PowerMeasurement": {
         "properties": {

@@ -254,6 +254,75 @@ def wait_for_eosdash(eosdash_server: str, timeout: float) -> int:
         time.sleep(0.5)
 
 
+class TestShutdownTask:
+    """The shutdown that the admin endpoints start in the background."""
+
+    @pytest.mark.asyncio
+    async def test_it_ends_without_an_exception(self, monkeypatch):
+        """The task saves, stops EOSdash and signals the process, then simply returns.
+
+        An exception left in the task is logged as "Task exception was never retrieved".
+        """
+        from akkudoktoreos.server import eos
+
+        calls: list[str] = []
+
+        async def record(name: str) -> None:
+            calls.append(name)
+
+        async def no_wait(seconds: float) -> None:
+            calls.append(f"sleep {seconds}")
+
+        monkeypatch.setattr(eos, "save_eos_state", lambda: record("save"))
+        monkeypatch.setattr(eos, "stop_eosdash", lambda: record("stop eosdash"))
+        monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))
+        monkeypatch.setattr(eos.asyncio, "sleep", no_wait)
+
+        await eos.server_shutdown_task()
+
+        assert calls == ["save", "sleep 5", "stop eosdash", "terminate"]
+
+    @pytest.mark.parametrize(
+        ("os_name", "expected"),
+        [("nt", ("raise", signal.SIGINT)), ("posix", ("kill", signal.SIGTERM))],
+    )
+    def test_terminate_signals_the_own_process(self, monkeypatch, os_name, expected):
+        """On Windows EOS raises SIGINT in itself: a CTRL_C_EVENT for its pid is not delivered."""
+        from akkudoktoreos.server import eos
+
+        sent: list[tuple[str, int]] = []
+        monkeypatch.setattr(eos.os, "name", os_name)
+        monkeypatch.setattr(eos.signal, "raise_signal", lambda sig: sent.append(("raise", sig)))
+        monkeypatch.setattr(eos.os, "kill", lambda pid, sig: sent.append(("kill", sig)))
+
+        eos.terminate_eos()
+
+        assert sent == [expected]
+
+    @pytest.mark.asyncio
+    async def test_the_endpoint_keeps_the_task(self, monkeypatch):
+        """The event loop holds tasks only weakly; EOS keeps the shutdown task until it ends."""
+        from akkudoktoreos.server import eos
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def shutdown() -> None:
+            started.set()
+            await release.wait()
+
+        monkeypatch.setattr(eos, "server_shutdown_task", shutdown)
+
+        await eos.fastapi_admin_server_shutdown_post()
+        await started.wait()
+
+        assert len(eos.background_shutdown_tasks) == 1
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not eos.background_shutdown_tasks
+
+
 class TestServerStartStop:
     @pytest.mark.asyncio
     async def test_forward_stream_truncates_very_long_line(self, monkeypatch, tmp_path):

@@ -815,7 +815,8 @@ class TestPendulumTypes:
 
         assert model.start_time.hour == 14
         assert model.run_duration.in_hours() == 2
-        assert model.scheduled_at.to_date_string() == "2025-07-04"
+        # Compare the instant: the model shows it in the local timezone, where the date may differ.
+        assert model.scheduled_at == to_datetime("2025-07-04T09:00:00+02:00")
         assert model.run_on.to_date_string() == "2025-07-04"
 
     def test_json_serialization(self):
