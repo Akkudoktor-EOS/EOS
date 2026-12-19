@@ -571,6 +571,8 @@ class TestReadiness:
         assert readiness.ready
         assert readiness.areas["prices"] == []
         assert "feed-in tariff provider" in readiness.hints["prices"][0]
+        # Since the planning takes 0 without a provider, the hint says so
+        assert "feed-in tariff of 0" in readiness.hints["prices"][0]
         assert set(readiness.hints) == set(readiness.areas)
         set_value(config, "feedintariff.provider", "FeedInTariffEnergyCharts")
         hints = config_readiness(config, default_location=DEFAULT_LOCATION, addon=False).hints

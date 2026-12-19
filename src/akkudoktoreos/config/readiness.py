@@ -368,8 +368,8 @@ def hint_prices(config: ConfigDict) -> list[str]:
     if config_value(config, "feedintariff.provider"):
         return []
     return [
-        "No feed-in tariff provider is selected. Select one if you are paid for the "
-        "energy you feed into the grid."
+        "No feed-in tariff provider is selected, so EOS plans with a feed-in tariff of 0. "
+        "Select one if you are paid for the energy you feed into the grid."
     ]
 
 
