@@ -33,9 +33,16 @@ from akkudoktoreos.devices.devicesabc import (
     BatteryOperationMode,
 )
 from akkudoktoreos.optimization.kernel import Plan, simulate
+from akkudoktoreos.optimization.kernel.problem import BatteryControls
 from akkudoktoreos.optimization.objective import Objective
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.search import DeviceSearch, Violation, repair_plan
+from akkudoktoreos.optimization.search.actions import (
+    COL_DISCHARGE,
+    COL_EXPORT,
+    COL_GRID,
+    COL_PV,
+)
 from akkudoktoreos.optimization.solution import (
     battery_controls,
     battery_operation,
@@ -87,6 +94,19 @@ def test_combinations_no_mode_carries_are_errors(
 ) -> None:
     with pytest.raises(ValueError):
         battery_operation(*controls)
+
+
+def test_battery_controls_name_the_columns_of_the_action_tables() -> None:
+    columns = {
+        "grid_charge": COL_GRID,
+        "discharge_limit": COL_DISCHARGE,
+        "pv_charge": COL_PV,
+        "export": COL_EXPORT,
+    }
+    assert {name: BatteryControls._fields.index(name) for name in columns} == columns
+    controls = battery_controls(Mode.GRID_SUPPORT_EXPORT, 0.5)
+    assert controls.discharge_limit == 1.0 and controls.export == 0.5
+    assert np.asarray(controls)[COL_EXPORT] == 0.5
 
 
 def test_modes_the_optimizer_does_not_use_are_errors() -> None:

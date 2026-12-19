@@ -26,6 +26,16 @@ from akkudoktoreos.devices.settings.homeappliancesettings import (
 from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
+# Device maps whose keys must equal the ``device_id`` of their entries, see
+# ``DevicesCommonSettings.validate_device_ids``.
+DEVICE_MAP_GROUPS = (
+    "batteries",
+    "electric_vehicles",
+    "inverters",
+    "home_appliances",
+    "heat_sources",
+)
+
 
 class DevicesCommonSettings(SettingsBaseModel):
     """Configuration for all controllable devices in the simulation.
@@ -181,14 +191,7 @@ class DevicesCommonSettings(SettingsBaseModel):
     def _move_former_import_limit(cls, value: Any) -> Any:
         return move_former_import_limit(value) if isinstance(value, dict) else value
 
-    @field_validator(
-        "batteries",
-        "electric_vehicles",
-        "inverters",
-        "home_appliances",
-        "heat_sources",
-        mode="before",
-    )
+    @field_validator(*DEVICE_MAP_GROUPS, mode="before")
     @classmethod
     def validate_device_ids(cls, value: Any) -> Any:
         """Keep map keys and device identities consistent without mutating callers."""
@@ -206,6 +209,16 @@ class DevicesCommonSettings(SettingsBaseModel):
                 raise ValueError(f"device_id {device_id!r} must match map key {key!r}")
             result[key] = device
         return result
+
+    @field_validator("electric_vehicles", mode="after")
+    @classmethod
+    def _default_vehicle_profile(
+        cls, vehicles: Optional[dict[str, BatteriesCommonSettings]]
+    ) -> Optional[dict[str, BatteriesCommonSettings]]:
+        """Choose the AC charger profile only for vehicles without an explicit profile."""
+        if vehicles is None:
+            return None
+        return {key: vehicle.as_vehicle() for key, vehicle in vehicles.items()}
 
     @computed_field  # type: ignore[prop-decorator]
     @property

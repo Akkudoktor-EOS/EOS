@@ -166,8 +166,10 @@ EFFICIENCY_PLOT_MARGIN = 0.25
 # Fields shown in the summary: (document key, label, unit).
 SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("battery_model", "Model", ""),
+    ("scale_efficiency_curves", "Scale losses from one efficiency", ""),
     ("chemistry", "Chemistry", ""),
     ("nominal_capacity_wh", "Nominal capacity", "Wh"),
+    ("efficiency_reference_capacity_wh", "Reference capacity for efficiency", "Wh"),
     ("nominal_voltage_v", "Nominal voltage", "V"),
     ("max_charge_power_w", "Max. charge power", "W"),
     ("max_discharge_power_w", "Max. discharge power", "W"),
@@ -180,7 +182,9 @@ SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
 # Fields shown in the summary of an inverter profile: (document key, label, unit).
 INVERTER_SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("inverter_model", "Model", ""),
+    ("scale_efficiency_curves", "Scale losses from one efficiency", ""),
     ("nominal_power_w", "Nominal power", "W"),
+    ("standby_power_w", "Standby power", "W"),
     ("max_ac_charge_power_w", "Max. AC charge power", "W"),
     ("ac_charge_limits_total_charge", "AC charge limit also limits PV charging", ""),
 )
@@ -604,7 +608,9 @@ def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = Tr
         )
 
     c_rate_max = max(curve.c_rate[-1] for _, _, curve in curves) * (1.0 + EFFICIENCY_PLOT_MARGIN)
-    capacity_wh = document.get("nominal_capacity_wh")
+    capacity_wh = document.get("efficiency_reference_capacity_wh") or document.get(
+        "nominal_capacity_wh"
+    )
     tooltips = [
         ("", "@label"),
         ("C-rate", "@c_rate{0.00} C"),

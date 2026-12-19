@@ -52,6 +52,9 @@ from akkudoktoreos.optimization.solutionmodel import PlanningWarning
 from akkudoktoreos.optimization.terminalvalue import trailing_window
 from akkudoktoreos.prediction.presence import PresenceAbsence
 
+# Whether the planning has warned about a missing feed-in tariff provider in this process.
+_feed_in_default_warned = False
+
 # Effort levels of the search: transitions per single device planning and passes over the devices.
 EFFORT_DP_TRANSITIONS = {
     SearchEffort.LOW: 10_000,
@@ -86,6 +89,27 @@ class BlockedInterval(PydanticBaseModel):
 
     start: datetime
     end: datetime
+
+
+def _without_remuneration(tariffs: np.ndarray) -> np.ndarray:
+    """Return the feed-in tariff series with 0 for every missing value.
+
+    For a system without a feed-in tariff provider (``feedintariff.provider`` is None): there is no
+    remuneration, like ``FeedInTariffFixed`` without time windows. Values that the prediction
+    holds stay. The zeros are for this run only and are not stored. The first run of the process
+    that needs them logs a warning, later ones a debug message.
+    """
+    global _feed_in_default_warned
+    missing = np.isnan(tariffs)
+    if not missing.any():
+        return tariffs
+    logger.log(
+        "DEBUG" if _feed_in_default_warned else "WARNING",
+        "No feed-in tariff provider is configured (feedintariff.provider): planning with a "
+        "feed-in tariff of 0. Set a provider to plan with a remuneration.",
+    )
+    _feed_in_default_warned = True
+    return np.where(missing, 0.0, tariffs)
 
 
 class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBaseModel):
@@ -191,7 +215,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
 
         The providers are updated once if a series is read. A failing provider does not stop
         the planning (#1696): it plans with the data held and notes the failure; series that
-        still miss values in the control horizon stop it in ``slice_forecasts``.
+        still miss values in the control horizon stop it in ``slice_forecasts``. Without a feed-in
+        tariff provider the feed-in tariff is 0 where the prediction holds no value.
         """
         supplied = self.forecasts
         given = (
@@ -224,6 +249,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         load = await series(supplied.total_load, "loadforecast_power_w", energy=True)
         prices = await series(supplied.electricity_price_per_wh, "elecprice_marketprice_wh")
         tariffs = await series(supplied.feed_in_tariff_per_wh, "feed_in_tariff_wh")
+        if supplied.feed_in_tariff_per_wh is None and self.config.feedintariff.provider is None:
+            tariffs = _without_remuneration(tariffs)
         return slice_forecasts(grid, pv, load, prices, tariffs), warnings
 
     def _problem(

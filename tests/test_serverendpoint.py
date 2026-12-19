@@ -247,6 +247,27 @@ class TestDeprecatedForecasts:
         assert response.json() == {"temperature": [12.0] * 48, "pvpower": [500.0] * 48}
         assert updates == ["PVForecastAkkudoktor"]
 
+    def test_missing_pvforecast_is_an_error_of_eos(
+        self,
+        client: TestClient,
+        updates: list[str],
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The route takes no input, so a missing forecast is never an error of the client."""
+
+        async def missing(self: object, **kwargs: object) -> NoReturn:
+            raise KeyError("No valid data found for the requested keys.")
+
+        provider = get_prediction().provider_by_id("PVForecastAkkudoktor")
+        monkeypatch.setattr(type(provider), "key_to_array", missing)
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).get("/pvforecast")
+
+        assert response.status_code == 500
+        assert "Traceback" in caplog.text
+
     def test_gesamtlast_simple(self, client: TestClient) -> None:
         """The energy of two days of a household with 3650 kWh per year, scaled by the energy."""
         one, two = (
@@ -339,7 +360,9 @@ class TestDeprecatedForecasts:
 
         valid = {"time": "2026-07-01T07:00", "Last": 1.0}
         body = {"year_energy": 1000.0, "measured_data": [valid, entry], "hours": 48}
-        assert client.post("/gesamtlast", json=body).status_code in (400, 404)
+        response = client.post("/gesamtlast", json=body)
+        assert response.status_code == 400
+        assert response.json()["title"] == "Total load prediction failed"
 
         assert client.get("/v1/measurement/series", params={"key": KEY}).json() == before
 
@@ -760,6 +783,11 @@ class TestClientErrorsWithoutTraceback:
         ("put", "/v1/measurement/value?datetime=2026-07-01T08:00:00&key=date_time", 422),
         ("get", "/v1/resource/status?resource_id=no_meter", 404),
     ]
+    STATUS = {
+        "type": "OMBCStatus",
+        "active_operation_mode_id": "mode1",
+        "operation_mode_factor": 1.0,
+    }
 
     @pytest.mark.parametrize("method, path, status", CLIENT_ERRORS)
     def test_client_error_logs_no_traceback(
@@ -797,6 +825,94 @@ class TestClientErrorsWithoutTraceback:
             "detail": "\"Key 'date_time' is the index of the records, not a writable value\"",
             "instance": "/v1/measurement/value",
         }
+        assert "Traceback" not in caplog.text
+
+    def test_unavailable_resource_status_names_its_problem(self, client: TestClient) -> None:
+        response = client.get("/v1/resource/status", params={"resource_id": "no_meter"})
+
+        assert response.status_code == 404
+        assert response.json() == {
+            "type": "about:blank",
+            "title": "Resource status not found",
+            "status": 404,
+            "detail": "Key 'resource_id='no_meter' actuator_id=None' is not available.",
+            "instance": "/v1/resource/status",
+        }
+
+    def test_unexpected_error_of_a_resource_status_update_logs_a_traceback(
+        self, client: TestClient, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The registry raises nothing for a request, so every exception means that EOS failed."""
+
+        def broken(*args: object, **kwargs: object) -> NoReturn:
+            raise RuntimeError("The update is broken.")
+
+        monkeypatch.setattr("akkudoktoreos.devices.devices.ResourceRegistry.update_status", broken)
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).put(
+            "/v1/resource/status", params={"resource_id": "meter"}, json=self.STATUS
+        )
+
+        assert response.status_code == 500
+        assert "Traceback" in caplog.text
+
+    @pytest.mark.parametrize(
+        "target, path, body",
+        [
+            (
+                "akkudoktoreos.config.config.ConfigEOS.set_nested_value",
+                "/v1/config/general/latitude",
+                52.0,
+            ),
+            (
+                "akkudoktoreos.config.config.ConfigEOS.merge_settings_from_dict",
+                "/v1/config",
+                {"general": {"latitude": 52.0}},
+            ),
+        ],
+    )
+    def test_unexpected_error_of_a_config_update_logs_a_traceback(
+        self,
+        client: TestClient,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        target: str,
+        path: str,
+        body: object,
+    ) -> None:
+        """A rejected setting is a client error. Any other exception means that EOS failed."""
+
+        def broken(*args: object, **kwargs: object) -> NoReturn:
+            raise RuntimeError("The update is broken.")
+
+        monkeypatch.setattr(target, broken)
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).put(path, json=body)
+
+        assert response.status_code == 500
+        assert "Traceback" in caplog.text
+
+    @pytest.mark.parametrize(
+        "path, value",
+        [
+            pytest.param("no_such_key", 1, id="TypeError"),
+            pytest.param("general/latitude/extra", 1, id="KeyError"),
+            pytest.param("measurement/load_emr_keys/abc", 1, id="IndexError"),
+            pytest.param("general/latitude", "abc", id="ValueError"),
+            pytest.param("pvforecast/no_such_provider/token", "***", id="AttributeError"),
+        ],
+    )
+    def test_rejected_setting_is_a_client_error(
+        self, client: TestClient, caplog: pytest.LogCaptureFixture, path: str, value: object
+    ) -> None:
+        caplog.clear()
+
+        response = client.put(f"/v1/config/{path}", json=value)
+
+        assert response.status_code == 400
+        assert response.json()["title"] == "Error on update of configuration"
         assert "Traceback" not in caplog.text
 
     @pytest.mark.parametrize(

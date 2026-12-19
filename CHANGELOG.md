@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Planning and control
+
+- Without a feed-in tariff provider (`feedintariff.provider` is not set) the planning no longer
+  stops with `Missing or invalid feed-in tariff within the control horizon`. It plans with a
+  feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A
+  provider that is set and delivers no values still stops the planning.
+
 ### Server
 
 - **Network discovery.** EOS announces itself via mDNS/DNS-SD as `_akkudoktor-eos._tcp`, so
@@ -22,6 +29,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   invalid JSON body or an unknown provider. It still logs one for an error of EOS (5xx).
 - The routes under `/v1/admin/cache` and `/v1/admin/database` answer 500 instead of 400 when EOS
   fails, for example when the disk is full.
+- `/v1/measurement/battery-capacity/{battery_id}`, `/v1/measurement/samples`,
+  `/v1/measurement/energy`, `/v1/measurement/household`, `/v1/prediction/pv-adaptive/samples` and
+  `/v1/resource/status` name the problem in the `title` of an error answer. Before, each of them
+  answered an error that the route itself reported with the title `HTTP Error`.
+- `PUT /v1/resource/status` and `GET /pvforecast` answer 500 when EOS fails. `PUT /v1/config` and
+  `PUT /v1/config/{path}` answer 500 when an unexpected exception occurs. Before,
+  `PUT /v1/resource/status` and the two configuration routes answered 400 for every exception.
+  `GET /pvforecast` answered 404 when EOS could not read the forecast.
+- `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
+  it answered 404.
+
+### Configuration
+
+- The migration of a configuration file no longer stops when a device or thermal zone is stored
+  under another key than its `device_id` (`zone_id`), e.g. a battery `"Sungrow SBR096"` with the
+  `device_id` `"battery1"`. Before, EOS kept the file and did not plan. The entry moves to the key
+  of its id and the log names it, because other settings, e.g. `battery_id` of an inverter, refer
+  to the id. Home Assistant config paths with the old key follow. Two entries with the same id
+  still stop the migration, and the message names both.
 
 ## 0.4.1
 
@@ -33,6 +59,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `devices.grid_connection.import_limit_w`.
 
 ### Planning and control
+
+- A single efficiency adjustment on `generic-lfp`, `generic-ev` or `generic-hybrid` now
+  calibrates the curve at the configured maximum power. Part-load estimates may change.
+  Set `scale_efficiency_curves` to false in a custom profile to keep a constant value.
+
+- Electric vehicles without a selected battery profile use `generic-ev`. Its AC charging
+  curve includes the on-board charger and depends on input watts across battery sizes.
+- The packaged `generic-hybrid` profile now counts 13 W during idle slots without PV.
+  Set `standby_power_w` to zero in a custom profile if the load forecast includes it.
 
 - **Battery limits.** Discharge limits still apply when only charging is inhibited, e.g. in
   frost. Charge levels below `min_charge_power_w` are not planned. Energy above the operating
@@ -75,6 +110,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `thermal.zones` are listed by `GET /v1/measurement/keys`, and `PUT /v1/measurement/value` accepts
   them instead of answering 404 ([#1690](https://github.com/Akkudoktor-EOS/EOS/issues/1690)).
 - Provider requests no longer block the server and are cached independently of stored forecasts.
+- **Adapters.** The Home Assistant and Node-RED adapters wait for their requests in a worker
+  thread, so the REST API and EOSdash keep answering while Home Assistant or Node-RED is slow. An
+  unreachable Home Assistant, one that refuses or cannot be connected, is asked once per stage of
+  a run instead of once per entity, with one error in the log; an entity that does not answer in
+  time or whose connection breaks is still skipped on its own. The measurement file is written in a worker thread as well, one save at a
+  time. The Home Assistant adapter registers its meter entities as measurement keys through the
+  configuration, also while Home Assistant is not reachable, and the
+  configuration reuses the list of Home Assistant entities for 60 seconds instead of requesting
+  all states on every read. Node-RED may answer the data acquisition with any text.
 
 ### Configuration
 
@@ -95,6 +139,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### REST API and EOSdash
 
+- **Setup checks in the server.** `GET /v1/config/readiness` reports what EOS still needs before
+  it can predict and optimize, by area (location, horizons, PV, weather, prices, load, devices,
+  measurements, Home Assistant); `ready` is true when no area has anything left to do. Advice
+  for optional settings, such as a missing feed-in tariff, comes as `hints` and does not count
+  against `ready`. The setup wizard of EOSdash shows this result instead of checking
+  the configuration itself, so clients of the REST API and of the Home Assistant add-on get the
+  same checks. Whether EOS runs as a Home Assistant add-on is now decided by the server, not by
+  EOSdash.
 - `POST /v1/prediction/update` answers with 503 if a provider fails. Updating one provider no
   longer updates the others and the adapters.
 - `/strompreis`, `/pvforecast`, `/gesamtlast` and `/gesamtlast_simple` no longer change the
