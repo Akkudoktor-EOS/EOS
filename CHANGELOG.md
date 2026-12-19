@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Planning and control
+
+- Without a feed-in tariff provider (`feedintariff.provider` is not set) the planning no longer
+  stops with `Missing or invalid feed-in tariff within the control horizon`. It plans with a
+  feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A
+  provider that is set and delivers no values still stops the planning.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an

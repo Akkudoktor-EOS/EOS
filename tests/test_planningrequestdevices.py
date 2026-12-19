@@ -33,6 +33,7 @@ from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.objective import Objective
 from akkudoktoreos.optimization.planner import run_planning, warm_start_of
 from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
+from akkudoktoreos.optimization.request import request as request_module
 from akkudoktoreos.optimization.request.devices import pooled_charge_rates
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan
 from akkudoktoreos.server.rest.optimizecompat import (
@@ -241,6 +242,107 @@ async def test_missing_or_short_forecasts_are_errors(
     negative["total_load"][12] = -5.0
     with pytest.raises(ValueError, match="nonnegative"):
         await resolve_task(config_eos, devices, soc, forecasts=negative)
+
+
+class TestFeedInTariffWithoutProvider:
+    """Without a feed-in tariff provider the planning has no remuneration; a failing one is an error."""
+
+    DEVICES = {key: MANY_DEVICES[key] for key in ("batteries", "inverters")}
+    SOC = {"bat1": 40, "bat2": 70}
+
+    @staticmethod
+    def forecasts(tariff: bool = False) -> dict[str, list[float]]:
+        """Return the forecasts of the test input, without the feed-in tariff unless asked for."""
+        series = forecast_series("optimize_input_1.json", 3600)
+        if not tariff:
+            series.pop("feed_in_tariff_per_wh")
+        return series
+
+    @pytest.fixture(autouse=True)
+    def warn_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Let each test see the first warning of the process."""
+        monkeypatch.setattr(request_module, "_feed_in_default_warned", False)
+
+    @pytest.mark.asyncio
+    async def test_plans_with_a_tariff_of_zero_and_warns_once(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        from loguru import logger
+
+        assert config_eos.feedintariff.provider is None
+        levels: list[str] = []
+        sink_id = logger.add(
+            lambda message: levels.append(message.record["level"].name)
+            if "No feed-in tariff provider is configured" in message.record["message"]
+            else None,
+            level="DEBUG",
+        )
+        try:
+            for _ in range(2):
+                task = await resolve_task(
+                    config_eos, self.DEVICES, self.SOC, forecasts=self.forecasts()
+                )
+                assert len(task.forecasts.tariff_per_wh) >= task.forecasts.control_slots > 0
+                assert np.all(task.forecasts.tariff_per_wh == 0.0)
+                assert np.all(task.problem.feed_in_tariff_per_wh == 0.0)
+        finally:
+            logger.remove(sink_id)
+        assert levels == ["WARNING", "DEBUG"]
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_values_the_prediction_holds(
+        self,
+        config_eos: ConfigEOS,
+        fake_measurement: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        series = self.forecasts()
+        held = np.full(len(series["electricity_price_per_wh"]), np.nan)
+        held[:30] = 0.0003
+
+        async def read_series(
+            prediction: Any, grid: Any, key: str, *, energy: bool = False, supplied: Any = None
+        ) -> np.ndarray:
+            return held.copy() if key == "feed_in_tariff_wh" else np.asarray(supplied, dtype=float)
+
+        monkeypatch.setattr(request_module, "read_series", read_series)
+
+        task = await resolve_task(config_eos, self.DEVICES, self.SOC, forecasts=series)
+
+        tariffs = task.forecasts.tariff_per_wh
+        assert tariffs[0] == pytest.approx(0.0003)
+        assert tariffs[-1] == 0.0
+        assert "No feed-in tariff provider is configured" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_tariff_of_the_request(
+        self, config_eos: ConfigEOS, fake_measurement: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        series = self.forecasts(tariff=True)
+        series["feed_in_tariff_per_wh"] = [0.0002] * len(series["feed_in_tariff_per_wh"])
+
+        task = await resolve_task(config_eos, self.DEVICES, self.SOC, forecasts=series)
+
+        assert np.all(task.forecasts.tariff_per_wh == pytest.approx(0.0002))
+        assert "No feed-in tariff provider is configured" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_provider_without_values_is_an_error(
+        self, config_eos: ConfigEOS, fake_measurement: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with pytest.raises(
+            ValueError, match="Missing or invalid feed-in tariff within the control horizon"
+        ):
+            await resolve_task(
+                config_eos,
+                self.DEVICES,
+                self.SOC,
+                forecasts=self.forecasts(),
+                extra={"feedintariff": {"provider": "FeedInTariffImport"}},
+            )
+
+        assert "No feed-in tariff provider is configured" not in caplog.text
 
 
 @pytest.mark.asyncio
