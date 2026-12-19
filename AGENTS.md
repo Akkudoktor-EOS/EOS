@@ -49,6 +49,7 @@ Detailed rules live in `ai/skills/`. Load the relevant skill for the task:
 |---|---|
 | `ai/skills/application-configuration/SKILL.md` | Config, Pydantic models, defaults |
 | `ai/skills/commit-messages/SKILL.md` | Creating/checking commit messages |
+| `ai/skills/device-controller/SKILL.md` | Adding or changing a device controller: settings, device page, diagnostics tool, EOSdash view |
 | `ai/skills/energy-domain/SKILL.md` | Optimization, adapters, units/signs |
 | `ai/skills/filename-conventions/SKILL.md` | Creating/renaming files |
 | `ai/skills/python-environment/SKILL.md` | Before running uv, make, pytest, mypy, ruff or any Python |

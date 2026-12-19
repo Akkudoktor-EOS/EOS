@@ -82,6 +82,8 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.elecfeeimport.ElecFeeImportCommonSettings begin -->
+
 ### Common settings for elecfee data import from file or JSON String
 
 <!-- pyml disable line-length -->
@@ -113,92 +115,9 @@
 ```
 <!-- pyml enable line-length -->
 
-### Value applicable during a specific time window
+<!-- config-table akkudoktoreos.prediction.elecfeeimport.ElecFeeImportCommonSettings end -->
 
-This model extends `TimeWindow` by associating a value with the defined time interval.
-
-<!-- pyml disable line-length -->
-:::{table} elecfee::elecfeefixed::consumption_amt_kwh::windows::list
-:widths: 10 10 5 5 30
-:align: left
-
-| Name | Type | Read-Only | Default | Description |
-| ---- | ---- | --------- | ------- | ----------- |
-| date | `Optional[pydantic_extra_types.pendulum_dt.Date]` | `rw` | `None` | Optional specific calendar date on which the time window must start. For overnight windows, this restriction applies to the start date, not the date of each datetime tested by contains(). |
-| day_of_week | `Union[int, str, NoneType]` | `rw` | `None` | Optional day of the week on which the time window must start. Can be specified as integer (0=Monday to 6=Sunday) or localized weekday name. For overnight windows, the restriction applies to the start date. |
-| duration | `Duration` | `rw` | `0 microseconds` | Duration of the time window starting from `start_time`. |
-| end_time | `Optional[akkudoktoreos.utils.datetimeutil.Time]` | `rw` | `None` | Optional exclusive end time of the window. The effective end is the later of end_time and start_time + duration. End time follows local wall-clock time across daylight saving time changes. If None (the default), the window ends at start_time + duration. |
-| locale | `Optional[str]` | `rw` | `None` | Locale used to parse weekday names in `day_of_week` when given as string. If not set, Pendulum's default locale is used. Examples: 'en', 'de', 'fr', etc. |
-| month | `Optional[int]` | `rw` | `None` | Optional calendar month restriction (1=January to 12=December). The window's start date must fall in this month, including for overnight windows that extend into the following month. |
-| start_time | `Time` | `rw` | `required` | Naive start time of the time window (time of day, no timezone). Interpreted in the timezone of the datetime passed to contains() or earliest_start_time(). |
-| value | `Optional[float]` | `rw` | `None` | Value applicable during this time window. |
-:::
-<!-- pyml enable line-length -->
-
-<!-- pyml disable no-emphasis-as-heading -->
-**Example Input/Output**
-<!-- pyml enable no-emphasis-as-heading -->
-
-<!-- pyml disable line-length -->
-```json
-   {
-       "elecfee": {
-           "elecfeefixed": {
-               "consumption_amt_kwh": {
-                   "windows": [
-                       {
-                           "start_time": "00:00:00.000000",
-                           "duration": "2 hours",
-                           "end_time": null,
-                           "day_of_week": null,
-                           "date": null,
-                           "month": null,
-                           "locale": null,
-                           "value": 0.288
-                       }
-                   ]
-               }
-           }
-       }
-   }
-```
-<!-- pyml enable line-length -->
-
-### Sequence of value time windows
-
-This model specializes `TimeWindowSequence` to ensure that all
-contained windows are instances of `ValueTimeWindow`.
-It provides the full set of sequence operations (containment checks,
-availability, start time calculations) for value windows.
-
-<!-- pyml disable line-length -->
-:::{table} elecfee::elecfeefixed::consumption_amt_kwh
-:widths: 10 10 5 5 30
-:align: left
-
-| Name | Type | Read-Only | Default | Description |
-| ---- | ---- | --------- | ------- | ----------- |
-| windows | `list[akkudoktoreos.config.configabc.ValueTimeWindow]` | `rw` | `required` | Ordered list of value time windows. Each window defines a time interval and an associated value. |
-:::
-<!-- pyml enable line-length -->
-
-<!-- pyml disable no-emphasis-as-heading -->
-**Example Input/Output**
-<!-- pyml enable no-emphasis-as-heading -->
-
-<!-- pyml disable line-length -->
-```json
-   {
-       "elecfee": {
-           "elecfeefixed": {
-               "consumption_amt_kwh": {
-                   "windows": []
-               }
-           }
-       }
-   }
-```
-<!-- pyml enable line-length -->
+<!-- config-table akkudoktoreos.prediction.elecfeefixed.ElecFeeFixedCommonSettings begin -->
 
 ### Common settings for fixed electricity fees
 
@@ -310,3 +229,5 @@ fee applicable during that interval.
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.elecfeefixed.ElecFeeFixedCommonSettings end -->

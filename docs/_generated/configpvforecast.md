@@ -475,6 +475,8 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.pvforecastvrm.PVForecastVrmCommonSettings begin -->
+
 ### Common settings for PV forecast VRM API
 
 <!-- pyml disable line-length -->
@@ -506,6 +508,10 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.pvforecastvrm.PVForecastVrmCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastsolcast.PVForecastSolcastCommonSettings begin -->
+
 ### Common settings for the Solcast PV forecast provider
 
 <!-- pyml disable line-length -->
@@ -536,6 +542,10 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastsolcast.PVForecastSolcastCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastpvnode.PVForecastPVNodeCommonSettings begin -->
 
 ### Common settings for the pvnode.com PV forecast provider
 
@@ -570,6 +580,10 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.pvforecastpvnode.PVForecastPVNodeCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastpvlib.PVForecastPVLibCommonSettings begin -->
+
 ### Common settings for pvforecast data calculation with PVLib
 
 <!-- pyml disable line-length -->
@@ -595,6 +609,10 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastpvlib.PVForecastPVLibCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastimport.PVForecastImportCommonSettings begin -->
 
 ### Common settings for pvforecast data import from file or JSON string
 
@@ -626,6 +644,10 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastimport.PVForecastImportCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecast.PVForecastPlaneSetting begin -->
 
 ### PV Forecast Plane Configuration
 
@@ -712,6 +734,10 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.pvforecast.PVForecastPlaneSetting end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecasthomeassistant.PVForecastHomeAssistantCommonSettings begin -->
+
 ### Common settings for pvforecast data from a Home Assistant entity
 
 <!-- pyml disable line-length -->
@@ -753,6 +779,10 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.pvforecasthomeassistant.PVForecastHomeAssistantCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastforecastsolar.PVForecastForecastSolarCommonSettings begin -->
+
 ### Common settings for the Forecast.Solar PV forecast provider
 
 <!-- pyml disable line-length -->
@@ -782,6 +812,10 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.pvforecastforecastsolar.PVForecastForecastSolarCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvforecastakkudoktorlocal.PVForecastAkkudoktorLocalCommonSettings begin -->
+
 ### Common settings for the local (pvlib) PV forecast provider
 
 <!-- pyml disable line-length -->
@@ -796,7 +830,7 @@
 | backend | `Literal['remote', 'local']` | `rw` | `local` | Akkudoktor forecast backend. `local` (default) computes the forecast inside EOS from Open-Meteo weather with pvlib. `remote` uses the api.akkudoktor.net forecast service, which is overloaded and rejects some orientations; it is kept only for an explicit opt-in. |
 | calibration_azimuth_bin_degrees | `int` | `rw` | `45` | Width of the solar-azimuth bins for the correction. 0 fits a single global factor only. |
 | calibration_days | `int` | `rw` | `30` | Length of the measurement window used to fit the correction. |
-| calibration_enabled | `bool` | `rw` | `False` | Correct systematic model error against measured PV production. Requires `measurement.pv_production_emr_keys` to be configured and fed. Fits a global scale factor plus per-solar-azimuth factors, which is what catches near-field shading the horizon profile misses. |
+| calibration_enabled | `bool` | `rw` | `False` | Correct systematic model error against measured PV production. Requires `measurement.pv_production_emr_keys` (or `adapter.control.pv_production_emr_data_keys`) to be configured and fed. Fits a global scale factor plus per-solar-azimuth factors, which is what catches near-field shading the horizon profile misses. |
 | calibration_max_factor | `float` | `rw` | `1.5` | Upper clamp on any fitted correction factor. |
 | calibration_min_factor | `float` | `rw` | `0.5` | Lower clamp on any fitted correction factor. |
 | calibration_min_healthy_days | `int` | `rw` | `3` | Minimum number of healthy days used for a fit. Older healthy days from the reference window are added when the recent window contains fewer. |
@@ -811,7 +845,7 @@
 | shift_to_interval_start | `bool` | `rw` | `True` | Open-Meteo stamps an interval mean with the interval END. EOS labels an interval by its START, so records are shifted back by one interval. Disable only to compare like-for-like against a provider that does not. |
 | snow_detection_ratio | `float` | `rw` | `0.5` | Measured/clear-model production ratio below which an interval counts as evidence of snow the weather model missed. |
 | snow_enabled | `bool` | `rw` | `False` | Model snow lying on the modules. Requests snowfall and snow depth from Open-Meteo and runs the NREL snow coverage model (pvlib.snow) per plane, which covers the modules on heavy snowfall and lets the snow slide off with warmth and sunshine. Without this, the forecast after a snowfall assumes clean modules. |
-| snow_feedback_enabled | `bool` | `rw` | `True` | Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys`. Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings. |
+| snow_feedback_enabled | `bool` | `rw` | `True` | Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys` (or `adapter.control.pv_production_emr_data_keys`). Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings. |
 | snow_feedback_gain | `float` | `rw` | `0.8` | How far one measured interval pulls the coverage towards the observed value (1.0 = adopt the observation). |
 | snow_feedback_memory_hours | `float` | `rw` | `12.0` | When measured production shows more snow than modelled, the snow is assumed to slide off slower than the NREL model says. This damping fades back to the model's rate with this time constant after the last measurement. Snow that measurements confirmed is not cleared by a modelled snow-free ground until the ground has been snow-free for twice this time in a row. |
 | snow_feedback_min_fraction | `float` | `rw` | `0.05` | A measured interval is only used when the clear-module model expects at least this fraction of the installed AC capacity. Dawn, dusk and dark overcast carry no usable evidence about snow. |
@@ -871,6 +905,10 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.pvforecastakkudoktorlocal.PVForecastAkkudoktorLocalCommonSettings end -->
+
+<!-- config-table akkudoktoreos.prediction.pvakkuadapt.PVForecastAdaptiveAkkudoktorCommonSettings begin -->
+
 ### Automatic defaults; configure measurements and reference flags on each plane
 
 <!-- pyml disable line-length -->
@@ -913,7 +951,7 @@
 | shift_to_interval_start | `bool` | `rw` | `True` | Open-Meteo stamps an interval mean with the interval END. EOS labels an interval by its START, so records are shifted back by one interval. Disable only to compare like-for-like against a provider that does not. |
 | snow_detection_ratio | `float` | `rw` | `0.5` | Measured/clear-model production ratio below which an interval counts as evidence of snow the weather model missed. |
 | snow_enabled | `bool` | `rw` | `False` | Model snow lying on the modules. Requests snowfall and snow depth from Open-Meteo and runs the NREL snow coverage model (pvlib.snow) per plane, which covers the modules on heavy snowfall and lets the snow slide off with warmth and sunshine. Without this, the forecast after a snowfall assumes clean modules. |
-| snow_feedback_enabled | `bool` | `rw` | `True` | Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys`. Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings. |
+| snow_feedback_enabled | `bool` | `rw` | `True` | Correct the modelled snow coverage with measured PV production from `measurement.pv_production_emr_keys` (or `adapter.control.pv_production_emr_data_keys`). Production well above the snow model clears the coverage at once; production far below the clear-module model raises it, but only while snow is plausible (snow on the ground or already modelled on the modules). Needs cumulative meter readings. |
 | snow_feedback_gain | `float` | `rw` | `0.8` | How far one measured interval pulls the coverage towards the observed value (1.0 = adopt the observation). |
 | snow_feedback_memory_hours | `float` | `rw` | `12.0` | When measured production shows more snow than modelled, the snow is assumed to slide off slower than the NREL model says. This damping fades back to the model's rate with this time constant after the last measurement. Snow that measurements confirmed is not cleared by a modelled snow-free ground until the ground has been snow-free for twice this time in a row. |
 | snow_feedback_min_fraction | `float` | `rw` | `0.05` | A measured interval is only used when the clear-module model expects at least this fraction of the installed AC capacity. Dawn, dusk and dark overcast carry no usable evidence about snow. |
@@ -1008,3 +1046,5 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.pvakkuadapt.PVForecastAdaptiveAkkudoktorCommonSettings end -->

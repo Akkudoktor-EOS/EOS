@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.1.dev2612161731263021`
+**Version**: `v0.4.1.dev2612181918418805`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -717,6 +717,193 @@ Returns:
   "description": "The value to assign to the specified configuration path (can be None).",
   "title": "Value"
 }
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
+## GET /v1/control
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_controllers_v1_control_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_controllers_v1_control_get)
+<!-- pyml enable line-length -->
+
+Get Controllers
+
+<!-- pyml disable line-length -->
+```python
+"""
+Return the configured device controllers with their state, sorted by device id.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## GET /v1/control/types
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_controller_types_v1_control_types_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_controller_types_v1_control_types_get)
+<!-- pyml enable line-length -->
+
+Get Controller Types
+
+<!-- pyml disable line-length -->
+```python
+"""
+Return the registered controller types with their devices, sorted by controller type.
+
+Lists every type, configured or not, e.g. for the Config tab.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## GET /v1/control/types/{controller_type}/image
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_controller_type_image_v1_control_types__controller_type__image_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_controller_type_image_v1_control_types__controller_type__image_get)
+<!-- pyml enable line-length -->
+
+Get Controller Type Image
+
+<!-- pyml disable line-length -->
+```python
+"""
+Return the picture of the device a controller type drives.
+
+The picture is the vendor's. It is fetched from the vendor once and served from the local
+cache afterwards (ADR 0015). While it cannot be fetched, e.g. offline, the answer is 404 and
+a fetch is tried again after a back-off.
+
+Raises:
+    EOSProblem: 404 if the controller type is unknown, has no device picture, or the
+        picture is not available.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `controller_type` (path, required): Controller type, e.g. 'sma:energy-meter'.
+
+**Responses**:
+
+- **200**: The picture of the device.
+
+- **422**: Validation Error
+
+---
+
+## GET /v1/control/{device_id}/diagnostics
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_controller_diagnostics_v1_control__device_id__diagnostics_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_controller_diagnostics_v1_control__device_id__diagnostics_get)
+<!-- pyml enable line-length -->
+
+Get Controller Diagnostics
+
+<!-- pyml disable line-length -->
+```python
+"""
+Return the diagnostic series and suggested graphs of a device controller.
+
+The series are collected while the diagnostic log of the controller is enabled and
+survive controller restarts. Pass the ``last_seq`` of the previous view as ``since_seq``
+to get new points only.
+
+Raises:
+    EOSProblem: 404 if no controller with this device id is configured.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `device_id` (path, required): Device id of the controller, e.g. 'inverter1'.
+
+- `since_seq` (query, optional): Return diagnostic data after this sequence number.
+
+- `max_points` (query, optional): Maximum number of diagnostic points to return.
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
+## GET /v1/control/{device_id}/events
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_controller_events_v1_control__device_id__events_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_controller_events_v1_control__device_id__events_get)
+<!-- pyml enable line-length -->
+
+Get Controller Events
+
+<!-- pyml disable line-length -->
+```python
+"""
+Return the last raw events of the diagnostic log of a device controller, newest first.
+
+Empty while the diagnostic log is off.
+
+Raises:
+    EOSProblem: 404 if no controller with this device id is configured.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `device_id` (path, required): Device id of the controller, e.g. 'inverter1'.
+
+- `limit` (query, optional): Maximum number of events to return.
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
+## GET /v1/control/{device_id}/status
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/get_controller_status_v1_control__device_id__status_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/get_controller_status_v1_control__device_id__status_get)
+<!-- pyml enable line-length -->
+
+Get Controller Status
+
+<!-- pyml disable line-length -->
+```python
+"""
+Return the status of a device controller: state, active command, readings, settings.
+
+Raises:
+    EOSProblem: 404 if no controller with this device id is configured.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `device_id` (path, required): Device id of the controller, e.g. 'inverter1'.
 
 **Responses**:
 

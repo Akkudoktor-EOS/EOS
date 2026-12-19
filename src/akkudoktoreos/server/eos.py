@@ -39,6 +39,7 @@ from loguru import logger
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError
 
+from akkudoktoreos.adapter.control import ControlAdapter, device_control_clear
 from akkudoktoreos.config.config import ConfigEOS, SettingsEOS
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
 from akkudoktoreos.core.coreabc import (
@@ -90,6 +91,7 @@ from akkudoktoreos.prediction.elecpriceabc import ElecPriceProvider
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
+from akkudoktoreos.server.rest.control import router as control_router
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
@@ -262,6 +264,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Create the singletons that do not exist yet; a no-op after run_eos().
     singletons_init()
 
+    # Restart a reconfigured device controller right after the change of its configuration,
+    # not only at the next energy management run.
+    ControlAdapter().track_config_changes(asyncio.get_running_loop())
+
     await load_eos_state()
 
     # Prepare the Manager and all task that are handled by the manager
@@ -308,6 +314,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # On shutdown
     await save_eos_state()
+    await device_control_clear()
     # Every stop ends here, also the one of the admin endpoints (after server_shutdown_task()).
     await stop_eosdash()
 
@@ -342,6 +349,7 @@ The compatibility optimization API accepts both English and historically German 
 # Application generic exception handling
 # ----------------------
 
+app.include_router(control_router)
 app.include_router(measurement_router)
 app.include_router(presence_router)
 app.include_router(profile_router)

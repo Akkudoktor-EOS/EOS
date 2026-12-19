@@ -103,21 +103,103 @@ def test_config_documentation_requires_a_timezone_name(
     assert not output.exists()
 
 
-def test_generic_time_windows_keep_nested_documentation(monkeypatch):
-    from akkudoktoreos.config.configabc import TimeWindowSequence
+class TestGenerateConfigTableMd:
+    """Settings tables of the configuration reference (``generate_config_table_md``)."""
 
-    monkeypatch.syspath_prepend(str(DIR_PROJECT_ROOT))
-    from scripts import generate_config_md
+    def test_generic_time_windows_keep_nested_documentation(self, monkeypatch):
+        from akkudoktoreos.config.configabc import TimeWindowSequence
 
-    monkeypatch.setattr(generate_config_md, "documented_types", set())
-    monkeypatch.setattr(generate_config_md, "undocumented_types", {})
-    markdown = generate_config_md.generate_config_table_md(
-        TimeWindowSequence, ["time_windows"], "", toplevel=True, extra_config=True
-    )
-    assert "`list[akkudoktoreos.config.configabc.TimeWindow]`" in markdown
-    assert ":::{table} time_windows::windows::list" in markdown
-    assert "| start_time | `Time`" in markdown
-    assert "| duration | `Duration`" in markdown
+        monkeypatch.syspath_prepend(str(DIR_PROJECT_ROOT))
+        from scripts import generate_config_md
+
+        monkeypatch.setattr(generate_config_md, "documented_types", set())
+        monkeypatch.setattr(generate_config_md, "undocumented_types", {})
+        markdown = generate_config_md.generate_config_table_md(
+            TimeWindowSequence, ["time_windows"], "", toplevel=True, extra_config=True
+        )
+        assert "`list[akkudoktoreos.config.configabc.TimeWindow]`" in markdown
+        assert ":::{table} time_windows::windows::list" in markdown
+        assert "| start_time | `Time`" in markdown
+        assert "| duration | `Duration`" in markdown
+
+
+    def test_config_tables_of_settings_in_a_dict(self, monkeypatch):
+        """Settings in a dict, e.g. the device controllers, get a table with markers and example."""
+        from akkudoktoreos.adapter.control import ControlAdapterCommonSettings
+        from akkudoktoreos.adapter.controllers.sma.smastpe import (
+            SmaPvCurtailmentSettings,
+            SmaStpeSettings,
+        )
+
+        monkeypatch.syspath_prepend(str(DIR_PROJECT_ROOT))
+        from scripts import generate_config_md
+
+        monkeypatch.setattr(generate_config_md, "documented_types", set())
+        monkeypatch.setattr(generate_config_md, "undocumented_types", {})
+        markdown = generate_config_md.generate_config_table_md(
+            ControlAdapterCommonSettings, ["adapter", "control"], "", toplevel=True, extra_config=True
+        )
+
+        for settings_class in (SmaStpeSettings, SmaPvCurtailmentSettings):
+            marker = generate_config_md.config_table_marker(settings_class)
+            assert f"<!-- {marker} begin -->" in markdown
+            assert f"<!-- {marker} end -->" in markdown
+        assert ":::{table} adapter::control::controllers::{key}" in markdown
+        # The discriminator has no example: its only Literal value is used.
+        assert '"controller_type": "sma:sunny-tripower-smart-energy"' in markdown
+
+
+    def test_config_table_without_valid_example(self, monkeypatch):
+        """A nested settings class whose examples do not validate gets its table, no example."""
+        from pydantic import Field
+
+        from akkudoktoreos.core.pydantic import PydanticBaseModel
+
+        class Inner(PydanticBaseModel):
+            """Inner settings."""
+
+            value: int = Field(description="A value.")
+
+        monkeypatch.syspath_prepend(str(DIR_PROJECT_ROOT))
+        from scripts import generate_config_md
+
+        monkeypatch.setattr(generate_config_md, "documented_types", set())
+        monkeypatch.setattr(generate_config_md, "undocumented_types", {})
+        markdown = generate_config_md.generate_config_table_md(
+            Inner, ["outer", "{key}"], "", toplevel=True, extra_config=True
+        )
+
+        assert "| value | `int` |" in markdown
+        assert "Example" not in markdown
+
+    def test_multi_line_description_stays_one_row(self, monkeypatch):
+        """A multi-line description, e.g. of a computed field, does not split its table row."""
+        from pydantic import computed_field
+
+        from akkudoktoreos.core.pydantic import PydanticBaseModel
+
+        class Settings(PydanticBaseModel):
+            """Settings."""
+
+            @computed_field  # type: ignore[prop-decorator]
+            @property
+            def derived(self) -> int:
+                """First line.
+
+                Second line.
+                """
+                return 1
+
+        monkeypatch.syspath_prepend(str(DIR_PROJECT_ROOT))
+        from scripts import generate_config_md
+
+        monkeypatch.setattr(generate_config_md, "documented_types", set())
+        monkeypatch.setattr(generate_config_md, "undocumented_types", {})
+        markdown = generate_config_md.generate_config_table_md(
+            Settings, ["outer", "{key}"], "", toplevel=True, extra_config=True
+        )
+
+        assert "| derived | `int` | `ro` | `N/A` | First line. Second line. |" in markdown
 
 
 @pytest.mark.skipif(GITHUB_ACTIONS == "true", reason="Skipped on GitHub Actions - TODO!")

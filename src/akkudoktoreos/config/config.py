@@ -77,7 +77,7 @@ from akkudoktoreos.devices.settings.formersettings import (
     move_former_import_limit,
     uses_direct_marketing,
 )
-from akkudoktoreos.measurement.measurement import MeasurementCommonSettings
+from akkudoktoreos.measurement.measurement import EMR_ROLES, MeasurementCommonSettings
 from akkudoktoreos.optimization.optimization import (
     FORMER_PLANNING_FIELDS,
     FORMER_SEARCH_SETTINGS,
@@ -906,6 +906,33 @@ class SettingsEOSDefaults(SettingsEOS):
         # This is mutable, so pydantic does not set a hash.
         return id(self)
 
+    @model_validator(mode="after")
+    def _validate_household_keys(self) -> "SettingsEOSDefaults":
+        """Reject household inputs whose key is no measurement key (see `check_household_keys`)."""
+        self.check_household_keys()
+        return self
+
+    def check_household_keys(self) -> None:
+        """Reject household inputs whose key is no measurement key of the configuration.
+
+        The keys of ``measurement.keys``, the device measurement keys
+        (``devices.measurement_keys``) and the energy meter readings of the device controllers
+        (``adapter.control.*_emr_data_keys``, stored as ``<device_id>_<key>``) are measurement
+        keys. Checked here, as only the whole configuration knows all of them.
+
+        Raises:
+            ValueError: If a household input refers to an unknown measurement key.
+        """
+        household = self.measurement.household
+        if household is None:
+            return
+        known = set(self.measurement.keys) | set(self.devices.measurement_keys or [])
+        for role in EMR_ROLES:
+            known.update(self.adapter.control.emr_measurement_keys(role))
+        for item in household.inputs:
+            if item.key not in known:
+                raise ValueError(f"Unknown household measurement key: {item.key!r}")
+
     def validate_optimization_horizons(self) -> "SettingsEOSDefaults":
         """Report a forecast budget that cannot serve the optimization horizons.
 
@@ -1618,8 +1645,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             value (Any): The new value to set. A group, e.g. of devices, is replaced.
 
         Raises:
-            ValueError: If the value is not valid, or other settings need a member of the group
-                that the new value does not hold.
+            ValueError: If the value is not valid, other settings need a member of the group
+                that the new value does not hold, or the household inputs would refer to an
+                unknown measurement key.
         """
         keys = path.strip("/").split("/")
         if keys[0] == "optimization" and "/".join(keys[1:]) in FORMER_SEARCH_SETTINGS:
@@ -1643,6 +1671,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         previous = deepcopy(self.__dict__.get(section))
         try:
             super().set_nested_value(path, value)
+            if section in ("measurement", "adapter", "devices"):
+                # A nested change does not run the validators of the whole configuration.
+                self.check_household_keys()
         except Exception:
             # A check of several fields refuses a value that is already set. Restore only its
             # section: some settings are in none of the sources, e.g. those of adapters.

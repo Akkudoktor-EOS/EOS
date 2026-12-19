@@ -80,6 +80,8 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.optimization.searchsettings.SearchCommonSettings begin -->
+
 ### Effort limits of the device by device search
 
 <!-- pyml disable line-length -->
@@ -110,3 +112,5 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.optimization.searchsettings.SearchCommonSettings end -->

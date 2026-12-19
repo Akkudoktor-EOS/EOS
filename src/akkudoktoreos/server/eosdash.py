@@ -3,6 +3,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from typing import cast
 
 import psutil
 import uvicorn
@@ -12,6 +13,7 @@ from monsterui.core import FastHTML, Theme
 from monsterui.franken import Div
 from starlette.middleware import Middleware
 from starlette.requests import Request
+from starlette.responses import RedirectResponse, Response
 
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
@@ -30,6 +32,15 @@ from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
     display_parameters,
     safe_asset_path,
+)
+from akkudoktoreos.server.dash.control import (
+    Control,
+    DeviceLink,
+    DiagnosticsPartial,
+    EventsPartial,
+    StatusPartial,
+    device_link_url,
+    device_picture,
 )
 from akkudoktoreos.server.dash.footer import Footer
 from akkudoktoreos.server.dash.plan import Plan
@@ -301,6 +312,7 @@ def get_eosdash(request: Request):  # type: ignore
                 "Prediction": "/eosdash/prediction",
                 "Config": "/eosdash/configuration",
                 "Profiles": "/eosdash/profile",
+                "Control": "/eosdash/control",
                 "Setup": "/eosdash/wizard",
                 "Admin": "/eosdash/admin",
                 "About": "/eosdash/about",
@@ -379,21 +391,26 @@ def get_eosdash_configuration_options(  # type: ignore
 
 
 @app.get("/eosdash/configuration")
-def get_eosdash_configuration(request: Request, search: str = "", dark: str = "") -> Div:
+def get_eosdash_configuration(
+    request: Request, search: str = "", dark: str = "", open: str = ""
+) -> Div:
     """Serve the EOSdash Config page.
 
-    The route gives only the search text and the dark mode to the page.
-    Then a GET request cannot change a configuration value.
+    The route gives only the search text, the value to show expanded and the dark mode to the
+    page (e.g. ``?search=latitude`` as sent by the search box, or
+    ``?open=adapter.control.controllers.inverter1`` from a link). Then a GET request cannot
+    change a configuration value.
 
     Args:
         request (Request): The incoming FastHTML request.
         search (str): The text of the search box. An empty text shows all cards.
         dark (str): "true" when the browser is in dark mode.
+        open (str): Configuration value or map entry to show expanded.
 
     Returns:
         Div: The Config page component.
     """
-    return Configuration(*eos_server(), {"search": search, "dark": dark})
+    return Configuration(*eos_server(), {"search": search, "dark": dark, "open": open})
 
 
 @app.put("/eosdash/configuration")
@@ -509,6 +526,114 @@ def post_eosdash_plan(request: Request, data: dict):  # type: ignore
         Plan: The Plan page component.
     """
     return Plan(*eos_server(), data)
+
+
+@app.get("/eosdash/control")
+def get_eosdash_control(request: Request, data: dict):  # type: ignore
+    """Serve the EOSdash Control page.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Optional query data (selected ``device_id``, dark mode).
+
+    Returns:
+        Control: The Control page component.
+    """
+    return Control(*eos_server(), data)
+
+
+@app.post("/eosdash/control")
+def post_eosdash_control(request: Request, data: dict):  # type: ignore
+    """Serve the EOSdash Control page for the selected device controller.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): User-submitted data (selected ``device_id``, dark mode).
+
+    Returns:
+        Control: The Control page component.
+    """
+    return Control(*eos_server(), data)
+
+
+@app.get("/eosdash/control/status")
+def get_eosdash_control_status(request: Request, data: dict):  # type: ignore
+    """Serve the status of one device controller (polled by the Control page).
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Query data with the ``device_id``.
+
+    Returns:
+        StatusPartial: The status content.
+    """
+    return StatusPartial(*eos_server(), data)
+
+
+@app.get("/eosdash/control/diagnostics")
+def get_eosdash_control_diagnostics(request: Request, data: dict):  # type: ignore
+    """Serve the diagnostic graphs of one device controller (polled by the Control page).
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Query data with the ``device_id`` and dark mode.
+
+    Returns:
+        DiagnosticsPartial: The diagnostic graphs.
+    """
+    return DiagnosticsPartial(*eos_server(), data)
+
+
+@app.get("/eosdash/control/events")
+def get_eosdash_control_events(request: Request, data: dict):  # type: ignore
+    """Serve the raw diagnostic events of one device controller (polled by the Control page).
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        data (dict): Query data with the ``device_id``.
+
+    Returns:
+        EventsPartial: The events table.
+    """
+    return EventsPartial(*eos_server(), data)
+
+
+@app.get("/eosdash/control/types/{controller_type}/image")
+def get_eosdash_control_type_image(request: Request, controller_type: str):  # type: ignore
+    """Serve the device picture of a controller type, relayed from the EOS server.
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        controller_type (str): The controller type, e.g. ``sma:energy-meter``.
+
+    Returns:
+        Response: The picture, or 404 if the EOS server has none.
+    """
+    picture = device_picture(*eos_server(), controller_type)
+    if picture is None:
+        return JSONResponse({"error": "Device picture not available"}, status_code=404)
+    content, media_type = picture
+    return Response(content, media_type=media_type, headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/eosdash/control/types/{controller_type}/{link}")
+def get_eosdash_control_type_link(request: Request, controller_type: str, link: str):  # type: ignore
+    """Redirect to the device page (``doc``) or the vendor product page (``product``).
+
+    Args:
+        request (Request): The incoming FastHTML request.
+        controller_type (str): The controller type, e.g. ``sma:energy-meter``.
+        link (str): ``doc`` or ``product``.
+
+    Returns:
+        RedirectResponse: To the page, or 404 if it is not known.
+    """
+    if link not in ("doc", "product"):
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    url = device_link_url(*eos_server(), controller_type, cast(DeviceLink, link))
+    if url is None:
+        return JSONResponse({"error": "Page not available"}, status_code=404)
+    return RedirectResponse(url, status_code=307)
 
 
 @app.get("/eosdash/prediction")

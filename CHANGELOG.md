@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Device control
+
+- **Control adapter.** The new adapter provider `Control` drives devices in the local network
+  directly, without a home automation system, and maps their readings to measurements. Its device
+  controllers are configured in `adapter.control.controllers`:
+  - `sma:energy-meter`: SMA Energy Meter or Sunny Home Manager, read over Speedwire. Reports grid
+    power and grid energy.
+  - `sma:sunny-tripower-smart-energy`: SMA Sunny Tripower Smart Energy with battery, over Modbus
+    TCP. Carries out the battery operation modes of the plan and optionally curtails the PV
+    power. Without a grid connection point meter registered at the inverter, its own grid power
+    controller replaces the modes the inverter would regulate itself (setting
+    `inverter_grid_meter`).
+  - `byd:battery-box-premium`: BYD Battery-Box Premium. Reports the state of the battery, its
+    towers and cells; it does not control the battery.
+- **Readings as measurements.** Readings picked in `adapter.control.<role>_emr_data_keys` are
+  stored as `<device_id>_<key>` and count like the keys of `measurement.<role>_emr_keys`. The
+  household inputs may use them.
+- Diagnostics tools check a device before it is configured, e.g.
+  `python -m akkudoktoreos.adapter.controllers.sma.smastpediagnostics --host <ip>`.
+- New dependency: `pymodbus`.
+- Every controller type has a device page in the documentation: device, preparation,
+  connection, configuration, shared data keys, readings as measurements, control behaviour,
+  diagnostics tool, troubleshooting and sources.
+- The configuration reference has a settings table for every entry of a collection keyed by id,
+  with an example where the field examples make a valid one, e.g. the device controllers, the
+  devices, the measurement channels and the thermal and presence zones.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
@@ -22,6 +49,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `GET /pvforecast` answered 404 when EOS could not read the forecast.
 - `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
   it answered 404.
+- `GET /v1/control` lists the device controllers of the Control adapter with their state.
+  `GET /v1/control/{device_id}/status`, `.../diagnostics` and `.../events` give the status, the
+  diagnostic series and the last diagnostic events of one controller.
+- EOSdash has a Control tab: the state, active command and readings of each device controller,
+  its diagnostic graphs and its last diagnostic events. The Config page edits the device
+  controllers without JSON, and `?open=<name>` shows a configuration value expanded.
+- `GET /v1/control/types` lists the controller types with the device each drives, and
+  `GET /v1/control/types/{controller_type}/image` serves a picture of the device. The picture is
+  the vendor's: EOS fetches it once from the vendor's site and serves it from its local cache,
+  also offline. EOSdash shows it, with a link to the device page, next to the controller in the
+  Control tab and on the controller cards of the Config page.
 
 ## 0.4.1
 

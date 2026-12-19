@@ -55,6 +55,8 @@
 ```
 <!-- pyml enable line-length -->
 
+<!-- config-table akkudoktoreos.prediction.weatherimport.WeatherImportCommonSettings begin -->
+
 ### Common settings for weather data import from file or JSON string
 
 <!-- pyml disable line-length -->
@@ -85,3 +87,5 @@
    }
 ```
 <!-- pyml enable line-length -->
+
+<!-- config-table akkudoktoreos.prediction.weatherimport.WeatherImportCommonSettings end -->
