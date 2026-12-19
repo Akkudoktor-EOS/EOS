@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Device control
+
+- **Control adapter.** The new adapter provider `Control` drives devices in the local network
+  directly, without a home automation system, and maps their readings to measurements. Its device
+  controllers are configured in `adapter.control.controllers`:
+  - `sma:energy-meter`: SMA Energy Meter or Sunny Home Manager, read over Speedwire. Reports grid
+    power and grid energy.
+  - `sma:sunny-tripower-smart-energy`: SMA Sunny Tripower Smart Energy with battery, over Modbus
+    TCP. Carries out the battery operation modes of the plan and optionally curtails the PV
+    power. Without a grid connection point meter registered at the inverter, its own grid power
+    controller replaces the modes the inverter would regulate itself (setting
+    `inverter_grid_meter`).
+  - `byd:battery-box-premium`: BYD Battery-Box Premium. Reports the state of the battery, its
+    towers and cells; it does not control the battery.
+- **Readings as measurements.** Readings picked in `adapter.control.<role>_emr_data_keys` are
+  stored as `<device_id>_<key>` and count like the keys of `measurement.<role>_emr_keys`. The
+  household inputs may use them.
+- Diagnostics tools check a device before it is configured, e.g.
+  `python -m akkudoktoreos.adapter.controllers.sma.smastpediagnostics --host <ip>`.
+- New dependency: `pymodbus`.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
