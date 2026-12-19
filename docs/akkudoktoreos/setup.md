@@ -78,8 +78,9 @@ Open-Meteo's free service is for non-commercial use; see its
 [GeoNames](https://www.geonames.org/) via [Open-Meteo](https://open-meteo.com/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-To add another assistant language, add its catalogue alongside `german.json`, register it and
-its display name in `server/dash/translation.py`, and translate the English message keys. Unknown
+To add another assistant language, add its catalogue alongside `german.json`, list it in
+`pyproject.toml` package data, register it and its display name in `server/dash/translation.py`,
+and translate the English message keys. Unknown
 languages and untranslated messages fall back to English. The initial German catalogue incorporates
 work from [EOS pull request 1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
 
