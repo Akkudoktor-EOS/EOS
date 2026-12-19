@@ -658,3 +658,70 @@ class TestHomeAssistantConfigEntityIds:
         assert config.devices.batteries["battery1"].profile_adjustment.nominal_capacity_wh == 8000
         mock_logger.error.assert_called_once()
         assert config_key in mock_logger.error.call_args.args[0]
+
+
+class _ApiAccessHarness:
+    """Provide the adapter settings needed to address the Home Assistant REST API."""
+
+    _api_base_and_headers = HomeAssistantAdapter._api_base_and_headers
+
+    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None) -> None:
+        self.config = SimpleNamespace(
+            adapter=SimpleNamespace(
+                homeassistant=SimpleNamespace(base_url=base_url, token=token)
+            )
+        )
+
+
+def _adapter(base_url: Optional[str] = None, token: Optional[str] = None) -> HomeAssistantAdapter:
+    """Return the harness typed as the adapter whose methods are called with it."""
+    return cast(HomeAssistantAdapter, _ApiAccessHarness(base_url=base_url, token=token))
+
+
+class TestHomeAssistantApiAccess:
+    """The adapter reaches Home Assistant through the Supervisor or a configured base_url."""
+
+    def test_uses_supervisor_api_in_addon(self, monkeypatch) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor-token")
+        base_url, headers = HomeAssistantAdapter._api_base_and_headers(_adapter())
+        assert base_url == "http://supervisor/core/api"
+        assert headers["Authorization"] == "Bearer supervisor-token"
+
+    @pytest.mark.parametrize(
+        "base_url", ["http://homeassistant.local:8123", "http://homeassistant.local:8123/"]
+    )
+    def test_uses_base_url_and_token(self, base_url, monkeypatch) -> None:
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor-token")
+        adapter = _adapter(base_url=base_url, token="long-lived-token")
+        api, headers = HomeAssistantAdapter._api_base_and_headers(adapter)
+        assert api == "http://homeassistant.local:8123/api"
+        assert headers["Authorization"] == "Bearer long-lived-token"
+
+    @pytest.mark.parametrize(
+        ("base_url", "token"),
+        [(None, None), ("http://homeassistant.local:8123", None)],
+    )
+    def test_raises_without_token(self, base_url, token, monkeypatch) -> None:
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        with pytest.raises(RuntimeError, match="adapter.homeassistant.token"):
+            HomeAssistantAdapter._api_base_and_headers(_adapter(base_url=base_url, token=token))
+
+    def test_get_entity_state_requests_base_url(self, monkeypatch) -> None:
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        response = Mock(ok=True)
+        response.json.return_value = {"state": "on"}
+        get = Mock(return_value=response)
+        monkeypatch.setattr(homeassistant_module.requests, "get", get)
+        adapter = _adapter(base_url="http://ha:8123", token="long-lived-token")
+        assert HomeAssistantAdapter.get_entity_state(adapter, "switch.pump") == "on"
+        url = get.call_args.args[0]
+        assert url == "http://ha:8123/api/states/switch.pump"
+        assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer long-lived-token"
+
+    def test_set_entity_state_posts_to_base_url(self, monkeypatch) -> None:
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        post = Mock(return_value=Mock(status_code=200))
+        monkeypatch.setattr(homeassistant_module.requests, "post", post)
+        adapter = _adapter(base_url="http://ha:8123", token="long-lived-token")
+        HomeAssistantAdapter.set_entity_state(adapter, "sensor.eos_test", "1")
+        assert post.call_args.args[0] == "http://ha:8123/api/states/sensor.eos_test"

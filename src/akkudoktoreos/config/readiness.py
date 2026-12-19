@@ -482,11 +482,12 @@ def check_homeassistant(config: ConfigDict, addon: bool) -> list[str]:
         return []
 
     todo = []
-    if not addon:
+    if not _is_empty(config_value(config, "adapter.homeassistant.base_url")):
+        todo += _missing(config, "adapter.homeassistant.token")
+    elif not addon:
         todo.append(
-            "EOS does not run as a Home Assistant add-on, so the Home Assistant adapter "
-            "cannot reach Home Assistant. Run EOS as an add-on, or remove HomeAssistant "
-            "from adapter.provider and send the measurements with PUT /v1/measurement/value."
+            "EOS does not run as a Home Assistant add-on: set "
+            "adapter.homeassistant.base_url and adapter.homeassistant.token."
         )
 
     entity_ids = config_value(config, "adapter.homeassistant.device_measurement_entity_ids")
