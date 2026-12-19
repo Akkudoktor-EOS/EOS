@@ -58,7 +58,7 @@ class TestGetRequests:
             (
                 "Wizard",
                 {"action": "update", "key": "ems.mode", "value": "x", "wizard_step": "pv"},
-                {"wizard_step": "pv"},
+                {"wizard_step": "pv", "wizard_language": "en"},
             ),
             (
                 "Plan",
@@ -110,6 +110,17 @@ class TestGetRequests:
         assert client.get("/eosdash/prediction", params=link).status_code == 200
 
         assert received == [{"dark": "true"}]
+
+    def test_wizard_language_cookie_and_explicit_choice(
+        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The browser preference is per request, and explicit choice takes precedence."""
+        received: list[dict] = []
+        monkeypatch.setattr(dash, "Wizard", lambda host, port, data: received.append(data) or "")
+        client.cookies.set("eos_wizard_language", "de")
+        assert client.get("/eosdash/wizard").status_code == 200
+        assert client.get("/eosdash/wizard", params={"wizard_language": "en"}).status_code == 200
+        assert received == [{"wizard_language": "de"}, {"wizard_language": "en"}]
 
 
 class TestAssets:

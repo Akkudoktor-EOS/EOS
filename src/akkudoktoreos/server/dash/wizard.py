@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import Div
+from fasthtml.common import A, Button, Div, Form, Input, Label, Option, Select
 from monsterui.franken import (
     H3,
     Card,
@@ -49,7 +49,15 @@ from akkudoktoreos.server.dash.configuration import (
     remember_eos_server,
 )
 from akkudoktoreos.server.dash.context import request_url_for
+from akkudoktoreos.server.dash.geocoding import (
+    Location,
+    LocationServiceError,
+    coordinates,
+    search_locations,
+)
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.translation import LANGUAGE, LANGUAGES
+from akkudoktoreos.server.dash.translation import translate as tr
 
 WIZARD_PATH = "/eosdash/wizard"
 
@@ -804,10 +812,131 @@ def save_config(eos_host: str, eos_port: Union[str, int]) -> Any:
             detail = result.json().get("detail", result.text)
         except ValueError:
             detail = result.text
-        return Error(f"Can not save the configuration on '{eos_host}': {e}, {detail}")
+        return Error(
+            tr(
+                "Can not save the configuration on '{value0}': {value1}, {value2}",
+                value0=eos_host,
+                value1=e,
+                value2=detail,
+            )
+        )
     except Exception as e:
-        return Error(f"Can not save the configuration on '{eos_host}': {e}")
-    return Success(f"Saved the configuration to '{config_file_path}' on '{eos_host}'.")
+        return Error(
+            tr("Can not save the configuration on '{value0}': {value1}", value0=eos_host, value1=e)
+        )
+    return Success(
+        tr(
+            "Saved the configuration to '{value0}' on '{value1}'.",
+            value0=config_file_path,
+            value1=eos_host,
+        )
+    )
+
+
+def location_search(
+    data: dict, eos_host: str, eos_port: Union[str, int]
+) -> tuple[list[Location], Any]:
+    """Handle a search or apply a selected location through the EOS configuration API."""
+    action = data.get("action")
+    if action == "search_location":
+        try:
+            locations = search_locations(str(data.get("location_query", "")), LANGUAGE.get())
+        except ValueError:
+            return [], Error(
+                tr("Enter a place or postal code with 2 to 120 characters, or try again.")
+            )
+        except (LocationServiceError, requests.RequestException):
+            return [], Error(
+                tr("Location search is unavailable. Try again or enter coordinates manually.")
+            )
+        if not locations:
+            return [], P(tr("No places found. Try another search or enter coordinates manually."))
+        return locations, None
+    if action == "apply_location":
+        try:
+            lat, lon = coordinates(data.get("latitude"), data.get("longitude"))
+            response = requests.put(
+                f"http://{eos_host}:{eos_port}/v1/config",
+                json={"general": {"latitude": lat, "longitude": lon}},
+                timeout=10,
+            )
+            response.raise_for_status()
+        except (ValueError, TypeError, OverflowError, requests.RequestException):
+            return [], Error(
+                tr(
+                    "Could not confirm the location update. Check the displayed coordinates before trying again."
+                )
+            )
+        return [], Success(tr("Location applied. You can adjust the coordinates below."))
+    return [], None
+
+
+def LocationSearch(locations: list[Location], status: Any, query: str = "") -> Card:
+    """Render the explicit place search and the selectable results."""
+    return Card(
+        P(tr("Search for a town or postal code. The search term is sent to Open-Meteo.")),
+        Form(
+            Label(tr("Town or postal code"), fr="wizard-location-query"),
+            Input(
+                id="wizard-location-query",
+                name="location_query",
+                value=query,
+                minlength="2",
+                maxlength="120",
+                required=True,
+            ),
+            Input(type="hidden", name="action", value="search_location"),
+            Button(tr("Search"), type="submit", cls="px-4 py-2 rounded border"),
+            hx_post=request_url_for(WIZARD_PATH),
+            hx_target="#page-content",
+            hx_swap="innerHTML",
+        ),
+        status,
+        *[
+            Div(
+                P(f"{place['name']} ({place['latitude']:.4f}, {place['longitude']:.4f})"),
+                ConfigButton(
+                    tr("Use this location"),
+                    hx_post=request_url_for(WIZARD_PATH),
+                    hx_target="#page-content",
+                    hx_swap="innerHTML",
+                    hx_vals=json.dumps(
+                        {
+                            "action": "apply_location",
+                            "latitude": place["latitude"],
+                            "longitude": place["longitude"],
+                        }
+                    ),
+                ),
+            )
+            for place in locations
+        ],
+        P(
+            tr("Location data: GeoNames via Open-Meteo (CC BY 4.0)."),
+            " ",
+            A(
+                "Open-Meteo",
+                href="https://open-meteo.com/",
+                target="_blank",
+                rel="noopener noreferrer",
+            ),
+            " · ",
+            A(
+                "GeoNames",
+                href="https://www.geonames.org/",
+                target="_blank",
+                rel="noopener noreferrer",
+            ),
+            " · ",
+            A(
+                "CC BY 4.0",
+                href="https://creativecommons.org/licenses/by/4.0/",
+                target="_blank",
+                rel="noopener noreferrer",
+            ),
+        ),
+        header=H3(tr("Find location")),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -836,12 +965,12 @@ def _todo_list(step: WizardStep, readiness: Optional[ConfigReadiness]) -> Any:
         return Error("Can not read from EOS what is still to do.")
     todo = step_todo(step, readiness)
     items: list[Any] = [
-        DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(item)) for item in todo
+        DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(tr(item))) for item in todo
     ]
     if not todo:
-        items.append(DivLAligned(UkIcon("circle-check"), P("Nothing left to do in this step.")))
+        items.append(DivLAligned(UkIcon("circle-check"), P(tr("Nothing left to do in this step."))))
     items += [
-        DivLAligned(UkIcon("info", cls="shrink-0"), P(item)) for item in step_hints(step, readiness)
+        DivLAligned(UkIcon("info", cls="shrink-0"), P(tr(item))) for item in step_hints(step, readiness)
     ]
     return Div(*items, cls="space-y-2")
 
@@ -860,7 +989,9 @@ def WizardSteps(current: WizardStep, readiness: Optional[ConfigReadiness]) -> Ca
         badges.append(
             Div(
                 Badge(
-                    icon, f"{number + 1}. {step.title}", "accent" if step is current else "muted"
+                    icon,
+                    f"{number + 1}. {tr(step.title)}",
+                    "accent" if step is current else "muted",
                 ),
                 hx_get=request_url_for(WIZARD_PATH),
                 hx_target="#page-content",
@@ -873,13 +1004,22 @@ def WizardSteps(current: WizardStep, readiness: Optional[ConfigReadiness]) -> Ca
     return Card(
         Div(*badges, cls="flex flex-wrap gap-2"),
         DivHStacked(
-            _step_button("Back", WIZARD_STEPS[index - 1], id="wizard-back") if index > 0 else None,
-            _step_button("Next", WIZARD_STEPS[index + 1], id="wizard-next")
+            _step_button(tr("Back"), WIZARD_STEPS[index - 1], id="wizard-back")
+            if index > 0
+            else None,
+            _step_button(tr("Next"), WIZARD_STEPS[index + 1], id="wizard-next")
             if index + 1 < len(WIZARD_STEPS)
             else None,
             cls="gap-2 mt-4",
         ),
-        header=H3(f"Step {index + 1} of {len(WIZARD_STEPS)}: {current.title}"),
+        header=H3(
+            tr(
+                "Step {value0} of {value1}: {value2}",
+                value0=index + 1,
+                value1=len(WIZARD_STEPS),
+                value2=tr(current.title),
+            )
+        ),
     )
 
 
@@ -901,6 +1041,16 @@ def Wizard(
         Div: The wizard page showing one step.
     """
     data = data or {}
+    language = data.get("wizard_language", "en")
+    token = LANGUAGE.set(language if language in LANGUAGES else "en")
+    try:
+        return _wizard(eos_host, eos_port, data)
+    finally:
+        LANGUAGE.reset(token)
+
+
+def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
+    """Render a wizard with its request-local language selected."""
     step = wizard_step(data.get("wizard_step"))
 
     # The lazily loaded options of some configuration cards are fetched from the EOS server
@@ -915,6 +1065,10 @@ def Wizard(
             config_entry_change(eos_host, eos_port, data)
         elif action == "save_to_file":
             save_status = save_config(eos_host, eos_port)
+
+    locations, location_status = (
+        location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
+    )
 
         # (Re-)read the configuration to show the actual state
         config = get_config(eos_host, eos_port)
@@ -935,11 +1089,18 @@ def Wizard(
 
     content: list[Any] = [
         WizardSteps(step, readiness),
-        Card(Markdown(step.intro)),
+        Card(Markdown(tr(step.intro))),
     ]
     if step.example:
-        content.append(Card(Markdown(step.example), header=H3("Example")))
+        content.append(Card(Markdown(tr(step.example)), header=H3(tr("Example"))))
 
+    if step.check:
+        content.append(Card(_todo_list(step_todo(step, config_details)), header=H3(tr("Status"))))
+
+    if step.id == "location":
+        content.append(
+            LocationSearch(locations, location_status, str(data.get("location_query", "")))
+        )
     if step.checked:
         content.append(Card(_todo_list(step, readiness), header=H3("Status")))
 
@@ -951,20 +1112,20 @@ def Wizard(
     if step is WIZARD_STEPS[-1]:
         summary = [
             Div(
-                P(f"{WIZARD_STEPS.index(other) + 1}. {other.title}", cls="font-bold"),
+                P(f"{WIZARD_STEPS.index(other) + 1}. {tr(other.title)}", cls="font-bold"),
                 _todo_list(other, readiness),
                 cls="space-y-2",
             )
             for other in WIZARD_STEPS
             if other.checked
         ]
-        content.append(Card(*summary, header=H3("Status"), cls="space-y-4"))
+        content.append(Card(*summary, header=H3(tr("Status")), cls="space-y-4"))
         content.append(
             Card(
                 DivHStacked(
                     Div(
                         ConfigButton(
-                            "Save configuration",
+                            tr("Save configuration"),
                             hx_post=request_url_for(WIZARD_PATH),
                             hx_target="#page-content",
                             hx_swap="innerHTML",
@@ -982,7 +1143,11 @@ def Wizard(
     # hx-vals is inherited: all requests from within the wizard carry the current step
     return Div(
         *content,
-        hx_vals=json.dumps({"wizard_step": step.id}),
+        hx_vals=json.dumps({"wizard_step": step.id, "wizard_language": LANGUAGE.get()}),
         id="wizard",
+        lang=LANGUAGE.get(),
+        data_copy_label=tr("Copy"),
+        data_copied_label=tr("Copied!"),
+        data_copy_alert=tr("Copied to clipboard"),
         cls="space-y-4",
     )
