@@ -93,7 +93,8 @@ class ElectricDevices:
             or no reserve window lies in the control horizon). Only for ``reserve_mode =
             "window"``.
         load_margin_wh: Load per control slot that stands for the reserves of the batteries
-            with ``reserve_mode = "load_margin"`` [Wh]; empty without such a battery.
+            with ``reserve_mode = "load_margin"`` [Wh]; empty without such a battery. Slot 0
+            holds the part still ahead.
         battery_settings: Settings behind the batteries (for the search levels).
         vehicle_settings: Settings behind the vehicles.
         charge_rates: Positive grid charge levels of the batteries together, ascending, see
@@ -449,15 +450,16 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             return []
         grid = self.grid
         margin = reserve_load_margin_wh(
-            windows or default_reserve_time_windows(),
-            None if reserve is None else float(reserve),
-            unit.min_soc_pct,
-            unit.max_soc_pct,
-            unit.capacity_wh,
-            grid.start,
-            0,
-            grid.control_slots,
-            grid.interval_seconds,
+            windows=windows or default_reserve_time_windows(),
+            reserve_percent=None if reserve is None else float(reserve),
+            min_soc_percent=unit.min_soc_pct,
+            max_soc_percent=unit.max_soc_pct,
+            capacity_wh=unit.capacity_wh,
+            slot0_datetime=grid.start,
+            start_slot=0,
+            end_slot=grid.control_slots,
+            slot_seconds=grid.interval_seconds,
+            first_slot_fraction=grid.first_slot_fraction,
         )
         if not any(value > 0.0 for value in margin):
             return []

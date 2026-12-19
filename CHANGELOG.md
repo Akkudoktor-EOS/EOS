@@ -12,8 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `"load_margin"` to plan its reserve as consumption the forecast may miss: the energy between
   `min_soc_percentage` and the reserve is added to the load forecast, spread evenly over each
   reserve window. The plan charges for it where that is cheaper than importing later, the battery
-  has no discharge floor, and what is not consumed stays in the battery. The default `"window"`
-  keeps the reserve as before.
+  has no reserve floor, and what is not consumed stays in the battery. No state of charge is
+  kept for a given time, and a battery that cannot cover forecast and margin may be held in some
+  slots; see "Reserve as a margin on the load forecast" in the documentation. The default
+  `"window"` keeps the reserve as before.
 
 ### REST API and EOSdash
 

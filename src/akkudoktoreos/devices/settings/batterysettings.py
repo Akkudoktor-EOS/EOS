@@ -1291,7 +1291,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "this state of charge for the planned consumption and reaches it by each window "
                 "start, charging from the grid in the cheapest slots if needed. The battery may "
                 "still discharge into the reserve down to 'min_soc_percentage' for consumption "
-                "the forecast does not contain. Between 'min_soc_percentage' and "
+                "the forecast does not contain. With 'reserve_mode' 'load_margin' the energy up "
+                "to this state of charge is planned as additional consumption instead. Between "
+                "'min_soc_percentage' and "
                 "'max_soc_percentage'; kept within the technical SOC bounds of the battery "
                 "profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value "
                 "instead. None disables the reserve in windows without a value."
@@ -1327,15 +1329,17 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         json_schema_extra={
             "x-scope": [str(ConfigScope.OHMRAKEL42)],
             "description": (
-                "How the reserve of a stationary battery is planned. "
+                "How the reserve of a stationary battery is planned (ignored for electric "
+                "vehicles). "
                 "'window': planned discharge stops at the reserve inside the windows, and the "
                 "reserve is reached by each window start. "
-                "'load_margin': the energy between 'min_soc_percentage' and the reserve is "
-                "added to the load forecast, spread evenly over each window. The plan provides "
-                "for it as for any other consumption (it charges where that is cheaper than "
-                "importing later), the battery has no discharge floor, and what is not consumed "
-                "stays in the battery. The load and the grid import of the plan include this "
-                "margin."
+                "'load_margin': the reserve is no state of charge to keep. The energy between "
+                "'min_soc_percentage' and the reserve is added to the load forecast, spread "
+                "evenly over each window, and the plan provides for it as for any other "
+                "consumption: it charges where that is cheaper than importing later, and what "
+                "is not consumed stays in the battery. Where the battery cannot cover the "
+                "forecast and the margin, the plan may hold it in some slots for later ones. "
+                "The plan (load, grid import, costs, state of charge) includes the margin."
             ),
             "examples": ["window", "load_margin"],
         },
