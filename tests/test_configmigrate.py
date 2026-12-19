@@ -850,6 +850,221 @@ class TestDeviceMigration:
         assert "capacity_wh" not in house
 
 
+class TestKeyMapsById:
+    """A device or zone whose map key differs from its id moves to the key of its id."""
+
+    # (section, map name, id field, the other fields an entry needs)
+    MAPS = [
+        ("devices", "batteries", "device_id", {}),
+        ("devices", "electric_vehicles", "device_id", {}),
+        ("devices", "inverters", "device_id", {}),
+        ("devices", "home_appliances", "device_id", {"consumption_wh": 1500, "duration_h": 2}),
+        ("devices", "heat_sources", "device_id", {"max_electric_power_w": 3000}),
+        ("thermal", "zones", "zone_id", {}),
+    ]
+
+    @staticmethod
+    def _warnings_of(raw: dict[str, Any]) -> tuple[Any, list[str]]:
+        """Migrate *raw* and return the settings with the warnings that were logged."""
+        from loguru import logger
+
+        messages: list[str] = []
+        sink_id = logger.add(
+            lambda message: messages.append(message.record["message"]), level="WARNING"
+        )
+        try:
+            migrated = migrate_config_data(raw)
+        finally:
+            logger.remove(sink_id)
+        return migrated, messages
+
+    def test_migrate_config_file_of_issue_1669(self, tmp_path: Path) -> None:
+        """The battery is stored as "Sungrow SBR096" with the device_id "battery1"."""
+        config_file = tmp_path / "EOS.config.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "devices": {
+                        "batteries": {
+                            "Sungrow SBR096": {
+                                "device_id": "battery1",
+                                "battery_profile": "Sungrow_SBR096",
+                                "min_soc_percentage": 10,
+                            }
+                        },
+                        "inverters": {"inverter1": {"device_id": "inverter1", "battery_id": "battery1"}},
+                    },
+                    "adapter": {
+                        "homeassistant": {
+                            "config_entity_ids": {
+                                "devices/batteries/Sungrow SBR096/min_soc_percentage": "input_number.min_soc",
+                            },
+                            "device_measurement_entity_ids": {
+                                "Sungrow SBR096-charge-power-w": "sensor.battery_charging_power",
+                            },
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        assert configmigrate.migrate_config_file(config_file, tmp_path / "EOS.config.bak")
+
+        migrated = json.loads(config_file.read_text(encoding="utf-8"))
+        assert migrated["general"]["version"] == __version__
+        batteries = migrated["devices"]["batteries"]
+        assert list(batteries) == ["battery1"]
+        assert batteries["battery1"]["device_id"] == "battery1"
+        assert batteries["battery1"]["battery_profile"] == "Sungrow_SBR096"
+        # What other settings refer to stays as it is.
+        assert migrated["devices"]["inverters"]["inverter1"]["battery_id"] == "battery1"
+        assert migrated["adapter"]["homeassistant"]["config_entity_ids"] == {
+            "devices/batteries/battery1/min_soc_percentage": "input_number.min_soc"
+        }
+
+    @pytest.mark.parametrize(("section", "name", "id_field", "fields"), MAPS)
+    def test_migration_moves_an_entry_to_the_key_of_its_id(
+        self, section: str, name: str, id_field: str, fields: dict[str, Any]
+    ) -> None:
+        raw = {
+            section: {
+                name: {
+                    "old name": {id_field: "the-id", **fields},
+                    "kept": {id_field: "kept", **fields},
+                    "no id": dict(fields),
+                }
+            }
+        }
+        original = copy.deepcopy(raw)
+
+        migrated, messages = self._warnings_of(raw)
+
+        entries = getattr(getattr(migrated, section), name)
+        assert list(entries) == ["the-id", "kept", "no id"]
+        assert [getattr(entry, id_field) for entry in entries.values()] == [
+            "the-id",
+            "kept",
+            "no id",
+        ]
+        assert raw == original
+        assert len(messages) == 1
+        assert "'old name'" in messages[0]
+        assert "'the-id'" in messages[0]
+        assert f"{section}/{name}" in messages[0]
+
+    def test_migration_keeps_matching_keys_without_warning(self) -> None:
+        raw = {"devices": {"batteries": {"battery1": {"device_id": "battery1"}}}}
+
+        migrated, messages = self._warnings_of(raw)
+
+        assert migrated.devices.batteries is not None
+        assert list(migrated.devices.batteries) == ["battery1"]
+        assert messages == []
+
+    def test_migration_exchanges_the_keys_of_two_devices(self) -> None:
+        """The ids are unique, so devices that have each other's key can change places."""
+        raw = {
+            "devices": {
+                "batteries": {
+                    "house": {"device_id": "garage", "min_soc_percentage": 10},
+                    "garage": {"device_id": "house", "min_soc_percentage": 20},
+                }
+            }
+        }
+
+        migrated, _ = self._warnings_of(raw)
+
+        assert migrated.devices.batteries is not None
+        assert migrated.devices.batteries["garage"].min_soc_percentage == 10
+        assert migrated.devices.batteries["house"].min_soc_percentage == 20
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            # Both entries have the device_id "house".
+            {"first": {"device_id": "house"}, "second": {"device_id": "house"}},
+            # The device_id of the first is the key of the second.
+            {"first": {"device_id": "second"}, "second": {}},
+        ],
+    )
+    def test_migration_names_both_entries_with_the_same_id(
+        self, entries: dict[str, Any]
+    ) -> None:
+        raw = {"devices": {"batteries": entries}}
+
+        with pytest.raises(ValueError, match=r"devices/batteries: .*'first'.* 'second'") as error:
+            migrate_config_data(raw)
+
+        assert "device_id" in str(error.value)
+
+    def test_migration_names_both_zones_with_the_same_id(self) -> None:
+        raw = {"thermal": {"zones": {"a": {"zone_id": "living"}, "b": {"zone_id": "living"}}}}
+
+        with pytest.raises(ValueError, match=r"thermal/zones: .*'a'.* 'b'.*zone_id 'living'"):
+            migrate_config_data(raw)
+
+    def test_migration_leaves_entries_that_are_no_settings_to_the_validation(self) -> None:
+        raw = {"devices": {"batteries": {"battery1": "no settings"}}}
+
+        with pytest.raises(ValueError, match="Device settings must be an object"):
+            migrate_config_data(raw)
+
+    def test_migration_renames_home_assistant_config_paths_of_a_moved_entry(self) -> None:
+        raw = {
+            "devices": {
+                "batteries": {"old": {"device_id": "battery1"}},
+                "inverters": {"old": {"device_id": "inverter1", "battery_id": "battery1"}},
+            },
+            "adapter": {
+                "homeassistant": {
+                    "config_entity_ids": {
+                        "devices/batteries/old/min_soc_percentage": "input_number.min_soc",
+                        "devices/inverters/old/battery_id": "input_text.battery",
+                        # The key "old" is in use by two maps: only the paths of a moved entry change.
+                        "devices/home_appliances/old/consumption_wh": "input_number.wh",
+                        "general/latitude": "sensor.latitude",
+                    }
+                }
+            },
+        }
+
+        migrated = migrate_config_data(raw)
+
+        assert migrated.adapter.homeassistant.config_entity_ids == {
+            "devices/home_appliances/old/consumption_wh": "input_number.wh",
+            "general/latitude": "sensor.latitude",
+            "devices/batteries/battery1/min_soc_percentage": "input_number.min_soc",
+            "devices/inverters/inverter1/battery_id": "input_text.battery",
+        }
+
+    def test_migration_warns_about_measurement_keys_with_the_old_key(self) -> None:
+        raw = {
+            "devices": {"batteries": {"Sungrow SBR096": {"device_id": "battery1"}}},
+            "adapter": {
+                "homeassistant": {
+                    "device_measurement_entity_ids": {
+                        "Sungrow SBR096-charge-power-w": "sensor.charge",
+                        "Sungrow SBR096-soc-factor": "sensor.soc",
+                        "battery1-discharge-power-w": "sensor.discharge",
+                    }
+                }
+            },
+        }
+
+        migrated, messages = self._warnings_of(raw)
+
+        # The keys are kept: another device may own a key that starts with the same name.
+        assert migrated.adapter.homeassistant.device_measurement_entity_ids == (
+            raw["adapter"]["homeassistant"]["device_measurement_entity_ids"]
+        )
+        warning = next(m for m in messages if "device_measurement_entity_ids" in m)
+        assert "Sungrow SBR096-charge-power-w" in warning
+        assert "Sungrow SBR096-soc-factor" in warning
+        assert "battery1-discharge-power-w" not in warning
+        assert "'battery1'" in warning
+
+
 class TestSlashKeyedDictMigration:
     """Dict entries whose keys contain '/' must survive migration unchanged."""
 

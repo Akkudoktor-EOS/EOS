@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   window the plan follows the forecast and keeps no energy back for that window: the battery
   covers the consumption as it comes. The battery has no reserve floor and no state of charge is
   kept for a given time. The default `"window"` keeps the reserve as before.
+- Without a feed-in tariff provider (`feedintariff.provider` is not set) the planning no longer
+  stops with `Missing or invalid feed-in tariff within the control horizon`. It plans with a
+  feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A
+  provider that is set and delivers no values still stops the planning.
 
 ### REST API and EOSdash
 
@@ -33,6 +37,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `GET /pvforecast` answered 404 when EOS could not read the forecast.
 - `POST /gesamtlast` answers 400 when an item of `measured_data` has no `time` or no `Last`. Before,
   it answered 404.
+
+### Configuration
+
+- The migration of a configuration file no longer stops when a device or thermal zone is stored
+  under another key than its `device_id` (`zone_id`), e.g. a battery `"Sungrow SBR096"` with the
+  `device_id` `"battery1"`. Before, EOS kept the file and did not plan. The entry moves to the key
+  of its id and the log names it, because other settings, e.g. `battery_id` of an inverter, refer
+  to the id. Home Assistant config paths with the old key follow. Two entries with the same id
+  still stop the migration, and the message names both.
 
 ## 0.4.1
 
