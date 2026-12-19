@@ -299,6 +299,25 @@ class TestWizardChecks:
         assert "prediction.hours (12)" in message
         assert "optimization.horizon_hours (24)" in message
 
+    @pytest.mark.parametrize("language", ["en", "de"])
+    def test_dynamic_messages_keep_their_values(self, config_details, language):
+        set_value(config_details, "devices.batteries", {"battery1": {}})
+        set_value(config_details, "adapter.provider", None)
+        set_value(config_details, "load.provider", "LoadAkkudoktor")
+        set_value(config_details, "load.loadakkudoktor.loadakkudoktor_year_energy_kwh", None)
+        token = LANGUAGE.set(language)
+        try:
+            location = check_location(config_details)[0]
+            device = check_devices(config_details)[0]
+            measurement = check_measurements(config_details)[0]
+            load = check_load(config_details)[0]
+        finally:
+            LANGUAGE.reset(token)
+        assert "52.52" in location and "13.405" in location
+        assert "battery1" in device and "nominal_capacity_wh" in device
+        assert "battery1" in measurement
+        assert "load.loadakkudoktor.loadakkudoktor_year_energy_kwh" in load
+
     def test_pv(self, config_details):
         set_value(config_details, "pvforecast.provider", None)
         assert "can not plan without a PV forecast" in check_pv(config_details)[0]
@@ -318,6 +337,17 @@ class TestWizardChecks:
 
         set_value(config_details, "pvforecast.provider", "PVForecastVrm")
         assert check_pv(config_details) == []
+
+    def test_pv_missing_plane_is_translated(self, config_details):
+        set_value(config_details, "pvforecast.provider", "PVForecastAkkudoktor")
+        set_value(config_details, "pvforecast.planes", None)
+        token = LANGUAGE.set("de")
+        try:
+            message = check_pv(config_details)[0]
+        finally:
+            LANGUAGE.reset(token)
+        assert "PVForecastAkkudoktor" in message
+        assert "benötigt mindestens eine Fläche" in message
 
     def test_weather(self, config_details):
         set_value(config_details, "weather.provider", None)

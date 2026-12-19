@@ -159,9 +159,10 @@ def check_location(config_details: dict[str, dict]) -> list[str]:
     if defaults == (latitude, longitude):
         todo.append(
             tr(
-                "Latitude and longitude are still the default values ({value0}, {value1}). Set the location of your home.",
-                value0=latitude,
-                value1=longitude,
+                "Latitude and longitude are still the default values ({latitude}, {longitude}). "
+                "Set the location of your home.",
+                latitude=latitude,
+                longitude=longitude,
             )
         )
     if not config_value(config_details, "general.timezone"):
@@ -213,7 +214,7 @@ def _is_empty(value: Any) -> bool:
 def _missing(config_details: dict[str, dict], *names: str) -> list[str]:
     """Report the configuration values of the given names that are not set."""
     return [
-        tr("{value0} is not set.", value0=name)
+        tr("{name} is not set.", name=name)
         for name in names
         if _is_empty(config_value(config_details, name))
     ]
@@ -333,9 +334,10 @@ def check_devices(config_details: dict[str, dict]) -> list[str]:
             if isinstance(device, dict) and device.get(f"effective_{setting}") is None:
                 todo.append(
                     tr(
-                        "{value0} has no {value1}: its profile does not give one. Set profile_adjustment.{value1}, or select a profile that has it.",
-                        value0=device_id,
-                        value1=setting,
+                        "{device_id} has no {setting}: its profile does not give one. "
+                        "Set profile_adjustment.{setting}, or select a profile that has it.",
+                        device_id=device_id,
+                        setting=setting,
                     )
                 )
     return todo
@@ -353,8 +355,10 @@ def check_measurements(config_details: dict[str, dict]) -> list[str]:
         devices = tr(" of {devices}", devices=", ".join(device_ids)) if device_ids else ""
         return [
             tr(
-                "No adapter is selected, so no source for the state of charge{value0} is known. Select an adapter, or make sure your own system sends the state of charge with PUT /v1/measurement/value.",
-                value0=devices,
+                "No adapter is selected, so no source for the state of charge{devices} is known. "
+                "Select an adapter, or make sure your own system sends the state of charge "
+                "with PUT /v1/measurement/value.",
+                devices=devices,
             )
         ]
     # The mapping of the Home Assistant adapter is checked in the Home Assistant step
@@ -387,9 +391,10 @@ def check_homeassistant(config_details: dict[str, dict]) -> list[str]:
             if not entity_ids.get(key):
                 todo.append(
                     tr(
-                        "No Home Assistant entity is set for the state of charge of {value0} ({value1}) in adapter.homeassistant.device_measurement_entity_ids.",
-                        value0=device_id,
-                        value1=key,
+                        "No Home Assistant entity is set for the state of charge of {device_id} "
+                        "({key}) in adapter.homeassistant.device_measurement_entity_ids.",
+                        device_id=device_id,
+                        key=key,
                     )
                 )
 
@@ -1039,21 +1044,21 @@ def save_config(eos_host: str, eos_port: Union[str, int]) -> Any:
             detail = result.text
         return Error(
             tr(
-                "Can not save the configuration on '{value0}': {value1}, {value2}",
-                value0=eos_host,
-                value1=e,
-                value2=detail,
+                "Can not save the configuration on '{host}': {error}, {detail}",
+                host=eos_host,
+                error=e,
+                detail=detail,
             )
         )
     except Exception as e:
         return Error(
-            tr("Can not save the configuration on '{value0}': {value1}", value0=eos_host, value1=e)
+            tr("Can not save the configuration on '{host}': {error}", host=eos_host, error=e)
         )
     return Success(
         tr(
-            "Saved the configuration to '{value0}' on '{value1}'.",
-            value0=config_file_path,
-            value1=eos_host,
+            "Saved the configuration to '{path}' on '{host}'.",
+            path=config_file_path,
+            host=eos_host,
         )
     )
 
@@ -1230,10 +1235,10 @@ def WizardSteps(current: WizardStep, config_details: dict[str, dict]) -> Card:
         ),
         header=H3(
             tr(
-                "Step {value0} of {value1}: {value2}",
-                value0=index + 1,
-                value1=len(WIZARD_STEPS),
-                value2=tr(current.title),
+                "Step {step} of {total}: {title}",
+                step=index + 1,
+                total=len(WIZARD_STEPS),
+                title=tr(current.title),
             )
         ),
     )

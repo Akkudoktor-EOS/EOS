@@ -227,9 +227,9 @@ def UpdateError(error_text: str) -> Div:
     match = re.search(r"validation error for [^\n]+\n([^\n]+)\n\s+([^\[]+)", error_text)
     if match:
         short = tr(
-            "Validation error: {value0}: {value1}",
-            value0=match.group(1).strip(),
-            value1=match.group(2).strip(),
+            "Validation error: {field}: {message}",
+            field=match.group(1).strip(),
+            message=match.group(2).strip(),
         )
     if not short:
         short = error_text.splitlines()[0].strip()
