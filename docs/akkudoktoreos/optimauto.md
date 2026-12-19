@@ -459,6 +459,156 @@ A reserve by season needs one window per month. Here the reserve is 40 % in Dece
 }
 ```
 
+###### Soft reserve (planning floor)
+
+With `reserve_mode` `"planning_floor"` (default `"window"`, the reserve described above) the
+reserve is a price instead of a target. It answers "how much buffer do I want at the lowest point
+of the day, after all planned consumption, and what is one kWh of it worth to me":
+
+- Each occurrence of a reserve window (for example 06:00-22:00 of one day) is one period. The plan
+  should keep its lowest planned state of charge in that period at or above the reserve. A
+  shortfall costs `optimization.penalties.battery_reserve_value` (EUR per stored kWh) times the
+  largest shortfall of the period, once per period and not per slot. Overlapping windows count once
+  where they overlap: the first window of the list that contains a time applies, as for the
+  window reserve.
+- Periods with no chance to refill the battery between them form one refill group: one stored
+  kWh covers all of them, so the group counts its largest shortfall once, at the full value. A
+  chance to refill is a slot where grid energy for the reserve pays (see the value below), or a
+  slot with PV surplus that reaches the battery (batteries before it that cannot switch their PV
+  charge off take the surplus first); together they must be able to charge more than one
+  percentage point (a few watts of PV surplus do not count). Two short windows before the cheap
+  night (for example 08:00-09:00 and 12:00-13:00) therefore do not buy energy at the expensive
+  price that neither of them is worth alone, and a second window does not weaken the first one.
+  A window every day with a cheap night or PV in between keeps the full value each day.
+- The reserve is capped at what the refill chances can charge. Energy bought at the expensive
+  price before a window and used after it costs only the battery losses, so the value would make
+  the plan buy it just to hold it through the window. The reserve of each slot boundary is
+  therefore capped at the state of charge the battery reaches by holding what it has, PV surplus
+  and grid charging in the refill slots. Grid charging outside the refill slots can still be
+  planned where it pays as such: a battery held at its reserve has less of its own charge for
+  later, more expensive slots, so the plan may buy more for them than without a reserve (for
+  example at 23.6 ct for slots at 30 and 34.8 ct). That energy is used in those slots, not held
+  for the reserve. Each battery gets its own course: other batteries that may switch
+  their PV charge off (`pv_charge_switchable`) leave the PV to it, those that cannot keep taking it
+  first. A night charge that failed is refilled in the next cheap slot,
+  not at 06:00 at the day price. Grid charging that pays without the reserve (a cheaper slot
+  before a peak) is planned as before.
+- Planned discharge is not limited, so no slot is held at the reserve by the battery itself. The
+  plan refills the reserve where that is cheaper than the value: in cheap slots (counting the
+  round-trip losses) or from PV surplus that arrives before the lowest point of the period. It does
+  not refill it at a price above the value, and before a sunny day it leaves room for the PV
+  instead of charging from the grid.
+- Each run compares the measured state of charge with two forecasts from the last run. One
+  assumes the controller follows the planned modes. The other assumes it also covers forecast
+  demand during holds with `discharge_allowed`. A reading inside this range is as planned. Below
+  it, the distance to its lower end is a deviation; above it, the distance to its upper end counts
+  as negative. The deviations of a window add up from run to run and are never reset; once their
+  sum is more than one percentage point away from zero it counts in full. So consumption of a
+  fraction of a point per run (a short `ems.interval`, a large battery) still uses the reserve,
+  while reading errors and the rounding of whole-percent readings cancel out over the runs.
+- Only consumption that reaches the reserve uses it. The last plan may have kept charge above
+  the reserve: its spare is the smallest distance between its planned state of charge and the
+  reserve, from now for as long as the reserve would be lowered. Unexpected consumption takes
+  that charge first and only the rest lowers the reserve, so the plan can go on as it was. For
+  example, the plan expects 60 % now and 55 % at its lowest point, and the battery reports 50 %:
+  10 points are missing, 5 of them from charge above the reserve, so the reserve drops from 50 %
+  to 45 %. With a plan that never goes below 80 %, a reading of 60 % leaves the reserve at 50 %.
+- When planned discharge already takes the battery below the reserve and extra consumption
+  occurs, the remaining reserve is capped at the measured charge. Extra charge counts like
+  consumption: where the plan ran at the reserve, it restores the reserve up to the configured
+  value, and charge beyond it is kept as a credit against later consumption in the same window.
+  On top of charge the plan kept above the reserve it is room for the next plan instead.
+- A lowered reserve stays lowered only until the battery can be refilled at a price that pays:
+  until the end of the next refill period, a run of refill slots (see above) that can charge what
+  is missing. From then on the configured reserve applies again. A cheap band at noon inside one
+  long window therefore refills the reserve for the evening, as it does between two windows. The
+  end is set when the reserve is lowered; later runs can move it earlier, not later, so it does
+  not move away while the battery is being refilled. When it is reached, the window goes on with
+  its full reserve and a new sum of deviations. Without such a period before the window ends,
+  the reserve stays lowered until the window ends.
+- Each new window starts with its full reserve, even if an earlier charge fell short. A window
+  interrupted by a higher-priority one keeps its own remaining reserve and the end of its
+  lowering. After a restart EOS has no previous plan. It caps the running reserve at the measured
+  charge, respecting the battery minimum, again until the end of the next refill period. A
+  planned hold may still appear in the instructions, so controllers should check
+  `discharge_allowed` for self-consumption.
+
+`battery_reserve_value` defaults to `"auto"`. If the price spread covers round-trip losses, EOS
+uses the midpoint between the lowest import price divided by round-trip efficiency and the
+highest import price. A negative midpoint gives a zero penalty. The round trip is the whole way
+from the grid into the battery and to the load: the AC to DC conversion of the inverter, charging,
+discharging and the DC to AC conversion of the inverter (at
+`dc_to_ac_efficiency_reference_load_fraction`). With `"auto"` a slot is a refill slot where its
+price divided by that round trip lies below the value, so energy is not bought for the reserve at
+a price that no later price of the run pays for. Without
+enough spread, EOS compares the cost of storing PV surplus (lost feed-in revenue) with the cost of
+storing grid energy. It divides the feed-in tariff by the charging efficiency, the import price
+also by the AC to DC efficiency of the inverter, and uses their midpoint if PV is cheaper.
+If PV storage costs as much as grid storage or more, the value is zero. With a flat import
+price there is no spread, so `"auto"` gives a low value (for example 0.196 EUR/kWh at 30 ct)
+and the plan uses the reserve for planned consumption like any other charge: the soft reserve then
+keeps nothing. With a flat tariff set a fixed value above the import price to keep the reserve. A number sets a fixed
+value in EUR per stored kWh, the unit of the shortfall: a slot is then a refill slot where its
+price divided by the efficiency from the grid into the battery (the AC to DC conversion of the
+inverter and charging) lies below the value. For example 0.20 EUR/kWh refills at 16.5 ct through
+an inverter of 0.96 into a battery of 0.97 (17.7 ct per stored kWh). A refill group counts its
+largest shortfall once with either value (see above). Both values count the way into the battery
+at the power of a refill, as the simulation charges: the highest charge level the inverter can
+execute within its AC charge limit, on the efficiency curves of the inverter and the battery where
+they have one. A small battery on a large inverter therefore counts the conversion at part load.
+A battery whose inverter cannot charge it from the grid (an AC charge limit of 0) has no refill
+slots; only PV surplus refills it.
+
+The window decides where the lowest point is
+looked for: a window that starts after the cheap night (for example 05:00 for 19 hours) checks the
+day after the night charge. A window that would start at midnight would count the hours before the
+night charge as well.
+
+Every battery with a reserve (either mode) gets the solution column `<id>_discharge_allowed` (1.0 or
+0.0 per slot), and the Home Assistant battery instruction entity gets the attribute
+`discharge_allowed`. It is true where the plan lets the battery discharge, and also where the plan
+holds it (`NON_EXPORT` or `IDLE`) only for its reserve, i.e. where discharging in that slot would
+not cost more without the reserve (the battery's discharge floor of the window reserve left out).
+Equal cost counts only where the slot really discharges; a held slot without load to serve stays
+false. The slots are checked together, in time order, each with the slots before it already
+released, so following every flag does not use energy the plan keeps for a more expensive slot.
+It stays false in the slots of a full charge hold. An executor that follows only the operation mode blocks
+discharge in such a slot. Enabling self-consumption can supply both forecast and additional load.
+The actual charge can therefore fall below the planned reserve even if the reserve setting stays
+unchanged.
+
+The column exists only in runs whose control horizon contains an occurrence of a reserve window:
+a window limited to some weekdays or months gives no column (and no Home Assistant attribute) in
+runs that do not reach it. An executor should treat a missing flag like a battery without a
+reserve. The `discharge_allowed` of the GENETIC compatibility response of `/v1/optimize` and the
+solution column `genetic_discharge_allowed_factor` do not know the soft reserve: they stay 0 in a
+slot the plan holds for it, while `<id>_discharge_allowed` is 1. An executor of a battery with
+`reserve_mode = "planning_floor"` should read `<id>_discharge_allowed`, or it blocks the battery
+where the plan would let it cover unplanned consumption. In window mode all three agree.
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_mode": "planning_floor",
+                "reserve_soc_percentage": 50,
+                "reserve_soc_time_windows": {
+                    "windows": [
+                        {"start_time": "05:00", "duration": "19 hours"}
+                    ]
+                }
+            }
+        }
+    },
+    "optimization": {
+        "penalties": {"battery_reserve_value": "auto"}
+    }
+}
+```
+
 #### Home appliance simulation configuration
 
 **Example:**

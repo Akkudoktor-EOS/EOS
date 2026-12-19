@@ -1,9 +1,16 @@
 import json
+import math
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Optional, Union
 
 from loguru import logger
-from pydantic import Field, TypeAdapter, computed_field, model_validator
+from pydantic import (
+    Field,
+    TypeAdapter,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import documentation_mode, get_ems
@@ -263,12 +270,43 @@ class OptimizationCommonSettings(SettingsBaseModel):
             ac_charge_break_even=1.0,
             battery_full_charge_miss=10,
             battery_reserve_miss=10,
+            battery_reserve_value="auto",
         ),
         json_schema_extra={
             "description": "Penalty parameters used in fitness evaluation.",
             "examples": [{"ev_soc_miss": 10}],
         },
     )
+
+    @field_validator("penalties", mode="before")
+    @classmethod
+    def _reject_boolean_reserve_value(cls, value: Any) -> Any:
+        """Reject a boolean ``battery_reserve_value``: the field would turn true into 1.0."""
+        if isinstance(value, dict) and isinstance(value.get("battery_reserve_value"), bool):
+            raise ValueError(
+                "battery_reserve_value must be 'auto' or a price in EUR per kWh, "
+                f"not {value['battery_reserve_value']!r}."
+            )
+        return value
+
+    @field_validator("penalties")
+    @classmethod
+    def _check_reserve_value(
+        cls, value: dict[str, Union[float, int, str]]
+    ) -> dict[str, Union[float, int, str]]:
+        """Accept ``battery_reserve_value`` only as "auto" or a finite price >= 0."""
+        reserve = value.get("battery_reserve_value")
+        if reserve is None or (isinstance(reserve, str) and reserve.strip().lower() == "auto"):
+            return value
+        try:
+            price = float(reserve)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"battery_reserve_value must be 'auto' or a price in EUR per kWh, not {reserve!r}."
+            ) from None
+        if not math.isfinite(price) or price < 0.0:
+            raise ValueError(f"battery_reserve_value must be finite and >= 0, not {reserve!r}.")
+        return value
 
     @computed_field  # type: ignore[prop-decorator]
     @property

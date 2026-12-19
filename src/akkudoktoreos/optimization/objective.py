@@ -15,7 +15,11 @@ into one number in EUR, lower is better, split into named parts:
 - ``reserve_penalty_eur``: per battery with a reserve for unplanned consumption
   (``optimization.reserve``), the shortfall of the state of charge below the reserve at every
   slot start it applies to, in percent points times the slot duration times a price per
-  point and hour. Reported only where a battery has a reserve.
+  point and hour. Reported only where a battery has a reserve. For a battery with a soft
+  reserve (``reserve_mode = "planning_floor"``) instead: per window occurrence the largest
+  shortfall of the planned state of charge below the floor at its slot boundaries, in kWh times
+  the value of the battery (``battery_reserve_value``), once per occurrence (not per slot);
+  occurrences without a refill between them (``refill_groups``) count their largest one once.
 - ``ac_break_even_penalty_eur``: grid charging in slots whose energy cannot earn back its
   round-trip losses at the best future price not already covered by the energy in the
   battery: AC energy times the price gap times a factor.
@@ -30,6 +34,7 @@ into one number in EUR, lower is better, split into named parts:
 plan is cheap and compiled, for one plan, a batch of plans, and a partial run from a slot.
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
@@ -54,7 +59,7 @@ from akkudoktoreos.optimization.kernel.simulate import (
     simulate,
     simulate_thermal,
 )
-from akkudoktoreos.optimization.reserve import ReserveTargets
+from akkudoktoreos.optimization.reserve import PlanningFloor, ReserveTargets
 from akkudoktoreos.optimization.tailvalue import build_tail_value_curve
 from akkudoktoreos.optimization.terminalvalue import (
     ValueCurve,
@@ -210,6 +215,9 @@ class ObjectiveSettings:
         vehicle_miss_eur_per_pct: Price of one percent point of missed vehicle target.
         full_charge_miss_eur_per_pct: Price of one percent point of missed full charge.
         reserve_miss_eur_per_pct_h: Price of one percent point below the reserve for one hour.
+        planning_floors: One soft reserve (or None) per battery, see ``PlanningFloor``.
+        reserve_value_eur_per_kwh: Price of one kWh of the largest shortfall below a soft
+            reserve per window occurrence, for a ``PlanningFloor`` without its own value.
         ac_break_even_factor: Multiplier of the break-even penalty; 0 switches it off.
         import_limit_eur_per_kwh: Price of import above the grid connection limit.
         thermal: Prices of the thermal devices.
@@ -222,6 +230,8 @@ class ObjectiveSettings:
     vehicle_miss_eur_per_pct: float = 10.0
     full_charge_miss_eur_per_pct: float = 10.0
     reserve_miss_eur_per_pct_h: float = 10.0
+    planning_floors: tuple[Optional[PlanningFloor], ...] = ()
+    reserve_value_eur_per_kwh: float = 0.2
     ac_break_even_factor: float = 1.0
     import_limit_eur_per_kwh: float = DEFAULT_IMPORT_LIMIT_PENALTY_EUR_PER_KWH
     thermal: ThermalObjectiveSettings = field(default_factory=ThermalObjectiveSettings)
@@ -566,6 +576,10 @@ def objective_parts(
     vehicle_values: np.ndarray,
     reserve_pct: np.ndarray,
     reserve_miss: float,
+    floor_boundary: np.ndarray,
+    floor_period: np.ndarray,
+    floor_pct: np.ndarray,
+    floor_value: np.ndarray,
     parts: np.ndarray,
 ) -> None:
     """Compute the parts of the objective of one simulated plan into ``parts``.
@@ -586,7 +600,7 @@ def objective_parts(
         battery_columns: Per-battery parameters, see ``B_*``.
         vehicle_columns: Per-vehicle parameters, see ``V_*``.
         prices: Import prices of the horizon [EUR/Wh].
-        best_prices: Best uncovered future price per slot.
+        best_prices: Best uncovered future price per battery and slot ``(batteries, slots)``.
         curve_x: Terminal value curve breakpoints (usable AC energy); empty for the fixed value.
         curve_y: Terminal value curve credits.
         curve_clamp: Credit 0 for energy <= 0.
@@ -601,6 +615,13 @@ def objective_parts(
             ``(batteries, slots + 1)`` [%], 0 where none applies; ``(batteries, 0)`` without
             any reserve.
         reserve_miss: Price of one percent point below the reserve for one hour.
+        floor_boundary: Soft reserve entries per battery ``(batteries, entries)``: the slot
+            boundary of each entry; ``(batteries, 0)`` without any (see ``PlanningFloor``).
+        floor_period: Refill group of each entry (``refill_groups``), -1 for padding; same
+            shape. The largest shortfall of a group counts once.
+        floor_pct: Floor of each entry [%]; same shape.
+        floor_value: Price of one percent point of the largest shortfall of the group of each
+            entry [EUR]; same shape.
         parts: Result array of ``N_PARTS`` entries.
     """
     length = slots - start_slot
@@ -683,7 +704,7 @@ def objective_parts(
                     battery_columns,
                     battery,
                     prices[slot],
-                    best_prices[slot],
+                    best_prices[battery, slot],
                     slot_h * scale,
                     break_even_factor,
                 )
@@ -706,6 +727,41 @@ def objective_parts(
                 if soc < required - 1e-9:
                     reserve_penalty += (required - soc) * slot_h * reserve_miss
 
+    # Soft reserve: the largest shortfall of each refill group counts once. Boundaries
+    # before the first simulated slot are read from ``earlier_soc_pct`` where it has them.
+    has_floor = floor_pct.shape[1] > 0
+    if has_floor:
+        shortfall = np.zeros(floor_pct.shape[1] + 1)
+        worth = np.zeros(floor_pct.shape[1] + 1)
+        for battery in range(batteries):
+            capacity = battery_columns[battery, B_CAPACITY_WH]
+            periods = 0
+            for entry in range(floor_pct.shape[1]):
+                period = floor_period[battery, entry]
+                if period < 0:
+                    continue
+                if period + 1 > periods:
+                    for clear in range(periods, period + 1):
+                        shortfall[clear] = 0.0
+                        worth[clear] = 0.0
+                    periods = period + 1
+                worth[period] = floor_value[battery, entry]
+                boundary = floor_boundary[battery, entry]
+                if boundary < start_slot:
+                    if boundary >= earlier_soc_pct.shape[1]:
+                        continue
+                    soc = earlier_soc_pct[battery, boundary]
+                elif boundary < slots:
+                    soc = soc_pct[battery, boundary - start_slot]
+                else:
+                    soc = final_soc_wh[battery] / capacity * 100 if capacity > 0.0 else 0.0
+                missing = floor_pct[battery, entry] - soc
+                if missing > shortfall[period]:
+                    shortfall[period] = missing
+            for period in range(periods):
+                if shortfall[period] > 1e-9 and worth[period] > 0.0:
+                    reserve_penalty += shortfall[period] * worth[period]
+
     limit_penalty = import_excess_wh / 1000.0 * import_limit_eur_per_kwh
     parts[P_BALANCE] = balance
     parts[P_TERMINAL] = credit
@@ -718,7 +774,7 @@ def objective_parts(
     if valued:
         parts[P_TOTAL] -= vehicle_value
     parts[P_RESERVE] = reserve_penalty
-    if reserve_pct.shape[1] > 0:
+    if reserve_pct.shape[1] > 0 or has_floor:
         parts[P_TOTAL] += reserve_penalty
 
 
@@ -765,6 +821,10 @@ def evaluate_plans(
     vehicle_values: np.ndarray,
     reserve_pct: np.ndarray,
     reserve_miss: float,
+    floor_boundary: np.ndarray,
+    floor_period: np.ndarray,
+    floor_pct: np.ndarray,
+    floor_value: np.ndarray,
     parts: np.ndarray,
 ) -> None:
     """Simulate many plans from slot 0 and write the parts of their objective ``(plans, N_PARTS)``."""
@@ -839,6 +899,10 @@ def evaluate_plans(
             vehicle_values,
             reserve_pct,
             reserve_miss,
+            floor_boundary,
+            floor_period,
+            floor_pct,
+            floor_value,
             parts[plan],
         )
 
@@ -864,6 +928,8 @@ class Objective:
             raise ValueError("full_charge_targets needs one entry per battery.")
         if settings.reserve_targets and len(settings.reserve_targets) != batteries:
             raise ValueError("reserve_targets needs one entry per battery.")
+        if settings.planning_floors and len(settings.planning_floors) != batteries:
+            raise ValueError("planning_floors needs one entry per battery.")
         slot_h = problem.slot_duration_h
         inverter_of = {i.battery_index: i for i in problem.inverters if i.battery_index is not None}
 
@@ -905,6 +971,42 @@ class Objective:
                     continue
                 required = np.array(reserve.required_percent, dtype=float)[: problem.slots + 1]
                 self._reserve_pct[index, : len(required)] = required
+        self._floor_boundary: np.ndarray = np.zeros((batteries, 0), dtype=np.int64)
+        self._floor_period: np.ndarray = np.zeros((batteries, 0), dtype=np.int64)
+        self._floor_pct: np.ndarray = np.zeros((batteries, 0))
+        self._floor_value: np.ndarray = np.zeros(batteries)
+        self._floor_entry_value: np.ndarray = np.zeros((batteries, 0))
+        floors = [
+            floor
+            for floor in settings.planning_floors
+            if floor is not None and len(floor.boundaries) > 0
+        ]
+        if floors:
+            entries = max(len(floor.boundaries) for floor in floors)
+            self._floor_boundary = np.zeros((batteries, entries), dtype=np.int64)
+            self._floor_period = np.full((batteries, entries), -1, dtype=np.int64)
+            self._floor_pct = np.zeros((batteries, entries))
+            self._floor_entry_value = np.zeros((batteries, entries))
+            for index, floor in enumerate(settings.planning_floors):
+                if floor is None or not floor.boundaries:
+                    continue
+                count = len(floor.boundaries)
+                self._floor_boundary[index, :count] = floor.boundaries
+                # The largest shortfall of a refill group counts once (``refill_groups``).
+                self._floor_period[index, :count] = floor.entry_groups
+                # Capped where only grid energy bought outside the refill slots could reach it.
+                self._floor_pct[index, :count] = floor.effective_percents
+                value = (
+                    settings.reserve_value_eur_per_kwh
+                    if floor.value_eur_per_kwh is None
+                    else floor.value_eur_per_kwh
+                )
+                if not math.isfinite(value) or value < 0.0:
+                    raise ValueError("The value of a soft reserve must be finite and >= 0.")
+                capacity = problem.batteries[index].capacity_wh
+                # One percent point of the capacity in kWh, times the price per kWh.
+                self._floor_value[index] = value * capacity / 100.0 / 1000.0
+                self._floor_entry_value[index, :count] = self._floor_value[index]
 
         vehicle_columns = np.zeros((vehicles, N_VEHICLE_COLUMNS))
         segments: list[np.ndarray] = []
@@ -941,13 +1043,40 @@ class Objective:
             heat_value_per_wh(unit, problem, settings.thermal.terminal_scale)
             for unit in problem.thermal
         )
-        self._break_even_best = np.zeros(problem.slots)
+        self._break_even_best = np.zeros((batteries, problem.slots))
         if batteries and not tail_in_use:
-            self._break_even_best = best_uncovered_prices(
+            self._break_even_best[:] = best_uncovered_prices(
                 problem.import_price_per_wh, problem.load_wh, free_ac_wh
             )
+            self._raise_break_even_for_floors()
         else:
             columns[:, B_BREAK_EVEN_ACTIVE] = 0.0
+
+    def _raise_break_even_for_floors(self) -> None:
+        """Let grid energy for a soft reserve earn back its value.
+
+        Energy charged for the floor of a later window occurrence is not used up within the
+        horizon, so the best future price alone would call its charge pointless. It is worth
+        the value of the reserve per stored kWh to every slot before a boundary of the
+        occurrence, which is a price it can earn back.
+        """
+        for battery in range(len(self.problem.batteries)):
+            if not self.has_planning_floor or self._floor_value[battery] <= 0.0:
+                continue
+            used = (self._floor_period[battery] >= 0) & (self._floor_pct[battery] > 0.0)
+            boundaries = np.sort(self._floor_boundary[battery][used])
+            if not len(boundaries):
+                continue
+            row = self._battery_columns[battery]
+            delivery = row[B_DISCHARGING_EFFICIENCY] * row[B_REFERENCE_EFFICIENCY]
+            if delivery <= 0.0:
+                continue
+            capacity = self.problem.batteries[battery].capacity_wh
+            best = self._break_even_best[battery]
+            for entry in np.flatnonzero(used):
+                worth = self._floor_entry_value[battery, entry] * 100.0 / capacity / delivery
+                last = min(int(self._floor_boundary[battery, entry]), self.problem.slots)
+                best[:last] = np.maximum(best[:last], worth)
 
     def _export_capacity_by_rate_wh(self, rates: tuple[float, ...]) -> dict[float, float]:
         """Bound sales at each shared level using the power of each physical inverter pair."""
@@ -1154,7 +1283,7 @@ class Objective:
                 self._battery_columns,
                 battery,
                 problem.import_price_per_wh[slot],
-                self._break_even_best[slot],
+                self._break_even_best[battery, slot],
                 problem.slot_duration_h * scale,
                 self.settings.ac_break_even_factor,
             )
@@ -1166,6 +1295,34 @@ class Objective:
         if np.isnan(row[B_FULL_TARGET]):
             return None
         return float(row[B_FULL_TARGET]), int(row[B_FULL_DEADLINE])
+
+    @property
+    def has_planning_floor(self) -> bool:
+        """Whether a battery has a soft reserve (``reserve_mode = "planning_floor"``)."""
+        return self._floor_pct.shape[1] > 0
+
+    def planning_floor(
+        self, battery: int
+    ) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, float]]:
+        """Return the soft reserve of a battery, None without one.
+
+        Returns:
+            ``(boundary, group, floor_wh, value_per_wh)``: per entry the slot boundary, the
+            refill group (``refill_groups``) and the floor [Wh] (see ``PlanningFloor``), and the
+            price of one Wh of the largest shortfall of a group [EUR].
+        """
+        if not self.has_planning_floor or self._floor_value[battery] <= 0.0:
+            return None
+        capacity = self.problem.batteries[battery].capacity_wh
+        if capacity <= 0.0:
+            return None
+        used = self._floor_period[battery] >= 0
+        return (
+            np.asarray(self._floor_boundary[battery][used]),
+            np.asarray(self._floor_period[battery][used]),
+            np.asarray(self._floor_pct[battery][used] / 100.0 * capacity),
+            float(np.max(self._floor_entry_value[battery][used]) * 100.0 / capacity),
+        )
 
     @property
     def has_reserve(self) -> bool:
@@ -1242,6 +1399,10 @@ class Objective:
             self._vehicle_values,
             self._reserve_pct,
             settings.reserve_miss_eur_per_pct_h,
+            self._floor_boundary,
+            self._floor_period,
+            self._floor_pct,
+            self._floor_entry_value,
         )
 
     def evaluate(
@@ -1252,7 +1413,8 @@ class Objective:
         ``result`` may come from a partial run; the parts then cover the slots from its
         ``start_slot`` on (a vehicle deadline before it is checked at the first slot).
         ``earlier_soc_pct`` is the start-of-slot state of charge of the batteries before the
-        partial run ``(batteries, start_slot)`` [%]: a full charge reached there still counts.
+        partial run ``(batteries, start_slot)`` [%]: a full charge reached there still counts,
+        and so does a shortfall below a soft reserve in the same window occurrence.
         """
         problem = self.problem
         parts = np.zeros(N_PARTS)
@@ -1263,7 +1425,11 @@ class Objective:
         stacked[batteries:, 0] = result.vehicle_soc_pct
         soc_pct = stacked[:, 0, :]
         earlier: np.ndarray = np.empty((batteries, 0))
-        if earlier_soc_pct is not None and self._has_full_charge and earlier_soc_pct.size:
+        if (
+            earlier_soc_pct is not None
+            and (self._has_full_charge or self.has_planning_floor)
+            and earlier_soc_pct.size
+        ):
             # C-contiguous like the empty history, so both share one compiled function.
             earlier = np.ascontiguousarray(earlier_soc_pct, dtype=float)
         call: tuple[Any, ...] = (

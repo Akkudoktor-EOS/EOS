@@ -22,6 +22,7 @@ level. Finished plans also use the largest equivalent level, leaving room to cov
 actual demand while preserving deliberate limits on forecast discharge.
 """
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Optional
 
@@ -340,6 +341,161 @@ def release_reserve(
             )
             candidate = released
     return candidate
+
+
+# Energy a trial has to discharge more than the plan for a tie to count [Wh].
+TIE_DISCHARGE_WH = 1.0
+
+
+def reserve_discharge_allowed(
+    problem: PlanningProblem,
+    objective: Objective,
+    plan: Plan,
+    settings: SearchSettings,
+    tolerance_eur: float = 1e-6,
+) -> dict[int, np.ndarray]:
+    """Return per slot whether a battery with a reserve may discharge for unplanned consumption.
+
+    True where the plan lets the battery discharge (a discharge ceiling above 0), and where the
+    plan holds the battery (no grid charging, no discharging, no export) only for its reserve:
+    discharging in that slot alone would not raise the objective without its reserve part. A tie
+    counts where the trial really discharges, as discharging costs nothing there; where it
+    discharges nothing (no load to serve, an empty battery), the slot stays False. An
+    executor that only sees the operation mode (``NON_EXPORT`` / ``IDLE``) would block discharge
+    there and import at the full price while the reserve waits for consumption the forecast does
+    not contain; this flag tells it otherwise. Holds that keep energy for a more expensive later
+    slot stay False, and so do the slots of a full charge hold (``held_slots``).
+
+    The executor may follow every flag, so the released slots are checked together: in time
+    order, each slot that passes alone is released on top of the slots released before it and
+    kept only if it still does not raise the objective. Two early slots that each tie alone do
+    not both take the energy the plan keeps for a later, more expensive slot. On top of the
+    released slots a tie counts without further discharge: two batteries held in the same slot
+    both keep their flag although the first one already covers the forecast load there.
+
+    The trials run without the discharge floor of a window reserve
+    (``StorageParams.discharge_floor_pct``): with it, discharging in a slot held at or near the
+    reserve would change nothing, so the hold could not be told from one for the reserve.
+
+    Args:
+        problem: The planning task.
+        objective: Its objective.
+        plan: The plan to judge.
+        settings: Control levels (the largest discharge ceiling is tried).
+        tolerance_eur: Extra cost of discharging up to which a hold still counts as one for the
+            reserve only [EUR]; it absorbs rounding, so a tie is not lost to it.
+
+    Returns:
+        One flag array per battery index with a reserve (either reserve mode); no entry for the
+        other batteries.
+    """
+    reserved = [
+        battery
+        for battery in range(len(problem.batteries))
+        if (
+            battery < len(objective.settings.reserve_targets)
+            and objective.settings.reserve_targets[battery] is not None
+        )
+        or (
+            battery < len(objective.settings.planning_floors)
+            and (floor := objective.settings.planning_floors[battery]) is not None
+            and floor.boundaries
+        )
+    ]
+    flags: dict[int, np.ndarray] = {}
+    if not reserved:
+        return flags
+    # The real battery knows only its minimum SoC: judge the holds without a discharge floor.
+    if any(unit.discharge_floor_pct is not None for unit in problem.batteries):
+        problem = dataclasses.replace(
+            problem,
+            batteries=tuple(
+                dataclasses.replace(unit, discharge_floor_pct=None) for unit in problem.batteries
+            ),
+        )
+        objective = Objective(problem, objective.settings)
+    trials: list[Plan] = []
+    tried: list[tuple[int, int]] = []
+    for battery in reserved:
+        allowed = plan.battery_discharge_limit[battery] > 0.0
+        flags[battery] = allowed.copy()
+        levels = settings.discharge_levels_of(battery)
+        unit = problem.batteries[battery]
+        if not levels or unit.max_discharge_power_w <= 0.0:
+            continue
+        held = (
+            (plan.battery_discharge_limit[battery] == 0.0)
+            & (plan.battery_grid_charge[battery] == 0.0)
+            & (plan.battery_export[battery] == 0.0)
+        )
+        held[: held_slots(problem, battery)] = False  # a full charge hold must not discharge
+        for slot in np.flatnonzero(held):
+            trial = plan.copy()
+            trial.battery_discharge_limit[battery, slot] = levels[-1]
+            trial.battery_pv_charge[battery, slot] = 1.0
+            trials.append(trial)
+            tried.append((battery, int(slot)))
+    if not trials:
+        return flags
+    base = objective.evaluate_batch([plan])
+    base_total = float(base.total_eur[0] - base.reserve_penalty_eur[0])
+    batch = objective.evaluate_batch(trials)
+    totals = batch.total_eur - batch.reserve_penalty_eur
+    discharged = simulate(problem, plan).battery_discharge_ac_wh
+
+    def passes(
+        trial: Plan,
+        total: float,
+        reference: float,
+        before: np.ndarray,
+        key: tuple,
+        tie_needs_discharge: bool = True,
+    ) -> bool:
+        """Whether releasing the slot ``key`` costs nothing without the reserve part."""
+        if total < reference - tolerance_eur:
+            return True
+        if total > reference + tolerance_eur:
+            return False
+        if not tie_needs_discharge:
+            return True
+        # A tie counts only where the trial really discharges. A trial that changes nothing
+        # (no load to serve, an empty battery) says nothing about what the energy is kept for.
+        more_wh = simulate(problem, trial).battery_discharge_ac_wh[key] - before[key]
+        return bool(more_wh > TIE_DISCHARGE_WH)
+
+    candidates = [
+        key
+        for key, total, trial in zip(tried, totals, trials)
+        if passes(trial, float(total), base_total, discharged, key)
+    ]
+    # Released together: in time order, each on top of the slots released before it.
+    released = plan
+    released_total = base_total
+    released_discharged = discharged
+    for battery, index in sorted(candidates, key=lambda key: (key[1], key[0])):
+        trial = released.copy()
+        trial.battery_discharge_limit[battery, index] = settings.discharge_levels_of(battery)[-1]
+        trial.battery_pv_charge[battery, index] = 1.0
+        result = objective.evaluate_batch([trial])
+        total = float(result.total_eur[0] - result.reserve_penalty_eur[0])
+        # The slot passed alone, so it discharges for the load. On top of the released slots a
+        # tie that discharges nothing more only means another battery already covers the
+        # forecast load in that slot: releasing it costs nothing, and the executor may need it
+        # for consumption the forecast does not contain.
+        if not passes(
+            trial,
+            total,
+            released_total,
+            released_discharged,
+            (battery, index),
+            tie_needs_discharge=False,
+        ):
+            continue
+        flags[battery][index] = True
+        released = trial
+        released_total = total
+        released_discharged = simulate(problem, trial).battery_discharge_ac_wh
+    return flags
 
 
 def battery_actions(
