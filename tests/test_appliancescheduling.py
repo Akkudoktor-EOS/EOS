@@ -7,6 +7,7 @@ import pytest
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.devices.appliancescheduling import (
+    ApplianceDoesNotFitError,
     ApplianceTimes,
     estimate_daily_load,
     plan_appliance,
@@ -179,7 +180,7 @@ def test_schedule_respects_horizon_and_cycle_order(name: str, config_eos: Config
         return
 
     planned = plan_appliance(new, SLOT0)
-    assert planned.min_gap_slots == new.run_slots + int(np.ceil(new.min_cycle_gap_h / slot_h))
+    assert planned.separation.slots == new.run_slots + int(np.ceil(new.min_cycle_gap_h / slot_h))
     firsts = [run.allowed_starts[0] for run in planned.runs]
     assert firsts == sorted(firsts)
     for run in planned.runs:
@@ -237,3 +238,60 @@ def test_a_stale_run_report_is_ignored(config_eos: ConfigEOS) -> None:
     times.pin_run_in_progress(SLOT0, OBSERVATION)
     assert not times.run_in_progress
     assert float(times.pinned_load.sum()) == 0.0
+
+
+class TestRunSeparation:
+    """A run in slot 0 starts at the planning time, so it can end one slot later."""
+
+    @pytest.mark.parametrize(
+        ("observation", "gap_h", "slots", "after_now"),
+        [
+            # 10:45 to 11:45, the next cycle not before 12:00 (with the gap not before 13:00).
+            ("2026-09-16T10:45:00+02:00", 0, 1, 2),
+            ("2026-09-16T10:45:00+02:00", 1, 2, 3),
+            ("2026-09-16T10:00:00+02:00", 0, 1, 1),
+        ],
+    )
+    def test_the_next_cycle_waits_for_the_actual_end(
+        self,
+        config_eos: ConfigEOS,
+        observation: str,
+        gap_h: int,
+        slots: int,
+        after_now: int,
+    ) -> None:
+        _configure(config_eos, 3600, 24, 48)
+        settings = HomeApplianceCommonSettings(
+            device_id="a", consumption_wh=1000, duration_h=1, num_cycles=2, min_cycle_gap_h=gap_h
+        )
+        times = ApplianceTimes(settings, 1.0, 24)
+        times.pin_run_in_progress(SLOT0, to_datetime(observation, in_timezone="Europe/Berlin"))
+        separation = plan_appliance(times, SLOT0).separation
+        assert (separation.slots, separation.after_now) == (slots, after_now)
+        assert separation.next_start(0) == after_now
+        assert separation.next_start(5) == 5 + slots
+
+    @pytest.mark.parametrize(
+        ("observation", "horizon", "starts"),
+        [
+            ("2026-09-16T10:45:00+02:00", 1, None),  # would end at 11:45, the horizon at 11:00
+            ("2026-09-16T10:45:00+02:00", 2, (0, 1)),
+            ("2026-09-16T10:00:00+02:00", 1, (0,)),
+        ],
+    )
+    def test_a_run_from_now_on_ends_within_the_horizon(
+        self,
+        config_eos: ConfigEOS,
+        observation: str,
+        horizon: int,
+        starts: Optional[tuple[int, ...]],
+    ) -> None:
+        _configure(config_eos, 3600, horizon, 48)
+        settings = HomeApplianceCommonSettings(device_id="a", consumption_wh=1000, duration_h=1)
+        times = ApplianceTimes(settings, 1.0, horizon)
+        times.pin_run_in_progress(SLOT0, to_datetime(observation, in_timezone="Europe/Berlin"))
+        if starts is None:
+            with pytest.raises(ApplianceDoesNotFitError):
+                plan_appliance(times, SLOT0)
+            return
+        assert [run.allowed_starts for run in plan_appliance(times, SLOT0).runs] == [starts]

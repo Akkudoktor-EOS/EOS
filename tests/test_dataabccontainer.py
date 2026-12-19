@@ -84,6 +84,33 @@ class FailingDataProvider(DataProvider[DerivedRecord]):
         raise RuntimeError("500 Server Error")
 
 
+class OtherRecord(DataRecord):
+    """DataRecord without the keys of DerivedRecord."""
+
+    other_value: Optional[float] = Field(default=None, description="Other Value")
+
+
+class OtherDataProvider(DataProvider[OtherRecord]):
+    """Enabled DataProvider with other keys."""
+
+    records: List[OtherRecord] = Field(
+        default_factory=list, description="List of OtherRecord records"
+    )
+
+    @classmethod
+    def record_class(cls) -> Any:
+        return OtherRecord
+
+    def provider_id(self) -> str:
+        return "OtherDataProvider"
+
+    def enabled(self) -> bool:
+        return True
+
+    async def _update_data(self, force_update: Optional[bool] = False) -> None:
+        pass
+
+
 class DerivedDataContainer(DataContainer):
     providers: List[Union[DerivedDataProvider, DataProvider]] = Field(
         default_factory=list, description="List of data providers"
@@ -260,6 +287,22 @@ class TestDataContainer:
     # -----------------------------------------------------------------------
     # update_data
     # -----------------------------------------------------------------------
+
+    @pytest.mark.parametrize("position", [0, 1])
+    async def test_key_delete_by_datetime(self, populated, position: int) -> None:
+        """The order of the providers does not matter, one of them must have the key."""
+        populated.providers.insert(position, OtherDataProvider())
+        start = to_datetime("2024-01-01T01:00:00Z")
+        end = to_datetime("2024-01-01T02:00:00Z")
+
+        await populated.key_delete_by_datetime(
+            "data_value", start_datetime=start, end_datetime=end
+        )
+
+        provider = populated.provider_by_id("DerivedDataProvider")
+        assert [record.data_value for record in provider.records] == [1.0, None, 3.0]
+        with pytest.raises(KeyError):
+            await populated.key_delete_by_datetime("unknown_key")
 
     async def test_update_data_calls_provider(self, populated):
         DerivedDataProvider.provider_updated = False

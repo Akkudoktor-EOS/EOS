@@ -58,6 +58,8 @@ class TestMigration:
         assert vehicle.charging_efficiency == 0.88  # the former default
         inverter = devices.inverters["inverter1"].resolve_operating_parameters()
         assert inverter.max_power_w == 10000
+        assert devices.inverters["inverter1"].inverter_profile == "legacy-flat"
+        assert inverter.standby_power_w == 0
         assert inverter.max_ac_charge_power_w == 0  # locked by the efficiency of 0
         assert inverter.ac_charge_limits_total_charge
         assert inverter.dc_to_ac_efficiency_curve == ((0.1, 0.9), (1.0, 0.97))

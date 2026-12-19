@@ -13,6 +13,7 @@ import requests
 from akkudoktoreos.core.coreabc import get_ems
 from akkudoktoreos.prediction.elecfeefixed import ElecFeeFixed
 from akkudoktoreos.prediction.elecpriceenergycharts import (
+    ElecPriceEnergyCharts,
     EnergyChartsElecPrice,
 )
 from akkudoktoreos.prediction.elecpriceresidualload import ElecPriceResidualLoad
@@ -633,3 +634,121 @@ class TestFeedInTariffMirrorsExchangePrice:
         get_ems().set_start_datetime(to_datetime("2026-11-23 00:00:00", in_timezone="Europe/Berlin"))
         mirror_provider.config.elecprice.provider = "ElecPriceFixed"
         assert await mirror_provider._mirror_elecprice_raw() is False
+
+
+class TestMirrorMarketChange:
+    """Mirrored prices belong to the configured bidding zone, also after a change of it."""
+
+    START = to_datetime("2026-11-23 00:00:00", in_timezone="Europe/Berlin")
+
+    @staticmethod
+    def prices(price: float) -> EnergyChartsElecPrice:
+        """Hourly prices (EUR/MWh) for the training history and the horizon."""
+        first = int(TestMirrorMarketChange.START.subtract(days=35).timestamp())
+        return EnergyChartsElecPrice(
+            license_info="",
+            unix_seconds=[first + 3600 * hour for hour in range(38 * 24)],
+            price=[price] * (38 * 24),
+            unit="EUR/MWh",
+            deprecated=False,
+        )
+
+    @pytest.fixture
+    def providers(self, config_eos, monkeypatch):
+        config_eos.merge_settings_from_dict(
+            {
+                "prediction": {"hours": 48},
+                "elecprice": {
+                    "provider": "ElecPriceEnergyCharts",
+                    "energycharts": {"bidding_zone": "DE-LU"},
+                },
+                "feedintariff": {
+                    "provider": "FeedInTariffEnergyCharts",
+                    "direct_marketing_enabled": True,
+                    "energycharts": {"bidding_zone": "DE-LU"},
+                },
+            }
+        )
+        get_ems().set_start_datetime(self.START)
+        providers = ElecPriceEnergyCharts(), FeedInTariffEnergyCharts()
+        for provider in providers:
+            provider.highest_orig_datetime = None
+            provider._held_market = None
+            provider._requested_market = None
+            provider._db_reset_state()
+        yield providers
+        for provider in providers:
+            provider._held_market = None
+            provider._requested_market = None
+
+    async def change_zone(self, providers, config_eos) -> None:
+        """Mirror German prices, then configure the French zone."""
+        elecprice, feedin = providers
+        with patch.object(elecprice, "_request_forecast", return_value=self.prices(100.0)):
+            await elecprice._update_data()
+        # Older than the mirrored window.
+        await feedin.update_value(self.START.subtract(days=10), "feed_in_tariff_raw_wh", 0.0001)
+        with patch.object(feedin, "_request_forecast") as request:
+            await feedin._update_data()
+        request.assert_not_called()
+        config_eos.elecprice.energycharts.bidding_zone = "FR"
+        config_eos.feedintariff.energycharts.bidding_zone = "FR"
+
+    @pytest.mark.asyncio
+    async def test_electricity_prices_of_the_former_zone_are_not_mirrored(
+        self, providers, config_eos
+    ):
+        _, feedin = providers
+        await self.change_zone(providers, config_eos)
+
+        with patch.object(feedin, "_request_forecast", return_value=self.prices(40.0)) as request:
+            await feedin._update_data()
+
+        assert request.call_args.kwargs["force_update"] is True
+        raw = await feedin.key_to_raw_series("feed_in_tariff_raw_wh", dropna=True)
+        assert raw.to_numpy() == pytest.approx(40.0 / 1_000_000)
+
+    @pytest.mark.asyncio
+    async def test_mirror_drops_the_history_of_the_former_zone(self, providers, config_eos):
+        elecprice, feedin = providers
+        await self.change_zone(providers, config_eos)
+        with patch.object(elecprice, "_request_forecast", return_value=self.prices(40.0)):
+            await elecprice._update_data()
+
+        with patch.object(feedin, "_request_forecast") as request:
+            await feedin._update_data()
+
+        request.assert_not_called()
+        raw = await feedin.key_to_raw_series("feed_in_tariff_raw_wh", dropna=True)
+        assert raw.to_numpy() == pytest.approx(40.0 / 1_000_000)
+
+    @pytest.mark.asyncio
+    async def test_own_request_after_a_mirror_bypasses_the_former_zone_in_the_cache(
+        self, providers, config_eos
+    ):
+        """The mirror says nothing about the request cache of the feed-in provider."""
+        elecprice, feedin = providers
+        config_eos.feedintariff.direct_marketing_enabled = False
+        with patch.object(feedin, "_request_forecast", return_value=self.prices(100.0)):
+            await feedin._update_data()
+        config_eos.feedintariff.direct_marketing_enabled = True
+        await self.change_zone(providers, config_eos)
+        with patch.object(elecprice, "_request_forecast", return_value=self.prices(40.0)):
+            await elecprice._update_data()
+        with patch.object(feedin, "_request_forecast") as request:
+            await feedin._update_data()
+        request.assert_not_called()
+
+        config_eos.feedintariff.direct_marketing_enabled = False
+        forced = []
+        for _ in range(2):
+            # Incomplete prices, so that the next update requests them again.
+            with patch.object(
+                feedin, "_request_forecast", return_value=self.prices(40.0)
+            ) as request:
+                await feedin._update_data()
+            forced.append(bool(request.call_args.kwargs["force_update"]))
+            feedin.highest_orig_datetime = None
+
+        # Until the own request succeeded.
+        assert forced == [True, False]

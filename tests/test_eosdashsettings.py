@@ -1,17 +1,25 @@
-"""Tests for the EOSdash settings in the EOS configuration (eosdash/plan)."""
+"""Tests for the Plan page of EOSdash and its settings in the EOS configuration (eosdash/plan)."""
 
+import re
+from collections.abc import Iterator
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pydantic import ValidationError
+from fasthtml.common import to_xml
+from pydantic import BaseModel, ValidationError
 
 import akkudoktoreos.server.dash.eosstatus as eosstatus
 from akkudoktoreos.config.config import SettingsEOS
+from akkudoktoreos.core.emplan import EnergyManagementPlan
+from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
+from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.server.dash import plan
 from akkudoktoreos.server.dash.dashsettings import (
     EOSdashCommonSettings,
     EOSdashPlanSettings,
 )
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 SERVER = "http://127.0.0.1:8503"
 
@@ -198,3 +206,129 @@ class TestCurrencyMinorUnit:
     def test_config_currency(self):
         config = SettingsEOS.model_validate({"general": {"timezone_override": "Europe/Zurich"}})
         assert plan.config_currency(config) == "CHF"
+
+
+# The times are from the future on purpose. Without the check for a missing last run time, the
+# page compares with the current time. A plan from the past then fetches again without the check.
+GENERATED_AT = "2100-01-01T00:00:00Z"
+SOLUTION_TIMES = (GENERATED_AT, "2100-01-01T01:00:00Z", "2100-01-01T02:00:00Z")
+
+
+# The health answer of EOS as far as the Plan page reads it.
+HealthAnswer = dict[str, dict[str, Optional[str]]]
+
+
+def _health(last_run_datetime: Optional[str]) -> HealthAnswer:
+    """Health answer of EOS that names the given time of the last energy management run."""
+    return {"energy-management": {"last_run_datetime": last_run_datetime}}
+
+
+def _get_response(model: BaseModel) -> MagicMock:
+    """Response of EOS to a GET request with the JSON of the given model."""
+    response = MagicMock()
+    response.json.return_value = model.model_dump(mode="json")
+    return response
+
+
+def _three_row_frame(columns: dict[str, list[float]]) -> PydanticDateTimeDataFrame:
+    """Data frame with one row per solution time and one column per entry."""
+    return PydanticDateTimeDataFrame(
+        data={
+            time: {column: values[index] for column, values in columns.items()}
+            for index, time in enumerate(SOLUTION_TIMES)
+        },
+        dtypes={column: "float64" for column in columns},
+    )
+
+
+def _three_row_solution() -> OptimizationSolution:
+    """Optimization solution with three rows of a PV forecast and a grid consumption."""
+    return OptimizationSolution(
+        id="solution-test",
+        generated_at=to_datetime(GENERATED_AT),
+        total_losses_energy_wh=1.0,
+        total_revenues_amt=0.75,
+        total_costs_amt=1.05,
+        fitness_score={0.3},
+        prediction=_three_row_frame({"pvforecast_ac_energy_wh": [10.0, 20.0, 30.0]}),
+        solution=_three_row_frame({"grid_consumption_energy_wh": [100.0, 200.0, 300.0]}),
+    )
+
+
+def _plan_without_instructions() -> EnergyManagementPlan:
+    """Energy management plan without instructions, generated with the solution."""
+    return EnergyManagementPlan(
+        id="plan-test", generated_at=to_datetime(GENERATED_AT), instructions=[]
+    )
+
+
+class TestPlanLastRun:
+    """The Plan page with the last run time that the health answer of EOS names."""
+
+    @pytest.fixture
+    def plan_cache(self) -> Iterator[None]:
+        """Cached configuration, solution and plan of the Plan page, without a health answer."""
+        saved = (
+            eosstatus.eos_config,
+            eosstatus.eos_solution,
+            eosstatus.eos_plan,
+            eosstatus.eos_health,
+        )
+        eosstatus.eos_config = SettingsEOS()
+        eosstatus.eos_solution = _three_row_solution()
+        eosstatus.eos_plan = _plan_without_instructions()
+        eosstatus.eos_health = None
+        yield
+        (
+            eosstatus.eos_config,
+            eosstatus.eos_solution,
+            eosstatus.eos_plan,
+            eosstatus.eos_health,
+        ) = saved
+
+    @pytest.mark.parametrize(
+        "health, expected",
+        [
+            pytest.param(None, "unknown", id="no-health-answer"),
+            pytest.param(_health(None), "unknown", id="no-run"),
+            pytest.param(_health("2100-01-01T01:00:00Z"), "2100-01-01T01:00:00Z", id="run"),
+        ],
+    )
+    def test_chart_title(
+        self, plan_cache: None, health: Optional[HealthAnswer], expected: str
+    ) -> None:
+        """The title of the solution chart names the last run, or `unknown`."""
+        eosstatus.eos_health = health
+        xml = to_xml(plan.SolutionCard(_three_row_solution(), SettingsEOS(), None))
+        title = re.search(r'Optimization Solution - last run: ([^"<]*)', xml)
+        assert title is not None
+        assert title.group(1) == expected
+
+    @pytest.mark.parametrize(
+        "health, fetches",
+        [
+            pytest.param(None, True, id="no-health-answer"),
+            pytest.param(_health(None), True, id="no-run"),
+            pytest.param(_health("2099-12-31T23:00:00Z"), False, id="run-before-plan"),
+            pytest.param(_health(GENERATED_AT), False, id="run-with-plan"),
+            pytest.param(_health("2100-01-01T01:00:00Z"), True, id="run-after-plan"),
+        ],
+    )
+    def test_fetches_again(
+        self, plan_cache: None, health: Optional[HealthAnswer], fetches: bool
+    ) -> None:
+        """The page asks EOS again without a health answer, without a run, or for a later run."""
+        eosstatus.eos_health = health
+        responses = {
+            f"{SERVER}/v1/config": _get_response(SettingsEOS()),
+            f"{SERVER}/v1/energy-management/optimization/solution": _get_response(
+                _three_row_solution()
+            ),
+            f"{SERVER}/v1/energy-management/plan": _get_response(_plan_without_instructions()),
+        }
+        with patch.object(plan.requests, "get", side_effect=lambda url, **_: responses[url]) as get:
+            to_xml(plan.Plan("127.0.0.1", 8503, None))
+        if fetches:
+            assert [call.args[0] for call in get.call_args_list] == list(responses)
+        else:
+            get.assert_not_called()

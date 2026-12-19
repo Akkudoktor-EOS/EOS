@@ -2,7 +2,7 @@
 
 import time
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import pandas as pd
 import requests
@@ -12,6 +12,7 @@ from pydantic import Field
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.prediction.feedintariffabc import FeedInTariffProvider
 from akkudoktoreos.prediction.predictionabc import cache_request
+from akkudoktoreos.prediction.priceabc import FEE_INTERVAL
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 
@@ -55,6 +56,11 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
     def provider_id(cls) -> str:
         """Return the unique identifier for the dvhub.online feed-in tariff provider."""
         return "FeedInTariffDvhubOnline"
+
+    @property
+    def _fills_gaps(self) -> bool:
+        """Only published prices count: a missing slot must not get an invented price."""
+        return False
 
     def _provider_settings(self) -> FeedInTariffDvhubOnlineCommonSettings:
         settings = self.config.feedintariff.dvhubonline
@@ -123,15 +129,37 @@ class FeedInTariffDvhubOnline(FeedInTariffProvider):
         )
         end_date = to_datetime(self.end_datetime, as_string="YYYY-MM-DD")
 
-        dvhub_data = self._request_forecast(
-            start_date=start_date, end_date=end_date, force_update=force_update
-        )  # type: ignore[call-arg]
+        market = self._provider_settings().zone
+        if await self._drop_other_market(market):
+            force_update = True
+
+        dvhub_data = await self._run_request(
+            self._request_forecast,
+            start_date=start_date,
+            end_date=end_date,
+            force_update=force_update,
+        )
         series_data = self._parse_data(dvhub_data)
         if series_data.empty:
             raise ValueError("No dvhub.online feed-in tariff data available")
+        # The response replaces the stored prices, slots it omits are withdrawn.
+        for key in (self._raw_key, self._gross_key):
+            await self.key_delete_by_datetime(
+                key,
+                start_datetime=to_datetime(start_date, in_timezone=self.config.general.timezone),
+            )
         await self.key_from_series("feed_in_tariff_raw_wh", series_data)
         await self._store_gross_series(
             start_datetime=series_data.index.min(),
             end_datetime=series_data.index.max() + to_duration("1 second"),
         )
+        if len(series_data) == 1:
+            # Without a second timestamp the planning takes the price for an hourly one.
+            await self.key_from_series(
+                self._gross_key,
+                pd.Series(
+                    [float("nan")], index=cast(pd.DatetimeIndex, series_data.index) + FEE_INTERVAL
+                ),
+            )
+        self._market_updated(market)
         self.highest_orig_datetime = series_data.index.max()

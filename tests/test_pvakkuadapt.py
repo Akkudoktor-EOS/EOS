@@ -303,9 +303,11 @@ def adaptive_client(provider, monkeypatch):
     from fastapi.testclient import TestClient
 
     from akkudoktoreos.server.rest import pvakkuadaptrest
+    from akkudoktoreos.server.rest.error import register_problem_handlers
 
     monkeypatch.setattr(pvakkuadaptrest, "provider", lambda: provider)
     app = FastAPI()
+    register_problem_handlers(app)
     app.include_router(pvakkuadaptrest.router)
     with TestClient(app) as client:
         yield client
@@ -332,8 +334,28 @@ def test_api_exposes_honest_cold_start_and_persists_samples(adaptive_client, pro
     )
 
 
-@pytest.mark.parametrize("case", ["unknown", "negative", "future", "timezone_missing"])
-def test_api_rejects_invalid_sample_batches_atomically(adaptive_client, provider, case):
+@pytest.mark.parametrize(
+    "case, title, detail",
+    [
+        (
+            "unknown",
+            "Adaptive PV sample import failed",
+            "Measurement key is not assigned to an adaptive PV string.",
+        ),
+        ("negative", "Adaptive PV sample import failed", "PV production must not be negative."),
+        (
+            "curtailment_flag",
+            "Adaptive PV sample import failed",
+            "Curtailment flags must be 0 (unrestricted), 1 (curtailed), or null.",
+        ),
+        ("future", "Adaptive PV sample import failed", None),
+        # FastAPI rejects a date-time without a time zone before the route runs.
+        ("timezone_missing", "Validation Error", None),
+    ],
+)
+def test_api_rejects_invalid_sample_batches_atomically(
+    adaptive_client, provider, case, title, detail
+):
     now = pd.Timestamp.now(tz="UTC")
     valid = sample("micro", now - pd.Timedelta(minutes=10), 250).model_dump(mode="json")
     invalid = dict(valid)
@@ -341,12 +363,18 @@ def test_api_rejects_invalid_sample_batches_atomically(adaptive_client, provider
         invalid["key"] = "not_a_pv_plane"
     elif case == "negative":
         invalid["value"] = -1
+    elif case == "curtailment_flag":
+        provider.config.pvforecast.planes[0].curtailment_key = "flag"
+        invalid.update(key="flag", value=0.5)
     elif case == "future":
         invalid["date_time"] = (now + pd.Timedelta(hours=1)).isoformat()
     else:
         invalid["date_time"] = "2026-01-01T12:00:00"
     response = adaptive_client.put("/v1/prediction/pv-adaptive/samples", json=[valid, invalid])
     assert response.status_code == 422
+    assert response.json()["title"] == title
+    if detail is not None:
+        assert response.json()["detail"] == detail
     assert (
         provider.store().samples("micro", now - pd.Timedelta(hours=1), pd.Timestamp.now(tz="UTC"))
         == []
@@ -833,3 +861,14 @@ def test_candidate_version_is_preserved_in_immutable_archive(tmp_path):
     rows = store.long_rows("a", issue, target + pd.Timedelta(hours=1))
     assert len(rows) == 1
     assert rows[0]["response_version"] == 2
+
+
+@pytest.mark.asyncio
+async def test_forced_update_of_the_disabled_provider_is_not_skipped(provider, config_eos):
+    """The forced update reports unusable settings instead of doing nothing."""
+    config_eos.pvforecast.provider = "PVForecastAkkudoktor"
+    config_eos.pvforecast.planes = []
+
+    await provider.update_data()
+    with pytest.raises(ValueError, match="distinct measurement keys"):
+        await provider.update_data(force_enable=True)

@@ -815,7 +815,8 @@ class TestPendulumTypes:
 
         assert model.start_time.hour == 14
         assert model.run_duration.in_hours() == 2
-        assert model.scheduled_at.to_date_string() == "2025-07-04"
+        # Compare the instant: the model shows it in the local timezone, where the date may differ.
+        assert model.scheduled_at == to_datetime("2025-07-04T09:00:00+02:00")
         assert model.run_on.to_date_string() == "2025-07-04"
 
     def test_json_serialization(self):
@@ -1417,6 +1418,12 @@ class TestToDuration:
                 pendulum.duration(days=1, hours=2, minutes=30, seconds=15),
             ),
             ("3 days 4 hours", pendulum.duration(days=3, hours=4)),
+            ("1 week", pendulum.duration(days=7)),
+            ("1 week 1 day", pendulum.duration(days=8)),
+            ("2 days, 3 hours and 4 minutes", pendulum.duration(days=2, hours=3, minutes=4)),
+            ("1 hour 30 min", pendulum.duration(minutes=90)),
+            ("900.0 seconds", pendulum.duration(minutes=15)),
+            ("1.5 days", to_duration(36 * 3600)),
 
             # Integer / Float
             (3600, pendulum.duration(seconds=3600)),
@@ -1497,6 +1504,15 @@ class TestToDuration:
         [
             "not a duration",
             "5 lightyears",
+            "1 month 2 days",      # a part that is not understood
+            "2 hours or so",
+            "inf hours",
+            "nan hours",
+            "9" * 340 + " hours",
+            "1 day 2",
+            "1.2.3 days",
+            "1hr.30min",
+            "1. hour 30 min",
             (1, 2, 3),             # wrong tuple size
             {"a": 1},              # unsupported type
             None,

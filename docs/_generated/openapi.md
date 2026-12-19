@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.0.dev2612132398870575`
+**Version**: `v0.4.1.dev2612161731263021`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -41,6 +41,9 @@ Endpoint to handle total load prediction adjusted by latest measured data.
 Total load prediction starts at 00.00.00 today and is provided for 48 hours
 in 1-hour intervals. If no prediction values are available the missing ones
 at the start of the series are filled with the first available prediction value.
+
+The forecast is calculated from the request alone. It does not change the configuration or
+the load forecast EOS plans with. `hours` is accepted, but not used.
 
 Note:
     Use '/v1/prediction/list?key=loadforecast_power_w' instead.
@@ -585,6 +588,35 @@ Returns:
 
 ---
 
+## GET /v1/config/readiness
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_readiness_get_v1_config_readiness_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_readiness_get_v1_config_readiness_get)
+<!-- pyml enable line-length -->
+
+Fastapi Config Readiness Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Report what EOS still needs before it can predict and optimize.
+
+The setup wizard of EOSdash shows the same result. Each area (location, horizon, pv,
+weather, prices, load, devices, measurements, homeassistant) lists what is still to do,
+one sentence each; an empty list means the area is done.
+
+Returns:
+    readiness (ConfigReadiness): What is still to do, by area.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
 ## POST /v1/config/reset
 
 <!-- pyml disable line-length -->
@@ -962,10 +994,11 @@ Args:
     limit (int): Maximum number of entries to return.
     level (Optional[str]): Filter logs by severity level (e.g., DEBUG, INFO).
     contains (Optional[str]): Return only logs that include this string in the message.
-    regex (Optional[str]): Return logs that match this regular expression in the message.
     from_time (Optional[str]): ISO 8601 timestamp to filter logs not older than this.
+        Without a UTC offset, the time is in the location's time zone (UTC without location).
     to_time (Optional[str]): ISO 8601 timestamp to filter logs not newer than this.
-    tail (bool): If True, fetch the most recent log entries (like `tail`).
+        Without a UTC offset, the time is in the location's time zone (UTC without location).
+    tail (bool): If True, fetch the most recent matching entries (like `tail`).
 
 Returns:
     JSONResponse: A JSON list of log entries.
@@ -981,13 +1014,11 @@ Returns:
 
 - `contains` (query, optional): Filter logs containing this substring.
 
-- `regex` (query, optional): Filter logs by matching regex in message.
+- `from_time` (query, optional): Start time (ISO 8601). Without UTC offset: location's time zone.
 
-- `from_time` (query, optional): Start time (ISO format) for filtering logs.
+- `to_time` (query, optional): End time (ISO 8601). Without UTC offset: location's time zone.
 
-- `to_time` (query, optional): End time (ISO format) for filtering logs.
-
-- `tail` (query, optional): If True, returns the most recent lines (tail mode).
+- `tail` (query, optional): If True, returns the most recent matching entries (tail mode).
 
 **Responses**:
 
@@ -2103,6 +2134,8 @@ Args:
         Defaults to False.
     force_enable: Update data even if provider is disabled.
         Defaults to False.
+
+All providers are updated. The status is 503 if an enabled one failed.
 """
 ```
 <!-- pyml enable line-length -->
@@ -2140,6 +2173,8 @@ Args:
         Defaults to False.
     force_enable: Update data even if provider is disabled.
         Defaults to False.
+
+Other providers and the adapters are not updated. The status is 503 if the provider failed.
 """
 ```
 <!-- pyml enable line-length -->

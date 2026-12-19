@@ -42,7 +42,7 @@ and clamped at their ends, which the dashed parts show.
 """
 
 import json
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 from urllib.parse import quote, urlencode
 
 import numpy as np
@@ -166,8 +166,10 @@ EFFICIENCY_PLOT_MARGIN = 0.25
 # Fields shown in the summary: (document key, label, unit).
 SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("battery_model", "Model", ""),
+    ("scale_efficiency_curves", "Scale losses from one efficiency", ""),
     ("chemistry", "Chemistry", ""),
     ("nominal_capacity_wh", "Nominal capacity", "Wh"),
+    ("efficiency_reference_capacity_wh", "Reference capacity for efficiency", "Wh"),
     ("nominal_voltage_v", "Nominal voltage", "V"),
     ("max_charge_power_w", "Max. charge power", "W"),
     ("max_discharge_power_w", "Max. discharge power", "W"),
@@ -180,7 +182,9 @@ SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
 # Fields shown in the summary of an inverter profile: (document key, label, unit).
 INVERTER_SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("inverter_model", "Model", ""),
+    ("scale_efficiency_curves", "Scale losses from one efficiency", ""),
     ("nominal_power_w", "Nominal power", "W"),
+    ("standby_power_w", "Standby power", "W"),
     ("max_ac_charge_power_w", "Max. AC charge power", "W"),
     ("ac_charge_limits_total_charge", "AC charge limit also limits PV charging", ""),
 )
@@ -604,7 +608,9 @@ def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = Tr
         )
 
     c_rate_max = max(curve.c_rate[-1] for _, _, curve in curves) * (1.0 + EFFICIENCY_PLOT_MARGIN)
-    capacity_wh = document.get("nominal_capacity_wh")
+    capacity_wh = document.get("efficiency_reference_capacity_wh") or document.get(
+        "nominal_capacity_wh"
+    )
     tooltips = [
         ("", "@label"),
         ("C-rate", "@c_rate{0.00} C"),
@@ -1235,6 +1241,30 @@ def _apply_action(
     return None, name or None, None
 
 
+def _document_view(
+    view: Callable[..., Any], document: dict[str, Any], *args: Any, **kwargs: Any
+) -> Any:
+    """Render a part of the page from a document that may be an invalid preview.
+
+    The views report what is missing or wrong in a curve or map. A value of a wrong type is
+    reported here, it must not prevent the page with the editor and the edited text.
+
+    Args:
+        view: The view of the document.
+        document: The profile document.
+        *args: Further arguments of the view.
+        **kwargs: Further arguments of the view.
+
+    Returns:
+        The rendered view, or an error.
+    """
+    try:
+        return view(document, *args, **kwargs)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+        logger.debug(f"Can not render {view.__name__}: {exc}")
+        return Error("This part of the profile can not be shown, the document is invalid.")
+
+
 def Profile(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> Div:
     """Generate the device profile page.
 
@@ -1356,19 +1386,24 @@ def Profile(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = Non
         content.append(P(f"No {label.lower()} profiles available."))
     else:
         summary = InverterSummary if kind == "inverter" else ProfileSummary
-        content.append(summary(document) if document else None)
+        content.append(_document_view(summary, document) if document else None)
         if editing:
             content.append(ProfileEditor(kind, selected, entry, document_text))
         if document:
             efficiency_open = section_open(data, SECTION_EFFICIENCY)
             if kind == "inverter":
-                content.append(InverterEfficiencyPlot(document, dark, open=efficiency_open))
-                content.append(
-                    DeratingPlot(document, dark, open=section_open(data, SECTION_DERATING))
-                )
+                plots = [
+                    (InverterEfficiencyPlot, efficiency_open),
+                    (DeratingPlot, section_open(data, SECTION_DERATING)),
+                ]
             else:
-                content.append(LimitMaps(document, dark, open=section_open(data, SECTION_LIMITS)))
-                content.append(EfficiencyPlot(document, dark, open=efficiency_open))
+                plots = [
+                    (LimitMaps, section_open(data, SECTION_LIMITS)),
+                    (EfficiencyPlot, efficiency_open),
+                ]
+            content.extend(
+                _document_view(plot, document, dark, open=open_) for plot, open_ in plots
+            )
             content.append(
                 ProfileJson(selected, document, preview, open=section_open(data, SECTION_JSON))
             )

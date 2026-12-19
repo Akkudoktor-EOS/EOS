@@ -1,14 +1,14 @@
-"""Nod-RED adapter."""
+"""Node-RED adapter."""
 
+import asyncio
 from typing import Optional, Union
 
 import requests
 from loguru import logger
 from pydantic import Field, field_validator
 
-from akkudoktoreos.adapter.adapterabc import AdapterProvider
+from akkudoktoreos.adapter.adapterabc import AdapterProvider, instruction_payload
 from akkudoktoreos.config.configabc import SettingsBaseModel
-from akkudoktoreos.core.emplan import DDBCInstruction, FRBCInstruction
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.server.server import get_default_host, validate_ip_or_hostname
 from akkudoktoreos.utils.datetimeutil import to_datetime
@@ -81,27 +81,17 @@ class NodeREDAdapter(AdapterProvider):
             # currently active instructions
             instructions = self.ems.plan().get_active_instructions()
             for instruction in instructions:
-                idx = instruction.id.find("@")
-                resource_id = instruction.id[:idx] if idx != -1 else instruction.id
-                operation_mode_id = "<unknown>"
-                operation_mode_factor = 0.0
-                if isinstance(instruction, (DDBCInstruction, FRBCInstruction)):
-                    operation_mode_id = instruction.operation_mode_id
-                    operation_mode_factor = instruction.operation_mode_factor
-                data[f"{resource_id}_op_mode"] = operation_mode_id
-                data[f"{resource_id}_op_factor"] = operation_mode_factor
-                if (
-                    isinstance(instruction, FRBCInstruction)
-                    and instruction.peak_shaving_threshold_w is not None
-                ):
-                    data[f"{resource_id}_peak_shaving_threshold_w"] = (
-                        instruction.peak_shaving_threshold_w
-                    )
-                if (
-                    isinstance(instruction, FRBCInstruction)
-                    and instruction.pv_charge_limit_w is not None
-                ):
-                    data[f"{resource_id}_pv_charge_limit_w"] = instruction.pv_charge_limit_w
+                resource_id = instruction.resource_id
+                # Node-RED keeps the mode id as is and lists other instruction types as unknown.
+                mode, values = instruction_payload(instruction) or ("<unknown>", {})
+                data[f"{resource_id}_op_mode"] = mode
+                data[f"{resource_id}_op_factor"] = values.get("operation_mode_factor", 0.0)
+                if "peak_shaving_threshold_w" in values:
+                    data[f"{resource_id}_peak_shaving_threshold_w"] = values[
+                        "peak_shaving_threshold_w"
+                    ]
+                if "pv_charge_limit_w" in values:
+                    data[f"{resource_id}_pv_charge_limit_w"] = values["pv_charge_limit_w"]
         elif stage == EnergyManagementStage.DATA_ACQUISITION:
             data = {}
 
@@ -110,12 +100,15 @@ class NodeREDAdapter(AdapterProvider):
 
         logger.info(f"NodeRED {str(stage).lower()} at {server}: {data}")
 
+        url = f"{server}/eos/{str(stage).lower()}"
         try:
             error_msg = None
+            # In a worker thread: the request waits up to its timeout, on the event loop it
+            # would stop the REST API and all other tasks meanwhile.
             if stage == EnergyManagementStage.CONTROL_DISPATCH:
-                response = requests.post(f"{server}/eos/{str(stage).lower()}", json=data, timeout=5)
-            elif stage == EnergyManagementStage.DATA_ACQUISITION:
-                response = requests.get(f"{server}/eos/{str(stage).lower()}", json=data, timeout=5)
+                response = await asyncio.to_thread(requests.post, url, json=data, timeout=5)
+            else:
+                response = await asyncio.to_thread(requests.get, url, json=data, timeout=5)
             response.raise_for_status()
         except requests.exceptions.HTTPError as e:
             try:
@@ -134,7 +127,7 @@ class NodeREDAdapter(AdapterProvider):
             raise RuntimeError(error_msg)
 
         if stage == EnergyManagementStage.DATA_ACQUISITION:
-            data = response.json()
-
-            # We got data - mark the update time
+            # The data acquisition only notifies Node-RED: EOS does not read measurements from
+            # its answer yet (see the Node-RED adapter documentation). Any answer, also one
+            # that is no JSON, is accepted.
             self.update_datetime = to_datetime()

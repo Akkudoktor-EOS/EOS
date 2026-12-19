@@ -183,6 +183,29 @@ optimisation results.
 EOS retrieves these readings from Home Assistant **before each energy management run**
 to align forecasts with actual consumption.
 
+Each configured entity ID is also the measurement key of its readings. The adapter adds it to the
+matching key list, e.g. `measurement.load_emr_keys` for `load_emr_entity_ids`, if it is not there
+yet, at the start of each data acquisition and also if Home Assistant is not reachable, so the
+readings of former runs stay usable. The added key is not stored as a setting of its own: a change
+of the key list in the configuration file still takes effect, and the adapter adds its meters
+again. The key therefore stays while the entity is configured: to stop using a meter, remove its
+entity ID from the adapter settings, then from the key list. If a key cannot be added, e.g.
+because a measurement channel of another unit uses it, the adapter logs an error and reads the
+other entities.
+
+### 3.4 Unreachable Home Assistant
+
+The adapter waits for Home Assistant in a worker thread, so the REST API and EOSdash keep
+answering meanwhile. If no connection to Home Assistant can be established, e.g. it is refused,
+the host name is unknown or connecting takes longer than 10 seconds, the adapter logs one error
+and skips the remaining entities of this stage of the run. The readings of the previous run stay
+the newest. An entity whose request gets no answer within 10 seconds, or whose connection breaks
+during the request, is logged as error, and the adapter goes on with the next entity.
+
+The list of available Home Assistant entities in the configuration
+(`adapter.homeassistant.homeassistant_entity_ids`) is reused for 60 seconds, and for
+30 seconds after a failed request, counted from the end of the request.
+
 ## 4. Entity state and value conversion
 
 When reading configuration values and measurements from entity states, the adapter
@@ -219,12 +242,14 @@ template:
   - sensor:
       - name: "Battery1 SoC Factor"
         unique_id: "battery1_soc_factor"
-        state: >
-          {% set bat_charge_soc = states('sensor.battery1_soc_percent') | float(100) -%}
-          {{ bat_charge_soc / 100.0 }}
+        availability: "{{ states('sensor.battery1_soc_percent') | is_number and 0 <= (states('sensor.battery1_soc_percent') | float(-1)) <= 100 }}"
+        state: "{{ (states('sensor.battery1_soc_percent') | float / 100) | round(3) }}"
         state_class: measurement
 ```
 <!-- pyml enable line-length -->
+
+The template sensor becomes unavailable if the reading is missing or outside the 0% to 100% range.
+EOS skips the measurement and reports `battery_soc_missing` if it has no other valid SoC.
 
 ## 5. Further processing of EOS data in Home Assistant
 

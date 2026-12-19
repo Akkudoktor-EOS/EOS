@@ -152,9 +152,10 @@ existing prediction-recovery path. That path calls `POST /v1/prediction/update`,
 for completion, then reloads the forecast series and checks coverage again.
 
 Rate-limit recovery attempts, for example to at most once every five minutes, and
-avoid starting a second run while optimization is busy. A successful update HTTP
-response alone does not establish complete forecasts; providers can still report
-failures in the EOS log. Only resume planning after the required series cover the
+avoid starting a second run while optimization is busy. The update answers with the
+HTTP status 503 if a provider fails; the other providers are updated nevertheless. A
+successful update alone does not establish complete forecasts, as a provider can
+deliver less data than needed. Only resume planning after the required series cover the
 control period. Preserve the site's interval, time zone and actual source timestamps
 when checking raw prices, including daylight-saving transition days.
 

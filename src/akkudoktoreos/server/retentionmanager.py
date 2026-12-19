@@ -49,6 +49,9 @@ class JobState:
             in seconds.
         on_exception: Optional callable invoked with the raised exception whenever
             ``func`` fails. May be sync or async.
+        startup_delay_attr: Optional key passed to ``config_getter`` to retrieve the delay in
+            seconds between the start of the tick loop and the first run.
+        started_at: Monotonic timestamp of the start of the tick loop.
         last_run_at: Monotonic timestamp of the last completed run; ``0.0`` means never run.
         last_duration: How long the last run took, in seconds.
         last_error: String representation of the last exception, or ``None`` if the last run succeeded.
@@ -62,8 +65,10 @@ class JobState:
     fallback_interval: float  # used when the key is not found or returns zero
     config_getter: ConfigGetterFuncT  # callable(key: str) -> Any; returns interval in seconds
     on_exception: Optional[ExcArgNoReturnAnyFuncT] = None  # optional cleanup/alerting hook
+    startup_delay_attr: Optional[str] = None  # key of the delay of the first run in seconds
 
     # mutable state
+    started_at: float = 0.0  # monotonic timestamp of the start of the tick loop
     last_run_at: float = 0.0  # monotonic timestamp; 0.0 means "never run"
     last_duration: float = 0.0  # seconds the job took
     last_error: Optional[str] = None
@@ -101,12 +106,18 @@ class JobState:
         (job is disabled), so a disabled job never fires regardless of when it
         last ran.
 
+        The first run of a job with a startup delay is due as soon as the delay is over. It does
+        not depend on the interval.
+
         Returns:
             ``True`` if the job should be executed on this tick, ``False`` otherwise.
         """
         interval = self.interval()
         if interval is None:
             return False
+        if self.startup_delay_attr is not None and self.last_run_at == 0.0:
+            delay = float(self.config_getter(self.startup_delay_attr))
+            return (time.monotonic() - self.started_at) >= delay
         return (time.monotonic() - self.last_run_at) >= interval
 
     def summary(self) -> dict:
@@ -190,6 +201,7 @@ class RetentionManager:
         interval_attr: str,
         fallback_interval: float = 300.0,
         on_exception: Optional[ExcArgNoReturnAnyFuncT] = None,
+        startup_delay_attr: Optional[str] = None,
     ) -> None:
         """Register a maintenance function with the manager.
 
@@ -203,6 +215,8 @@ class RetentionManager:
                 Defaults to ``300.0``.
             on_exception: Optional callable invoked with the raised exception whenever
                 ``func`` fails. Useful for cleanup or alerting. May be sync or async.
+            startup_delay_attr: Optional key passed to ``config_getter`` to retrieve the delay
+                in seconds between the start of the tick loop and the first run of this job.
 
         Raises:
             ValueError: If a job with the given ``name`` is already registered.
@@ -233,6 +247,7 @@ class RetentionManager:
             fallback_interval=fallback_interval,
             config_getter=self._config_getter,
             on_exception=on_exception,
+            startup_delay_attr=startup_delay_attr,
         )
         logger.info("RetentionManager: registered job '{}' (config: {})", name, interval_attr)
 
@@ -346,6 +361,8 @@ class RetentionManager:
                     logger.exception(
                         "RetentionManager: startup condition raised exception: {}", exc
                     )
+                    # Not ready, and `ready` may be unbound if this was the first call.
+                    ready = False
 
                 if ready:
                     break
@@ -355,6 +372,9 @@ class RetentionManager:
             logger.info("RetentionManager: startup condition satisfied")
 
         logger.info("RetentionManager: tick loop started (interval={}s)", tick_interval)
+        started_at = time.monotonic()
+        for job in self._jobs.values():
+            job.started_at = started_at
 
         try:
             while True:

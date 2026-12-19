@@ -497,6 +497,24 @@ class TestPreview:
         assert "-5" in html  # the edited text is still in the editor
         assert not any(method == "put" for method, _ in rest.calls)
 
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"hard_cutoffs": 4},
+            {"axes": [1]},
+            {"charge_limit_crate": "x"},
+            {"units": "x"},
+            {"charge_efficiency": 4},
+        ],
+    )
+    def test_preview_with_values_of_a_wrong_type_keeps_the_page(self, rest, change):
+        document = {**generic_lfp(), **change, "description": "my unsaved text"}
+        html = render(
+            {"action": "preview", "profile_name": "generic-lfp", "document": json.dumps(document)}
+        )
+        assert "the document is invalid" in html
+        assert "my unsaved text" in html
+
     def test_editor_has_a_preview_button_and_explains_it(self, rest):
         html = render_editing()
         assert "&quot;preview&quot;" in html or '"preview"' in html

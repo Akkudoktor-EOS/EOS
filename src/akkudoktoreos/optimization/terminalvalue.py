@@ -180,6 +180,21 @@ def build_continuation_curve(
     )
 
 
+def highest_soc_wh(pool: StorageParams, batteries: tuple[StorageParams, ...]) -> float:
+    """Return the most energy batteries can hold at the end of the control horizon [Wh].
+
+    That is their operating ceiling plus what each of them holds above its own at the start.
+
+    Args:
+        pool: The combined battery, see ``combine_batteries``.
+        batteries: The batteries it consists of.
+    """
+    above_wh = sum(
+        max(b.initial_soc_pct - b.max_soc_pct, 0.0) / 100 * b.capacity_wh for b in batteries
+    )
+    return pool.max_soc_pct / 100 * pool.capacity_wh + above_wh
+
+
 def combine_batteries(
     batteries: tuple[StorageParams, ...], inverters: tuple[InverterParams, ...]
 ) -> tuple[StorageParams, InverterParams]:
@@ -188,7 +203,8 @@ def combine_batteries(
     One battery is returned unchanged. Several are summed: capacities, powers and SoC limits
     in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies
     by power). Efficiency curves, SoC power limits and charge levels are kept only if all
-    batteries agree on them, SoC power limits summed; otherwise constants are used.
+    batteries agree on them, SoC power limits summed; otherwise constants are used. The combined
+    battery shaves peaks only if all do.
 
     Raises:
         ValueError: Without a battery.
@@ -241,6 +257,7 @@ def combine_batteries(
         max_discharge_power_w=sum(b.max_discharge_power_w for b in batteries),
         lcos_per_kwh=weighted([b.lcos_per_kwh for b in batteries]),
         charge_rates=first.charge_rates if same("charge_rates") else (0.0, 1.0),
+        peak_shaving=all(b.peak_shaving for b in batteries),
         charge_power_limit_w_by_soc=summed_table("charge_power_limit_w_by_soc"),
         discharge_power_limit_w_by_soc=summed_table("discharge_power_limit_w_by_soc"),
         charging_efficiency_curve=(

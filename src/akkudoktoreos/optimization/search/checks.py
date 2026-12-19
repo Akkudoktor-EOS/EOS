@@ -107,10 +107,10 @@ def _hold_broken(
     if hold:
         wanted = held_action(problem, battery)
         broken[:hold] = ~(
-            (np.abs(grid[:hold] - wanted[0]) <= TOLERANCE)
-            & (np.abs(discharge[:hold] - wanted[1]) <= TOLERANCE)
-            & (np.abs(pv[:hold] - wanted[2]) <= TOLERANCE)
-            & (np.abs(export[:hold] - wanted[3]) <= TOLERANCE)
+            (np.abs(grid[:hold] - wanted.grid_charge) <= TOLERANCE)
+            & (np.abs(discharge[:hold] - wanted.discharge_limit) <= TOLERANCE)
+            & (np.abs(pv[:hold] - wanted.pv_charge) <= TOLERANCE)
+            & (np.abs(export[:hold] - wanted.export) <= TOLERANCE)
         )
     return broken
 
@@ -243,7 +243,7 @@ def check_plan(
                 continue
             options = windows[cycle]
             if previous is not None:
-                options = options[options >= previous + schedule.min_gap_slots]
+                options = options[options >= schedule.next_start(previous)]
             if start not in options:
                 found.append(Violation("appliance", index, cycle, "start slot not allowed"))
             previous = start
@@ -304,10 +304,10 @@ def repair_plan(
         hold = held_slots(problem, battery)
         if hold:
             action = held_action(problem, battery)
-            repaired.battery_grid_charge[battery, :hold] = action[0]
-            repaired.battery_discharge_limit[battery, :hold] = action[1]
-            repaired.battery_pv_charge[battery, :hold] = action[2]
-            repaired.battery_export[battery, :hold] = action[3]
+            repaired.battery_grid_charge[battery, :hold] = action.grid_charge
+            repaired.battery_discharge_limit[battery, :hold] = action.discharge_limit
+            repaired.battery_pv_charge[battery, :hold] = action.pv_charge
+            repaired.battery_export[battery, :hold] = action.export
     available = np.asarray(problem.kernel_arrays()["storage_available"])
     batteries = len(problem.batteries)
     for vehicle, unit in enumerate(problem.vehicles):
@@ -331,7 +331,7 @@ def repair_plan(
                 continue
             options = windows[cycle]
             if previous is not None:
-                options = options[options >= previous + schedule.min_gap_slots]
+                options = options[options >= schedule.next_start(previous)]
             wanted = int(repaired.appliance_starts[index, cycle])
             if wanted < 0:
                 wanted = int(options[0])

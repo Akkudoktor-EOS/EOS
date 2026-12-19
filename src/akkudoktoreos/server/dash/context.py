@@ -1,4 +1,6 @@
 import os
+import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
@@ -11,12 +13,20 @@ from starlette.responses import Response
 # Home assistant token, if running under Home Assistant
 HASSIO_TOKEN = os.environ.get("HASSIO_TOKEN")
 
-# Compute global root path at startup
-# Will be replaced on first request if Ingress is active
+# Root path without Ingress
 ROOT_PATH = "/"
+
+# Root path of the current request. Every visitor has an own one under Ingress.
+_request_root_path: ContextVar[str] = ContextVar("request_root_path", default=ROOT_PATH)
+
+# Ingress path accepted from the request header
+_INGRESS_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)+/?")
 
 # EOSdash path prefix
 EOSDASH_ROOT = "eosdash/"
+
+# Directory of the packaged assets
+ASSETS_DIRECTORY = Path(__file__).parent / "assets"
 
 # Directory to export files to, or to import files from
 export_import_directory = (
@@ -75,10 +85,8 @@ class IngressMiddleware(BaseHTTPMiddleware):
 
         Note:
             The X-Ingress-Path header is automatically added by Home Assistant
-            when proxying requests through Ingress.
+            when proxying requests through Ingress. A value that is not a path is ignored.
         """
-        global ROOT_PATH
-
         # Home Assistant passes the ingress path in this header
         # Try multiple header variations (case-insensitive)
         ingress_path = (
@@ -87,15 +95,17 @@ class IngressMiddleware(BaseHTTPMiddleware):
             or request.headers.get("X-INGRESS-PATH", "")
         )
 
-        # Only set root_path if we have an ingress path
-        if ingress_path:
-            ROOT_PATH = ingress_path
-            request.scope["root_path"] = ingress_path
         # Otherwise, root_path remains empty (normal operation)
+        is_ingress = _INGRESS_PATH.fullmatch(ingress_path) is not None
+        if is_ingress:
+            request.scope["root_path"] = ingress_path
 
-        response = await call_next(request)
-
-        return response
+        # The handler runs in a copy of this context
+        token = _request_root_path.set(ingress_path if is_ingress else ROOT_PATH)
+        try:
+            return await call_next(request)
+        finally:
+            _request_root_path.reset(token)
 
 
 # Helper functions
@@ -104,16 +114,13 @@ def request_url_for(path: str, root_path: Optional[str] = None) -> str:
 
     Args:
         path: Relative path **inside the app** (e.g., "eosdash/footer" or "eosdash/assets/logo.png").
-        root_path: Root path.
+        root_path: Root path. Defaults to the one of the current request.
 
     Returns:
         str: Absolute URL including the root_path.
     """
-    global ROOT_PATH, EOSDASH_ROOT
-
-    # Step 1: fallback to global root
     if root_path is None:
-        root_path = ROOT_PATH
+        root_path = _request_root_path.get()
 
     # Normalize root path
     root_path = root_path.rstrip("/") + "/"
@@ -137,9 +144,26 @@ def request_url_for(path: str, root_path: Optional[str] = None) -> str:
     while "//" in result[1:]:
         result = result.replace("//", "/")
 
-    logger.debug(f"URL for path '{path}' with root path '{root_path}': '{result}'")
+    # The ingress path is a credential, do not log it
+    logger.debug(f"URL for path '{path}'")
 
     return result
+
+
+def display_parameters(data: Optional[dict], *names: str) -> dict:
+    """Pick the parameters of a GET request that only select what is displayed.
+
+    FastHTML passes the query to the handler like the data of a POST request. A link must never
+    execute an action, so everything else is left out.
+
+    Args:
+        data (Optional[dict]): The request data.
+        names (str): Names of the display parameters.
+
+    Returns:
+        dict: The display parameters the request has.
+    """
+    return {name: data[name] for name in names if name in data} if data else {}
 
 
 def safe_asset_path(filepath: str) -> Path:
@@ -155,10 +179,9 @@ def safe_asset_path(filepath: str) -> Path:
         Path: Absolute Path object pointing to the asset file.
 
     Raises:
-        ValueError: If the filepath attempts to traverse directories using '../'.
+        ValueError: If the filepath leads outside of the assets folder.
     """
-    if ".." in filepath or filepath.startswith("/"):
+    asset_path = (ASSETS_DIRECTORY / filepath).resolve()
+    if not asset_path.is_relative_to(ASSETS_DIRECTORY.resolve()):
         raise ValueError(f"Forbidden file path: {filepath}")
-
-    asset_path = Path(__file__).parent / "dash/assets" / filepath
     return asset_path

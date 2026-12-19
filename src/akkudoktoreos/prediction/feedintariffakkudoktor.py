@@ -101,7 +101,7 @@ class FeedInTariffAkkudoktor(FeedInTariffProvider):
 
         gross_start_datetime = self.ems_start_datetime
         try:
-            data = self._request_forecast(force_update=force_update)  # type: ignore[call-arg]
+            data = await self._run_request(self._request_forecast, force_update=force_update)
             series = self._parse_data(data)
             if series.empty:
                 raise ValueError("No Akkudoktor feed-in tariff data available")
@@ -124,7 +124,8 @@ class FeedInTariffAkkudoktor(FeedInTariffProvider):
         history = np.asarray(
             await self.key_to_array(
                 key="feed_in_tariff_raw_wh",
-                end_datetime=to_datetime(self.highest_orig_datetime),
+                # The end is exclusive: include the last published slot.
+                end_datetime=to_datetime(self.highest_orig_datetime).add(hours=1),
                 fill_method="linear",
             ),
             dtype=np.float64,

@@ -1,7 +1,8 @@
 import asyncio
 import json
+from pathlib import Path
 from threading import Event, get_ident
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import numpy as np
 import pandas as pd
@@ -17,13 +18,16 @@ from akkudoktoreos.core.coreabc import get_database, get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
 from akkudoktoreos.core.pydantic import PydanticDateTimeSeries
+from akkudoktoreos.measurement import energy
 from akkudoktoreos.measurement.energy import hourly_energy_to_meter_readings
 from akkudoktoreos.measurement.measurement import (
+    Measurement,
     MeasurementChannelSettings,
     MeasurementCommonSettings,
     MeasurementDataRecord,
 )
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
+from akkudoktoreos.server.rest.error import register_problem_handlers
 from akkudoktoreos.server.rest.measurement import router as measurement_router
 from akkudoktoreos.utils.datetimeutil import (
     compare_datetimes,
@@ -387,6 +391,77 @@ class TestMeasurement:
                 to_duration(-3600),
             )
 
+    @pytest.mark.parametrize(
+        ("day", "zone", "context"),
+        [
+            ("2025-03-30", "Europe/Berlin", 120),
+            ("2025-10-26", "Europe/Berlin", 3600),
+            ("2025-01-01", "Asia/Kathmandu", 900),
+        ],
+    )
+    async def test_cumulative_meter_intervals_match_independent_reads(
+        self, measurement_eos: Measurement, day: str, zone: str, context: int
+    ) -> None:
+        """Both edges, missing readings, quality flags and resets match separate reads."""
+        meter = measurement_eos
+        meter.config.measurement.energy_context_seconds = context
+        start = to_datetime(f"{day}T00:00:00Z", in_timezone=zone)
+        keys = ["load0_mr", "load1_mr"]
+        for key in keys:
+            offsets = [0, 3600, 7200] if key == keys[0] else [0, 301, 1750, 3600, 6940, 7200]
+            await meter.import_samples(
+                [
+                    MeasurementSample(
+                        key=key,
+                        date_time=start.add(seconds=t),
+                        value=None if t == 1750 else t / 3600,
+                        quality=SampleQuality(
+                            status="estimated" if t == 301 else "measured", reset=t == 6940
+                        ),
+                    )
+                    for t in offsets
+                ]
+            )
+        end = start.add(hours=2)
+        windows = [
+            (start, end, 3600),
+            (start.add(minutes=30), end, 900),
+            (start, end.subtract(minutes=30), 900),
+            (start.add(minutes=15), start.add(minutes=30), 900),
+        ]
+        with (
+            patch.object(type(meter), "db_iterate_records", wraps=meter.db_iterate_records) as scan,
+            patch.object(energy, "_energy_segments", wraps=energy._energy_segments) as prepare,
+        ):
+            results = await meter.cumulative_meter_intervals(keys, windows)
+        scan.assert_called_once()
+        assert prepare.call_count == len(keys)
+        for (left, right, seconds), result in zip(windows, results, strict=True):
+            assert not isinstance(result, ValueError)
+            for key in keys:
+                assert result[key] == await meter.energy_intervals(key, left, right, seconds)
+        if context == 120:
+            assert not isinstance(results[1], ValueError)
+            assert not isinstance(results[2], ValueError)
+            assert [slot.energy_wh for slot in results[1][keys[0]][:2]] == [None, None]
+            assert [slot.energy_wh for slot in results[2][keys[0]][-2:]] == [None, None]
+
+    async def test_cumulative_meter_intervals_reject_invalid_windows(
+        self, measurement_eos: Measurement
+    ) -> None:
+        """Validate all grids before integrating any segments."""
+        start = to_datetime("2025-01-01", in_timezone="UTC")
+        end = start.add(hours=1)
+        assert await measurement_eos.cumulative_meter_intervals(["load0_mr"], []) == []
+        for window, reason in [
+            ((start, start, 900), "positive range"),
+            ((end, start, 900), "positive range"),
+            ((start, end, 0), "Positive integer"),
+            ((start.naive(), end, 900), "Explicit timezone"),
+        ]:
+            with pytest.raises(ValueError, match=reason):
+                await measurement_eos.cumulative_meter_intervals(["load0_mr"], [window])
+
     async def test_keys_first_and_last_datetime(self, measurement_eos):
         """First and last valid reading per key, each key on its own.
 
@@ -746,6 +821,38 @@ class TestMeasurementFileRestore:
         assert await measurement.load()
 
     @pytest.mark.asyncio
+    async def test_failed_write_reports_failure_and_keeps_the_file(
+        self, file_measurements, monkeypatch
+    ):
+        measurement = file_measurements
+        await measurement.update_value("2026-09-16T08:00:00Z", "meter", 123.5)
+        assert await measurement.save()
+        path = measurement._measurement_file_path()
+        before = path.read_text(encoding="utf-8")
+
+        def write_partly(self, data, **kwargs):
+            with self.open("w", encoding="utf-8") as file:
+                file.write(data[:10])
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "write_text", write_partly)
+            assert await measurement.save() is False
+
+        assert path.read_text(encoding="utf-8") == before
+        assert list(path.parent.glob("measurement*")) == [path]
+
+    @pytest.mark.asyncio
+    async def test_database_without_changes_writes_no_json(self, file_measurements, monkeypatch):
+        """An idle save must not leave a snapshot that restores deleted measurements later."""
+        measurement = file_measurements
+        monkeypatch.setattr(Measurement, "db_enabled", True)
+
+        assert await measurement.save()
+
+        assert not measurement._measurement_file_path().exists()
+
+    @pytest.mark.asyncio
     async def test_missing_json_reports_not_loaded(self, file_measurements):
         assert await file_measurements.load() is False
 
@@ -894,6 +1001,40 @@ class TestMeasurementChannels:
             await measurement.get_samples("presence", start, start.add(days=91))
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("delete", [True, False])
+    async def test_new_value_does_not_inherit_the_old_quality(self, nonenergy_measurement, delete):
+        measurement = nonenergy_measurement
+        when = to_datetime("2026-09-10T18:00:00Z")
+        invalid = SampleQuality(status="invalid")
+        await measurement.import_samples(
+            [MeasurementSample(date_time=when, key=key, value=20, quality=invalid)
+             for key in ("room", "power")]
+        )
+        if delete:
+            await measurement.key_delete_by_datetime("room")
+
+        await measurement.update_value(when, "room", 21.0)
+
+        record = measurement.records[0]
+        assert "room" not in record.sample_quality
+        assert record.sample_quality["power"].status == "invalid"
+
+    @pytest.mark.asyncio
+    async def test_a_sample_sets_its_value_and_quality_together(self, nonenergy_measurement):
+        measurement = nonenergy_measurement
+        when = to_datetime("2026-09-10T18:00:00Z")
+        await measurement.import_samples(
+            [MeasurementSample(date_time=when, key="room", value=20,
+                               quality=SampleQuality(status="invalid"))]
+        )
+        record = measurement.records[0]
+
+        record.set_sample("room", 22.0, SampleQuality(status="measured"))
+
+        assert record["room"] == 22.0
+        assert record.sample_quality["room"].status == "measured"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("value", [-1, 0.5, 2])
     async def test_invalid_presence_rejects_entire_batch(self, nonenergy_measurement, value):
         measurement = nonenergy_measurement
@@ -933,6 +1074,7 @@ class TestMeasurementChannels:
         self, nonenergy_measurement
     ):
         app = FastAPI()
+        register_problem_handlers(app)
         app.include_router(measurement_router)
         payload: list[dict[str, object]] = [
             dict(

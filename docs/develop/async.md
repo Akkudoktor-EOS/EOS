@@ -41,8 +41,47 @@ schedules and supervises all periodic and asynchronous work.
   Several REST endpoints are asynchronous and delegate heavy work to the `EnergyManagementSystem`.
   Examples include:
   - `POST /v1/prediction/update` – updates all prediction providers asynchronously.
+  - `POST /v1/prediction/update/{provider_id}` – updates a single prediction provider.
   - `POST /optimize` – runs an hourly OHMRAKEL42 optimization (deprecated).
   - `POST /v1/admin/server/restart` – spawns a new process and schedules a shutdown task.
+
+## Timing of an energy management run
+
+The Retention Manager checks its jobs every 5 seconds (its tick). The `manage_energy` job runs
+for the first time `ems.startup_delay` seconds (default 5) after the tick loop started,
+independent of `ems.interval`. Each later run is due `ems.interval` seconds (default 300, at
+least 60) after the **end** of the previous run, so a long optimization shifts the following runs.
+Only one run happens at a time; a run requested via `POST /v1/energy-management/run` waits for a
+run in progress.
+
+A run goes through these stages (`EnergyManagementStage`):
+
+1. `DATA_ACQUISITION`: the adapters read measurements and configuration values, e.g. the state of
+   charge from Home Assistant. Device states are stamped with the actual run time.
+2. `FORECAST_RETRIEVAL`: the prediction providers update their forecasts. Provider requests run
+   in worker threads.
+3. `OPTIMIZATION`: the planning runs in an executor and produces the energy management plan.
+4. `CONTROL_DISPATCH`: the adapters send the **instructions active at this moment**
+   (`EnergyManagementPlan.get_active_instructions()`): for each resource the latest instruction
+   whose execution time has passed.
+
+Example with `ems.mode` `OPTIMIZATION` and the default timing settings (outside the Home
+Assistant add-on the default mode is `DISABLED`, and in `PREDICTION` mode a run ends after the
+forecasts): EOS starts at 14:00:00. The first run starts at about 14:00:05 and ends
+at 14:00:20. The next run starts at about 14:05:20, the one after that about five minutes after
+the end of the second run.
+
+Adapters only send at the end of a run, a snapshot of the plan that run computed. An
+instruction planned between two runs is not sent at its time: if the plan switches an appliance
+to `OFF` at 14:07 and runs end at 14:05:20 and 14:10:35, Home Assistant or Node-RED receive the
+instruction active at about 14:10:35. That is `OFF` if the new plan still contains it; the new
+plan can also replace it, then it is never sent. The delay can exceed `ems.interval` by the
+duration of the next run.
+
+A shorter `ems.interval` only reduces the typical delay; even at 60 seconds an instruction can
+arrive later or be replaced before it is sent. Devices that must follow the plan to the minute
+need their own controller that reads the planned instructions with their execution times
+(`GET /v1/energy-management/plan`) and schedules them itself.
 
 ## Asynchronous Workflow
 
@@ -65,6 +104,7 @@ sequenceDiagram
     FastAPI->>Retention: register tasks with intervals
     Retention-->>FastAPI: tasks registered
     Retention->>Retention: start tick loop
+    Note over Retention,EMS: first run after ems.startup_delay
 
     loop every EMS interval
         Retention->>EMS: run(mode=PREDICTION+OPTIMIZATION)
@@ -74,6 +114,7 @@ sequenceDiagram
         Adapter-->>EMS: done
         EMS->>Prediction: update_data, FORECAST_RETRIEVAL
         Prediction-->>EMS: done
+        EMS->>EMS: optimize in executor, OPTIMIZATION
         EMS->>Adapter: update_data, CONTROL_DISPATCH
         Adapter-->>EMS: done
         EMS-->>Retention: done

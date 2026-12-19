@@ -70,7 +70,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
         status=http_exc.status_code,
         title="HTTP Error",
         detail=str(http_exc.detail),
-        cause=exc,
+        cause=exc if http_exc.status_code >= 500 else None,
         type="about:blank",
     )
 
@@ -87,14 +87,11 @@ async def unexpected_exception_handler(request: Request, exc: Exception) -> JSON
 
 
 async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
-    # Starlette dispatches this handler by the registered exception class.
-    exc = cast(RequestValidationError, exc)
     return _problem_response(
         request=request,
         status=422,
         title="Validation Error",
         detail="Request validation failed.",
-        cause=exc,
         type="/problems/validation",
     )
 

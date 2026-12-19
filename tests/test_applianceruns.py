@@ -121,7 +121,8 @@ def searched_starts(times: ApplianceTimes, planned: AppliancePlanInput) -> list[
         (
             ApplianceSchedule(
                 tuple(np.asarray(run.allowed_starts, dtype=np.int64) for run in planned.runs),
-                planned.min_gap_slots,
+                planned.separation.slots,
+                planned.separation.after_now,
             ),
         )
     )
@@ -197,7 +198,7 @@ class TestRunEnergy:
         before = restored.model_dump()
         planned = plan_appliance(times, MIDNIGHT)
         # 20 minutes occupy two slots, then four slots of minimum gap.
-        assert planned.min_gap_slots == 6
+        assert planned.separation.slots == 6
         assert times.schedule_mode == ConsumerScheduleMode.DAILY
         np.testing.assert_allclose(times.run_energy_wh, [250.0, 50.0])
         # From 07:00 (slot 28) on; the last run ends at 19:00 (slot 76).
@@ -232,6 +233,17 @@ class TestWindowsAndDeadlines:
         assert allowed(times, 96, cycle_index=0) == []
         # Completed cycles do not shift the cycle numbers of the next day.
         assert allowed(times, 192, earliest_slot=96, cycle_index=1) == [170, 171, 172]
+
+    def test_cycle_numbers_with_a_gap_keep_their_windows(self) -> None:
+        """The cycles are planned in the order of their numbers, which need not start at 0."""
+        times = washer(
+            96, cycle_time_windows=cycle_windows(("18:00", "1 hour", 5), ("06:00", "1 hour", 1))
+        )
+        assert times.num_cycles == 2
+        assert allowed(times, 96, cycle_index=0) == [24, 25, 26]
+        assert allowed(times, 96, cycle_index=1) == [72, 73, 74]
+        assert times.order_mask(MIDNIGHT.add(hours=6), whole_run=True) == 0b01
+        assert times.order_mask(MIDNIGHT.add(hours=18), whole_run=True) == 0b10
 
     def test_touching_windows_of_a_cycle_are_one_window(self) -> None:
         """The run of two slots needs both windows of 15 minutes."""
@@ -554,7 +566,7 @@ class TestCycles:
         planned = plan_appliance(times, MIDNIGHT)
         assert planned.runs[0].allowed_starts == tuple(range(191))
         problem = planning_problem(times, 1)
-        space = SearchSpace((ApplianceSchedule((np.arange(191),), planned.min_gap_slots),))
+        space = SearchSpace((ApplianceSchedule((np.arange(191),), planned.separation.slots),))
         plan = Plan.idle(problem)
         plan.appliance_starts[0, 0] = 190
         assert check_plan(problem, plan, space) == []

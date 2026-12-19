@@ -152,6 +152,15 @@ class HeatSourceSettings(DevicesBaseSettings):
         },
     )
 
+    @property
+    def measurement_keys(self) -> list[str]:
+        """The measurement keys of this heat source, without duplicates."""
+        keys = [self.electric_power_measurement_key, self.thermal_power_measurement_key]
+        if self.heat_pump is not None:
+            keys.append(self.heat_pump.delivery_temperature_measurement_key)
+            keys.append(self.heat_pump.source_temperature_measurement_key)
+        return list(dict.fromkeys(key for key in keys if key))
+
     @model_validator(mode="before")
     @classmethod
     def drop_retired_fields(cls, data: Any) -> Any:

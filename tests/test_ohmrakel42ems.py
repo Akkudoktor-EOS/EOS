@@ -3,7 +3,7 @@
 import itertools
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Optional
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import numpy as np
@@ -35,7 +35,7 @@ from akkudoktoreos.optimization.request import PlanningRequest, RuntimeForecasts
 from akkudoktoreos.optimization.request import grid as grid_module
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.server.retentionmanager import RetentionManager
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime
 
 START = to_datetime("2026-09-16T10:00:00+02:00", in_timezone="Europe/Berlin")
 SIMPLE_DEVICES: dict[str, Any] = {
@@ -242,6 +242,83 @@ async def test_a_failed_planning_raises_and_publishes_nothing(
         )
     assert ems_world.ohmrakel42_solution() is None and ems_world.plan() is None
     assert EnergyManagement.stage() == EnergyManagementStage.IDLE
+
+
+class TestPredictionUpdateFailure:
+    """A failing prediction provider does not stop the planning (#1696)."""
+
+    FAILURE = RuntimeError("Provider BrightSky fails on update\n502 Server Error: Bad Gateway")
+
+    def held_predictions(
+        self, monkeypatch: pytest.MonkeyPatch, *, missing: tuple[str, ...] = ()
+    ) -> Mock:
+        """Providers that fail on update while the prediction container still holds data."""
+        series = forecast_series("optimize_input_1.json", 3600)
+        by_key = {
+            "pvforecast_ac_power": series["pv_forecast_wh"],
+            "loadforecast_power_w": series["total_load"],
+            "elecprice_marketprice_wh": series["electricity_price_per_wh"],
+            "feed_in_tariff_wh": series["feed_in_tariff_per_wh"],
+        }
+
+        async def read(_prediction: Any, *, key: str, **kwargs: Any) -> Any:
+            values = np.asarray(by_key[key], dtype=float)
+            return np.full_like(values, np.nan) if key in missing else values
+
+        prediction = Mock(update_data=AsyncMock(side_effect=self.FAILURE))
+        monkeypatch.setattr(EnergyManagement, "prediction", prediction)
+        monkeypatch.setattr(PlanningRequest, "prediction", prediction)
+        monkeypatch.setattr(grid_module, "bounded_forecast_array", read)
+        return prediction
+
+    @pytest.mark.asyncio
+    async def test_the_run_plans_with_the_data_held_and_says_so(
+        self, ems_world: EnergyManagement, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        configure(config_eos, SIMPLE_DEVICES)
+        prediction = self.held_predictions(monkeypatch)
+        solution = await ems_world.run(
+            start_datetime=START,
+            mode=EnergyManagementMode.OPTIMIZATION,
+            ohmrakel42_request=PlanningRequest(soc=dict(SIMPLE_SOC)),
+        )
+        assert isinstance(solution, Ohmrakel42Solution)
+        failed = [w for w in solution.warnings if w.code == "prediction_update_failed"]
+        assert len(failed) == 1 and "BrightSky" in failed[0].message
+        assert "Bad Gateway" not in failed[0].message  # first line only, no traceback
+        plan = ems_world.plan()
+        assert plan is not None and {"bat1", "ev1"} <= {i.resource_id for i in plan.instructions}
+        # The EMS run and the planning each try the update once.
+        assert prediction.update_data.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_missing_data_in_the_control_horizon_still_stops_the_run(
+        self, ems_world: EnergyManagement, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        configure(config_eos, SIMPLE_DEVICES)
+        self.held_predictions(monkeypatch, missing=("elecprice_marketprice_wh",))
+        with pytest.raises(ValueError):
+            await ems_world.run(
+                start_datetime=START,
+                mode=EnergyManagementMode.OPTIMIZATION,
+                ohmrakel42_request=PlanningRequest(soc=dict(SIMPLE_SOC)),
+            )
+        assert ems_world.ohmrakel42_solution() is None and ems_world.plan() is None
+
+    @pytest.mark.asyncio
+    async def test_supplied_forecasts_skip_the_update(
+        self, ems_world: EnergyManagement, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        configure(config_eos, SIMPLE_DEVICES)
+        prediction = self.held_predictions(monkeypatch)
+        solution = await ems_world.run(
+            start_datetime=START,
+            mode=EnergyManagementMode.OPTIMIZATION,
+            ohmrakel42_request=request_for(3600, SIMPLE_SOC),
+        )
+        assert isinstance(solution, Ohmrakel42Solution)
+        assert all(w.code != "prediction_update_failed" for w in solution.warnings)
+        assert prediction.update_data.await_count == 1  # only the EMS run
 
 
 @pytest.mark.asyncio
@@ -502,9 +579,23 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
             assert found[name]["generated_at"] is not None
         return found
 
+    def last_run() -> Optional[str]:
+        """The time of the last run as a client reads it from the health endpoint."""
+        answer = client.get("/v1/health")
+        assert answer.status_code == 200, answer.text
+        value: Optional[str] = answer.json()["energy-management"]["last_run_datetime"]
+        return value
+
+    # No run happened since the start of EOS: there is no last run time.
+    assert last_run() is None
     await run()
     before, answered = published(), answers()
+    first_run = last_run()
     assert all(value is not None for value in before)
+    assert first_run is not None
+    run_time = EnergyManagement._last_run_datetime
+    assert run_time is not None
+    assert compare_datetimes(to_datetime(first_run), run_time).equal
     assert job.last_error is None
     assert config_eos.devices.batteries is not None
     battery = config_eos.devices.batteries["bat1"]
@@ -531,6 +622,7 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
     for name, answer in answers().items():
         assert answer["generated_at"] == answered[name]["generated_at"], name
         assert answer == answered[name], name
+    assert last_run() == first_run
     assert ems_world.adapter.update_data.await_count == calls + 1  # only the acquisition
     assert notify.call_count == notified
     assert EnergyManagement._stage == EnergyManagementStage.IDLE
@@ -542,3 +634,4 @@ async def test_an_empty_soc_range_ends_the_run_without_a_new_plan(
     assert all(now is not then for now, then in zip(published(), before))
     for name, answer in answers().items():
         assert answer["generated_at"] != answered[name]["generated_at"], name
+    assert last_run() != first_run

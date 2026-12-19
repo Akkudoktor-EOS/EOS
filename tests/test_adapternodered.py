@@ -63,7 +63,9 @@ class TestNodeREDAdapter:
 
         mock_get.assert_called_once()
         assert adapter.update_datetime is not None
-        assert compare_datetimes(adapter.update_datetime, now).approximately_equal
+        # Some seconds of tolerance: the request runs in a worker thread, and the run may
+        # cross a second boundary on a loaded machine.
+        assert compare_datetimes(adapter.update_datetime, now, tolerance=5).approximately_equal
 
     @pytest.mark.asyncio
     @patch("requests.get")
@@ -113,6 +115,30 @@ class TestNodeREDAdapter:
         assert payload["resA_op_factor"] == 0.25
         url, = mock_post.call_args[0]
         assert "/eos/control_dispatch" in url
+
+    @pytest.mark.asyncio
+    @patch("requests.post")
+    async def test_resource_ids_with_at_sign_stay_apart(self, mock_post, adapter: NodeREDAdapter):
+        """Only the last @ separates the resource from the unique part of the instruction ID."""
+        adapter.ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
+        adapter.ems.plan.return_value.get_active_instructions.return_value = [
+            DDBCInstruction.model_validate(
+                {
+                    "resource_id": resource_id,
+                    "operation_mode_id": mode,
+                    "operation_mode_factor": 1.0,
+                    "actuator_id": "dummy",
+                    "execution_time": to_datetime(),
+                }
+            )
+            for resource_id, mode in (("wash", "OFF"), ("wash@down", "RUN"))
+        ]
+
+        await adapter.update_data(force_enable=True)
+
+        payload = mock_post.call_args.kwargs["json"]
+        assert payload["wash_op_mode"] == "OFF"
+        assert payload["wash@down_op_mode"] == "RUN"
 
     @pytest.mark.asyncio
     @patch("requests.post")

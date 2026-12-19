@@ -24,6 +24,7 @@ Functions:
 ----------
 - `to_time`: Convert diverse time inputs into a `Time` or formatted string.
 - `to_datetime`: Convert diverse date/time inputs into a `DateTime` or formatted string.
+- `to_wall_datetime`: Like `to_datetime`, with datetime objects without timezone as wall time.
 - `to_duration`: Convert strings or numerics into a `Duration`.
 - `to_timezone`: Convert a UTC offset or geographic coordinate into a `Timezone` or its name.
 
@@ -1126,6 +1127,33 @@ def to_datetime(
     return dt
 
 
+def to_wall_datetime(value: Any, in_timezone: Optional[Union[str, Timezone]] = None) -> DateTime:
+    """Convert a date input whose wall-clock time without timezone applies in ``in_timezone``.
+
+    Like `to_datetime`, but a datetime object without timezone is read as wall-clock time in
+    `in_timezone` as well, like a string without timezone, and not as UTC. An explicit offset
+    or timezone keeps its instant.
+
+    Args:
+        value (Any): The date input, see `to_datetime`.
+        in_timezone (Optional[Union[str, Timezone]]): The timezone of an input without timezone
+            and of the result. Defaults to the local timezone.
+
+    Returns:
+        DateTime: The timezone-aware moment.
+
+    Raises:
+        ValueError: If `value` is not a valid or supported date input.
+
+    Example:
+        >>> to_wall_datetime(datetime.datetime(2026, 1, 15, 7), in_timezone="Europe/Berlin")
+        DateTime(2026, 1, 15, 7, 0, 0, tzinfo=Timezone('Europe/Berlin'))
+    """
+    if isinstance(value, datetime.datetime) and value.tzinfo is None:
+        value = value.isoformat()
+    return to_datetime(value, in_timezone=in_timezone)
+
+
 def to_iso_date(value: datetime.date | str) -> Date:
     """Return a written ISO calendar date without interpreting it as an instant."""
     if isinstance(value, datetime.datetime):
@@ -1295,7 +1323,7 @@ def to_duration(
                 # It's a DateTime, calculate duration from start of day
                 parsed_datetime = cast(pendulum.DateTime, parsed)
                 duration = parsed_datetime - parsed_datetime.start_of("day")
-        except pendulum.parsing.exceptions.ParserError as e:
+        except (pendulum.parsing.exceptions.ParserError, ArithmeticError) as e:
             logger.trace(f"Invalid Pendulum time string format '{input_value}': {e}")
 
             # Mitigate ReDoS vulnerability (#494) by checking input string length.
@@ -1306,34 +1334,34 @@ def to_duration(
                 logger.error(error_msg)
                 raise ValueError(error_msg)
 
-            # Handle strings like "2 days 5 hours 30 minutes" or "900.0 seconds".
-            # NOTE: the numeric group must match decimals (e.g. "900.0"), not just
-            # integers -- otherwise a run like "900.0 seconds" mismatches on the
-            # "." after "900" and the regex instead matches only the trailing
-            # "0 seconds", silently truncating the value.
-            matches = re.findall(r"(\d+(?:\.\d+)?)\s*(days?|hours?|minutes?|seconds?)", input_value)
-            if not matches:
+            # Handle strings like "2 days 5 hours 30 minutes" or "900.0 seconds", and the ones
+            # Pendulum writes (`in_words()`), e.g. "1 week 1 day".
+            # Every part must be understood: one that is left out would change the duration.
+            # The short units were ignored before, next to a long one ("1 hour 30 min").
+            # The words can not overlap, so the time to find them only grows with the length.
+            time_units = {
+                **dict.fromkeys(("week", "weeks"), 604800),
+                **dict.fromkeys(("day", "days"), 86400),
+                **dict.fromkeys(("hour", "hours", "hr", "hrs", "h"), 3600),
+                **dict.fromkeys(("minute", "minutes", "min", "mins"), 60),
+                **dict.fromkeys(("second", "seconds", "sec", "secs", "s"), 1),
+            }
+            words = [
+                word for word in re.findall(r"[\d.]+|[^\W\d]+|[^\s,]", input_value) if word != "and"
+            ]
+            try:
+                # A dot at the edge of a number is a separator that is not understood.
+                if not words or any(word[0] == "." or word[-1] == "." for word in words):
+                    raise ValueError("No duration")
+                total_seconds = sum(
+                    float(value) * time_units[unit]
+                    for value, unit in zip(words[::2], words[1::2], strict=True)
+                )
+                duration = pendulum.duration(seconds=total_seconds)
+            except (KeyError, OverflowError, ValueError) as ex:  # Overflow: "inf hours"
                 error_msg = f"Invalid time string format '{input_value}'"
                 logger.error(error_msg)
-                raise ValueError(error_msg)
-
-            total_seconds = 0.0
-            time_units = {
-                "day": 86400,
-                "hour": 3600,
-                "minute": 60,
-                "second": 1,
-            }
-            for value, unit in matches:
-                unit = unit.lower().rstrip("s")  # Normalize unit
-                if unit in time_units:
-                    total_seconds += float(value) * time_units[unit]
-                else:
-                    error_msg = f"Unsupported time unit: {unit}"
-                    logger.error(error_msg)
-                    raise ValueError(error_msg)
-
-            duration = pendulum.duration(seconds=total_seconds)
+                raise ValueError(error_msg) from ex
 
     else:
         error_msg = f"Unsupported input type: {type(input_value)}"

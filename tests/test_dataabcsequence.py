@@ -22,6 +22,7 @@ from akkudoktoreos.core.dataabc import (
     DataSequence,
 )
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
+from akkudoktoreos.core.types import FillMethod
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
 # Derived classes for testing
@@ -87,6 +88,37 @@ class DerivedSequence2(DataSequence[DerivedRecord]):
 
 @pytest.mark.asyncio
 class TestDataSequence:
+    async def test_date_time_is_no_deletable_value(self, sequence: DerivedSequence) -> None:
+        """The index of the records must survive a delete or update by key."""
+        when = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.insert_by_datetime(DerivedRecord(date_time=when, data_value=1.0))
+
+        with pytest.raises(KeyError, match="date_time"):
+            await sequence.key_delete_by_datetime("date_time")
+        with pytest.raises(KeyError, match="date_time"):
+            await sequence.update_value(when, "date_time", when.add(hours=1))
+
+        assert [record.date_time for record in sequence.records] == [when]
+
+    @pytest.mark.parametrize("fill_method", [None, "linear"])
+    async def test_key_to_array_keeps_categories(
+        self, sequence: DerivedSequence, fill_method: Optional[FillMethod]
+    ) -> None:
+        """Text values are held until the next one instead of becoming None."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        for hour, value in ((0, "rain"), (2, "snow")):
+            await sequence.update_value(start.add(hours=hour), "dish_washer_emr", value)
+
+        array = await sequence.key_to_array(
+            "dish_washer_emr",
+            start_datetime=start,
+            end_datetime=start.add(hours=3),
+            interval=to_duration("1 hour"),
+            fill_method=fill_method,
+        )
+
+        assert array.tolist() == ["rain", "rain", "snow"]
+
     async def test_delete_key_only_dirties_changed_records(
         self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
     ) -> None:

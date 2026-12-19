@@ -85,7 +85,9 @@ only once. **If you switch direct marketing on or off later, set pv_charge_switc
 Otherwise PV is not sold first with direct marketing, or the plans can hold back PV charging
 without it, which 0.4.0rc3 never did.
 
-Old device lists become maps keyed by device ID. The configuration paths of the Home
+Old device lists become maps keyed by device ID. A device stored under another key than its
+`device_id`, or a thermal zone under another key than its `zone_id`, moves to the key of its ID,
+and the log names it. The configuration paths of the Home
 Assistant adapter (`adapter.homeassistant.config_entity_ids`) follow the device IDs.
 External configuration paths in automations and scripts do not. Check those paths and the
 saved configuration after migration. Battery wear cost is named

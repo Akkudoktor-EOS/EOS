@@ -32,9 +32,14 @@ from typing import Optional
 import numpy as np
 
 from akkudoktoreos.devices.models.storage import StorageParams, levels_with_steps
-from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
+from akkudoktoreos.optimization.kernel.problem import (
+    BatteryControls,
+    Plan,
+    PlanningProblem,
+)
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
 from akkudoktoreos.optimization.objective import Objective
+from akkudoktoreos.optimization.search.dpkernel import MANDATORY
 from akkudoktoreos.optimization.search.settings import SearchSettings
 
 COL_GRID = 0
@@ -53,7 +58,8 @@ class ActionTable:
 
     Attributes:
         values: ``(slots, actions, 4)`` control values.
-        valid: ``(slots, actions)`` 1 where the action is worth trying in the slot.
+        valid: ``(slots, actions)`` 1 where the action is worth trying in the slot, ``MANDATORY``
+            for the held action of a full charge, the only one of its slot.
         extra: ``(slots, actions)`` cost of the action that the simulation does not report
             (the break-even penalty of grid charging) [EUR].
     """
@@ -120,7 +126,7 @@ def held_slots(problem: PlanningProblem, battery: int) -> int:
     return min(max(hold, 0), problem.slots)
 
 
-def held_action(problem: PlanningProblem, battery: int) -> tuple[float, float, float, float]:
+def held_action(problem: PlanningProblem, battery: int) -> BatteryControls:
     """Return the control values of a held full charge.
 
     Grid charging at the highest level with PV charging, or PV charging only where the
@@ -128,7 +134,9 @@ def held_action(problem: PlanningProblem, battery: int) -> tuple[float, float, f
     """
     unit = problem.batteries[battery]
     levels = positive_levels(unit.charge_rates) if ac_charge_possible(problem, battery) else ()
-    return (levels[-1] if levels else 0.0, 0.0, 1.0, 0.0)
+    return BatteryControls(
+        grid_charge=levels[-1] if levels else 0.0, discharge_limit=0.0, pv_charge=1.0, export=0.0
+    )
 
 
 def slot_scale(problem: PlanningProblem) -> np.ndarray:
@@ -525,8 +533,9 @@ def release_reserve(
     which knows only its minimum SoC, cover unplanned consumption from the reserve. A held slot
     (no grid charging, no export, no discharging) where a floor applies gets the largest
     discharge ceiling with PV charging on; it is only changed if its simulation stays the same,
-    so a hold that keeps energy above the reserve for later stays a hold. A battery whose PV
-    charge power can be limited keeps its PV ceiling (``release_pv_limit`` decides on it).
+    so a hold that keeps energy above the reserve for later stays a hold. The mandatory hold of a
+    full charge keeps its action as well. A battery whose PV charge power can be limited keeps its
+    PV ceiling (``release_pv_limit`` decides on it).
     """
     floors = np.asarray(problem.kernel_arrays()["storage_floor"])
     candidate = plan
@@ -541,7 +550,7 @@ def release_reserve(
             & (plan.battery_grid_charge[battery] == 0.0)
             & (plan.battery_export[battery] == 0.0)
         )
-        held[: held_slots(problem, battery)] = False  # a held full charge keeps its own action
+        held[: held_slots(problem, battery)] = False  # a held full charge keeps its action
         if not held.any():
             continue
         if reference is None:
@@ -724,10 +733,11 @@ def battery_actions(
         valid[:, 0] = (problem.pv_wh > 0.0) & (np.arange(slots) <= last)
     hold = held_slots(problem, battery)
     if hold:
-        # A held full charge leaves only its own action (one of the rows, never a fill).
+        # A held full charge leaves only its own action: one of the rows before the fill, never
+        # the fill or a PV ceiling after it.
         wanted = np.asarray(held_action(problem, battery))
         same = np.all(np.abs(values[:hold, :fill, :] - wanted) <= 1e-12, axis=2)
-        valid[:hold, :fill] = same
+        valid[:hold, :fill] = np.where(same, MANDATORY, 0)
         valid[:hold, fill:] = 0
     return ActionTable(values=values, valid=valid, extra=extra)
 

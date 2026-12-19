@@ -1737,6 +1737,14 @@ class DatabaseRecordProtocolMixin(
     # -----------------------------------------------------
 
     async def db_save_records(self) -> int:
+        """Write pending record changes to the database.
+
+        The pending changes are taken over before the first write. A record that is changed
+        while the database writes stays pending and is written by the next save.
+
+        Returns:
+            Number of records written plus number of records deleted.
+        """
         # Ensure db in memory data and metadata is initialized
         await self._db_ensure_initialized()
 
@@ -1769,17 +1777,26 @@ class DatabaseRecordProtocolMixin(
             value = self._db_serialize_record(record)
             save_items.append((key, value))
         saved_count = len(save_items)
+        # Changes made while the backend writes go to the new sets.
+        dirty, self._db_dirty_timestamps = self._db_dirty_timestamps, set()
+        new, self._db_new_timestamps = self._db_new_timestamps, set()
         if saved_count:
-            await self.database.save_records(save_items, namespace=namespace)
-        self._db_dirty_timestamps.clear()
-        self._db_new_timestamps.clear()
+            try:
+                await self.database.save_records(save_items, namespace=namespace)
+            except BaseException:
+                # Not written: still pending, except for records deleted in the meantime.
+                self._db_dirty_timestamps |= dirty & self._db_record_index.keys()
+                self._db_new_timestamps |= new & self._db_record_index.keys()
+                raise
 
         # --- handle deletions ---
-        if self._db_deleted_timestamps:
-            delete_keys = [self._db_key_from_timestamp(dt) for dt in self._db_deleted_timestamps]
+        # The tombstones stay until the deletion is done, they keep a load from restoring records.
+        deleted = set(self._db_deleted_timestamps)
+        if deleted:
+            delete_keys = [self._db_key_from_timestamp(dt) for dt in deleted]
             await self.database.delete_records(delete_keys, namespace=namespace)
-        deleted_count = len(self._db_deleted_timestamps)
-        self._db_deleted_timestamps.clear()
+        deleted_count = len(deleted)
+        self._db_deleted_timestamps -= deleted
 
         return saved_count + deleted_count
 
@@ -1793,7 +1810,8 @@ class DatabaseRecordProtocolMixin(
         Semantics:
 
         - keep_hours is relative to the DB's max timestamp: cutoff = db_max - keep_hours, and records
-            with timestamp < cutoff are deleted.
+            with timestamp < cutoff are deleted. A record exactly at the cutoff is kept. 0 deletes
+            all records.
         - keep_timestamp is an absolute cutoff; records with timestamp < cutoff are deleted (exclusive).
 
         Uses self.keep_duration() if both of keep_hours and keep_timestamp are None.
@@ -1826,10 +1844,10 @@ class DatabaseRecordProtocolMixin(
             if keep_hours <= 0:
                 db_cutoff_timestamp: DatabaseTimestampType = UNBOUND_END
             else:
-                # cutoff = first record we want to delete; everything before is removed
+                # cutoff = oldest time we want to keep; everything before is removed
                 datetime_max: DateTime = DatabaseTimestamp.to_datetime(db_max)
                 db_cutoff_timestamp = DatabaseTimestamp.from_datetime(
-                    datetime_max.subtract(hours=keep_hours - 1)
+                    datetime_max.subtract(hours=keep_hours)
                 )
         elif keep_timestamp is not None:
             db_cutoff_timestamp = keep_timestamp

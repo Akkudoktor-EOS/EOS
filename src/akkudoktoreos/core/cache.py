@@ -579,7 +579,7 @@ class CacheFileStore(ConfigMixin, SingletonMixin):
         """Creates a new file-like tempfile object associated with the given key.
 
         If a cache file with the given key and valid timedate already exists, the existing file is
-        returned. Otherwise, a new tempfile object is created and stored in the key-value store.
+        returned, valid for the given time from now on. Otherwise, a new tempfile object is created and stored in the key-value store.
 
         Args:
             key (str): The key to store the cache file under.
@@ -615,6 +615,9 @@ class CacheFileStore(ConfigMixin, SingletonMixin):
             if (cache_item := self._store.get(cache_file_key)) is not None:
                 # File already available
                 cache_file_obj = cache_item.cache_file
+                # The caller writes new data, so the time to live starts again.
+                cache_item.until_datetime = until_datetime_dt
+                cache_item.ttl_duration = ttl_duration
             else:
                 # Create cache file
                 store_file = self._store_file()

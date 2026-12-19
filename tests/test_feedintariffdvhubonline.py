@@ -8,11 +8,12 @@ import pytest
 import requests
 
 from akkudoktoreos.core.coreabc import get_ems
+from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.prediction.feedintariffdvhubonline import (
     FeedInTariffDvhubOnline,
     FeedInTariffDvhubOnlineCommonSettings,
 )
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 SAMPLE: dict[str, list[dict[str, Any]]] = {
     "data": [
@@ -32,6 +33,8 @@ def provider(config_eos):
     get_ems().set_start_datetime(to_datetime("2026-07-19T12:00:00+00:00"))
     provider = FeedInTariffDvhubOnline()
     provider.highest_orig_datetime = None
+    provider._held_market = None
+    provider._requested_market = None
     assert provider.enabled()
     provider._db_reset_state()
     return provider
@@ -77,6 +80,78 @@ class TestFeedInTariffDvhubOnline:
         assert len(stored) == 2
         assert stored.tolist() == pytest.approx([42.5 / 1_000_000, -5.69 / 1_000_000])
         assert provider.highest_orig_datetime == to_datetime(SAMPLE["data"][1]["ts"])
+
+    @pytest.mark.asyncio
+    async def test_update_invents_no_price_for_a_missing_interval(self, provider, monkeypatch):
+        """A slot dvhub does not publish has no price, also if it had one before."""
+        start = to_datetime("2026-07-19T12:00:00+00:00")
+        slots = [
+            {"ts": start.add(minutes=15 * i).isoformat(), "price": 10.0 + i} for i in range(5)
+        ]
+        monkeypatch.setattr(provider, "_request_forecast", lambda **_: {"data": slots})
+        await provider.update_value(start.add(minutes=30), "feed_in_tariff_wh", 1.0)
+        del slots[2]
+
+        await provider._update_data(force_update=True)
+
+        stored = await provider.key_to_raw_series(key="feed_in_tariff_wh", dropna=True)
+        assert (stored.dropna().to_numpy() * 1_000_000).tolist() == pytest.approx([10, 11, 13, 14])
+
+    @pytest.mark.asyncio
+    async def test_update_drops_withdrawn_prices(self, provider, monkeypatch):
+        """Slots a later response omits lose the raw and the gross price."""
+        start = to_datetime("2026-07-19T12:00:00+00:00")
+        slots = [
+            {"ts": start.add(minutes=15 * i).isoformat(), "price": 10.0 + i} for i in range(6)
+        ]
+        # Withdrawn within and at the end of the period.
+        for response in (slots, [slots[0], slots[1], slots[3], slots[4]]):
+            monkeypatch.setattr(
+                provider, "_request_forecast", lambda response=response, **_: {"data": response}
+            )
+            await provider._update_data(force_update=True)
+
+        for key in ("feed_in_tariff_raw_wh", "feed_in_tariff_wh"):
+            stored = (await provider.key_to_raw_series(key=key)).dropna()
+            assert (stored.to_numpy() * 1_000_000).tolist() == pytest.approx([10, 11, 13, 14])
+
+    @pytest.mark.asyncio
+    async def test_update_accepts_a_single_published_price(self, provider, monkeypatch):
+        """The slot length of dvhub is known without a second price."""
+        monkeypatch.setattr(
+            provider, "_request_forecast", lambda **_: {"data": SAMPLE["data"][:1]}
+        )
+
+        await provider._update_data(force_update=True)
+
+        stored = await provider.key_to_raw_series(key="feed_in_tariff_wh")
+        assert stored.tolist() == pytest.approx([42.5 / 1_000_000])
+        # It is no hourly price: the planning misses the other slots.
+        start = to_datetime("2026-07-19T12:00:00+00:00")
+        planned = await bounded_forecast_array(
+            provider,
+            key="feed_in_tariff_wh",
+            start_datetime=start,
+            end_datetime=start.add(hours=1),
+            interval=to_duration("15 minutes"),
+        )
+        assert planned.tolist() == pytest.approx([42.5 / 1_000_000] + 3 * [float("nan")], nan_ok=True)
+
+    @pytest.mark.asyncio
+    async def test_zone_change_bypasses_the_request_cache(self, provider, config_eos, monkeypatch):
+        """The request cache still serves the former zone for a while."""
+        forced = []
+
+        def request(force_update=None, **_):
+            forced.append(bool(force_update))
+            return SAMPLE
+
+        monkeypatch.setattr(provider, "_request_forecast", request)
+        for zone in ("DE-LU", "AT", "AT"):
+            config_eos.merge_settings_from_dict({"feedintariff": {"dvhubonline": {"zone": zone}}})
+            await provider._update_data()
+
+        assert forced == [False, True, False]
 
     @pytest.mark.asyncio
     async def test_update_deducts_feedin_fees_only_on_published_slots(

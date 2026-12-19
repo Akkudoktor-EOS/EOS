@@ -3,7 +3,6 @@ import threading
 import traceback
 import urllib.request
 from asyncio import Lock, get_running_loop
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Callable, ClassVar, Optional, Sequence
@@ -33,9 +32,6 @@ if TYPE_CHECKING:
     from akkudoktoreos.optimization.request import PlanningRequest
     from akkudoktoreos.optimization.solution import PlanningOutcome
 
-# The executor to execute the CPU heavy energy management run
-executor = ThreadPoolExecutor(max_workers=1)
-
 
 class EnergyManagementStage(StrEnum):
     """Enumeration of the main stages in the energy management lifecycle."""
@@ -54,6 +50,14 @@ async def ems_manage_energy() -> None:
     to ensure proper energy management.
     """
     await EnergyManagement().run()
+
+
+class PredictionUpdateError(RuntimeError):
+    """An explicitly requested prediction update failed.
+
+    The message names no cause, which may hold credentials, e.g. in the URL of a provider. The
+    cause is in the log.
+    """
 
 
 NOTIFY_TIMEOUT_SECONDS = 5.0
@@ -227,6 +231,44 @@ class EnergyManagement(
         """Get the thermal plans (one per heat source) of the latest device by device run."""
         return list(cls._thermal_plans)
 
+    async def update_prediction_provider(
+        self,
+        provider_id: str,
+        force_enable: Optional[bool] = False,
+        force_update: Optional[bool] = False,
+    ) -> None:
+        """Update the data of one prediction provider, no other provider and no adapter.
+
+        Args:
+            provider_id (str): ID of the provider to update.
+            force_enable (bool, optional): If True, updates the provider even if it is disabled.
+                Otherwise nothing is done for a disabled provider.
+            force_update (bool, optional): If True, forces data to be refreshed even if a cached
+                version is still valid.
+
+        Raises:
+            ValueError: If the provider is unknown.
+            PredictionUpdateError: If the provider fails.
+        """
+        provider = self.prediction.provider_by_id(provider_id)
+        # Ensure there is only one optimization/ energy management run at a time
+        async with EnergyManagement._run_lock:
+            EnergyManagement._stage = EnergyManagementStage.FORECAST_RETRIEVAL
+            try:
+                self.set_start_datetime(to_datetime(in_timezone=self.config.general.timezone))
+                # The results of the last run may depend on the former data.
+                CacheEnergyManagementStore().clear()
+                async with self.prediction._container_lock:
+                    await provider.update_data(force_enable=force_enable, force_update=force_update)
+            except Exception as e:
+                trace = "".join(traceback.TracebackException.from_exception(e).format())
+                logger.error(f"Prediction provider {provider_id} update failed:\n{e}\n{trace}")
+                raise PredictionUpdateError(
+                    f"Prediction provider '{provider_id}' failed, see the EOS log."
+                ) from None
+            finally:
+                EnergyManagement._stage = EnergyManagementStage.IDLE
+
     async def run(
         self,
         start_datetime: Optional[DateTime] = None,
@@ -274,7 +316,12 @@ class EnergyManagement(
             The native optimization solution produced by this run, or None when
             no optimization completed. Previous successful results remain available
             through the solution getters after an aborted run.
+
+        Raises:
+            PredictionUpdateError: If `mode` is given as "PREDICTION" and an enabled provider
+                fails. The other providers are updated nevertheless.
         """
+        prediction_requested = mode == EnergyManagementMode.PREDICTION
         async with EnergyManagement._run_lock:
             if mode is None:
                 mode = self.config.ems.mode
@@ -314,6 +361,7 @@ class EnergyManagement(
 
             # Update the predictions
             logger.info("Starting energy management prediction update.")
+            prediction_failed = False
             try:
                 await self.prediction.update_data(
                     force_enable=force_enable, force_update=force_update
@@ -324,10 +372,16 @@ class EnergyManagement(
                     f"Prediction update failed - phase {EnergyManagement._stage}:\n{e}\n{trace}"
                 )
                 logger.error(error_msg)
+                prediction_failed = True
 
             if mode == EnergyManagementMode.PREDICTION:
-                logger.info("Energy management run done (predictions updated)")
                 EnergyManagement._stage = EnergyManagementStage.IDLE
+                if prediction_failed and prediction_requested:
+                    raise PredictionUpdateError(
+                        "At least one enabled prediction provider failed, see the EOS log. "
+                        "The other providers were updated."
+                    )
+                logger.info("Energy management run done (predictions updated)")
                 return None
 
             # --- Optimization ---

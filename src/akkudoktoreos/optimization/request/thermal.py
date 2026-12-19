@@ -18,7 +18,7 @@ Whatever is missing is an error that names it; nothing is assumed.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Optional
 
@@ -61,7 +61,12 @@ from akkudoktoreos.thermal.thermalmodels import (
     ThermalComfortBand,
 )
 from akkudoktoreos.thermal.thermalsettings import ThermalZoneSettings
-from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    compare_datetimes,
+    to_datetime,
+    to_duration,
+    to_wall_datetime,
+)
 
 # Rated power above which a heat source counts as running: its standby power plus the larger of
 # half its configured minimum electric power and this floor [W].
@@ -134,6 +139,25 @@ def _quarter_start(moment: datetime) -> datetime:
     return to_datetime(math.floor(moment.timestamp() / 900) * 900, in_timezone="UTC")
 
 
+def at_shared_comfort_price(devices: list[ThermalDeviceInfo]) -> list[ThermalDeviceInfo]:
+    """Return the devices with the first two shortfall tiers relative to the shared price.
+
+    The objective multiplies the tier weights of all heat sources by the highest comfort price.
+    The prices of the first two tiers belong to their source and must not rise with it. The third
+    tier is the comfort price itself.
+    """
+    shared = max((info.comfort_eur_per_kh for info in devices), default=0.0)
+    result = []
+    for info in devices:
+        weight = info.params.under_weight
+        presence = info.presence_comfort_weight is not None  # only then there are tiers
+        if presence and weight is not None and info.comfort_eur_per_kh < shared:
+            scale = np.array([info.comfort_eur_per_kh / shared] * 2 + [1.0])
+            info = replace(info, params=replace(info.params, under_weight=weight * scale))
+        result.append(info)
+    return result
+
+
 class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
     """Resolve the thermal devices of one planning from configuration, measurements, forecasts."""
 
@@ -148,11 +172,25 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         Args:
             grid: Time grid of the planning.
             blocks: Per heat source id the periods (objects with ``start`` and ``end``) in
-                which it must not run.
+                which it must not run. Times without timezone are local time of the configured
+                location.
             absences: Reported absences of this run, for the presence forecast.
         """
         self.grid = grid
-        self.blocks = blocks or {}
+        zone = self.config.general.timezone or "UTC"
+        self.blocks = {
+            source_id: [
+                (to_wall_datetime(p.start, zone), to_wall_datetime(p.end, zone)) for p in periods
+            ]
+            for source_id, periods in (blocks or {}).items()
+        }
+        for source_id, intervals in self.blocks.items():
+            for start, end in intervals:
+                if compare_datetimes(end, start).le:
+                    raise ValueError(
+                        f"A block of heat source {source_id} must end after its start: "
+                        f"{start} to {end}."
+                    )
         self.absences = absences or []
         self._forecast: dict[str, tuple[list[PresenceEstimate], int]] = {}
         unknown = set(self.blocks) - {
@@ -174,7 +212,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             begin = grid.slot_start(slot).timestamp()
             end = begin + grid.interval_seconds
             mask[slot] = any(
-                p.start.timestamp() < end and p.end.timestamp() > begin for p in periods
+                first.timestamp() < end and last.timestamp() > begin for first, last in periods
             )
         return mask
 
@@ -191,7 +229,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         result = []
         for source in sources:
             result.append(await self._device(source))
-        return result
+        return at_shared_comfort_price(result)
 
     async def resolve_available(self) -> tuple[list[ThermalDeviceInfo], list[PlanningWarning]]:
         """Return the thermal devices that can be set up and a warning for each that cannot.
@@ -231,7 +269,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
                         devices=[source.device_id],
                     )
                 )
-        return devices, warnings
+        return at_shared_comfort_price(devices), warnings
 
     @staticmethod
     def _heat_pump(source: HeatSourceSettings) -> HeatPumpConfiguration:

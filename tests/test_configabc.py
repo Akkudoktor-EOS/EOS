@@ -96,6 +96,13 @@ class TestTimeWindowConstruction:
         w = make_window(8, 3)
         assert w.duration.total_seconds() == 3 * 3600
 
+    @pytest.mark.parametrize("hours", [24, 168, 192, 1.5])
+    def test_duration_survives_serialization(self, hours):
+        """Also a week and more, which Pendulum writes in weeks."""
+        w = make_window(8, hours)
+        restored = TimeWindow.model_validate_json(w.model_dump_json())
+        assert restored.duration.total_seconds() == hours * 3600
+
     def test_day_of_week_integer_valid(self):
         w = make_window(8, 2, day_of_week=0)
         assert w.day_of_week == 0

@@ -146,9 +146,12 @@ class TestElecPriceEnergyCharts:
 
         # Assert: Verify the result is as expected
         mock_get.assert_called_once()
-        assert (
-            len(provider) == 73
-        )  # we have 48 datasets in the api response, we want to know 48h into the future. The data we get has already 23h into the future so we need only 25h more. 48+25=73
+        raw = await provider.key_to_raw_series("elecprice_marketprice_raw_wh", dropna=True)
+        assert len(raw) == 73
+        # The hourly prices get the fees of every quarter-hour.
+        gross = await provider.key_to_raw_series("elecprice_marketprice_wh", dropna=True)
+        assert len(gross) == 73 * 4
+        # we have 48 datasets in the api response, we want to know 48h into the future. The data we get has already 23h into the future so we need only 25h more. 48+25=73
 
         # Assert we get hours prioce values by resampling
         np_price_array = await provider.key_to_array(
@@ -942,3 +945,70 @@ class TestElecPriceEnergyCharts:
             "w", encoding="utf-8", newline="\n"
         ) as f_out:
             json.dump(energy_charts_data, f_out, indent=4)
+
+
+def _hourly_prices(start: str, price: float, count: int) -> EnergyChartsElecPrice:
+    """Energy-Charts response with one constant hourly price."""
+    first = int(to_datetime(start, in_timezone="Europe/Berlin").timestamp())
+    return EnergyChartsElecPrice(
+        license_info="",
+        unix_seconds=[first + 3600 * hour for hour in range(count)],
+        price=[price] * count,
+        unit="EUR/MWh",
+        deprecated=False,
+    )
+
+
+class TestMarketChange:
+    """Prices of the previous bidding zone must not survive a change of the zone."""
+
+    @pytest.mark.asyncio
+    async def test_bidding_zone_change_replaces_the_history(self, provider, config_eos):
+        today = to_datetime(in_timezone="Europe/Berlin").start_of("day")
+        get_ems().set_start_datetime(today)
+        first = to_datetime(today.subtract(days=35), as_string=True)
+        german = _hourly_prices(first, 100.0, 37 * 24)
+        with patch.object(ElecPriceEnergyCharts, "_request_forecast", return_value=german):
+            await provider._update_data()
+        config_eos.elecprice.energycharts.bidding_zone = "FR"
+
+        # A failed request leaves no prices, and the next update tries again.
+        with patch.object(
+            ElecPriceEnergyCharts, "_request_forecast", side_effect=requests.Timeout("timed out")
+        ):
+            with pytest.raises(requests.Timeout):
+                await provider._update_data()
+        assert (await provider.key_to_raw_series("elecprice_marketprice_wh", dropna=True)).empty
+
+        french = _hourly_prices(first, 40.0, 37 * 24)
+        with patch.object(
+            ElecPriceEnergyCharts, "_request_forecast", return_value=french
+        ) as request:
+            await provider._update_data()
+
+        # Forced, as the request cache still serves the previous settings for a while.
+        assert request.call_args.kwargs["force_update"] is True
+        raw = await provider.key_to_raw_series("elecprice_marketprice_raw_wh", dropna=True)
+        assert raw.to_numpy() == pytest.approx(40.0 / 1_000_000)
+
+
+class TestExtrapolationHistory:
+    """The forecast starts one slot after the last published price."""
+
+    @pytest.mark.asyncio
+    async def test_training_history_ends_with_the_last_published_price(self, provider):
+        start = to_datetime("2024-12-11 00:00:00", in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(start)
+        prices = _hourly_prices("2024-12-10 00:00:00", 10.0, 48)
+        prices.price[-1] = 77.0
+        with (
+            patch.object(ElecPriceEnergyCharts, "_request_forecast", return_value=prices),
+            patch.object(
+                ElecPriceEnergyCharts, "_predict", side_effect=lambda history, slots, **_: np.zeros(slots)
+            ) as predict,
+        ):
+            await provider._update_data(force_update=True)
+
+        history = predict.call_args.args[0]
+        assert len(history) == 48
+        assert history[-1] == pytest.approx(77.0 / 1_000_000)

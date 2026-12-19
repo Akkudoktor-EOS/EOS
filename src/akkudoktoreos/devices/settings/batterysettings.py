@@ -93,6 +93,7 @@ from akkudoktoreos.config.configabc import (
     ConfigScope,
     SettingsBaseModel,
     ValueTimeWindowSequence,
+    to_site_datetime,
 )
 from akkudoktoreos.devices.devicesabc import validate_soc_value_steps
 from akkudoktoreos.devices.settings import batterymeasurement
@@ -126,7 +127,7 @@ from akkudoktoreos.measurement.batterycapacity import (
     BatteryCapacityEstimate,
     BatteryCapacityEstimationSettings,
 )
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime
 
 if TYPE_CHECKING:
     from akkudoktoreos.devices.models.storage import StorageParams
@@ -161,6 +162,7 @@ EV_SOC_VALUE_STEPS_DESCRIPTION = (
 
 # Name of the battery profile used when the user selects none.
 BATTERY_DEFAULT_PROFILE: str = "generic-lfp"
+VEHICLE_DEFAULT_PROFILE: str = "generic-ev"
 
 
 class BatteryProfileAdjustment(SettingsBaseModel):
@@ -247,8 +249,9 @@ class BatteryProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant charging efficiency. Replaces the efficiency curve of the "
-                "profile. None uses the profile."
+                "Charging efficiency at the configured maximum power when the "
+                "profile scales efficiency curves, otherwise constant. "
+                "None uses the profile."
             ),
             "examples": [None, 0.95],
         },
@@ -260,8 +263,9 @@ class BatteryProfileAdjustment(SettingsBaseModel):
         allow_inf_nan=False,
         json_schema_extra={
             "description": (
-                "Constant discharging efficiency. Replaces the efficiency curve of the "
-                "profile. None uses the profile."
+                "Discharging efficiency at the configured maximum power when the "
+                "profile scales efficiency curves, otherwise constant. "
+                "None uses the profile."
             ),
             "examples": [None, 0.95],
         },
@@ -275,6 +279,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     Note: Used for the OHMRAKEL42 optimizer.
     """
+
+    _fallback_profile: str = PrivateAttr(default=BATTERY_DEFAULT_PROFILE)
 
     # Reference resolution shared by the effective_* computed fields, see
     # _reference_resolution(): (settings key, compiled profile or load error,
@@ -328,7 +334,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         default=50,
         gt=0,
         json_schema_extra={
-            "description": "Minimum charging power [W].",
+            "description": (
+                "Minimum charging power [W]. Charge rates below it at the highest charging "
+                "power are not planned."
+            ),
             "examples": [50],
         },
     )
@@ -493,7 +502,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     def resolve_power_curves(
         self, operating_parameters: BatteryOperatingParameters
-    ) -> Optional[BatteryPowerCurves]:
+    ) -> BatteryPowerCurves:
         """Evaluate the battery profile over the whole SoC range.
 
         The profile is evaluated at the temperature of the operating parameters,
@@ -505,8 +514,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 capacity.
 
         Returns:
-            The power curves, or None if the profile allows no charging at any
-            SoC at this temperature.
+            The power curves. A direction the profile inhibits at this
+            temperature has 0 W at every SoC.
 
         Raises:
             BatteryResolutionError: If the profile cannot be loaded or its
@@ -516,7 +525,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
     def _power_curves(
         self, operating_parameters: BatteryOperatingParameters, profile: "BatteryProfile"
-    ) -> Optional[BatteryPowerCurves]:
+    ) -> BatteryPowerCurves:
         """Evaluate a loaded profile like ``resolve_power_curves``."""
         try:
             return resolve_battery_power_curves(
@@ -566,8 +575,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         With power curves from the profile, the rated powers are the highest
         powers over SoC; the per-SoC tables limit them in the simulation.
-        Without (no profile, or the profile allows no charging at this
-        temperature), the powers resolved at the operating point apply.
+        Without (no profile, or its limits cannot be converted to power), the
+        powers resolved at the operating point apply.
         """
         curves = None
         if profile is not None:
@@ -578,7 +587,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 logger.error(
                     "{} Using the powers at the operating point without power tables.", exc
                 )
-        if curves is None:
+        if curves is None or profile is None:
             return {
                 "max_charge_power_w": p.max_charge_power_w,
                 "max_discharge_power_w": p.max_discharge_power_w,
@@ -588,15 +597,16 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "max_discharge_power_w": curves.max_discharge_power_w,
             "charge_power_limit_w_by_soc": curves.charge_power_limit_w_by_soc,
             "discharge_power_limit_w_by_soc": curves.discharge_power_limit_w_by_soc,
-            # A constant efficiency of the adjustment replaces the curve of the profile.
+            # Only profiles that opt into calibration retain a curve with a scalar setting.
             "charging_efficiency_curve": (
                 None
-                if self.profile_adjustment.charge_efficiency
+                if self.profile_adjustment.charge_efficiency and not profile.scale_efficiency_curves
                 else curves.charging_efficiency_curve
             ),
             "discharging_efficiency_curve": (
                 None
                 if self.profile_adjustment.discharge_efficiency
+                and not profile.scale_efficiency_curves
                 else curves.discharging_efficiency_curve
             ),
         }
@@ -689,6 +699,16 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         operating_point = await self.measure_operating_point(target_datetime)
         return self.resolve_operating_parameters(operating_point)
 
+    def as_vehicle(self) -> "BatteriesCommonSettings":
+        """Return a vehicle copy, preserving explicit profiles and partial update semantics."""
+        vehicle = self.model_copy()
+        vehicle._fallback_profile = VEHICLE_DEFAULT_PROFILE
+        if "battery_profile" not in self.model_fields_set:
+            vehicle.battery_profile = VEHICLE_DEFAULT_PROFILE
+            # A partial config update must not overwrite an existing profile.
+            vehicle.model_fields_set.discard("battery_profile")
+        return vehicle
+
     def _load_generic_battery_profile(self) -> "BatteryProfile":
         """Return the packaged generic battery profile, the fallback for an unusable profile.
 
@@ -699,11 +719,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         from akkudoktoreos.devices.profile.profilestore import get_profile_store
 
         try:
-            return get_profile_store().get(BatteryProfileSettings, BATTERY_DEFAULT_PROFILE)
+            return get_profile_store().get(BatteryProfileSettings, self._fallback_profile)
         except (OSError, ValueError) as exc:
             raise BatteryResolutionError(
                 f"Battery '{self.device_id}': generic battery profile "
-                f"'{BATTERY_DEFAULT_PROFILE}' is not usable: {exc}"
+                f"'{self._fallback_profile}' is not usable: {exc}"
             ) from exc
 
     def _resolve_with_profile_or_defaults(
@@ -769,7 +789,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         - The profile cannot be used (missing, unreadable, invalid, limits not
           convertible to power): the packaged generic profile
-          ``generic-lfp``.
+          ``generic-lfp`` for a house battery or ``generic-ev`` for a vehicle.
         - The generic profile cannot be used either: the profile adjustment
           where set, else 8000 Wh, 5000 W charge and discharge power,
           efficiencies 0.88, no SoC dependent power limits.
@@ -820,8 +840,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             # Defaults of the failed attempt do not apply.
             defaults.clear()
             problems.append(str(exc))
-        if parameters is None and self.battery_profile != BATTERY_DEFAULT_PROFILE:
-            generic_defaults = [f"battery profile '{BATTERY_DEFAULT_PROFILE}'"]
+        if parameters is None and self.battery_profile != self._fallback_profile:
+            generic_defaults = [f"battery profile '{self._fallback_profile}'"]
             try:
                 parameters = self._resolve_with_profile_or_defaults(
                     self._load_generic_battery_profile(),
@@ -1101,7 +1121,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "description": (
                 "Absolute moment by which 'min_soc_percentage' has to be "
                 "reached (departure time). A date time without timezone is read "
-                "as local time. None means end of the optimization horizon."
+                "as local time of the configured location ('general.timezone'). None means end of the optimization horizon."
             ),
             "examples": [None, "2026-07-16T07:00:00+02:00"],
         },
@@ -1133,7 +1153,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "reached is no limit. 'min_soc_deadline_datetime' only sets when the target "
                 "has to be reached. If the deadline is not after this moment, the target "
                 "applies at the end of the optimization horizon, with a warning. A date time "
-                "without timezone is read as local time. None means the vehicle can charge "
+                "without timezone is read as local time of the configured location "
+                "('general.timezone'). None means the vehicle can charge "
                 "from the start of the optimization."
             ),
             "examples": [None, "2026-07-15T20:00:00+02:00"],
@@ -1160,10 +1181,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     @field_validator("min_soc_deadline_datetime", "charge_start_datetime", mode="before")
     @classmethod
     def transform_deadline_to_datetime(cls, value: Any) -> Optional[DateTime]:
-        """Accept the usual date time representations, naive input is local time."""
+        """Accept the usual date time representations, naive input is local time at the site."""
         if value is None:
             return None
-        return to_datetime(value)
+        return to_site_datetime(value)
 
     # ------------------------------------------------------------------
     # Periodic full charge (stationary batteries)
@@ -1393,6 +1414,11 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             if self.charge_rates is not None and len(self.charge_rates)
             else DEFAULT_CHARGE_RATES
         )
+        # Levels the device cannot run are no choice of the plan (0 = no charging stays).
+        least_w = self.min_charge_power_w or 0.0
+        rates = tuple(
+            r for r in rates if r == 0.0 or (max_charge > 0.0 and r * max_charge >= least_w - 1e-6)
+        ) or (0.0,)
         return StorageParams(
             capacity_wh=float(p.capacity_wh),
             initial_soc_pct=float(initial_soc_percentage),

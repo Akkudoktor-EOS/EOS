@@ -1314,3 +1314,22 @@ class TestFuncCodeHash:
         first = hashes("1")
         assert len(set(first.split()[1::2])) == 5
         assert hashes("2") == first
+
+
+class TestCacheRefresh:
+    """A recomputed result is valid for a full time to live."""
+
+    def test_refresh_of_an_expired_entry_renews_it(self, cache_file_store):
+        calls: list[int] = []
+
+        @cache_in_file(with_ttl="1 hour")
+        def compute() -> int:
+            calls.append(1)
+            return len(calls)
+
+        assert [compute(), compute()] == [1, 1]
+        # Expired, but not yet removed by the scheduled cleanup.
+        (item,) = cache_file_store._store.values()
+        item.until_datetime = to_datetime().subtract(minutes=1)
+
+        assert [compute(), compute()] == [2, 2]

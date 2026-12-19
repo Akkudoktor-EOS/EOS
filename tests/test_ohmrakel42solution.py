@@ -33,12 +33,20 @@ from akkudoktoreos.devices.devicesabc import (
     BatteryOperationMode,
 )
 from akkudoktoreos.optimization.kernel import Plan, simulate
+from akkudoktoreos.optimization.kernel.problem import BatteryControls
 from akkudoktoreos.optimization.objective import Objective
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.search import DeviceSearch, Violation, repair_plan
+from akkudoktoreos.optimization.search.actions import (
+    COL_DISCHARGE,
+    COL_EXPORT,
+    COL_GRID,
+    COL_PV,
+)
 from akkudoktoreos.optimization.solution import (
     battery_controls,
     battery_operation,
+    output_names,
     plan_from_frames,
     plan_from_instructions,
     thermal_plans_of,
@@ -86,6 +94,19 @@ def test_combinations_no_mode_carries_are_errors(
 ) -> None:
     with pytest.raises(ValueError):
         battery_operation(*controls)
+
+
+def test_battery_controls_name_the_columns_of_the_action_tables() -> None:
+    columns = {
+        "grid_charge": COL_GRID,
+        "discharge_limit": COL_DISCHARGE,
+        "pv_charge": COL_PV,
+        "export": COL_EXPORT,
+    }
+    assert {name: BatteryControls._fields.index(name) for name in columns} == columns
+    controls = battery_controls(Mode.GRID_SUPPORT_EXPORT, 0.5)
+    assert controls.discharge_limit == 1.0 and controls.export == 0.5
+    assert np.asarray(controls)[COL_EXPORT] == 0.5
 
 
 def test_modes_the_optimizer_does_not_use_are_errors() -> None:
@@ -661,3 +682,58 @@ def replace_problem(problem: Any) -> Any:
     return replace(
         problem, direct_marketing=True, feed_in_tariff_per_wh=np.full(problem.slots, 0.0001)
     )
+
+
+class TestOutputNames:
+    """Every published series belongs to one device."""
+
+    @pytest.mark.asyncio
+    async def test_the_names_are_those_of_the_published_tables(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """A new column has to be in the check as well."""
+        task = await resolve_task(config_eos, MANY_DEVICES, SOC)
+        outcome = run_planning(task)
+        names = {
+            table: [name for _, name in entries] for table, entries in output_names(task).items()
+        }
+        assert sorted(outcome.solution.controls) == sorted(names["controls"])
+        solution = outcome.optimization_solution
+        assert set(solution.solution.to_dataframe().columns) <= set(names["solution"])
+        assert set(solution.prediction.to_dataframe().columns) <= set(names["prediction"])
+
+    @pytest.mark.asyncio
+    async def test_the_names_of_a_heat_source_are_checked(
+        self, config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    ) -> None:
+        task = await resolve_task(config_eos, THERMAL_DEVICES, {"bat1": 50}, extra=THERMAL)
+        outcome = run_planning(task)
+        names = {name for _, name in output_names(task)["prediction"]}
+        columns = set(outcome.optimization_solution.prediction.to_dataframe().columns)
+        assert "hp1_planned_heat_w" in columns
+        assert columns <= names
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("battery", "vehicle", "name"),
+        [
+            ("bat1", "grid_consumption", "grid_consumption_energy_wh"),
+            ("bat", "bat_grid", "bat_grid_charge"),
+        ],
+    )
+    async def test_device_ids_that_overwrite_results_stop_the_planning(
+        self,
+        config_eos: ConfigEOS,
+        fake_measurement: Any,
+        battery: str,
+        vehicle: str,
+        name: str,
+    ) -> None:
+        devices = {
+            "batteries": {battery: MANY_DEVICES["batteries"]["bat1"]},
+            "electric_vehicles": {vehicle: MANY_DEVICES["electric_vehicles"]["ev1"]},
+            "inverters": {"inv1": {**MANY_DEVICES["inverters"]["inv1"], "battery_id": battery}},
+        }
+        task = await resolve_task(config_eos, devices, {battery: 50, vehicle: 30})
+        with pytest.raises(ValueError, match=f"{vehicle}.*'{name}' is not unique"):
+            run_planning(task)

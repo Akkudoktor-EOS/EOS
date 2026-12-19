@@ -484,7 +484,7 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         # - "relative_humidity"     relative_humidity_2m
         # - "precipitable_water"    precipitable_water (cm)
         # - "cloud_cover"           cloud_cover
-        # - "wind_speed"            wind_speed_10m
+        # - "wind_speed"            wind_speed_10m (m/s)
         # - "ghi"                   shortwave_radiation_instant
         # - "dhi"                   diffuse_radiation_instant
         # - "dni"                   direct_normal_irradiance_instant
@@ -523,6 +523,10 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
                 "weather_dni": "dni",
             }
         )
+
+        # EOS stores wind speed in km/h, the PVLib temperature models expect m/s.
+        if "wind_speed" in df_weather:
+            df_weather["wind_speed"] = df_weather["wind_speed"] / 3.6
 
         # Calculate th PV forecast
         df_pvforecast = self._calculate_pvlib_power(df_weather)

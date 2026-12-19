@@ -1,10 +1,12 @@
 import math
+import traceback
 from unittest.mock import call, patch
 
 import numpy as np
 import pendulum
 import pytest
 import requests
+from loguru import logger
 
 from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.prediction.pvforecastforecastsolar import PVForecastForecastSolar
@@ -123,13 +125,15 @@ def test_request_forecast_sums_planes(config_eos):
 
 
 @pytest.mark.asyncio
-async def test_update_data_skips_when_disabled(pvforecast_instance, config_eos):
+@pytest.mark.parametrize("force_enable", [False, True])
+async def test_update_data_of_disabled_provider(pvforecast_instance, config_eos, force_enable):
+    """A disabled provider requests data only if the update is forced."""
     config_eos.merge_settings_from_dict({"pvforecast": {"provider": "PVForecastAkkudoktor"}})
-    with patch.object(pvforecast_instance, "_request_forecast") as mock_req, \
-         patch.object(PVForecastForecastSolar, "update_value") as mock_update:
-        await pvforecast_instance._update_data()
-        mock_req.assert_not_called()
-        mock_update.assert_not_called()
+    with patch.object(
+        pvforecast_instance, "_request_forecast", return_value={"watts": {}}
+    ) as mock_req:
+        await pvforecast_instance.update_data(force_enable=force_enable)
+    assert mock_req.called is force_enable
 
 
 def test_request_forecast_raises_on_http_error(pvforecast_instance):
@@ -295,3 +299,35 @@ def test_planes_are_integrated_before_summing(config_eos):
     with patch("requests.get", side_effect=[_http(first), _http({})]):
         body = pv._request_forecast(force_update=True)  # type: ignore[call-arg]
     assert all(math.isnan(value) for value in body["watts"].values())
+
+
+class TestApiKeyStaysSecret:
+    """The API key is part of the request URL and must not reach logs or exceptions."""
+
+    @pytest.mark.parametrize("error", [requests.HTTPError, requests.ConnectionError])
+    def test_failed_request_does_not_expose_the_key(self, config_eos, error):
+        _config(
+            config_eos,
+            planes=[{"surface_tilt": 25.0, "surface_azimuth": 270.0, "peakpower": 7.5}],
+            api_key="key-12345",
+        )
+        pv = PVForecastForecastSolar(
+            config=config_eos.load, start_datetime=pendulum.datetime(2025, 1, 1, tz="UTC")
+        )
+        messages: list[str] = []
+        sink = logger.add(lambda message: messages.append(str(message)), level=0)
+
+        def fail(url, **kwargs):
+            raise error(f"403 Client Error for url: {url}")
+
+        try:
+            with patch("requests.get", side_effect=fail):
+                with pytest.raises(RuntimeError, match="Failed to fetch pvforecast") as exc_info:
+                    pv._request_forecast(force_update=True)  # type: ignore
+        finally:
+            logger.remove(sink)
+
+        assert messages
+        assert "key-12345" not in "".join(messages)
+        # The whole chain, as a server log or problem report prints it.
+        assert "key-12345" not in "".join(traceback.format_exception(exc_info.value))

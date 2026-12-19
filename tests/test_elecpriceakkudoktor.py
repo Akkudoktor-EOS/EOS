@@ -131,9 +131,12 @@ class TestElecPriceAkkudokor:
 
         # Assert: Verify the result is as expected
         mock_get.assert_called_once()
-        assert (
-            len(provider) == 73
-        )  # we have 48 datasets in the api response, we want to know 48h into the future. The data we get has already 23h into the future so we need only 25h more. 48+25=73
+        raw = await provider.key_to_raw_series("elecprice_marketprice_raw_wh", dropna=True)
+        assert len(raw) == 73
+        # The hourly prices get the fees of every quarter-hour.
+        gross = await provider.key_to_raw_series("elecprice_marketprice_wh", dropna=True)
+        assert len(gross) == 73 * 4
+        # we have 48 datasets in the api response, we want to know 48h into the future. The data we get has already 23h into the future so we need only 25h more. 48+25=73
 
         # Assert we get hours price values by resampling
         np_price_array = await provider.key_to_array(

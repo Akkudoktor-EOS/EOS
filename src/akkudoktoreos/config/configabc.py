@@ -4,6 +4,8 @@ import calendar
 import math
 import os
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import Any, ClassVar, Generic, Iterator, Optional, TypeVar, Union
 
@@ -22,6 +24,7 @@ from akkudoktoreos.utils.datetimeutil import (
     Time,
     start_of_day,
     to_duration,
+    to_wall_datetime,
 )
 
 
@@ -78,6 +81,45 @@ class SettingsBaseModel(PydanticBaseModel):
 
     # EOS configuration - set by ConfigEOS
     config: ClassVar[Any] = None
+
+
+# General settings of the configuration that is being validated, None outside of a validation.
+_validated_general: ContextVar[Any] = ContextVar("validated_general", default=None)
+
+
+@contextmanager
+def validating_with(general: Any) -> Iterator[None]:
+    """Read times without timezone in the zone of these general settings (``to_site_datetime``).
+
+    Args:
+        general: The general settings that are validated together with the other settings. The
+            configuration in use still has the former ones.
+    """
+    token = _validated_general.set(general)
+    try:
+        yield
+    finally:
+        _validated_general.reset(token)
+
+
+def to_site_datetime(value: Any) -> DateTime:
+    """Convert a date input of the settings; without timezone it is local time at the site.
+
+    The site is the configured location (``general.timezone``), not the host, which often runs
+    in UTC. A location without time zone (no coordinates) means UTC. Only without any
+    configuration, the time zone of the host applies.
+
+    Args:
+        value: The date input, see ``to_datetime``. An explicit offset keeps its instant.
+
+    Returns:
+        The timezone-aware moment.
+    """
+    general = _validated_general.get()
+    if general is None:
+        general = getattr(SettingsBaseModel.config, "general", None)
+    timezone = None if general is None else general.timezone or "UTC"
+    return to_wall_datetime(value, in_timezone=timezone)
 
 
 class TimeWindow(SettingsBaseModel):
@@ -1145,7 +1187,18 @@ class CycleTimeWindowSequence(ValueTimeWindowSequence):
     for the first cycle, ``value=1`` for the second, and so on.  Multiple
     windows may share the same cycle index (their allowed regions are unioned).
     Windows with ``value=None`` are silently ignored by all cycle-aware methods.
+
+    The indices name the cycles in order. They need not be consecutive: the cycle with the
+    lowest index runs first, see ``cycle_indices()``.
     """
+
+    def cycle_indices(self) -> list[int]:
+        """Return the distinct cycle indices defined in the sequence, in order.
+
+        Returns:
+            list[int]: The index of the first cycle, of the second cycle, and so on.
+        """
+        return sorted({int(window.value) for window in self.windows if window.value is not None})
 
     def num_cycles(self) -> int:
         """Return the number of distinct cycles defined in the sequence.
@@ -1156,8 +1209,25 @@ class CycleTimeWindowSequence(ValueTimeWindowSequence):
         Returns:
             int: Number of unique cycles.
         """
-        cycles = {int(window.value) for window in self.windows if window.value is not None}
-        return len(cycles)
+        return len(self.cycle_indices())
+
+    def cycle_windows(self, position: int) -> list[ValueTimeWindow]:
+        """Return the windows of a cycle by its position, 0 for the first cycle.
+
+        Args:
+            position (int): The position of the cycle in ``cycle_indices()``.
+
+        Returns:
+            list[ValueTimeWindow]: The windows, empty if there is no cycle at the position.
+        """
+        indices = self.cycle_indices()
+        if not 0 <= position < len(indices):
+            return []
+        return [
+            window
+            for window in self.windows
+            if window.value is not None and int(window.value) == indices[position]
+        ]
 
     def cycle_to_array(
         self,

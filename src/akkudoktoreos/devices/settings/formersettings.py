@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 # Battery profile without limits of its own, as before battery profiles.
 LEGACY_BATTERY_PROFILE = "legacy-flat"
+LEGACY_INVERTER_PROFILE = "legacy-flat"
 
 _BATTERY_FIELDS: dict[str, tuple[str, Any]] = {
     "capacity_wh": ("nominal_capacity_wh", 8000),
@@ -92,7 +93,10 @@ def convert_former_device(
     device = {name: value for name, value in item.items() if name not in fields}
     values = {name: default for name, (_, default) in fields.items()} if complete else {}
     values.update({name: item[name] for name in fields if name in item})
-    if complete and group != "inverters":
+    if complete and group == "inverters":
+        # Before device profiles the load forecast was the only source of idle load.
+        device["inverter_profile"] = LEGACY_INVERTER_PROFILE
+    elif complete:
         device["battery_profile"] = LEGACY_BATTERY_PROFILE
         if group == "batteries" and direct_marketing:
             device.setdefault("pv_charge_switchable", True)
@@ -182,7 +186,10 @@ def _has_own_limits(device: Any) -> bool:
     """Return whether a device has settings its former fields can not express."""
     adjustment = device.profile_adjustment
     if hasattr(device, "inverter_profile"):
-        return device.inverter_profile != "generic-hybrid" or adjustment.max_power_w is not None
+        return (
+            device.inverter_profile not in (LEGACY_INVERTER_PROFILE, "generic-hybrid")
+            or adjustment.max_power_w is not None
+        )
     return (
         device.battery_profile not in (LEGACY_BATTERY_PROFILE, "generic-lfp")
         or adjustment.max_charge_power_w != adjustment.max_discharge_power_w

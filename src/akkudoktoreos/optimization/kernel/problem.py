@@ -6,7 +6,7 @@ decides: one value per device and slot for each control. Neither knows how a pla
 """
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 import numpy as np
 
@@ -187,8 +187,9 @@ class PlanningProblem:
                 nan if self.grid.export_limit_w is None else self.grid.export_limit_w,
             ]
         )
+        # Not cut at the ceiling: a battery above it, e.g. after a periodic full charge, holds the
+        # energy. The ceiling only bars further charging.
         initial_soc = fields[:, 5] / 100 * fields[:, 0]
-        max_soc = fields[:, 7] / 100 * fields[:, 0]
         cache = {
             "constants": constants,
             "storage_fields": fields,
@@ -205,10 +206,24 @@ class PlanningProblem:
             "load_axis": axis,
             "load_levels": levels,
             "load_values": values,
-            "initial_soc_wh": np.minimum(initial_soc, max_soc),
+            "initial_soc_wh": initial_soc,
         }
         object.__setattr__(self, "_kernel_cache", cache)
         return cache
+
+
+class BatteryControls(NamedTuple):
+    """The control values of one battery in one slot, as stored in a ``Plan``.
+
+    The order is the column order of the battery action tables
+    (``COL_GRID``, ``COL_DISCHARGE``, ``COL_PV``, ``COL_EXPORT``), so the tuple can be
+    compared with a table row via ``np.asarray``.
+    """
+
+    grid_charge: float
+    discharge_limit: float
+    pv_charge: float
+    export: float
 
 
 @dataclass
