@@ -694,7 +694,7 @@
   "10 – October": "10 – Oktober",
   "11 – November": "11 – November",
   "12 – December": "12 – Dezember",
-  "{start}  ·  +{duration}  or  until {end}": "{start}  ·  +{duration}  oder  bis {end}",
+  "{start}  ·  +{dur}  or  until {end_time}": "{start}  ·  +{dur}  oder  bis {end_time}",
   "temperature": "Temperatur",
   "breakpoint": "Stützpunkt",
   "efficiency": "Wirkungsgrad",

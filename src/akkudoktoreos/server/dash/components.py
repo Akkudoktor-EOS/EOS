@@ -749,7 +749,10 @@ def make_config_update_time_windows_windows_form(
         end_time = win.get("end_time") or None
         if dur and end_time:
             time_text = tr(
-                "{start}  ·  +{duration}  or  until {end}", start=start, duration=dur, end=end_time
+                "{start}  ·  +{dur}  or  until {end_time}",
+                start=start,
+                dur=dur,
+                end_time=end_time,
             )
         elif end_time:
             time_text = f"{start}  →  {end_time}"
