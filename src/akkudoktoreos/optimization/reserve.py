@@ -6,9 +6,22 @@ likely and grid energy is expensive:
 
 - By the start of a window the planned state of charge has to reach the reserve, charged from
   PV or the grid in the slots before (the cheapest ones the plan finds).
-- Inside a window planned discharge stops at the reserve. The battery itself may still go down
-  to its minimum SoC for unplanned consumption: a slot the plan only holds at the reserve is
-  sent as "discharge allowed".
+- Inside a window planned discharge stops at the reserve: the plan buys the reserve on top of
+  what the forecast needs there. The reserve is for what the plan does not contain.
+- With an executor that applies the import threshold of the instructions
+  (``adapter_supports_peak_shaving``), the instructions of the battery inside a window carry
+  the grid import the plan expects in that slot plus a margin as a threshold
+  (``reserve_import_threshold_w``, sent as ``peak_shaving_threshold_w``), and where the reserve
+  limits the planned discharge the instruction holds the battery. The margin is left out in a
+  slot in which the plan discharges the battery down to the reserve, and a slot in which the
+  plan charges the battery from the grid or holds a full charge has no threshold of the
+  reserve. The executor covers
+  what the house draws beyond the plan from the battery, down to its minimum SoC, and leaves
+  the reserve alone otherwise. No price or penalty decides about the use of the reserve.
+- Without such an executor a threshold would be ignored and a held battery could not use its
+  reserve at all. There a slot the plan only holds at the reserve is sent as "discharge
+  allowed": the battery covers unplanned consumption from the reserve, and spends it on the
+  planned load as well.
 - If a run starts inside a window below the reserve (the reserve was used), the plan holds the
   start SoC (no further planned discharge) and refills the reserve at the cheapest price: a slot
   of that window requires the full reserve again as soon as an earlier slot of the window could
@@ -34,6 +47,11 @@ from akkudoktoreos.utils.datetimeutil import DateTime
 # morning until the end of the evening peak.
 DEFAULT_RESERVE_WINDOW_START = "06:00"
 DEFAULT_RESERVE_WINDOW_DURATION = "16 hours"
+
+# Grid import above the planned one that a battery does not cover inside a reserve window [W]:
+# the load never follows its forecast exactly, and without a margin every small excess would be
+# taken from the reserve.
+RESERVE_IMPORT_MARGIN_W = 300.0
 
 
 def default_reserve_time_windows() -> TimeWindowSequence:
@@ -192,3 +210,18 @@ def reserve_targets(
     return ReserveTargets(
         floor_percent=tuple(floor), required_percent=tuple(required), relaxed_slots=relaxed
     )
+
+
+def reserve_import_threshold_w(
+    planned_import_w: float, margin_w: float = RESERVE_IMPORT_MARGIN_W
+) -> float:
+    """Return the grid import above which a battery covers the house inside a reserve window.
+
+    The planned import of the slot plus a margin, rounded up to a whole watt. The margin keeps
+    the ordinary deviation of the load from its forecast from draining the reserve.
+
+    Args:
+        planned_import_w: Grid import power the plan expects in the slot [W].
+        margin_w: Import above the planned one that is not covered [W].
+    """
+    return float(math.ceil(max(planned_import_w, 0.0) + max(margin_w, 0.0) - 1e-9))

@@ -383,19 +383,51 @@ The plan then:
   export and peak shaving stop at the reserve.
 
 The reserve only shapes the plan. The battery itself still discharges down to
-`min_soc_percentage`, so consumption the forecast does not contain is covered from the reserve. A
-slot in which the plan would only hold the battery at the reserve is sent as "discharge allowed"
-for that reason. The inverter cannot tell forecast from unplanned consumption, so in such a slot
-it covers all consumption from the reserve, also the part the plan expected from the grid; that is
-still cheap stored energy replacing expensive grid energy. When a run starts inside a window below
-the reserve (the reserve was used), the plan keeps the current state of charge and refills the
-reserve at the cheapest price: a later slot of the window needs the reserve again as soon as an
-earlier slot of the window could refill it for less than the later slot's import price, counting
-the round-trip losses of the battery (charging times discharging efficiency). With a time-of-use
-tariff, for example a cheap zone around noon and an expensive one in the evening, the reserve is
-refilled around noon for the evening; it is not refilled at the expensive prices themselves.
-Without a cheaper slot the window keeps the current state of charge, and the reserve is refilled
-for the next window.
+`min_soc_percentage`, so consumption the forecast does not contain is covered from the reserve.
+How the reserve is kept for that consumption depends on what controls the battery:
+
+- With threshold peak shaving (`adapter_supports_peak_shaving`: the adapter or flow applies
+  `peak_shaving_threshold_w` of the instructions), the instructions of the battery inside a
+  reserve window carry the grid import the plan expects in that time step as the threshold,
+  plus 300 W so that the ordinary deviation of the load from its forecast does not drain the
+  reserve. Where the reserve limits what the battery gives the house (the battery is at its
+  reserve, or the plan discharges it down to the reserve in that time step), the instruction
+  holds the battery (`NON_EXPORT`, or `IDLE` without PV charging) instead of letting it discharge
+  for the house. Kept at the threshold, the battery delivers what the plan discharges, stops at
+  the reserve by itself and covers from the reserve only what the house draws beyond the plan.
+  The planned consumption does not use the reserve. The plan and the series of the solution
+  stay as simulated; only the instructions differ.
+
+  Some time steps differ. In a time step in which the plan discharges the battery down to the
+  reserve, the threshold is the planned import without the 300 W. In a time step in which the
+  plan charges the battery from the grid, the reserve sets no threshold: what the house draws
+  there comes from the grid, and the charge of the reserve is not cut for it. The same holds
+  while a periodic full charge is held, in which the battery must not discharge. A battery that
+  starts a run inside a window at its minimum SoC has no reserve left to keep: its time steps
+  carry no threshold of the reserve until the plan has refilled the reserve.
+
+  The threshold is a power, while the plan knows the energy of each time step. A vehicle that is
+  full after a part of the time step counts with its rated charge power at the planned level for
+  the whole time step. Whatever else changes its power within a time step counts with its mean:
+  while a heat pump or an appliance draws more than that, or after another battery has run empty,
+  a held battery covers the import above the threshold. Batteries with a reserve share the grid
+  meter: each gets the planned import of the site as its threshold, and what controls them has to
+  share the import above it. An export of the battery to the grid (direct marketing) is not held:
+  it goes on below the reserve until its time step ends.
+- Without it, an executor would ignore the threshold and could not use a held reserve at all. A
+  slot in which the plan would only hold the battery at the reserve is therefore sent as
+  "discharge allowed". The inverter cannot tell forecast from unplanned consumption, so in such a
+  slot it covers all consumption from the reserve, also the part the plan expected from the grid;
+  that is still cheap stored energy replacing expensive grid energy.
+
+When a run starts inside a window below the reserve (the reserve was used), the plan keeps the
+current state of charge and refills the reserve at the cheapest price: a later slot of the window
+needs the reserve again as soon as an earlier slot of the window could refill it for less than the
+later slot's import price, counting the round-trip losses of the battery (charging times discharging
+efficiency). With a time-of-use tariff, for example a cheap zone around noon and an expensive one in
+the evening, the reserve is refilled around noon for the evening; it is not refilled at the
+expensive prices themselves. Without a cheaper slot the window keeps the current state of charge,
+and the reserve is refilled for the next window.
 
 Unused reserve energy is not lost: it stays in the battery and is credited by the terminal value.
 The penalty `optimization.penalties.battery_reserve_miss` (default `10`, in EUR per percent point

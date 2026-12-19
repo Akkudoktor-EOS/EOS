@@ -3,7 +3,9 @@
 From a ``PlanningTask``, the best ``Plan`` and its simulation this module builds the
 ``OptimizationSolution`` (time series per slot), the ``EnergyManagementPlan`` (instructions) and
 one ``ThermalPlan`` per heat source. A plan can be read back from the series and from the
-instructions without loss (``plan_from_frames``, ``plan_from_instructions``).
+instructions without loss (``plan_from_frames``, ``plan_from_instructions``). The exception is a
+battery with a reserve whose executor applies the import threshold: its instructions hold it where
+the reserve limits its discharge (``battery_instruction_modes``), while the series keep the plan.
 
 Controls and operation modes
 ----------------------------
@@ -38,7 +40,7 @@ A battery whose adapter applies a PV charge limit (``adapter_supports_pv_charge_
 ``<id>_pv_charge_limit_w``. SELF_CONSUMPTION then carries every ``p``, NON_EXPORT every ``p`` above 0.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import numpy as np
@@ -55,11 +57,20 @@ from akkudoktoreos.devices.devicesabc import (
     ApplianceOperationMode,
     BatteryOperationMode,
 )
-from akkudoktoreos.optimization.kernel.problem import BatteryControls, Plan
-from akkudoktoreos.optimization.kernel.simulate import SimulationResult
+from akkudoktoreos.optimization.kernel.problem import (
+    BatteryControls,
+    Plan,
+    PlanningProblem,
+)
+from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
 from akkudoktoreos.optimization.objective import ObjectiveBreakdown
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.optimization.request.task import PlanningTask
+from akkudoktoreos.optimization.reserve import (
+    RESERVE_IMPORT_MARGIN_W,
+    reserve_import_threshold_w,
+)
+from akkudoktoreos.optimization.search.actions import slot_scale
 from akkudoktoreos.optimization.solutionmodel import (
     Ohmrakel42Solution,
     PlanningWarning,
@@ -626,8 +637,225 @@ def optimization_solution_of(
 # Instructions
 
 
-def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagementPlan:
-    """Return the plan as instructions: a new one only where the mode, factor or limit changes."""
+def reserve_slots(problem: PlanningProblem) -> np.ndarray:
+    """Return per battery and slot whether a reserve applies there.
+
+    These are the slots of the reserve windows: the battery has a discharge floor above its
+    minimum SoC (``StorageParams.discharge_floor_pct``).
+
+    Returns:
+        ``(batteries, slots)`` flags.
+    """
+    floors = np.asarray(problem.kernel_arrays()["storage_floor"])
+    reserved = np.zeros((len(problem.batteries), problem.slots), dtype=bool)
+    for number, unit in enumerate(problem.batteries):
+        reserved[number] = floors[number] > unit.min_soc_pct / 100.0 * unit.capacity_wh
+    return reserved
+
+
+def reserve_limited_slots(
+    problem: PlanningProblem, plan: Plan, simulation: SimulationResult
+) -> np.ndarray:
+    """Return per battery and slot whether its reserve limits what the battery gives the house.
+
+    Inside a reserve window the simulation stops planned discharge at the reserve
+    (``StorageParams.discharge_floor_pct``). The real battery knows only its minimum SoC: told
+    to discharge for the house, it would go on and spend the reserve on the planned load. Such
+    a slot is one in which the plan lets the battery discharge for the house and the battery
+
+    - starts at or below the reserve, or
+    - started from the planned state of charge, discharges more without its floor. Each battery
+      is compared with only its own floor removed, so that no other battery takes its load.
+
+    Only for batteries whose executor applies the import threshold
+    (``StorageParams.peak_shaving``); the others cannot be held without losing the reserve.
+    Slots in which the battery exports to the grid keep their instruction.
+
+    Args:
+        problem: The planning problem.
+        plan: The plan.
+        simulation: The simulation of the plan.
+
+    Returns:
+        ``(batteries, slots)`` flags.
+    """
+    limited = np.zeros((len(problem.batteries), problem.slots), dtype=bool)
+    floors = np.asarray(problem.kernel_arrays()["storage_floor"])
+    reserved = reserve_slots(problem)
+    for number, unit in enumerate(problem.batteries):
+        if not unit.peak_shaving:
+            continue
+        serves = (
+            reserved[number]
+            & (plan.battery_discharge_limit[number] > 0.0)
+            & (plan.battery_export[number] == 0.0)
+        )
+        if not serves.any():
+            continue
+        unfloored = replace(
+            problem,
+            batteries=tuple(
+                replace(other, discharge_floor_pct=None) if index == number else other
+                for index, other in enumerate(problem.batteries)
+            ),
+        )
+        without = simulate(unfloored, plan, slot_soc_wh=simulation.soc_wh)
+        more = without.discharge_raw_wh[number] > simulation.discharge_raw_wh[number] + 1e-6
+        at_reserve = simulation.soc_wh[number] <= floors[number] + 1e-6
+        limited[number] = serves & (more | at_reserve)
+    return limited
+
+
+def planned_import_w(
+    problem: PlanningProblem, plan: Plan, simulation: SimulationResult
+) -> np.ndarray:
+    """Return the grid import power the plan expects while its devices run, per slot [W].
+
+    The mean import of the slot, with two corrections for loads that draw more than their mean
+    of the slot while they run:
+
+    - A vehicle that is full after a part of the slot is counted with its rated charge power
+      at the planned level for the whole slot.
+    - A cycle of an appliance that the plan starts right away in a first slot already running
+      keeps the full energy of its first slot; it is counted over a whole slot, not over the
+      part still ahead.
+
+    A corrected slot is taken from the net exchange with the grid: the PV surplus of the slot,
+    whether fed in or stored by the batteries, counts against the load. Both corrections err
+    towards a threshold that is too high for that slot (a charge power limited by the state of
+    charge, curtailed PV surplus): the reserve is then kept from the planned load, and covers
+    less of what is unplanned in that slot.
+
+    Args:
+        problem: The planning problem.
+        plan: The plan.
+        simulation: The simulation of the plan.
+    """
+    hours = problem.slot_duration_h * slot_scale(problem)
+    mean_w = np.asarray(simulation.grid_import_wh, dtype=float) / hours
+    extra_w = np.zeros(problem.slots)
+    batteries = len(problem.batteries)
+    for index, vehicle in enumerate(problem.vehicles):
+        storage = batteries + index
+        after_wh = np.append(simulation.soc_wh[storage, 1:], simulation.final_soc_wh[storage])
+        full = after_wh >= vehicle.max_soc_pct / 100.0 * vehicle.capacity_wh - 1e-6
+        charging_w = plan.vehicle_charge[index] * vehicle.max_charge_power_w
+        above_mean_w = np.maximum(charging_w - simulation.charge_raw_wh[storage] / hours, 0.0)
+        extra_w += np.where(full, above_mean_w, 0.0)
+    if problem.slots and problem.first_slot_fraction < 1.0:
+        for index, appliance in enumerate(problem.appliances):
+            starts_now = int(np.count_nonzero(np.asarray(plan.appliance_starts[index]) == 0))
+            energy_wh = starts_now * float(appliance.run_energy_wh[0])
+            extra_w[0] += energy_wh / problem.slot_duration_h - energy_wh / hours[0]
+    surplus_wh = np.asarray(simulation.grid_export_wh, dtype=float) + np.sum(
+        np.asarray(simulation.battery_pv_charge_wh, dtype=float), axis=0
+    )
+    net_w = mean_w - surplus_wh / hours
+    return np.where(extra_w != 0.0, np.maximum(net_w + extra_w, 0.0), mean_w)
+
+
+def battery_import_thresholds(
+    problem: PlanningProblem, plan: Plan, simulation: SimulationResult, limited: np.ndarray
+) -> list[list[Optional[float]]]:
+    """Return per battery and slot the grid import above which the battery covers the house [W].
+
+    Only for a battery whose executor applies the threshold (``StorageParams.peak_shaving``):
+    the connection limit, and in the slots of a reserve window (``reserve_slots``) the import
+    the plan expects (``planned_import_w``) plus a margin (``reserve_import_threshold_w``). What
+    the house draws beyond the plan is unplanned consumption, and the reserve is there for it.
+    The lower of both applies; None where neither does.
+
+    Three kinds of slots differ:
+
+    - Where the reserve limits a planned discharge, the margin is left out: there the battery
+      is to deliver just what the plan discharges, which is the load above the planned import.
+    - Where the plan charges the battery from the grid, the reserve sets no threshold: what the
+      house draws there may come from the grid, and an executor must not cut the charge of the
+      reserve for it.
+    - While a full charge is held (``StorageParams.full_charge_hold_slots``), the reserve sets
+      no threshold either: the battery must not discharge until the full charge is complete.
+
+    Args:
+        problem: The planning problem.
+        plan: The plan.
+        simulation: The simulation of the plan.
+        limited: ``reserve_limited_slots`` of the plan.
+    """
+    expected_w = planned_import_w(problem, plan, simulation)
+    reserved = reserve_slots(problem)
+    thresholds: list[list[Optional[float]]] = []
+    for number, unit in enumerate(problem.batteries):
+        limit = problem.grid.import_limit_w if unit.peak_shaving else None
+        row: list[Optional[float]] = []
+        for slot in range(problem.slots):
+            value = limit
+            if (
+                unit.peak_shaving
+                and reserved[number, slot]
+                and plan.battery_grid_charge[number, slot] == 0.0
+                and slot >= unit.full_charge_hold_slots
+            ):
+                delivers = (
+                    bool(limited[number, slot])
+                    and float(simulation.discharge_raw_wh[number, slot]) > 1e-6
+                )
+                reserve_w = reserve_import_threshold_w(
+                    float(expected_w[slot]), 0.0 if delivers else RESERVE_IMPORT_MARGIN_W
+                )
+                value = reserve_w if value is None else min(value, reserve_w)
+            row.append(value)
+        thresholds.append(row)
+    return thresholds
+
+
+def battery_instruction_modes(
+    task: PlanningTask, plan: Plan, index: int, limited: np.ndarray
+) -> list[tuple[str, float]]:
+    """Return the operation mode and factor per slot of a battery as its instructions carry them.
+
+    The modes of the plan (``battery_modes``), with a hold instead of "discharge for the house"
+    where the reserve limits what the battery gives the house (``reserve_limited_slots``): the
+    import threshold of the instruction then delivers the planned discharge.
+
+    Args:
+        task: The planning task.
+        plan: The plan.
+        index: Index of the battery.
+        limited: ``reserve_limited_slots`` of the plan.
+    """
+    modes: list[tuple[str, float]] = list(battery_modes(task, plan, index))
+    carries_pv_limit = task.search.pv_limitable_of(index)
+    for slot in np.flatnonzero(limited[index]):
+        modes[int(slot)] = battery_operation(
+            0.0,
+            0.0,
+            float(plan.battery_pv_charge[index, slot]),
+            0.0,
+            carries_pv_limit=carries_pv_limit,
+        )
+    return modes
+
+
+def energy_management_plan_of(
+    task: PlanningTask, plan: Plan, simulation: Optional[SimulationResult] = None
+) -> EnergyManagementPlan:
+    """Return the plan as instructions: a new one only where one of its values changes.
+
+    A battery with a reserve whose executor applies the import threshold
+    (``adapter_supports_peak_shaving``) gets, inside its reserve windows, the grid import the
+    plan expects plus a margin as that threshold (``battery_import_thresholds``; no threshold of
+    the reserve where the plan charges the battery from the grid or holds a full charge), and a
+    hold instead of "discharge for the house" where the reserve limits what the battery gives
+    the house (``battery_instruction_modes``). An executor that keeps the import at the
+    threshold then discharges what the plan discharges, stops at the reserve by itself and takes
+    from the reserve only what the house draws beyond the plan. The control values of the plan
+    and the series of the solution stay as simulated.
+
+    Args:
+        task: The planning task.
+        plan: The plan.
+        simulation: The simulation of the plan; None simulates it.
+    """
     start = task.grid.start
     interval = task.grid.interval_seconds
     result = EnergyManagementPlan(
@@ -661,36 +889,39 @@ def energy_management_plan_of(task: PlanningTask, plan: Plan) -> EnergyManagemen
         modes: list[tuple[str, float]],
         kind: type,
         pv_limits: Optional[np.ndarray] = None,
-        **fields: Optional[float],
+        thresholds: Optional[list[Optional[float]]] = None,
     ) -> None:
-        last: Optional[tuple[str, float, Optional[float]]] = None
+        last: Optional[tuple[str, float, Optional[float], Optional[float]]] = None
         for slot, (mode, factor) in enumerate(modes):
             limit = None if pv_limits is None else float(pv_limits[slot])
-            if (mode, factor, limit) != last:
-                last = (mode, factor, limit)
-                limits = {} if limit is None else {"pv_charge_limit_w": limit}
-                emit(
-                    resource,
-                    kind,
-                    start.add(seconds=interval * slot),
-                    mode,
-                    factor,
-                    **fields,
-                    **limits,
-                )
+            threshold = None if thresholds is None else thresholds[slot]
+            if (mode, factor, limit, threshold) != last:
+                last = (mode, factor, limit, threshold)
+                fields: dict[str, Optional[float]] = {}
+                if limit is not None:
+                    fields["pv_charge_limit_w"] = limit
+                if thresholds is not None:
+                    fields["peak_shaving_threshold_w"] = threshold
+                emit(resource, kind, start.add(seconds=interval * slot), mode, factor, **fields)
 
+    if simulation is None:
+        simulation = simulate(task.problem, plan)
+    limited = reserve_limited_slots(task.problem, plan, simulation)
+    import_thresholds = battery_import_thresholds(task.problem, plan, simulation, limited)
     for number, device in enumerate(task.battery_ids):
-        shaves = task.problem.batteries[number].peak_shaving
-        threshold = task.problem.grid.import_limit_w if shaves else None
-        modes = battery_modes(task, plan, number)
-        limits = pv_charge_limits_w(task, plan, number)
-        add(device, modes, FRBCInstruction, pv_limits=limits, peak_shaving_threshold_w=threshold)
+        add(
+            device,
+            battery_instruction_modes(task, plan, number, limited),
+            FRBCInstruction,
+            pv_limits=pv_charge_limits_w(task, plan, number),
+            thresholds=import_thresholds[number],
+        )
     for number, device in enumerate(task.vehicle_ids):
         add(device, vehicle_modes(plan, number), FRBCInstruction)
     for number, device in enumerate(task.appliance_ids):
         if not task.appliance_inputs:
             running = appliance_running(task, plan, number)
-            modes = [
+            modes: list[tuple[str, float]] = [
                 (ApplianceOperationMode.RUN if run else ApplianceOperationMode.OFF, 1.0)
                 for run in running
             ]
@@ -1120,7 +1351,7 @@ def build_outcome(
         # Only with a reserve, so the objective of other plans stays as it was.
         parts["reserve_penalty_eur"] = breakdown.reserve_penalty_eur
     optimization_solution = optimization_solution_of(task, plan, result, breakdown)
-    instructions = energy_management_plan_of(task, plan)
+    instructions = energy_management_plan_of(task, plan, result)
     thermal = thermal_plans_of(task, plan, result, plan_ttl_seconds)
     grid_charge_limit = {
         task.battery_ids[inverter.battery_index]: (

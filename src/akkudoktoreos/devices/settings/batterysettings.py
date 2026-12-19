@@ -385,8 +385,14 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "peak_shaving_threshold_w of its instructions. With a grid import limit, the "
                 "plan then expects that the battery, where the operation mode holds it, still "
                 "covers the import above the limit, and that its grid charging is reduced to "
-                "stay within the limit. Without a limit it changes nothing. Stationary "
-                "batteries only."
+                "stay within the limit. With a reserve ('reserve_soc_percentage'), the "
+                "instructions inside the reserve windows carry the grid import the plan "
+                "expects as the threshold (plus a margin unless the plan discharges the "
+                "battery down to its reserve; not while the plan charges it from the grid or "
+                "holds a full charge) and hold the battery where the reserve limits the "
+                "planned discharge: the reserve then covers only what the house draws beyond "
+                "the plan. Without a limit and without a reserve it changes nothing. "
+                "Stationary batteries only."
             ),
             "examples": [False, True],
         },
@@ -1305,7 +1311,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "this state of charge for the planned consumption and reaches it by each window "
                 "start, charging from the grid in the cheapest slots if needed. The battery may "
                 "still discharge into the reserve down to 'min_soc_percentage' for consumption "
-                "the forecast does not contain. Between 'min_soc_percentage' and "
+                "the forecast does not contain: with 'adapter_supports_peak_shaving' it covers "
+                "the grid import above the planned one from the reserve, otherwise a battery at "
+                "its reserve is allowed to discharge and spends the reserve on the planned "
+                "consumption as well. Between 'min_soc_percentage' and "
                 "'max_soc_percentage'; kept within the technical SOC bounds of the battery "
                 "profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value "
                 "instead. None disables the reserve in windows without a value."

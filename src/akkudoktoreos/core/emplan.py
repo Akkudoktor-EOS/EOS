@@ -1877,7 +1877,12 @@ class FRBCInstruction(BaseInstruction):
         json_schema_extra={
             "description": (
                 "Grid import power [W] the site should not exceed while this "
-                "instruction is active. Charging from the grid is reduced to stay "
+                "instruction is active: the grid import limit, or inside a reserve "
+                "window of the battery the import the plan expects (plus a margin "
+                "unless the plan discharges the battery down to its reserve; not "
+                "while the plan charges it from the grid or holds a full charge), "
+                "whichever is lower. "
+                "Charging from the grid is reduced to stay "
                 "within it, and where the operation mode holds the battery, the "
                 "battery still discharges to cover the import above it (threshold "
                 "peak shaving). Where the mode already discharges for the local "

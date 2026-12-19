@@ -98,11 +98,15 @@ charging or discharging, while 0.0 indicates no power transfer. Intermediate val
 proportionally.
 
 The optional **peak shaving threshold** (`peak_shaving_threshold_w`, W) is the grid import limit
-(`devices.grid_connection.import_limit_w`). Only the instructions of batteries with
-`adapter_supports_peak_shaving` carry it. While the instruction is active, the site should keep its
-grid import at or below the threshold: charging from the grid is reduced, and where the operation
-mode holds the battery, the battery still discharges to cover the import above the threshold.
-Otherwise it is `null`.
+(`devices.grid_connection.import_limit_w`), and inside a reserve window of the battery
+(`reserve_soc_time_windows`) the grid import the plan expects in that time step plus 300 W (without
+the 300 W in a time step in which the plan discharges the battery down to its reserve; not in a time
+step in which the plan charges the battery from the grid or holds a periodic full charge), whichever
+is lower. Only the instructions of batteries with `adapter_supports_peak_shaving` carry it. Inside a
+reserve window it changes with every time step, and an instruction without it means that no
+threshold applies. While the instruction is active, the site should keep its grid import at or below
+the threshold: charging from the grid is reduced, and where the operation mode holds the battery,
+the battery still discharges to cover the import above the threshold. Otherwise it is `null`.
 
 The optional **PV charge limit** (`pv_charge_limit_w`, W) is the power the battery charges with from
 PV surplus at most; the rest is fed in. Only the instructions of batteries with
