@@ -1,0 +1,21 @@
+---
+# Bridge network override for docker-compose.yaml
+# ----------------------------------------------
+# Runs EOS in a bridge network with port mapping instead of the host network, e.g. on
+# Docker Desktop (macOS, Windows), whose host network does not reach the local network:
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.bridge.yaml up -d
+#
+# Multicast and broadcast (e.g. LAN discovery via mDNS) do not leave the bridge network.
+# EOS listens on 8503 and 8504 inside the container; EOS_SERVER__PORT and
+# EOS_SERVER__EOSDASH_PORT in .env select the host ports.
+services:
+  eos:
+    # Docker's default bridge network. The former compose network "eos" is not created.
+    network_mode: "bridge"
+    environment:
+      - EOS_SERVER__PORT=8503
+      - EOS_SERVER__EOSDASH_PORT=8504
+    ports:
+      - "${EOS_SERVER__PORT:-8503}:8503"
+      - "${EOS_SERVER__EOSDASH_PORT:-8504}:8504"

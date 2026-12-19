@@ -258,8 +258,7 @@ interfere with the EOS server trying to start EOSdash.
 
           docker run -d \
             --name akkudoktoreos \
-            -p 8503:8503 \
-            -p 8504:8504 \
+            --network host \
             -e OPENBLAS_NUM_THREADS=1 \
             -e OMP_NUM_THREADS=1 \
             -e MKL_NUM_THREADS=1 \
@@ -272,6 +271,9 @@ interfere with the EOS server trying to start EOSdash.
             --security-opt seccomp=unconfined \
             akkudoktor-eos:latest
 ```
+
+On Linux the container uses the host network; Docker Desktop on Windows uses port mapping,
+as its host network does not reach the local network, see [Docker networking](#docker-networking).
 
 #### Step 3.3 – Manage the Container
 

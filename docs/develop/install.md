@@ -216,8 +216,7 @@ docker pull akkudoktor/eos:v<version>
 ```bash
 docker run -d \
   --name akkudoktoreos \
-  -p 8503:8503 \
-  -p 8504:8504 \
+  --network host \
   -e OPENBLAS_NUM_THREADS=1 \
   -e OMP_NUM_THREADS=1 \
   -e MKL_NUM_THREADS=1 \
@@ -230,6 +229,9 @@ docker run -d \
   --security-opt seccomp=unconfined \
   akkudoktor/eos:latest
 ```
+
+The container uses the host network (`--network host`), see
+[Docker networking](#docker-networking).
 
 ### 3) Verify the Container is Running (M3)
 
@@ -265,7 +267,7 @@ You may use either method M1 or method M2 to get the source code.
 
      .. code-block:: powershell
 
-        docker compose up --build
+        docker compose -f docker-compose.yaml -f docker-compose.bridge.yaml up --build
 
   .. tab:: Linux
 
@@ -274,6 +276,10 @@ You may use either method M1 or method M2 to get the source code.
         docker compose up --build
 
 ```
+
+`docker-compose.yaml` runs EOS in the host network (`network_mode: host`). EOS listens
+directly on the host ports `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT` from `.env`
+(8503 and 8504), see [Docker networking](#docker-networking).
 
 ### 3) Verify the Container is Running (M4)
 
@@ -298,6 +304,37 @@ Config
 
 You may edit the configuration file directly at
 `${HOME}/.local/share/net.akkudoktor.eos/config/EOS.config.json`.
+
+(docker-networking)=
+
+## Docker networking (M3/M4)
+
+The container uses the host network, so integrations that rely on multicast or broadcast reach
+the local network, e.g. LAN discovery via mDNS. With the host network:
+
+- EOS listens directly on the ports of the host. There is no port mapping: to use other
+  ports, set `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT` (in `.env` for docker compose).
+- The ports must be free on the host. EOS waits for its port, then fails to start if another
+  program keeps it.
+- EOS is reachable on all addresses of the host, not only through the published ports.
+
+Docker Desktop on macOS and Windows runs containers in a virtual machine. Its host network is
+the one of that machine (and only available if enabled in the Docker Desktop settings), so
+multicast does not reach the local network there. Use the bridge network with port mapping
+instead, and enter the address of EOS in clients by hand:
+
+- docker compose: add the override file `docker-compose.bridge.yaml`. It keeps the container
+  ports 8503 and 8504 and maps them to `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT` of
+  `.env`. `docker-compose.ps1` uses it on Windows by default (`-HostNetwork` to skip it).
+
+  ```bash
+  docker compose -f docker-compose.yaml -f docker-compose.bridge.yaml up --build
+  ```
+
+- `docker run`: replace `--network host` with `-p 8503:8503 -p 8504:8504`.
+
+The override uses Docker's default bridge network; the former compose network `eos` is not
+created anymore.
 
 ## Installation in Home Assistant (M5)
 
