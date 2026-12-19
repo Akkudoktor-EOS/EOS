@@ -781,7 +781,7 @@ class TestReserveValueSetting:
     def test_reserve_value_accepts_auto_and_prices(self, value: Any) -> None:
         OptimizationCommonSettings(penalties={"battery_reserve_value": value})
 
-    @pytest.mark.parametrize("value", [-0.1, float("nan"), float("inf"), "cheap"])
+    @pytest.mark.parametrize("value", [-0.1, float("nan"), float("inf"), "cheap", True, False])
     def test_reserve_value_rejects_negative_and_non_finite_values(self, value: Any) -> None:
         with pytest.raises(ValidationError):
             OptimizationCommonSettings(penalties={"battery_reserve_value": value})
@@ -981,6 +981,38 @@ class TestReserveObjective:
         followed.battery_discharge_limit[0, 0] = plan.battery_discharge_limit[0, 2]
         assert simulate(problem, followed).total_cost_eur == pytest.approx(0.1)
         assert simulate(problem, plan).total_cost_eur == pytest.approx(0.2)
+
+    def test_two_batteries_held_in_the_same_slot_both_keep_their_flag(self) -> None:
+        """Both at 50 % with a reserve of 50 %, 500 Wh load per slot, four slots.
+
+        Discharging either battery alone ties (lossless, terminal value = import price). On top
+        of the first battery's released slot the second one discharges nothing, as the first
+        already covers the forecast load; that is no reason to block it for unplanned load.
+        """
+        base = _problem(50.0, 500.0)
+        inverter = InverterParams(
+            10_000.0,
+            0,
+            max_ac_charge_power_w=5_000.0,
+            dc_to_ac_efficiency=1.0,
+            ac_to_dc_efficiency=1.0,
+        )
+        problem = dataclasses.replace(
+            base,
+            batteries=(base.batteries[0], base.batteries[0]),
+            inverters=(inverter, dataclasses.replace(inverter, battery_index=1)),
+        )
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[:, :] = 0.0
+        floor = _floor([(boundary, 0, 50.0) for boundary in range(5)])
+        settings = ObjectiveSettings(
+            planning_floors=(floor, floor),
+            terminal_value=TerminalValueSettings(mode="FIXED", fixed_price_per_wh=3e-4),
+        )
+        objective = Objective(problem, settings)
+        flags = reserve_discharge_allowed(problem, objective, plan, SearchSettings())
+        assert flags[0].all()
+        assert flags[1].all()
 
     def test_without_planning_floor_the_objective_is_unchanged(self) -> None:
         problem = _problem(60.0, 1000.0)
@@ -1617,6 +1649,65 @@ class TestReservePlanning:
         else:
             assert floor.groups == (0, 0)
             assert max(floor.refill_points[5:9]) == pytest.approx(0.0, abs=1e-9)
+
+    async def test_pv_another_battery_takes_first_on_the_second_day(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """As above over 48 h: a discharges for the load overnight and takes the PV again.
+
+        Windows 08-09 h and 18-19 h every day on b, PV 3.5 kW 11-15 h on both days, a at 60 %
+        first in inverter order and not switchable. In the helper simulation a must not hold its
+        charge, or it is full after day one and b would get the PV of day two as a refill that splits
+        the windows of day two into groups.
+        """
+        windows = [
+            {"start_time": "08:00", "duration": "1 hour"},
+            {"start_time": "18:00", "duration": "1 hour"},
+        ]
+        devices = {
+            "batteries": {
+                "a": {**BATTERY, "pv_charge_switchable": False},
+                "b": {
+                    **BATTERY,
+                    "reserve_mode": "planning_floor",
+                    "reserve_soc_percentage": 50,
+                    "reserve_soc_time_windows": {"windows": windows},
+                },
+            },
+            "inverters": {
+                "inverter_a": {**INVERTER, "battery_id": "a"},
+                "inverter_b": {**INVERTER, "battery_id": "b"},
+            },
+        }
+        extra = {
+            "optimization": {
+                "algorithm": "OHMRAKEL42",
+                "genetic": {
+                    "horizon_hours": 48,
+                    "tail_horizon_hours": 0,
+                    "terminal_value_mode": "FIXED",
+                    "interval_sec": 3600,
+                },
+                "penalties": {"battery_reserve_value": "auto"},
+            }
+        }
+        pv = {hour: 3500.0 for hour in range(11, 15)}
+        task = await resolve_task(
+            config_eos,
+            devices,
+            {"a": 60.0, "b": 30.0},
+            horizon=48,
+            forecasts=_forecasts(pv, _flat),
+            start=f"{DAY}T00:00:00+01:00",
+            extra=extra,
+        )
+        index = list(task.battery_ids).index("b")
+        floor = task.objective.planning_floors[index]
+        assert floor is not None and floor.count == 4
+        # 00:00 is slot 0: the PV hours are slots 11 ... 14 and 35 ... 38.
+        assert max(floor.refill_points[11:15]) == pytest.approx(0.0, abs=1e-9)
+        assert max(floor.refill_points[35:39]) == pytest.approx(0.0, abs=1e-9)
+        assert len(set(floor.groups)) == 1
 
     async def test_a_window_after_expensive_hours_buys_nothing_expensive(
         self, config_eos: ConfigEOS, fake_measurement: Any

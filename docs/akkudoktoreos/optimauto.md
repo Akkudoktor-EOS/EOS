@@ -480,11 +480,15 @@ of the day, after all planned consumption, and what is one kWh of it worth to me
   night (for example 08:00-09:00 and 12:00-13:00) therefore do not buy energy at the expensive
   price that neither of them is worth alone, and a second window does not weaken the first one.
   A window every day with a cheap night or PV in between keeps the full value each day.
-- The reserve is never bought outside those refill chances. Energy bought at the expensive price
-  before a window and used after it costs only the battery losses, so the value would make the
-  plan buy it just to hold it through the window. The reserve of each slot boundary is therefore
-  capped at the state of charge the battery reaches by holding what it has, PV surplus and grid
-  charging in the refill slots. Each battery gets its own course: other batteries that may switch
+- The reserve is capped at what the refill chances can charge. Energy bought at the expensive
+  price before a window and used after it costs only the battery losses, so the value would make
+  the plan buy it just to hold it through the window. The reserve of each slot boundary is
+  therefore capped at the state of charge the battery reaches by holding what it has, PV surplus
+  and grid charging in the refill slots. Grid charging outside the refill slots can still be
+  planned where it pays as such: a battery held at its reserve has less of its own charge for
+  later, more expensive slots, so the plan may buy more for them than without a reserve (for
+  example at 23.6 ct for slots at 30 and 34.8 ct). That energy is used in those slots, not held
+  for the reserve. Each battery gets its own course: other batteries that may switch
   their PV charge off (`pv_charge_switchable`) leave the PV to it, those that cannot keep taking it
   first. A night charge that failed is refilled in the next cheap slot,
   not at 06:00 at the day price. Grid charging that pays without the reserve (a cheaper slot
@@ -540,7 +544,10 @@ a price that no later price of the run pays for. Without
 enough spread, EOS compares the cost of storing PV surplus (lost feed-in revenue) with the cost of
 storing grid energy. It divides the feed-in tariff by the charging efficiency, the import price
 also by the AC to DC efficiency of the inverter, and uses their midpoint if PV is cheaper.
-If PV storage costs as much as grid storage or more, the value is zero. A number sets a fixed
+If PV storage costs as much as grid storage or more, the value is zero. With a flat import
+price there is no spread, so `"auto"` gives a low value (for example 0.196 EUR/kWh at 30 ct)
+and the plan uses the reserve for planned consumption like any other charge: the soft reserve then
+keeps nothing. With a flat tariff set a fixed value above the import price to keep the reserve. A number sets a fixed
 value in EUR per stored kWh, the unit of the shortfall: a slot is then a refill slot where its
 price divided by the efficiency from the grid into the battery (the AC to DC conversion of the
 inverter and charging) lies below the value. For example 0.20 EUR/kWh refills at 16.5 ct through
@@ -569,6 +576,15 @@ It stays false in the slots of a full charge hold. An executor that follows only
 discharge in such a slot. Enabling self-consumption can supply both forecast and additional load.
 The actual charge can therefore fall below the planned reserve even if the reserve setting stays
 unchanged.
+
+The column exists only in runs whose control horizon contains an occurrence of a reserve window:
+a window limited to some weekdays or months gives no column (and no Home Assistant attribute) in
+runs that do not reach it. An executor should treat a missing flag like a battery without a
+reserve. The `discharge_allowed` of the GENETIC compatibility response of `/v1/optimize` and the
+solution column `genetic_discharge_allowed_factor` do not know the soft reserve: they stay 0 in a
+slot the plan holds for it, while `<id>_discharge_allowed` is 1. An executor of a battery with
+`reserve_mode = "planning_floor"` should read `<id>_discharge_allowed`, or it blocks the battery
+where the plan would let it cover unplanned consumption. In window mode all three agree.
 
 ```json
 {

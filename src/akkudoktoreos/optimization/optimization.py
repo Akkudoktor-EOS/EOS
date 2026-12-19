@@ -278,6 +278,17 @@ class OptimizationCommonSettings(SettingsBaseModel):
         },
     )
 
+    @field_validator("penalties", mode="before")
+    @classmethod
+    def _reject_boolean_reserve_value(cls, value: Any) -> Any:
+        """Reject a boolean ``battery_reserve_value``: the field would turn true into 1.0."""
+        if isinstance(value, dict) and isinstance(value.get("battery_reserve_value"), bool):
+            raise ValueError(
+                "battery_reserve_value must be 'auto' or a price in EUR per kWh, "
+                f"not {value['battery_reserve_value']!r}."
+            )
+        return value
+
     @field_validator("penalties")
     @classmethod
     def _check_reserve_value(
