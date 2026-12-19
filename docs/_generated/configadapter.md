@@ -26,6 +26,8 @@
                "HomeAssistant"
            ],
            "homeassistant": {
+               "base_url": null,
+               "token": null,
                "config_entity_ids": null,
                "load_emr_entity_ids": null,
                "grid_export_emr_entity_ids": null,
@@ -56,6 +58,8 @@
                "HomeAssistant"
            ],
            "homeassistant": {
+               "base_url": null,
+               "token": null,
                "config_entity_ids": null,
                "load_emr_entity_ids": null,
                "grid_export_emr_entity_ids": null,
@@ -134,6 +138,7 @@ There are two URLs that are used:
 
 | Name | Type | Read-Only | Default | Description |
 | ---- | ---- | --------- | ------- | ----------- |
+| base_url | `Optional[str]` | `rw` | `None` | Base URL of the Home Assistant instance. Only required when EOS is not running as a Home Assistant add-on (no SUPERVISOR_TOKEN available), e.g. with Home Assistant Container. |
 | config_entity_ids | `Optional[dict[str, str]]` | `rw` | `None` | Mapping of EOS config keys to Home Assistant entity IDs.
 The config key has to be given by a ‘/’-separated path
 e.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh
@@ -152,6 +157,7 @@ E.g. The instruction for device id 'battery1' becomes the entity_id 'sensor.eos_
 | solution_entity_ids | `Optional[list[str]]` | `rw` | `None` | Entity IDs for optimization solution keys to be updated by EOS.
 The solution keys have to be prepended by 'sensor.eos_' to build the entity_id.
 E.g. solution key 'battery1_idle_op_mode' becomes the entity_id 'sensor.eos_battery1_idle_op_mode'. |
+| token | `Optional[str]` | `rw` | `None` | Long-lived access token for the Home Assistant instance. Only required when EOS is not running as a Home Assistant add-on. |
 :::
 <!-- pyml enable line-length -->
 
@@ -164,6 +170,8 @@ E.g. solution key 'battery1_idle_op_mode' becomes the entity_id 'sensor.eos_batt
    {
        "adapter": {
            "homeassistant": {
+               "base_url": "http://homeassistant.local:8123",
+               "token": null,
                "config_entity_ids": {
                    "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
                },
@@ -204,6 +212,8 @@ E.g. solution key 'battery1_idle_op_mode' becomes the entity_id 'sensor.eos_batt
    {
        "adapter": {
            "homeassistant": {
+               "base_url": "http://homeassistant.local:8123",
+               "token": null,
                "config_entity_ids": {
                    "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
                },

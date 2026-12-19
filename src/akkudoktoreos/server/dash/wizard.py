@@ -566,11 +566,13 @@ step.
         intro="""
 Skip this step if you do not use Home Assistant.
 
-**EOS must run as a Home Assistant add-on.** The Home Assistant adapter talks to Home
-Assistant through the API of the add-on system, with the access Home Assistant grants the
-add-on. There is no setting for an address or a token. If EOS runs somewhere else, remove
-`HomeAssistant` from `adapter.provider` and let Home Assistant send the measurements with
-`PUT /v1/measurement/value`, e.g. with a `rest_command`.
+**As a Home Assistant add-on** EOS talks to Home Assistant through the API of the add-on
+system, with the access Home Assistant grants the add-on: leave `base_url` and `token` empty.
+**If EOS runs somewhere else**, e.g. next to Home Assistant Container, set `base_url` to the
+address of Home Assistant, e.g. `http://homeassistant.local:8123`, and `token` to a long-lived
+access token (Home Assistant: *Profile → Security → Long-lived access tokens*). Instead of the
+configuration file, the token can also come from the environment variable
+`EOS_ADAPTER__HOMEASSISTANT__TOKEN`.
 
 Select `HomeAssistant` in `adapter.provider` (step **Measurements**). Before each energy
 management run EOS then **reads** from Home Assistant:
@@ -712,6 +714,8 @@ This is only the basis of a control: also decide what your inverter shall do whe
 send new instructions, e.g. because it is stopped.
 """,
         config_names=(
+            "adapter.homeassistant.base_url",
+            "adapter.homeassistant.token",
             "adapter.homeassistant.device_measurement_entity_ids",
             "adapter.homeassistant.load_emr_entity_ids",
             "adapter.homeassistant.pv_production_emr_entity_ids",
