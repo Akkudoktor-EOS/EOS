@@ -201,6 +201,29 @@ if not favicon_filepath.exists():
 hdrs = (
     *BokehJS,
     Theme.green.headers(highlightjs=True),
+    # Highlight.js creates its own copy controls after the server renders the wizard.
+    # Keep those controls in the wizard's request-local language, including after a copy.
+    Script("""
+    document.addEventListener('DOMContentLoaded', () => {
+        function localizeCopyControls() {
+            const wizard = document.getElementById('wizard');
+            if (!wizard) return;
+            wizard.querySelectorAll('.hljs-copy-button').forEach(button => {
+                const text = button.dataset.copied === 'true'
+                    ? wizard.dataset.copiedLabel : wizard.dataset.copyLabel;
+                if (text && button.textContent !== text) button.textContent = text;
+            });
+            wizard.querySelectorAll('.hljs-copy-alert').forEach(alert => {
+                if (wizard.dataset.copyAlert && alert.textContent !== wizard.dataset.copyAlert)
+                    alert.textContent = wizard.dataset.copyAlert;
+            });
+        }
+        new MutationObserver(localizeCopyControls).observe(document.body, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['data-copied']
+        });
+        localizeCopyControls();
+    });
+    """),
     # Keep the scroll position when a control on the page replaces the page content.
     # Without this the content is shorter for a moment (plots not yet rendered,
     # sections closed) and the browser clamps the scroll position to the bottom.
@@ -466,7 +489,10 @@ def get_eosdash_wizard(request: Request, data: dict):  # type: ignore
     Returns:
         Wizard: The setup wizard page component.
     """
-    return Wizard(*eos_server(), display_parameters(data, "wizard_step"))
+    parameters = display_parameters(data, "wizard_step", "wizard_language")
+    if not parameters.get("wizard_language"):
+        parameters["wizard_language"] = request.cookies.get("eos_wizard_language", "en")
+    return Wizard(*eos_server(), parameters)
 
 
 @app.post("/eosdash/wizard")

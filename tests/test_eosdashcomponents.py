@@ -9,7 +9,24 @@ from akkudoktoreos.server.dash.components import (
     Info,
     Success,
     UpdateError,
+    make_config_update_time_windows_windows_form,
 )
+from akkudoktoreos.server.dash.translation import LANGUAGE
+
+
+class TestTimeWindowLanguage:
+    """Translated labels do not change the stored numeric day or month values."""
+
+    def test_german_time_window_controls(self):
+        token = LANGUAGE.set("de")
+        try:
+            html = to_xml(make_config_update_time_windows_windows_form()("prices.windows", "[]"))
+        finally:
+            LANGUAGE.reset(token)
+        assert "0 – Montag" in html
+        assert "1 – Januar" in html
+        assert "Zeitfenster hinzufügen" in html
+        assert 'value="0"' in html
 
 
 class TestStatusMessages:
