@@ -35,6 +35,7 @@ class EnergyChartsBiddingZones(StrEnum):
     DK1 = "DK1"
     DK2 = "DK2"
     FR = "FR"
+    HR = "HR"
     HU = "HU"
     IT_North = "IT-NORTH"
     NL = "NL"
@@ -60,7 +61,7 @@ class ElecPriceEnergyChartsCommonSettings(SettingsBaseModel):
         json_schema_extra={
             "description": (
                 "Bidding Zone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', "
-                "'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'"
+                "'HR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'"
             ),
             "examples": ["AT"],
         },

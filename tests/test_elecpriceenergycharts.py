@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Event, get_ident
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 import pandas as pd
@@ -893,14 +894,20 @@ class TestElecPriceEnergyCharts:
         assert isinstance(array, np.ndarray)
         assert len(array) == provider.total_hours
 
+    @pytest.mark.parametrize("bidding_zone", ["DE-LU", "HR"])
     @patch("requests.get")
-    def test_request_forecast_url_bidding_zone_is_value(self, mock_get, provider, sample_energycharts_json):
+    def test_request_forecast_url_bidding_zone_is_value(
+        self, mock_get, provider, sample_energycharts_json, bidding_zone
+    ):
         """Test that the bidding zone in the API URL uses the enum *value* (e.g. 'DE-LU'),
         not the enum repr (e.g. 'EnergyChartsBiddingZones.DE_LU').
 
         Regression test for: bzn=EnergyChartsBiddingZones.DE_LU appearing in the URL
         instead of bzn=DE-LU, which caused a 400 Bad Request from the Energy-Charts API.
         """
+        provider.config.merge_settings_from_dict(
+            {"elecprice": {"energycharts": {"bidding_zone": bidding_zone}}}
+        )
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.content = json.dumps(sample_energycharts_json)
@@ -910,24 +917,7 @@ class TestElecPriceEnergyCharts:
 
         assert mock_get.called, "requests.get was never called"
         actual_url: str = mock_get.call_args[0][0]
-
-        # Extract the bzn= query parameter value from the URL
-        from urllib.parse import parse_qs, urlparse
-        parsed = urlparse(actual_url)
-        query_params = parse_qs(parsed.query)
-
-        assert "bzn" in query_params, f"'bzn' parameter missing from URL: {actual_url}"
-        bzn_value = query_params["bzn"][0]
-
-        # Must be the raw enum value, never contain a class name or dot notation
-        assert "." not in bzn_value, (
-            f"Bidding zone in URL looks like an enum repr: '{bzn_value}'. "
-            f"Use .value when building the URL, not str(enum)."
-        )
-        assert bzn_value == provider.config.elecprice.energycharts.bidding_zone, (
-            f"Expected bzn='{provider.config.elecprice.energycharts.bidding_zone}' "
-            f"but got bzn='{bzn_value}' in URL: {actual_url}"
-        )
+        assert parse_qs(urlparse(actual_url).query)["bzn"] == [bidding_zone]
 
     # ------------------------------------------------
     # Development Energy Charts
