@@ -191,12 +191,15 @@ class PVForecastAkkudoktorDataRecord(PVForecastDataRecord):
 
 
 class PVForecastAkkudoktor(PVForecastAkkudoktorLocal[PVForecastAkkudoktorDataRecord]):
-    """Fetch and process PV forecast data from akkudoktor.net.
+    """Compute or fetch the Akkudoktor PV forecast.
 
-    PVForecastAkkudoktor is a singleton-based class that retrieves weather forecast data
-    from the PVForecastAkkudoktor API and maps it to `PVForecastDataRecord` fields, applying
-    any necessary scaling or unit corrections. It manages the forecast over a range
-    of hours into the future and retains historical data.
+    PVForecastAkkudoktor is a singleton-based class that maps the forecast to
+    `PVForecastDataRecord` fields, applying any necessary scaling or unit corrections. It
+    manages the forecast over a range of hours into the future and retains historical data.
+
+    The forecast is computed inside EOS from Open-Meteo weather with pvlib by default
+    (`pvforecast.akkudoktor.backend = "local"`). Only with the explicit opt-in
+    `backend = "remote"` does it request the api.akkudoktor.net forecast service.
     """
 
     # overload
@@ -396,6 +399,12 @@ class PVForecastAkkudoktor(PVForecastAkkudoktorLocal[PVForecastAkkudoktorDataRec
             await self._update_local_data(force_update=force_update)
             return
 
+        logger.warning(
+            "[PVForecastAkkudoktor] Backend 'remote' uses the api.akkudoktor.net forecast "
+            "service. It is overloaded (HTTP 429/500) and rejects some orientations "
+            "(HTTP 400). Set `pvforecast.akkudoktor.backend` to 'local' (the default) to "
+            "compute the forecast inside EOS."
+        )
         akkudoktor_data = await self._run_request(self._request_forecast, force_update=force_update)
 
         # Timezone of the PV system

@@ -154,6 +154,22 @@ class ThermalZoneSettings(SettingsBaseModel):
     distribution_observer: ThermalDistributionObserverSettings | None = None
     distribution: ThermalDistributionSettings | None = None
 
+    @property
+    def measurement_keys(self) -> list[str]:
+        """The measurement keys of this zone, without duplicates."""
+        bindings = self.distribution_measurements
+        keys = [
+            self.room_temperature_measurement_key,
+            self.presence_measurement_key,
+            self.outdoor_temperature_measurement_key,
+            self.target_measurement_key,
+            bindings.air_temperature_measurement_key,
+            bindings.water_temperature_measurement_key,
+            bindings.emitter_temperature_measurement_key,
+            bindings.buffer_temperature_measurement_key,
+        ]
+        return list(dict.fromkeys(key for key in keys if key))
+
     @field_validator(
         "zone_id",
         "room_temperature_measurement_key",
@@ -294,6 +310,12 @@ class ThermalCommonSettings(SettingsBaseModel):
     presence_max_age_seconds: int = Field(
         default=90, gt=0, description="Maximum age of valid presence data in seconds."
     )
+
+    @property
+    def measurement_keys(self) -> list[str]:
+        """The measurement keys of all zones, without duplicates."""
+        keys = (key for zone in self.zones.values() for key in zone.measurement_keys)
+        return list(dict.fromkeys(keys))
 
     @field_validator(
         "plan_ttl_seconds",

@@ -54,7 +54,8 @@ acceptance; it is not another optimizer implementation.
 Do not have multiple lanes independently rewrite geneticparams.py, EMS.run or the
 same configuration structure. A tested tariff patch will be carried into the core
 port; the core port must keep its regression cases. PV keeps the public
-PVForecastAkkudoktor ID and existing remote behavior unless explicitly selected.
+PVForecastAkkudoktor ID. Its local backend is the default; the remote service is only
+used if `akkudoktor.backend = "remote"` is selected explicitly.
 Parallel preparation does not imply parallel unreviewed merges or publishing all
 branches. The JSON fix #1322 and subsequently the Optimize fix #1323 have publication
 approval. Tariff fix #1324 was subsequently authorized and published. The user then

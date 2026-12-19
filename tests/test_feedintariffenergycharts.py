@@ -673,13 +673,13 @@ class TestMirrorMarketChange:
         providers = ElecPriceEnergyCharts(), FeedInTariffEnergyCharts()
         for provider in providers:
             provider.highest_orig_datetime = None
-            object.__setattr__(provider, "_held_market", None)
-            object.__setattr__(provider, "_requested_market", None)
+            provider._held_market = None
+            provider._requested_market = None
             provider._db_reset_state()
         yield providers
         for provider in providers:
-            object.__setattr__(provider, "_held_market", None)
-            object.__setattr__(provider, "_requested_market", None)
+            provider._held_market = None
+            provider._requested_market = None
 
     async def change_zone(self, providers, config_eos) -> None:
         """Mirror German prices, then configure the French zone."""

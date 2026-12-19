@@ -97,7 +97,7 @@ requires-dist = [
     { name = "coverage", marker = "extra == 'dev'", specifier = "==7.16.2" },
     { name = "deprecated", marker = "extra == 'dev'", specifier = "==1.3.1" },
     { name = "docutils", marker = "extra == 'dev'", specifier = "==0.21.2" },
-    { name = "fastapi", extras = ["standard-no-fastapi-cloud-cli"], specifier = "==0.162.0" },
+    { name = "fastapi", extras = ["standard-no-fastapi-cloud-cli"], specifier = "==0.168.0" },
     { name = "fastapi-cli", specifier = "==0.0.34" },
     { name = "gitpython", marker = "extra == 'dev'", specifier = "==3.2.1" },
     { name = "joblib", specifier = "==1.4.2" },
@@ -108,12 +108,12 @@ requires-dist = [
     { name = "mdit-py-plugins", specifier = "==0.7.0" },
     { name = "monsterui", specifier = "==1.0.48" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.4.1" },
-    { name = "myst-parser", marker = "extra == 'dev'", specifier = "==5.1.0" },
+    { name = "myst-parser", marker = "extra == 'dev'", specifier = "==5.2.0" },
     { name = "numba", specifier = "==0.68.1" },
     { name = "numpy", specifier = "==2.4.6" },
-    { name = "numpydantic", specifier = "==2.0.0" },
+    { name = "numpydantic", specifier = "==2.0.1" },
     { name = "pandas", specifier = "==3.1.1" },
-    { name = "pandas-stubs", marker = "extra == 'dev'", specifier = "==3.0.5.260914" },
+    { name = "pandas-stubs", marker = "extra == 'dev'", specifier = "==3.1.2.261202" },
     { name = "pendulum", specifier = "==3.3.0" },
     { name = "platformdirs", specifier = "==4.14.9" },
     { name = "playwright", marker = "extra == 'dev'", specifier = "==1.65.2" },
@@ -141,7 +141,7 @@ requires-dist = [
     { name = "sphinxcontrib-mermaid", marker = "extra == 'dev'", specifier = "==2.1.1" },
     { name = "statsmodels", specifier = "==0.15.0" },
     { name = "tokenize-rt", marker = "extra == 'dev'", specifier = "==6.2.0" },
-    { name = "types-docutils", marker = "extra == 'dev'", specifier = "==0.23.0.20260923" },
+    { name = "types-docutils", marker = "extra == 'dev'", specifier = "==0.23.1.20261212" },
     { name = "types-psutil", marker = "extra == 'dev'", specifier = "==7.2.2.20261122" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = "==6.0.12.20261103" },
     { name = "types-requests", marker = "extra == 'dev'", specifier = "==2.33.0.20261030" },
@@ -926,19 +926,20 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.162.0"
+version = "0.168.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
+    { name = "anyio" },
     { name = "opentelemetry-api" },
     { name = "pydantic" },
     { name = "starlette" },
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e9/eb/2cf8c80abf09b2800aef0a83b41066fbfda8ee5495b7a08b9d1af40f7046/fastapi-0.162.0.tar.gz", hash = "sha256:6a22c1e2e6e32e0633ee7e170f00009a29b8228b16feb219ee42f32fd8d88a8f", size = 527867, upload-time = "2026-10-23T18:47:33.264Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/bd/f8baf322449c82a5482d7a14255fead0ce1f8466e7c609f905270c8a3f2c/fastapi-0.168.0.tar.gz", hash = "sha256:7f7f382445916c61eea70106ba4929099f661c17caf63f4e1d05e8013ec4e78d", size = 565019, upload-time = "2026-12-11T22:46:17.484Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b4/4f/3f2c25c9b43970b5e9a08beb5e04776247edea684ddc0930f4f02f0bb6cb/fastapi-0.162.0-py3-none-any.whl", hash = "sha256:3785963de305dd09912426cb81f2d230fce98ab3521cdfe97265c8d14983128c", size = 148912, upload-time = "2026-10-23T18:47:31.734Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl", hash = "sha256:9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98", size = 162023, upload-time = "2026-12-11T22:46:15.92Z" },
 ]
 
 [package.optional-dependencies]
@@ -1927,7 +1928,7 @@ wheels = [
 
 [[package]]
 name = "myst-parser"
-version = "5.1.0"
+version = "5.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docutils" },
@@ -1937,9 +1938,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "sphinx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/21/dc/603751677fff302f34396e206b610f556a59d7fe58b9a2145f54e96b48e8/myst_parser-5.1.0.tar.gz", hash = "sha256:ab69322dc6719dcc7f296479dbb70181b66df6ed315064f92dbc85c0e1bf2f02", size = 101182, upload-time = "2026-05-13T09:38:19.361Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/11/51/82c2dff56e171db778dc68bf8d7902fcc8ea1687b67f716baf1abb94cd6a/myst_parser-5.2.0.tar.gz", hash = "sha256:749cc02793f2be6b984b0b59b1fe33b6ed61d77644499b85db436d0d20117fa4", size = 92240, upload-time = "2026-11-10T19:52:29.176Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/09/dc/f3dfb7488b770f3f67e6545085bf2abea5172e88f57b8ad25ef860ca704c/myst_parser-5.1.0-py3-none-any.whl", hash = "sha256:9c91c52b3cdb4d94a6506e4fab4e2f296c7623a0da0dcbe6de1565c3dad67a8a", size = 85817, upload-time = "2026-05-13T09:38:17.904Z" },
+    { url = "https://files.pythonhosted.org/packages/71/6e/d6b49e7311da9b679ae0494bddb34fb2ffe3c6fe61b4f7cf58c06913a28d/myst_parser-5.2.0-py3-none-any.whl", hash = "sha256:517c91da81e6898c6aaa223c236f384e6f5cc5d14ab7df38b11164862c1b6e1a", size = 103281, upload-time = "2026-11-10T19:52:27.823Z" },
 ]
 
 [[package]]
@@ -2092,15 +2093,15 @@ wheels = [
 
 [[package]]
 name = "numpydantic"
-version = "2.0.0"
+version = "2.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9e/58/2e793ce9251635a1bef0e710d6d4edc942e8a8fee87101efdc7bce2d2293/numpydantic-2.0.0.tar.gz", hash = "sha256:453f79b6baa99ee7da9c93e5ca8ae3d27ec50f047017cd55837f0756f512165e", size = 121478, upload-time = "2026-11-06T01:35:51.815Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/2f/9ffc1485b32f44d080e3d33a029fa050a42f6f160d9cc209ebe203c9ebb6/numpydantic-2.0.1.tar.gz", hash = "sha256:94dbfc95e13100fe7e57bf920ef8924265f0b1c133167c6993151ba2c9e6fdf7", size = 121486, upload-time = "2026-12-01T00:27:09.181Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/4f/d94494727776a175def405c558b6fbaa1d66f0628df88c4aadaa10abd35f/numpydantic-2.0.0-py3-none-any.whl", hash = "sha256:244453a66fd138e0cceaac123edb6041be6d3b6a50ddcdb3b7b87de333860b03", size = 89063, upload-time = "2026-11-06T01:35:50.473Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/d7/2ac8f3ddaffbf46cce587631b8c76115e385815154e028722456c3fd3018/numpydantic-2.0.1-py3-none-any.whl", hash = "sha256:12956f543bea6bc1017c03159486a7f0414c4491208c6c98d4c9ae48267b7893", size = 89064, upload-time = "2026-12-01T00:27:07.967Z" },
 ]
 
 [[package]]
@@ -2323,14 +2324,14 @@ wheels = [
 
 [[package]]
 name = "pandas-stubs"
-version = "3.0.5.260914"
+version = "3.1.2.261202"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c1/93/8948ae6c1e1e3d6833596fd266f7be2d27c1451b8be094975ad42c5e842e/pandas_stubs-3.0.5.260914.tar.gz", hash = "sha256:3f6fc1f147f68fd89c007105e7c94a948acb4ecd7eb20dc1c02e153c4ed5c250", size = 117622, upload-time = "2026-09-14T16:42:35.065Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b0/31/dcfb313334a0f528a40ae33db05ddb2b5e5eb55002f2393418fb5dd3868a/pandas_stubs-3.1.2.261202.tar.gz", hash = "sha256:56bcb00b225e9226d7541b0db94f6644af1874a7b520624f038725e919f8eb49", size = 123201, upload-time = "2026-12-02T23:34:18.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9a/cb/5ad79e02a556cc23fed5816de0109fa8af660c66cfa5f4af74c3e8d4cd26/pandas_stubs-3.0.5.260914-py3-none-any.whl", hash = "sha256:39a1300c5c5c55fdf609e3476805decce5d5015539a4dcb683449f8feaeee2fb", size = 177344, upload-time = "2026-09-14T16:42:33.771Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/b7/dd19b78bd7425b317571f01b3beb154dfbe492b92b41dfac17863c989a34/pandas_stubs-3.1.2.261202-py3-none-any.whl", hash = "sha256:062b0a108edc34b058e05b0cd3a6a9ee5d61be2648574b7d9ab4ebf546dffec5", size = 182517, upload-time = "2026-12-02T23:34:17.422Z" },
 ]
 
 [[package]]
@@ -3677,11 +3678,11 @@ wheels = [
 
 [[package]]
 name = "types-docutils"
-version = "0.23.0.20260923"
+version = "0.23.1.20261212"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/00/ff/e5c4e5383a226703fc81e3e53bb2072526ec4b7e834eeb7146ea674192ed/types_docutils-0.23.0.20260923.tar.gz", hash = "sha256:486d9054ea84410cc201a30c15759077a5f32234247cfc08aa7290ff2509f770", size = 58327, upload-time = "2026-09-23T06:51:56.366Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9b/17/fea43e8d87de90cd91263bde2b2a063052fcb6e7b44d818d4e4f181df2fc/types_docutils-0.23.1.20261212.tar.gz", hash = "sha256:fe4419dd46dd6887ee2c4e9f2aee4fcfb50c02a90dafc5aa0e8ba3dcfa0d183f", size = 59115, upload-time = "2026-12-12T16:10:14.125Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3b/43/b39c0af29de3b02bcf6194a3d6675685d2d7b8b336a31af4525bc0022c4b/types_docutils-0.23.0.20260923-py3-none-any.whl", hash = "sha256:62851b429db623e36853a4a189ce15a846e0636fe090c135d6dc5dd4f9108ef5", size = 92174, upload-time = "2026-09-23T06:51:54.908Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/5e/15ba0116bcafeaa5836c9af23eabc3f344b2b375b6abf06fc2c3d0551d60/types_docutils-0.23.1.20261212-py3-none-any.whl", hash = "sha256:51200f0f2212509fd6d72c2036ef263f90a8d347817f94388b8e962148651e0f", size = 92211, upload-time = "2026-12-12T16:10:13.026Z" },
 ]
 
 [[package]]

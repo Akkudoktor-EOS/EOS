@@ -183,10 +183,13 @@ class TestDataProvider:
         """Test the `update` method with default parameters."""
         ems_eos = get_ems()
 
-        ems_eos.set_start_datetime(sample_start_datetime)
+        # The start is rounded down to the slot in local time: 12:00 UTC is 17:45 in
+        # Asia/Kathmandu and starts the 17:00 slot there.
+        start = ems_eos.set_start_datetime(sample_start_datetime, interval_seconds=3600)
         await provider.update_data()
 
-        assert provider.ems_start_datetime == sample_start_datetime
+        assert provider.ems_start_datetime == start
+        assert start <= sample_start_datetime < start.add(hours=1)
 
     async def test_update_method_force_enable(self, provider, monkeypatch):
         """Test that `update` executes when `force_enable` is True, even if `enabled` is False."""

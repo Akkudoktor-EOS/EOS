@@ -353,7 +353,10 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
         config = result.json()
     except requests.exceptions.HTTPError as e:
         config = {}
-        detail = result.json()["detail"]
+        try:
+            detail = result.json().get("detail", result.text)
+        except (ValueError, AttributeError):
+            detail = result.text
         warning_msg = f"Can not retrieve configuration from {server}: {e}, {detail}"
         logger.warning(warning_msg)
 

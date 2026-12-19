@@ -49,7 +49,11 @@ def local_trend_features(
     recent = (
         history[
             (available <= cutoff)
-            & (history.index + pd.Timedelta(minutes=reference_interval_minutes) <= cutoff)
+            & (
+                cast(pd.DatetimeIndex, history.index)
+                + pd.Timedelta(minutes=reference_interval_minutes)
+                <= cutoff
+            )
             & (history.index >= cutoff - pd.Timedelta(hours=2))
         ]
         .sort_index()

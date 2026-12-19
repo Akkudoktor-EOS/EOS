@@ -117,8 +117,11 @@ class TestHistoricalSolutionGet:
         response = client.get(f"{BASE}/GENETIC0")
         assert response.status_code == 200, response.text
         hourly = response.json()
-        assert len(quarters["result"]["load_wh_per_hour"]) == 16
-        assert hourly["result"]["load_wh_per_hour"] == [1200] * 4
+        # The input forecast excludes the idle generic hybrid inverter (13 W).
+        assert quarters["parameters"]["ems"]["total_load"][:16] == [300] * 16
+        assert quarters["result"]["load_wh_per_hour"] == [300 + 13 / 4] * 16
+        assert hourly["result"]["load_wh_per_hour"] == [1200 + 13] * 4
+        assert hourly["result"]["grid_consumption_wh_per_hour"] == [1200 + 13] * 4
         assert hourly["result"]["total_costs"] == pytest.approx(quarters["result"]["total_costs"])
         assert hourly["result"]["costs_per_hour"] == pytest.approx(
             [

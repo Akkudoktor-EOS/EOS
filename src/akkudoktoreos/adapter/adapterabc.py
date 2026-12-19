@@ -16,10 +16,33 @@ from akkudoktoreos.core.coreabc import (
     SingletonMixin,
     StartMixin,
 )
+from akkudoktoreos.core.emplan import DDBCInstruction, FRBCInstruction
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
 )
+
+
+def instruction_payload(instruction: Any) -> Optional[tuple[str, dict[str, float]]]:
+    """Return the operation mode and the control values an adapter sends for an instruction.
+
+    Args:
+        instruction: An active instruction of the energy management plan.
+
+    Returns:
+        ``(operation_mode_id, values)`` with ``values["operation_mode_factor"]`` and, for a
+        battery with a peak shaving threshold, ``values["peak_shaving_threshold_w"]``.
+        None for other instruction types, which the adapters do not send.
+    """
+    if not isinstance(instruction, (DDBCInstruction, FRBCInstruction)):
+        return None
+    values = {"operation_mode_factor": instruction.operation_mode_factor}
+    if (
+        isinstance(instruction, FRBCInstruction)
+        and instruction.peak_shaving_threshold_w is not None
+    ):
+        values["peak_shaving_threshold_w"] = instruction.peak_shaving_threshold_w
+    return instruction.operation_mode_id, values
 
 
 class AdapterProvider(SingletonMixin, ConfigMixin, MeasurementMixin, StartMixin, PydanticBaseModel):

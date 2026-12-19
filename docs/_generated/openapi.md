@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.0.dev2612142138498925`
+**Version**: `v0.4.1.dev2612161731263021`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -578,6 +578,35 @@ Save the current configuration to the EOS configuration file.
 
 Returns:
     configuration (ConfigEOS): The current configuration that was saved.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## GET /v1/config/readiness
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_readiness_get_v1_config_readiness_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_readiness_get_v1_config_readiness_get)
+<!-- pyml enable line-length -->
+
+Fastapi Config Readiness Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Report what EOS still needs before it can predict and optimize.
+
+The setup wizard of EOSdash shows the same result. Each area (location, horizon, pv,
+weather, prices, load, devices, measurements, homeassistant) lists what is still to do,
+one sentence each; an empty list means the area is done.
+
+Returns:
+    readiness (ConfigReadiness): What is still to do, by area.
 """
 ```
 <!-- pyml enable line-length -->

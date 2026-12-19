@@ -14,6 +14,8 @@ from akkudoktoreos.utils.datetimeutil import DateTime, to_duration
 if TYPE_CHECKING:
     from akkudoktoreos.measurement.measurement import MeasurementChannelSettings
 
+_EnergySegment = tuple[float, float, float | None, float | None, str, str | None]
+
 
 @dataclass(frozen=True)
 class EnergyInterval:
@@ -130,20 +132,30 @@ def energy_intervals(
     if right <= left or type(interval_seconds) is not int or interval_seconds <= 0:
         raise ValueError("Require end > start and positive integer interval_seconds.")
     points = sorted(((_timestamp(t), v) for t, v in samples), key=lambda point: point[0])
+    quality = quality or {}
+    segments = _energy_segments(points, channel, quality)
+    return _integrate_energy_segments(segments, channel, left, right, interval_seconds, quality)
+
+
+def _energy_segments(
+    points: list[tuple[float, float | None]],
+    channel: "MeasurementChannelSettings",
+    quality: dict[float, SampleQuality],
+) -> list[_EnergySegment]:
     if any(a[0] == b[0] for a, b in zip(points, points[1:])):
         raise ValueError("Duplicate sample timestamps must be resolved before conversion.")
     scale = 1000 if channel.unit in ("kW", "kWh") else 1
-    quality = quality or {}
+    default_quality = SampleQuality()
 
     def sample_quality(time: float) -> SampleQuality:
-        return quality.get(time, SampleQuality())
+        return quality.get(time, default_quality)
 
     def number(value: float | None, sample: SampleQuality) -> float | None:
         reading = valid_reading(value, sample)
         return None if reading is None else reading * scale
 
     # Segment: start, end, start/end power in W, method, error flag.
-    segments = []
+    segments: list[_EnergySegment] = []
     if channel.quantity == "interval_energy":
         duration = channel.interval_seconds
         if duration is None:
@@ -191,6 +203,22 @@ def energy_intervals(
                 pa = va
                 pb = vb if channel.integration_method == "linear" else va
             segments.append((a, b, pa, pb, method, flag))
+
+    return segments
+
+
+def _integrate_energy_segments(
+    segments: list[_EnergySegment],
+    channel: "MeasurementChannelSettings",
+    left: float,
+    right: float,
+    interval_seconds: int,
+    quality: dict[float, SampleQuality],
+) -> list[EnergyInterval]:
+    default_quality = SampleQuality()
+
+    def sample_quality(time: float) -> SampleQuality:
+        return quality.get(time, default_quality)
 
     result = []
     slot = left
