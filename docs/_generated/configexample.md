@@ -111,7 +111,7 @@
                    "device_id": "ev0",
                    "capacity_estimation": null,
                    "capacity_estimate": null,
-                   "battery_profile": "generic-lfp",
+                   "battery_profile": "generic-ev",
                    "profile_adjustment": {
                        "nominal_capacity_wh": 60000,
                        "max_charge_power_w": null,
