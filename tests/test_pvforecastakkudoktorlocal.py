@@ -16,6 +16,7 @@ from akkudoktoreos.core.coreabc import get_ems, get_measurement, get_prediction
 from akkudoktoreos.measurement import energy
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
 from akkudoktoreos.optimization.forecast import bounded_forecast_array
+from akkudoktoreos.prediction.predictionabc import REQUEST_CACHE_TTL
 from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
 from akkudoktoreos.prediction.pvforecastakkudoktorlocal import (
     PVForecastAkkudoktorLocal,
@@ -718,6 +719,45 @@ def test_weather_request_cache_follows_the_configuration(pvforecast_instance, mo
         pvforecast_instance._request_local_forecast()
 
     assert sent == [(2, LATITUDE), (30, LATITUDE), (30, 48.14)]
+
+
+class TestHorizonDays:
+    """Forecast days requested from Open-Meteo when `forecast_days` is not set."""
+
+    @pytest.mark.parametrize(
+        ("hours", "resolution_minutes"),
+        # Multiples of 24 h and the hours just below them, where the day count rounds up.
+        [(24, 15), (46, 15), (47, 15), (72, 15), (96, 15), (22, 60), (47, 60), (48, 60)],
+    )
+    def test_response_cached_before_utc_midnight_covers_the_horizon(
+        self, pvforecast_instance, hours, resolution_minutes
+    ):
+        """A response fetched just before UTC midnight still covers the horizon when reused.
+
+        Open-Meteo answers whole UTC days from the request day on, the last interval is
+        dropped by `shift_to_interval_start`, and the response is reused for
+        `REQUEST_CACHE_TTL`. For example with `prediction.hours` 72 the runs in the hour after
+        midnight used to miss the last interval ("Missing or invalid PV within the control
+        horizon").
+        """
+        pvforecast_instance.config.merge_settings_from_dict(
+            {
+                "prediction": {"hours": hours},
+                "pvforecast": {"akkudoktor": {"resolution_minutes": resolution_minutes}},
+            }
+        )
+        forecast_days, _ = pvforecast_instance._horizon_days()
+
+        # Open-Meteo is asked for UTC days, so the day boundary is UTC midnight.
+        requested = to_datetime("2026-12-18T23:59:00+00:00", in_timezone="UTC")
+        covered_until = (
+            requested.start_of("day")
+            .add(days=forecast_days)
+            .subtract(minutes=resolution_minutes)
+        )
+        last_reuse = requested + to_duration(REQUEST_CACHE_TTL)
+
+        assert compare_datetimes(covered_until, last_reuse.add(hours=hours)).ge
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A
   provider that is set and delivers no values still stops the planning.
 
+### Forecasts and measurements
+
+- **Local PV forecast around UTC midnight.** With `pvforecast.akkudoktor.forecast_days` left empty,
+  the local Akkudoktor PV forecast requests enough days to cover `prediction.hours` also with a
+  response fetched shortly before UTC midnight and reused from the cache for up to an hour. Before,
+  for example with `prediction.hours` 72, the energy management runs in the following hour could
+  miss the last interval of the horizon and failed with "Missing or invalid PV within the control
+  horizon" when `optimization.horizon_hours` equals `prediction.hours`
+  ([#1763](https://github.com/Akkudoktor-EOS/EOS/issues/1763)).
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an
