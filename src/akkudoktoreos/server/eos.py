@@ -2624,6 +2624,8 @@ async def fastapi_pvforecast() -> ForecastResponse:
     in 1-hour intervals. If no forecast values are available the missing ones
     at the start of the series are filled with the first available forecast value.
 
+    The status is 503 if EOS has no PV forecast for today and tomorrow.
+
     Note:
         Set PVForecastAkkudoktor as provider, then update data with
         '/v1/prediction/update'
@@ -2645,6 +2647,15 @@ async def fastapi_pvforecast() -> ForecastResponse:
         boundary="context",
     )
     ac_power_list = ac_power_array.tolist()
+    if None in ac_power_list:
+        raise EOSProblem(
+            status=503,
+            title="PV forecast prediction failed",
+            detail=(
+                "EOS has no PV forecast for today and tomorrow. "
+                "Check the PV forecast configuration and the EOS log."
+            ),
+        )
     temp_air_array = await provider.key_to_array(
         key="pvforecastakkudoktor_temp_air",
         start_datetime=start_datetime,

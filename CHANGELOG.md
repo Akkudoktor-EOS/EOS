@@ -17,6 +17,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   provider (`pvforecast.adaptive.forecast_days`) is fixed as well
   ([#1763](https://github.com/Akkudoktor-EOS/EOS/issues/1763)).
 
+### REST API and EOSdash
+
+- `GET /pvforecast` answers 503 with the problem `PV forecast prediction failed` when EOS has no
+  PV forecast, for example on a fresh instance without PV planes. The answer names no cause. The log
+  names it with one traceback.
+
 ## 0.4.2
 
 ### Features

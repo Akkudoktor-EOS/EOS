@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612191950731759`
+**Version**: `v0.4.2.dev2612200397185887`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -170,6 +170,8 @@ Endpoint to handle PV forecast prediction.
 PVForecast starts at 00.00.00 today and is provided for 48 hours
 in 1-hour intervals. If no forecast values are available the missing ones
 at the start of the series are filled with the first available forecast value.
+
+The status is 503 if EOS has no PV forecast for today and tomorrow.
 
 Note:
     Set PVForecastAkkudoktor as provider, then update data with
