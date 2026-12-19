@@ -203,10 +203,11 @@ This method is recommended for easy deployment and containerized environments.
 docker pull akkudoktor/eos:latest
 ```
 
-For a specific version:
+`latest` follows the `main` branch, so it is the current development state. For a release,
+pull its version tag. Release tags have no leading `v`, e.g. `0.4.1`:
 
 ```bash
-docker pull akkudoktor/eos:v<version>
+docker pull akkudoktor/eos:<version>
 ```
 
 ### 2) Run the Container (M3)
