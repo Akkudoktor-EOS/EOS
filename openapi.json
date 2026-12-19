@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612171959287206"
+    "version": "v0.4.1.dev2612191459243570"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -3113,6 +3113,68 @@
                   "type": "array",
                   "items": {},
                   "title": "Response Fastapi Prediction List Get V1 Prediction List Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prediction/overview": {
+      "get": {
+        "tags": [
+          "prediction"
+        ],
+        "summary": "Fastapi Prediction Overview Get",
+        "description": "Get forecasts, measurements and the plan, prepared for an overview of the coming days.\n\nOne read-only answer for a forecast page: the forecasts of PV, load, price and weather with\nthe measurements next to them, how far the forecasts were off on the past days, and the plan\nof the latest optimization for the batteries and heat sources. Series are lists of\n``[unix time in milliseconds, value]``; a time is the start of its interval.\n\nEvery name comes from the configuration: the meters from ``measurement.*_emr_keys``, the\nbatteries and heat sources from ``devices``, the zones from ``thermal``. A section without\ndata is ``null``: no heat section without a heat source, no learning without adaptive PV, no\nprice band without quantiles, no accuracy without measurements. The list ``notes`` says why a\nsection is missing or incomplete (``not_configured``, ``no_data``, ``no_plan``,\n``measurement_not_configured``, ``no_measurements``, and the heat plan warnings of the last\nrun). The heat section carries the running and the next stored absence while the presence\nforecast is in use.\n\nArgs:\n    past_days (int): Local days before today. Defaults to 7.\n    future_days (int): Local days after today. Defaults to 3.\n\nReturns:\n    PredictionOverview: The sections that have data.",
+        "operationId": "fastapi_prediction_overview_get_v1_prediction_overview_get",
+        "parameters": [
+          {
+            "name": "past_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 14,
+              "minimum": 1,
+              "description": "Local days before today that are shown and compared.",
+              "default": 7,
+              "title": "Past Days"
+            },
+            "description": "Local days before today that are shown and compared."
+          },
+          {
+            "name": "future_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 7,
+              "minimum": 1,
+              "description": "Local days after today that are shown.",
+              "default": 3,
+              "title": "Future Days"
+            },
+            "description": "Local days after today that are shown."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionOverview"
                 }
               }
             }
@@ -17967,6 +18029,300 @@
         "title": "PowerValue",
         "description": "Represents a specific power value measurement with its associated commodity quantity.\n\nThis class links a numerical power value to a specific type of power quantity (such as\nactive power, reactive power, etc.) and its unit of measurement."
       },
+      "PredictionAbsence": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Id of the absence."
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label",
+            "description": "Name given to the absence."
+          },
+          "start": {
+            "type": "integer",
+            "title": "Start",
+            "description": "Start of the absence [unix ms]."
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End",
+            "description": "End of the absence [unix ms]; missing until back home."
+          },
+          "zone_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Zone Ids",
+            "description": "Thermal zones concerned; empty means all."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "start"
+        ],
+        "title": "PredictionAbsence",
+        "description": "One stored absence of the residents."
+      },
+      "PredictionAbsences": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAbsence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absence that is running now."
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAbsence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next absence that has not started."
+          }
+        },
+        "type": "object",
+        "title": "PredictionAbsences",
+        "description": "The stored absences that matter now: the running one and the next one."
+      },
+      "PredictionAccuracy": {
+        "properties": {
+          "mean_abs_error": {
+            "type": "number",
+            "title": "Mean Abs Error",
+            "description": "Mean absolute error per hour, in the unit of the series."
+          },
+          "bias": {
+            "type": "number",
+            "title": "Bias",
+            "description": "Mean error per hour: forecast minus measurement; positive means too high."
+          },
+          "samples": {
+            "type": "integer",
+            "title": "Samples",
+            "description": "Number of hours compared."
+          },
+          "mean_measured": {
+            "type": "number",
+            "title": "Mean Measured",
+            "description": "Mean of the measured values of these hours."
+          }
+        },
+        "type": "object",
+        "required": [
+          "mean_abs_error",
+          "bias",
+          "samples",
+          "mean_measured"
+        ],
+        "title": "PredictionAccuracy",
+        "description": "How far a forecast was off from the measurement, hour by hour."
+      },
+      "PredictionBattery": {
+        "properties": {
+          "battery_id": {
+            "type": "string",
+            "title": "Battery Id",
+            "description": "Device id in the EOS configuration."
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured",
+            "description": "Measured charge level [%]."
+          },
+          "planned": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned",
+            "description": "Planned charge level [%]."
+          },
+          "modes": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modes",
+            "description": "Planned operation mode per slot: [unix ms, mode], e.g. forced_charge."
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current",
+            "description": "Latest measured charge level [%]."
+          },
+          "min_soc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Soc",
+            "description": "Configured minimum charge level [%]."
+          },
+          "max_soc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Soc",
+            "description": "Configured maximum charge level [%]."
+          },
+          "grid_charge_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Charge From",
+            "description": "First planned slot of charging from the grid [unix ms]."
+          },
+          "grid_charge_until": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Charge Until",
+            "description": "End of the last planned slot of charging from the grid [unix ms]."
+          }
+        },
+        "type": "object",
+        "required": [
+          "battery_id"
+        ],
+        "title": "PredictionBattery",
+        "description": "Charge level of one battery, measured and planned."
+      },
+      "PredictionBatteryPlan": {
+        "properties": {
+          "batteries": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionBattery"
+            },
+            "type": "array",
+            "title": "Batteries",
+            "description": "One entry per configured battery."
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionPlan"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest optimization; missing before the first run."
+          }
+        },
+        "type": "object",
+        "required": [
+          "batteries"
+        ],
+        "title": "PredictionBatteryPlan",
+        "description": "Batteries and the plan they follow."
+      },
       "PredictionCommonSettings": {
         "properties": {
           "hours": {
@@ -18001,6 +18357,1335 @@
         "type": "object",
         "title": "PredictionCommonSettings",
         "description": "General Prediction Configuration."
+      },
+      "PredictionDayComparison": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day",
+            "description": "Start of the local day [unix ms]."
+          },
+          "pv": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionDayEnergyComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pv_without_learning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionDayEnergyComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionDayEnergyComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionDayTemperatureComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "day"
+        ],
+        "title": "PredictionDayComparison",
+        "description": "How well the forecasts matched on one past day (today only up to now)."
+      },
+      "PredictionDayEnergy": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day",
+            "description": "Start of the local day [unix ms]."
+          },
+          "forecast_kwh": {
+            "type": "number",
+            "title": "Forecast Kwh",
+            "description": "Forecast energy of the day [kWh]."
+          },
+          "without_learning_kwh": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Learning Kwh",
+            "description": "Forecast energy without adaptive learning [kWh]."
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "True if the forecast covers every hour of the day."
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "forecast_kwh",
+          "complete"
+        ],
+        "title": "PredictionDayEnergy",
+        "description": "Forecast energy of one local day."
+      },
+      "PredictionDayEnergyComparison": {
+        "properties": {
+          "forecast_kwh": {
+            "type": "number",
+            "title": "Forecast Kwh",
+            "description": "Forecast energy of the compared hours [kWh]."
+          },
+          "measured_kwh": {
+            "type": "number",
+            "title": "Measured Kwh",
+            "description": "Measured energy of the compared hours [kWh]."
+          },
+          "mean_abs_error_w": {
+            "type": "number",
+            "title": "Mean Abs Error W",
+            "description": "Mean absolute error per hour [W]."
+          },
+          "bias_w": {
+            "type": "number",
+            "title": "Bias W",
+            "description": "Mean error per hour: forecast minus measurement [W]."
+          },
+          "samples": {
+            "type": "integer",
+            "title": "Samples",
+            "description": "Hours compared."
+          }
+        },
+        "type": "object",
+        "required": [
+          "forecast_kwh",
+          "measured_kwh",
+          "mean_abs_error_w",
+          "bias_w",
+          "samples"
+        ],
+        "title": "PredictionDayEnergyComparison",
+        "description": "Forecast against measurement for the hours of one day with both values."
+      },
+      "PredictionDayTemperatureComparison": {
+        "properties": {
+          "mean_abs_error_k": {
+            "type": "number",
+            "title": "Mean Abs Error K",
+            "description": "Mean absolute error per hour [K]."
+          },
+          "bias_k": {
+            "type": "number",
+            "title": "Bias K",
+            "description": "Mean error per hour: forecast minus measurement [K]."
+          },
+          "samples": {
+            "type": "integer",
+            "title": "Samples",
+            "description": "Hours compared."
+          }
+        },
+        "type": "object",
+        "required": [
+          "mean_abs_error_k",
+          "bias_k",
+          "samples"
+        ],
+        "title": "PredictionDayTemperatureComparison",
+        "description": "Temperature forecast against measurement for one day."
+      },
+      "PredictionHeat": {
+        "properties": {
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionHeatZone"
+            },
+            "type": "array",
+            "title": "Zones",
+            "description": "One entry per planned zone; empty when the last run planned no heat."
+          },
+          "absences": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAbsences"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored absences; missing unless the presence forecast is in use."
+          }
+        },
+        "type": "object",
+        "required": [
+          "zones"
+        ],
+        "title": "PredictionHeat",
+        "description": "Heat of the heat sources in ``devices``; ``zones`` is empty when the last run planned none."
+      },
+      "PredictionHeatZone": {
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "title": "Zone Id",
+            "description": "Thermal zone id."
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id",
+            "description": "Heat source id, if known."
+          },
+          "room_measured": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Measured",
+            "description": "Measured room temperature [\u00b0C]."
+          },
+          "room_target": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Room Target",
+            "description": "Planned room temperature per slot [\u00b0C]."
+          },
+          "power_planned": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Planned",
+            "description": "Planned electric power of the heat source [W]."
+          },
+          "power_measured": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Measured",
+            "description": "Measured electric power of the heat source [W]."
+          },
+          "presence": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence",
+            "description": "Probability that someone is there [%]."
+          },
+          "defrost": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defrost",
+            "description": "Defrost per slot: [unix ms, probability [%], extra electric power [W]]."
+          }
+        },
+        "type": "object",
+        "required": [
+          "zone_id",
+          "room_target"
+        ],
+        "title": "PredictionHeatZone",
+        "description": "One thermal zone with the heat source that heats it."
+      },
+      "PredictionLoad": {
+        "properties": {
+          "forecast": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Forecast",
+            "description": "Forecast load power [W]."
+          },
+          "band": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band",
+            "description": "Usual spread of the load: [unix ms, low, high] [W], from the standard deviation."
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured",
+            "description": "Measured mean power per hour [W], from the load meters."
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionDayEnergy"
+            },
+            "type": "array",
+            "title": "Daily",
+            "description": "Forecast energy per day from today on."
+          },
+          "measured_today_kwh": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Today Kwh",
+            "description": "Measured energy of today so far [kWh]."
+          },
+          "accuracy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAccuracy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Forecast against measurement on the past days [W]."
+          }
+        },
+        "type": "object",
+        "required": [
+          "forecast",
+          "daily"
+        ],
+        "title": "PredictionLoad",
+        "description": "Load power forecast and measurement."
+      },
+      "PredictionNote": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "title": "Section",
+            "description": "Part the note is about: pv, load, price, battery, weather, heat or days."
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Stable identifier of the reason."
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Cause in plain words, from EOS."
+          }
+        },
+        "type": "object",
+        "required": [
+          "section",
+          "code"
+        ],
+        "title": "PredictionNote",
+        "description": "Why a part of the overview is missing or incomplete.\n\n``code`` is stable: ``not_configured`` (EOS has nothing set up for the section),\n``no_data`` (set up, but no data yet), ``no_plan`` (no optimization run with a plan yet),\n``measurement_not_configured`` (no meter in the configuration), ``no_measurements`` (meters\nconfigured, but no readings), and the heat plan codes of the last run ``thermal_not_planned``,\n``thermal_heat_plan_failed`` and ``thermal_protection_violated``."
+      },
+      "PredictionOverview": {
+        "properties": {
+          "generated_at": {
+            "type": "integer",
+            "title": "Generated At",
+            "description": "Time of this answer [unix ms]."
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone",
+            "description": "Time zone of the location; days start at its midnight."
+          },
+          "start": {
+            "type": "integer",
+            "title": "Start",
+            "description": "Start of the window [unix ms]."
+          },
+          "end": {
+            "type": "integer",
+            "title": "End",
+            "description": "End of the window [unix ms]."
+          },
+          "today": {
+            "type": "integer",
+            "title": "Today",
+            "description": "Start of today [unix ms]."
+          },
+          "pv": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionPV"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionLoad"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionPrice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "battery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionBatteryPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weather": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionWeather"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionHeat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionDayComparison"
+            },
+            "type": "array",
+            "title": "Days",
+            "description": "Accuracy per past day, oldest first."
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionNote"
+            },
+            "type": "array",
+            "title": "Notes",
+            "description": "Why a section is missing or incomplete, so a page can say it in one line."
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "timezone",
+          "start",
+          "end",
+          "today"
+        ],
+        "title": "PredictionOverview",
+        "description": "Forecasts, measurements and plans of the past and coming days."
+      },
+      "PredictionPV": {
+        "properties": {
+          "forecast": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Forecast",
+            "description": "Forecast AC power [W]."
+          },
+          "forecast_without_learning": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Without Learning",
+            "description": "Forecast AC power without adaptive learning [W]."
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured",
+            "description": "Measured mean power per hour [W], from the PV meters."
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionDayEnergy"
+            },
+            "type": "array",
+            "title": "Daily",
+            "description": "Forecast energy per day from today on."
+          },
+          "measured_today_kwh": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Today Kwh",
+            "description": "Measured energy of today so far [kWh]."
+          },
+          "accuracy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAccuracy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Forecast against measurement on the past days [W]."
+          },
+          "accuracy_without_learning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAccuracy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same for the forecast without learning [W]."
+          },
+          "learning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionPVLearning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Adaptive learning, only with that provider."
+          }
+        },
+        "type": "object",
+        "required": [
+          "forecast",
+          "daily"
+        ],
+        "title": "PredictionPV",
+        "description": "PV power forecast and measurement."
+      },
+      "PredictionPVFactor": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the plane, else its measurement key."
+          },
+          "gain": {
+            "type": "number",
+            "title": "Gain",
+            "description": "Learned factor; 1.0 means the weather forecast fits."
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days",
+            "description": "Days of training."
+          },
+          "curtailed": {
+            "type": "boolean",
+            "title": "Curtailed",
+            "description": "Curtailment is possible for this string."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "gain",
+          "curtailed"
+        ],
+        "title": "PredictionPVFactor",
+        "description": "What the adaptive PV forecast has learned for one PV string."
+      },
+      "PredictionPVLead": {
+        "properties": {
+          "lead_minutes": {
+            "type": "integer",
+            "title": "Lead Minutes",
+            "description": "Lead time of the forecast [minutes]."
+          },
+          "without_learning_w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Learning W",
+            "description": "Error without learning [W]."
+          },
+          "with_learning_w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "With Learning W",
+            "description": "Error with learning [W]."
+          }
+        },
+        "type": "object",
+        "required": [
+          "lead_minutes"
+        ],
+        "title": "PredictionPVLead",
+        "description": "Mean absolute error of the whole plant for one forecast lead time."
+      },
+      "PredictionPVLearning": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State",
+            "description": "State code of the provider, e.g. learning or active."
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Status message of the provider."
+          },
+          "training_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Days",
+            "description": "Days the model has learned."
+          },
+          "minimum_training_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Training Days",
+            "description": "Days needed before the model is used."
+          },
+          "metrics_window_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics Window Days",
+            "description": "Days the lead time errors are averaged over."
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionPVFactor"
+            },
+            "type": "array",
+            "title": "Factors",
+            "description": "Factor per PV string."
+          },
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionPVLead"
+            },
+            "type": "array",
+            "title": "Leads",
+            "description": "Error per lead time."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "PredictionPVLearning",
+        "description": "State of the adaptive PV forecast; only present while that provider is in use."
+      },
+      "PredictionPlan": {
+        "properties": {
+          "generated_at": {
+            "type": "integer",
+            "title": "Generated At",
+            "description": "Time of the optimization [unix ms]."
+          },
+          "slot_seconds": {
+            "type": "integer",
+            "title": "Slot Seconds",
+            "description": "Length of a plan slot [s]."
+          },
+          "horizon_hours": {
+            "type": "number",
+            "title": "Horizon Hours",
+            "description": "Hours the plan covers."
+          },
+          "grid_import_kwh": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Import Kwh",
+            "description": "Energy bought from the grid over the horizon [kWh]."
+          },
+          "total_costs_amt": {
+            "type": "number",
+            "title": "Total Costs Amt",
+            "description": "Total costs over the horizon [currency]."
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "slot_seconds",
+          "horizon_hours",
+          "total_costs_amt"
+        ],
+        "title": "PredictionPlan",
+        "description": "Figures of the latest optimization."
+      },
+      "PredictionPrice": {
+        "properties": {
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "description": "Unit of all prices.",
+            "default": "ct/kWh"
+          },
+          "price": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Price",
+            "description": "Purchase price from the grid."
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now",
+            "description": "Price valid now."
+          },
+          "feed_in": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed In",
+            "description": "Feed-in tariff."
+          },
+          "grid_fee": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Fee",
+            "description": "Consumption fee per kWh."
+          },
+          "band": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PredictionPriceBand"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band",
+            "description": "Uncertainty of the estimated prices; only with a price model."
+          },
+          "estimated_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated From",
+            "description": "First hour that is estimated, not published [unix ms]."
+          },
+          "estimate_beyond_horizon": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate Beyond Horizon",
+            "description": "Point estimate after the end of the price series."
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionPriceDay"
+            },
+            "type": "array",
+            "title": "Daily",
+            "description": "Cheapest and most expensive hour per day."
+          }
+        },
+        "type": "object",
+        "required": [
+          "price",
+          "daily"
+        ],
+        "title": "PredictionPrice",
+        "description": "Electricity price forecast, including fees as EOS plans with it."
+      },
+      "PredictionPriceBand": {
+        "properties": {
+          "time": {
+            "type": "integer",
+            "title": "Time",
+            "description": "Start of the hour [unix ms]."
+          },
+          "p10": {
+            "type": "number",
+            "title": "P10",
+            "description": "10 % quantile."
+          },
+          "p25": {
+            "type": "number",
+            "title": "P25",
+            "description": "25 % quantile."
+          },
+          "p50": {
+            "type": "number",
+            "title": "P50",
+            "description": "Median."
+          },
+          "p75": {
+            "type": "number",
+            "title": "P75",
+            "description": "75 % quantile."
+          },
+          "p90": {
+            "type": "number",
+            "title": "P90",
+            "description": "90 % quantile."
+          },
+          "point": {
+            "type": "number",
+            "title": "Point",
+            "description": "Point forecast."
+          }
+        },
+        "type": "object",
+        "required": [
+          "time",
+          "p10",
+          "p25",
+          "p50",
+          "p75",
+          "p90",
+          "point"
+        ],
+        "title": "PredictionPriceBand",
+        "description": "Spread of the price forecast per hour, as gross price in ct/kWh."
+      },
+      "PredictionPriceDay": {
+        "properties": {
+          "day": {
+            "type": "integer",
+            "title": "Day",
+            "description": "Start of the local day [unix ms]."
+          },
+          "lowest": {
+            "type": "number",
+            "title": "Lowest",
+            "description": "Lowest hourly price."
+          },
+          "lowest_at": {
+            "type": "integer",
+            "title": "Lowest At",
+            "description": "Start of the cheapest hour [unix ms]."
+          },
+          "highest": {
+            "type": "number",
+            "title": "Highest",
+            "description": "Highest hourly price."
+          },
+          "highest_at": {
+            "type": "integer",
+            "title": "Highest At",
+            "description": "Start of the most expensive hour [unix ms]."
+          },
+          "mean": {
+            "type": "number",
+            "title": "Mean",
+            "description": "Mean of the hourly prices."
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "lowest",
+          "lowest_at",
+          "highest",
+          "highest_at",
+          "mean"
+        ],
+        "title": "PredictionPriceDay",
+        "description": "Lowest, highest and mean price of one local day [ct/kWh]."
+      },
+      "PredictionWeather": {
+        "properties": {
+          "temperature_forecast": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature Forecast",
+            "description": "Air temperature [\u00b0C]."
+          },
+          "temperature_measured": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature Measured",
+            "description": "Measured outdoor temperature [\u00b0C], per hour."
+          },
+          "clouds": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clouds",
+            "description": "Cloud cover [%]."
+          },
+          "irradiation": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irradiation",
+            "description": "Global horizontal irradiation [W/m\u00b2]."
+          },
+          "accuracy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionAccuracy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Temperature forecast against measurement [K]."
+          }
+        },
+        "type": "object",
+        "title": "PredictionWeather",
+        "description": "Weather forecast the planning is based on."
       },
       "PresenceAbsence": {
         "properties": {

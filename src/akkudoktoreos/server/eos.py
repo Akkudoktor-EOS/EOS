@@ -122,6 +122,10 @@ from akkudoktoreos.server.rest.optimizecompatmodels import (
     HourlyOptimizationResponse,
 )
 from akkudoktoreos.server.rest.optimizereport import optimization_report
+from akkudoktoreos.server.rest.predictionoverview import (
+    PredictionOverview,
+    build_prediction_overview,
+)
 from akkudoktoreos.server.rest.presence import router as presence_router
 from akkudoktoreos.server.rest.profile import router as profile_router
 from akkudoktoreos.server.rest.pvakkuadaptrest import router as pvadaptive_router
@@ -1986,6 +1990,43 @@ async def fastapi_prediction_list_get(
             title="Prediction list retrieval failed",
             detail=str(e),
         ) from e
+
+
+@app.get("/v1/prediction/overview", tags=["prediction"])
+async def fastapi_prediction_overview_get(
+    past_days: Annotated[
+        int,
+        Query(ge=1, le=14, description="Local days before today that are shown and compared."),
+    ] = 7,
+    future_days: Annotated[
+        int,
+        Query(ge=1, le=7, description="Local days after today that are shown."),
+    ] = 3,
+) -> PredictionOverview:
+    """Get forecasts, measurements and the plan, prepared for an overview of the coming days.
+
+    One read-only answer for a forecast page: the forecasts of PV, load, price and weather with
+    the measurements next to them, how far the forecasts were off on the past days, and the plan
+    of the latest optimization for the batteries and heat sources. Series are lists of
+    ``[unix time in milliseconds, value]``; a time is the start of its interval.
+
+    Every name comes from the configuration: the meters from ``measurement.*_emr_keys``, the
+    batteries and heat sources from ``devices``, the zones from ``thermal``. A section without
+    data is ``null``: no heat section without a heat source, no learning without adaptive PV, no
+    price band without quantiles, no accuracy without measurements. The list ``notes`` says why a
+    section is missing or incomplete (``not_configured``, ``no_data``, ``no_plan``,
+    ``measurement_not_configured``, ``no_measurements``, and the heat plan warnings of the last
+    run). The heat section carries the running and the next stored absence while the presence
+    forecast is in use.
+
+    Args:
+        past_days (int): Local days before today. Defaults to 7.
+        future_days (int): Local days after today. Defaults to 3.
+
+    Returns:
+        PredictionOverview: The sections that have data.
+    """
+    return await build_prediction_overview(past_days=past_days, future_days=future_days)
 
 
 @app.put(
