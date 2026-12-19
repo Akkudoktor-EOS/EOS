@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.1.dev2612161731263021"
+    "version": "v0.4.1.dev2612171959287206"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -18517,6 +18517,32 @@
             "examples": [
               null,
               "user"
+            ]
+          },
+          "mdns_enabled": {
+            "type": "boolean",
+            "title": "Mdns Enabled",
+            "description": "Announce the EOS server via mDNS/DNS-SD (Zeroconf) as `_akkudoktor-eos._tcp`, so clients such as Home Assistant find it. Defaults to True. A server that listens on a loopback address only (e.g. 127.0.0.1 or localhost) is not announced unless `mdns_host` is set. A failing announcement is logged, retried and does not stop EOS. Changes of this setting, `mdns_host`, `host`, `port` and `eosdash_port` take effect after a restart of EOS.",
+            "default": true,
+            "examples": [
+              true,
+              false
+            ]
+          },
+          "mdns_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mdns Host",
+            "description": "IP address to announce via mDNS instead of the detected ones. Defaults to None: the addresses EOS listens on, the non-loopback IPv4 interface addresses for 0.0.0.0, the IPv6 ones for :: (EOS then accepts IPv6 only). EOS checks the detected addresses every 5 minutes and announces changes. Set it if clients reach EOS on another address than the detected ones, e.g. a local reverse proxy on the same port. The announced port is always `port`. Multicast still has to reach the network: a Docker bridge network does not forward it. Changes take effect after a restart of EOS.",
+            "examples": [
+              null,
+              "198.51.100.10"
             ]
           },
           "reload": {

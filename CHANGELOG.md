@@ -13,6 +13,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   feed-in tariff of 0, like `FeedInTariffFixed` without time windows, and logs a warning once. A
   provider that is set and delivers no values still stops the planning.
 
+### Server
+
+- **Network discovery.** EOS announces itself via mDNS/DNS-SD as `_akkudoktor-eos._tcp`, so
+  Home Assistant and other clients find it without a configured address. The TXT record holds
+  the EOS version, the API path, the EOSdash port and a random instance id that survives
+  restarts. EOS follows address changes and retries until the network is up. A server that
+  listens on a loopback address only is not announced. In Docker the announcement only reaches
+  the local network with the host network. New settings
+  `server.mdns_enabled` (default `true`) and `server.mdns_host`. New dependency `zeroconf`.
+
 ### REST API and EOSdash
 
 - EOS no longer logs a traceback for a client error (4xx), for example an invalid parameter, an

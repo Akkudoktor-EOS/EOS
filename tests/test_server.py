@@ -11,7 +11,7 @@ import time
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Union
+from typing import Optional, Union
 
 import psutil
 import pytest
@@ -20,6 +20,7 @@ from conftest import cleanup_eos_eosdash, is_owned_pid
 from loguru import logger
 from pydantic import ValidationError
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.config.configabc import is_home_assistant_addon
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.server import server as server_module
@@ -88,7 +89,7 @@ class TestServer:
 
 
 class TestServerSettingsValidation:
-    """Test the port restrictions in ServerCommonSettings when running as HA addon."""
+    """Test the validation of ServerCommonSettings: HA add-on ports and mDNS options."""
 
     def test_ha_addon_default_ports_ok(self, config_eos, monkeypatch):
         """Default ports are accepted in HA addon mode."""
@@ -121,6 +122,36 @@ class TestServerSettingsValidation:
         config_eos.server.eosdash_port = 9001
         assert config_eos.server.port == 9000
         assert config_eos.server.eosdash_port == 9001
+
+    def test_mdns_defaults(self) -> None:
+        """mDNS is enabled and announces the detected addresses by default."""
+        settings = ServerCommonSettings()
+        assert settings.mdns_enabled is True
+        assert settings.mdns_host is None
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [("198.51.100.10", "198.51.100.10"), ("2001:DB8::1", "2001:db8::1"), (None, None)],
+    )
+    def test_valid_mdns_host(self, value: Optional[str], expected: Optional[str]) -> None:
+        """IP addresses are accepted and normalized."""
+        assert ServerCommonSettings(mdns_host=value).mdns_host == expected
+
+    @pytest.mark.parametrize(
+        "value",
+        ["eos.example.com", "127.0.0.1", "::1", "0.0.0.0", "::", "fe80::1", "169.254.1.1", "224.0.0.251"],
+    )
+    def test_invalid_mdns_host(self, value: str) -> None:
+        """Host names and addresses other hosts can not reach are refused."""
+        with pytest.raises(ValidationError, match="mDNS host"):
+            ServerCommonSettings(mdns_host=value)
+
+    def test_mdns_set_through_config(self, config_eos: ConfigEOS) -> None:
+        """The options can be set through the configuration."""
+        config_eos.set_nested_value("server/mdns_enabled", False)
+        config_eos.set_nested_value("server/mdns_host", "198.51.100.10")
+        assert config_eos.server.mdns_enabled is False
+        assert config_eos.server.mdns_host == "198.51.100.10"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Needs POSIX users")

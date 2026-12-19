@@ -12,6 +12,8 @@
 | eosdash_public_url | `EOS_SERVER__EOSDASH_PUBLIC_URL` | `Optional[str]` | `rw` | `None` | Public EOSdash base URL for redirects and error-page links, including an optional proxy path prefix. Set this for reverse proxies or mapped ports; it does not change the bind address. Without it, direct access uses the request host and EOSdash port. Raw forwarded headers are not used. |
 | eosdash_supervise_interval_sec | `EOS_SERVER__EOSDASH_SUPERVISE_INTERVAL_SEC` | `int` | `rw` | `10` | Supervision interval for EOS server to supervise EOSdash [seconds]. |
 | host | `EOS_SERVER__HOST` | `str` | `rw` | `127.0.0.1` | EOS server IP address. Defaults to 127.0.0.1. |
+| mdns_enabled | `EOS_SERVER__MDNS_ENABLED` | `bool` | `rw` | `True` | Announce the EOS server via mDNS/DNS-SD (Zeroconf) as `_akkudoktor-eos._tcp`, so clients such as Home Assistant find it. Defaults to True. A server that listens on a loopback address only (e.g. 127.0.0.1 or localhost) is not announced unless `mdns_host` is set. A failing announcement is logged, retried and does not stop EOS. Changes of this setting, `mdns_host`, `host`, `port` and `eosdash_port` take effect after a restart of EOS. |
+| mdns_host | `EOS_SERVER__MDNS_HOST` | `Optional[str]` | `rw` | `None` | IP address to announce via mDNS instead of the detected ones. Defaults to None: the addresses EOS listens on, the non-loopback IPv4 interface addresses for 0.0.0.0, the IPv6 ones for :: (EOS then accepts IPv6 only). EOS checks the detected addresses every 5 minutes and announces changes. Set it if clients reach EOS on another address than the detected ones, e.g. a local reverse proxy on the same port. The announced port is always `port`. Multicast still has to reach the network: a Docker bridge network does not forward it. Changes take effect after a restart of EOS. |
 | port | `EOS_SERVER__PORT` | `int` | `rw` | `8503` | EOS server IP port number. Defaults to 8503. |
 | reload | `EOS_SERVER__RELOAD` | `Optional[bool]` | `rw` | `False` | Enable server auto-reload for debugging or development. Default is False. Monitors the package directory for changes and reloads the server. |
 | run_as_user | `EOS_SERVER__RUN_AS_USER` | `Optional[str]` | `rw` | `None` | The name of the target user to switch to. If ``None`` (default), the current effective user is used and no privilege change is attempted. |
@@ -37,6 +39,8 @@
            "eosdash_public_url": "https://energy.example.com/dashboard",
            "eosdash_supervise_interval_sec": 10,
            "run_as_user": null,
+           "mdns_enabled": true,
+           "mdns_host": null,
            "reload": true
        }
    }
