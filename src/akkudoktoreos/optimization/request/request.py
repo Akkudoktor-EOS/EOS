@@ -472,8 +472,8 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
 
         A simulation in which this battery holds its charge (no discharge), charges from PV
         surplus and from the grid at its highest level in the refill slots (``_refill_slots``).
-        The other batteries hold; those that may switch their PV charge off (``pv_switchable``)
-        take no PV, so each battery's course is its own (one simulation per battery with a soft
+        The other batteries discharge for the load as in the idle plan; those that may switch
+        their PV charge off (``pv_switchable``) take no PV, so each battery's course is its own (one simulation per battery with a soft
         reserve). A battery that cannot switch it off keeps taking PV surplus in inverter order,
         as it does in every plan.
 
@@ -501,7 +501,10 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         if unit.capacity_wh <= 0.0:
             return None
         plan = Plan.idle(problem)
-        plan.battery_discharge_limit[:, :] = 0.0
+        # Only this battery holds. The others discharge as in the idle plan, so a battery
+        # before it in inverter order empties over the night and takes PV surplus again on
+        # the next day, as in every plan.
+        plan.battery_discharge_limit[index, :] = 0.0
         for other in range(len(problem.batteries)):
             if other != index and other < len(pv_switchable) and pv_switchable[other]:
                 plan.battery_pv_charge[other, :] = 0.0
