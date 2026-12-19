@@ -814,21 +814,21 @@ def save_config(eos_host: str, eos_port: Union[str, int]) -> Any:
             detail = result.text
         return Error(
             tr(
-                "Can not save the configuration on '{value0}': {value1}, {value2}",
-                value0=eos_host,
-                value1=e,
-                value2=detail,
+                "Can not save the configuration on '{host}': {error}, {detail}",
+                host=eos_host,
+                error=e,
+                detail=detail,
             )
         )
     except Exception as e:
         return Error(
-            tr("Can not save the configuration on '{value0}': {value1}", value0=eos_host, value1=e)
+            tr("Can not save the configuration on '{host}': {error}", host=eos_host, error=e)
         )
     return Success(
         tr(
-            "Saved the configuration to '{value0}' on '{value1}'.",
-            value0=config_file_path,
-            value1=eos_host,
+            "Saved the configuration to '{path}' on '{host}'.",
+            path=config_file_path,
+            host=eos_host,
         )
     )
 
@@ -1014,10 +1014,10 @@ def WizardSteps(current: WizardStep, readiness: Optional[ConfigReadiness]) -> Ca
         ),
         header=H3(
             tr(
-                "Step {value0} of {value1}: {value2}",
-                value0=index + 1,
-                value1=len(WIZARD_STEPS),
-                value2=tr(current.title),
+                "Step {step} of {total}: {title}",
+                step=index + 1,
+                total=len(WIZARD_STEPS),
+                title=tr(current.title),
             )
         ),
     )
