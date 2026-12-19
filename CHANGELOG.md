@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Forecasts and measurements
+
+- **Local PV forecast around UTC midnight.** With `pvforecast.akkudoktor.forecast_days` left empty,
+  the local Akkudoktor PV forecast requests enough days to cover `prediction.hours` also with a
+  response fetched shortly before UTC midnight and reused from the cache for up to an hour. Before,
+  for example with `prediction.hours` 72, the energy management runs in the following hour could
+  miss the end of the horizon (up to its last hour) and fail with "Missing or invalid PV within the
+  control horizon" when `optimization.horizon_hours` equals `prediction.hours`. The adaptive
+  provider (`pvforecast.adaptive.forecast_days`) is fixed as well
+  ([#1763](https://github.com/Akkudoktor-EOS/EOS/issues/1763)).
+
 ## 0.4.2
 
 ### Features
