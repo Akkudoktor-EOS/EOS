@@ -6,7 +6,8 @@ import pytest
 from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
 
-from akkudoktoreos.server.dash.footer import Footer
+from akkudoktoreos.server.dash import footer as footer_module
+from akkudoktoreos.server.dash.footer import Footer, running_versions
 
 
 @pytest.mark.parametrize(
@@ -26,3 +27,35 @@ def test_footer_docs_link_uses_reachable_host(bind_host, request_host, expected_
     assert link is not None
     assert link.get_text(strip=True) == f"EOS {expected_host}:8503"
     health.assert_called_once_with(bind_host, 8503)
+
+
+class TestFooterVersion:
+    """The footer shows the version of the running server (#1767)."""
+
+    def test_the_footer_shows_the_server_version(self, monkeypatch):
+        monkeypatch.setattr(footer_module, "__version__", "0.4.2.dev1")
+        monkeypatch.setattr(
+            footer_module.eosstatus, "eos_health", {"status": "alive", "version": "0.4.2.dev1"}
+        )
+        with patch("akkudoktoreos.server.dash.footer.get_alive", return_value="alive"):
+            text = BeautifulSoup(to_xml(Footer("127.0.0.1", 8503, "localhost")), "html.parser")
+        assert "v0.4.2.dev1" in text.get_text(" ", strip=True)
+
+    def test_no_version_while_the_server_does_not_answer(self, monkeypatch):
+        monkeypatch.setattr(footer_module.eosstatus, "eos_health", None)
+        with patch("akkudoktoreos.server.dash.footer.get_alive", return_value="refused"):
+            text = BeautifulSoup(to_xml(Footer("127.0.0.1", 8503, "localhost")), "html.parser")
+        assert " v0." not in text.get_text(" ", strip=True)
+
+    @pytest.mark.parametrize(
+        ("health", "expected"),
+        [
+            ({"version": "0.4.2"}, "v0.4.2"),
+            ({"version": "0.4.3"}, "v0.4.3 · EOSdash v0.4.2"),
+            ({"status": "alive"}, None),
+            (None, None),
+        ],
+    )
+    def test_running_versions(self, monkeypatch, health, expected):
+        monkeypatch.setattr(footer_module, "__version__", "0.4.2")
+        assert running_versions(health) == expected

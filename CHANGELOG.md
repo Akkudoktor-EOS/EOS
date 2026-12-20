@@ -43,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### REST API and EOSdash
 
+- The EOSdash footer shows the version of the running EOS server, and that of EOSdash if it
+  differs, on every page ([#1767](https://github.com/Akkudoktor-EOS/EOS/issues/1767)).
 - `GET /pvforecast` answers 503 with the problem `PV forecast prediction failed` when EOS has no
   PV forecast, for example on a fresh instance without PV planes. The answer names no cause. The log
   names it with one traceback.
