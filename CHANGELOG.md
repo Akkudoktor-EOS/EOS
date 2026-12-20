@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Breaking changes
+
+- EOS now requires Python 3.11.5 or later so it can install a security update for Soup Sieve,
+  one of its dependencies. If you already run Python 3.11.5 or later, there’s nothing to do.
+  If you run Python 3.11.0–3.11.4, upgrade Python before updating EOS.
+
 ### Features
 
 - **MQTT adapter.** `MQTT` in `adapter.provider` publishes the current solution values and device
