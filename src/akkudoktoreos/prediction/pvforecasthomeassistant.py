@@ -1,21 +1,20 @@
 """Retrieves pvforecast data from a Home Assistant entity attribute."""
 
-import os
 from typing import Any, Literal, Optional
 
 import requests
 from loguru import logger
 from pydantic import Field
 
-from akkudoktoreos.config.configabc import SettingsBaseModel
+from akkudoktoreos.config.homeassistantaccess import (
+    HomeAssistantAccessSettings,
+    homeassistant_api,
+)
 from akkudoktoreos.prediction.pvforecastabc import PVForecastProvider
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
-# Supervisor API endpoint (injected automatically when running as a Home Assistant add-on)
-CORE_API = "http://supervisor/core/api"
 
-
-class PVForecastHomeAssistantCommonSettings(SettingsBaseModel):
+class PVForecastHomeAssistantCommonSettings(HomeAssistantAccessSettings):
     """Common settings for pvforecast data from a Home Assistant entity."""
 
     entity_id: str = Field(
@@ -53,26 +52,6 @@ class PVForecastHomeAssistantCommonSettings(SettingsBaseModel):
             "examples": ["W", "kW"],
         },
     )
-    base_url: Optional[str] = Field(
-        default=None,
-        json_schema_extra={
-            "description": (
-                "Base URL of the Home Assistant instance. Only required when EOS is not "
-                "running as a Home Assistant add-on (no SUPERVISOR_TOKEN available)."
-            ),
-            "examples": ["http://homeassistant.local:8123"],
-        },
-    )
-    token: Optional[str] = Field(
-        default=None,
-        json_schema_extra={
-            "description": (
-                "Long-lived access token for the Home Assistant instance. Only required "
-                "when EOS is not running as a Home Assistant add-on."
-            ),
-            "examples": [None],
-        },
-    )
 
 
 class PVForecastHomeAssistant(PVForecastProvider):
@@ -89,26 +68,9 @@ class PVForecastHomeAssistant(PVForecastProvider):
         """Return the unique identifier for the PVForecastHomeAssistant provider."""
         return "PVForecastHomeAssistant"
 
-    def _api_base_and_token(self) -> tuple[str, str]:
-        settings = self.config.pvforecast.homeassistant
-        if settings.base_url:
-            base_url = settings.base_url.rstrip("/") + "/api"
-            token = settings.token
-        else:
-            base_url = CORE_API
-            token = os.environ.get("SUPERVISOR_TOKEN")
-        if not token:
-            raise RuntimeError(
-                "No Home Assistant access token available. Set "
-                "'pvforecast.homeassistant.token' (and 'base_url') when EOS is not "
-                "running as a Home Assistant add-on."
-            )
-        return base_url, token
-
     def _request_entity_state(self) -> dict[str, Any]:
         settings = self.config.pvforecast.homeassistant
-        base_url, token = self._api_base_and_token()
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        base_url, headers = homeassistant_api(settings, "pvforecast.homeassistant")
         url = f"{base_url}/states/{settings.entity_id}"
         try:
             response = requests.get(url, headers=headers, timeout=30)

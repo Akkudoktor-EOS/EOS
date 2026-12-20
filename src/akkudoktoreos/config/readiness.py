@@ -175,6 +175,33 @@ def _is_empty(value: Any) -> bool:
     return value is None or value == [] or value == {}
 
 
+def _homeassistant_access(config: ConfigDict, name: str, addon: bool) -> list[str]:
+    """Report what is still to do for reaching Home Assistant (``config.homeassistantaccess``).
+
+    As an add-on EOS reaches Home Assistant through the Supervisor: a ``base_url`` or ``token``
+    is not needed then and would bypass it. Outside of an add-on both are needed.
+
+    Args:
+        config: The configuration as the EOS server reports it.
+        name: Dotted name of the access settings, e.g. ``adapter.homeassistant``.
+        addon: Whether EOS runs as a Home Assistant add-on.
+    """
+    base_url = config_value(config, f"{name}.base_url")
+    token = config_value(config, f"{name}.token")
+    if addon:
+        if _is_empty(base_url) and _is_empty(token):
+            return []
+        return [
+            "EOS runs as a Home Assistant add-on and reaches Home Assistant through the "
+            f"Supervisor: remove {name}.base_url and {name}.token."
+        ]
+    if _is_empty(base_url):
+        return [
+            f"EOS does not run as a Home Assistant add-on: set {name}.base_url and {name}.token."
+        ]
+    return _missing(config, f"{name}.token")
+
+
 def _missing(config: ConfigDict, *names: str) -> list[str]:
     """Report the configuration values of the given names that are not set or examples."""
     todo = []
@@ -318,13 +345,7 @@ def check_pv(config: ConfigDict, addon: bool = False) -> list[str]:
                 f"surface_tilt and surface_azimuth in {PV_PLANES}."
             )
     if provider == "PVForecastHomeAssistant":
-        if not _is_empty(config_value(config, "pvforecast.homeassistant.base_url")):
-            todo += _missing(config, "pvforecast.homeassistant.token")
-        elif not addon:
-            todo.append(
-                "EOS does not run as a Home Assistant add-on: set "
-                "pvforecast.homeassistant.base_url and pvforecast.homeassistant.token."
-            )
+        todo += _homeassistant_access(config, "pvforecast.homeassistant", addon)
     return todo
 
 
@@ -481,14 +502,7 @@ def check_homeassistant(config: ConfigDict, addon: bool) -> list[str]:
     if "HomeAssistant" not in providers:
         return []
 
-    todo = []
-    if not _is_empty(config_value(config, "adapter.homeassistant.base_url")):
-        todo += _missing(config, "adapter.homeassistant.token")
-    elif not addon:
-        todo.append(
-            "EOS does not run as a Home Assistant add-on: set "
-            "adapter.homeassistant.base_url and adapter.homeassistant.token."
-        )
+    todo = _homeassistant_access(config, "adapter.homeassistant", addon)
 
     entity_ids = config_value(config, "adapter.homeassistant.device_measurement_entity_ids")
     entity_ids = entity_ids if isinstance(entity_ids, Mapping) else {}

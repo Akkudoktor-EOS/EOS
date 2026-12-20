@@ -1,7 +1,6 @@
 """Home Assistant adapter."""
 
 import asyncio
-import os
 import threading
 import time
 from typing import Any, Callable, NamedTuple, Optional, TypeVar, Union
@@ -13,13 +12,13 @@ from pydantic import Field, PrivateAttr, computed_field, field_validator
 from urllib3.exceptions import ConnectTimeoutError
 
 from akkudoktoreos.adapter.adapterabc import AdapterProvider, instruction_payload
-from akkudoktoreos.config.configabc import SettingsBaseModel
+from akkudoktoreos.config.homeassistantaccess import (
+    HomeAssistantAccessSettings,
+    homeassistant_api,
+)
 from akkudoktoreos.core.coreabc import documentation_mode, get_adapter
 from akkudoktoreos.core.ems import EnergyManagementStage
 from akkudoktoreos.utils.datetimeutil import to_datetime
-
-# Supervisor API endpoint (the token is injected automatically in the add-on container)
-CORE_API = "http://supervisor/core/api"
 
 HOMEASSISTANT_ENTITY_ID_PREFIX = "sensor.eos_"
 
@@ -66,31 +65,8 @@ def _cannot_connect(error: requests.ConnectionError) -> bool:
     return False
 
 
-class HomeAssistantAdapterCommonSettings(SettingsBaseModel):
+class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
     """Common settings for the home assistant adapter."""
-
-    base_url: Optional[str] = Field(
-        default=None,
-        json_schema_extra={
-            "description": (
-                "Base URL of the Home Assistant instance. Only required when EOS is not "
-                "running as a Home Assistant add-on (no SUPERVISOR_TOKEN available), "
-                "e.g. with Home Assistant Container."
-            ),
-            "examples": ["http://homeassistant.local:8123"],
-        },
-    )
-
-    token: Optional[str] = Field(
-        default=None,
-        json_schema_extra={
-            "description": (
-                "Long-lived access token for the Home Assistant instance. Only required "
-                "when EOS is not running as a Home Assistant add-on."
-            ),
-            "examples": [None],
-        },
-    )
 
     config_entity_ids: Optional[dict[str, str]] = Field(
         default=None,
@@ -299,33 +275,12 @@ class HomeAssistantAdapter(AdapterProvider):
         return "HomeAssistant"
 
     def _api_base_and_headers(self) -> tuple[str, dict[str, str]]:
-        """Return the Home Assistant REST API base URL and request headers.
-
-        A configured ``base_url`` addresses Home Assistant directly with the configured
-        long-lived access token, e.g. for Home Assistant Container. Otherwise the
-        Supervisor API of the add-on environment and its ``SUPERVISOR_TOKEN`` are used.
+        """Return the Home Assistant REST API base URL and request headers (``homeassistant_api``).
 
         Raises:
             RuntimeError: If no access token is available.
         """
-        settings = self.config.adapter.homeassistant
-        if settings.base_url:
-            base_url = settings.base_url.rstrip("/") + "/api"
-            token = settings.token
-        else:
-            base_url = CORE_API
-            token = os.environ.get("SUPERVISOR_TOKEN")
-        if not token:
-            raise RuntimeError(
-                "No Home Assistant access token available. Set "
-                "'adapter.homeassistant.token' (and 'base_url') when EOS is not "
-                "running as a Home Assistant add-on."
-            )
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        }
-        return base_url, headers
+        return homeassistant_api(self.config.adapter.homeassistant, "adapter.homeassistant")
 
     def get_homeassistant_entity_ids(self) -> list[str]:
         """Retrieve the available entity IDs from Home Assistant.

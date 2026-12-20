@@ -17,6 +17,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   provider (`pvforecast.adaptive.forecast_days`) is fixed as well
   ([#1763](https://github.com/Akkudoktor-EOS/EOS/issues/1763)).
 
+### Adapters
+
+- **Home Assistant adapter outside of the add-on.** With `adapter.homeassistant.base_url` and
+  `adapter.homeassistant.token` the Home Assistant adapter reaches Home Assistant directly, for
+  example next to Home Assistant Container, like `pvforecast.homeassistant` does. The setup
+  checks ask for both outside of an add-on, and report them as not needed in an add-on, where
+  EOS reaches Home Assistant through the Supervisor
+  ([#1766](https://github.com/Akkudoktor-EOS/EOS/pull/1766)).
+
 ### REST API and EOSdash
 
 - `GET /pvforecast` answers 503 with the problem `PV forecast prediction failed` when EOS has no
