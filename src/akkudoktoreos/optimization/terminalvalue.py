@@ -204,7 +204,8 @@ def combine_batteries(
     in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies
     by power). Efficiency curves, SoC power limits and charge levels are kept only if all
     batteries agree on them, SoC power limits summed; otherwise constants are used. The combined
-    battery shaves peaks only if all do.
+    battery shaves peaks only if all do. Standby powers are summed and the daily self-discharge
+    rate is approximated by a capacity-weighted average.
 
     Raises:
         ValueError: Without a battery.
@@ -256,6 +257,8 @@ def combine_batteries(
         max_charge_power_w=sum(b.max_charge_power_w for b in batteries),
         max_discharge_power_w=sum(b.max_discharge_power_w for b in batteries),
         lcos_per_kwh=weighted([b.lcos_per_kwh for b in batteries]),
+        standby_power_w=sum(b.standby_power_w for b in batteries),
+        self_discharge_per_day=weighted([b.self_discharge_per_day for b in batteries]),
         charge_rates=first.charge_rates if same("charge_rates") else (0.0, 1.0),
         peak_shaving=all(b.peak_shaving for b in batteries),
         charge_power_limit_w_by_soc=summed_table("charge_power_limit_w_by_soc"),

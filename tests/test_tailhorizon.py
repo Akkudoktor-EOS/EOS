@@ -103,6 +103,25 @@ def tail_curve(
 class TestValueOfStoredEnergy:
     """The value per state of charge at the start of the tail."""
 
+    def test_passive_losses_continue_below_the_discharge_floor(self) -> None:
+        curve = build_tail_value_curve(
+            battery=replace(battery(), min_soc_pct=20.0, standby_power_w=50.0),
+            inverter=InverterParams(max_power_w=5000.0),
+            slot_duration_h=1.0,
+            prices_per_wh=np.full(2, 0.0003),
+            load_wh=np.zeros(2),
+            pv_wh=np.zeros(2),
+            feed_in_per_wh=np.zeros(2),
+            continuation=ValueCurve(),
+            charge_rates=[],
+            export_rates=[],
+            direct_marketing=False,
+        )
+        first, second = tail_plan(curve, 0.0, 24.0)
+        assert first.soc_start_percentage == pytest.approx(20.0)
+        assert second.soc_start_percentage == pytest.approx(15.0)
+        assert second.soc_end_percentage == pytest.approx(10.0)
+
     def test_an_empty_battery_can_earn(self) -> None:
         """Charging 1 kWh earns 0.10 EUR, selling it one hour later 0.30 EUR."""
         curve = tail_curve()
@@ -464,6 +483,59 @@ def night(start: str = "00:00", duration: str = "5 hours") -> dict[str, Any]:
 
 class TestPlanWithTail:
     """The tail changes what the stored energy is worth, not the length of the plan."""
+
+    @pytest.mark.asyncio
+    async def test_control_handoff_preserves_energy_below_the_floor(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        task = await task_with_tail(
+            config_eos,
+            horizon=1,
+            tail=3,
+            forecasts={
+                "pv_forecast_wh": [0.0] * 4,
+                "total_load": [0.0, 0.0, 1000.0, 0.0],
+                "electricity_price_per_wh": [0.001, 0.0001, 0.0003, 0.0],
+                "feed_in_tariff_per_wh": [0.0] * 4,
+            },
+        )
+        problem = replace(
+            task.problem,
+            batteries=(
+                replace(battery(), initial_soc_pct=20.0, min_soc_pct=20.0, standby_power_w=50.0),
+            ),
+        )
+        settings = replace(
+            task.objective,
+            terminal_value=replace(
+                task.objective.terminal_value,
+                window_slots=1,
+                tail_charge_rates=(0.5, 1.0),
+            ),
+        )
+        task = replace(task, problem=problem, objective=settings)
+        objective = Objective(problem, settings)
+        plan = Plan.idle(problem)
+        result = simulate(problem, plan)
+        assert result.final_soc_wh == pytest.approx([150.0])
+        assert objective.terminal_energy_wh(result.final_soc_wh) == 0.0
+        credit = objective.terminal_credit(result.final_soc_wh)
+        credit_at_floor = objective.terminal_credit(np.array([200.0]))
+        assert credit_at_floor - credit == pytest.approx(0.015)
+        assert objective.terminal_credit_many(np.array([[150.0], [200.0]])) == pytest.approx(
+            [credit, credit_at_floor]
+        )
+        assert objective.evaluate(plan, result).terminal_value_eur == pytest.approx(credit)
+        assert objective.evaluate_batch([plan]).terminal_value_eur == pytest.approx([credit])
+
+        report = run_planning(task).solution.terminal_value
+        assert report is not None
+        assert report.battery_energy_wh == 0.0
+        assert report.curve is not None and report.curve.energy_wh[0] == 0.0
+        assert report.tail_plan[0].soc_start_percentage == pytest.approx(15.0)
+        assert report.tail_plan[0].battery_charge_wh > 0.0
+        assert report.credited_euro == pytest.approx(credit)
+        assert report.tail_operating_euro + report.continuation_value_euro == pytest.approx(credit)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

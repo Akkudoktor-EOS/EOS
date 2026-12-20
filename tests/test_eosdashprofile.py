@@ -16,6 +16,7 @@ from fasthtml.common import to_xml
 from monsterui.franken import ButtonT
 
 from akkudoktoreos.devices.profile.batteryprofile import BatteryProfileSettings
+from akkudoktoreos.devices.profile.batteryprofileruntime import CompiledEfficiencyMap
 from akkudoktoreos.devices.profile.inverterprofile import InverterProfileSettings
 from akkudoktoreos.devices.profile.profilestore import ProfileStore, get_profile_store
 from akkudoktoreos.server.dash import profile as page
@@ -625,6 +626,49 @@ class TestEfficiencyPlot:
         assert "Battery efficiency versus C-rate" in html
         assert "Charge (linear, out of range clamped)" in html
         assert "Discharge (linear, out of range clamped)" in html
+
+    @pytest.mark.parametrize(
+        ("map_key", "direction", "other_direction"),
+        [
+            ("charge_efficiency_map", "Charge", "Discharge"),
+            ("discharge_efficiency_map", "Discharge", "Charge"),
+        ],
+    )
+    def test_map_replaces_only_the_corresponding_curve(
+        self, map_key: str, direction: str, other_direction: str
+    ) -> None:
+        document = {
+            **generic_lfp(),
+            map_key: {
+                "temperature_degC": [5.0, 25.0],
+                "c_rate": [0.0, 0.5],
+                "values": [[0.7, 0.8], [0.8, 1.0]],
+            },
+        }
+        html = to_xml(page.EfficiencyPlot(document))
+        assert f"{direction} efficiency map" in html
+        assert "Temperature [degC]" in html
+        assert f"{direction} (linear" not in html
+        assert f"{other_direction} (linear" in html
+
+    def test_invalid_map_is_reported_with_other_direction_intact(self) -> None:
+        document = {**generic_lfp(), "charge_efficiency_map": {"values": [[0.0]]}}
+        html = to_xml(page.EfficiencyPlot(document))
+        assert "Invalid Charge efficiency map" in html
+        assert "Discharge (linear" in html
+
+    def test_efficiency_heatmap_uses_runtime_values(self) -> None:
+        efficiency_map = CompiledEfficiencyMap(
+            temperature_degC=(5.0, 25.0), c_rate=(0.0, 0.5), values=((0.7, 0.8), (0.8, 1.0))
+        )
+        heatmap = page.efficiency_heatmap_image(efficiency_map)
+        midpoint = page.EFFICIENCY_HEATMAP_SAMPLES // 2
+
+        assert heatmap["dw"] == 0.5
+        assert heatmap["dh"] == 20.0
+        assert heatmap["image"][midpoint, midpoint] == pytest.approx(
+            100.0 * efficiency_map.lookup(15.0, 0.25)
+        )
 
     def test_missing_curve_is_noted(self):
         document = {**generic_lfp(), "discharge_efficiency": None}

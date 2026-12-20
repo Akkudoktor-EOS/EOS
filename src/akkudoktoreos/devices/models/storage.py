@@ -49,7 +49,13 @@ F_DISCHARGE_INDEX_PER_WH = 16
 F_RATED_CHARGE_WH = 17
 F_RATED_DISCHARGE_WH = 18
 F_PEAK_SHAVING = 19
-N_FIELDS = 20
+F_STANDBY_WH = 20
+F_SELF_DISCHARGE_LOG_RETENTION = 21
+N_FIELDS = 22
+
+# F_HAS_*_EFFICIENCY also identifies the lookup method.
+EFFICIENCY_CURVE = 1.0
+EFFICIENCY_MAP = 2.0
 
 # Slices of the ``tables`` array.
 T_CHARGE_LIMIT_WH = 0  # raw charge energy of one slot per SoC percent, capped at rated power
@@ -100,6 +106,12 @@ class StorageParams:
             is reported. In this many slots from slot 0 the battery keeps charging (grid
             charging at its highest level where the inverter can, PV charging) and neither
             discharges nor exports.
+        standby_power_w: Battery only: continuous power drawn from stored energy [W],
+            independent of scheduled charge or discharge. It can drain the discharge reserve.
+        self_discharge_per_day: Battery only: fraction of stored energy lost after 24 hours,
+            prorated exponentially and applied to stored energy at the start of each slot.
+        interpolate_charge_efficiency: Interpolate mapped charge efficiency between power steps.
+        interpolate_discharge_efficiency: Interpolate mapped discharge efficiency between steps.
     """
 
     capacity_wh: float
@@ -122,6 +134,10 @@ class StorageParams:
     available: Optional[tuple[bool, ...]] = field(default=None, compare=False)
     discharge_floor_pct: Optional[tuple[float, ...]] = field(default=None, compare=False)
     full_charge_hold_slots: int = 0
+    standby_power_w: float = 0.0
+    self_discharge_per_day: float = 0.0
+    interpolate_charge_efficiency: bool = False
+    interpolate_discharge_efficiency: bool = False
 
 
 def levels_with_steps(storage: StorageParams) -> tuple[float, ...]:
@@ -174,6 +190,15 @@ def pack_storages(
         row[F_LCOS_PER_KWH] = storage.lcos_per_kwh
         row[F_IS_VEHICLE] = 1.0 if storage.is_vehicle else 0.0
         row[F_PEAK_SHAVING] = 1.0 if storage.peak_shaving and not storage.is_vehicle else 0.0
+        if not math.isfinite(storage.standby_power_w) or storage.standby_power_w < 0.0:
+            raise ValueError("Storage standby power must be finite and non-negative.")
+        if not 0.0 <= storage.self_discharge_per_day < 1.0:
+            raise ValueError("Storage self-discharge per day must be in [0, 1).")
+        if not storage.is_vehicle:
+            row[F_STANDBY_WH] = storage.standby_power_w * slot_duration_h
+            row[F_SELF_DISCHARGE_LOG_RETENTION] = (
+                math.log1p(-storage.self_discharge_per_day) * slot_duration_h / 24.0
+            )
         rated_charge_wh = storage.max_charge_power_w * slot_duration_h
         rated_discharge_wh = storage.max_discharge_power_w * slot_duration_h
         row[F_RATED_CHARGE_WH] = rated_charge_wh
@@ -197,10 +222,14 @@ def pack_storages(
                 for limit_w in storage.discharge_power_limit_w_by_soc
             ]
         if storage.charging_efficiency_curve is not None:
-            row[F_HAS_CHARGE_EFFICIENCY] = 1.0
+            row[F_HAS_CHARGE_EFFICIENCY] = (
+                EFFICIENCY_MAP if storage.interpolate_charge_efficiency else EFFICIENCY_CURVE
+            )
             tables[index, T_CHARGE_EFFICIENCY] = _dense_curve(storage.charging_efficiency_curve)
         if storage.discharging_efficiency_curve is not None:
-            row[F_HAS_DISCHARGE_EFFICIENCY] = 1.0
+            row[F_HAS_DISCHARGE_EFFICIENCY] = (
+                EFFICIENCY_MAP if storage.interpolate_discharge_efficiency else EFFICIENCY_CURVE
+            )
             tables[index, T_DISCHARGE_EFFICIENCY] = _dense_curve(
                 storage.discharging_efficiency_curve
             )
@@ -239,6 +268,18 @@ def table_entry(tables: np.ndarray, storage: int, table: int, index: int) -> flo
 
 
 @njit
+def efficiency_entry(
+    tables: np.ndarray, storage: int, table: int, position: float, method: float
+) -> float:
+    """Interpolate mapped losses even below 1 % power. Preserve existing curve rounding."""
+    if method == EFFICIENCY_MAP and 0.0 < position < TABLE_POINTS - 1:
+        lower = int(position)
+        first = tables[storage, table, lower]
+        return float(first + (position - lower) * (tables[storage, table, lower + 1] - first))
+    return table_entry(tables, storage, table, int(position + 0.5))
+
+
+@njit
 def discharge_slot_cap_wh(
     fields: np.ndarray,
     tables: np.ndarray,
@@ -261,8 +302,14 @@ def discharging_efficiency_at(
     """Return the discharging efficiency at the slot power of ``slot_raw_wh``."""
     if fields[storage, F_HAS_DISCHARGE_EFFICIENCY] == 0.0:
         return fields[storage, F_DISCHARGING_EFFICIENCY]
-    index = int(slot_raw_wh / scale * fields[storage, F_DISCHARGE_INDEX_PER_WH] + 0.5)
-    return table_entry(tables, storage, T_DISCHARGE_EFFICIENCY, index)
+    position = slot_raw_wh / scale * fields[storage, F_DISCHARGE_INDEX_PER_WH]
+    return efficiency_entry(
+        tables,
+        storage,
+        T_DISCHARGE_EFFICIENCY,
+        position,
+        fields[storage, F_HAS_DISCHARGE_EFFICIENCY],
+    )
 
 
 @njit
@@ -366,13 +413,9 @@ def discharge(
         raw_estimate_wh = request_dc_wh / efficiency
         if raw_estimate_wh > raw_withdrawal_wh:
             raw_estimate_wh = raw_withdrawal_wh
-        index = int(
-            (already_wh + raw_estimate_wh) / scale * fields[storage, F_DISCHARGE_INDEX_PER_WH] + 0.5
+        efficiency = discharging_efficiency_at(
+            fields, tables, storage, already_wh + raw_estimate_wh, scale
         )
-        if index <= TABLE_POINTS - 1:
-            efficiency = tables[storage, T_DISCHARGE_EFFICIENCY, index]
-        else:
-            efficiency = tables[storage, T_DISCHARGE_EFFICIENCY, TABLE_POINTS - 1]
     max_deliverable_wh = raw_withdrawal_wh * efficiency
     delivered_wh = min(request_dc_wh, max_deliverable_wh)
     raw_used_wh = delivered_wh / efficiency
@@ -429,7 +472,8 @@ def charge(
         )
         if soc_limit_raw_wh < 0.0:
             soc_limit_raw_wh = 0.0
-    if fields[storage, F_HAS_CHARGE_EFFICIENCY] != 0.0:
+    method = fields[storage, F_HAS_CHARGE_EFFICIENCY]
+    if method != 0.0:
         # Efficiency at the slot power: what was charged already plus the intended request.
         intended_wh = max_per_slot_wh * factor if by_factor else request_wh
         if intended_wh > max_per_slot_wh:
@@ -438,13 +482,8 @@ def charge(
             intended_wh = soc_limit_raw_wh
         if intended_wh < 0.0:
             intended_wh = 0.0
-        index = int(
-            (already_wh + intended_wh) / scale * fields[storage, F_CHARGE_INDEX_PER_WH] + 0.5
-        )
-        if index <= TABLE_POINTS - 1:
-            efficiency = tables[storage, T_CHARGE_EFFICIENCY, index]
-        else:
-            efficiency = tables[storage, T_CHARGE_EFFICIENCY, TABLE_POINTS - 1]
+        position = (already_wh + intended_wh) / scale * fields[storage, F_CHARGE_INDEX_PER_WH]
+        efficiency = efficiency_entry(tables, storage, T_CHARGE_EFFICIENCY, position, method)
 
     max_soc_wh = fields[storage, F_MAX_SOC_PCT] / 100.0 * fields[storage, F_CAPACITY_WH]
     raw_charge_wh = max(max_soc_wh - soc_wh, 0.0) / efficiency
@@ -475,6 +514,11 @@ def charge(
     if has_soc_limit and soc_limit_raw_wh < max_raw_wh:
         max_raw_wh = soc_limit_raw_wh
     raw_input_wh = raw_request_wh if raw_request_wh < max_raw_wh else max_raw_wh
+    if method == EFFICIENCY_MAP and raw_input_wh < intended_wh:
+        # A lower accepted power can have a different efficiency, especially near full SoC.
+        position = (already_wh + raw_input_wh) / scale * fields[storage, F_CHARGE_INDEX_PER_WH]
+        efficiency = efficiency_entry(tables, storage, T_CHARGE_EFFICIENCY, position, method)
+        raw_input_wh = min(raw_input_wh, max(max_soc_wh - soc_wh, 0.0) / efficiency)
     stored_wh = raw_input_wh * efficiency
     soc[storage] = soc_wh + stored_wh
     charged_raw[storage] = already_wh + raw_input_wh

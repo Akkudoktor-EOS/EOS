@@ -69,7 +69,7 @@ from akkudoktoreos.optimization.solutionmodel import (
     TerminalValueCurveReport,
     TerminalValueReport,
 )
-from akkudoktoreos.optimization.tailvalue import tail_diagnostics, tail_plan
+from akkudoktoreos.optimization.tailvalue import TailTrace, tail_diagnostics, tail_plan
 from akkudoktoreos.optimization.terminalvalue import ValueCurve
 from akkudoktoreos.thermal.thermalmodels import TemperatureInterval, ThermalPlan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
@@ -1013,11 +1013,14 @@ def terminal_value_of(
     breakdown: ObjectiveBreakdown,
     terminal_energy_wh: float,
     curve: Optional[ValueCurve],
+    *,
+    final_stored_wh: float | None = None,
 ) -> Optional[TerminalValueReport]:
     """Report the valuation of the battery energy at the control end and the tail after it.
 
     The tail plan is derived forwards from the value curve the search already used; the report
-    changes neither the plan nor the objective.
+    changes neither the plan nor the objective. Where the tail can distinguish states below
+    the discharge floor, ``final_stored_wh`` gives its opening pooled stored energy.
     """
     if not task.battery_ids:
         return None
@@ -1045,13 +1048,23 @@ def terminal_value_of(
             residual_energy_wh=curve.residual_energy_wh,
             window_slots=task.objective.terminal_value.window_slots,
         )
-        if curve.operating_eur.size:
-            operating = float(np.interp(terminal_energy_wh, curve.energy_wh, curve.operating_eur))
-        if curve.continuation_eur.size:
-            continuation = float(
-                np.interp(terminal_energy_wh, curve.energy_wh, curve.continuation_eur)
-            )
-        plan = tail_plan(curve, terminal_energy_wh, control_hours)
+        trace: TailTrace | None = curve.trace
+        replay_stored_wh = None
+        energy_wh = terminal_energy_wh
+        axis = curve.energy_wh
+        operating_values = curve.operating_eur
+        continuation_values = curve.continuation_eur
+        if trace is not None and trace.extends_below_floor and final_stored_wh is not None:
+            replay_stored_wh = final_stored_wh
+            energy_wh = final_stored_wh
+            axis = trace.states
+            operating_values = trace.operating_eur
+            continuation_values = trace.continuation_eur
+        if operating_values.size:
+            operating = float(np.interp(energy_wh, axis, operating_values))
+        if continuation_values.size:
+            continuation = float(np.interp(energy_wh, axis, continuation_values))
+        plan = tail_plan(curve, terminal_energy_wh, control_hours, stored_wh=replay_stored_wh)
         diagnostics = tail_diagnostics(curve)
     reasons: list[str] = []
     cause = ", ".join(task.forecasts.tail_limited_by) or "prediction.hours"

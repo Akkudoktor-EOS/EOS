@@ -260,6 +260,65 @@ class TestSocLimits:
         assert result.grid_export_wh[1] == 4_000.0
 
 
+class TestPassiveBatteryLosses:
+    """Standby and self-discharge reduce the stored energy during simulation."""
+
+    def test_partial_slot_and_inverter_standby(self) -> None:
+        params = battery(initial_soc_pct=0.1, min_soc_pct=6.0, standby_power_w=32.0)
+        problem = make_problem(
+            params,
+            [0.0] * 3,
+            slot_h=0.25,
+            first_slot_fraction=0.5,
+            inverters=(InverterParams(10_000.0, 0, standby_power_w=16.0),),
+        )
+        result = run(problem)
+        # Battery loses 4 Wh in the half slot, then the remaining 6 Wh. Inverter
+        # standby is supplied by the grid independently, including while the battery is empty.
+        assert result.soc_wh[0] == pytest.approx([10.0, 6.0, 0.0])
+        assert result.final_soc_wh[0] == 0.0
+        assert result.grid_import_wh == pytest.approx([2.0, 4.0, 4.0])
+        assert result.losses_wh == pytest.approx([6.0, 10.0, 4.0])
+        assert not result.discharge_dc_wh.any()
+        assert result.energy_balance_residual_wh == pytest.approx([0.0] * 3)
+
+    def test_charging_supplies_remaining_standby(self) -> None:
+        problem = make_problem(battery(initial_soc_pct=0.1, standby_power_w=80.0), [100.0])
+        result = run(problem)
+        assert result.charge_stored_wh[0, 0] == pytest.approx(100.0)
+        assert result.final_soc_wh[0] == pytest.approx(30.0)
+        assert result.losses_wh[0] == pytest.approx(80.0)
+        assert result.grid_import_wh[0] == 0.0
+        assert result.energy_balance_residual_wh[0] == pytest.approx(0.0)
+
+    def test_self_discharge_scales_exponentially(self) -> None:
+        problem = make_problem(
+            battery(self_discharge_per_day=0.1),
+            [0.0, 0.0],
+            slot_h=16.0,
+            first_slot_fraction=0.5,
+        )
+        result = run(problem)
+        after_eight_hours = 5_000.0 * 0.9 ** (1 / 3)
+        assert result.soc_wh[0] == pytest.approx([5_000.0, after_eight_hours])
+        assert result.final_soc_wh[0] == pytest.approx(4_500.0)
+        assert sum(result.losses_wh) == pytest.approx(500.0)
+        assert result.energy_balance_residual_wh == pytest.approx([0.0, 0.0])
+
+    @pytest.mark.parametrize(
+        ("parameters", "message"),
+        [
+            ({"standby_power_w": -1.0}, "standby power"),
+            ({"standby_power_w": np.inf}, "standby power"),
+            ({"self_discharge_per_day": 1.0}, "self-discharge"),
+            ({"self_discharge_per_day": np.nan}, "self-discharge"),
+        ],
+    )
+    def test_rejects_invalid_losses(self, parameters: dict[str, float], message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            sto.pack_storages((battery(**parameters),), 1.0, 1)
+
+
 class TestChargeLevels:
     """A battery falls back to a lower level, a vehicle finishes at its level."""
 
@@ -512,6 +571,35 @@ class TestPowerCurves:
 
     # 100 % efficiency at no power, 50 % at the rated power.
     FALLING = ((0.0, 1.0), (1.0, 0.5))
+
+    def test_small_positive_power_has_losses_in_both_directions(self) -> None:
+        """25 W is only a quarter of the first power step of a 10 kW battery."""
+        params = battery(
+            charging_efficiency_curve=self.FALLING,
+            discharging_efficiency_curve=self.FALLING,
+            interpolate_charge_efficiency=True,
+            interpolate_discharge_efficiency=True,
+        )
+        efficiency = 1.0 - 0.5 * 25.0 / 10_000.0
+        assert Unit(params).charge(25.0)[0] == pytest.approx(25.0 * efficiency)
+        assert Unit(params).discharge(25.0)[1] == pytest.approx(25.0 / efficiency - 25.0)
+        assert Unit(params, slot_h=0.25, scale=0.5).charge(25.0 / 8)[0] == pytest.approx(
+            25.0 * efficiency / 8
+        )
+        legacy = replace(params, interpolate_charge_efficiency=False)
+        assert Unit(legacy).charge(25.0)[0] == 25.0
+        rising = replace(params, charging_efficiency_curve=((0.0, 0.6), (0.01, 0.9)))
+        assert Unit(rising).charge(25.0)[0] == pytest.approx(25.0 * 0.675)
+
+    def test_mapped_efficiency_uses_reduced_charge_level(self) -> None:
+        """Only 1 kW fits, so the 10 kW efficiency must not apply."""
+        params = battery(
+            initial_soc_pct=90.0,
+            charge_rates=(0.0, 0.1, 1.0),
+            charging_efficiency_curve=self.FALLING,
+            interpolate_charge_efficiency=True,
+        )
+        assert Unit(params).charge(level=1.0) == pytest.approx((950.0, 50.0))
 
     @pytest.mark.parametrize(("soc", "expected_wh"), [(10.0, 3_000.0), (30.0, 1_000.0)])
     def test_charge_limit_at_the_current_soc(self, soc: float, expected_wh: float) -> None:

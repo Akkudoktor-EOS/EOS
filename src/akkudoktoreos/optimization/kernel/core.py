@@ -2,6 +2,7 @@
 
 The order within a slot is fixed:
 
+0. Battery self-discharge and standby reduce stored energy before dispatch.
 1. Fixed loads: base load, appliances, vehicle charging (a vehicle's charge energy including
    its losses is load).
 2. Direct consumption from PV (probability table).
@@ -16,6 +17,7 @@ The order within a slot is fixed:
    shave peaks come last and charge only with what is left of the grid import limit.
 8. Direct marketing and a negative tariff: nothing is fed in, the energy is a loss.
 9. A feed-in limit curtails the feed-in (a loss); a grid import limit only reports its excess.
+10. Any standby demand that could not be met at the start can use newly charged energy.
 
 Several inverters pool their capacity: direct consumption is bounded by the sum of the
 inverter limits and the capacity left afterwards is shared by the inverters in proportion
@@ -335,6 +337,7 @@ def run_plan(
     discharged_ac = np.zeros(storages)
     soc_before = np.zeros(storages)
     floor_wh = np.zeros(storages)
+    standby_pending = np.zeros(batteries)
 
     total_cost = 0.0
     total_revenue = 0.0
@@ -345,6 +348,7 @@ def run_plan(
     for slot in range(start_slot, slots):
         index = slot - start_slot
         scale = first_slot_fraction if slot == 0 else 1.0
+        slot_losses = 0.0
         for storage in range(storages):
             if slot_soc_wh is not None:
                 soc[storage] = slot_soc_wh[storage, index]
@@ -364,8 +368,21 @@ def run_plan(
                 soc[storage] / capacity * 100 if capacity > 0.0 else 0.0
             )
 
+        for battery in range(batteries):
+            log_retention = s_fields[battery, sto.F_SELF_DISCHARGE_LOG_RETENTION] * scale
+            if log_retention < 0.0:
+                self_discharge_loss = -math.expm1(log_retention) * max(soc[battery], 0.0)
+                soc[battery] -= self_discharge_loss
+                slot_losses += self_discharge_loss
+            standby_wh = s_fields[battery, sto.F_STANDBY_WH] * scale
+            if standby_wh > 0.0:
+                # Reserve energy for standby before deciding what can be dispatched.
+                standby_loss = min(standby_wh, max(soc[battery], 0.0))
+                soc[battery] -= standby_loss
+                slot_losses += standby_loss
+                standby_pending[battery] = standby_wh - standby_loss
+
         consumption = load[slot]
-        slot_losses = 0.0
         vehicle_loss = 0.0
         vehicle_input = 0.0
         if appliances > 0:
@@ -727,11 +744,16 @@ def run_plan(
             feed_in = export_cap
             slot_losses += export_curtailed
 
-        slot_total_losses = slot_losses + losses_inverter
         grid_cost = grid_import * price[slot]
         lcos_cost = 0.0
         for battery in range(batteries):
+            # If the battery started nearly empty, charging can cover the unpaid standby demand.
+            if standby_pending[battery] > 0.0:
+                standby_loss = min(standby_pending[battery], max(soc[battery], 0.0))
+                soc[battery] -= standby_loss
+                slot_losses += standby_loss
             lcos_cost += discharged_dc[battery] * s_fields[battery, sto.F_LCOS_PER_KWH] / 1000.0
+        slot_total_losses = slot_losses + losses_inverter
         cost = grid_cost + lcos_cost
         revenue = feed_in * tariff[slot]
 

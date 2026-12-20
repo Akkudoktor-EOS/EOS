@@ -155,7 +155,8 @@ fallback values:
   temperature and SoC. The power limits of the adjustment can only lower them. At temperatures
   outside the hard cutoffs of the profile charging or discharging is inhibited. If only charging is
   inhibited, e.g. in frost, OHMRAKEL42 still plans the discharge with its own limits.
-- **Efficiencies**: the profile efficiency curves at the charge and discharge power.
+- **Efficiencies**: where present, temperature maps take priority over the corresponding
+  charge and discharge curves. A device adjustment can still override or calibrate them.
 
 OHMRAKEL42 evaluates the profile at the measured battery temperature, or at 25 °C if
 no temperature is measured. Its battery simulation then limits the charge and discharge power
@@ -236,6 +237,14 @@ A battery profile is a JSON document with:
 - charge and discharge limit maps over temperature and SoC (as C-rate, W or A), with their axes
   and units,
 - charge and discharge efficiency curves over the C-rate,
+- optional `charge_efficiency_map` and `discharge_efficiency_map` over temperature and C-rate.
+  Each map overrides the corresponding curve and contains `temperature_degC`, `c_rate`, and
+  `values`. Rows of `values` follow the temperature axis and columns follow the C-rate axis.
+  Both axes must be strictly increasing and efficiencies must be in (0, 1]. EOS interpolates
+  linearly along both axes and clamps queries outside the grid to the nearest edge,
+- optional losses for stationary storage in the optimizer. `standby_power_w` is the continuous
+  standby draw in watts and `self_discharge_per_day` is the fraction of stored energy lost over one
+  day. Both default to zero,
 - technical SoC bounds and hard temperature cutoffs for charging and discharging,
 - the nominal capacity, except for a generic profile,
 - optionally the nominal voltage and model power limits,
@@ -247,7 +256,20 @@ A battery profile is a JSON document with:
 All of these are required, except the optional ones. Unknown keys are rejected, so a misspelled
 key fails validation instead of being ignored.
 
-EOS ships the profile `generic-lfp` for a generic LFP home battery. Profiles are looked up by name
+The default home battery profile remains `generic-lfp`. To try both temperature maps,
+select `generic-lfp-temperature` and set the installed capacity and power limits. Its 25 °C
+row uses the original curves. At 5, 15, 25 and 35 °C this example multiplies each original
+loss fraction (1 − efficiency) by 1.20, 1.10, 1.00 and 0.95 respectively. These factors
+are illustrative estimates. Replace them with data for your pack. Both passive losses
+default to zero. Set only the continuous draw from the battery here, keeping the inverter's
+own standby consumption in its inverter profile. Choose a self-discharge fraction of
+0.001 for 0.1% per day. Passive losses can take a battery below its discharge reserve.
+
+The measurement key is `<device_id>-temperature-degc`. The optimizer uses the latest valid
+reading at or before the observation time, up to one hour old, and otherwise assumes 25 °C.
+The temperature is held constant for that plan. The maps do not relax any power limits.
+
+Profiles are looked up by name
 first in the user data directory `<general/data_folder_path>/profile/battery/` and then in the
 packaged profiles. Saving a profile always writes to the user data directory; a user profile with
 the name of a packaged profile replaces it until the user profile is deleted. Changed profiles are
@@ -269,6 +291,8 @@ Profiles can be managed with the REST API:
 The **Profiles** page of EOSdash edits battery and inverter profiles as JSON and plots them as EOS
 evaluates them: for a battery the limit maps and efficiency curves, for an inverter the efficiency
 curves and the power derating. Edits can be previewed before they are saved.
+For each battery direction with an efficiency map, EOSdash shows the efficiency over C-rate and
+battery temperature. It uses a curve for each direction without a map.
 
 To share a profile with other users, open it on the **Profiles** page and press **Share**. It
 opens a new issue with the battery or inverter profile form in your browser, filled in with the

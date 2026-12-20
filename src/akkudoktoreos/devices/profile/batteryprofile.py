@@ -1,8 +1,9 @@
 """Battery profile documents for AkkudoktorEOS device controllers and simulation.
 
 This module defines the schema of a battery profile document: temperature- and
-SOC-dependent charge and discharge limit maps, optional C-rate-dependent
-efficiency curves, model power limits, technical SOC bounds, an optional
+SOC-dependent charge and discharge limit maps, C-rate-dependent efficiency
+curves, optional temperature-dependent efficiency maps, standby and
+self-discharge losses, model power limits, technical SOC bounds, an optional
 nominal capacity and hard temperature cutoffs. C-rates refer to the effective
 nominal capacity: the capacity of the battery device settings if configured,
 else the nominal capacity of the profile.
@@ -29,6 +30,7 @@ entry point is the store::
         ...  # charging must be inhibited at this operating point
 """
 
+from math import isfinite
 from pathlib import Path
 from typing import Any, ClassVar, List, Literal, Optional, Union
 
@@ -178,6 +180,50 @@ class EfficiencyCurve(ProfileBaseModel):
         use ``PrecomputedEfficiencyCurve.lookup``.
         """
         return reference_efficiency_lookup(self, c_rate)
+
+
+class EfficiencyMap(ProfileBaseModel):
+    """Charge or discharge efficiency over temperature and absolute C-rate.
+
+    Rows follow the temperature axis and columns the C-rate axis. The axes
+    use linear interpolation and clamp at their endpoints. An axis with one
+    breakpoint applies the same value along that dimension at any query.
+    """
+
+    temperature_degC: List[float] = Field(min_length=1, description="Battery temperature [°C].")
+    c_rate: List[float] = Field(min_length=1, description="Absolute C-rate [1/h].")
+    values: List[List[float]] = Field(
+        description="Efficiency fractions in (0, 1], rows by temperature, columns by C-rate.",
+    )
+
+    @field_validator("temperature_degC", "c_rate")
+    @classmethod
+    def increasing_finite_axis(cls, values: List[float]) -> List[float]:
+        """Require finite, strictly increasing breakpoints."""
+        if any(not isfinite(value) for value in values):
+            raise ValueError("axis values must be finite")
+        if any(right <= left for left, right in zip(values, values[1:])):
+            raise ValueError("axis values must be strictly increasing")
+        return values
+
+    @field_validator("c_rate")
+    @classmethod
+    def nonnegative_c_rates(cls, values: List[float]) -> List[float]:
+        """Require an absolute, nonnegative C-rate axis."""
+        if values[0] < 0:
+            raise ValueError("C-rate breakpoints must be non-negative")
+        return values
+
+    @model_validator(mode="after")
+    def valid_grid(self) -> "EfficiencyMap":
+        """Require a grid matching the two axes and valid efficiency fractions."""
+        if len(self.values) != len(self.temperature_degC) or any(
+            len(row) != len(self.c_rate) for row in self.values
+        ):
+            raise ValueError("efficiency grid dimensions must match temperature_degC and c_rate")
+        if any(not 0.0 < value <= 1.0 for row in self.values for value in row):
+            raise ValueError("efficiency values must be in the range (0, 1]")
+        return self
 
 
 class Axes(ProfileBaseModel):
@@ -400,6 +446,10 @@ class BatteryProfileSettings(ProfileBaseModel, ProfileDocument[BatteryProfile]):
             counts as fully charged.
         charge_efficiency: Charge-efficiency curve versus C-rate.
         discharge_efficiency: Discharge-efficiency curve versus C-rate.
+        charge_efficiency_map: Optional temperature-dependent charge efficiency.
+        discharge_efficiency_map: Optional temperature-dependent discharge efficiency.
+        standby_power_w: Continuous standby power draw [W].
+        self_discharge_per_day: Fraction of stored energy lost over one day.
         units: Units of the axes and of the limit values.
         interpolation: Interpolation strategy between grid points.
         out_of_range_behavior: Behavior for queries outside the axis range
@@ -550,6 +600,20 @@ class BatteryProfileSettings(ProfileBaseModel, ProfileDocument[BatteryProfile]):
             ),
             "examples": [99],
         },
+    )
+    charge_efficiency_map: Optional[EfficiencyMap] = Field(
+        default=None,
+        description="Charge efficiency over temperature and C-rate, overriding the curve when set.",
+    )
+    discharge_efficiency_map: Optional[EfficiencyMap] = Field(
+        default=None,
+        description="Discharge efficiency over temperature and C-rate, overriding the curve when set.",
+    )
+    standby_power_w: float = Field(
+        default=0.0, ge=0.0, allow_inf_nan=False, description="Continuous standby power draw [W]."
+    )
+    self_discharge_per_day: float = Field(
+        default=0.0, ge=0.0, lt=1.0, description="Fraction of stored energy lost over one day."
     )
     charge_efficiency: EfficiencyCurve = Field(
         ...,

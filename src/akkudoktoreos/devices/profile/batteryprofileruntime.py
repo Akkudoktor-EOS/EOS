@@ -17,10 +17,10 @@ efficiency curves use the shared curve support of ``profilecurve``. The
 document module re-exports the enums.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, List, Mapping, Optional
+from typing import TYPE_CHECKING, List, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -38,7 +38,11 @@ if TYPE_CHECKING:
     from akkudoktoreos.devices.profile.batteryprofile import (
         BatteryProfileSettings,
         EfficiencyCurve,
+        EfficiencyMap,
     )
+
+
+BATTERY_DEFAULT_TEMPERATURE_DEGC: float = 25.0
 
 
 class Interpolation(str, Enum):
@@ -85,6 +89,60 @@ class PrecomputedEfficiencyCurve(PrecomputedCurve):
         return cls.from_points(
             curve.c_rate, curve.efficiency, curve.interpolation, curve.out_of_range_behavior
         )
+
+
+@dataclass(frozen=True)
+class CompiledEfficiencyMap:
+    """Immutable temperature and C-rate grid for a battery efficiency map."""
+
+    temperature_degC: tuple[float, ...]
+    c_rate: tuple[float, ...]
+    values: tuple[tuple[float, ...], ...]
+
+    @classmethod
+    def from_map(
+        cls, efficiency_map: Optional["EfficiencyMap"]
+    ) -> Optional["CompiledEfficiencyMap"]:
+        """Compile a configured grid if present."""
+        if efficiency_map is None:
+            return None
+        return cls(
+            tuple(efficiency_map.temperature_degC),
+            tuple(efficiency_map.c_rate),
+            tuple(tuple(row) for row in efficiency_map.values),
+        )
+
+    def lookup(self, temperature_degC: float, c_rate: float) -> float:
+        """Return the bilinearly interpolated efficiency, clamping both axes."""
+        return _interpolate_grid(
+            self.temperature_degC, self.c_rate, self.values, temperature_degC, abs(c_rate)
+        )
+
+    def curve_at(self, temperature_degC: float) -> PrecomputedEfficiencyCurve:
+        """Slice the map at one temperature for repeated C-rate queries."""
+        if len(self.c_rate) == 1:
+            efficiency = self.lookup(temperature_degC, self.c_rate[0])
+            return PrecomputedEfficiencyCurve.from_points((0.0, 1.0), (efficiency, efficiency))
+        low, high, fraction = _bracket(self.temperature_degC, temperature_degC)
+        efficiencies = tuple(
+            left + (right - left) * fraction
+            for left, right in zip(self.values[low], self.values[high])
+        )
+        return PrecomputedEfficiencyCurve.from_points(self.c_rate, efficiencies)
+
+    def with_efficiency_at(
+        self, reference_c_rate: float, efficiency: float
+    ) -> "CompiledEfficiencyMap":
+        """Fit map loss fractions at the 25°C reference operating point."""
+        base = self.lookup(BATTERY_DEFAULT_TEMPERATURE_DEGC, reference_c_rate)
+        if reference_c_rate > 0.0 and base < 1.0:
+            factor = (1.0 - efficiency) / (1.0 - base)
+            values = tuple(
+                tuple(1.0 - factor * (1.0 - value) for value in row) for row in self.values
+            )
+            if all(0.0 < value <= 1.0 for row in values for value in row):
+                return replace(self, values=values)
+        return CompiledEfficiencyMap((BATTERY_DEFAULT_TEMPERATURE_DEGC,), (0.0,), ((efficiency,),))
 
 
 @dataclass(frozen=True)
@@ -255,6 +313,10 @@ class BatteryProfile:
         technical_max_soc_percent: Manufacturer-defined upper SOC limit.
         charge_efficiency: Charge-efficiency curve.
         discharge_efficiency: Discharge-efficiency curve.
+        charge_efficiency_map: Optional temperature-dependent charge efficiency.
+        discharge_efficiency_map: Optional temperature-dependent discharge efficiency.
+        standby_power_w: Continuous standby power draw [W].
+        self_discharge_per_day: Fraction of stored energy lost over one day.
         limit_unit: Unit of the values returned by the limit accessors.
         charge_map: Precomputed charge limit map.
         discharge_map: Precomputed discharge limit map.
@@ -283,6 +345,10 @@ class BatteryProfile:
     full_charge_detect_percentage: int = 99
     efficiency_reference_capacity_wh: Optional[int] = None
     scale_efficiency_curves: bool = False
+    charge_efficiency_map: Optional[CompiledEfficiencyMap] = None
+    discharge_efficiency_map: Optional[CompiledEfficiencyMap] = None
+    standby_power_w: float = 0.0
+    self_discharge_per_day: float = 0.0
 
     def max_charge_crate(self, temperature_degC: float, soc_percent: float) -> Optional[float]:
         """Return the maximum charge limit at the given operating point.
@@ -310,19 +376,27 @@ class BatteryProfile:
         """
         return self.discharge_map.lookup(temperature_degC, soc_percent)
 
-    def charge_efficiency_at(self, c_rate: float) -> Optional[float]:
-        """Return charge efficiency at the given absolute C-rate.
+    def charge_efficiency_at(
+        self, c_rate: float, temperature_degC: float = BATTERY_DEFAULT_TEMPERATURE_DEGC
+    ) -> Optional[float]:
+        """Return charge efficiency at the given absolute C-rate and temperature.
 
         None if the C-rate is outside the curve and the curve rejects it, or the
         curve does not interpolate and the C-rate is no breakpoint.
         """
+        if self.charge_efficiency_map is not None:
+            return self.charge_efficiency_map.lookup(temperature_degC, c_rate)
         return self.charge_efficiency.lookup(abs(c_rate))
 
-    def discharge_efficiency_at(self, c_rate: float) -> Optional[float]:
-        """Return discharge efficiency at the given absolute C-rate.
+    def discharge_efficiency_at(
+        self, c_rate: float, temperature_degC: float = BATTERY_DEFAULT_TEMPERATURE_DEGC
+    ) -> Optional[float]:
+        """Return discharge efficiency at the given absolute C-rate and temperature.
 
         None in the same cases as ``charge_efficiency_at``.
         """
+        if self.discharge_efficiency_map is not None:
+            return self.discharge_efficiency_map.lookup(temperature_degC, c_rate)
         return self.discharge_efficiency.lookup(abs(c_rate))
 
 
@@ -351,7 +425,7 @@ def reference_efficiency_lookup(curve: "EfficiencyCurve", c_rate: float) -> Opti
     )
 
 
-def _bracket(axis: List[float], x: float) -> tuple[int, int, float]:
+def _bracket(axis: Sequence[float], x: float) -> tuple[int, int, float]:
     """Return (i_low, i_high, fraction) for x along a strictly increasing axis."""
     if x <= axis[0]:
         return 0, 0, 0.0
@@ -413,8 +487,19 @@ def reference_limit_lookup(
             return grid[temps.index(temperature_degC)][socs.index(soc_percent)]
         return None
 
-    t0, t1, tf = _bracket(temps, temperature_degC)
-    s0, s1, sf = _bracket(socs, soc_percent)
+    return _interpolate_grid(temps, socs, grid, temperature_degC, soc_percent)
+
+
+def _interpolate_grid(
+    temperatures: Sequence[float],
+    column_axis: Sequence[float],
+    grid: Sequence[Sequence[float]],
+    temperature_degC: float,
+    column_value: float,
+) -> float:
+    """Interpolate along both grid axes, clamping to the grid edges."""
+    t0, t1, tf = _bracket(temperatures, temperature_degC)
+    s0, s1, sf = _bracket(column_axis, column_value)
     v00, v01 = grid[t0][s0], grid[t0][s1]
     v10, v11 = grid[t1][s0], grid[t1][s1]
     v0 = v00 + (v01 - v00) * sf
@@ -628,4 +713,8 @@ def compile_battery_profile(
         scale_efficiency_curves=document.scale_efficiency_curves,
         full_charge_interval_days=document.full_charge_interval_days,
         full_charge_detect_percentage=document.full_charge_detect_percentage,
+        charge_efficiency_map=CompiledEfficiencyMap.from_map(document.charge_efficiency_map),
+        discharge_efficiency_map=CompiledEfficiencyMap.from_map(document.discharge_efficiency_map),
+        standby_power_w=document.standby_power_w,
+        self_discharge_per_day=document.self_discharge_per_day,
     )

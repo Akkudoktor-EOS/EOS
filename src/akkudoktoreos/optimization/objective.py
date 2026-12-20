@@ -55,7 +55,7 @@ from akkudoktoreos.optimization.kernel.simulate import (
     simulate_thermal,
 )
 from akkudoktoreos.optimization.reserve import ReserveTargets
-from akkudoktoreos.optimization.tailvalue import build_tail_value_curve
+from akkudoktoreos.optimization.tailvalue import TailTrace, build_tail_value_curve
 from akkudoktoreos.optimization.terminalvalue import (
     ValueCurve,
     build_continuation_curve,
@@ -558,6 +558,7 @@ def objective_parts(
     curve_x: np.ndarray,
     curve_y: np.ndarray,
     curve_clamp: bool,
+    curve_uses_stored_wh: bool,
     fixed_price_per_wh: float,
     break_even_factor: float,
     vehicle_miss: float,
@@ -587,9 +588,10 @@ def objective_parts(
         vehicle_columns: Per-vehicle parameters, see ``V_*``.
         prices: Import prices of the horizon [EUR/Wh].
         best_prices: Best uncovered future price per slot.
-        curve_x: Terminal value curve breakpoints (usable AC energy); empty for the fixed value.
+        curve_x: Terminal value breakpoints [Wh]; empty for the fixed value.
         curve_y: Terminal value curve credits.
         curve_clamp: Credit 0 for energy <= 0.
+        curve_uses_stored_wh: Interpret breakpoints as stored Wh rather than usable AC Wh.
         fixed_price_per_wh: Fixed value of stored energy [EUR/Wh].
         break_even_factor: Multiplier of the break-even penalty.
         vehicle_miss: Price of one percent point of missed vehicle target.
@@ -610,6 +612,9 @@ def objective_parts(
     if batteries > 0:
         energy = 0.0
         for battery in range(batteries):
+            if curve_uses_stored_wh:
+                energy += final_soc_wh[battery]
+                continue
             # A battery below its minimum has nothing to give, but takes nothing from the others.
             energy += (
                 max(final_soc_wh[battery] - battery_columns[battery, B_MIN_SOC_WH], 0.0)
@@ -757,6 +762,7 @@ def evaluate_plans(
     curve_x: np.ndarray,
     curve_y: np.ndarray,
     curve_clamp: bool,
+    curve_uses_stored_wh: bool,
     fixed_price_per_wh: float,
     break_even_factor: float,
     vehicle_miss: float,
@@ -831,6 +837,7 @@ def evaluate_plans(
             curve_x,
             curve_y,
             curve_clamp,
+            curve_uses_stored_wh,
             fixed_price_per_wh,
             break_even_factor,
             vehicle_miss,
@@ -937,6 +944,14 @@ class Objective:
             if settings.terminal_value.mode == "AUTO":
                 self._curve = self._build_curve(combined, combined_inverter, reference_total)
                 tail_in_use = not self._curve.clamp_at_zero and not self._curve.empty
+        trace: TailTrace | None = self._curve.trace
+        self._curve_uses_stored_wh = trace is not None and trace.extends_below_floor
+        if trace is not None and self._curve_uses_stored_wh:
+            self._terminal_axis = trace.states
+            self._terminal_values = trace.value_table[0]
+        else:
+            self._terminal_axis = self._curve.energy_wh
+            self._terminal_values = self._curve.value_eur
         self._heat_value = tuple(
             heat_value_per_wh(unit, problem, settings.thermal.terminal_scale)
             for unit in problem.thermal
@@ -1068,12 +1083,15 @@ class Objective:
         return float(energy)
 
     def terminal_credit(self, final_soc_wh: np.ndarray) -> float:
-        """Return the credit of the usable battery energy at the end of the horizon."""
-        energy = self.terminal_energy_wh(final_soc_wh)
-        if self._curve.energy_wh.shape[0] > 0:
+        """Return the battery's credit at the end of the control horizon."""
+        if self._curve_uses_stored_wh:
+            energy = float(final_soc_wh[: len(self.problem.batteries)].sum())
+        else:
+            energy = self.terminal_energy_wh(final_soc_wh)
+        if self._terminal_axis.size:
             return float(
                 interpolate(
-                    self._curve.energy_wh, self._curve.value_eur, energy, self._curve.clamp_at_zero
+                    self._terminal_axis, self._terminal_values, energy, self._curve.clamp_at_zero
                 )
             )
         return float(energy * self.settings.terminal_value.fixed_price_per_wh)
@@ -1092,13 +1110,17 @@ class Objective:
         shape = final_soc_wh.shape[:-1]
         if batteries == 0:
             return np.zeros(shape)
-        energy = (
-            np.maximum(final_soc_wh[..., :batteries] - columns[:, B_MIN_SOC_WH], 0.0)
-            * columns[:, B_DISCHARGING_EFFICIENCY]
-            * columns[:, B_REFERENCE_EFFICIENCY]
-        ).sum(axis=-1)
-        if self._curve.energy_wh.shape[0] > 0:
-            credit = np.interp(energy, self._curve.energy_wh, self._curve.value_eur)
+        battery_soc = final_soc_wh[..., :batteries]
+        if self._curve_uses_stored_wh:
+            energy = battery_soc.sum(axis=-1)
+        else:
+            energy = (
+                np.maximum(battery_soc - columns[:, B_MIN_SOC_WH], 0.0)
+                * columns[:, B_DISCHARGING_EFFICIENCY]
+                * columns[:, B_REFERENCE_EFFICIENCY]
+            ).sum(axis=-1)
+        if self._terminal_axis.size:
+            credit = np.interp(energy, self._terminal_axis, self._terminal_values)
             if self._curve.clamp_at_zero:
                 credit = np.where(energy <= 0.0, 0.0, credit)
             return np.asarray(credit)
@@ -1231,9 +1253,10 @@ class Objective:
             self._battery_columns,
             self._vehicle_columns,
             self._break_even_best,
-            self._curve.energy_wh,
-            self._curve.value_eur,
+            self._terminal_axis,
+            self._terminal_values,
             self._curve.clamp_at_zero,
+            self._curve_uses_stored_wh,
             settings.terminal_value.fixed_price_per_wh,
             settings.ac_break_even_factor,
             settings.vehicle_miss_eur_per_pct,

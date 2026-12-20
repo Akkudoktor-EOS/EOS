@@ -373,6 +373,32 @@ class TestBatteryProfileEfficiency:
         assert profile.technical_min_soc_percent == pytest.approx(5.0)
         assert profile.technical_max_soc_percent == pytest.approx(95.0)
 
+    def test_stationary_losses_default_to_zero(self) -> None:
+        profile = make_limits().to_limits()
+
+        assert profile.standby_power_w == 0.0
+        assert profile.self_discharge_per_day == 0.0
+
+    def test_profile_carries_stationary_losses(self) -> None:
+        profile = make_limits(standby_power_w=22.0, self_discharge_per_day=0.001).to_limits()
+
+        assert profile.standby_power_w == pytest.approx(22.0)
+        assert profile.self_discharge_per_day == pytest.approx(0.001)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"standby_power_w": -1.0},
+            {"standby_power_w": float("inf")},
+            {"self_discharge_per_day": -0.01},
+            {"self_discharge_per_day": 1.0},
+        ],
+    )
+    def test_rejects_invalid_stationary_losses(self, overrides: dict[str, float]) -> None:
+        profile = make_limits().model_dump()
+        with pytest.raises(ValidationError):
+            BatteryProfileSettings.model_validate({**profile, **overrides})
+
     def test_profile_carries_full_charge_characteristics(self):
         profile = make_limits(
             full_charge_interval_days=21.0, full_charge_detect_percentage=98
@@ -399,6 +425,50 @@ class TestBatteryProfileEfficiency:
     def test_rejects_invalid_full_charge_characteristics(self, overrides):
         with pytest.raises(ValidationError):
             make_limits(**overrides)
+
+
+class TestBatteryEfficiencyMap:
+    """Tests for optional temperature-dependent battery efficiency."""
+
+    MAP = {
+        "temperature_degC": [5.0, 25.0],
+        "c_rate": [0.0, 0.5],
+        "values": [[0.7, 0.8], [0.8, 1.0]],
+    }
+
+    def test_interpolates_clamps_and_uses_reference_temperature_by_default(self) -> None:
+        profile = make_limits(charge_efficiency_map=self.MAP).to_limits()
+
+        assert profile.charge_efficiency_at(-0.25, 15.0) == pytest.approx(0.825)
+        assert profile.charge_efficiency_at(0.25) == pytest.approx(0.9)
+        assert profile.charge_efficiency_at(1.0, -5.0) == pytest.approx(0.8)
+        assert profile.charge_efficiency_at(0.0, 35.0) == pytest.approx(0.8)
+        assert profile.discharge_efficiency_at(0.25, 15.0) == profile.discharge_efficiency_at(0.25)
+
+    def test_single_breakpoints_give_constant_map(self) -> None:
+        profile = make_limits(
+            discharge_efficiency_map={"temperature_degC": [5], "c_rate": [0.2], "values": [[0.93]]}
+        ).to_limits()
+
+        assert profile.discharge_efficiency_at(0.8, 20.0) == pytest.approx(0.93)
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            {"temperature_degC": []},
+            {"temperature_degC": [5.0, 5.0]},
+            {"temperature_degC": [5.0, float("inf")]},
+            {"c_rate": [0.5, 0.0]},
+            {"c_rate": [-0.1, 0.5]},
+            {"values": [[0.7, 0.8]]},
+            {"values": [[0.7], [0.8, 1.0]]},
+            {"values": [[0.0, 0.8], [0.8, 1.0]]},
+            {"values": [[0.7, 0.8], [0.8, 1.01]]},
+        ],
+    )
+    def test_rejects_invalid_map(self, override: dict[str, list]) -> None:
+        with pytest.raises(ValidationError, match="charge_efficiency_map"):
+            make_limits(charge_efficiency_map={**self.MAP, **override})
 
 
 # --- Axes ----------------------------------------------------------------
@@ -1147,6 +1217,27 @@ class TestFromBatteryModel:
         # The shipped file must at least declare a model name and a unit.
         assert limits.battery_model
         assert limits.limit_unit
+
+    def test_temperature_example_preserves_reference_and_limits(self) -> None:
+        """The example scales losses around 25 °C without changing existing defaults."""
+        reference = BatteryProfileSettings.from_profile_name("generic-lfp")
+        mapped = BatteryProfileSettings.from_profile_name("generic-lfp-temperature")
+        assert reference.charge_efficiency_map is None
+        assert reference.discharge_efficiency_map is None
+        assert mapped.standby_power_w == mapped.self_discharge_per_day == 0.0
+        for direction in ("charge", "discharge"):
+            curve = getattr(reference, f"{direction}_efficiency")
+            lookup = getattr(mapped, f"{direction}_efficiency_at")
+            for rate, efficiency in zip(curve.c_rate, curve.efficiency):
+                assert lookup(rate) == pytest.approx(efficiency)
+                assert lookup(rate, 10.0) == pytest.approx(1.0 - 1.15 * (1.0 - efficiency))
+                assert lookup(rate, 35.0) == pytest.approx(1.0 - 0.95 * (1.0 - efficiency))
+        for temp in (-11.0, 0.0, 5.0, 25.0, 55.0, 61.0):
+            for soc in (10.0, 90.0):
+                assert mapped.max_charge_crate(temp, soc) == reference.max_charge_crate(temp, soc)
+                assert mapped.max_discharge_crate(temp, soc) == reference.max_discharge_crate(
+                    temp, soc
+                )
 
     def test_generic_lfp_answers_queries(self):
         limits = BatteryProfileSettings.from_profile_name("generic-lfp")

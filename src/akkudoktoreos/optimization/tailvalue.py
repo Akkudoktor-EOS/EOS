@@ -458,8 +458,16 @@ def build_tail_value_curve(
     if highest_wh is None:
         highest_wh = highest_soc_wh(battery, storage)
     states = np.linspace(min_soc_wh, highest_wh, grid_points)
+    first_usable = 0
+    if min_soc_wh > 0.0 and (battery.standby_power_w > 0.0 or battery.self_discharge_per_day > 0.0):
+        # The recursion must follow states below the discharge floor after passive losses.
+        # The public curve still takes usable energy, which starts at zero at that floor.
+        span_wh = max(highest_wh - min_soc_wh, min_soc_wh)
+        first_usable = max(1, math.ceil(min_soc_wh / span_wh * (grid_points - 1)))
+        below_floor = np.linspace(0.0, min_soc_wh, first_usable, endpoint=False)
+        states = np.concatenate((below_floor, states))
     reference = reference_dc_to_ac_efficiency(inverter, slot_duration_h)
-    usable = (states - min_soc_wh) * battery.discharging_efficiency * reference
+    usable = np.maximum(states - min_soc_wh, 0.0) * battery.discharging_efficiency * reference
     continuation_values = np.array([continuation.value(e) for e in usable])
     if grid_export_limit_w is not None and grid_export_limit_w <= 0.0:
         export_rates = []
@@ -479,10 +487,10 @@ def build_tail_value_curve(
             np.nan if grid_export_limit_w is None else grid_export_limit_w,
         ]
     )
-    result_values = np.zeros(grid_points)
-    result_operating = np.zeros(grid_points)
-    result_continuation = np.zeros(grid_points)
-    value_table = np.zeros((len(arrays[0]) + 1, grid_points))
+    result_values = np.zeros(len(states))
+    result_operating = np.zeros(len(states))
+    result_continuation = np.zeros(len(states))
+    value_table = np.zeros((len(arrays[0]) + 1, len(states)))
     trace: Any = None
     if len(arrays[0]) == 0:
         result_values = continuation_values.copy()
@@ -516,6 +524,8 @@ def build_tail_value_curve(
             arrays=(arrays[0], arrays[1], arrays[2], arrays[3]),
             states=states,
             value_table=value_table,
+            operating_eur=result_operating,
+            continuation_eur=result_continuation,
             actions=actions,
             constants=constants,
             kernel_args=(axis, levels, values, fields, tables, rates, i_fields, curve_x, curve_y),
@@ -526,10 +536,10 @@ def build_tail_value_curve(
             import_excess_eur_per_wh=import_excess_eur_per_wh,
         )
     return ValueCurve(
-        energy_wh=usable,
-        value_eur=result_values,
-        operating_eur=result_operating,
-        continuation_eur=result_continuation,
+        energy_wh=usable[first_usable:],
+        value_eur=result_values[first_usable:],
+        operating_eur=result_operating[first_usable:],
+        continuation_eur=result_continuation[first_usable:],
         clamp_at_zero=False,
         trace=trace,
     )
@@ -543,6 +553,8 @@ class TailTrace:
         arrays: Prices [EUR/Wh], load [Wh], PV [Wh] and feed-in tariff [EUR/Wh] of the tail.
         states: Stored-energy grid [Wh].
         value_table: Value per state at the start of every slot (last row: continuation).
+        operating_eur: Operating cash flow for every opening stored-energy state.
+        continuation_eur: Continuation credit for every opening stored-energy state.
         actions: The action table the recursion chose from.
         constants: Kernel constants of the one-slot problem.
         kernel_args: Load table, storage and inverter arrays in the order the kernel takes them.
@@ -556,6 +568,8 @@ class TailTrace:
     arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
     states: np.ndarray
     value_table: np.ndarray
+    operating_eur: np.ndarray
+    continuation_eur: np.ndarray
     actions: np.ndarray
     constants: np.ndarray
     kernel_args: tuple[np.ndarray, ...]
@@ -564,6 +578,11 @@ class TailTrace:
     conversion: float
     slot_duration_h: float
     import_excess_eur_per_wh: float = 0.0
+
+    @property
+    def extends_below_floor(self) -> bool:
+        """Whether the tail differentiates opening states below the discharge floor."""
+        return bool(self.states[0] < self.min_soc_wh)
 
 
 def action_name(action: TailAction) -> str:
@@ -583,7 +602,11 @@ def action_name(action: TailAction) -> str:
 
 
 def tail_plan(
-    curve: ValueCurve, energy_wh: float, control_horizon_hours: float
+    curve: ValueCurve,
+    energy_wh: float,
+    control_horizon_hours: float,
+    *,
+    stored_wh: float | None = None,
 ) -> list[TailPlanSlot]:
     """Derive the optimal battery path of the tail from the value curve, forwards.
 
@@ -594,6 +617,7 @@ def tail_plan(
         curve: A lookahead curve; others carry no trace and give an empty path.
         energy_wh: Usable AC energy in the battery at the end of the control horizon [Wh].
         control_horizon_hours: Length of the control horizon [h]; the first tail slot starts here.
+        stored_wh: Opening stored energy [Wh], when known independently of usable AC energy.
 
     Returns:
         One record per tail slot.
@@ -603,7 +627,9 @@ def tail_plan(
         return []
     prices, loads, pvs, tariffs = trace.arrays
     slots = len(prices)
-    start = trace.min_soc_wh + (energy_wh / trace.conversion if trace.conversion > 0 else 0.0)
+    start = stored_wh
+    if start is None:
+        start = trace.min_soc_wh + (energy_wh / trace.conversion if trace.conversion > 0 else 0.0)
     start = float(np.clip(start, trace.states[0], trace.states[-1]))
     steps = np.zeros((slots, RP_COLUMNS))
     candidates = np.zeros((slots, trace.actions.shape[0]))

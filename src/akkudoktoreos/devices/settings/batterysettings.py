@@ -1429,6 +1429,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             max_charge_power_w=max_charge,
             max_discharge_power_w=max_charge if max_discharge is None else float(max_discharge),
             lcos_per_kwh=0.0 if is_vehicle else float(self.levelized_cost_of_storage_amt_kwh),
+            standby_power_w=0.0 if is_vehicle or profile is None else profile.standby_power_w,
+            self_discharge_per_day=(
+                0.0 if is_vehicle or profile is None else profile.self_discharge_per_day
+            ),
             charge_rates=rates,
             peak_shaving=self.adapter_supports_peak_shaving and not is_vehicle,
             charge_power_step_w=self.charge_power_step_w,
@@ -1436,6 +1440,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             discharge_power_limit_w_by_soc=table(power.get("discharge_power_limit_w_by_soc")),
             charging_efficiency_curve=curve(power.get("charging_efficiency_curve")),
             discharging_efficiency_curve=curve(power.get("discharging_efficiency_curve")),
+            interpolate_charge_efficiency=profile is not None
+            and profile.charge_efficiency_map is not None,
+            interpolate_discharge_efficiency=profile is not None
+            and profile.discharge_efficiency_map is not None,
             is_vehicle=is_vehicle,
         )
 

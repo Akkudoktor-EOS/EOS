@@ -31,6 +31,11 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, Optional
 
+from akkudoktoreos.devices.profile.batteryprofileruntime import (
+    BATTERY_DEFAULT_TEMPERATURE_DEGC,
+    CompiledEfficiencyMap,
+)
+
 if TYPE_CHECKING:
     from akkudoktoreos.devices.profile.batteryprofileruntime import (
         BatteryProfile,
@@ -41,7 +46,6 @@ if TYPE_CHECKING:
 
 # Operating point assumed when the battery measurement provides no value.
 BATTERY_DEFAULT_SOC_FACTOR: float = 0.5
-BATTERY_DEFAULT_TEMPERATURE_DEGC: float = 25.0
 
 # Defaults of the battery settings before battery profiles. Used only by the
 # parameter preparation of the optimizations, for values the configuration
@@ -288,16 +292,21 @@ def _limited_power_w(
 
 
 def _device_efficiency_curves(
-    settings: "BatteriesCommonSettings", profile: "BatteryProfile", capacity_wh: int
+    settings: "BatteriesCommonSettings",
+    profile: "BatteryProfile",
+    capacity_wh: int,
+    temperature_degC: float,
 ) -> tuple["PrecomputedEfficiencyCurve", "PrecomputedEfficiencyCurve"]:
     """Fit at installed limits, independent of temporary temperature or SoC derating."""
     adjustment = settings.profile_adjustment
-    charge = profile.charge_efficiency
-    discharge = profile.discharge_efficiency
-    if not profile.scale_efficiency_curves:
-        return charge, discharge
+    charge: PrecomputedEfficiencyCurve | CompiledEfficiencyMap = (
+        profile.charge_efficiency_map or profile.charge_efficiency
+    )
+    discharge: PrecomputedEfficiencyCurve | CompiledEfficiencyMap = (
+        profile.discharge_efficiency_map or profile.discharge_efficiency
+    )
     reference_wh = profile.efficiency_reference_capacity_wh or capacity_wh
-    if adjustment.charge_efficiency is not None:
+    if profile.scale_efficiency_curves and adjustment.charge_efficiency is not None:
         limit = profile.max_charge_crate(BATTERY_DEFAULT_TEMPERATURE_DEGC, 50.0)
         power_w = _limited_power_w(
             limit or 0.0,
@@ -312,7 +321,7 @@ def _device_efficiency_curves(
             ),
         )
         charge = charge.with_efficiency_at(power_w / reference_wh, adjustment.charge_efficiency)
-    if adjustment.discharge_efficiency is not None:
+    if profile.scale_efficiency_curves and adjustment.discharge_efficiency is not None:
         limit = profile.max_discharge_crate(BATTERY_DEFAULT_TEMPERATURE_DEGC, 50.0)
         power_w = _limited_power_w(
             limit or 0.0,
@@ -329,7 +338,12 @@ def _device_efficiency_curves(
         discharge = discharge.with_efficiency_at(
             power_w / reference_wh, adjustment.discharge_efficiency
         )
-    return charge, discharge
+    return (
+        charge.curve_at(temperature_degC) if isinstance(charge, CompiledEfficiencyMap) else charge,
+        discharge.curve_at(temperature_degC)
+        if isinstance(discharge, CompiledEfficiencyMap)
+        else discharge,
+    )
 
 
 def _efficiency_at_power(
@@ -506,7 +520,9 @@ def resolve_battery_parameters(
             raise _resolution_error(settings, str(exc)) from exc
 
     # --- efficiencies: adjustment, else measured power, else maximum power
-    charge_curve, discharge_curve = _device_efficiency_curves(settings, profile, capacity_wh)
+    charge_curve, discharge_curve = _device_efficiency_curves(
+        settings, profile, capacity_wh, temperature_degC
+    )
     fixed_charge = None if profile.scale_efficiency_curves else adjustment.charge_efficiency
     fixed_discharge = None if profile.scale_efficiency_curves else adjustment.discharge_efficiency
     charging_efficiency = fixed_charge or _efficiency_at_power(
@@ -602,8 +618,9 @@ def resolve_battery_parameters_without_profile(
 # Number of points of a power limit table: one per SoC percent, 0 % ... 100 %.
 BATTERY_SOC_TABLE_POINTS: int = 101
 
-# Power fractions an efficiency curve is sampled at: 0.0, 0.05, ..., 1.0.
+# Default sampling and the full storage kernel's 1 % grid for detailed curves.
 BATTERY_EFFICIENCY_CURVE_FRACTIONS: tuple[float, ...] = tuple(i / 20 for i in range(21))
+BATTERY_DETAILED_EFFICIENCY_CURVE_FRACTIONS: tuple[float, ...] = tuple(i / 100 for i in range(101))
 
 
 @dataclass(frozen=True)
@@ -720,7 +737,7 @@ def resolve_battery_power_curves(
     settings: "BatteriesCommonSettings",
     profile: "BatteryProfile",
     capacity_wh: int,
-    temperature_degC: float,
+    temperature_degC: float = BATTERY_DEFAULT_TEMPERATURE_DEGC,
 ) -> BatteryPowerCurves:
     """Evaluate the profile over the whole SoC range at one temperature.
 
@@ -773,12 +790,18 @@ def resolve_battery_power_curves(
     )
     max_discharge_power_w = max(discharge_table)
     reference_wh = profile.efficiency_reference_capacity_wh or capacity_wh
-    charge_curve, discharge_curve = _device_efficiency_curves(settings, profile, capacity_wh)
-    # AC charger losses can change sharply at low power. Sample those curves
-    # directly on the storage kernel's 1 % grid to avoid smoothing them twice.
-    fractions = BATTERY_EFFICIENCY_CURVE_FRACTIONS
-    if profile.efficiency_reference_capacity_wh is not None:
-        fractions = tuple(i / 100 for i in range(101))
+    charge_curve, discharge_curve = _device_efficiency_curves(
+        settings, profile, capacity_wh, temperature_degC
+    )
+
+    # Sample maps and AC charger curves on the kernel grid to avoid smoothing twice.
+    def fractions_for(efficiency_map: Optional[CompiledEfficiencyMap]) -> tuple[float, ...]:
+        if profile.efficiency_reference_capacity_wh is not None or efficiency_map is not None:
+            return BATTERY_DETAILED_EFFICIENCY_CURVE_FRACTIONS
+        return BATTERY_EFFICIENCY_CURVE_FRACTIONS
+
+    charge_fractions = fractions_for(profile.charge_efficiency_map)
+    discharge_fractions = fractions_for(profile.discharge_efficiency_map)
     return BatteryPowerCurves(
         temperature_degC=temperature_degC,
         charge_power_limit_w_by_soc=charge_table,
@@ -786,9 +809,9 @@ def resolve_battery_power_curves(
         max_charge_power_w=max_charge_power_w,
         max_discharge_power_w=max_discharge_power_w,
         charging_efficiency_curve=_efficiency_curve(
-            charge_curve.lookup, max_charge_power_w, reference_wh, fractions
+            charge_curve.lookup, max_charge_power_w, reference_wh, charge_fractions
         ),
         discharging_efficiency_curve=_efficiency_curve(
-            discharge_curve.lookup, max_discharge_power_w, reference_wh, fractions
+            discharge_curve.lookup, max_discharge_power_w, reference_wh, discharge_fractions
         ),
     )
