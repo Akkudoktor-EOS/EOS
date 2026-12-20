@@ -48,7 +48,6 @@ ports_description:
 # EOSdash by ingress
 ingress: true
 ingress_port: 8504
-ingress_stream: true
 panel_icon: "mdi:web"
 
 # EOS uses several directories under /data - config, cache, output
