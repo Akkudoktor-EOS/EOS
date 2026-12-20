@@ -47,6 +47,18 @@ class TestIngress:
 class TestGetRequests:
     """A link to a page displays something, it never executes an action."""
 
+    @pytest.mark.parametrize("path", ["/", "/eosdash/footer"])
+    def test_api_link_is_only_displayed_outside_ingress(
+        self, client: TestClient, path: str
+    ) -> None:
+        """The footer links to EOS only when the browser can access it directly."""
+        direct = client.get(path)
+        ingress = client.get(path, headers={"X-Ingress-Path": INGRESS})
+        assert direct.status_code == ingress.status_code == 200
+        assert ":8503/docs" in direct.text
+        assert ":8503/docs" not in ingress.text
+        assert "https://akkudoktor-eos.readthedocs.io/" in ingress.text
+
     @pytest.mark.parametrize(
         "page, query, shown",
         [
