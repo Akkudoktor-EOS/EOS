@@ -43,6 +43,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### REST API and EOSdash
 
+- In **Setup → Location**, preview the Home Assistant location alongside the Open-Meteo
+  search. Choose **Use this location** to apply both coordinates together. The new
+  `GET /v1/homeassistant/location` endpoint works in the add-on and with a configured
+  Home Assistant connection ([#1723](https://github.com/Akkudoktor-EOS/EOS/issues/1723)).
 - **Overlapping interval energy readings answer 200.** Two readings of an `interval_energy`
   channel closer than its `interval_seconds` made `GET /v1/measurement/energy` and
   `GET /v1/measurement/household` answer 422 for the whole query, even when the pair lay outside
@@ -75,6 +79,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixes
 
+- **Location search in Home Assistant.** Searching for a town or postal code through
+  Ingress keeps the setup assistant on the Location step and shows the Open-Meteo results.
+  Previously the search could return to the Start step.
 - **One update of the predictions per run.** A run of the energy management updated the
   predictions and the planning then updated them a second time. The planning now uses the
   update of the run; if that update failed, it tries once more. A planning request outside

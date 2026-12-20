@@ -2,10 +2,12 @@
 
 import json
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 import requests
 import yaml
+from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
 
 from akkudoktoreos.config.config import GeneralSettings
@@ -452,6 +454,20 @@ class TestWizardPage:
         assert eos["save"] == []
         assert f"Step 2 of {len(WIZARD_STEPS)}: Location" in html
 
+    def test_location_search_form_through_ingress(self, eos: dict[str, list]) -> None:
+        """Send the query and the current wizard step without multipart encoding."""
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        page = BeautifulSoup(html, "html.parser")
+        query = page.select_one("input[name=location_query]")
+        assert query is not None
+        form = query.find_parent("form")
+        assert form is not None
+        assert form["enctype"] == "application/x-www-form-urlencoded"
+        assert form.select_one("input[name=action][value=search_location]") is not None
+        wizard_page = form.find_parent(id="wizard")
+        assert wizard_page is not None
+        assert json.loads(str(wizard_page["hx-vals"]))["wizard_step"] == "location"
+
     def test_search_does_not_change_config(self, eos, monkeypatch):
         calls = []
         monkeypatch.setattr(
@@ -504,6 +520,72 @@ class TestWizardPage:
         )
         assert calls[0][1]["json"] == {"general": {"latitude": 48.137, "longitude": 11.575}}
         assert "Location applied" in html
+
+    def test_homeassistant_location_preview_dismiss_and_apply(
+        self, eos: dict[str, list], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only explicit confirmation of the displayed pair changes the selected EOS server."""
+        get, put = Mock(), Mock()
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {"latitude": 0.0, "longitude": -8.123456}
+        monkeypatch.setattr(requests, "get", get)
+        monkeypatch.setattr(requests, "put", put)
+        step = {"wizard_step": "location", "wizard_language": "de"}
+
+        def render(**action: Any) -> BeautifulSoup:
+            page = Wizard("eos.example", 9000, {**step, **action})
+            return BeautifulSoup(to_xml(page), "html.parser")
+
+        page = render()
+        get.assert_not_called()
+        button = page.find("button", string="Standort aus Home Assistant anzeigen")
+        assert button is not None
+        assert button["hx-target"] == "#wizard-ha-preview"
+        assert page.select_one("#wizard-ha-preview[aria-live=polite]") is not None
+        action = json.loads(str(button["hx-vals"]))
+        preview = render(**action)
+        get.assert_called_once_with("http://eos.example:9000/v1/homeassistant/location", timeout=10)
+        assert "Breitengrad" in preview.text and "0.0°" in preview.text
+        assert "Längengrad" in preview.text and "-8.123456°" in preview.text
+        assert "general.latitude" not in preview.text
+        dismiss = preview.find("button", string="Verwerfen")
+        assert dismiss is not None
+        assert dismiss["hx-target"] == "#wizard-ha-preview"
+        assert not render(**json.loads(str(dismiss["hx-vals"]))).text.strip()
+        get.assert_called_once()
+        put.assert_not_called()
+        assert eos == {"update": [], "save": []}
+
+        apply = render(**action).find("button", string="Diesen Standort übernehmen")
+        assert apply is not None
+        result = render(**json.loads(str(apply["hx-vals"])))
+        put.assert_called_once_with(
+            "http://eos.example:9000/v1/config",
+            json={"general": {"latitude": 0.0, "longitude": -8.123456}},
+            timeout=10,
+        )
+        assert "Standort übernommen" in result.text
+        assert result.select_one("#wizard-location-query") is not None
+
+    @pytest.mark.parametrize("failure", ["timeout", "access", "invalid"])
+    def test_homeassistant_location_unavailable(
+        self, eos: dict[str, list], monkeypatch: pytest.MonkeyPatch, failure: str
+    ) -> None:
+        """A failed preview offers manual entry without returning upstream error details."""
+        get, put = Mock(), Mock()
+        if failure == "timeout":
+            get.side_effect = requests.Timeout("private")
+        else:
+            get.return_value.status_code = 503 if failure == "access" else 200
+            get.return_value.json.return_value = {"latitude": 52, "longitude": "private"}
+        monkeypatch.setattr(requests, "get", get)
+        monkeypatch.setattr(requests, "put", put)
+        data = {"wizard_step": "location", "action": "preview_homeassistant_location"}
+        html = to_xml(Wizard("localhost", 8503, data))
+        assert "enter coordinates manually" in html
+        assert "private" not in html
+        assert "apply_location" not in html
+        put.assert_not_called()
 
     def test_invalid_coordinates_are_not_applied(self, eos, monkeypatch):
         calls = []

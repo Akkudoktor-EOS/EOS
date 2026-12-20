@@ -52,13 +52,13 @@ from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.geocoding import (
     Location,
     LocationServiceError,
-    coordinates,
     search_locations,
 )
 from akkudoktoreos.server.dash.markdown import Markdown
 from akkudoktoreos.server.dash.translation import LANGUAGE, LANGUAGES
 from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.translation import translate_readiness
+from akkudoktoreos.server.location import coordinates
 
 WIZARD_PATH = "/eosdash/wizard"
 
@@ -876,6 +876,59 @@ def location_search(
     return [], None
 
 
+def _apply_location_button(latitude: float, longitude: float) -> Button:
+    """Apply a confirmed pair from either location source through the same wizard action."""
+    return ConfigButton(
+        tr("Use this location"),
+        hx_post=request_url_for(WIZARD_PATH),
+        hx_target="#page-content",
+        hx_swap="innerHTML",
+        hx_vals=json.dumps(
+            {"action": "apply_location", "latitude": latitude, "longitude": longitude}
+        ),
+    )
+
+
+def _homeassistant_location_preview(eos_host: str, eos_port: Union[str, int]) -> Div:
+    """Ask the selected EOS server for a preview, leaving the rest of the form in place."""
+    try:
+        response = requests.get(
+            f"http://{eos_host}:{eos_port}/v1/homeassistant/location", timeout=10
+        )
+        if response.status_code == 503:
+            return Error(
+                tr("Set up access in the Home Assistant step or enter coordinates manually.")
+            )
+        response.raise_for_status()
+        location = response.json()
+        if not isinstance(location, dict):
+            raise ValueError("Invalid location")
+        lat, lon = coordinates(location.get("latitude"), location.get("longitude"))
+    except (ValueError, TypeError, OverflowError, requests.RequestException):
+        return Error(
+            tr(
+                "Could not read the Home Assistant location. Try again or enter coordinates manually."
+            )
+        )
+
+    return Div(
+        P(tr("Latitude"), f" {lat}° · ", tr("Longitude"), f" {lon}°"),
+        Div(
+            _apply_location_button(lat, lon),
+            Button(
+                tr("Dismiss"),
+                type="button",
+                cls="px-4 py-2 rounded border",
+                hx_post=request_url_for(WIZARD_PATH),
+                hx_target="#wizard-ha-preview",
+                hx_vals=json.dumps({"action": "dismiss_homeassistant_location"}),
+            ),
+            cls="flex flex-wrap gap-2",
+        ),
+        cls="space-y-2 mt-2",
+    )
+
+
 def LocationSearch(locations: list[Location], status: Any, query: str = "") -> Card:
     """Render the explicit place search and the selectable results."""
     return Card(
@@ -892,6 +945,8 @@ def LocationSearch(locations: list[Location], status: Any, query: str = "") -> C
             ),
             Input(type="hidden", name="action", value="search_location"),
             Button(tr("Search"), type="submit", cls="px-4 py-2 rounded border"),
+            # FastHTML can drop multipart fields when Ingress forwards a request without a length.
+            enctype="application/x-www-form-urlencoded",
             hx_post=request_url_for(WIZARD_PATH),
             hx_target="#page-content",
             hx_swap="innerHTML",
@@ -900,19 +955,7 @@ def LocationSearch(locations: list[Location], status: Any, query: str = "") -> C
         *[
             Div(
                 P(f"{place['name']} ({place['latitude']:.4f}, {place['longitude']:.4f})"),
-                ConfigButton(
-                    tr("Use this location"),
-                    hx_post=request_url_for(WIZARD_PATH),
-                    hx_target="#page-content",
-                    hx_swap="innerHTML",
-                    hx_vals=json.dumps(
-                        {
-                            "action": "apply_location",
-                            "latitude": place["latitude"],
-                            "longitude": place["longitude"],
-                        }
-                    ),
-                ),
+                _apply_location_button(place["latitude"], place["longitude"]),
             )
             for place in locations
         ],
@@ -939,6 +982,19 @@ def LocationSearch(locations: list[Location], status: Any, query: str = "") -> C
                 target="_blank",
                 rel="noopener noreferrer",
             ),
+        ),
+        Div(
+            Button(
+                tr("Preview location from Home Assistant"),
+                type="button",
+                cls="px-4 py-2 rounded border",
+                hx_post=request_url_for(WIZARD_PATH),
+                hx_target="#wizard-ha-preview",
+                hx_disabled_elt="this",
+                hx_vals=json.dumps({"action": "preview_homeassistant_location"}),
+            ),
+            Div(id="wizard-ha-preview", aria_live="polite"),
+            cls="border-t pt-4 mt-4",
         ),
         header=H3(tr("Find location")),
     )
@@ -1065,6 +1121,12 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
 
     save_status = None
     action = data.get("action")
+    # Only replace the preview so a lookup cannot overwrite unfinished manual edits.
+    if step.id == "location":
+        if action == "preview_homeassistant_location":
+            return _homeassistant_location_preview(eos_host, eos_port)
+        if action == "dismiss_homeassistant_location":
+            return Div()
     try:
         if action == "update":
             config_update(eos_host, eos_port, data)

@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator, NoReturn, Optional
+from unittest.mock import Mock
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 from loguru import logger
 
@@ -72,6 +74,104 @@ def updates(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         monkeypatch.setattr(type(provider), "update_data", update_provider)
     monkeypatch.setattr(type(get_ems().adapter), "update_data", update_adapters)
     return called
+
+
+class TestHomeAssistantLocation:
+    """A location lookup reads only the home coordinates and leaves both systems unchanged."""
+
+    @pytest.mark.parametrize("direct", [False, True], ids=["supervisor", "direct"])
+    def test_preview(
+        self,
+        client: TestClient,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        direct: bool,
+    ) -> None:
+        """Use the configured access even when the adapter is inactive."""
+        if direct:
+            access = {"base_url": "https://ha.example/", "token": "direct-token"}
+            config_eos.merge_settings_from_dict({"adapter": {"homeassistant": access}})
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor-token")
+        before = config_eos.model_dump(exclude_computed_fields=True)
+        get = Mock()
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {
+            "latitude": 0,
+            "longitude": -8.123456,
+            "location_name": "Private home",
+            "time_zone": "UTC",
+            "components": ["private"],
+        }
+        monkeypatch.setattr(requests, "get", get)
+
+        response = client.get("/v1/homeassistant/location")
+
+        assert response.status_code == 200
+        assert response.json() == {"latitude": 0, "longitude": -8.123456}
+        assert response.headers["cache-control"] == "no-store"
+        assert config_eos.model_dump(exclude_computed_fields=True) == before
+        get.assert_called_once()
+        base = "https://ha.example" if direct else "http://supervisor/core"
+        assert get.call_args.args == (f"{base}/api/config",)
+        token = "direct-token" if direct else "supervisor-token"
+        assert get.call_args.kwargs["headers"]["Authorization"] == f"Bearer {token}"
+        assert get.call_args.kwargs["timeout"] > 0
+        assert get.call_args.kwargs["allow_redirects"] is False
+
+    def test_missing_access(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Do not contact Home Assistant without credentials."""
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        get = Mock()
+        monkeypatch.setattr(requests, "get", get)
+        response = client.get("/v1/homeassistant/location")
+        get.assert_not_called()
+        assert response.status_code == 503
+        assert response.headers["content-type"] == "application/problem+json"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            [],
+            {"longitude": 11},
+            {"latitude": 48},
+            {"latitude": "NaN", "longitude": 11},
+            {"latitude": 91, "longitude": 11},
+            {"latitude": 48, "longitude": -181},
+            {"latitude": 48, "longitude": False},
+            {"latitude": "private", "longitude": 11},
+        ],
+    )
+    def test_invalid_pair(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, payload: object
+    ) -> None:
+        """Discard the entire pair if either coordinate is unusable."""
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private")
+        result = Mock(status_code=200)
+        result.json.return_value = payload
+        monkeypatch.setattr(requests, "get", Mock(return_value=result))
+        response = client.get("/v1/homeassistant/location")
+        assert response.status_code == 502
+        assert response.headers["content-type"] == "application/problem+json"
+        assert "private" not in response.text
+        assert "latitude" not in response.text
+        assert "longitude" not in response.text
+
+    @pytest.mark.parametrize("failure", [requests.Timeout("private"), 401, 302])
+    def test_lookup_failure(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, failure: Exception | int
+    ) -> None:
+        """A timeout, authentication failure or redirect cannot return a suggestion."""
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "private")
+        get = Mock()
+        if isinstance(failure, Exception):
+            get.side_effect = failure
+        else:
+            get.return_value.status_code = failure
+            get.return_value.json.return_value = {"latitude": 10, "longitude": 20}
+        monkeypatch.setattr(requests, "get", get)
+        response = client.get("/v1/homeassistant/location")
+        assert response.status_code == 502
+        assert "private" not in response.text
 
 
 class TestNaiveTimes:
