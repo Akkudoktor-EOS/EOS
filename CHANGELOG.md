@@ -57,6 +57,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /pvforecast` answers 503 with the problem `PV forecast prediction failed` when EOS has no
   PV forecast, for example on a fresh instance without PV planes. The answer names no cause. The log
   names it with one traceback.
+- `GET /strompreis` answers 503 with the problem `Electricity price prediction failed` when EOS has
+  no electricity prices. EOS has no prices, for example, when it cannot reach the price provider.
+  Without prices, the route answered 500 before, or 200 with `null` values with `ElecFeeFixed` as
+  the fee provider. The route now answers 500 for a `KeyError` of the price read, and no longer
+  404. The answer names no cause. The log names it in the record of the failed update.
 
 ### Fixes
 

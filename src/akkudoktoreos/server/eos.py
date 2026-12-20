@@ -2480,6 +2480,8 @@ async def fastapi_strompreis() -> list[float]:
     in 1-hour intervals. If no prices are available the missing ones at the
     start of the series are filled with the first available price.
 
+    The status is 503 if EOS has no electricity price for today and tomorrow.
+
     Note:
         Electricity price charges are added.
 
@@ -2497,9 +2499,9 @@ async def fastapi_strompreis() -> list[float]:
     provider = cast(ElecPriceProvider, await _updated_provider("ElecPriceAkkudoktor"))
 
     start_datetime, end_datetime = _today_and_tomorrow()
-    try:
-        if get_config().elecfee.provider == ElecFeeFixed.provider_id():
-            return await _prices_with_fixed_fees(provider, start_datetime, end_datetime)
+    if get_config().elecfee.provider == ElecFeeFixed.provider_id():
+        elecprice_list = await _prices_with_fixed_fees(provider, start_datetime, end_datetime)
+    else:
         elecprice_array = await provider.key_to_array(
             key="elecprice_marketprice_wh",
             start_datetime=start_datetime,
@@ -2508,11 +2510,18 @@ async def fastapi_strompreis() -> list[float]:
             fill_method="ffill",
             resample_method="interval_mean",
         )
-    except KeyError as e:
+        elecprice_list = elecprice_array.tolist()
+    # The configured fees turn a missing price into NaN. Without them it is None.
+    if None in elecprice_list or any(math.isnan(price) for price in elecprice_list):
         raise EOSProblem(
-            status=404, title="Electricity price prediction failed", detail=str(e)
-        ) from e
-    return elecprice_array.tolist()
+            status=503,
+            title="Electricity price prediction failed",
+            detail=(
+                "EOS has no electricity price for today and tomorrow. "
+                "Check the electricity price configuration and the EOS log."
+            ),
+        )
+    return elecprice_list
 
 
 # Measurement key of the energy meter readings made from the data of `/gesamtlast`
