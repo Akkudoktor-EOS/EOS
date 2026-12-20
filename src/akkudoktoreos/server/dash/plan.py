@@ -60,6 +60,7 @@ from akkudoktoreos.server.dash.dashsettings import (
     EOSDASH_MODE_KEY_PREFIX,
     EOSdashPlanSettings,
 )
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime
 
 # bar width for 1 hour bars (time given in millseconds)
@@ -1242,7 +1243,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     if other_modes:
         instruction_rows.append(
             Details(
-                Summary("More commands", cls="cursor-pointer text-xs opacity-70"),
+                Summary(tr("More commands"), cls="cursor-pointer text-xs opacity-70"),
                 Div(*[mode_row(mode) for mode in other_modes], cls="space-y-2 mt-2"),
                 id="solution-more-modes",
                 open="solution-more-modes" in plan_open_sections,
@@ -1253,7 +1254,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
         [col for col in instruction_columns if not op_factor_device_mode(col, device_ids)]
     )
     if optimizer_rows:
-        instruction_rows += [P("Optimizer", cls="text-xs font-bold opacity-70 pt-2")]
+        instruction_rows += [P(tr("Optimizer"), cls="text-xs font-bold opacity-70 pt-2")]
         instruction_rows += optimizer_rows
 
     devices = config_device_ids(config)
@@ -1344,8 +1345,8 @@ def SolutionTotals(
     background = "#1e1e1e" if dark else "white"
     return Details(
         Summary(
-            UkIcon(icon="chart-bar", title="Show totals", cls="totals-show"),
-            UkIcon(icon="chart-line", title="Show chart", cls="totals-hide"),
+            UkIcon(icon="chart-bar", title=tr("Show totals"), cls="totals-show"),
+            UkIcon(icon="chart-line", title=tr("Show chart"), cls="totals-hide"),
             # Top left corner of the chart background
             style="position: absolute; top: 21px; left: 21px; z-index: 20; padding: 6px;",
             cls="list-none cursor-pointer opacity-70 hover:opacity-100 border border-secondary "
@@ -1355,7 +1356,7 @@ def SolutionTotals(
             P(f"Totals {period}", cls="text-xs font-bold opacity-70 uk-text-center"),
             Div(
                 *[total_row(*row) for row in rows]
-                or [P("No energy or amount values displayed.", cls="text-xs uk-text-center")],
+                or [P(tr("No energy or amount values displayed."), cls="text-xs uk-text-center")],
                 # Spans the time axis of the chart (PLAN_ALIGN_SCRIPT)
                 data_time_axis="true",
                 cls="space-y-3",
@@ -1406,7 +1407,7 @@ def SolutionStyleMenu(col: str, is_prediction: bool) -> Details:
     ]
     if style == "line":
         rows += [
-            P("Width", cls="text-xs opacity-70 mt-2"),
+            P(tr("Width"), cls="text-xs opacity-70 mt-2"),
             DivLAligned(
                 *[
                     option("width", w, str(w), w == width, f"Width {w}")
@@ -1414,7 +1415,7 @@ def SolutionStyleMenu(col: str, is_prediction: bool) -> Details:
                 ],
                 cls="gap-1",
             ),
-            P("Line", cls="text-xs opacity-70 mt-2"),
+            P(tr("Line"), cls="text-xs opacity-70 mt-2"),
             DivLAligned(
                 *[
                     option("dash", d, dash_sample(d), d == dash, d.capitalize())
@@ -1426,7 +1427,7 @@ def SolutionStyleMenu(col: str, is_prediction: bool) -> Details:
     return Details(
         Summary(
             UkIcon(icon="chart-line" if style == "line" else "chart-column"),
-            title="Display style",
+            title=tr("Display style"),
             cls="list-none cursor-pointer opacity-80 hover:opacity-100",
         ),
         Div(
@@ -1569,7 +1570,7 @@ def SolutionColumnRow(
             type="color",
             name="color",
             value=color,
-            title="Color",
+            title=tr("Color"),
             hx_post=request_url_for("/eosdash/plan"),
             hx_trigger="change",
             hx_target="#page-content",
@@ -1580,7 +1581,7 @@ def SolutionColumnRow(
         SolutionStyleMenu(col, is_prediction),
         FhButton(
             UkIcon(icon="refresh-ccw", height=14, width=14),
-            title="Reset color to default",
+            title=tr("Reset color to default"),
             hx_post=request_url_for("/eosdash/plan"),
             hx_target="#page-content",
             hx_swap="innerHTML",
@@ -1702,7 +1703,7 @@ def PlanChartCard(
 
     background = "#1e1e1e" if dark else "white"
     plot = create_figure(
-        title="EMS Plan",
+        title=tr("EMS Plan"),
         name=TIME_AXIS_FIGURE_NAME,
         x_axis_type="datetime",
         y_range=FactorRange(factors=[resource_labels[r] for r in reversed(resources)]),
@@ -1782,12 +1783,12 @@ def PlanOptionsMenu(menu_id: str, options: list[tuple[str, str]]) -> Details:
     return Details(
         Summary(
             UkIcon(icon="settings", height=16, width=16),
-            title="Options",
+            title=tr("Options"),
             style="padding: 6px;",
             cls="list-none cursor-pointer opacity-70 hover:opacity-100",
         ),
         Div(
-            P("Options", cls="text-sm font-bold"),
+            P(tr("Options"), cls="text-sm font-bold"),
             *[
                 DivLAligned(
                     CheckboxX(
@@ -1870,7 +1871,7 @@ def InstructionCard(
         Card: A styled Card component containing the instruction details.
     """
     if instruction.id is None:
-        return Error("Instruction without id encountered. Can not handle")
+        return Error(tr("Instruction without id encountered. Can not handle"))
     resource_id = instruction.resource_id
     execution_time = to_datetime(instruction.execution_time, as_string=True)
     description = instruction.type

@@ -6,12 +6,23 @@ from pathlib import Path
 
 import psutil
 import uvicorn
-from fasthtml.common import Base, FileResponse, JSONResponse, Script
+from fasthtml.common import (
+    Base,
+    Button,
+    FileResponse,
+    Form,
+    JSONResponse,
+    Label,
+    Option,
+    Script,
+    Select,
+)
 from loguru import logger
 from monsterui.core import FastHTML, Theme
 from monsterui.franken import Div
 from starlette.middleware import Middleware
 from starlette.requests import Request
+from starlette.responses import RedirectResponse, Response
 
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
@@ -29,12 +40,20 @@ from akkudoktoreos.server.dash.configuration import Configuration, config_option
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
     display_parameters,
+    request_url_for,
     safe_asset_path,
 )
 from akkudoktoreos.server.dash.footer import Footer
 from akkudoktoreos.server.dash.plan import Plan
 from akkudoktoreos.server.dash.prediction import Prediction
 from akkudoktoreos.server.dash.profile import Profile
+from akkudoktoreos.server.dash.translation import (
+    COOKIE_NAME,
+    LANGUAGE,
+    LANGUAGES,
+    LanguageMiddleware,
+)
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.wizard import Wizard
 from akkudoktoreos.server.server import (
     get_default_host,
@@ -267,7 +286,7 @@ app: FastHTML = FastHTML(
     # htmx 2: the wizard passes its step to the configuration cards through inherited hx-vals,
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
-    middleware=[Middleware(IngressMiddleware)],
+    middleware=[Middleware(IngressMiddleware), Middleware(LanguageMiddleware)],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
 
@@ -317,22 +336,64 @@ def get_eosdash(request: Request):  # type: ignore
 
     return (
         Base(href=f"{root_path}/") if root_path else None,
+        Script(f"document.documentElement.lang = '{LANGUAGE.get()}';"),
         Page(
             None,
             {
-                "Plan": "/eosdash/plan",
-                "Prediction": "/eosdash/prediction",
-                "Config": "/eosdash/configuration",
-                "Profiles": "/eosdash/profile",
-                "Setup": "/eosdash/wizard",
-                "Admin": "/eosdash/admin",
-                "About": "/eosdash/about",
+                tr("Plan"): "/eosdash/plan",
+                tr("Prediction"): "/eosdash/prediction",
+                tr("Config"): "/eosdash/configuration",
+                tr("Profiles"): "/eosdash/profile",
+                tr("Setup"): "/eosdash/wizard",
+                tr("Admin"): "/eosdash/admin",
+                tr("About"): "/eosdash/about",
             },
             About(),
             Footer(*eos_server(), request.url.hostname or "localhost"),
             "/eosdash/footer",
+            controls=Form(
+                Label(tr("Language"), fr="dashboard-language"),
+                Select(
+                    *(
+                        Option(label, value=code, selected=code == LANGUAGE.get())
+                        for code, label in LANGUAGES.items()
+                    ),
+                    id="dashboard-language",
+                    name="language",
+                ),
+                Button(tr("Apply"), type="submit"),
+                action=request_url_for("/eosdash/language"),
+                method="post",
+            ),
         ),
     )
+
+
+@app.post("/eosdash/language")
+def post_eosdash_language(request: Request, language: str) -> Response:
+    """Store a browser-local language preference without changing EOS settings.
+
+    Args:
+        request: Incoming request, including the ingress prefix.
+        language: Explicitly selected supported language.
+
+    Returns:
+        A redirect to the dashboard or a validation error for an unknown language.
+    """
+    if language not in LANGUAGES:
+        return Response("Unsupported language", status_code=400)
+    root = request.scope.get("root_path", "").rstrip("/")
+    response = RedirectResponse(root + "/", status_code=303)
+    response.set_cookie(
+        COOKIE_NAME,
+        language,
+        max_age=31536000,
+        path=root + "/",
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return response
 
 
 @app.get("/eosdash/footer")
@@ -490,8 +551,6 @@ def get_eosdash_wizard(request: Request, data: dict):  # type: ignore
         Wizard: The setup wizard page component.
     """
     parameters = display_parameters(data, "wizard_step", "wizard_language")
-    if not parameters.get("wizard_language"):
-        parameters["wizard_language"] = request.cookies.get("eos_wizard_language", "en")
     return Wizard(*eos_server(), parameters)
 
 

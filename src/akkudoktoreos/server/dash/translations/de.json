@@ -1,4 +1,5 @@
 {
+  "GitHub": "GitHub",
   "Plan": "Plan",
   "Prediction": "Prognose",
   "Config": "Konfiguration",
@@ -913,7 +914,7 @@
   "ems.mode is DISABLED: EOS does not run the energy management. Set it to OPTIMIZATION to get a plan, or to PREDICTION to only update the predictions.": "EOS ist pausiert. Wähle „Energiepläne automatisch berechnen“ für einen Plan oder „Nur Prognosen aktualisieren“ für Vorhersagen.",
   "{name} is not set.": "{name} fehlt noch.",
   "{value0} needs at least one plane with a peakpower in pvforecast.planes.": "Für {value0} fehlt mindestens eine Modulgruppe mit ihrer Leistung. Ergänze sie in den Anlagendaten.",
-  "{device_id} has no {setting}: its profile does not give one. Set profile_adjustment.{setting}, or select a profile that has it.": "Bei {device_id} fehlt {setting} im Geräteprofil. Ergänze {setting} unter Profilanpassung oder wähle ein passendes Profil.",
+  "{device_id} has no {setting}: its profile does not give one. Set profile_adjustment.{setting}, or select a profile that has it.": "Bei {device_id} fehlt {setting} im Geräteprofil. Ergänze profile_adjustment.{setting} oder wähle ein passendes Profil.",
   "Electricity price schedule": "Strompreis-Zeiträume",
   "Additional price charges": "Zusätzliche Preisaufschläge",
   "Additional purchase charges per kWh": "Zusätzliche Bezugsgebühren je kWh",
@@ -984,5 +985,21 @@
   "Absolute deadline: the complete run must have *finished* at or before this moment (e.g. end of the day, or 03:00 tonight). A date time without timezone is read as local time of the configured location ('general.timezone'). See 'deadline_policy' for what happens when no start can meet it.": "Absolute Frist: Der vollständige Lauf muss spätestens zu diesem Zeitpunkt *beendet* sein, etwa am Tagesende oder um 03:00 Uhr. Eine Datums- und Zeitangabe ohne Zeitzone gilt als Ortszeit des Standorts ('general.timezone'). 'deadline_policy' bestimmt, was geschieht, wenn kein Start diese Frist einhält.",
   "Copy": "Kopieren",
   "Copied!": "Kopiert!",
-  "Copied to clipboard": "In die Zwischenablage kopiert"
+  "Copied to clipboard": "In die Zwischenablage kopiert",
+  "Bidding Zone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', 'HR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' or 'SI'": "Gebotszone: 'AT', 'BE', 'CH', 'CZ', 'DE-LU', 'DE-AT-LU', 'DK1', 'DK2', 'FR', 'HR', 'HU', 'IT-NORTH', 'NL', 'NO2', 'PL', 'SE4' oder 'SI'",
+  "Enable only if the adapter or flow controlling this battery applies pv_charge_limit_w of its instructions as the highest power the battery takes from PV surplus. With a grid export limit, the plan may then feed PV in up to the limit first and charge only the rest, per time step. Without an export limit it does not change the plan. Stationary batteries only.": "Nur aktivieren, wenn die Steuerung des Speichers pv_charge_limit_w als Höchstleistung für das Laden aus PV-Überschuss berücksichtigt. Bei einem Einspeiselimit kann der Plan pro Zeitschritt zuerst bis zum Limit einspeisen und nur den Rest zum Laden nutzen. Ohne Einspeiselimit bleibt der Plan unverändert. Gilt nur für stationäre Speicher.",
+  "This part of the profile can not be shown, the document is invalid.": "Dieser Teil des Profils kann nicht angezeigt werden, da das Dokument ungültig ist.",
+  "{name} is still the example value.": "Für {name} ist noch der Beispielwert eingetragen.",
+  "Can not read from EOS what is still to do.": "Die offenen Einstellungen konnten nicht von EOS abgerufen werden.",
+  "No feed-in tariff provider is selected, so EOS plans with a feed-in tariff of 0. Select one if you are paid for the energy you feed into the grid.": "Es ist kein Anbieter für die Einspeisevergütung ausgewählt. EOS plant daher mit einer Vergütung von 0. Wähle einen Anbieter aus, wenn du für die Einspeisung bezahlt wirst.",
+  "{provider} needs at least one plane in pvforecast.planes.": "{provider} benötigt mindestens eine Fläche in pvforecast.planes.",
+  "Plane {index} of pvforecast.planes has no {fields}.": "In Fläche {index} aus pvforecast.planes fehlen folgende Angaben: {fields}.",
+  "{inverter_id} refers to battery {battery_id}, which is not configured in devices.batteries.": "{inverter_id} verweist auf den Speicher {battery_id}, der in devices.batteries nicht konfiguriert ist.",
+  "{battery_id} has no inverter: set battery_id of an inverter to it.": "{battery_id} ist keinem Wechselrichter zugeordnet. Trage den Speicher als battery_id eines Wechselrichters ein.",
+  "{battery_id} has more than one inverter ({inverters}).": "{battery_id} ist mehreren Wechselrichtern zugeordnet ({inverters}).",
+  "No inverter is configured. EOS needs one to plan the energy flows of PV, battery and grid.": "Es ist kein Wechselrichter konfiguriert. EOS benötigt einen, um die Energieflüsse zwischen PV, Speicher und Netz zu planen.",
+  "PVForecastAdaptiveAkkudoktor needs pvforecast.adaptive.total_measurement_key, or a measurement_key for each plane of pvforecast.planes.": "PVForecastAdaptiveAkkudoktor benötigt pvforecast.adaptive.total_measurement_key oder einen measurement_key für jede Fläche in pvforecast.planes.",
+  "The measurement keys of the planes in pvforecast.planes and pvforecast.adaptive.total_measurement_key must be distinct.": "Die Messschlüssel der Flächen in pvforecast.planes und pvforecast.adaptive.total_measurement_key müssen eindeutig sein.",
+  "PVForecastPVNode needs pvforecast.pvnode.site_id, or a plane with peakpower, surface_tilt and surface_azimuth in pvforecast.planes.": "PVForecastPVNode benötigt pvforecast.pvnode.site_id oder eine Fläche mit peakpower, surface_tilt und surface_azimuth in pvforecast.planes.",
+  "EOS does not run as a Home Assistant add-on: set pvforecast.homeassistant.base_url and pvforecast.homeassistant.token.": "EOS läuft außerhalb des Home-Assistant-Add-ons. Setze pvforecast.homeassistant.base_url und pvforecast.homeassistant.token."
 }

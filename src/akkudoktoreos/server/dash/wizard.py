@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import A, Button, Div, Form, Input, Label, Option, Select
+from fasthtml.common import A, Button, Div, Form, Input, Label
 from monsterui.franken import (
     H3,
     Card,
@@ -58,6 +58,7 @@ from akkudoktoreos.server.dash.geocoding import (
 from akkudoktoreos.server.dash.markdown import Markdown
 from akkudoktoreos.server.dash.translation import LANGUAGE, LANGUAGES
 from akkudoktoreos.server.dash.translation import translate as tr
+from akkudoktoreos.server.dash.translation import translate_readiness
 
 WIZARD_PATH = "/eosdash/wizard"
 
@@ -962,15 +963,17 @@ def _todo_list(step: WizardStep, readiness: Optional[ConfigReadiness]) -> Any:
     Hints for optional settings follow; they do not make the step undone.
     """
     if readiness is None:
-        return Error("Can not read from EOS what is still to do.")
+        return Error(tr("Can not read from EOS what is still to do."))
     todo = step_todo(step, readiness)
     items: list[Any] = [
-        DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(tr(item))) for item in todo
+        DivLAligned(UkIcon("triangle-alert", cls="shrink-0"), P(translate_readiness(item)))
+        for item in todo
     ]
     if not todo:
         items.append(DivLAligned(UkIcon("circle-check"), P(tr("Nothing left to do in this step."))))
     items += [
-        DivLAligned(UkIcon("info", cls="shrink-0"), P(tr(item))) for item in step_hints(step, readiness)
+        DivLAligned(UkIcon("info", cls="shrink-0"), P(translate_readiness(item)))
+        for item in step_hints(step, readiness)
     ]
     return Div(*items, cls="space-y-2")
 
@@ -1041,7 +1044,7 @@ def Wizard(
         Div: The wizard page showing one step.
     """
     data = data or {}
-    language = data.get("wizard_language", "en")
+    language = data.get("wizard_language", LANGUAGE.get())
     token = LANGUAGE.set(language if language in LANGUAGES else "en")
     try:
         return _wizard(eos_host, eos_port, data)
@@ -1066,9 +1069,9 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         elif action == "save_to_file":
             save_status = save_config(eos_host, eos_port)
 
-    locations, location_status = (
-        location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
-    )
+        locations, location_status = (
+            location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
+        )
 
         # (Re-)read the configuration to show the actual state
         config = get_config(eos_host, eos_port)
@@ -1094,15 +1097,12 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
     if step.example:
         content.append(Card(Markdown(tr(step.example)), header=H3(tr("Example"))))
 
-    if step.check:
-        content.append(Card(_todo_list(step_todo(step, config_details)), header=H3(tr("Status"))))
-
     if step.id == "location":
         content.append(
             LocationSearch(locations, location_status, str(data.get("location_query", "")))
         )
     if step.checked:
-        content.append(Card(_todo_list(step, readiness), header=H3("Status")))
+        content.append(Card(_todo_list(step, readiness), header=H3(tr("Status"))))
 
     for name in step_config_names(step, config_details):
         card = config_card(config_details[name], config_details)

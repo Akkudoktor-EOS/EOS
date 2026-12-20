@@ -30,6 +30,7 @@ from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.eosstatus import eos_pvlib_cec_names, eos_server_address
 from akkudoktoreos.server.dash.itemscard import ConfigItemsCard
 from akkudoktoreos.server.dash.mapcard import ConfigMapCard
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.uihints import (
     LAZY_OPTIONS_SOURCES,
     UI_HINTS,
@@ -846,7 +847,7 @@ def Configuration(
 
     SearchBar = Card(
         Input(
-            placeholder="Search configuration… (name, description, type)",
+            placeholder=tr("Search configuration… (name, description, type)"),
             name="search",
             value=search_text,
             hx_get=request_url_for("/eosdash/configuration"),
@@ -885,7 +886,7 @@ def Configuration(
             ],
             cols=4,
         ),
-        header=CardTitle("Choose What's Shown"),
+        header=CardTitle(tr("Choose What's Shown")),
     )
 
     # find some special configuration values

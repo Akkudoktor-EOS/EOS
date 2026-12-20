@@ -5,8 +5,9 @@ from fasthtml.common import Div
 from akkudoktoreos.config.configabc import runtime_environment
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.server.dash.markdown import Markdown
+from akkudoktoreos.server.dash.translation import translate as tr
 
-about_md = f"""![Logo](/eosdash/assets/logo.png)
+about_md = """![Logo](/eosdash/assets/logo.png)
 
 # Akkudoktor EOSdash
 
@@ -24,9 +25,9 @@ Documentation can be found at [Akkudoktor-EOS](https://akkudoktor-eos.readthedoc
 
 ## Version Information
 
-**Akkudoktor-EOS:** {__version__}
+**Akkudoktor-EOS:** {version}
 
-**Environment:** {runtime_environment()}
+**Environment:** {environment}
 
 **License:** Apache License
 
@@ -35,4 +36,4 @@ Documentation can be found at [Akkudoktor-EOS](https://akkudoktor-eos.readthedoc
 
 def About(**kwargs: Any) -> Div:
     global about_md
-    return Markdown(about_md, **kwargs)
+    return Markdown(tr(about_md, version=__version__, environment=runtime_environment()), **kwargs)

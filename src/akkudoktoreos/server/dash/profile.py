@@ -110,6 +110,7 @@ from akkudoktoreos.server.dash.components import (
     Success,
 )
 from akkudoktoreos.server.dash.context import request_url_for
+from akkudoktoreos.server.dash.translation import translate as tr
 
 PAGE_PATH = "/eosdash/profile"
 PROFILE_SELECT_ID = "profile-select"
@@ -317,7 +318,7 @@ def LimitMapTable(title: str, document: dict[str, Any], key: str) -> Div:
     values = (document.get(key) or {}).get("values") or []
     unit = (document.get("units") or {}).get("limit", "")
     if not temperatures or not socs or len(values) != len(temperatures):
-        return Div(H4(title), P("No limit map to show."))
+        return Div(H4(title), P(tr("No limit map to show.")))
     return Div(
         H4(f"{title} [{unit}]"),
         Div(
@@ -484,7 +485,7 @@ def LimitMaps(document: dict[str, Any], dark: bool = False, open: bool = True) -
     compile (e.g. while editing) is reported instead of drawn.
     """
     tables = Details(
-        Summary("Breakpoint values", cls="cursor-pointer"),
+        Summary(tr("Breakpoint values"), cls="cursor-pointer"),
         Grid(
             *(LimitMapTable(label, document, key) for _, key, label in LIMIT_MAPS),
             cols_max=2,
@@ -515,9 +516,11 @@ def LimitMaps(document: dict[str, Any], dark: bool = False, open: bool = True) -
             cols_max=2,
         ),
         P(
-            "Colors: the limit EOS uses at each SoC and temperature (both maps share the color "
-            "scale). Gray: the direction is inhibited (hard temperature cutoff). Circles: the "
-            "breakpoints of the profile document.",
+            tr(
+                "Colors: the limit EOS uses at each SoC and temperature (both maps share the color "
+                "scale). Gray: the direction is inhibited (hard temperature cutoff). Circles: the "
+                "breakpoints of the profile document."
+            ),
             cls=HINT_CLS,
         ),
         tables,
@@ -620,7 +623,7 @@ def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = Tr
         tooltips.insert(2, ("power", "@power_w{0} W"))
 
     plot = create_figure(
-        title="Battery efficiency versus C-rate (as evaluated by EOS)",
+        title=tr("Battery efficiency versus C-rate (as evaluated by EOS)"),
         x_axis_label="C-rate [1/h]",
         y_axis_label="Efficiency [%]",
         x_range=(0.0, c_rate_max),
@@ -768,7 +771,7 @@ def InverterEfficiencyPlot(document: dict[str, Any], dark: bool = False, open: b
     if nominal_power_w:
         tooltips.insert(2, ("AC power", "@power_w{0} W"))
     plot = create_figure(
-        title="Inverter efficiency versus load fraction (as evaluated by EOS)",
+        title=tr("Inverter efficiency versus load fraction (as evaluated by EOS)"),
         x_axis_label="Load fraction (AC power / nominal power)",
         y_axis_label="Efficiency [%]",
         x_range=(0.0, x_max),
@@ -817,8 +820,10 @@ def InverterEfficiencyPlot(document: dict[str, Any], dark: bool = False, open: b
         "Efficiency",
         Bokeh(plot),
         P(
-            "Linear between the breakpoints. Dashed: load fractions outside the curve, "
-            "clamped to its end value.",
+            tr(
+                "Linear between the breakpoints. Dashed: load fractions outside the curve, "
+                "clamped to its end value."
+            ),
             cls=HINT_CLS,
         ),
         *notes,
@@ -833,7 +838,7 @@ def DeratingPlot(document: dict[str, Any], dark: bool = False, open: bool = True
     if raw is None:
         return ProfileSection(
             "Power derating",
-            P("No power derating: the full nominal power applies at every temperature."),
+            P(tr("No power derating: the full nominal power applies at every temperature.")),
             open=open,
             data_profile_section=SECTION_DERATING,
         )
@@ -852,7 +857,7 @@ def DeratingPlot(document: dict[str, Any], dark: bool = False, open: bool = True
     x_min = min(xs[0], INVERTER_DEFAULT_TEMPERATURE_DEGC) - 10.0
     x_max = max(xs[-1], INVERTER_DEFAULT_TEMPERATURE_DEGC) + 10.0
     plot = create_figure(
-        title="Allowed power versus ambient temperature (as evaluated by EOS)",
+        title=tr("Allowed power versus ambient temperature (as evaluated by EOS)"),
         x_axis_label="Ambient temperature [degC]",
         y_axis_label="Allowed power [% of nominal]",
         x_range=(x_min, x_max),
@@ -862,7 +867,7 @@ def DeratingPlot(document: dict[str, Any], dark: bool = False, open: bool = True
         tools="pan,wheel_zoom,box_zoom,reset,save",
     )
     color = "#1a9641"
-    plot.line(xs, ys, color=color, line_width=2, legend_label="Derating")
+    plot.line(xs, ys, color=color, line_width=2, legend_label=tr("Derating"))
     for seg_x, seg_y in _clamped_segments(xs, ys, x_min, x_max):
         plot.line(
             seg_x,
@@ -871,7 +876,7 @@ def DeratingPlot(document: dict[str, Any], dark: bool = False, open: bool = True
             line_width=2,
             line_dash="dashed",
             line_alpha=0.6,
-            legend_label="Derating",
+            legend_label=tr("Derating"),
         )
     source = ColumnDataSource({"temperature": xs, "power_pct": ys})
     points = plot.scatter("temperature", "power_pct", source=source, size=8, color=color)
@@ -1044,7 +1049,7 @@ def ProfileEditor(
                 *buttons,
                 Input(
                     name="new_name",
-                    placeholder="new profile name",
+                    placeholder=tr("new profile name"),
                     cls="uk-input w-64",
                 ),
                 action_button("Save as", "save_as"),
@@ -1130,7 +1135,7 @@ def ShareButton(kind: str, name: str, document: dict[str, Any], preview: bool) -
     else:
         hint = "Opens a GitHub issue containing this profile."
     link = A(
-        "Share",
+        tr("Share"),
         href=url,
         target="_blank",
         rel="noopener noreferrer",
@@ -1189,7 +1194,7 @@ def _apply_action(
         except json.JSONDecodeError as exc:
             return Error(f"The document is not valid JSON: {exc}"), name or None, text
         if not isinstance(document, dict):
-            return Error("The document must be a JSON object."), name or None, text
+            return Error(tr("The document must be a JSON object.")), name or None, text
         try:
             document_type.model_validate(document)
         except ValueError as exc:
@@ -1207,7 +1212,7 @@ def _apply_action(
     if action in ("save", "save_as"):
         target = name if action == "save" else str(data.get("new_name") or "").strip()
         if not target:
-            return Error("Enter a name for the new profile."), name or None, text
+            return Error(tr("Enter a name for the new profile.")), name or None, text
         name_error = profile_name_error(target)
         if name_error:
             return Error(name_error), name or None, text
@@ -1262,7 +1267,7 @@ def _document_view(
         return view(document, *args, **kwargs)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         logger.debug(f"Can not render {view.__name__}: {exc}")
-        return Error("This part of the profile can not be shown, the document is invalid.")
+        return Error(tr("This part of the profile can not be shown, the document is invalid."))
 
 
 def Profile(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> Div:
@@ -1301,8 +1306,8 @@ def Profile(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = Non
             hx_trigger="change",
             hx_vals=_hx_vals("kind"),
             cls="border rounded px-3 py-2",
-            title="Select profile kind",
-            aria_label="Profile kind",
+            title=tr("Select profile kind"),
+            aria_label=tr("Profile kind"),
         ),
         cls="flex items-center",
     )
@@ -1363,7 +1368,7 @@ def Profile(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = Non
             hx_trigger="change",
             hx_vals=_hx_vals("select", kind),
             cls="border rounded px-3 py-2 min-w-64",
-            title="Select profile",
+            title=tr("Select profile"),
             aria_label=f"{label} profile",
         ),
         EditButton(kind, editing) if selected else None,

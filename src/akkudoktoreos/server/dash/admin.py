@@ -29,6 +29,7 @@ from monsterui.franken import (  # Select, TODO: Select from FrankenUI does not 
 from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
 from akkudoktoreos.server.dash.configuration import get_nested_value
 from akkudoktoreos.server.dash.context import export_import_directory, request_url_for
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 # Tag in the name of an exported configuration file, it must not lead to another directory
@@ -97,7 +98,7 @@ def AdminCache(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Clear all",
+                                    tr("Clear all"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -119,7 +120,7 @@ def AdminCache(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Clear expired",
+                                    tr("Clear expired"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -316,7 +317,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Save to file",
+                                    tr("Save to file"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -338,7 +339,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Revert to backup",
+                                    tr("Revert to backup"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -349,7 +350,7 @@ def AdminConfig(
                                     id="backup_metadata",
                                     name="selected_backup_metadata",  # Name of hidden input field with selected value
                                     cls="border rounded px-3 py-2 mr-2",
-                                    placeholder="Select backup",
+                                    placeholder=tr("Select backup"),
                                 ),
                             ),
                             revert_to_backup_status,
@@ -366,7 +367,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Export to file",
+                                    tr("Export to file"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -396,7 +397,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Import from file",
+                                    tr("Import from file"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -407,7 +408,7 @@ def AdminConfig(
                                     id="import_file_name",
                                     name="selected_import_file_name",  # Name of hidden input field with selected value
                                     cls="border rounded px-3 py-2 mr-2",
-                                    placeholder="Select file",
+                                    placeholder=tr("Select file"),
                                 ),
                             ),
                             import_from_file_status,
@@ -471,7 +472,7 @@ def AdminDatabase(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    "Vacuum",
+                                    tr("Vacuum"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",

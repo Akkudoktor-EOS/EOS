@@ -10,9 +10,10 @@ EOSdash takes you through these settings step by step.
 Open EOSdash - by default at [http://localhost:8504](http://localhost:8504), or with **Open Web UI**
 in the Home Assistant add-on - and select **Setup** in the menu.
 
-Choose **English** or **Deutsch** in the language selector at the top of the assistant.
-The choice is kept in a browser cookie, independently for each browser. Configuration keys,
-provider names, device identifiers, and machine-readable values do not change with the language.
+Choose **English** or **Deutsch** in the EOSdash language selector. On the first visit,
+EOSdash uses a supported language from the browser's preferences and otherwise defaults to
+English. A selection overrides the browser preference for this EOSdash installation.
+Configuration keys, provider names, device identifiers, and machine-readable values stay the same.
 
 ![EOSdash setup assistant](../_static/eosdash_setup.png)
 
@@ -78,7 +79,7 @@ Open-Meteo's free service is for non-commercial use; see its
 [GeoNames](https://www.geonames.org/) via [Open-Meteo](https://open-meteo.com/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-To add another assistant language, add its JSON catalogue to `server/dash/translations/`,
+To add another assistant language, add its JSON catalogue to `server/dash/translations/` using the language code as the file name,
 register it and its display name in `server/dash/translation.py`, and translate the English
 message keys. Unknown
 languages and untranslated messages fall back to English. The initial German catalogue incorporates

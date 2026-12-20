@@ -12,6 +12,7 @@ from akkudoktoreos.server.dash.bokeh import (
     create_figure,
 )
 from akkudoktoreos.server.dash.components import Error
+from akkudoktoreos.server.dash.translation import translate as tr
 
 # bar width for 15 minutes bars (time given in millseconds)
 BAR_WIDTH_15MIN = 1000 * 60 * 15
@@ -34,7 +35,7 @@ def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark:
         top="pvforecast_ac_power",
         source=source,
         width=BAR_WIDTH_15MIN * 0.8,
-        legend_label="AC Power",
+        legend_label=tr("AC Power"),
         color="lightblue",
     )
     plot.toolbar.autohide = True
@@ -66,7 +67,7 @@ def ElectricityPriceForecast(
         top="elecprice_marketprice_kwh",
         source=source,
         width=BAR_WIDTH_15MIN * 0.8,
-        legend_label="Market Price",
+        legend_label=tr("Market Price"),
         color="lightblue",
     )
     plot.toolbar.autohide = True
@@ -91,18 +92,22 @@ def WeatherTempAirHumidityForecast(
     )
     # Add secondary y-axis for humidity
     plot.extra_y_ranges["humidity"] = Range1d(start=-5, end=105)
-    y2_axis = LinearAxis(y_range_name="humidity", axis_label="Relative Humidity [%]")
+    y2_axis = LinearAxis(y_range_name="humidity", axis_label=tr("Relative Humidity [%]"))
     y2_axis.axis_label_text_color = "green"
     plot.add_layout(y2_axis, "left")
 
     plot.line(
-        "date_time", "weather_temp_air", source=source, legend_label="Air Temperature", color="blue"
+        "date_time",
+        "weather_temp_air",
+        source=source,
+        legend_label=tr("Air Temperature"),
+        color="blue",
     )
     plot.line(
         "date_time",
         "weather_relative_humidity",
         source=source,
-        legend_label="Relative Humidity [%]",
+        legend_label=tr("Relative Humidity [%]"),
         color="green",
         y_range_name="humidity",
     )
@@ -130,21 +135,21 @@ def WeatherIrradianceForecast(
         "date_time",
         "weather_ghi",
         source=source,
-        legend_label="Global Horizontal Irradiance",
+        legend_label=tr("Global Horizontal Irradiance"),
         color="red",
     )
     plot.line(
         "date_time",
         "weather_dni",
         source=source,
-        legend_label="Direct Normal Irradiance",
+        legend_label=tr("Direct Normal Irradiance"),
         color="green",
     )
     plot.line(
         "date_time",
         "weather_dhi",
         source=source,
-        legend_label="Diffuse Horizontal Irradiance",
+        legend_label=tr("Diffuse Horizontal Irradiance"),
         color="blue",
     )
     plot.toolbar.autohide = True
@@ -172,7 +177,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         "date_time",
         "loadforecast_power_w",
         source=source,
-        legend_label="Load forecast value (adjusted by measurement)",
+        legend_label=tr("Load forecast value (adjusted by measurement)"),
         color="red",
     )
     if "loadakkudoktor_mean_power_w" in predictions:
@@ -180,7 +185,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
             "date_time",
             "loadakkudoktor_mean_power_w",
             source=source,
-            legend_label="Load mean value",
+            legend_label=tr("Load mean value"),
             color="blue",
         )
     if "loadakkudoktor_std_power_w" in predictions:
@@ -188,7 +193,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         stddev_min = predictions["loadakkudoktor_std_power_w"].min()
         stddev_max = predictions["loadakkudoktor_std_power_w"].max()
         plot.extra_y_ranges["stddev"] = Range1d(start=stddev_min - 5, end=stddev_max + 5)
-        y2_axis = LinearAxis(y_range_name="stddev", axis_label="Load Standard Deviation [W]")
+        y2_axis = LinearAxis(y_range_name="stddev", axis_label=tr("Load Standard Deviation [W]"))
         y2_axis.axis_label_text_color = "green"
         plot.add_layout(y2_axis, "left")
 
@@ -196,7 +201,7 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
             "date_time",
             "loadakkudoktor_std_power_w",
             source=source,
-            legend_label="Load standard deviation",
+            legend_label=tr("Load standard deviation"),
             color="green",
             y_range_name="stddev",
         )
@@ -292,7 +297,7 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
     # Merge into dataframe
     # ---------------------------------------------------------------------
     if not series_list:
-        return P("No prediction data available.", cls="text-center")
+        return P(tr("No prediction data available."), cls="text-center")
 
     predictions = pd.concat(series_list, axis=1).reset_index()
     predictions = predictions.rename(columns={"index": "date_time"})
@@ -313,5 +318,5 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
             plots.append(forecast(predictions, config, date_time_tz, dark))
 
     if not plots:
-        return P("No prediction data available.", cls="text-center")
+        return P(tr("No prediction data available."), cls="text-center")
     return Grid(*plots, cols_max=2)

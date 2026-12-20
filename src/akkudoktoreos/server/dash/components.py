@@ -1333,6 +1333,8 @@ def Page(
     content: Any,
     footer_content: Any,
     footer_path: str,
+    *,
+    controls: Any = None,
 ) -> Div:
     """Generates a full-page layout with a header, dashboard items, content, and footer.
 
@@ -1342,12 +1344,14 @@ def Page(
         content (Any): The main content for the page.
         footer_content (Any): Footer content.
         footer_path (Any): Path to reload footer content from.
+        controls: Shared controls shown above the dashboard tabs.
 
     Returns:
         Div: A `Div` element representing the entire page layout.
     """
     return Container(
         DashboardHeader(title),
+        controls,
         DashboardTabs(dashboard_items),
         DashboardContent(content),
         DashboardFooter(footer_content, path=footer_path),

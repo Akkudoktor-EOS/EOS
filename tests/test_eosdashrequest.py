@@ -58,7 +58,7 @@ class TestGetRequests:
             (
                 "Wizard",
                 {"action": "update", "key": "ems.mode", "value": "x", "wizard_step": "pv"},
-                {"wizard_step": "pv", "wizard_language": "en"},
+                {"wizard_step": "pv"},
             ),
             (
                 "Plan",
@@ -117,10 +117,10 @@ class TestGetRequests:
         """The browser preference is per request, and explicit choice takes precedence."""
         received: list[dict] = []
         monkeypatch.setattr(dash, "Wizard", lambda host, port, data: received.append(data) or "")
-        client.cookies.set("eos_wizard_language", "de")
+        client.cookies.set("eosdash_language", "de")
         assert client.get("/eosdash/wizard").status_code == 200
         assert client.get("/eosdash/wizard", params={"wizard_language": "en"}).status_code == 200
-        assert received == [{"wizard_language": "de"}, {"wizard_language": "en"}]
+        assert received == [{}, {"wizard_language": "en"}]
 
 
 class TestAssets:
@@ -215,3 +215,30 @@ class TestSubmittedSecrets:
             assert self.SECRET not in f"{latest['value']} {latest['error']}"
         elif status == 400:
             assert value in str(latest["error"])
+
+
+class TestLanguagePreference:
+    def test_https_ingress_cookie_and_redirect(self, dash):
+        ingress = "/api/hassio_ingress/test-token"
+        with TestClient(dash.app, base_url="https://example.test") as client:
+            response = client.post(
+                "/eosdash/language",
+                data={"language": "de"},
+                headers={"X-Ingress-Path": ingress},
+                follow_redirects=False,
+            )
+        assert response.status_code == 303
+        assert response.headers["location"] == ingress + "/"
+        cookie = response.headers["set-cookie"]
+        assert "eosdash_language=de" in cookie
+        assert f"Path={ingress}/" in cookie
+        assert "Secure" in cookie
+        assert "HttpOnly" in cookie
+        assert "SameSite=lax" in cookie
+
+    def test_unsupported_language_does_not_set_cookie(self, client):
+        response = client.post(
+            "/eosdash/language", data={"language": "invalid"}, follow_redirects=False
+        )
+        assert response.status_code == 400
+        assert "set-cookie" not in response.headers
