@@ -30,6 +30,7 @@ HeatPumpPresetId = Literal[
     "aira_8",
     "alpha_08",
     "alpha_11",
+    "hoval_ultrasource_b_comfort_c_17_measured",
     "lambda_10L",
     "lambda_13L",
     "lambda_15L",
@@ -1006,7 +1007,11 @@ def infer_thermal_power_from_electric(
 
 def _read_catalog() -> dict[str, HeatPumpProfile]:
     result: dict[str, HeatPumpProfile] = {}
-    for filename in ("heatpumppresets.json", "heatpumpmanufacturerpresets.json"):
+    for filename in (
+        "heatpumppresets.json",
+        "heatpumpmanufacturerpresets.json",
+        "heatpumpmeasuredpresets.json",
+    ):
         data = json.loads(files("akkudoktoreos").joinpath(filename).read_text("utf-8"))
         for key, value in data["profiles"].items():
             if key in result:

@@ -8,10 +8,16 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from akkudoktoreos.devices.heatpump import (
+    HeatPumpDefrostSettings,
+    evaluate_heat_pump,
+    list_heat_pump_presets,
+)
 from akkudoktoreos.devices.settings.heatsourcesettings import (
     HeatPumpConfiguration,
     HeatSourceSettings,
 )
+from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.thermal.thermalmodels import ThermalComfortBand
 from akkudoktoreos.thermal.thermalsettings import (
     ThermalCommonSettings,
@@ -240,7 +246,38 @@ class TestHeatSourceSettings:
             HeatSourceSettings(kind="heat_pump", max_electric_power_w=3000)
         schema = HeatPumpConfiguration.model_json_schema()
         choices = schema["properties"]["preset"]["anyOf"][0]["enum"]
-        assert len(choices) == 26
+        assert sorted(choices) == list(list_heat_pump_presets())
+
+    def test_hoval_measured_preset_resolves_and_keeps_field_data_limits(self) -> None:
+        """Use the settings entry point to load and evaluate the measured map."""
+        preset = "hoval_ultrasource_b_comfort_c_17_measured"
+        settings = HeatPumpConfiguration.model_validate(
+            {"preset": preset, "delivery_temperature_c": 35}
+        )
+        profile = settings.resolve_profile()
+        assert profile.profile_id == preset
+        assert profile.provenance.quality == "measured"
+        assert profile.provenance.electric_power_basis == "unspecified"
+        assert len(profile.cop_points) == len(profile.thermal_min_points) == 21
+        assert len(profile.thermal_max_points) == 21
+
+        observed = evaluate_heat_pump(
+            profile,
+            WeatherDataRecord(weather_temp_air=-5),
+            delivery_temperature_c=35,
+            thermal_load_w=4000,
+            defrost=HeatPumpDefrostSettings(mode="html_heuristic"),
+        )
+        assert observed.supported
+        assert observed.cop == pytest.approx(3.6)
+        assert observed.max_thermal_power_w == 10900
+        assert "defrost_correction_skipped_already_in_cop" in observed.quality_flags
+
+        colder = evaluate_heat_pump(
+            profile, WeatherDataRecord(weather_temp_air=-10), delivery_temperature_c=35
+        )
+        assert not colder.supported
+        assert "cop_outside_support_clamped" in colder.quality_flags
 
     def test_physical_source_is_staged_and_has_no_device_protocol_defaults(self):
         source = HeatSourceSettings(device_id="heater1", max_electric_power_w=2000)
