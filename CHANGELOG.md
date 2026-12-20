@@ -6,10 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
-### Breaking changes
-
-- EOS now requires Python 3.11.5 or later.
-
 ### Features
 
 - **MQTT adapter.** `MQTT` in `adapter.provider` publishes the current solution values and device
