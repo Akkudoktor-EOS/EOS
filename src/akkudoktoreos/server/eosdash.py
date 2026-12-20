@@ -26,7 +26,7 @@ from starlette.responses import RedirectResponse, Response
 
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
-from akkudoktoreos.core.logging import logging_track_config
+from akkudoktoreos.core.logging import logging_track_config, uvicorn_log_config
 from akkudoktoreos.core.version import __version__
 
 # Pages
@@ -712,6 +712,7 @@ def run_eosdash() -> None:
             host=config_eosdash["eosdash_host"],
             port=config_eosdash["eosdash_port"],
             log_level=uv_log_level,
+            log_config=uvicorn_log_config(),
             access_log=config_eosdash["access_log"],
             reload=config_eosdash["reload"],
             proxy_headers=True,

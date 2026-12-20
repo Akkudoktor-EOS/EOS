@@ -1,5 +1,6 @@
 """Utility for configuring Loguru loggers."""
 
+import copy
 import json
 import logging as pylogging
 import os
@@ -35,6 +36,8 @@ class InterceptHandler(pylogging.Handler):
         0: "NOTSET",
     }
 
+    quiet_access_paths: tuple[str, ...] = ("GET /v1/health ", "GET /eosdash/footer ")
+
     def emit(self, record: pylogging.LogRecord) -> None:
         """Emits a logging record by forwarding it to Loguru with preserved metadata.
 
@@ -54,6 +57,12 @@ class InterceptHandler(pylogging.Handler):
         except AttributeError:
             level = self.loglevel_mapping.get(record.levelno, "INFO")
 
+        # Periodic polling requests (health check, dashboard footer) are noise at INFO
+        if record.name == "uvicorn.access" and record.levelno == pylogging.INFO:
+            message = record.getMessage()
+            if any(path in message for path in self.quiet_access_paths):
+                level = "DEBUG"
+
         frame: Optional[FrameType] = pylogging.currentframe()
         depth: int = 2
         while frame and frame.f_code.co_filename == pylogging.__file__:
@@ -62,6 +71,29 @@ class InterceptHandler(pylogging.Handler):
 
         log = logger.bind(request_id="app")
         log.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+
+
+class QuietAccessFilter(pylogging.Filter):
+    """Drops uvicorn access log records of periodic polling requests."""
+
+    def filter(self, record: pylogging.LogRecord) -> bool:
+        """Returns False for health check and dashboard footer requests."""
+        message = record.getMessage()
+        return not any(path in message for path in InterceptHandler.quiet_access_paths)
+
+
+def uvicorn_log_config() -> dict[str, Any]:
+    """Builds the uvicorn log config with polling requests filtered from the access log.
+
+    Returns:
+        dict[str, Any]: Uvicorn default logging config extended by a `QuietAccessFilter`.
+    """
+    from uvicorn.config import LOGGING_CONFIG
+
+    config: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
+    config.setdefault("filters", {})["quiet_access"] = {"()": f"{__name__}.QuietAccessFilter"}
+    config["handlers"]["access"]["filters"] = ["quiet_access"]
+    return config
 
 
 console_handler_id = None

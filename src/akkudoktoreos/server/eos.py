@@ -63,7 +63,11 @@ from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
 from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
 from akkudoktoreos.core.emsettings import EnergyManagementMode
-from akkudoktoreos.core.logging import logging_track_config, read_file_log
+from akkudoktoreos.core.logging import (
+    logging_track_config,
+    read_file_log,
+    uvicorn_log_config,
+)
 from akkudoktoreos.core.pydantic import (
     BaseModel,
     PydanticBaseModel,
@@ -3066,6 +3070,7 @@ def run_eos() -> None:
             host=str(config_eos.server.host),
             port=config_eos.server.port,
             log_level=uv_log_level,
+            log_config=uvicorn_log_config(),
             access_log=True,  # Fix server access logging to True
             reload=bool(config_eos.server.reload),
             proxy_headers=True,
