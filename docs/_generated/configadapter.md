@@ -8,6 +8,7 @@
 | Name | Environment Variable | Type | Read-Only | Default | Description |
 | ---- | -------------------- | ---- | --------- | ------- | ----------- |
 | homeassistant | `EOS_ADAPTER__HOMEASSISTANT` | `HomeAssistantAdapterCommonSettings` | `rw` | `required` | Home Assistant adapter settings. |
+| mqtt | `EOS_ADAPTER__MQTT` | `MQTTAdapterCommonSettings` | `rw` | `required` | MQTT adapter settings. |
 | nodered | `EOS_ADAPTER__NODERED` | `NodeREDAdapterCommonSettings` | `rw` | `required` | NodeRED adapter settings. |
 | provider | `EOS_ADAPTER__PROVIDER` | `Optional[list[str]]` | `rw` | `None` | List of adapter provider id(s) of provider(s) to be used. |
 | providers | | `list[str]` | `ro` | `N/A` | Available adapter provider ids. |
@@ -40,6 +41,17 @@
            "nodered": {
                "host": "127.0.0.1",
                "port": 1880
+           },
+           "mqtt": {
+               "host": null,
+               "port": null,
+               "username": null,
+               "password": null,
+               "discovery_prefix": "homeassistant",
+               "base_topic": "eos",
+               "homeassistant_discovery": true,
+               "solution_keys": null,
+               "device_ids": null
            }
        }
    }
@@ -76,9 +88,21 @@
                "host": "127.0.0.1",
                "port": 1880
            },
+           "mqtt": {
+               "host": null,
+               "port": null,
+               "username": null,
+               "password": null,
+               "discovery_prefix": "homeassistant",
+               "base_topic": "eos",
+               "homeassistant_discovery": true,
+               "solution_keys": null,
+               "device_ids": null
+           },
            "providers": [
                "HomeAssistant",
-               "NodeRED"
+               "NodeRED",
+               "MQTT"
            ]
        }
    }
@@ -123,6 +147,57 @@ There are two URLs that are used:
            "nodered": {
                "host": "127.0.0.1",
                "port": 1880
+           }
+       }
+   }
+```
+<!-- pyml enable line-length -->
+
+### Common settings for the MQTT adapter
+
+<!-- pyml disable line-length -->
+:::{table} adapter::mqtt
+:widths: 10 10 5 5 30
+:align: left
+
+| Name | Type | Read-Only | Default | Description |
+| ---- | ---- | --------- | ------- | ----------- |
+| base_topic | `str` | `rw` | `eos` | Base topic for state topics. It also sets the node ID of the Home Assistant discovery topics and the unique IDs, so EOS instances with different base topics on one broker get separate entities. |
+| device_ids | `Optional[list[str]]` | `rw` | `None` | Device (resource) IDs whose instructions are published. If unset, the instructions of all devices are published. |
+| discovery_prefix | `str` | `rw` | `homeassistant` | Home Assistant MQTT discovery prefix. |
+| homeassistant_discovery | `bool` | `rw` | `True` | Publish Home Assistant MQTT discovery messages. While set, the Home Assistant adapter does not write the entities published here through the Home Assistant API, unless the broker is unreachable or refuses the login. Unset it for a broker Home Assistant does not use. |
+| host | `Optional[str]` | `rw` | `None` | MQTT broker host name or IP address, without scheme and port. If unset, the broker of the Home Assistant Supervisor MQTT service is used. |
+| password | `Optional[str]` | `rw` | `None` | MQTT password. Ignored without 'host': the Supervisor provides the login. |
+| port | `Optional[int]` | `rw` | `None` | MQTT broker port (default 1883). Ignored without 'host': the Supervisor provides the port. |
+| solution_keys | `Optional[list[str]]` | `rw` | `None` | Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys of the solution are published (except 'date_time'). |
+| username | `Optional[str]` | `rw` | `None` | MQTT username. Ignored without 'host': the Supervisor provides the login. |
+:::
+<!-- pyml enable line-length -->
+
+<!-- pyml disable no-emphasis-as-heading -->
+**Example Input/Output**
+<!-- pyml enable no-emphasis-as-heading -->
+
+<!-- pyml disable line-length -->
+```json
+   {
+       "adapter": {
+           "mqtt": {
+               "host": "core-mosquitto",
+               "port": 1883,
+               "username": "mqtt_user",
+               "password": "secret",
+               "discovery_prefix": "homeassistant",
+               "base_topic": "eos",
+               "homeassistant_discovery": true,
+               "solution_keys": [
+                   "costs_amt",
+                   "grid_consumption_energy_wh"
+               ],
+               "device_ids": [
+                   "battery1",
+                   "ev11"
+               ]
            }
        }
    }

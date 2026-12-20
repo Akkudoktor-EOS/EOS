@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
 
+import pandas as pd
 import pytest
 import requests
 from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
@@ -298,8 +299,8 @@ class TestHomeAssistantConnectionErrors:
         config.adapter.homeassistant.solution_entity_ids = ["sensor.eos_a", "sensor.eos_b"]
         config.adapter.homeassistant.device_instruction_entity_ids = None
         adapter = _Adapter(config, Mock())
-        index = homeassistant_module.pd.date_range("2026-12-15", periods=1, freq="h", tz="UTC")
-        frame = homeassistant_module.pd.DataFrame({"a": [1.0], "b": [2.0]}, index=index)
+        index = pd.date_range("2026-12-15", periods=1, freq="h", tz="UTC")
+        frame = pd.DataFrame({"a": [1.0], "b": [2.0]}, index=index)
         solution = SimpleNamespace(
             solution=SimpleNamespace(to_dataframe=lambda: frame), valid_until=None
         )
