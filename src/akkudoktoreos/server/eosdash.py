@@ -19,7 +19,7 @@ from fasthtml.common import (
 )
 from loguru import logger
 from monsterui.core import FastHTML, Theme
-from monsterui.franken import Div
+from monsterui.franken import ButtonT, Div
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
@@ -351,7 +351,7 @@ def get_eosdash(request: Request):  # type: ignore
             Footer(*eos_server(), request.url.hostname or "localhost"),
             "/eosdash/footer",
             controls=Form(
-                Label(tr("Language"), fr="dashboard-language"),
+                Label(tr("Language"), fr="dashboard-language", cls="text-sm"),
                 Select(
                     *(
                         Option(label, value=code, selected=code == LANGUAGE.get())
@@ -359,10 +359,16 @@ def get_eosdash(request: Request):  # type: ignore
                     ),
                     id="dashboard-language",
                     name="language",
+                    cls="uk-select uk-form-small w-auto",
                 ),
-                Button(tr("Apply"), type="submit"),
+                Button(
+                    tr("Apply"),
+                    type="submit",
+                    cls=f"{ButtonT.secondary} uk-button-small rounded-md",
+                ),
                 action="eosdash/language",
                 method="post",
+                cls="flex items-center justify-end gap-2",
             ),
         ),
     )

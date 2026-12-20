@@ -268,7 +268,7 @@ def ProfileSection(
 def _summary_item(label: str, value: Any) -> Div:
     """One compact label/value pair in the profile summary."""
     return Div(
-        P(label, cls="text-xs text-muted-foreground leading-tight"),
+        P(tr(label), cls="text-xs text-muted-foreground leading-tight"),
         P(str(value), cls="text-sm font-medium leading-tight"),
         cls="min-w-0 px-3 py-2 border -mt-px -ml-px",
     )
@@ -677,9 +677,16 @@ def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = Tr
         tr("Efficiency"),
         Bokeh(plot),
         P(
-            "Dashed: C-rates outside the curve, clamped to its end value. Hover over a "
-            "breakpoint for its values"
-            + (f" (power for {capacity_wh} Wh)." if capacity_wh else "."),
+            tr(
+                "Dashed: C-rates outside the curve, clamped to its end value. Hover over a "
+                "breakpoint for its values (power for {capacity} Wh).",
+                capacity=capacity_wh,
+            )
+            if capacity_wh
+            else tr(
+                "Dashed: C-rates outside the curve, clamped to its end value. Hover over a "
+                "breakpoint for its values."
+            ),
             cls=HINT_CLS,
         ),
         *notes,
@@ -726,12 +733,16 @@ def InverterSummary(document: dict[str, Any]) -> Div:
     items: list[tuple[str, Any]] = []
     for key, label, unit in INVERTER_SUMMARY_FIELDS:
         value = document.get(key)
-        text = ("yes" if value else "no") if isinstance(value, bool) else _format_value(value, unit)
+        text = (
+            (tr("yes") if value else tr("no"))
+            if isinstance(value, bool)
+            else _format_value(value, unit)
+        )
         items.append((label, text))
     fraction = _derating_fraction(document, INVERTER_DEFAULT_TEMPERATURE_DEGC)
     items.append(
         (
-            f"Power at {INVERTER_DEFAULT_TEMPERATURE_DEGC:g} degC",
+            tr("Power at {temperature} degC", temperature=f"{INVERTER_DEFAULT_TEMPERATURE_DEGC:g}"),
             "-" if fraction is None else f"{100.0 * fraction:.0f} %",
         )
     )
@@ -1118,9 +1129,9 @@ def ProfileJson(name: str, document: dict[str, Any], preview: bool, open: bool =
     highlight.js setup of EOSdash, as for the JSON values of the configuration.
     """
     title = (
-        f"Preview of '{name}' as JSON (not saved)"
+        tr("Preview of '{name}' as JSON (not saved)", name=name)
         if preview
-        else f"Stored profile '{name}' as JSON"
+        else tr("Stored profile '{name}' as JSON", name=name)
     )
     return ProfileSection(title, JsonView(document), open=open, data_profile_section=SECTION_JSON)
 

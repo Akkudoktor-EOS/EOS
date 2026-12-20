@@ -116,7 +116,12 @@ class TestGetRequests:
     ) -> None:
         """The browser preference is per request, and explicit choice takes precedence."""
         received: list[dict] = []
-        monkeypatch.setattr(dash, "Wizard", lambda host, port, data: received.append(data) or "")
+
+        def render(host: str, port: int, data: dict) -> str:
+            received.append(data)
+            return ""
+
+        monkeypatch.setattr(dash, "Wizard", render)
         client.cookies.set("eosdash_language", "de")
         assert client.get("/eosdash/wizard").status_code == 200
         assert client.get("/eosdash/wizard", params={"wizard_language": "en"}).status_code == 200

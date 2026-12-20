@@ -79,18 +79,16 @@ Open-Meteo's free service is for non-commercial use; see its
 [GeoNames](https://www.geonames.org/) via [Open-Meteo](https://open-meteo.com/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+You do not need every step. Skip the **Home Assistant** step if you do not use Home Assistant, and
+set up only the devices you have. EOS needs a PV forecast and an inverter also if you have no PV
+system, the **PV system** step explains how to provide a forecast of zeros.
+
 ### Adding a language
 
 Add a JSON file such as `fr.json` to `src/akkudoktoreos/server/dash/translations/`. Copy the
 English message keys from `de.json` and replace the German values with your translations.
 Keep named placeholders such as `{name}`. EOSdash reads the files at startup and adds each
 language to the selector. Missing messages use the English text.
-
-The German catalogue builds on [Wiesel1885's German EOSdash translation](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
-
-You do not need every step. Skip the **Home Assistant** step if you do not use Home Assistant, and
-set up only the devices you have. EOS needs a PV forecast and an inverter also if you have no PV
-system, the **PV system** step explains how to provide a forecast of zeros.
 
 ## Things to Know
 

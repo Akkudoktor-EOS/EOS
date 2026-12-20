@@ -865,7 +865,7 @@ def Configuration(
         Grid(
             *[
                 LabelCheckboxX(
-                    label=config_visible[renderer]["label"],
+                    label=tr(config_visible[renderer]["label"]),
                     id=f"{renderer}-visible",
                     name=f"{renderer}-visible",
                     value="true",

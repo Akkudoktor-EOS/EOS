@@ -17,8 +17,8 @@ from akkudoktoreos.config.readiness import (
 )
 from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.server.dash import configuration, geocoding, wizard
-from akkudoktoreos.server.dash.translation import CATALOGUES
 from akkudoktoreos.server.dash.configuration import create_config_details
+from akkudoktoreos.server.dash.translation import CATALOGUES
 from akkudoktoreos.server.dash.wizard import (
     WIZARD_STEPS,
     Wizard,
@@ -82,6 +82,39 @@ class TestLocationSearch:
         assert calls[0][1]["params"]["name"] == "München"
         assert calls[0][1]["params"]["language"] == "de"
 
+    def test_a_district_names_its_town(self, monkeypatch):
+        """A district carries its town; a town that is its own municipality is named once."""
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "results": [
+                        {
+                            "name": "Leipzig",
+                            "admin1": "Sachsen",
+                            "admin4": "Leipzig",
+                            "country": "Deutschland",
+                            "latitude": 51.34,
+                            "longitude": 12.37,
+                        },
+                        {
+                            "name": "Plagwitz",
+                            "admin1": "Sachsen",
+                            "admin4": "Leipzig",
+                            "country": "Deutschland",
+                            "latitude": 51.33,
+                            "longitude": 12.33,
+                        },
+                    ]
+                }
+
+        monkeypatch.setattr(geocoding.requests, "get", lambda *a, **k: Response())
+        names = [location["name"] for location in geocoding.search_locations("Leipzig", "de")]
+        assert names == ["Leipzig, Sachsen, Deutschland", "Plagwitz, Leipzig, Sachsen, Deutschland"]
+
     @pytest.mark.parametrize("query", ["", "a", "x" * 121])
     def test_rejects_bad_queries_without_network(self, monkeypatch, query):
         monkeypatch.setattr(
@@ -129,9 +162,15 @@ class TestWizardSteps:
         assert not missing, f"Untranslated configuration descriptions: {missing}"
 
     def test_german_catalogue_covers_device_details(self):
-        from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
-        from akkudoktoreos.devices.settings.homeappliancesettings import HomeApplianceCommonSettings
-        from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
+        from akkudoktoreos.devices.settings.batterysettings import (
+            BatteriesCommonSettings,
+        )
+        from akkudoktoreos.devices.settings.homeappliancesettings import (
+            HomeApplianceCommonSettings,
+        )
+        from akkudoktoreos.devices.settings.invertersettings import (
+            InverterCommonSettings,
+        )
 
         for model in (BatteriesCommonSettings, InverterCommonSettings, HomeApplianceCommonSettings):
             details = create_config_details(model, {})

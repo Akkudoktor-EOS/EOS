@@ -65,7 +65,8 @@ def search_locations(query: str, language: str) -> list[Location]:
         label = ", ".join(
             dict.fromkeys(
                 value
-                for key in ("name", "admin2", "admin1", "country")
+                # The municipality (admin4) names the town of a district such as "Plagwitz".
+                for key in ("name", "admin4", "admin2", "admin1", "country")
                 if isinstance((value := item.get(key)), str) and value
             )
         )

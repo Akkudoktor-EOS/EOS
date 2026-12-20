@@ -1079,5 +1079,15 @@
   "Can not load {label} profile '{selected}': {exc}": "Profil „{selected}“ ({label}) konnte nicht geladen werden: {exc}",
   "Removed old data records from database on '{eos_hostname}'": "Alte Datensätze aus der Datenbank auf „{eos_hostname}“ gelöscht",
   "Can not remove old data records from database on '{eos_hostname}': {e}": "Alte Datensätze konnten auf „{eos_hostname}“ nicht aus der Datenbank gelöscht werden: {e}",
-  "Can not remove old data records from database on '{eos_hostname}': {e}, {detail}": "Alte Datensätze konnten auf „{eos_hostname}“ nicht aus der Datenbank gelöscht werden: {e}, {detail}"
+  "Can not remove old data records from database on '{eos_hostname}': {e}, {detail}": "Alte Datensätze konnten auf „{eos_hostname}“ nicht aus der Datenbank gelöscht werden: {e}, {detail}",
+  "Scale losses from one efficiency": "Verluste aus einem Wirkungsgrad skalieren",
+  "Reference capacity for efficiency": "Referenzkapazität für den Wirkungsgrad",
+  "Standby power": "Standby-Leistung",
+  "yes": "ja",
+  "no": "nein",
+  "Power at {temperature} degC": "Leistung bei {temperature} °C",
+  "Dashed: C-rates outside the curve, clamped to its end value. Hover over a breakpoint for its values (power for {capacity} Wh).": "Gestrichelt: C-Raten außerhalb der Kurve, auf ihren Endwert begrenzt. Zeige mit der Maus auf einen Stützpunkt für seine Werte (Leistung für {capacity} Wh).",
+  "Dashed: C-rates outside the curve, clamped to its end value. Hover over a breakpoint for its values.": "Gestrichelt: C-Raten außerhalb der Kurve, auf ihren Endwert begrenzt. Zeige mit der Maus auf einen Stützpunkt für seine Werte.",
+  "Preview of '{name}' as JSON (not saved)": "Vorschau von '{name}' als JSON (nicht gespeichert)",
+  "Stored profile '{name}' as JSON": "Gespeichertes Profil '{name}' als JSON"
 }

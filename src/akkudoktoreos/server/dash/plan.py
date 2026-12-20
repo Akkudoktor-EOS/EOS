@@ -2020,11 +2020,20 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             solution_json = result.json()
         except requests.exceptions.HTTPError as e:
             detail = result.json()["detail"]
-            warning_msg = f"Can not retrieve optimization solution from {server}: {e},\n{detail}"
+            warning_msg = tr(
+                "Can not retrieve optimization solution from {server}: {error},\n{detail}",
+                server=server,
+                error=e,
+                detail=detail,
+            )
             logger.warning(warning_msg)
             return Error(warning_msg)
         except Exception as e:
-            warning_msg = f"Can not retrieve optimization solution from {server}: {e}"
+            warning_msg = tr(
+                "Can not retrieve optimization solution from {value0}: {value1}",
+                value0=server,
+                value1=e,
+            )
             logger.warning(warning_msg)
             return Error(warning_msg)
         eosstatus.eos_solution = OptimizationSolution(**solution_json)
@@ -2036,11 +2045,18 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             plan_json = result.json()
         except requests.exceptions.HTTPError as e:
             detail = result.json()["detail"]
-            warning_msg = f"Can not retrieve plan from {server}: {e},\n{detail}"
+            warning_msg = tr(
+                "Can not retrieve plan from {server}: {error},\n{detail}",
+                server=server,
+                error=e,
+                detail=detail,
+            )
             logger.warning(warning_msg)
             return Error(warning_msg)
         except Exception as e:
-            warning_msg = f"Can not retrieve plan from {server}: {e}"
+            warning_msg = tr(
+                "Can not retrieve plan from {value0}: {value1}", value0=server, value1=e
+            )
             logger.warning(warning_msg)
             return Error(warning_msg)
         eosstatus.eos_plan = EnergyManagementPlan(**plan_json, data=data)
