@@ -1012,6 +1012,35 @@ class TestPredictionDataframeEndpoint:
         assert exc_info.value.detail == "Key 'no_such_key' is not available."
 
 
+class TestConfigGetKey:
+    """GET /v1/config/{path} answers 404 for a key that does not exist, and 200 for a value."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "no_such_key",
+            "general/no_such_key",
+            "pvforecast/no_such_provider/token",
+            pytest.param("", id="empty-path"),
+        ],
+    )
+    def test_unknown_key_is_a_problem_detail_404(self, client: TestClient, path: str) -> None:
+        response = client.get(f"/v1/config/{path}")
+
+        assert response.status_code == 404
+        problem = response.json()
+        assert problem["title"] == "Error on config value retrieval"
+        assert problem["status"] == 404
+        assert f"'{path}'" in problem["detail"]
+        assert problem["instance"] == f"/v1/config/{path}"
+
+    def test_key_answers_its_value(self, client: TestClient) -> None:
+        response = client.get("/v1/config/general/latitude")
+
+        assert response.status_code == 200
+        assert response.json() == 52.52
+
+
 class TestClientErrorsWithoutTraceback:
     """A client error leaves no traceback in the log. A failure of EOS keeps its traceback."""
 
@@ -1019,7 +1048,7 @@ class TestClientErrorsWithoutTraceback:
         ("put", "/v1/measurement/value?datetime=2026-07-01T08:00:00&key=date_time&value=1.5", 400),
         ("put", f"/v1/measurement/value?datetime=2026-07-01T08:00:00&key={KEY}&value=abc", 400),
         ("get", f"/v1/measurement/series?key={KEY}&start_datetime=not-a-date", 400),
-        ("get", "/v1/config/no_such_key", 400),
+        ("get", "/v1/config/no_such_key", 404),
         ("get", "/v1/config/measurement/load_emr_keys/abc", 400),
         ("get", "/v1/config/general/latitude/extra", 404),
         ("put", "/v1/prediction/import/NoProvider", 404),
@@ -1145,7 +1174,9 @@ class TestClientErrorsWithoutTraceback:
             pytest.param("general/latitude/extra", 1, id="KeyError"),
             pytest.param("measurement/load_emr_keys/abc", 1, id="IndexError"),
             pytest.param("general/latitude", "abc", id="ValueError"),
-            pytest.param("pvforecast/no_such_provider/token", "***", id="AttributeError"),
+            pytest.param(
+                "pvforecast/no_such_provider/token", "***", id="KeyError of a masked secret"
+            ),
         ],
     )
     def test_rejected_setting_is_a_client_error(
@@ -1261,9 +1292,10 @@ class TestClientErrorsWithoutTraceback:
         monkeypatch: pytest.MonkeyPatch,
         target: str,
     ) -> None:
-        """A wrong path raises KeyError, AttributeError or IndexError.
+        """A wrong path is a client error. Any other exception means that EOS failed.
 
-        Any other exception means that EOS failed.
+        A wrong path raises KeyError or IndexError. A key whose value EOS cannot read raises
+        AttributeError, and the route answers 400 for it too.
         """
 
         def broken(*args: object, **kwargs: object) -> NoReturn:

@@ -71,6 +71,30 @@ class User(PydanticBaseModel):
     settings: Optional[dict[str, str]] = None
 
 
+class Page(PydanticBaseModel):
+    """A model with a field that needs a value."""
+
+    lines: list[str]
+
+
+class Book(PydanticBaseModel):
+    """A model with a computed field that reads a field which needs a value."""
+
+    title: str
+    pages: Page
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def first_line(self) -> str:
+        return self.pages.lines[0]
+
+
+class Library(PydanticBaseModel):
+    """A model with an optional list of other models."""
+
+    books: Optional[list[Book]] = None
+
+
 class SampleNestedModel(PydanticBaseModel):
     threshold: int
     enabled: bool = True
@@ -224,6 +248,37 @@ class TestPydanticModelNestedValueMixin:
         """Test _get_key_types raises an error for an instance."""
         with pytest.raises(TypeError):
             PydanticModelNestedValueMixin._get_key_types(user_instance, "unknown_field")
+
+    @pytest.fixture
+    def library(self) -> Library:
+        """Fixture to initialize a library whose first book got a title, but no pages."""
+        library = Library()
+        library.set_nested_value("books/0/title", "B")
+        return library
+
+    @pytest.mark.parametrize("path", ["no_such_key", "books/0/no_such_key"])
+    def test_get_nested_value_of_a_missing_key_raises_key_error(
+        self, library: Library, path: str
+    ) -> None:
+        """A key that the model does not have raises KeyError, also below a model of a list."""
+        with pytest.raises(KeyError, match="no_such_key"):
+            library.get_nested_value(path)
+
+    def test_get_nested_value_of_a_field_without_a_value_raises_attribute_error(
+        self, library: Library
+    ) -> None:
+        """A field of the model that has no value raises AttributeError, as the path exists."""
+        with pytest.raises(AttributeError, match="pages"):
+            library.get_nested_value("books/0/pages")
+
+    def test_get_nested_value_of_a_computed_field(self, library: Library) -> None:
+        """A computed field gives its value, and raises AttributeError when its code fails."""
+        book = Book(title="C", pages=Page(lines=["first"]))
+
+        assert book.get_nested_value("first_line") == "first"
+
+        with pytest.raises(AttributeError, match="pages"):
+            library.get_nested_value("books/0/first_line")
 
     def test_set_nested_value_in_model(self, user_instance):
         """Test setting nested value in a model field (Address -> city)."""
