@@ -449,9 +449,10 @@ def reserve_import_threshold_w(
 ) -> float:
     """Return the grid import above which a battery covers the house inside a reserve window.
 
-    The planned import of the slot plus a margin, rounded up to a whole watt. Where the reserve
-    holds the battery the caller passes no margin: there every watt above the planned import,
-    the ordinary deviation of the load from its forecast included, comes from the reserve.
+    The planned import of the slot plus a margin, rounded up to a whole watt. Where the
+    instruction holds the battery the caller passes no margin: there every watt above the
+    planned import, the ordinary deviation of the load from its forecast included, comes from
+    the reserve.
 
     Args:
         planned_import_w: Grid import power the plan expects in the slot [W].

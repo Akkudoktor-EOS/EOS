@@ -767,11 +767,12 @@ def battery_import_thresholds(
 
     Three kinds of slots differ:
 
-    - Where the reserve limits a planned discharge (the instruction holds the battery, see
-      ``battery_instruction_modes``), the margin is left out: there the battery is to deliver
-      just what the plan discharges, and every watt the house draws beyond the planned import
-      is consumption the plan does not contain. A margin would leave a lasting excess below it
-      to the grid while the reserve stays unused (a held battery covers nothing by itself).
+    - Where the instruction holds the battery, because the reserve limits a planned discharge
+      (``battery_instruction_modes``) or because the plan itself does not discharge it, the
+      margin is left out: there the battery is to deliver just what the plan discharges, and
+      every watt the house draws beyond the planned import is consumption the plan does not
+      contain. A margin would leave a lasting excess below it to the grid while the reserve
+      stays unused (a held battery covers nothing by itself).
     - Where the plan charges the battery from the grid, the reserve sets no threshold: what the
       house draws there may come from the grid, and an executor must not cut the charge of the
       reserve for it.
@@ -798,7 +799,9 @@ def battery_import_thresholds(
                 and plan.battery_grid_charge[number, slot] == 0.0
                 and slot >= unit.full_charge_hold_slots
             ):
-                held = bool(limited[number, slot])
+                held = (
+                    bool(limited[number, slot]) or plan.battery_discharge_limit[number, slot] == 0.0
+                )
                 reserve_w = reserve_import_threshold_w(
                     float(expected_w[slot]), 0.0 if held else RESERVE_IMPORT_MARGIN_W
                 )

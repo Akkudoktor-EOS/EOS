@@ -1879,7 +1879,7 @@ class FRBCInstruction(BaseInstruction):
                 "Grid import power [W] the site should not exceed while this "
                 "instruction is active: the grid import limit, or inside a reserve "
                 "window of the battery the import the plan expects (plus a margin "
-                "unless the plan discharges the battery down to its reserve; not "
+                "only where the battery may discharge for the house; not "
                 "while the plan charges it from the grid or holds a full charge), "
                 "whichever is lower. "
                 "Charging from the grid is reduced to stay "

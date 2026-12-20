@@ -388,7 +388,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "stay within the limit. With a reserve ('reserve_soc_percentage'), the "
                 "instructions inside the reserve windows (with 'reserve_mode' 'load_margin' "
                 "the window the run starts in) carry the grid import the plan expects as the "
-                "threshold (plus a margin where the reserve does not hold the battery; not "
+                "threshold (plus a margin only where the battery may discharge for the house; not "
                 "while the plan charges it from the grid or holds a full charge) and hold the "
                 "battery where the reserve limits the planned discharge: the reserve then "
                 "covers only what the house draws beyond the plan. Without a limit and without "

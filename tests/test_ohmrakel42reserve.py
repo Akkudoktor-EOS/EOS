@@ -1649,6 +1649,25 @@ class TestBatteryImportThresholds:
         assert not limited.any()
         assert battery_import_thresholds(problem, plan, simulation, limited) == [[None, None]]
 
+    def test_a_slot_the_plan_holds_carries_no_margin(self) -> None:
+        """A held battery covers nothing by itself: a margin would leave the excess to the grid."""
+        problem = _problem(
+            2,
+            (40.0, 40.0),
+            battery={"initial_soc_pct": 80.0, "peak_shaving": True},
+        )
+        plan = repair_plan(problem, Plan.idle(problem))
+        plan.battery_discharge_limit[0, 0] = 0.0
+        plan.battery_discharge_limit[0, 1] = 1.0
+        simulation = simulate(problem, plan)
+        limited = reserve_limited_slots(problem, plan, simulation)
+        assert not limited.any()
+        thresholds = battery_import_thresholds(problem, plan, simulation, limited)
+        # Held by the plan above the reserve: the planned import alone.
+        assert thresholds[0][0] == reserve_import_threshold_w(1000.0, 0.0)
+        # Discharging for the house: the margin stays.
+        assert thresholds[0][1] == reserve_import_threshold_w(0.0)
+
     def test_grid_charging_carries_no_threshold_of_the_reserve(self) -> None:
         """An executor would cut the refill of the reserve for what the house draws meanwhile."""
         problem = _problem(
@@ -1665,12 +1684,12 @@ class TestBatteryImportThresholds:
         thresholds = battery_import_thresholds(problem, plan, simulation, limited)
         # Charging in the first slot, held in the second one with the house on the grid.
         assert thresholds[0][0] is None
-        assert thresholds[0][1] == reserve_import_threshold_w(1000.0)
+        assert thresholds[0][1] == reserve_import_threshold_w(1000.0, 0.0)
         # The connection limit stays the threshold of the charging slot.
         limited_grid = dataclasses.replace(problem, grid=GridConnection(import_limit_w=9000.0))
         simulation = simulate(limited_grid, plan)
         thresholds = battery_import_thresholds(limited_grid, plan, simulation, limited)
-        assert thresholds[0] == [9000.0, reserve_import_threshold_w(1000.0)]
+        assert thresholds[0] == [9000.0, reserve_import_threshold_w(1000.0, 0.0)]
 
     def test_a_held_full_charge_carries_no_threshold_of_the_reserve(self) -> None:
         """Without grid charging the hold is a plain hold: the battery must still not discharge."""
@@ -1685,4 +1704,4 @@ class TestBatteryImportThresholds:
         simulation = simulate(problem, plan)
         limited = reserve_limited_slots(problem, plan, simulation)
         thresholds = battery_import_thresholds(problem, plan, simulation, limited)
-        assert thresholds[0] == [None, reserve_import_threshold_w(1000.0)]
+        assert thresholds[0] == [None, reserve_import_threshold_w(1000.0, 0.0)]
