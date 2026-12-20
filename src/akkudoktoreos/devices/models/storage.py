@@ -330,6 +330,53 @@ def efficiency_entry(
 
 
 @njit
+def _mapped_input_wh(
+    tables: np.ndarray,
+    storage: int,
+    table: int,
+    index_per_wh: float,
+    already_wh: float,
+    limit_wh: float,
+    target_wh: float,
+) -> float:
+    """Find the smallest input that supplies the target, capped by the available input.
+
+    On each map segment output is x * (intercept + slope * x), with x the additional
+    input in Wh. The energy already moved shifts the efficiency axis only. Scan from
+    low to high power so even a falling segment with two solutions uses the first.
+    """
+    if limit_wh <= 0.0 or target_wh <= 0.0:
+        return 0.0
+    if target_wh >= limit_wh or index_per_wh <= 0.0:
+        return limit_wh
+    axis = T_CHARGE_AXIS if table == T_CHARGE_EFFICIENCY else T_DISCHARGE_AXIS
+    left = tables[storage, axis, 0] / index_per_wh - already_wh
+    eta = tables[storage, table, 0]
+    if left * eta >= target_wh:
+        return float(min(limit_wh, target_wh / eta))
+    for i in range(1, tables.shape[2]):
+        right = tables[storage, axis, i] / index_per_wh - already_wh
+        if right <= left:
+            break  # Padding repeats the last point.
+        next_eta = tables[storage, table, i]
+        if right >= target_wh:
+            slope = (next_eta - eta) / (right - left)
+            intercept = eta - slope * left
+            end = min(limit_wh, right)
+            if slope < 0.0:
+                end = min(end, -intercept / (2.0 * slope))
+            if end >= max(left, 0.0) and end * (intercept + slope * end) >= target_wh:
+                root = math.sqrt(max(0.0, intercept**2 + 4.0 * slope * target_wh))
+                if intercept < 0.0:
+                    return float(min(end, (root - intercept) / (2.0 * slope)))
+                return float(min(end, 2.0 * target_wh / (intercept + root)))
+            if right >= limit_wh:
+                return limit_wh
+        left, eta = right, next_eta
+    return float(min(limit_wh, target_wh / eta))
+
+
+@njit
 def discharge_slot_cap_wh(
     fields: np.ndarray,
     tables: np.ndarray,
@@ -457,7 +504,21 @@ def discharge(
         raw_withdrawal_wh = 0.0
     if raw_available_wh < raw_withdrawal_wh:
         raw_withdrawal_wh = raw_available_wh
-    if fields[storage, F_HAS_DISCHARGE_EFFICIENCY] != 0.0:
+    method = fields[storage, F_HAS_DISCHARGE_EFFICIENCY]
+    if method == EFFICIENCY_MAP:
+        raw_withdrawal_wh = _mapped_input_wh(
+            tables,
+            storage,
+            T_DISCHARGE_EFFICIENCY,
+            fields[storage, F_DISCHARGE_INDEX_PER_WH] / scale,
+            already_wh,
+            raw_withdrawal_wh,
+            request_dc_wh,
+        )
+        efficiency = discharging_efficiency_at(
+            fields, tables, storage, already_wh + raw_withdrawal_wh, scale
+        )
+    elif method != 0.0:
         # Efficiency at the slot power: what was discharged already plus this request
         # (estimated with the constant efficiency), within the possible withdrawal.
         raw_estimate_wh = request_dc_wh / efficiency
@@ -573,9 +634,19 @@ def charge(
     if has_soc_limit and soc_limit_raw_wh < max_raw_wh:
         max_raw_wh = soc_limit_raw_wh
     raw_input_wh = raw_request_wh if raw_request_wh < max_raw_wh else max_raw_wh
-    if method == EFFICIENCY_MAP and raw_input_wh < intended_wh:
-        # A lower accepted power can have a different efficiency, especially near full SoC.
-        position = (already_wh + raw_input_wh) / scale * fields[storage, F_CHARGE_INDEX_PER_WH]
+    if method == EFFICIENCY_MAP and raw_input_wh < intended_wh and not by_factor:
+        # A continuous PV charge can fill the remaining capacity partway through a map segment.
+        index_per_wh = fields[storage, F_CHARGE_INDEX_PER_WH] / scale
+        raw_input_wh = _mapped_input_wh(
+            tables,
+            storage,
+            T_CHARGE_EFFICIENCY,
+            index_per_wh,
+            already_wh,
+            intended_wh,
+            max(max_soc_wh - soc_wh, 0.0),
+        )
+        position = (already_wh + raw_input_wh) * index_per_wh
         efficiency = efficiency_entry(tables, storage, T_CHARGE_EFFICIENCY, position, method)
         raw_input_wh = min(raw_input_wh, max(max_soc_wh - soc_wh, 0.0) / efficiency)
     stored_wh = raw_input_wh * efficiency

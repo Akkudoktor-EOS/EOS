@@ -582,7 +582,9 @@ class TestPowerCurves:
         )
         efficiency = 1.0 - 0.5 * 25.0 / 10_000.0
         assert Unit(params).charge(25.0)[0] == pytest.approx(25.0 * efficiency)
-        assert Unit(params).discharge(25.0)[1] == pytest.approx(25.0 / efficiency - 25.0)
+        assert Unit(params).discharge(25.0 * efficiency) == pytest.approx(
+            (25.0 * efficiency, 25.0 * (1.0 - efficiency))
+        )
         assert Unit(params, slot_h=0.25, scale=0.5).charge(25.0 / 8)[0] == pytest.approx(
             25.0 * efficiency / 8
         )
@@ -593,7 +595,30 @@ class TestPowerCurves:
         knee = ((0.0, 0.60), (0.0025, 0.90), (0.01, 0.95))
         sharp = replace(params, charging_efficiency_curve=knee, discharging_efficiency_curve=knee)
         assert Unit(sharp).charge(25.0)[0] == pytest.approx(22.5)
-        assert Unit(sharp).discharge(25.0)[1] == pytest.approx(25.0 / 0.90 - 25.0)
+        assert Unit(sharp).discharge(22.5) == pytest.approx((22.5, 2.5))
+
+    def test_map_uses_actual_input_for_discharge_and_capacity_limited_charging(self) -> None:
+        """15 Wh output requires x Wh input, where x * (0.6 + 0.012 * x) = 15."""
+        knee = ((0.0, 0.60), (0.0025, 0.90), (0.01, 0.95))
+        params = battery(
+            discharging_efficiency=0.95,
+            charging_efficiency_curve=knee,
+            discharging_efficiency_curve=knee,
+            interpolate_charge_efficiency=True,
+            interpolate_discharge_efficiency=True,
+        )
+        raw = 25.0 * (np.sqrt(3.0) - 1.0)
+        assert Unit(params).discharge(15.0) == pytest.approx((15.0, raw - 15.0))
+        full = Unit(replace(params, initial_soc_pct=99.85))
+        assert full.charge(100.0) == pytest.approx((15.0, raw - 15.0))
+        assert full.soc[0] == pytest.approx(10_000.0)
+        partial = Unit(params, slot_h=0.25, scale=0.5)
+        assert partial.discharge(15.0 / 8) == pytest.approx((15.0 / 8, (raw - 15.0) / 8))
+        # A second request in the same slot sees the combined input power.
+        assert partial.discharge((25.0 - raw) * 0.9 / 8)[1] == pytest.approx((25.0 - raw) * 0.1 / 8)
+        capped = Unit(replace(params, initial_soc_pct=0.1))
+        assert capped.discharge(15.0) == pytest.approx((7.2, 2.8))
+        assert Unit(params).discharge(950.0) == pytest.approx((950.0, 50.0))
 
     def test_mapped_efficiency_uses_reduced_charge_level(self) -> None:
         """Only 1 kW fits, so the 10 kW efficiency must not apply."""
