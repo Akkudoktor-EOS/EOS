@@ -202,6 +202,35 @@ class TestEOSdashInBrowser:
         assert "Step 2 of" in dash.page_content()
         assert dash.errors == []
 
+    def test_setup_language_survives_navigation_and_config_update(self, dash: DashPage) -> None:
+        """The selected language remains active for htmx navigation and updates."""
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.page.select_option("#dashboard-language", "de")
+        dash.page.locator('form[action="eosdash/language"] button').click()
+        dash.page.wait_for_selector("html[lang=de] #page-content")
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.page.wait_for_selector("#wizard[lang='de']")
+        dash.page.click("#wizard-next")
+        dash.page.wait_for_selector("#wizard-location-query")
+        assert "Schritt 2" in dash.page_content()
+        dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
+        value_input = "#general-latitude-update-form input[type='text']"
+        dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
+        dash.page.fill(value_input, "48.138")
+        with dash.page.expect_response(
+            lambda response: (
+                urlsplit(response.url).path == "/eosdash/configuration"
+                and response.request.method == "PUT"
+            )
+        ) as response_info:
+            dash.page.press(value_input, "Enter")
+        assert response_info.value.ok
+        dash.page.wait_for_function(
+            "() => document.querySelector('#wizard[lang=de]')?.innerHTML.includes('48.138')"
+        )
+        assert "Standort" in dash.page_content()
+        assert dash.errors == []
+
     def test_setup_wizard_shows_provider_settings(self, dash: DashPage) -> None:
         """Selecting a provider in the setup wizard shows its settings, which work in the wizard."""
         assert dash.open_tab("/eosdash/wizard") == 200

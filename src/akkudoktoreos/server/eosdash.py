@@ -6,12 +6,23 @@ from pathlib import Path
 
 import psutil
 import uvicorn
-from fasthtml.common import Base, FileResponse, JSONResponse, Script
+from fasthtml.common import (
+    Base,
+    Button,
+    FileResponse,
+    Form,
+    JSONResponse,
+    Label,
+    Option,
+    Script,
+    Select,
+)
 from loguru import logger
 from monsterui.core import FastHTML, Theme
-from monsterui.franken import Div
+from monsterui.franken import ButtonT, Div
 from starlette.middleware import Middleware
 from starlette.requests import Request
+from starlette.responses import RedirectResponse, Response
 
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
@@ -35,6 +46,13 @@ from akkudoktoreos.server.dash.footer import Footer
 from akkudoktoreos.server.dash.plan import Plan
 from akkudoktoreos.server.dash.prediction import Prediction
 from akkudoktoreos.server.dash.profile import Profile
+from akkudoktoreos.server.dash.translation import (
+    COOKIE_NAME,
+    LANGUAGE,
+    LANGUAGES,
+    LanguageMiddleware,
+)
+from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.wizard import Wizard
 from akkudoktoreos.server.server import (
     get_default_host,
@@ -201,6 +219,29 @@ if not favicon_filepath.exists():
 hdrs = (
     *BokehJS,
     Theme.green.headers(highlightjs=True),
+    # Highlight.js creates its own copy controls after the server renders the wizard.
+    # Keep those controls in the wizard's request-local language, including after a copy.
+    Script("""
+    document.addEventListener('DOMContentLoaded', () => {
+        function localizeCopyControls() {
+            const wizard = document.getElementById('wizard');
+            if (!wizard) return;
+            wizard.querySelectorAll('.hljs-copy-button').forEach(button => {
+                const text = button.dataset.copied === 'true'
+                    ? wizard.dataset.copiedLabel : wizard.dataset.copyLabel;
+                if (text && button.textContent !== text) button.textContent = text;
+            });
+            wizard.querySelectorAll('.hljs-copy-alert').forEach(alert => {
+                if (wizard.dataset.copyAlert && alert.textContent !== wizard.dataset.copyAlert)
+                    alert.textContent = wizard.dataset.copyAlert;
+            });
+        }
+        new MutationObserver(localizeCopyControls).observe(document.body, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['data-copied']
+        });
+        localizeCopyControls();
+    });
+    """),
     # Keep the scroll position when a control on the page replaces the page content.
     # Without this the content is shorter for a moment (plots not yet rendered,
     # sections closed) and the browser clamps the scroll position to the bottom.
@@ -244,7 +285,7 @@ app: FastHTML = FastHTML(
     # htmx 2: the wizard passes its step to the configuration cards through inherited hx-vals,
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
-    middleware=[Middleware(IngressMiddleware)],
+    middleware=[Middleware(IngressMiddleware), Middleware(LanguageMiddleware)],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
 
@@ -294,22 +335,70 @@ def get_eosdash(request: Request):  # type: ignore
 
     return (
         Base(href=f"{root_path}/") if root_path else None,
+        Script(f"document.documentElement.lang = '{LANGUAGE.get()}';"),
         Page(
             None,
             {
-                "Plan": "/eosdash/plan",
-                "Prediction": "/eosdash/prediction",
-                "Config": "/eosdash/configuration",
-                "Profiles": "/eosdash/profile",
-                "Setup": "/eosdash/wizard",
-                "Admin": "/eosdash/admin",
-                "About": "/eosdash/about",
+                tr("Plan"): "/eosdash/plan",
+                tr("Prediction"): "/eosdash/prediction",
+                tr("Config"): "/eosdash/configuration",
+                tr("Profiles"): "/eosdash/profile",
+                tr("Setup"): "/eosdash/wizard",
+                tr("Admin"): "/eosdash/admin",
+                tr("About"): "/eosdash/about",
             },
             About(),
             Footer(*eos_server(), request.url.hostname or "localhost"),
             "/eosdash/footer",
+            controls=Form(
+                Label(tr("Language"), fr="dashboard-language", cls="text-sm"),
+                Select(
+                    *(
+                        Option(label, value=code, selected=code == LANGUAGE.get())
+                        for code, label in LANGUAGES.items()
+                    ),
+                    id="dashboard-language",
+                    name="language",
+                    cls="uk-select uk-form-small w-auto",
+                ),
+                Button(
+                    tr("Apply"),
+                    type="submit",
+                    cls=f"{ButtonT.secondary} uk-button-small rounded-md",
+                ),
+                action="eosdash/language",
+                method="post",
+                cls="flex items-center justify-end gap-2",
+            ),
         ),
     )
+
+
+@app.post("/eosdash/language")
+def post_eosdash_language(request: Request, language: str) -> Response:
+    """Store a browser-local language preference without changing EOS settings.
+
+    Args:
+        request: Incoming request, including the ingress prefix.
+        language: Explicitly selected supported language.
+
+    Returns:
+        A redirect to the dashboard or a validation error for an unknown language.
+    """
+    if language not in LANGUAGES:
+        return Response("Unsupported language", status_code=400)
+    root = request.scope.get("root_path", "").rstrip("/")
+    response = RedirectResponse(root + "/", status_code=303)
+    response.set_cookie(
+        COOKIE_NAME,
+        language,
+        max_age=31536000,
+        path=root + "/",
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return response
 
 
 @app.get("/eosdash/footer")
@@ -466,7 +555,8 @@ def get_eosdash_wizard(request: Request, data: dict):  # type: ignore
     Returns:
         Wizard: The setup wizard page component.
     """
-    return Wizard(*eos_server(), display_parameters(data, "wizard_step"))
+    parameters = display_parameters(data, "wizard_step", "wizard_language")
+    return Wizard(*eos_server(), parameters)
 
 
 @app.post("/eosdash/wizard")
