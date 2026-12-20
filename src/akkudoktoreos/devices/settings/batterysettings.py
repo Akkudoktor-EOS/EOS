@@ -386,12 +386,13 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "plan then expects that the battery, where the operation mode holds it, still "
                 "covers the import above the limit, and that its grid charging is reduced to "
                 "stay within the limit. With a reserve ('reserve_soc_percentage'), the "
-                "instructions inside the reserve windows carry the grid import the plan "
-                "expects as the threshold (plus a margin unless the plan discharges the "
-                "battery down to its reserve; not while the plan charges it from the grid or "
-                "holds a full charge) and hold the battery where the reserve limits the "
-                "planned discharge: the reserve then covers only what the house draws beyond "
-                "the plan. Without a limit and without a reserve it changes nothing. "
+                "instructions inside the reserve windows (with 'reserve_mode' 'load_margin' "
+                "the window the run starts in) carry the grid import the plan expects as the "
+                "threshold (plus a margin where the reserve does not hold the battery; not "
+                "while the plan charges it from the grid or holds a full charge) and hold the "
+                "battery where the reserve limits the planned discharge: the reserve then "
+                "covers only what the house draws beyond the plan. Without a limit and without "
+                "a reserve it changes nothing. "
                 "Stationary batteries only."
             ),
             "examples": [False, True],
@@ -1314,7 +1315,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "the forecast does not contain: with 'adapter_supports_peak_shaving' it covers "
                 "the grid import above the planned one from the reserve, otherwise a battery at "
                 "its reserve is allowed to discharge and spends the reserve on the planned "
-                "consumption as well. Between 'min_soc_percentage' and "
+                "consumption as well. With 'reserve_mode' 'load_margin' the energy up "
+                "to this state of charge is planned as additional consumption of the windows "
+                "ahead instead. Between 'min_soc_percentage' and "
                 "'max_soc_percentage'; kept within the technical SOC bounds of the battery "
                 "profile. A window of 'reserve_soc_time_windows' with a 'value' uses that value "
                 "instead. None disables the reserve in windows without a value."
@@ -1343,6 +1346,31 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     ]
                 },
             ],
+        },
+    )
+    reserve_mode: Literal["window", "load_margin"] = Field(
+        default="window",
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "How the reserve of a stationary battery is planned (ignored for electric "
+                "vehicles). "
+                "'window': planned discharge stops at the reserve inside the windows, and the "
+                "reserve is reached by each window start. "
+                "'load_margin': the reserve is no state of charge to keep. The energy between "
+                "'min_soc_percentage' and the reserve is added to the load forecast of the "
+                "windows ahead, spread evenly over each window, so the plan charges for it "
+                "before a window where that is cheaper than importing later. The cheap hours "
+                "have to lie before the window start. A window that has begun carries no "
+                "margin: the plan follows the forecast there and keeps no energy back for that "
+                "window, so the battery covers the consumption as it comes. With "
+                "'adapter_supports_peak_shaving' the window the run starts in keeps the reserve "
+                "as with 'window' (planned discharge stops at it, the import threshold leaves it "
+                "to what the plan does not contain); the windows ahead carry the margin. Ahead "
+                "of a window the plan (load, grid import, costs, state of charge) includes the "
+                "margin."
+            ),
+            "examples": ["window", "load_margin"],
         },
     )
 

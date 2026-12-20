@@ -100,7 +100,7 @@ proportionally.
 The optional **peak shaving threshold** (`peak_shaving_threshold_w`, W) is the grid import limit
 (`devices.grid_connection.import_limit_w`), and inside a reserve window of the battery
 (`reserve_soc_time_windows`) the grid import the plan expects in that time step plus 300 W (without
-the 300 W in a time step in which the plan discharges the battery down to its reserve; not in a time
+the 300 W where the reserve limits the planned discharge and the battery is held; not in a time
 step in which the plan charges the battery from the grid or holds a periodic full charge), whichever
 is lower. Only the instructions of batteries with `adapter_supports_peak_shaving` carry it. Inside a
 reserve window it changes with every time step, and an instruction without it means that no

@@ -175,6 +175,7 @@ and can report a target and lower limit below protection.
 | `devices.batteries.<id>.adapter_supports_pv_charge_limit` | PV charge power limited per slot, default off |
 | `devices.batteries.<id>.reserve_soc_percentage` | Reserve for unplanned consumption, default off |
 | `devices.batteries.<id>.reserve_soc_time_windows` | Active windows, see [Automatic Optimization](optimauto.md) |
+| `devices.batteries.<id>.reserve_mode` | `window` (default): a state of charge to keep; `load_margin`: more load ahead |
 | `optimization.penalties.battery_reserve_miss` | Price per percent point below the reserve and hour, default 10 |
 | `devices.grid_connection.import_limit_w`, `export_limit_w` | Limits at the grid connection point |
 | `devices.grid_connection.import_limit_penalty_eur_per_kwh` | Price of exceeding the import limit, default 10 |

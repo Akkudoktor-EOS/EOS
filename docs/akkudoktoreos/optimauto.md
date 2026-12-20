@@ -389,18 +389,21 @@ How the reserve is kept for that consumption depends on what controls the batter
 - With threshold peak shaving (`adapter_supports_peak_shaving`: the adapter or flow applies
   `peak_shaving_threshold_w` of the instructions), the instructions of the battery inside a
   reserve window carry the grid import the plan expects in that time step as the threshold,
-  plus 300 W so that the ordinary deviation of the load from its forecast does not drain the
-  reserve. Where the reserve limits what the battery gives the house (the battery is at its
-  reserve, or the plan discharges it down to the reserve in that time step), the instruction
-  holds the battery (`NON_EXPORT`, or `IDLE` without PV charging) instead of letting it discharge
-  for the house. Kept at the threshold, the battery delivers what the plan discharges, stops at
-  the reserve by itself and covers from the reserve only what the house draws beyond the plan.
+  plus 300 W where the reserve does not hold the battery. Where the reserve limits what the
+  battery gives the house (the battery is at its reserve, or the plan discharges it down to the
+  reserve in that time step), the instruction holds the battery (`NON_EXPORT`, or `IDLE` without
+  PV charging) instead of letting it discharge for the house. Kept at the threshold, the battery
+  delivers what the plan discharges, stops at the reserve by itself and covers from the reserve
+  only what the house draws beyond the plan.
   The planned consumption does not use the reserve. The plan and the series of the solution
   stay as simulated; only the instructions differ.
 
-  Some time steps differ. In a time step in which the plan discharges the battery down to the
-  reserve, the threshold is the planned import without the 300 W. In a time step in which the
-  plan charges the battery from the grid, the reserve sets no threshold: what the house draws
+  Some time steps differ. Where the reserve limits the planned discharge and the instruction
+  holds the battery, the threshold is the planned import without the 300 W: a held battery covers
+  nothing by itself, so every watt beyond the planned import is consumption the plan does not
+  contain, and a margin would leave it to the grid. This includes the ordinary deviation of the
+  load from its forecast: in such a time step it comes from the reserve. In a time step in which
+  the plan charges the battery from the grid, the reserve sets no threshold: what the house draws
   there comes from the grid, and the charge of the reserve is not cut for it. The same holds
   while a periodic full charge is held, in which the battery must not discharge. A battery that
   starts a run inside a window at its minimum SoC has no reserve left to keep: its time steps
@@ -487,6 +490,86 @@ A reserve by season needs one window per month. Here the reserve is 40 % in Dece
                         }
                     ]
                 }
+            }
+        }
+    }
+}
+```
+
+###### Reserve as a margin on the load forecast
+
+`reserve_mode` (default `"window"`) selects how the reserve of a battery is planned. With
+`"load_margin"` the reserve is not a state of charge the plan has to keep. The energy between
+`min_soc_percentage` and the reserve is treated as consumption the forecast may miss: it is added
+to the load forecast of the windows ahead, spread evenly over each window. A reserve of 50 % with
+a minimum of 10 % of a 10 kWh battery is 4 kWh; in the default window of 16 hours the plan counts
+250 W on top of the forecast load.
+
+The reserve is charged before a window and free to use inside it:
+
+- Before a window the plan provides for the margin as for any other load. It charges for it
+  where that is cheaper than importing later, for example in a cheap night. With a flat price it
+  charges nothing for it, as buying earlier only adds the losses.
+- A window that has begun carries no margin. The plan follows the forecast there and keeps no
+  energy back for that window, so the battery covers the consumption as it comes, also
+  consumption the forecast did not contain. What is not consumed stays in the battery for the
+  plan to use.
+- Without threshold peak shaving a reserve that was used is not refilled inside the window. The
+  next window is charged for where the plan would charge for consumption anyway, never at a price
+  above that of the import it replaces.
+- The battery has no reserve floor and the objective no reserve penalty
+  (`battery_reserve_miss` does not apply). Nothing is carried from one run to the next.
+
+With threshold peak shaving (`adapter_supports_peak_shaving`) a window that runs at the time of
+the run keeps the reserve as with `"window"`: planned discharge stops at the reserve there, a
+used reserve is refilled where an earlier slot of the window is cheaper, the penalty applies,
+and the instructions carry the import threshold and hold the battery where the reserve
+limits it, as described above. The battery then covers from the reserve only what the house draws
+beyond the plan. The windows that have not begun carry the margin, so the reserve is still
+charged where that is cheap; a window that follows the running one directly, or overlaps it, is
+not counted twice. In this combination `adapter_supports_peak_shaving` changes the plan of the running
+window, not only its instructions.
+
+The reserve of a window is bought before the window begins, so the cheap hours have to lie
+before its start. With the default window from 06:00 a cheap night does. A window that contains
+its cheapest hours gets less reserve or none: an all-day window, or a window from 06:00 when the
+cheapest hours of the day come at noon. Choose the windows accordingly, or use `"window"`. With
+threshold peak shaving the running occurrence of such a window still keeps the reserve as a
+floor.
+
+Every occurrence of a window that begins after the run stands for the reserve once, as far as it
+lies in the horizon: two windows of eight hours plan twice the energy of one window of sixteen
+hours. A window that does not start or end on a slot boundary gives a slot the share of the time
+it covers. Where windows overlap, the first one applies for the time they share. With threshold
+peak shaving the slot in which a running window ends keeps its floor and carries no margin; the
+share of a window that begins later in that slot is dropped.
+
+Ahead of a window the plan includes the margin: its load, grid import and costs are higher and
+its state of charge is lower in the slots of that window than what is to be expected. The value
+of the energy left at the end of the horizon and the tail after it follow the forecast without
+the margin.
+
+Without threshold peak shaving no state of charge is kept for a given time:
+
+- Inside a window nothing keeps the energy for the reserve. The plan may use it for planned
+  consumption and, with direct marketing, export it.
+- A battery that enters a window with less than the reserve is not held for that window.
+- The margin of the next window is in the plan as soon as that window is in the horizon. Where
+  no cheaper hour lies before it, the plan can keep energy for it and hold the battery in hours
+  of the running window.
+
+For a reserve the plan must not touch, for example for backup power, use `"window"`.
+
+```json
+{
+    "devices": {
+        "batteries": {
+            "battery1": {
+                "device_id": "battery1",
+                "min_soc_percentage": 10,
+                "reserve_soc_percentage": 50,
+                "reserve_mode": "load_margin",
+                "adapter_supports_peak_shaving": true
             }
         }
     }
