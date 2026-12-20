@@ -9,17 +9,20 @@ import anyio
 import pytest
 from starlette.requests import Request
 
+from akkudoktoreos.server.dash import translation
 from akkudoktoreos.server.dash.translation import (
     CATALOGUES,
     LANGUAGE,
     LanguageMiddleware,
+    load_catalogues,
     translate_readiness,
     unique_messages,
 )
 
 
 class TestCatalogue:
-    def test_literal_keys_exist(self):
+    @pytest.mark.parametrize("language", CATALOGUES)
+    def test_literal_keys_exist(self, language: str) -> None:
         root = Path(__file__).resolve().parents[1] / "src/akkudoktoreos/server"
         keys = set()
         for path in root.rglob("*.py"):
@@ -34,16 +37,33 @@ class TestCatalogue:
                     and isinstance(node.args[0].value, str)
                 ):
                     keys.add(node.args[0].value)
-        assert not keys.difference(CATALOGUES["de"])
+        assert not keys.difference(CATALOGUES[language])
 
-    def test_placeholders_match(self):
+    @pytest.mark.parametrize("language", CATALOGUES)
+    def test_placeholders_match(self, language: str) -> None:
         formatter = Formatter()
 
         def fields(text: str) -> set[str]:
             return {field for _, field, _, _ in formatter.parse(text) if field}
 
-        for source, translation in CATALOGUES["de"].items():
-            assert fields(source) == fields(translation), source
+        for source, message in CATALOGUES[language].items():
+            assert fields(source) == fields(message), source
+
+    def test_new_catalogue_is_available_without_registration(self, tmp_path, monkeypatch):
+        """A new catalogue supplies its language name, negotiation and translations."""
+        (tmp_path / "fr.json").write_text('{"Back": "Retour"}', encoding="utf-8")
+        catalogues, languages = load_catalogues(tmp_path)
+        monkeypatch.setattr(translation, "CATALOGUES", catalogues)
+        monkeypatch.setattr(translation, "LANGUAGES", languages)
+
+        assert languages == {"en": "English", "fr": "français"}
+        assert translation.preferred_language(None, "fr-FR,en;q=0.5") == "fr"
+        token = LANGUAGE.set("fr")
+        try:
+            assert translation.translate("Back") == "Retour"
+            assert translation.translate("Next") == "Next"
+        finally:
+            LANGUAGE.reset(token)
 
     def test_duplicate_keys_are_rejected(self):
         with pytest.raises(ValueError, match="Duplicate translation key"):

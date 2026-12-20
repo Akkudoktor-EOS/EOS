@@ -1,9 +1,4 @@
-"""Request-local translations for the setup assistant.
-
-The initial German catalogue incorporates work by Wiesel1885 in EOS pull request
-1658. English source strings are the message identifiers; missing translations
-fall back to English so another language can be added incrementally.
-"""
+"""Request-local translations for EOSdash."""
 
 import json
 import re
@@ -11,6 +6,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from string import Formatter
 
+from babel import Locale, UnknownLocaleError
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -29,13 +25,33 @@ def unique_messages(pairs: list[tuple[str, str]]) -> dict[str, str]:
     return messages
 
 
-CATALOGUES: dict[str, dict[str, str]] = {
-    "de": json.loads(
-        (Path(__file__).parent / "translations" / "de.json").read_text(encoding="utf-8"),
-        object_pairs_hook=unique_messages,
-    ),
-}
-LANGUAGES = {"en": "English", "de": "Deutsch"}
+def load_catalogues(directory: Path) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """Load message catalogues and language names from the packaged JSON files.
+
+    Args:
+        directory: Directory containing files named by language code.
+
+    Returns:
+        Message catalogues and the names shown in the language selector.
+    """
+    catalogues: dict[str, dict[str, str]] = {}
+    languages = {"en": "English"}
+    for path in sorted(directory.glob("*.json")):
+        code = path.stem
+        if code == "en" or not re.fullmatch(r"[a-z]{2,3}", code):
+            continue
+        try:
+            locale = Locale.parse(code)
+        except UnknownLocaleError:
+            continue
+        catalogues[code] = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=unique_messages
+        )
+        languages[code] = locale.get_display_name() or code
+    return catalogues, languages
+
+
+CATALOGUES, LANGUAGES = load_catalogues(Path(__file__).with_name("translations"))
 
 
 def translate(text: str, **values: object) -> str:
@@ -52,7 +68,7 @@ def preferred_language(cookie: str | None, accept_language: str) -> str:
         accept_language: HTTP Accept-Language header with optional quality weights.
 
     Returns:
-        A supported two-letter language code.
+        A supported language code.
     """
     if cookie in LANGUAGES:
         return str(cookie)
