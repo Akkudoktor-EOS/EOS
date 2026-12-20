@@ -25,13 +25,9 @@ Before installing, ensure you have the following:
 
 ### CPU requirements on amd64/x86-64 (M1-M5)
 
-The NumPy version used by EOS requires **x86-64-v2** CPU features on amd64/x86-64.
-In a virtual machine, the **guest CPU model** must expose those features even if the physical
-CPU already supports them. A generic or legacy virtual CPU can hide them.
-This x86-specific requirement does not apply to aarch64/ARM64 installations.
-
-If EOS exits during startup with a NumPy `X86_V2` error, see
-[NumPy X86_V2 startup error](#numpy-x86-v2-startup-error) below.
+On amd64/x86-64 the NumPy version of EOS needs a CPU with **x86-64-v2**; in a virtual machine
+the virtual CPU model must expose it. ARM64 is not affected. See
+[NumPy X86_V2 startup error](#numpy-x86_v2-startup-error).
 
 ### For Source / Release Installation (M1/M2)
 
