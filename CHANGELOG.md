@@ -62,6 +62,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Without prices, the route answered 500 before, or 200 with `null` values with `ElecFeeFixed` as
   the fee provider. The route now answers 500 for a `KeyError` of the price read, and no longer
   404. The answer names no cause. The log names it in the record of the failed update.
+- `GET /v1/config/{path}` answers 404 with the problem `Error on config value retrieval` when the
+  path names no setting, for example `no_such_key`. Before, the route answered 400. An index of a
+  list with a value, but out of bounds or not a number, still answers 400.
 
 ### Docker
 
