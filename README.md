@@ -18,7 +18,6 @@ home automation with Home Assistant or Node-RED does that.
 | Discuss an idea | [Akkudoktor forum: Weiterentwicklung](https://akkudoktor.net/c/akkudoktor-eos/weiterentwicklung/132) |
 | Report a bug or request a feature | [Issue tracker](https://github.com/Akkudoktor-EOS/EOS/issues) |
 | Upgrade an existing installation | [Upgrade guide](docs/akkudoktoreos/upgrade-ohmrakel42.md), back up first |
-| EOS stops at startup with a NumPy `X86_V2` error | [CPU requirements and VM troubleshooting](docs/develop/install.md#numpy-x86-v2-startup-error) |
 | Develop EOS | [Developer documentation](https://akkudoktor-eos.readthedocs.io/) and [contributing guide](CONTRIBUTING.md) |
 | Support EOS | [Crowdfunding](https://tools.akkudoktor.net/eos/) |
 
