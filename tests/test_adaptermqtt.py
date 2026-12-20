@@ -31,17 +31,49 @@ class TestMQTTAdapterCommonSettings:
         # paho is imported on the first connect, so EOS without MQTT never loads it
         assert not hasattr(mqtt_module, "mqtt")
 
-    @pytest.mark.parametrize("host", ["core..mosquitto", "x" * 64 + ".local"])
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "core..mosquitto",
+            "x" * 64 + ".local",
+            # each passed the IDNA check, then failed only at runtime as "not reachable"
+            "mqtt://core-mosquitto",
+            "core-mosquitto:1883",
+            "192.0.2.10:1883",
+            "[2001:db8::1]:1883",
+            "core mosquitto",
+            "core-mosquitto/",
+            " core-mosquitto",
+        ],
+    )
     def test_malformed_host_rejected(self, host):
-        with pytest.raises(ValidationError):
+        with pytest.raises(ValidationError, match="port"):
             MQTTAdapterCommonSettings(host=host)
 
     @pytest.mark.parametrize(
-        "field, value", [("discovery_prefix", "#"), ("base_topic", "eos/+"), ("base_topic", "")]
+        "host", ["core-mosquitto", "broker.example.com", "192.0.2.10", "2001:db8::1", "::1"]
+    )
+    def test_host_name_and_ip_address_accepted(self, host):
+        assert MQTTAdapterCommonSettings(host=host).host == host
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("discovery_prefix", "#"),
+            ("discovery_prefix", ""),
+            # Home Assistant ignores the discovery topic "homeassistant//sensor/..." silently
+            ("discovery_prefix", "homeassistant/"),
+            ("base_topic", "eos/+"),
+            ("base_topic", ""),
+        ],
     )
     def test_invalid_topic_rejected(self, field, value):
         with pytest.raises(ValidationError):
             MQTTAdapterCommonSettings(**{field: value})
+
+    @pytest.mark.parametrize("prefix", ["homeassistant", "site/homeassistant"])
+    def test_discovery_prefix_accepted(self, prefix):
+        assert MQTTAdapterCommonSettings(discovery_prefix=prefix).discovery_prefix == prefix
 
 
 class TestResolveBroker:
@@ -114,6 +146,7 @@ class TestMQTTPublisher:
         assert cfg["json_attributes_topic"] == "eos/eos_battery1/attributes"
         assert "availability_topic" not in cfg
         assert cfg["device"]["identifiers"] == ["akkudoktor_eos"]
+        assert cfg["device"]["name"] == "Akkudoktor EOS"
         assert cfg["name"] == "battery1"
         assert "state_class" not in cfg and "unit_of_measurement" not in cfg
         assert calls["eos/eos_battery1/state"].args[1] == "42"
@@ -147,6 +180,42 @@ class TestMQTTPublisher:
         if not fields:
             assert "state_class" not in cfg
         assert cfg["name"] == object_id.removeprefix("eos_").replace("_", " ")
+
+    def test_base_topic_keeps_instances_apart(self):
+        # e.g. a test and a production EOS on one broker: one entity each, not a shared one
+        def discovery(base_topic):
+            with patch("paho.mqtt.client.Client") as client_cls:
+                publisher = MQTTPublisher(
+                    MQTTAdapterCommonSettings(host="broker", base_topic=base_topic)
+                )
+                publisher.publish_entity("eos_heatpump1", "on")
+            calls = self._published(client_cls.return_value)
+            topic = next(t for t in calls if t.endswith("/config"))
+            return topic, json.loads(calls[topic].args[1])
+
+        topic_a, cfg_a = discovery("eos")
+        topic_b, cfg_b = discovery("eos_b")
+        # the default base topic keeps the discovery topic and IDs of existing installations
+        assert topic_a == "homeassistant/sensor/eos/eos_heatpump1/config"
+        assert cfg_a["unique_id"] == "akkudoktor_eos_eos_heatpump1"
+        assert topic_b == "homeassistant/sensor/eos_b/eos_heatpump1/config"
+        assert cfg_b["unique_id"] == "akkudoktor_eos_b_eos_heatpump1"
+        assert cfg_b["state_topic"] == "eos_b/eos_heatpump1/state"
+        assert cfg_b["device"]["identifiers"] == ["akkudoktor_eos_b"]
+        assert cfg_b["device"]["name"] == "Akkudoktor EOS (eos_b)"
+        assert cfg_b["default_entity_id"] == cfg_a["default_entity_id"] == "sensor.eos_heatpump1"
+
+    def test_nested_base_topic_gives_valid_node_id(self):
+        # Home Assistant accepts only letters, digits, "_" and "-" in the node ID
+        with patch("paho.mqtt.client.Client") as client_cls:
+            publisher = MQTTPublisher(
+                MQTTAdapterCommonSettings(host="broker", base_topic="site/eos-test")
+            )
+            publisher.publish_entity("eos_x", 1)
+        calls = self._published(client_cls.return_value)
+        cfg = json.loads(calls["homeassistant/sensor/site_eos-test/eos_x/config"].args[1])
+        assert cfg["unique_id"] == "akkudoktor_site_eos-test_eos_x"
+        assert cfg["state_topic"] == "site/eos-test/eos_x/state"
 
     def test_no_discovery_for_other_brokers(self):
         with patch("paho.mqtt.client.Client") as client_cls:
@@ -405,6 +474,7 @@ class TestMQTTAdapter:
 
     def test_publishes_to_homeassistant(self, adapter, config_eos):
         config_eos.set_nested_value("adapter/provider", ["MQTT"])
+        config_eos.adapter.mqtt.host = "broker"
         assert adapter.publishes_to_homeassistant("costs_amt")  # first run: before any connect
         assert not adapter.publishes_to_homeassistant("date_time")
         config_eos.adapter.mqtt.device_ids = ["battery1"]
@@ -418,6 +488,20 @@ class TestMQTTAdapter:
         config_eos.adapter.mqtt.homeassistant_discovery = True
         config_eos.set_nested_value("adapter/provider", ["HomeAssistant"])
         assert not adapter.publishes_to_homeassistant("costs_amt")
+
+    @pytest.mark.parametrize("token, publishes", [(None, False), ("t", True)])
+    def test_publishes_to_homeassistant_without_host(
+        self, adapter, config_eos, monkeypatch, token, publishes
+    ):
+        # Without host and Supervisor the publisher fails before connecting: the Home
+        # Assistant adapter must write the entities already in the first run.
+        config_eos.set_nested_value("adapter/provider", ["MQTT"])
+        config_eos.adapter.mqtt.host = None
+        if token is None:
+            monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        else:
+            monkeypatch.setenv("SUPERVISOR_TOKEN", token)
+        assert adapter.publishes_to_homeassistant("costs_amt") is publishes
 
     def test_changed_settings_reconnect(self, adapter):
         settings = MQTTAdapterCommonSettings(host="broker")

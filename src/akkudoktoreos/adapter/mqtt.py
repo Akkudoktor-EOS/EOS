@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import os
+import re
 import time
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -26,6 +28,9 @@ if TYPE_CHECKING:  # paho is imported on the first connect, only when MQTT is us
     from paho.mqtt.properties import Properties
     from paho.mqtt.reasoncodes import ReasonCode
 
+# Base topic of a single EOS instance; also the node ID of its discovery topics.
+DEFAULT_BASE_TOPIC = "eos"
+
 
 class MQTTAdapterCommonSettings(SettingsBaseModel):
     """Common settings for the MQTT adapter."""
@@ -33,7 +38,10 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
     host: Optional[str] = Field(
         default=None,
         json_schema_extra={
-            "description": "MQTT broker host. If unset, the Home Assistant supervisor MQTT service is used.",
+            "description": (
+                "MQTT broker host name or IP address, without scheme and port. If unset, the "
+                "broker of the Home Assistant Supervisor MQTT service is used."
+            ),
             "examples": ["core-mosquitto"],
         },
     )
@@ -41,28 +49,52 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
         default=None,
         ge=1,
         le=65535,
-        json_schema_extra={"description": "MQTT broker port (default 1883).", "examples": [1883]},
+        json_schema_extra={
+            "description": (
+                "MQTT broker port (default 1883). Ignored without 'host': the Supervisor "
+                "provides the port."
+            ),
+            "examples": [1883],
+        },
     )
     username: Optional[str] = Field(
         default=None,
-        json_schema_extra={"description": "MQTT username.", "examples": ["mqtt_user"]},
+        json_schema_extra={
+            "description": (
+                "MQTT username. Ignored without 'host': the Supervisor provides the login."
+            ),
+            "examples": ["mqtt_user"],
+        },
     )
     password: Optional[str] = Field(
         default=None,
-        json_schema_extra={"description": "MQTT password.", "examples": ["secret"]},
+        json_schema_extra={
+            "description": (
+                "MQTT password. Ignored without 'host': the Supervisor provides the login."
+            ),
+            "examples": ["secret"],
+        },
     )
     discovery_prefix: str = Field(
         default="homeassistant",
-        pattern=r"^[^#+]+$",  # no MQTT wildcards
+        # no MQTT wildcards; no trailing "/": Home Assistant ignores "<prefix>//sensor/..."
+        pattern=r"^[^#+]*[^#+/]$",
         json_schema_extra={
             "description": "Home Assistant MQTT discovery prefix.",
             "examples": ["homeassistant"],
         },
     )
     base_topic: str = Field(
-        default="eos",
+        default=DEFAULT_BASE_TOPIC,
         pattern=r"^[^#+]+$",  # no MQTT wildcards
-        json_schema_extra={"description": "Base topic for state topics.", "examples": ["eos"]},
+        json_schema_extra={
+            "description": (
+                "Base topic for state topics. It also sets the node ID of the Home Assistant "
+                "discovery topics and the unique IDs, so EOS instances with different base "
+                "topics on one broker get separate entities."
+            ),
+            "examples": ["eos"],
+        },
     )
     homeassistant_discovery: bool = Field(
         default=True,
@@ -70,7 +102,7 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
             "description": (
                 "Publish Home Assistant MQTT discovery messages. While set, the Home Assistant "
                 "adapter does not write the entities published here through the Home Assistant "
-                "API, unless the broker is unreachable. "
+                "API, unless the broker is unreachable or refuses the login. "
                 "Unset it for a broker Home Assistant does not use."
             ),
             "examples": [True],
@@ -100,20 +132,52 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
     @field_validator("host", mode="after")
     @classmethod
     def validate_host(cls, value: Optional[str]) -> Optional[str]:
-        """Reject malformed host names; no DNS lookup, the broker may be down at startup."""
-        if value is not None:
+        """Reject malformed host names; no DNS lookup, the broker may be down at startup.
+
+        A URL or ``host:port`` would only show up at runtime as an unreachable broker, hidden
+        by the fallback of the Home Assistant adapter to its API.
+
+        Raises:
+            ValueError: The host contains whitespace, ``/`` or a ``:`` outside an IPv6
+                address, or is no valid host name.
+        """
+        if value is None:
+            return value
+        error = (
+            f"Not a valid MQTT broker host: '{value}'. Give only the host name or IP address, "
+            "without scheme or path, and put the port into 'port'."
+        )
+        if any(char.isspace() for char in value) or "/" in value:
+            raise ValueError(error)
+        if ":" in value:
             try:
-                value.encode("idna")
-            except UnicodeError as ex:
-                raise ValueError(f"Not a valid MQTT broker host: '{value}'") from ex
+                ipaddress.IPv6Address(value)
+            except ValueError as ex:
+                raise ValueError(error) from ex
+            return value
+        try:
+            value.encode("idna")
+        except UnicodeError as ex:
+            raise ValueError(error) from ex
         return value
+
+
+def broker_known(settings: MQTTAdapterCommonSettings) -> bool:
+    """Whether a broker can be resolved: a configured host or the Supervisor.
+
+    Args:
+        settings: MQTT adapter settings.
+    """
+    return bool(settings.host) or bool(os.environ.get("SUPERVISOR_TOKEN"))
 
 
 def resolve_broker(settings: MQTTAdapterCommonSettings) -> dict[str, Any]:
     """Resolve the MQTT broker connection data.
 
-    Explicitly configured settings win. Without a configured host, the broker of the
-    Home Assistant Supervisor MQTT service is used.
+    A configured ``host`` is used with the configured ``port``, ``username`` and
+    ``password``. Without a configured host, the broker of the Home Assistant Supervisor
+    MQTT service is used with the port and login the Supervisor provides; the configured
+    ``port``, ``username`` and ``password`` are then ignored.
 
     Args:
         settings: MQTT adapter settings.
@@ -132,9 +196,9 @@ def resolve_broker(settings: MQTTAdapterCommonSettings) -> dict[str, Any]:
             "username": settings.username,
             "password": settings.password,
         }
-    token = os.environ.get("SUPERVISOR_TOKEN")
-    if not token:
+    if not broker_known(settings):
         raise RuntimeError("No MQTT host configured and no SUPERVISOR_TOKEN available.")
+    token = os.environ["SUPERVISOR_TOKEN"]
     response = requests.get(
         "http://supervisor/services/mqtt",
         headers={"Authorization": f"Bearer {token}"},
@@ -172,6 +236,22 @@ _SUFFIX_FIELDS: dict[str, dict[str, Any]] = {
 }
 
 
+def discovery_node_id(base_topic: str) -> str:
+    """Return the Home Assistant discovery node ID of an EOS instance.
+
+    The node ID keeps the discovery topics and unique IDs of EOS instances with different
+    base topics apart. The default base topic ``eos`` gives the node ID ``eos``.
+
+    Args:
+        base_topic: Base topic of the state topics, e.g. ``eos`` or ``site/eos``.
+
+    Returns:
+        The base topic with every character other than letters, digits, ``_`` and ``-``
+        replaced by ``_``, as Home Assistant accepts in discovery topics.
+    """
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", base_topic)
+
+
 class MQTTPublisher:
     """Publishes entities to MQTT with Home Assistant discovery (QoS 1, retained)."""
 
@@ -179,6 +259,11 @@ class MQTTPublisher:
         self.settings = settings.model_copy()  # snapshot: the config object changes in place
         self._client: Optional[mqtt.Client] = None
         self._status_topic = f"{settings.base_topic}/status"
+        self._node_id = discovery_node_id(settings.base_topic)
+        # The default instance keeps the device of existing installations.
+        self._device_name = "Akkudoktor EOS"
+        if settings.base_topic != DEFAULT_BASE_TOPIC:
+            self._device_name = f"Akkudoktor EOS ({settings.base_topic})"
         self._retry_after = 0.0
         self._refused = False  # set on paho's thread by a failed CONNACK
         # Set on paho's thread when a connect attempt fails or the connection drops; cleared
@@ -302,15 +387,18 @@ class MQTTPublisher:
             base = f"{self.settings.base_topic}/{object_id}"
             # every run: the retained config may have been cleared, e.g. to remove the entity
             if self.settings.homeassistant_discovery:
+                # Node ID from the base topic: EOS instances on one broker get their own
+                # entities. With the default base topic "eos" the unique ID stays
+                # "akkudoktor_eos_eos_<key>" of existing installations.
                 config = {
-                    "unique_id": f"akkudoktor_eos_{object_id}",
+                    "unique_id": f"akkudoktor_{self._node_id}_{object_id}",
                     "default_entity_id": f"sensor.{object_id}",
                     "name": object_id.removeprefix("eos_").replace("_", " "),
                     "state_topic": f"{base}/state",
                     "json_attributes_topic": f"{base}/attributes",
                     "device": {
-                        "identifiers": ["akkudoktor_eos"],
-                        "name": "Akkudoktor EOS",
+                        "identifiers": [f"akkudoktor_{self._node_id}"],
+                        "name": self._device_name,
                         "manufacturer": "Akkudoktor",
                     },
                 }
@@ -320,7 +408,7 @@ class MQTTPublisher:
                     )
                 self._pub(
                     client,
-                    f"{self.settings.discovery_prefix}/sensor/eos/{object_id}/config",
+                    f"{self.settings.discovery_prefix}/sensor/{self._node_id}/{object_id}/config",
                     json.dumps(config),
                 )
             state = _clean(state)
@@ -377,7 +465,9 @@ class MQTTAdapter(AdapterProvider):
         """Whether this adapter delivers an entity to Home Assistant, unless known to fail.
 
         Not yet connected counts as delivering: the Home Assistant adapter runs first, and
-        entities it writes before the first discovery would take the entity IDs.
+        entities it writes before the first discovery would take the entity IDs. Without a
+        configured host and without the Supervisor the publisher fails before connecting, so
+        this does not count as delivering.
 
         Args:
             key: Solution key, e.g. ``costs_amt``, or device ID, e.g. ``battery1``.
@@ -386,6 +476,7 @@ class MQTTAdapter(AdapterProvider):
         return (
             self.enabled()
             and self.config.adapter.mqtt.homeassistant_discovery
+            and broker_known(self.config.adapter.mqtt)
             and (self._publisher is None or not self._publisher.failing)
             and self._selected(key, device)
         )

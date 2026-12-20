@@ -4112,6 +4112,10 @@
               [
                 "HomeAssistant",
                 "NodeRED"
+              ],
+              [
+                "HomeAssistant",
+                "MQTT"
               ]
             ]
           },
@@ -4122,6 +4126,10 @@
           "nodered": {
             "$ref": "#/components/schemas/NodeREDAdapterCommonSettings",
             "description": "NodeRED adapter settings."
+          },
+          "mqtt": {
+            "$ref": "#/components/schemas/MQTTAdapterCommonSettings",
+            "description": "MQTT adapter settings."
           }
         },
         "type": "object",
@@ -4151,6 +4159,10 @@
               [
                 "HomeAssistant",
                 "NodeRED"
+              ],
+              [
+                "HomeAssistant",
+                "MQTT"
               ]
             ]
           },
@@ -4161,6 +4173,10 @@
           "nodered": {
             "$ref": "#/components/schemas/NodeREDAdapterCommonSettings",
             "description": "NodeRED adapter settings."
+          },
+          "mqtt": {
+            "$ref": "#/components/schemas/MQTTAdapterCommonSettings",
+            "description": "MQTT adapter settings."
           },
           "providers": {
             "items": {
@@ -14606,6 +14622,146 @@
         ],
         "title": "LoggingCommonSettings",
         "description": "Logging Configuration."
+      },
+      "MQTTAdapterCommonSettings": {
+        "properties": {
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host",
+            "description": "MQTT broker host name or IP address, without scheme and port. If unset, the broker of the Home Assistant Supervisor MQTT service is used.",
+            "examples": [
+              "core-mosquitto"
+            ]
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65535.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port",
+            "description": "MQTT broker port (default 1883). Ignored without 'host': the Supervisor provides the port.",
+            "examples": [
+              1883
+            ]
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username",
+            "description": "MQTT username. Ignored without 'host': the Supervisor provides the login.",
+            "examples": [
+              "mqtt_user"
+            ]
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "MQTT password. Ignored without 'host': the Supervisor provides the login.",
+            "examples": [
+              "secret"
+            ]
+          },
+          "discovery_prefix": {
+            "type": "string",
+            "pattern": "^[^#+]*[^#+/]$",
+            "title": "Discovery Prefix",
+            "description": "Home Assistant MQTT discovery prefix.",
+            "default": "homeassistant",
+            "examples": [
+              "homeassistant"
+            ]
+          },
+          "base_topic": {
+            "type": "string",
+            "pattern": "^[^#+]+$",
+            "title": "Base Topic",
+            "description": "Base topic for state topics. It also sets the node ID of the Home Assistant discovery topics and the unique IDs, so EOS instances with different base topics on one broker get separate entities.",
+            "default": "eos",
+            "examples": [
+              "eos"
+            ]
+          },
+          "homeassistant_discovery": {
+            "type": "boolean",
+            "title": "Homeassistant Discovery",
+            "description": "Publish Home Assistant MQTT discovery messages. While set, the Home Assistant adapter does not write the entities published here through the Home Assistant API, unless the broker is unreachable or refuses the login. Unset it for a broker Home Assistant does not use.",
+            "default": true,
+            "examples": [
+              true
+            ]
+          },
+          "solution_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solution Keys",
+            "description": "Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys of the solution are published (except 'date_time').",
+            "examples": [
+              [
+                "costs_amt",
+                "grid_consumption_energy_wh"
+              ]
+            ]
+          },
+          "device_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Ids",
+            "description": "Device (resource) IDs whose instructions are published. If unset, the instructions of all devices are published.",
+            "examples": [
+              [
+                "battery1",
+                "ev11"
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "title": "MQTTAdapterCommonSettings",
+        "description": "Common settings for the MQTT adapter."
       },
       "MeasurementChannelSettings": {
         "properties": {
