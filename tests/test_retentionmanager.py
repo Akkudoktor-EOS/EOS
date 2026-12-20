@@ -11,6 +11,7 @@ import pytest
 from loguru import logger
 
 import akkudoktoreos.server.retentionmanager
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.retentionmanager import JobState, RetentionManager
 
 # ---------------------------------------------------------------------------
@@ -125,6 +126,21 @@ class TestRetentionManager:
         """Unregistering a non-existent job does not raise."""
         manager = make_manager()
         manager.unregister("nonexistent")  # must not raise
+
+    def test_register_with_an_interval_that_names_no_setting_uses_the_fallback(
+        self, config_eos: ConfigEOS
+    ) -> None:
+        """A missing key is no error when the manager registers a job.
+
+        The server hands ``get_nested_value()`` of the configuration to the manager.
+        """
+        manager = RetentionManager(config_eos.get_nested_value)
+
+        manager.register(
+            "job1", MagicMock(), interval_attr="no_such_setting/interval", fallback_interval=60.0
+        )
+
+        assert manager._jobs["job1"].interval() == 60.0
 
     # ------------------------------------------------------------------
     # JobState.interval()
