@@ -46,7 +46,7 @@ class IngressMiddleware(BaseHTTPMiddleware):
     Home Assistant Ingress proxies add-on traffic through paths like
     `/api/hassio_ingress/<token>/`, which requires setting the application's
     root_path for correct URL generation. This middleware detects the Ingress
-    path from the X-Ingress-Path header and configures the request scope
+    path from the X-Forwarded-Prefix or X-Ingress-Path header and configures the request scope
     accordingly.
 
     When running standalone (development or direct access), the middleware
@@ -84,20 +84,17 @@ class IngressMiddleware(BaseHTTPMiddleware):
             Response: The response from the application after processing.
 
         Note:
-            The X-Ingress-Path header is automatically added by Home Assistant
-            when proxying requests through Ingress. A value that is not a path is ignored.
+            Home Assistant supplies the Ingress path in X-Forwarded-Prefix or,
+            on older versions, X-Ingress-Path. Invalid paths are ignored.
         """
-        # Home Assistant passes the ingress path in this header
-        # Try multiple header variations (case-insensitive)
         ingress_path = (
-            request.headers.get("X-Ingress-Path", "")
-            or request.headers.get("x-ingress-path", "")
-            or request.headers.get("X-INGRESS-PATH", "")
+            request.headers.get("X-Forwarded-Prefix") or request.headers.get("X-Ingress-Path") or ""
         )
 
         # Otherwise, root_path remains empty (normal operation)
         is_ingress = _INGRESS_PATH.fullmatch(ingress_path) is not None
         if is_ingress:
+            ingress_path = ingress_path.rstrip("/")
             request.scope["root_path"] = ingress_path
 
         # The handler runs in a copy of this context
