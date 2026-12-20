@@ -71,7 +71,7 @@ class _Adapter:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = get_entity_state
-        self.get_entity_unit = lambda _entity_id: None
+        self.get_entity_state_and_unit = lambda entity_id: (get_entity_state(entity_id), None)
         self.update_datetime = None
         self._legacy_device_measurement_key_warning_emitted = False
 

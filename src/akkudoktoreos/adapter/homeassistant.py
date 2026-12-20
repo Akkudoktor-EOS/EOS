@@ -544,6 +544,23 @@ class HomeAssistantAdapter(AdapterProvider):
             >>> print(state)
             "on"
         """
+        return self.get_entity_state_and_unit(entity_id)[0]
+
+    def get_entity_state_and_unit(self, entity_id: str) -> tuple[str, Optional[str]]:
+        """Retrieve the state and the unit of measurement of an entity in one request.
+
+        Reading both from one response keeps the value and its unit consistent.
+
+        Args:
+            entity_id (str): The Home Assistant entity ID to query.
+
+        Returns:
+            tuple[str, Optional[str]]: The current state and the unit of measurement of the
+            entity, ``None`` if it has none.
+
+        Raises:
+            ValueError: If Home Assistant does not answer the request successfully.
+        """
         base_url, headers = self._api_base_and_headers()
 
         url = f"{base_url}/states/{entity_id}"
@@ -552,20 +569,12 @@ class HomeAssistantAdapter(AdapterProvider):
             data = resp.json()
             debug_msg = f"{entity_id}: {data['state']}"
             logger.debug(debug_msg)
-            return data["state"]
+            unit = (data.get("attributes") or {}).get("unit_of_measurement")
+            return data["state"], unit if isinstance(unit, str) else None
         else:
             error_msg = f"Failed to read {entity_id}: {resp.text}"
             logger.error(error_msg)
             raise ValueError(error_msg)
-
-    def get_entity_unit(self, entity_id: str) -> Optional[str]:
-        """Return the unit of measurement of an entity, or ``None`` if it has none."""
-        base_url, headers = self._api_base_and_headers()
-        resp = requests.get(f"{base_url}/states/{entity_id}", headers=headers, timeout=10)
-        if not resp.ok:
-            raise ValueError(f"Failed to read {entity_id}: {resp.text}")
-        unit = resp.json().get("attributes", {}).get("unit_of_measurement")
-        return unit if isinstance(unit, str) else None
 
     def _convert_entity_state(self, state: str) -> Union[bool, float, str, None]:
         """Convert a Home Assistant entity state to a Python value.
@@ -682,7 +691,7 @@ class HomeAssistantAdapter(AdapterProvider):
             ValueError: If the state is not numeric, e.g. ``"playing"`` or ``"on"``, or the
                 unit of the entity cannot be converted to ``expected_unit``.
         """
-        state = self.get_entity_state(entity_id)
+        state, unit = self.get_entity_state_and_unit(entity_id)
         if not state:
             return None
         value = self._convert_entity_state(state)
@@ -694,7 +703,7 @@ class HomeAssistantAdapter(AdapterProvider):
         if expected_unit is None:
             return value
         try:
-            return convert_to_expected_unit(value, self.get_entity_unit(entity_id), expected_unit)
+            return convert_to_expected_unit(value, unit, expected_unit)
         except ValueError as e:
             raise ValueError(f"Entity '{entity_id}': {e}") from e
 

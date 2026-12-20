@@ -401,7 +401,7 @@ class _HomeAssistantAdapterHarness:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = lambda _entity_id: "0.75"
-        self.get_entity_unit = lambda _entity_id: None
+        self.get_entity_state_and_unit = lambda _entity_id: ("0.75", None)
         self._legacy_device_measurement_key_warning_emitted = False
 
 
@@ -545,6 +545,7 @@ class TestHomeAssistantMeasurementEntities:
                 pv_production_emr_keys=None,
             )
         adapter.get_entity_state = lambda _entity_id: state
+        adapter.get_entity_state_and_unit = lambda _entity_id: (state, None)
         return adapter
 
     @pytest.mark.asyncio
@@ -617,7 +618,7 @@ class _ConfigEntityHarness:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = lambda entity_id: states[entity_id]
-        self.get_entity_unit = lambda _entity_id: None
+        self.get_entity_state_and_unit = lambda entity_id: (states[entity_id], None)
 
 
 class TestHomeAssistantConfigEntityIds:
@@ -707,6 +708,7 @@ class _ApiAccessHarness:
     """Provide the adapter settings needed to address the Home Assistant REST API."""
 
     _api_base_and_headers = HomeAssistantAdapter._api_base_and_headers
+    get_entity_state_and_unit = HomeAssistantAdapter.get_entity_state_and_unit
 
     def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None) -> None:
         self.config = SimpleNamespace(
@@ -758,6 +760,19 @@ class TestHomeAssistantApiAccess:
         url = get.call_args.args[0]
         assert url == "http://ha:8123/api/states/switch.pump"
         assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer long-lived-token"
+
+    def test_get_entity_state_and_unit_reads_both_from_one_request(self, monkeypatch) -> None:
+        monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+        response = Mock(ok=True)
+        response.json.return_value = {
+            "state": "1.2",
+            "attributes": {"unit_of_measurement": "kW"},
+        }
+        get = Mock(return_value=response)
+        monkeypatch.setattr(homeassistant_module.requests, "get", get)
+        adapter = _adapter(base_url="http://ha:8123", token="long-lived-token")
+        assert HomeAssistantAdapter.get_entity_state_and_unit(adapter, "sensor.p") == ("1.2", "kW")
+        get.assert_called_once()
 
     def test_set_entity_state_posts_to_base_url(self, monkeypatch) -> None:
         monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
