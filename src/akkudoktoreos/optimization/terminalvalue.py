@@ -202,8 +202,8 @@ def combine_batteries(
 
     One battery is returned unchanged. Several are summed: capacities, powers and SoC limits
     in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies
-    by power). Efficiency curves, SoC power limits and charge levels are kept only if all
-    batteries agree on them, SoC power limits summed; otherwise constants are used. The combined
+    by power). Efficiency curves require matching points and interpolation in each direction.
+    Charge levels must also agree. SoC power limits are summed when available for all. The combined
     battery shaves peaks only if all do. Standby powers are summed and the daily self-discharge
     rate is approximated by a capacity-weighted average.
 
@@ -234,6 +234,10 @@ def combine_batteries(
             return None
         return tuple(float(sum(column)) for column in zip(*tables))
 
+    same_charge = same("charging_efficiency_curve") and same("interpolate_charge_efficiency")
+    same_discharge = same("discharging_efficiency_curve") and same(
+        "interpolate_discharge_efficiency"
+    )
     combined = replace(
         first,
         capacity_wh=capacity,
@@ -263,12 +267,10 @@ def combine_batteries(
         peak_shaving=all(b.peak_shaving for b in batteries),
         charge_power_limit_w_by_soc=summed_table("charge_power_limit_w_by_soc"),
         discharge_power_limit_w_by_soc=summed_table("discharge_power_limit_w_by_soc"),
-        charging_efficiency_curve=(
-            first.charging_efficiency_curve if same("charging_efficiency_curve") else None
-        ),
-        discharging_efficiency_curve=(
-            first.discharging_efficiency_curve if same("discharging_efficiency_curve") else None
-        ),
+        charging_efficiency_curve=first.charging_efficiency_curve if same_charge else None,
+        discharging_efficiency_curve=first.discharging_efficiency_curve if same_discharge else None,
+        interpolate_charge_efficiency=same_charge and first.interpolate_charge_efficiency,
+        interpolate_discharge_efficiency=same_discharge and first.interpolate_discharge_efficiency,
     )
     units = [by_battery[index] for index in range(len(batteries))]
     power = sum(u.max_power_w for u in units)

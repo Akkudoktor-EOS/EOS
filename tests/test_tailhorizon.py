@@ -52,7 +52,7 @@ from akkudoktoreos.optimization.request.task import PlanningTask
 from akkudoktoreos.optimization.search import DeviceSearch
 from akkudoktoreos.optimization.solution import build_outcome, terminal_value_of
 from akkudoktoreos.optimization.tailvalue import build_tail_value_curve, tail_plan
-from akkudoktoreos.optimization.terminalvalue import ValueCurve
+from akkudoktoreos.optimization.terminalvalue import ValueCurve, combine_batteries
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 BERLIN = "Europe/Berlin"
@@ -98,6 +98,31 @@ def tail_curve(
         continuation=continuation or ValueCurve(),
         **{**levels, **(options or {})},
     )
+
+
+def test_combined_efficiency_requires_matching_interpolation_per_direction() -> None:
+    """The first battery must not decide how a mixed pool interpolates a shared curve."""
+    curve = ((0.0, 0.8), (0.1, 0.94), (1.0, 0.98))
+    mapped = replace(
+        battery(efficiency=0.9),
+        charging_efficiency_curve=curve,
+        discharging_efficiency_curve=curve,
+        interpolate_charge_efficiency=True,
+        interpolate_discharge_efficiency=True,
+    )
+    inverters = tuple(InverterParams(max_power_w=1000.0, battery_index=i) for i in range(2))
+    for mixed_charge in (True, False):
+        other = replace(
+            mapped,
+            interpolate_charge_efficiency=not mixed_charge,
+            interpolate_discharge_efficiency=mixed_charge,
+        )
+        for pair in ((mapped, other), (other, mapped)):
+            combined, _ = combine_batteries(pair, inverters)
+            assert combined.charging_efficiency_curve == (None if mixed_charge else curve)
+            assert combined.discharging_efficiency_curve == (curve if mixed_charge else None)
+            assert combined.interpolate_charge_efficiency is not mixed_charge
+            assert combined.interpolate_discharge_efficiency is mixed_charge
 
 
 class TestValueOfStoredEnergy:
