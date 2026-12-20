@@ -1186,3 +1186,21 @@ class TestMeasurementKeysOfThermalPlanning:
         other = {**zone, "room_temperature_measurement_key": "b"}
         config_eos.merge_settings_from_dict({"thermal": {"zones": {"a": zone, "b": other}}})
         assert config_eos.thermal.measurement_keys == ["room", "outdoor", "b"]
+
+    def test_key_with_own_channel_is_listed_once(
+        self, config_eos: ConfigEOS, thermal_client: TestClient
+    ) -> None:
+        """A zone sensor that also has a `measurement.channels` entry is one key (#1745)."""
+        config_eos.merge_settings_from_dict(
+            {
+                "measurement": {
+                    "channels": {
+                        "living_room_temp_c": {"quantity": "temperature", "unit": "degC"}
+                    }
+                }
+            }
+        )
+
+        keys = thermal_client.get("/v1/measurement/keys").json()
+
+        assert keys.count("living_room_temp_c") == 1

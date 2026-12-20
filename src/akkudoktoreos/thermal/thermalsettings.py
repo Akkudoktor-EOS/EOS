@@ -155,20 +155,29 @@ class ThermalZoneSettings(SettingsBaseModel):
     distribution: ThermalDistributionSettings | None = None
 
     @property
+    def measurement_quantities(self) -> dict[str, Literal["temperature", "presence"]]:
+        """What each measurement key of this zone measures; a key bound twice keeps its first."""
+        bindings = self.distribution_measurements
+        keys: list[tuple[str | None, Literal["temperature", "presence"]]] = [
+            (self.room_temperature_measurement_key, "temperature"),
+            (self.presence_measurement_key, "presence"),
+            (self.outdoor_temperature_measurement_key, "temperature"),
+            (self.target_measurement_key, "temperature"),
+            (bindings.air_temperature_measurement_key, "temperature"),
+            (bindings.water_temperature_measurement_key, "temperature"),
+            (bindings.emitter_temperature_measurement_key, "temperature"),
+            (bindings.buffer_temperature_measurement_key, "temperature"),
+        ]
+        quantities: dict[str, Literal["temperature", "presence"]] = {}
+        for key, quantity in keys:
+            if key:
+                quantities.setdefault(key, quantity)
+        return quantities
+
+    @property
     def measurement_keys(self) -> list[str]:
         """The measurement keys of this zone, without duplicates."""
-        bindings = self.distribution_measurements
-        keys = [
-            self.room_temperature_measurement_key,
-            self.presence_measurement_key,
-            self.outdoor_temperature_measurement_key,
-            self.target_measurement_key,
-            bindings.air_temperature_measurement_key,
-            bindings.water_temperature_measurement_key,
-            bindings.emitter_temperature_measurement_key,
-            bindings.buffer_temperature_measurement_key,
-        ]
-        return list(dict.fromkeys(key for key in keys if key))
+        return list(self.measurement_quantities)
 
     @field_validator(
         "zone_id",
@@ -312,10 +321,18 @@ class ThermalCommonSettings(SettingsBaseModel):
     )
 
     @property
+    def measurement_quantities(self) -> dict[str, Literal["temperature", "presence"]]:
+        """What each measurement key of the zones measures; a key bound twice keeps its first."""
+        quantities: dict[str, Literal["temperature", "presence"]] = {}
+        for zone in self.zones.values():
+            for key, quantity in zone.measurement_quantities.items():
+                quantities.setdefault(key, quantity)
+        return quantities
+
+    @property
     def measurement_keys(self) -> list[str]:
         """The measurement keys of all zones, without duplicates."""
-        keys = (key for zone in self.zones.values() for key in zone.measurement_keys)
-        return list(dict.fromkeys(keys))
+        return list(self.measurement_quantities)
 
     @field_validator(
         "plan_ttl_seconds",

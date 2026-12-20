@@ -175,3 +175,33 @@ determined from the device configuration by read-only configuration options:
 - `measurement_key_power_l2_w`
 - `measurement_key_power_l3_w`
 - `measurement_key_power_3_phase_sym_w`
+
+## Heat Source and Thermal Zone Sensors
+
+The sensors of heat sources (`devices.heat_sources`) and thermal zones (`thermal.zones`) are stored
+under the measurement keys given in their settings, e.g. `room_temperature_measurement_key` or
+`electric_power_measurement_key`. They need no `measurement.channels` entry: the setting says what
+the sensor measures.
+
+- Temperatures (room, outdoor, target, distribution, delivery and source temperature) are in `degC`.
+- Presence (`presence_measurement_key`) is `0` (absent) or `1` (present).
+- Powers (`electric_power_measurement_key`, `thermal_power_measurement_key`) are in `W`. A reading
+  holds until the next one, for at most 600 s; a longer gap has no energy value.
+
+A `measurement.channels` entry for the same key takes precedence, e.g. for a power sensor in `kW`
+or with a longer gap:
+
+```json
+{
+  "measurement": {
+    "channels": {
+      "heatpump_power_w": {
+        "quantity": "power",
+        "unit": "W",
+        "integration_method": "linear",
+        "max_gap_seconds": 1800
+      }
+    }
+  }
+}
+```

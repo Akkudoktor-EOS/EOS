@@ -1171,6 +1171,148 @@ class TestMeasurementChannels:
             config_eos.general.data_folder_path = previous_folder
 
 
+class TestMeasurementSensorChannels:
+    """Sensors of heat sources and thermal zones need no `measurement.channels` entry."""
+
+    SENSORS = [
+        ("living-room-temperature-degc", "temperature", "degC"),
+        ("living-presence", "presence", "1"),
+        ("outdoor-temperature-degc", "temperature", "degC"),
+        ("living-target-degc", "temperature", "degC"),
+        ("living-air-degc", "temperature", "degC"),
+        ("heatpump_power_w", "power", "W"),
+        ("heatpump_heat_w", "power", "W"),
+        ("heatpump_delivery_temperature_c", "temperature", "degC"),
+        ("heatpump_source_temperature_c", "temperature", "degC"),
+    ]
+
+    @pytest.fixture
+    def thermal_measurement(self, config_eos):
+        """Measurement of an EOS with a heat pump heating a zone, like in issue #1745."""
+        config_eos.merge_settings_from_dict(
+            {
+                "devices": {
+                    "heat_sources": {
+                        "my_heat_pump": {
+                            "kind": "heat_pump",
+                            "enabled": True,
+                            "max_electric_power_w": 3000,
+                            "zone_ids": ["living_area"],
+                            "electric_power_measurement_key": "heatpump_power_w",
+                            "thermal_power_measurement_key": "heatpump_heat_w",
+                            "heat_pump": {
+                                "preset": "wolf_cha07",
+                                "delivery_temperature_measurement_key": (
+                                    "heatpump_delivery_temperature_c"
+                                ),
+                                "source_temperature_measurement_key": (
+                                    "heatpump_source_temperature_c"
+                                ),
+                            },
+                        }
+                    }
+                },
+                "thermal": {
+                    "zones": {
+                        "living_area": {
+                            "enabled": True,
+                            "room_temperature_measurement_key": "living-room-temperature-degc",
+                            "presence_measurement_key": "living-presence",
+                            "outdoor_temperature_measurement_key": "outdoor-temperature-degc",
+                            "target_measurement_key": "living-target-degc",
+                            "model_reference": "living_area",
+                            "comfort": {
+                                "min_temperature_c": 20,
+                                "target_temperature_c": 21,
+                                "max_temperature_c": 23,
+                            },
+                            "distribution": {
+                                "kind": "air",
+                                "air_capacity_j_per_k": 100000.0,
+                                "air_temperature_bounds": {
+                                    "min_temperature_c": 5.0,
+                                    "max_temperature_c": 60.0,
+                                },
+                                "fan_levels": [{"level_id": "low", "conductance_w_per_k": 100.0}],
+                                "default_fan_level_id": "low",
+                            },
+                            "distribution_measurements": {
+                                "air_temperature_measurement_key": "living-air-degc"
+                            },
+                        }
+                    }
+                },
+            }
+        )
+        measurement = get_measurement()
+        records = measurement.records
+        measurement._db_reset_state()
+        try:
+            yield measurement
+        finally:
+            measurement._db_reset_state()
+            measurement.records = records
+
+    @pytest.mark.parametrize(("key", "quantity", "unit"), SENSORS)
+    def test_channel_follows_the_setting(self, thermal_measurement, key, quantity, unit):
+        channel = thermal_measurement.measurement_channel(key)
+
+        assert (channel.quantity, channel.unit) == (quantity, unit)
+
+    def test_power_sensor_holds_its_value_over_short_gaps(self, thermal_measurement):
+        channel = thermal_measurement.measurement_channel("heatpump_power_w")
+
+        assert channel.integration_method == "hold"
+        assert channel.max_gap_seconds == 600
+
+    @pytest.mark.asyncio
+    async def test_history_of_a_room_sensor_is_read(self, thermal_measurement):
+        """The thermal planning reads the room temperature put by the REST API (#1745)."""
+        when = to_datetime("2026-12-18T14:50:00Z")
+        await thermal_measurement.update_value(when, "living-room-temperature-degc", 21.6)
+
+        samples = await thermal_measurement.get_samples(
+            "living-room-temperature-degc", when.subtract(hours=1), when.add(seconds=1)
+        )
+
+        assert [sample.value for sample in samples] == [21.6]
+
+    @pytest.mark.asyncio
+    async def test_presence_sensor_accepts_only_presence_values(self, thermal_measurement):
+        when = to_datetime("2026-12-18T14:50:00Z")
+        with pytest.raises(ValueError, match="Presence samples"):
+            await thermal_measurement.import_samples(
+                [MeasurementSample(date_time=when, key="living-presence", value=0.5)]
+            )
+
+    def test_own_channel_wins_and_is_listed_once(self, config_eos, thermal_measurement):
+        own = {
+            "quantity": "power",
+            "unit": "kW",
+            "integration_method": "linear",
+            "max_gap_seconds": 120,
+        }
+        room = {"quantity": "temperature", "unit": "degC"}
+        config_eos.merge_settings_from_dict(
+            {
+                "measurement": {
+                    "channels": {"heatpump_power_w": own, "living-room-temperature-degc": room}
+                }
+            }
+        )
+
+        channel = thermal_measurement.measurement_channel("heatpump_power_w")
+        keys = MeasurementDataRecord.record_keys()
+
+        assert channel.model_dump(exclude_none=True) == own
+        assert keys.count("heatpump_power_w") == 1
+        assert keys.count("living-room-temperature-degc") == 1
+
+    def test_other_keys_still_need_a_channel(self, thermal_measurement):
+        with pytest.raises(ValueError, match="No measurement channel definition for 'other'"):
+            thermal_measurement.measurement_channel("other")
+
+
 @pytest.mark.asyncio
 class TestMeasurementCommonPeriod:
     """Common period of a meter group and its warnings."""
