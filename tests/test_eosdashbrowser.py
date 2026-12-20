@@ -206,7 +206,7 @@ class TestEOSdashInBrowser:
         """The selected language remains active for htmx navigation and updates."""
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.select_option("#dashboard-language", "de")
-        dash.page.locator('form[action$="/eosdash/language"] button').click()
+        dash.page.locator('form[action="eosdash/language"] button').click()
         dash.page.wait_for_selector("html[lang=de] #page-content")
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.wait_for_selector("#wizard[lang='de']")

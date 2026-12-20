@@ -222,11 +222,16 @@ class TestLanguagePreference:
         ingress = "/api/hassio_ingress/test-token"
         with TestClient(dash.app, base_url="https://example.test") as client:
             response = client.post(
-                "/eosdash/language",
+                ingress + "/eosdash/language",
                 data={"language": "de"},
                 headers={"X-Ingress-Path": ingress},
                 follow_redirects=False,
             )
+            landing = client.get(
+                response.headers["location"],
+                headers={"X-Ingress-Path": ingress, "Accept-Language": "en"},
+            )
+            sibling = client.get("/", headers={"Accept-Language": "en"})
         assert response.status_code == 303
         assert response.headers["location"] == ingress + "/"
         cookie = response.headers["set-cookie"]
@@ -235,6 +240,12 @@ class TestLanguagePreference:
         assert "Secure" in cookie
         assert "HttpOnly" in cookie
         assert "SameSite=lax" in cookie
+        assert landing.status_code == 200
+        assert landing.headers["content-language"] == "de"
+        assert 'id="dashboard-language"' in landing.text
+        assert f'href="{ingress}/"' in landing.text
+        assert 'action="eosdash/language"' in landing.text
+        assert sibling.headers["content-language"] == "en"
 
     def test_unsupported_language_does_not_set_cookie(self, client):
         response = client.post(

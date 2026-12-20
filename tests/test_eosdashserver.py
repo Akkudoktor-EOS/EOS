@@ -85,6 +85,8 @@ def collect_testable_routes(app):
     for r in app.routes:
         if not hasattr(r, "path"):
             continue
+        if "GET" not in getattr(r, "methods", ()):
+            continue
         path = r.path
 
         # skip API-style or binary endpoints:

@@ -24,9 +24,9 @@ def PVForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dark:
 
     plot = create_figure(
         x_axis_type="datetime",
-        title=f"PV Power Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Power [W]",
+        title=tr("PV Power Prediction ({provider})", provider=provider),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        y_axis_label=tr("Power [W]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -56,9 +56,9 @@ def ElectricityPriceForecast(
             predictions["elecprice_marketprice_kwh"].min() - 0.1,
             predictions["elecprice_marketprice_kwh"].max() + 0.1,
         ),
-        title=f"Electricity Price Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Price [Amt./kWh]",
+        title=tr("Electricity Price Prediction ({provider})", provider=provider),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        y_axis_label=tr("Price [Amt./kWh]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -84,9 +84,9 @@ def WeatherTempAirHumidityForecast(
 
     plot = create_figure(
         x_axis_type="datetime",
-        title=f"Air Temperature and Humidity Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Temperature [°C]",
+        title=tr("Air Temperature and Humidity Prediction ({provider})", provider=provider),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        y_axis_label=tr("Temperature [°C]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -125,9 +125,9 @@ def WeatherIrradianceForecast(
 
     plot = create_figure(
         x_axis_type="datetime",
-        title=f"Irradiance Prediction ({provider})",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Irradiance [W/m2]",
+        title=tr("Irradiance Prediction ({provider})", provider=provider),
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        y_axis_label=tr("Irradiance [W/m2]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -166,10 +166,10 @@ def LoadForecast(predictions: pd.DataFrame, config: dict, date_time_tz: str, dar
         provider = f"{provider}, {year_energy} kWh"
 
     plot = create_figure(
-        title=f"Load Prediction ({provider})",
+        title=tr("Load Prediction ({provider})", provider=provider),
         x_axis_type="datetime",
-        x_axis_label=f"Datetime [localtime {date_time_tz}]",
-        y_axis_label="Load [W]",
+        x_axis_label=tr("Datetime [localtime {date_time_tz}]", date_time_tz=date_time_tz),
+        y_axis_label=tr("Load [W]"),
         sizing_mode="stretch_width",
         height=400,
     )
@@ -227,7 +227,12 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
     except requests.exceptions.HTTPError as err:
         detail = result.json()["detail"]
         return P(
-            f"Can not retrieve configuration from {server}: {err}, {detail}",
+            tr(
+                "Can not retrieve configuration from {server}: {err}, {detail}",
+                server=server,
+                err=err,
+                detail=detail,
+            ),
             cls="text-center",
         )
     config = result.json()
@@ -289,9 +294,18 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
 
     except requests.exceptions.HTTPError as err:
         detail = result.json()["detail"]
-        return Error(f"Can not retrieve predictions from {server}: {err}, {detail}")
+        return Error(
+            tr(
+                "Can not retrieve predictions from {server}: {err}, {detail}",
+                server=server,
+                err=err,
+                detail=detail,
+            )
+        )
     except Exception as err:
-        return Error(f"Can not retrieve predictions from {server}: {err}")
+        return Error(
+            tr("Can not retrieve predictions from {server}: {err}", server=server, err=err)
+        )
 
     # ---------------------------------------------------------------------
     # Merge into dataframe

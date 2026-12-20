@@ -1082,7 +1082,9 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         # The navigation stays, so the user can go on once EOS answers again
         return Div(
             WizardSteps(step, None),
-            Error(f"Can not read the configuration from '{eos_host}': {e}"),
+            Error(
+                tr("Can not read the configuration from '{eos_host}': {e}", eos_host=eos_host, e=e)
+            ),
             hx_vals=json.dumps({"wizard_step": step.id}),
             id="wizard",
             cls="space-y-4",

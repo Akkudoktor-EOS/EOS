@@ -994,7 +994,10 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
     main_axis = shown_axes[0]
 
     plot = create_figure(
-        title=f"Optimization Solution - last run: {last_run_datetime}",
+        title=tr(
+            "Optimization Solution - last run: {last_run_datetime}",
+            last_run_datetime=last_run_datetime,
+        ),
         name=TIME_AXIS_FIGURE_NAME,
         x_range=Range1d(
             start=df["date_time_local"].min(),
@@ -1288,7 +1291,7 @@ def SolutionCard(solution: OptimizationSolution, config: SettingsEOS, data: Opti
             Div(chart_options, style="position: absolute; top: 21px; right: 48px; z-index: 20;"),
             cls="relative",
         ),
-        P(f"Not known: {', '.join(unknown_columns)}", cls="text-xs opacity-70")
+        P(tr("Not known: {columns}", columns=", ".join(unknown_columns)), cls="text-xs opacity-70")
         if unknown_columns
         else None,
         Div(
@@ -1353,7 +1356,10 @@ def SolutionTotals(
             "rounded-lg",
         ),
         Div(
-            P(f"Totals {period}", cls="text-xs font-bold opacity-70 uk-text-center"),
+            P(
+                tr("Totals {period}", period=period),
+                cls="text-xs font-bold opacity-70 uk-text-center",
+            ),
             Div(
                 *[total_row(*row) for row in rows]
                 or [P(tr("No energy or amount values displayed."), cls="text-xs uk-text-center")],
@@ -1410,7 +1416,7 @@ def SolutionStyleMenu(col: str, is_prediction: bool) -> Details:
             P(tr("Width"), cls="text-xs opacity-70 mt-2"),
             DivLAligned(
                 *[
-                    option("width", w, str(w), w == width, f"Width {w}")
+                    option("width", w, str(w), w == width, tr("Width {w}", w=w))
                     for w in SOLUTION_LINE_WIDTHS
                 ],
                 cls="gap-1",
@@ -1459,7 +1465,7 @@ def AliasMenu(menu_id: str, name: str, alias: str, vals: dict[str, str]) -> Deta
             + ("opacity-100" if alias else "opacity-50 hover:opacity-100"),
         ),
         Div(
-            P(f"Alias for {name}", cls="text-xs opacity-70 truncate"),
+            P(tr("Alias for {name}", name=name), cls="text-xs opacity-70 truncate"),
             Form(
                 Input(
                     type="text",
@@ -1471,7 +1477,7 @@ def AliasMenu(menu_id: str, name: str, alias: str, vals: dict[str, str]) -> Deta
                 ),
                 DivLAligned(
                     FhButton(
-                        "Remove",
+                        tr("Remove"),
                         type="button",
                         hx_post=request_url_for("/eosdash/plan"),
                         hx_target="#page-content",
@@ -1481,7 +1487,7 @@ def AliasMenu(menu_id: str, name: str, alias: str, vals: dict[str, str]) -> Deta
                         cls="text-xs underline opacity-70 hover:opacity-100"
                         + ("" if alias else " invisible"),
                     ),
-                    FhButton("Save", type="submit", cls="uk-btn uk-btn-primary uk-btn-sm"),
+                    FhButton(tr("Save"), type="submit", cls="uk-btn uk-btn-primary uk-btn-sm"),
                     cls="justify-between",
                 ),
                 hx_post=request_url_for("/eosdash/plan"),
@@ -1832,7 +1838,7 @@ def PlanTable(cards: list[Any], open: bool) -> Div:
     options = PlanOptionsMenu(f"{PLAN_TABLE_ID}-options", [("plan_table_open", "Open by default")])
     return Div(
         Style(PLAN_TABLE_STYLE),
-        ConfigSection(f"Energy Management Plan ({len(cards)})", *cards, open=open)(
+        ConfigSection(tr("Energy Management Plan ({count})", count=len(cards)), *cards, open=open)(
             id=PLAN_TABLE_ID, data_keep_open="true"
         ),
         Div(
@@ -1944,7 +1950,7 @@ def InstructionCard(
             ),
             Grid(
                 P(description),
-                P("TBD"),
+                P(tr("TBD")),
             ),
         ),
         cls="w-full",
@@ -1995,7 +2001,14 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             result.raise_for_status()
         except requests.exceptions.HTTPError as err:
             detail = result.json()["detail"]
-            return Error(f"Can not retrieve configuration from {server}: {err},\n{detail}")
+            return Error(
+                tr(
+                    "Can not retrieve configuration from {server}: {err},\n{detail}",
+                    server=server,
+                    err=err,
+                    detail=detail,
+                )
+            )
         eosstatus.eos_config = SettingsEOS(**result.json())
 
         # Get the optimization solution
@@ -2065,8 +2078,8 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             )
         )
     except Exception as e:
-        logger.warning(f"Can not create plan chart: {e}")
-        rows.append(Error(f"Can not create plan chart: {e}"))
+        logger.warning(tr("Can not create plan chart: {e}", e=e))
+        rows.append(Error(tr("Can not create plan chart: {e}", e=e)))
     if keep_open_state:
         table_open = PLAN_TABLE_ID in plan_open_sections
     else:
