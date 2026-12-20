@@ -398,7 +398,8 @@ class EnergyManagement(
                 request = (
                     ohmrakel42_request if ohmrakel42_request is not None else PlanningRequest()
                 )
-                task = await request.resolve()
+                # The predictions were updated above; a failed update is tried once more.
+                task = await request.resolve(predictions_updated=not prediction_failed)
                 if binary_discharge:
                     task = replace(
                         task,

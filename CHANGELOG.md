@@ -32,6 +32,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   PV forecast, for example on a fresh instance without PV planes. The answer names no cause. The log
   names it with one traceback.
 
+### Fixes
+
+- **One update of the predictions per run.** A run of the energy management updated the
+  predictions and the planning then updated them a second time. The planning now uses the
+  update of the run; if that update failed, it tries once more. A planning request outside
+  of the energy management still updates the predictions. From
+  [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Repeated jobs run at the start.** A job without a startup delay, such as saving the
+  configuration or the database, ran for the first time only once the host had been up longer
+  than its interval. It now runs at the start. From
+  [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+
 ## 0.4.2
 
 ### Features

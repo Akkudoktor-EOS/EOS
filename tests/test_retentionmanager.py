@@ -54,6 +54,14 @@ class TestRetentionManager:
     # Initialisation
     # ------------------------------------------------------------------
 
+    @pytest.mark.parametrize("interval", [3600.0, None])
+    def test_first_run_on_a_recently_started_host(self, interval: float | None) -> None:
+        """An enabled job runs at once, also when the host started less than its interval ago."""
+        manager = RetentionManager(lambda key: interval)
+        manager.register("planning", MagicMock(), interval_attr="ems/interval")
+        with patch("akkudoktoreos.server.retentionmanager.time.monotonic", return_value=60.0):
+            assert manager._jobs["planning"].is_due() is (interval is not None)
+
     def test_init_stores_config_getter(self) -> None:
         """The config getter passed to __init__ is stored and forwarded to jobs."""
         getter = make_config_getter()
