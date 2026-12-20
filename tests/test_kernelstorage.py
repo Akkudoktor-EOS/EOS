@@ -590,6 +590,10 @@ class TestPowerCurves:
         assert Unit(legacy).charge(25.0)[0] == 25.0
         rising = replace(params, charging_efficiency_curve=((0.0, 0.6), (0.01, 0.9)))
         assert Unit(rising).charge(25.0)[0] == pytest.approx(25.0 * 0.675)
+        knee = ((0.0, 0.60), (0.0025, 0.90), (0.01, 0.95))
+        sharp = replace(params, charging_efficiency_curve=knee, discharging_efficiency_curve=knee)
+        assert Unit(sharp).charge(25.0)[0] == pytest.approx(22.5)
+        assert Unit(sharp).discharge(25.0)[1] == pytest.approx(25.0 / 0.90 - 25.0)
 
     def test_mapped_efficiency_uses_reduced_charge_level(self) -> None:
         """Only 1 kW fits, so the 10 kW efficiency must not apply."""
@@ -600,6 +604,7 @@ class TestPowerCurves:
             interpolate_charge_efficiency=True,
         )
         assert Unit(params).charge(level=1.0) == pytest.approx((950.0, 50.0))
+        assert Unit(replace(params, initial_soc_pct=94.0)).charge(level=1.0) == (0.0, 0.0)
 
     @pytest.mark.parametrize(("soc", "expected_wh"), [(10.0, 3_000.0), (30.0, 1_000.0)])
     def test_charge_limit_at_the_current_soc(self, soc: float, expected_wh: float) -> None:

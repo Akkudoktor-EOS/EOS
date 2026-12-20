@@ -1656,6 +1656,30 @@ class TestStoragePowerCurves:
             assert cold_curve.charging_efficiency_curve[-1] == pytest.approx((1.0, expected_cold))
             assert warm_curve.charging_efficiency_curve[-1] == pytest.approx((1.0, expected_warm))
 
+    def test_map_retains_power_breakpoints_below_one_percent(
+        self, make_profiled_settings: Callable[..., BatteriesCommonSettings]
+    ) -> None:
+        """A 25 W knee must survive both temperature resolution and power normalization."""
+        efficiency_map = {
+            "temperature_degC": [25.0],
+            "c_rate": [0.0, 0.0025, 0.01],
+            "values": [[0.60, 0.90, 0.95]],
+        }
+        profile = make_profile(
+            charge=1.0,
+            discharge=1.0,
+            charge_efficiency_map=efficiency_map,
+            discharge_efficiency_map=efficiency_map,
+        )
+        settings = make_profiled_settings(
+            profile, capacity_wh=10000, charge_limit_w=10000, discharge_limit_w=10000
+        )
+        params = storage_params(settings)
+        assert params.interpolate_charge_efficiency
+        assert params.interpolate_discharge_efficiency
+        for curve in (params.charging_efficiency_curve, params.discharging_efficiency_curve):
+            assert curve[1] == pytest.approx((0.0025, 0.90))
+
     def test_stationary_losses_require_a_stationary_profile(
         self, make_profiled_settings: Callable[..., BatteriesCommonSettings]
     ) -> None:

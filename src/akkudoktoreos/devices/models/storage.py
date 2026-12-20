@@ -10,7 +10,8 @@ level when the battery cannot take it.
 All state lives in flat numpy arrays so the step functions compile with numba:
 
 - ``fields``: ``(n_storages, N_FIELDS)`` scalar parameters, columns ``F_*``
-- ``tables``: ``(n_storages, N_TABLES, 101)`` curves per power or SoC percent
+- ``tables``: power and SoC curves with at least 101 columns, plus the original
+  power breakpoints for temperature-dependent efficiency maps
 - ``rates``: ``(n_storages, n_rates)`` charge levels, descending, padded with -1
 """
 
@@ -63,6 +64,9 @@ T_DISCHARGE_LIMIT_WH = 1  # raw discharge energy of one slot per SoC percent
 T_CHARGE_EFFICIENCY = 2  # per percent of rated charge power
 T_DISCHARGE_EFFICIENCY = 3  # per percent of rated discharge power
 N_TABLES = 4
+T_CHARGE_AXIS = 4
+T_DISCHARGE_AXIS = 5
+N_TABLES_WITH_MAPS = 6
 
 
 def _dense_curve(curve: tuple[tuple[float, float], ...]) -> np.ndarray:
@@ -173,7 +177,20 @@ def pack_storages(
     """
     count = len(storages)
     fields = np.zeros((count, N_FIELDS))
-    tables = np.zeros((count, N_TABLES, TABLE_POINTS))
+    map_width = max(
+        (
+            len(curve)
+            for storage in storages
+            for curve, mapped in (
+                (storage.charging_efficiency_curve, storage.interpolate_charge_efficiency),
+                (storage.discharging_efficiency_curve, storage.interpolate_discharge_efficiency),
+            )
+            if mapped and curve
+        ),
+        default=0,
+    )
+    table_count = N_TABLES_WITH_MAPS if map_width else N_TABLES
+    tables = np.zeros((count, table_count, max(TABLE_POINTS, map_width)))
     width = max((len(s.charge_rates) for s in storages), default=1)
     rates = np.full((count, max(width, 1)), -1.0)
     available = np.ones((count, slots))
@@ -211,28 +228,48 @@ def pack_storages(
         )
         if storage.charge_power_limit_w_by_soc is not None:
             row[F_HAS_CHARGE_LIMIT] = 1.0
-            tables[index, T_CHARGE_LIMIT_WH] = [
+            tables[index, T_CHARGE_LIMIT_WH, :TABLE_POINTS] = [
                 min(limit_w * slot_duration_h, rated_charge_wh)
                 for limit_w in storage.charge_power_limit_w_by_soc
             ]
         if storage.discharge_power_limit_w_by_soc is not None:
             row[F_HAS_DISCHARGE_LIMIT] = 1.0
-            tables[index, T_DISCHARGE_LIMIT_WH] = [
+            tables[index, T_DISCHARGE_LIMIT_WH, :TABLE_POINTS] = [
                 min(limit_w * slot_duration_h, rated_discharge_wh)
                 for limit_w in storage.discharge_power_limit_w_by_soc
             ]
-        if storage.charging_efficiency_curve is not None:
-            row[F_HAS_CHARGE_EFFICIENCY] = (
-                EFFICIENCY_MAP if storage.interpolate_charge_efficiency else EFFICIENCY_CURVE
-            )
-            tables[index, T_CHARGE_EFFICIENCY] = _dense_curve(storage.charging_efficiency_curve)
-        if storage.discharging_efficiency_curve is not None:
-            row[F_HAS_DISCHARGE_EFFICIENCY] = (
-                EFFICIENCY_MAP if storage.interpolate_discharge_efficiency else EFFICIENCY_CURVE
-            )
-            tables[index, T_DISCHARGE_EFFICIENCY] = _dense_curve(
-                storage.discharging_efficiency_curve
-            )
+        for curve, mapped, field_index, table, axis in (
+            (
+                storage.charging_efficiency_curve,
+                storage.interpolate_charge_efficiency,
+                F_HAS_CHARGE_EFFICIENCY,
+                T_CHARGE_EFFICIENCY,
+                T_CHARGE_AXIS,
+            ),
+            (
+                storage.discharging_efficiency_curve,
+                storage.interpolate_discharge_efficiency,
+                F_HAS_DISCHARGE_EFFICIENCY,
+                T_DISCHARGE_EFFICIENCY,
+                T_DISCHARGE_AXIS,
+            ),
+        ):
+            if curve is None:
+                continue
+            if mapped:
+                if not curve:
+                    raise ValueError("A mapped efficiency curve must have at least one point.")
+                row[field_index] = EFFICIENCY_MAP
+                # Extend both vectors with their last point so the lookup clamps
+                # at the right edge, even for storages with different grid sizes.
+                data = np.asarray(curve)
+                tables[index, axis, : len(curve)] = 100.0 * data[:, 0]
+                tables[index, axis, len(curve) :] = 100.0 * data[-1, 0]
+                tables[index, table, : len(curve)] = data[:, 1]
+                tables[index, table, len(curve) :] = data[-1, 1]
+            else:
+                row[field_index] = EFFICIENCY_CURVE
+                tables[index, table, :TABLE_POINTS] = _dense_curve(curve)
         levels = sorted((float(rate) for rate in set(storage.charge_rates)), reverse=True)
         rates[index, : len(levels)] = levels
         if storage.available is not None:
@@ -272,11 +309,24 @@ def efficiency_entry(
     tables: np.ndarray, storage: int, table: int, position: float, method: float
 ) -> float:
     """Interpolate mapped losses even below 1 % power. Preserve existing curve rounding."""
-    if method == EFFICIENCY_MAP and 0.0 < position < TABLE_POINTS - 1:
-        lower = int(position)
-        first = tables[storage, table, lower]
-        return float(first + (position - lower) * (tables[storage, table, lower + 1] - first))
-    return table_entry(tables, storage, table, int(position + 0.5))
+    if method != EFFICIENCY_MAP:
+        return table_entry(tables, storage, table, int(position + 0.5))
+    axis = T_CHARGE_AXIS if table == T_CHARGE_EFFICIENCY else T_DISCHARGE_AXIS
+    low, high = 0, tables.shape[2] - 1
+    if position <= tables[storage, axis, low]:
+        return float(tables[storage, table, low])
+    if position >= tables[storage, axis, high]:
+        return float(tables[storage, table, high])
+    while high - low > 1:
+        mid = (low + high) // 2
+        if tables[storage, axis, mid] <= position:
+            low = mid
+        else:
+            high = mid
+    start = tables[storage, axis, low]
+    fraction = (position - start) / (tables[storage, axis, high] - start)
+    first = tables[storage, table, low]
+    return float(first + fraction * (tables[storage, table, high] - first))
 
 
 @njit
@@ -505,6 +555,15 @@ def charge(
                 if level >= requested:
                     continue
                 raw_request_wh = max_per_slot_wh * level
+                if method == EFFICIENCY_MAP:
+                    candidate_wh = (
+                        min(raw_request_wh, soc_limit_raw_wh) if has_soc_limit else raw_request_wh
+                    )
+                    at = (
+                        (already_wh + candidate_wh) / scale * fields[storage, F_CHARGE_INDEX_PER_WH]
+                    )
+                    efficiency = efficiency_entry(tables, storage, T_CHARGE_EFFICIENCY, at, method)
+                    raw_charge_wh = max(max_soc_wh - soc_wh, 0.0) / efficiency
                 if raw_request_wh <= raw_charge_wh:
                     break
             if raw_request_wh > raw_charge_wh:

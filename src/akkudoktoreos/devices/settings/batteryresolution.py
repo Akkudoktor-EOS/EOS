@@ -794,14 +794,24 @@ def resolve_battery_power_curves(
         settings, profile, capacity_wh, temperature_degC
     )
 
-    # Sample maps and AC charger curves on the kernel grid to avoid smoothing twice.
-    def fractions_for(efficiency_map: Optional[CompiledEfficiencyMap]) -> tuple[float, ...]:
-        if profile.efficiency_reference_capacity_wh is not None or efficiency_map is not None:
+    def fractions_for(
+        efficiency_map: Optional[CompiledEfficiencyMap], max_w: float
+    ) -> tuple[float, ...]:
+        # A map can have a knee below the first 1 % power step. Keep every knot
+        # within the installed limits, plus the two endpoints for clamping.
+        if efficiency_map is not None and max_w > 0.0:
+            interior = (
+                rate * reference_wh / max_w
+                for rate in efficiency_map.c_rate
+                if 0.0 < rate * reference_wh < max_w
+            )
+            return (0.0, *interior, 1.0)
+        if profile.efficiency_reference_capacity_wh is not None:
             return BATTERY_DETAILED_EFFICIENCY_CURVE_FRACTIONS
         return BATTERY_EFFICIENCY_CURVE_FRACTIONS
 
-    charge_fractions = fractions_for(profile.charge_efficiency_map)
-    discharge_fractions = fractions_for(profile.discharge_efficiency_map)
+    charge_fractions = fractions_for(profile.charge_efficiency_map, max_charge_power_w)
+    discharge_fractions = fractions_for(profile.discharge_efficiency_map, max_discharge_power_w)
     return BatteryPowerCurves(
         temperature_degC=temperature_degC,
         charge_power_limit_w_by_soc=charge_table,
