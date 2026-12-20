@@ -7,6 +7,8 @@
 UV := uv
 UV_PYTHON := python3
 PYTHON := $(UV) run --python $(UV_PYTHON) python
+# Run python with variables from .env loaded (python-dotenv CLI)
+DOTENV_PYTHON := $(UV) run --python $(UV_PYTHON) --extra dev dotenv run --no-override python
 PYTEST := $(UV) run pytest
 MYPY := $(UV) run --locked --exact --extra dev python -m mypy --config-file pyproject.toml
 PRECOMMIT := $(UV) run --locked --extra dev pre-commit
@@ -112,19 +114,19 @@ clean: clean-docs
 
 run:
 	@echo "Starting EOS production server, please wait..."
-	$(PYTHON) -m akkudoktoreos.server.eos --startup_eosdash true
+	$(DOTENV_PYTHON) -m akkudoktoreos.server.eos --startup_eosdash true
 
 run-dev:
 	@echo "Starting EOS development server, please wait..."
-	$(PYTHON) -m akkudoktoreos.server.eos --host localhost --port 8503 --log_level DEBUG --startup_eosdash false --reload true
+	$(DOTENV_PYTHON) -m akkudoktoreos.server.eos --host localhost --port 8503 --log_level DEBUG --startup_eosdash false --reload true
 
 run-dash:
 	@echo "Starting EOSdash production server, please wait..."
-	$(PYTHON) -m akkudoktoreos.server.eosdash
+	$(DOTENV_PYTHON) -m akkudoktoreos.server.eosdash
 
 run-dash-dev:
 	@echo "Starting EOSdash development server, please wait..."
-	$(PYTHON) -m akkudoktoreos.server.eosdash --host localhost --port 8504 --eos-host localhost --eos-port 8503 --log_level DEBUG --reload true
+	$(DOTENV_PYTHON) -m akkudoktoreos.server.eosdash --host localhost --port 8504 --eos-host localhost --eos-port 8503 --log_level DEBUG --reload true
 
 # Target to setup tests.
 test-setup: install

@@ -52,6 +52,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    # Loads .env for the make run targets (dotenv CLI)
+    "python-dotenv[cli]==1.2.3",
+
     # Pre-commit framework - basic package requirements handled by pre-commit itself
     # - pre-commit-hooks
     # - isort
