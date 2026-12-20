@@ -8,6 +8,7 @@ from typing import Any, Callable, Iterator, NoReturn, Optional
 
 import pytest
 from fastapi.testclient import TestClient
+from loguru import logger
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems
@@ -24,6 +25,7 @@ from akkudoktoreos.prediction.elecpriceakkudoktor import (
     ElecPriceAkkudoktor,
 )
 from akkudoktoreos.prediction.predictionabc import PredictionProvider
+from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
 from akkudoktoreos.server import eos
 from akkudoktoreos.server.eos import app, fastapi_prediction_dataframe_get
 from akkudoktoreos.server.rest.error import EOSProblem
@@ -246,6 +248,57 @@ class TestDeprecatedForecasts:
         assert response.status_code == 200
         assert response.json() == {"temperature": [12.0] * 48, "pvpower": [500.0] * 48}
         assert updates == ["PVForecastAkkudoktor"]
+
+    @pytest.fixture
+    def log_records(self) -> Iterator[list[str]]:
+        """The records of the log from WARNING on. A record holds its traceback."""
+        records: list[str] = []
+        sink = logger.add(records.append, format="{message}", level="WARNING")
+        yield records
+        logger.remove(sink)
+
+    @pytest.mark.asyncio
+    async def test_pvforecast_without_a_forecast_names_the_problem(
+        self,
+        client: TestClient,
+        caplog: pytest.LogCaptureFixture,
+        log_records: list[str],
+    ) -> None:
+        """Without PV planes the provider refuses the update, and the answer names the forecast."""
+        provider = get_prediction().provider_by_id("PVForecastAkkudoktor")
+        await provider.delete_by_datetime()
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).get("/pvforecast")
+
+        assert response.status_code == 503
+        assert response.json()["title"] == "PV forecast prediction failed"
+        assert response.json()["detail"] == (
+            "EOS has no PV forecast for today and tomorrow. "
+            "Check the PV forecast configuration and the EOS log."
+        )
+        assert "no planes configured" not in response.text
+        assert "no planes configured" in caplog.text
+        with_traceback = [record for record in log_records if "Traceback" in record]
+        assert len(with_traceback) == 1
+
+    @pytest.mark.asyncio
+    async def test_pvforecast_answers_former_data_when_the_update_fails(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed update does not stop the answer while the provider has the forecast."""
+
+        async def fail(self: object, force_update: Optional[bool] = False) -> NoReturn:
+            raise RuntimeError("failed")
+
+        monkeypatch.setattr(PVForecastAkkudoktor, "_update_data", fail)
+        values = {"pvforecast_ac_power": 500.0, "pvforecastakkudoktor_temp_air": 12.0}
+        await self.store("PVForecastAkkudoktor", values)
+
+        response = client.get("/pvforecast")
+
+        assert response.status_code == 200
+        assert response.json() == {"temperature": [12.0] * 48, "pvpower": [500.0] * 48}
 
     def test_missing_pvforecast_is_an_error_of_eos(
         self,
