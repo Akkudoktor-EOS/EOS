@@ -139,13 +139,13 @@
                "site_id": 12345
            },
            "homeassistant": {
+               "base_url": null,
+               "token": null,
                "entity_id": "sensor.pv_forecast",
                "attribute": "forecast",
                "datetime_key": "datetime",
                "value_key": "watts",
-               "value_unit": "W",
-               "base_url": null,
-               "token": null
+               "value_unit": "W"
            },
            "pvlib": {},
            "pvnode": {
@@ -343,13 +343,13 @@
                "site_id": 12345
            },
            "homeassistant": {
+               "base_url": null,
+               "token": null,
                "entity_id": "sensor.pv_forecast",
                "attribute": "forecast",
                "datetime_key": "datetime",
                "value_key": "watts",
-               "value_unit": "W",
-               "base_url": null,
-               "token": null
+               "value_unit": "W"
            },
            "pvlib": {},
            "pvnode": {
@@ -722,7 +722,7 @@
 | Name | Type | Read-Only | Default | Description |
 | ---- | ---- | --------- | ------- | ----------- |
 | attribute | `str` | `rw` | `forecast` | Entity attribute holding the forecast list. |
-| base_url | `Optional[str]` | `rw` | `None` | Base URL of the Home Assistant instance. Only required when EOS is not running as a Home Assistant add-on (no SUPERVISOR_TOKEN available). |
+| base_url | `Optional[str]` | `rw` | `None` | Base URL of the Home Assistant instance. Only required when EOS is not running as a Home Assistant add-on (no SUPERVISOR_TOKEN available), e.g. with Home Assistant Container. |
 | datetime_key | `str` | `rw` | `datetime` | Key for the timestamp in each forecast entry. |
 | entity_id | `str` | `rw` | `sensor.pv_forecast` | Home Assistant entity providing the PV forecast. |
 | token | `Optional[str]` | `rw` | `None` | Long-lived access token for the Home Assistant instance. Only required when EOS is not running as a Home Assistant add-on. |
@@ -740,13 +740,13 @@
    {
        "pvforecast": {
            "homeassistant": {
+               "base_url": "http://homeassistant.local:8123",
+               "token": null,
                "entity_id": "sensor.pv1_power_now",
                "attribute": "forecast",
                "datetime_key": "datetime",
                "value_key": "watts",
-               "value_unit": "W",
-               "base_url": "http://homeassistant.local:8123",
-               "token": null
+               "value_unit": "W"
            }
        }
    }
