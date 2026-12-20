@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import A, Button, Div, Form, Input, Label
+from fasthtml.common import A, Button, Div, Form, Input, Label, Option, Select
 from monsterui.franken import (
     H3,
     Card,
@@ -44,6 +44,7 @@ from akkudoktoreos.server.dash.configuration import (
     config_card,
     config_entry_change,
     config_update,
+    config_update_latest,
     create_config_details,
     get_config,
     remember_eos_server,
@@ -239,7 +240,8 @@ EOS predicts the yield of your PV system. Select who makes the forecast with
 
 The most important settings of a plane:
 
-- `peakpower` - nominal power of the modules of the plane in kW.
+- `peakpower` - nominal power of the modules of the plane in kW. **Peak power from modules**
+  below the planes calculates it from the number of modules and the Wp of one module.
 - `surface_azimuth` - orientation, clockwise from north: north = 0, east = 90, south = 180,
   west = 270.
 - `surface_tilt` - tilt from the horizontal in degrees: 0 is flat, 90 is vertical.
@@ -838,6 +840,55 @@ def save_config(eos_host: str, eos_port: Union[str, int]) -> Any:
     )
 
 
+def peakpower_from_modules(modules: Any, module_power: Any) -> float:
+    """Return the peak power in kW of a number of modules of the same power.
+
+    Args:
+        modules: Number of modules, a positive integer.
+        module_power: Peak power of one module in Wp, a positive number.
+
+    Raises:
+        ValueError: A value is missing or out of range.
+    """
+    try:
+        count = int(str(modules))
+        power = float(str(module_power).replace(",", "."))
+    except ValueError:
+        raise ValueError(tr("Enter the number of modules and the Wp of one module.")) from None
+    if count < 1 or not 0.0 < power <= 2000.0:
+        raise ValueError(
+            tr(
+                "The number of modules must be at least 1 and the Wp of one module between 0 and 2000."
+            )
+        )
+    return round(count * power / 1000.0, 3)
+
+
+def set_peakpower_from_modules(eos_host: str, eos_port: Union[str, int], data: dict) -> Any:
+    """Set the peak power of a plane from its module count and the Wp of one module.
+
+    Args:
+        eos_host (str): The hostname of the EOS server.
+        eos_port (Union[str, int]): The port of the EOS server.
+        data (dict): Request data with the index of the plane in ``plane``, the number of
+            modules in ``modules`` and the Wp of one module in ``module_power``.
+
+    Returns:
+        A success or an error message.
+    """
+    try:
+        plane = int(str(data.get("plane")))
+        peakpower = peakpower_from_modules(data.get("modules"), data.get("module_power"))
+    except ValueError as e:
+        return Error(str(e))
+    key = f"pvforecast.planes.{plane}.peakpower"
+    config_update(eos_host, eos_port, {"key": key, "value": json.dumps(peakpower)})
+    error = config_update_latest.get(key, {}).get("error")
+    if error:
+        return Error(str(error))
+    return Success(tr("Set {key} to {value} kW.", key=key, value=peakpower))
+
+
 def location_search(
     data: dict, eos_host: str, eos_port: Union[str, int]
 ) -> tuple[list[Location], Any]:
@@ -1038,6 +1089,74 @@ def _todo_list(step: WizardStep, readiness: Optional[ConfigReadiness]) -> Any:
     return Div(*items, cls="space-y-2")
 
 
+def PeakpowerHelper(config_details: dict[str, dict], status: Any = None) -> Card:
+    """Card that sets the peak power of a plane from its modules."""
+    planes = config_value(config_details, "pvforecast.planes") or []
+    if not planes:
+        return Card(
+            P(
+                tr(
+                    "Add a plane in pvforecast.planes first, then come back to calculate its peak power."
+                )
+            ),
+            header=H3(tr("Peak power from modules")),
+        )
+    options = [
+        Option(
+            f"{index + 1}: {plane.get('name') or tr('plane')}"
+            if isinstance(plane, dict)
+            else str(index + 1),
+            value=str(index),
+        )
+        for index, plane in enumerate(planes)
+    ]
+    return Card(
+        P(
+            tr(
+                "Enter the number of modules of a plane and the peak power of one module (Wp, on "
+                "the module label or data sheet). The wizard sets the peakpower of the plane."
+            )
+        ),
+        Form(
+            Input(value="peakpower_from_modules", type="hidden", name="action"),
+            DivHStacked(
+                Select(
+                    *options,
+                    name="plane",
+                    id="wizard-peakpower-plane",
+                    cls="border rounded px-3 py-2",
+                ),
+                Input(
+                    type="number",
+                    name="modules",
+                    id="wizard-peakpower-modules",
+                    min="1",
+                    step="1",
+                    placeholder=tr("Modules"),
+                    required=True,
+                ),
+                Input(
+                    type="number",
+                    name="module_power",
+                    id="wizard-peakpower-module-power",
+                    min="1",
+                    step="any",
+                    placeholder=tr("Wp per module"),
+                    required=True,
+                ),
+                ConfigButton(tr("Set peakpower"), type="submit", id="wizard-peakpower-set"),
+                cls="gap-2",
+            ),
+            hx_post=request_url_for(WIZARD_PATH),
+            hx_target="#page-content",
+            hx_swap="innerHTML",
+        ),
+        status,
+        header=H3(tr("Peak power from modules")),
+        cls="space-y-2",
+    )
+
+
 def WizardSteps(current: WizardStep, readiness: Optional[ConfigReadiness]) -> Card:
     """Overview of all steps with their state and the navigation between the steps."""
     index = WIZARD_STEPS.index(current)
@@ -1098,7 +1217,8 @@ def Wizard(
         eos_port (Union[str, int]): The port of the EOS server.
         data (Optional[dict], optional): Request data: the step to show in ``wizard_step`` and
             optionally an ``action`` (``update`` a configuration value, ``add_entry`` or
-            ``delete_entry`` of a group, ``save_to_file``).
+            ``delete_entry`` of a group, ``save_to_file``,
+            ``peakpower_from_modules``).
 
     Returns:
         Div: The wizard page showing one step.
@@ -1120,6 +1240,7 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
     remember_eos_server(eos_host, eos_port)
 
     save_status = None
+    peakpower_status = None
     action = data.get("action")
     # Only replace the preview so a lookup cannot overwrite unfinished manual edits.
     if step.id == "location":
@@ -1134,6 +1255,8 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
             config_entry_change(eos_host, eos_port, data)
         elif action == "save_to_file":
             save_status = save_config(eos_host, eos_port)
+        elif action == "peakpower_from_modules":
+            peakpower_status = set_peakpower_from_modules(eos_host, eos_port, data)
 
         locations, location_status = (
             location_search(data, eos_host, eos_port) if step.id == "location" else ([], None)
@@ -1176,6 +1299,8 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         card = config_card(config_details[name], config_details)
         if card is not None:
             content.append(card)
+        if name == "pvforecast.planes":
+            content.append(PeakpowerHelper(config_details, peakpower_status))
 
     if step is WIZARD_STEPS[-1]:
         summary = [
