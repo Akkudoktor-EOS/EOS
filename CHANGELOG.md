@@ -17,21 +17,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Battery reserve for unplanned consumption only.** With an adapter or flow that applies the
   import threshold of the instructions (`adapter_supports_peak_shaving`), the instructions of a
   battery inside its reserve windows now carry the grid import the plan expects as
-  `peak_shaving_threshold_w` (with a margin of 300 W only where the battery may discharge for the
-  house; not while the plan charges the battery from the grid), and hold the battery where the
-  reserve limits the planned discharge. The battery then covers from the reserve what the house
-  draws beyond the plan, and the planned consumption no longer uses the reserve up. The plan itself
-  does not change. Without `adapter_supports_peak_shaving` nothing changes: a battery at its reserve
-  is still sent as "discharge allowed". [#1761](https://github.com/Akkudoktor-EOS/EOS/pull/1761)
+  `peak_shaving_threshold_w` (not while the plan charges the battery from the grid), and hold the
+  battery where the reserve limits the planned discharge. The battery then covers from the reserve
+  what the house draws beyond the plan, and the planned consumption no longer uses the reserve up.
+  The plan itself does not change. Without `adapter_supports_peak_shaving` nothing changes: a
+  battery at its reserve is still sent as "discharge allowed".
+  [#1761](https://github.com/Akkudoktor-EOS/EOS/pull/1761)
 - **Battery reserve as a margin on the load forecast.** Set `reserve_mode` of a battery to
   `"load_margin"` to plan its reserve as consumption the forecast may miss: the energy between
-  `min_soc_percentage` and the reserve is added to the load forecast of the reserve windows
-  ahead, spread evenly over each window, so the plan charges for it before a window where that
-  is cheaper than importing later. Inside a window the plan follows the forecast. With
-  `adapter_supports_peak_shaving` the window the run starts in keeps the reserve as with
-  `"window"` and the import threshold above, so the battery covers from it only what the plan
-  does not contain; without it the battery has no reserve floor. The default `"window"` keeps the
-  reserve as before. [#1761](https://github.com/Akkudoktor-EOS/EOS/pull/1761)
+  `min_soc_percentage` and the reserve is added to the load forecast of the reserve windows ahead,
+  spread evenly over each window, so the plan charges for it before a window where that is cheaper
+  than importing later. Inside a window the plan follows the forecast and the battery has no reserve
+  floor, also with `adapter_supports_peak_shaving`: the reserve is used for planned and unplanned
+  consumption alike. The default `"window"` keeps the reserve as before.
+  [#1761](https://github.com/Akkudoktor-EOS/EOS/pull/1761)
 
 ### Forecasts and measurements
 

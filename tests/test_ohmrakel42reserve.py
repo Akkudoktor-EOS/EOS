@@ -5,7 +5,7 @@ The settings and their meaning are those of the reserve of the GENETIC optimizer
 reserve by each window start, charging from the grid in the cheapest slots before it if needed,
 and planned discharge stops at the reserve inside the windows. With an executor that applies
 the import threshold of the instructions (``adapter_supports_peak_shaving``) the instructions
-inside a window carry the planned grid import plus a margin as that threshold and hold the
+inside a window carry the planned grid import as that threshold and hold the
 battery where the reserve limits the planned discharge: the reserve covers only what the house
 draws beyond the plan. Without such an executor a slot the plan only holds at the reserve is sent
 as "discharge allowed" so that the real battery covers unplanned consumption.
@@ -41,7 +41,6 @@ from akkudoktoreos.optimization.kernel.problem import GridConnection
 from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.reserve import (
-    RESERVE_IMPORT_MARGIN_W,
     ReserveTargets,
     default_reserve_time_windows,
     reserve_import_threshold_w,
@@ -49,7 +48,6 @@ from akkudoktoreos.optimization.reserve import (
     reserve_targets,
     reserve_window_mask,
     reserve_window_percent,
-    running_reserve_percent,
 )
 from akkudoktoreos.optimization.search import DeviceSearch, check_plan, repair_plan
 from akkudoktoreos.optimization.solution import (
@@ -881,11 +879,11 @@ def _instructed(
     return rows
 
 
-def test_the_import_threshold_is_the_planned_import_plus_a_margin() -> None:
-    assert reserve_import_threshold_w(180.2) == 481.0
-    assert reserve_import_threshold_w(0.0) == RESERVE_IMPORT_MARGIN_W
-    assert reserve_import_threshold_w(-5.0) == RESERVE_IMPORT_MARGIN_W
-    assert reserve_import_threshold_w(180.2, 0.0) == 181.0
+def test_the_import_threshold_is_the_planned_import() -> None:
+    assert reserve_import_threshold_w(180.2) == 181.0
+    assert reserve_import_threshold_w(181.0) == 181.0
+    assert reserve_import_threshold_w(0.0) == 0.0
+    assert reserve_import_threshold_w(-5.0) == 0.0
 
 
 class TestReserveInstructions:
@@ -913,8 +911,8 @@ class TestReserveInstructions:
         for slot in range(16):
             mode, _, threshold = rows[slot]
             assert mode == BatteryOperationMode.NON_EXPORT
-            # Held by the reserve: every watt beyond the plan is unplanned, no margin.
-            assert threshold == reserve_import_threshold_w(float(planned_w[slot]), 0.0)
+            # Held by the reserve: every watt beyond the plan is unplanned.
+            assert threshold == reserve_import_threshold_w(float(planned_w[slot]))
         # After the window: no threshold of the reserve.
         assert rows[16][2] is None
         # The control values, and the series derived from them alone, stay "discharge allowed".
@@ -978,7 +976,7 @@ class TestReserveInstructions:
         """Above the reserve by less than a slot of load: hold, and import what the plan imports.
 
         Told to discharge for the house, the real battery would go on below the reserve. With the
-        planned import as threshold and no margin it delivers what the plan discharges.
+        planned import as threshold it delivers what the plan discharges.
         """
         prices = [0.000500 if hour == 6 else 0.000310 for hour in range(48)]
         task, outcome = await _plan(
@@ -1000,14 +998,10 @@ class TestReserveInstructions:
         assert 0.0 < float(result.grid_import_wh[0]) < 1000.0
         rows = _instructed(task, outcome)
         assert rows[0][0] == BatteryOperationMode.NON_EXPORT
-        assert rows[0][2] == reserve_import_threshold_w(
-            float(result.grid_import_wh[0]) / hours, 0.0
-        )
-        # At the reserve: hold, and cover the import above the planned one (no margin).
+        assert rows[0][2] == reserve_import_threshold_w(float(result.grid_import_wh[0]) / hours)
+        # At the reserve: hold, and cover the import above the planned one.
         assert rows[1][0] == BatteryOperationMode.NON_EXPORT
-        assert rows[1][2] == reserve_import_threshold_w(
-            float(result.grid_import_wh[1]) / hours, 0.0
-        )
+        assert rows[1][2] == reserve_import_threshold_w(float(result.grid_import_wh[1]) / hours)
         # Both slots hold: the second instruction exists because of its threshold alone.
         assert rows[1][2] != rows[0][2]
 
@@ -1051,7 +1045,7 @@ class TestReserveInstructions:
         )
         thresholds = [row[2] for row in _instructed(task, outcome)]
         planned_w = outcome.result.grid_import_wh / task.problem.slot_duration_h
-        reserve_w = reserve_import_threshold_w(float(planned_w[0]), 0.0)
+        reserve_w = reserve_import_threshold_w(float(planned_w[0]))
         assert 100.0 < reserve_w < 5000.0
         assert thresholds[0] == min(float(limit_w), reserve_w)
         assert thresholds[16] == float(limit_w)
@@ -1105,7 +1099,7 @@ class TestReserveInstructions:
     async def test_a_battery_at_its_reserve_is_held_where_pv_covers_the_load(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
-        """Nothing to discharge in the forecast: still a hold, so the margin is left out."""
+        """Nothing to discharge in the forecast: still a hold at the planned import."""
         forecasts = _forecasts([0.000310] * 48)
         forecasts["pv_forecast_wh"] = [1000.0 if 6 <= hour < 8 else 0.0 for hour in range(48)]
         task = await resolve_task(
@@ -1128,7 +1122,7 @@ class TestReserveInstructions:
         assert float(outcome.result.discharge_raw_wh[0, 0]) == pytest.approx(0.0, abs=1e-6)
         mode, _, threshold = _instructed(task, outcome)[0]
         assert mode == BatteryOperationMode.NON_EXPORT
-        assert threshold == reserve_import_threshold_w(planned_w, 0.0)
+        assert threshold == reserve_import_threshold_w(planned_w)
 
     @pytest.mark.asyncio
     async def test_the_threshold_is_a_power_also_in_a_first_slot_already_running(
@@ -1253,9 +1247,8 @@ class TestReserveInstructions:
 class TestLoadMarginWithThreshold:
     """``reserve_mode = "load_margin"`` with an executor that applies the import threshold.
 
-    The windows ahead carry the margin on the load forecast; the window the run starts in keeps
-    the reserve as with ``"window"``, so the executor covers from it only what the house draws
-    beyond the plan.
+    The reserve stays a margin on the load forecast of the windows ahead: no floor, no import
+    threshold of the reserve, no hold, also in the window the run starts in.
     """
 
     MARGIN_SHAVING: dict[str, Any] = {
@@ -1266,7 +1259,7 @@ class TestLoadMarginWithThreshold:
     }
 
     @pytest.mark.asyncio
-    async def test_only_the_running_window_keeps_the_reserve(
+    async def test_the_running_window_keeps_no_reserve(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
         """A run at 10:00: today's window runs to slot 12, tomorrow's begins in slot 20."""
@@ -1278,132 +1271,12 @@ class TestLoadMarginWithThreshold:
             forecasts=_forecasts(WINTER_PRICES, 1, 200.0),
             start=f"{DAY}T10:00:00+01:00",
         )
-        floor = task.problem.batteries[0].discharge_floor_pct
-        assert floor is not None
-        assert list(floor[:12]) == pytest.approx([40.0] * 12)
-        assert list(floor[12:]) == pytest.approx([0.0] * 12)
-        # Tomorrow's window is planned as a margin on the load, not as a floor.
+        assert task.problem.batteries[0].discharge_floor_pct is None
+        assert task.objective.reserve_targets == (None,)
+        # Tomorrow's window is planned as a margin on the load.
         margin = np.asarray(task.problem.load_margin_wh)
         assert margin[:20] == pytest.approx([0.0] * 20)
         assert (margin[20:] > 0.0).all()
-
-    @staticmethod
-    def _split(
-        windows: dict[str, Any], start: str, first_slot_fraction: float = 1.0
-    ) -> tuple[list[Optional[float]], list[float]]:
-        """Running reserve and margin of 24 hourly slots from ``start`` (10 kWh, 10-90 %)."""
-        sequence = ValueTimeWindowSequence.model_validate(windows)
-        slot0 = to_datetime(start, in_timezone="Europe/Berlin")
-        running = running_reserve_percent(sequence, 40.0, slot0, 0, 24, 3600, first_slot_fraction)
-        margin = reserve_load_margin_wh(
-            windows=sequence,
-            reserve_percent=40.0,
-            min_soc_percent=10.0,
-            max_soc_percent=90.0,
-            capacity_wh=10_000.0,
-            slot0_datetime=slot0,
-            start_slot=0,
-            end_slot=24,
-            slot_seconds=3600,
-            first_slot_fraction=first_slot_fraction,
-        )
-        return running, margin
-
-    def test_a_window_that_follows_the_running_one_carries_only_the_margin(self) -> None:
-        """06:00-17:00 runs at 10:00; 17:00-22:00 has not begun: margin, no floor."""
-        running, margin = self._split(
-            {
-                "windows": [
-                    {"start_time": "06:00", "duration": "11 hours"},
-                    {"start_time": "17:00", "duration": "5 hours"},
-                ]
-            },
-            f"{DAY}T10:00:00",
-        )
-        assert running[:7] == [40.0] * 7
-        assert running[7:] == [None] * 17
-        assert margin[:7] == pytest.approx([0.0] * 7)
-        assert margin[7:12] == pytest.approx([600.0] * 5)
-
-    def test_an_all_day_window_keeps_today_and_charges_for_tomorrow(self) -> None:
-        running, margin = self._split(
-            {"windows": [{"start_time": "00:00", "duration": "24 hours"}]}, f"{DAY}T10:00:00"
-        )
-        assert running[:14] == [40.0] * 14
-        assert running[14:] == [None] * 10
-        assert margin[:14] == pytest.approx([0.0] * 14)
-        assert margin[14:] == pytest.approx([125.0] * 10)
-
-    def test_a_window_that_began_inside_the_current_slot_keeps_the_reserve(self) -> None:
-        """A window from 10:30, a run at 10:45 on the slot from 10:00: no margin, a floor."""
-        running, margin = self._split(
-            {"windows": [{"start_time": "10:30", "duration": "4 hours"}]},
-            f"{DAY}T10:00:00",
-            first_slot_fraction=0.25,
-        )
-        assert running[:5] == [40.0] * 5
-        assert running[5:] == [None] * 19
-        assert sum(margin) == pytest.approx(0.0)
-
-    def test_overlapping_windows_are_not_counted_twice(self) -> None:
-        """17:00-21:00 listed first, 06:00-22:00 runs: the floor covers both, no margin."""
-        running, margin = self._split(
-            {
-                "windows": [
-                    {"start_time": "17:00", "duration": "4 hours"},
-                    {"start_time": "06:00", "duration": "16 hours"},
-                ]
-            },
-            f"{DAY}T10:00:00",
-        )
-        assert running[:12] == [40.0] * 12
-        assert margin[:12] == pytest.approx([0.0] * 12)
-
-    def test_a_window_inside_the_running_one_keeps_its_own_value(self) -> None:
-        """17:00-21:00 at 50 % listed first inside 06:00-22:00 at 20 %, a run at 10:00."""
-        running, margin = self._split(
-            {
-                "windows": [
-                    {"start_time": "17:00", "duration": "4 hours", "value": 50},
-                    {"start_time": "06:00", "duration": "16 hours", "value": 20},
-                ]
-            },
-            f"{DAY}T10:00:00",
-        )
-        assert running[:12] == [20.0] * 7 + [50.0] * 4 + [20.0]
-        assert sum(margin[:12]) == pytest.approx(0.0)
-
-    def test_a_window_without_a_value_listed_first_disables_its_time_as_with_window(
-        self,
-    ) -> None:
-        """Without ``reserve_soc_percentage`` a window without a value takes its time out."""
-        sequence = ValueTimeWindowSequence.model_validate(
-            {
-                "windows": [
-                    {"start_time": "17:00", "duration": "4 hours"},
-                    {"start_time": "06:00", "duration": "16 hours", "value": 20},
-                ]
-            }
-        )
-        slot0 = to_datetime(f"{DAY}T10:00:00", in_timezone="Europe/Berlin")
-        running = running_reserve_percent(sequence, None, slot0, 0, 24, 3600)
-        assert running[:12] == [20.0] * 7 + [None] * 4 + [20.0]
-        assert running[:12] == reserve_window_percent(sequence, None, slot0, 0, 12, 3600)
-
-    def test_a_slot_the_running_window_ends_in_carries_no_margin(self) -> None:
-        """06:00-17:30 runs at 10:00, 17:30-22:00 follows: the slot from 17:00 keeps the floor."""
-        running, margin = self._split(
-            {
-                "windows": [
-                    {"start_time": "06:00", "duration": "11 hours 30 minutes"},
-                    {"start_time": "17:30", "duration": "4 hours 30 minutes"},
-                ]
-            },
-            f"{DAY}T10:00:00",
-        )
-        assert running[:8] == [40.0] * 8
-        assert margin[7] == pytest.approx(0.0)
-        assert margin[8:12] == pytest.approx([3000.0 / 4.5] * 4)
 
     @pytest.mark.asyncio
     async def test_before_a_window_the_reserve_is_only_a_margin(
@@ -1422,24 +1295,10 @@ class TestLoadMarginWithThreshold:
         assert (np.asarray(task.problem.load_margin_wh)[6:22] > 0.0).all()
 
     @pytest.mark.asyncio
-    async def test_without_threshold_peak_shaving_the_running_window_has_no_floor(
+    async def test_the_instructions_carry_no_threshold_of_the_reserve(
         self, config_eos: ConfigEOS, fake_measurement: Any
     ) -> None:
-        """Guard test: without the executor the mode keeps no state of charge."""
-        task = await resolve_task(
-            config_eos,
-            _devices({**self.MARGIN_SHAVING, **NO_SHAVING}, None, None),
-            {"storage": 60.0},
-            horizon=24,
-            forecasts=_forecasts(WINTER_PRICES, 1, 200.0),
-            start=f"{DAY}T10:00:00+01:00",
-        )
-        assert task.problem.batteries[0].discharge_floor_pct is None
-
-    @pytest.mark.asyncio
-    async def test_at_the_reserve_the_instructions_hold_and_carry_the_planned_import(
-        self, config_eos: ConfigEOS, fake_measurement: Any
-    ) -> None:
+        """At the reserve inside a running window with one price: discharge allowed, no hold."""
         task, outcome = await _plan(
             config_eos,
             soc=40.0,
@@ -1448,12 +1307,72 @@ class TestLoadMarginWithThreshold:
             battery=self.MARGIN_SHAVING,
         )
         rows = _instructed(task, outcome)
-        planned_w = outcome.result.grid_import_wh / task.problem.slot_duration_h
-        for slot in range(16):
-            mode, _, threshold = rows[slot]
-            assert mode == BatteryOperationMode.NON_EXPORT
-            assert threshold == reserve_import_threshold_w(float(planned_w[slot]), 0.0)
-        assert rows[16][2] is None
+        assert all(threshold is None for _, _, threshold in rows)
+        assert rows[0][0] != BatteryOperationMode.NON_EXPORT
+
+    @pytest.mark.parametrize(
+        ("windows", "expected_wh"),
+        [
+            # The running window is listed first: it covers the evening window.
+            (
+                [("06:00", "16 hours"), ("17:00", "4 hours")],
+                [0.0] * 4,
+            ),
+            # The evening window is listed first: it applies for its time, as with "window".
+            (
+                [("17:00", "4 hours"), ("06:00", "16 hours")],
+                [750.0] * 4,
+            ),
+        ],
+    )
+    def test_a_window_inside_the_running_one_follows_the_order_of_the_windows(
+        self, windows: list[tuple[str, str]], expected_wh: list[float]
+    ) -> None:
+        """06:00-22:00 runs at 10:00, 17:00-21:00 lies inside it (30 % of 10 kWh)."""
+        sequence = ValueTimeWindowSequence.model_validate(
+            {"windows": [{"start_time": start, "duration": length} for start, length in windows]}
+        )
+        margin = reserve_load_margin_wh(
+            windows=sequence,
+            reserve_percent=40.0,
+            min_soc_percent=10.0,
+            max_soc_percent=90.0,
+            capacity_wh=10_000.0,
+            slot0_datetime=to_datetime(f"{DAY}T10:00:00", in_timezone="Europe/Berlin"),
+            start_slot=0,
+            end_slot=24,
+            slot_seconds=3600,
+        )
+        assert margin[:7] == pytest.approx([0.0] * 7)
+        assert margin[7:11] == pytest.approx(expected_wh)
+        assert margin[11:20] == pytest.approx([0.0] * 9)
+
+    def test_a_window_that_starts_in_the_slot_the_running_one_ends_in_keeps_its_margin(
+        self,
+    ) -> None:
+        """06:00-12:30 runs at 10:00, 12:30-14:30 follows with 4 kWh: 1 kWh from 12:00."""
+        sequence = ValueTimeWindowSequence.model_validate(
+            {
+                "windows": [
+                    {"start_time": "06:00", "duration": "6 hours 30 minutes"},
+                    {"start_time": "12:30", "duration": "2 hours"},
+                ]
+            }
+        )
+        margin = reserve_load_margin_wh(
+            windows=sequence,
+            reserve_percent=50.0,
+            min_soc_percent=10.0,
+            max_soc_percent=90.0,
+            capacity_wh=10_000.0,
+            slot0_datetime=to_datetime(f"{DAY}T10:00:00", in_timezone="Europe/Berlin"),
+            start_slot=0,
+            end_slot=24,
+            slot_seconds=3600,
+        )
+        assert margin[:2] == pytest.approx([0.0, 0.0])
+        assert margin[2:5] == pytest.approx([1000.0, 2000.0, 1000.0])
+        assert margin[5:20] == pytest.approx([0.0] * 15)  # tomorrow's 06:00 window from slot 20
 
 
 class TestPlannedImportPower:
@@ -1494,8 +1413,7 @@ class TestPlannedImportPower:
         expected_w = rest_wh / fraction + energy_wh
         assert float(planned_import_w(problem, plan, simulation)[0]) == pytest.approx(expected_w)
         threshold = _instructed(task, energy_management_plan_of(task, plan, simulation))[0][2]
-        # At the reserve the battery is held: the threshold carries no margin.
-        assert threshold == reserve_import_threshold_w(expected_w, 0.0)
+        assert threshold == reserve_import_threshold_w(expected_w)
 
     @pytest.mark.asyncio
     async def test_a_vehicle_charging_from_pv_surplus_adds_no_import(
@@ -1647,10 +1565,10 @@ class TestBatteryImportThresholds:
         simulation = simulate(problem, plan)
         limited = reserve_limited_slots(problem, plan, simulation)
         assert not limited.any()
-        assert battery_import_thresholds(problem, plan, simulation, limited) == [[None, None]]
+        assert battery_import_thresholds(problem, plan, simulation) == [[None, None]]
 
-    def test_a_slot_the_plan_holds_carries_no_margin(self) -> None:
-        """A held battery covers nothing by itself: a margin would leave the excess to the grid."""
+    def test_every_reserve_slot_carries_the_planned_import(self) -> None:
+        """Held or discharging for the house: the threshold is the planned import alone."""
         problem = _problem(
             2,
             (40.0, 40.0),
@@ -1662,11 +1580,11 @@ class TestBatteryImportThresholds:
         simulation = simulate(problem, plan)
         limited = reserve_limited_slots(problem, plan, simulation)
         assert not limited.any()
-        thresholds = battery_import_thresholds(problem, plan, simulation, limited)
-        # Held by the plan above the reserve: the planned import alone.
-        assert thresholds[0][0] == reserve_import_threshold_w(1000.0, 0.0)
-        # Discharging for the house: the margin stays.
-        assert thresholds[0][1] == reserve_import_threshold_w(0.0)
+        thresholds = battery_import_thresholds(problem, plan, simulation)
+        # Held by the plan above the reserve: what the house draws beyond the plan.
+        assert thresholds[0][0] == 1000.0
+        # Discharging for the house: the battery covers the load, the threshold changes nothing.
+        assert thresholds[0][1] == 0.0
 
     def test_grid_charging_carries_no_threshold_of_the_reserve(self) -> None:
         """An executor would cut the refill of the reserve for what the house draws meanwhile."""
@@ -1680,16 +1598,15 @@ class TestBatteryImportThresholds:
         plan.battery_discharge_limit[0] = 0.0
         plan.battery_pv_charge[0] = 1.0
         simulation = simulate(problem, plan)
-        limited = reserve_limited_slots(problem, plan, simulation)
-        thresholds = battery_import_thresholds(problem, plan, simulation, limited)
+        thresholds = battery_import_thresholds(problem, plan, simulation)
         # Charging in the first slot, held in the second one with the house on the grid.
         assert thresholds[0][0] is None
-        assert thresholds[0][1] == reserve_import_threshold_w(1000.0, 0.0)
+        assert thresholds[0][1] == reserve_import_threshold_w(1000.0)
         # The connection limit stays the threshold of the charging slot.
         limited_grid = dataclasses.replace(problem, grid=GridConnection(import_limit_w=9000.0))
         simulation = simulate(limited_grid, plan)
-        thresholds = battery_import_thresholds(limited_grid, plan, simulation, limited)
-        assert thresholds[0] == [9000.0, reserve_import_threshold_w(1000.0, 0.0)]
+        thresholds = battery_import_thresholds(limited_grid, plan, simulation)
+        assert thresholds[0] == [9000.0, reserve_import_threshold_w(1000.0)]
 
     def test_a_held_full_charge_carries_no_threshold_of_the_reserve(self) -> None:
         """Without grid charging the hold is a plain hold: the battery must still not discharge."""
@@ -1702,6 +1619,5 @@ class TestBatteryImportThresholds:
         plan = repair_plan(problem, Plan.idle(problem))
         plan.battery_discharge_limit[0, 1] = 0.0
         simulation = simulate(problem, plan)
-        limited = reserve_limited_slots(problem, plan, simulation)
-        thresholds = battery_import_thresholds(problem, plan, simulation, limited)
-        assert thresholds[0] == [None, reserve_import_threshold_w(1000.0, 0.0)]
+        thresholds = battery_import_thresholds(problem, plan, simulation)
+        assert thresholds[0] == [None, reserve_import_threshold_w(1000.0)]

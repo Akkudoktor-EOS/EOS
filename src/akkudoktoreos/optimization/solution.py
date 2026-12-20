@@ -67,7 +67,6 @@ from akkudoktoreos.optimization.objective import ObjectiveBreakdown
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.optimization.request.task import PlanningTask
 from akkudoktoreos.optimization.reserve import (
-    RESERVE_IMPORT_MARGIN_W,
     reserve_import_threshold_w,
 )
 from akkudoktoreos.optimization.search.actions import slot_scale
@@ -755,24 +754,18 @@ def planned_import_w(
 
 
 def battery_import_thresholds(
-    problem: PlanningProblem, plan: Plan, simulation: SimulationResult, limited: np.ndarray
+    problem: PlanningProblem, plan: Plan, simulation: SimulationResult
 ) -> list[list[Optional[float]]]:
     """Return per battery and slot the grid import above which the battery covers the house [W].
 
     Only for a battery whose executor applies the threshold (``StorageParams.peak_shaving``):
     the connection limit, and in the slots of a reserve window (``reserve_slots``) the import
-    the plan expects (``planned_import_w``) plus a margin (``reserve_import_threshold_w``). What
-    the house draws beyond the plan is unplanned consumption, and the reserve is there for it.
+    the plan expects (``planned_import_w``, ``reserve_import_threshold_w``). What the house draws
+    beyond the plan is unplanned consumption, and the reserve is there for it.
     The lower of both applies; None where neither does.
 
-    Three kinds of slots differ:
+    Two kinds of slots differ:
 
-    - Where the instruction holds the battery, because the reserve limits a planned discharge
-      (``battery_instruction_modes``) or because the plan itself does not discharge it, the
-      margin is left out: there the battery is to deliver just what the plan discharges, and
-      every watt the house draws beyond the planned import is consumption the plan does not
-      contain. A margin would leave a lasting excess below it to the grid while the reserve
-      stays unused (a held battery covers nothing by itself).
     - Where the plan charges the battery from the grid, the reserve sets no threshold: what the
       house draws there may come from the grid, and an executor must not cut the charge of the
       reserve for it.
@@ -783,7 +776,6 @@ def battery_import_thresholds(
         problem: The planning problem.
         plan: The plan.
         simulation: The simulation of the plan.
-        limited: ``reserve_limited_slots`` of the plan.
     """
     expected_w = planned_import_w(problem, plan, simulation)
     reserved = reserve_slots(problem)
@@ -799,12 +791,7 @@ def battery_import_thresholds(
                 and plan.battery_grid_charge[number, slot] == 0.0
                 and slot >= unit.full_charge_hold_slots
             ):
-                held = (
-                    bool(limited[number, slot]) or plan.battery_discharge_limit[number, slot] == 0.0
-                )
-                reserve_w = reserve_import_threshold_w(
-                    float(expected_w[slot]), 0.0 if held else RESERVE_IMPORT_MARGIN_W
-                )
+                reserve_w = reserve_import_threshold_w(float(expected_w[slot]))
                 value = reserve_w if value is None else min(value, reserve_w)
             row.append(value)
         thresholds.append(row)
@@ -846,7 +833,7 @@ def energy_management_plan_of(
 
     A battery with a reserve whose executor applies the import threshold
     (``adapter_supports_peak_shaving``) gets, inside its reserve windows, the grid import the
-    plan expects plus a margin as that threshold (``battery_import_thresholds``; no threshold of
+    plan expects as that threshold (``battery_import_thresholds``; no threshold of
     the reserve where the plan charges the battery from the grid or holds a full charge), and a
     hold instead of "discharge for the house" where the reserve limits what the battery gives
     the house (``battery_instruction_modes``). An executor that keeps the import at the
@@ -910,7 +897,7 @@ def energy_management_plan_of(
     if simulation is None:
         simulation = simulate(task.problem, plan)
     limited = reserve_limited_slots(task.problem, plan, simulation)
-    import_thresholds = battery_import_thresholds(task.problem, plan, simulation, limited)
+    import_thresholds = battery_import_thresholds(task.problem, plan, simulation)
     for number, device in enumerate(task.battery_ids):
         add(
             device,

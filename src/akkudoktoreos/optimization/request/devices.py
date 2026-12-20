@@ -49,7 +49,6 @@ from akkudoktoreos.optimization.reserve import (
     reserve_load_margin_wh,
     reserve_targets,
     reserve_window_percent,
-    running_reserve_percent,
 )
 from akkudoktoreos.optimization.solutionmodel import PlanningWarning
 from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_datetime
@@ -91,9 +90,8 @@ class ElectricDevices:
         vehicle_targets: Charge target per vehicle (None where none is active).
         full_charge_targets: Periodic full charge per battery (None where not due).
         reserve_targets: Reserve for unplanned consumption per battery (None where it has none
-            or no reserve window lies in the control horizon). With ``reserve_mode =
-            "load_margin"`` only for a battery with threshold peak shaving, and only for the
-            window the run starts in.
+            or no reserve window lies in the control horizon, and with ``reserve_mode =
+            "load_margin"``).
         load_margin_wh: Load per control slot that stands for the reserves of the batteries
             with ``reserve_mode = "load_margin"`` [Wh]; empty without such a battery. Slot 0
             holds the part still ahead.
@@ -476,14 +474,13 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         return margin
 
     def _reserve(
-        self, device: BatteriesCommonSettings, unit: StorageParams, running_only: bool = False
+        self, device: BatteriesCommonSettings, unit: StorageParams
     ) -> Optional[ReserveTargets]:
         """Return the reserve for unplanned consumption of a battery in this run.
 
         The reserve is kept within the state of charge range of the resolved battery (the
         profile may narrow the configured one). None without a reserve or without a reserve
-        window in the control horizon. With ``running_only`` only the windows that run at the
-        time of the run count (``running_reserve_percent``); None if no window runs.
+        window in the control horizon.
         """
         windows = device.reserve_soc_time_windows
         reserve = device.reserve_soc_percentage
@@ -492,25 +489,14 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
         ):
             return None
         grid = self.grid
-        if running_only:
-            per_slot = running_reserve_percent(
-                windows or default_reserve_time_windows(),
-                None if reserve is None else float(reserve),
-                grid.start,
-                0,
-                grid.control_slots,
-                grid.interval_seconds,
-                first_slot_fraction=grid.first_slot_fraction,
-            )
-        else:
-            per_slot = reserve_window_percent(
-                windows or default_reserve_time_windows(),
-                None if reserve is None else float(reserve),
-                grid.start,
-                0,
-                grid.control_slots,
-                grid.interval_seconds,
-            )
+        per_slot = reserve_window_percent(
+            windows or default_reserve_time_windows(),
+            None if reserve is None else float(reserve),
+            grid.start,
+            0,
+            grid.control_slots,
+            grid.interval_seconds,
+        )
         in_window = [value is not None for value in per_slot]
         if not any(in_window):
             return None
@@ -700,10 +686,6 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                 if margin:
                     held = result.load_margin_wh or [0.0] * len(margin)
                     result.load_margin_wh = [a + b for a, b in zip(held, margin)]
-                if unit.peak_shaving:
-                    # The executor covers the import above the planned one: inside the window
-                    # the run starts in, the reserve is kept for what the plan does not contain.
-                    reserve = self._reserve(device, unit, running_only=True)
             else:
                 reserve = self._reserve(device, unit)
             if reserve is not None:

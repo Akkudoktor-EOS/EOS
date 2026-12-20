@@ -385,14 +385,12 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "peak_shaving_threshold_w of its instructions. With a grid import limit, the "
                 "plan then expects that the battery, where the operation mode holds it, still "
                 "covers the import above the limit, and that its grid charging is reduced to "
-                "stay within the limit. With a reserve ('reserve_soc_percentage'), the "
-                "instructions inside the reserve windows (with 'reserve_mode' 'load_margin' "
-                "the window the run starts in) carry the grid import the plan expects as the "
-                "threshold (plus a margin only where the battery may discharge for the house; not "
-                "while the plan charges it from the grid or holds a full charge) and hold the "
-                "battery where the reserve limits the planned discharge: the reserve then "
-                "covers only what the house draws beyond the plan. Without a limit and without "
-                "a reserve it changes nothing. "
+                "stay within the limit. With a reserve ('reserve_soc_percentage', 'reserve_mode' "
+                "'window'), the instructions inside the reserve windows carry the grid import "
+                "the plan expects as the threshold (not while the plan charges it from the grid "
+                "or holds a full charge) and hold the battery where the reserve limits the "
+                "planned discharge: the reserve then covers only what the house draws beyond "
+                "the plan. Without a limit and without such a reserve it changes nothing. "
                 "Stationary batteries only."
             ),
             "examples": [False, True],
@@ -1363,12 +1361,10 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "before a window where that is cheaper than importing later. The cheap hours "
                 "have to lie before the window start. A window that has begun carries no "
                 "margin: the plan follows the forecast there and keeps no energy back for that "
-                "window, so the battery covers the consumption as it comes. With "
-                "'adapter_supports_peak_shaving' the window the run starts in keeps the reserve "
-                "as with 'window' (planned discharge stops at it, the import threshold leaves it "
-                "to what the plan does not contain); the windows ahead carry the margin. Ahead "
-                "of a window the plan (load, grid import, costs, state of charge) includes the "
-                "margin."
+                "window, so the battery covers the consumption as it comes, also with "
+                "'adapter_supports_peak_shaving' (no floor, no import threshold of the reserve). "
+                "Ahead of a window the plan (load, grid import, costs, state of charge) includes "
+                "the margin."
             ),
             "examples": ["window", "load_margin"],
         },

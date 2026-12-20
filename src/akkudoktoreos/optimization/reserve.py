@@ -10,12 +10,11 @@ likely and grid energy is expensive:
   what the forecast needs there. The reserve is for what the plan does not contain.
 - With an executor that applies the import threshold of the instructions
   (``adapter_supports_peak_shaving``), the instructions of the battery inside a window carry
-  the grid import the plan expects in that slot plus a margin as a threshold
-  (``reserve_import_threshold_w``, sent as ``peak_shaving_threshold_w``), and where the reserve
-  limits the planned discharge the instruction holds the battery. The margin is left out in
-  such a held slot: there every watt above the planned import is consumption the plan does not
-  contain, and the held battery covers nothing else. A slot in which the plan charges the
-  battery from the grid or holds a full charge has no threshold of the reserve. The executor
+  the grid import the plan expects in that slot as a threshold (``reserve_import_threshold_w``,
+  sent as ``peak_shaving_threshold_w``), and where the reserve limits the planned discharge the
+  instruction holds the battery: every watt above the planned import is consumption the plan
+  does not contain. A slot in which the plan charges the battery from the grid or holds a full
+  charge has no threshold of the reserve. The executor
   covers what the house draws beyond the plan from the battery, down to its minimum SoC, and
   leaves the reserve alone otherwise. No price or penalty decides about the use of the reserve.
 - Without such an executor a threshold would be ignored and a held battery could not use its
@@ -34,7 +33,8 @@ With ``reserve_mode = "load_margin"`` a battery has no such floor. The energy of
 added to the load forecast of the windows ahead instead (``reserve_load_margin_wh``): the plan
 then charges for that consumption before a window as for any other load. Once a window has
 begun the plan follows the forecast again, the battery covers whatever comes, and what is not
-consumed stays in it.
+consumed stays in it. Such a battery has no floor and no threshold of the reserve, also with
+``adapter_supports_peak_shaving``.
 
 The functions here are pure. The request applies the result as a discharge floor of the battery
 (``StorageParams.discharge_floor_pct``) and as a penalty of the objective
@@ -54,12 +54,6 @@ from akkudoktoreos.utils.datetimeutil import DateTime, start_of_day, to_duration
 # morning until the end of the evening peak.
 DEFAULT_RESERVE_WINDOW_START = "06:00"
 DEFAULT_RESERVE_WINDOW_DURATION = "16 hours"
-
-# Grid import above the planned one that a battery does not cover inside a reserve window [W]:
-# the load never follows its forecast exactly, and without a margin every small excess would be
-# taken from energy the plan has for later. Not in a slot the reserve holds the battery: there a
-# lasting excess below the margin would never reach the reserve.
-RESERVE_IMPORT_MARGIN_W = 300.0
 
 
 def default_reserve_time_windows() -> TimeWindowSequence:
@@ -184,95 +178,6 @@ def _uncovered(
     return parts
 
 
-def _running_occurrences(
-    windows: TimeWindowSequence, first: DateTime, last: DateTime, now: float
-) -> list[tuple[int, float, float]]:
-    """Return the window occurrences that have begun and not ended at the time of the run.
-
-    Args:
-        windows: Reserve windows in local wall-clock time.
-        first: Start of the first slot, in the local time zone the windows are read in.
-        last: Exclusive end of the last slot.
-        now: Time of the run as elapsed seconds since ``first``.
-
-    Returns:
-        Index of the window, start and end of each such occurrence as elapsed seconds since
-        ``first``, in the order of the windows.
-    """
-    running: list[tuple[int, float, float]] = []
-    for number, window in enumerate(windows.windows):
-        for begin, end in _window_occurrences(window, first, last):
-            if begin <= now + 1e-6 and end > now + 1e-6:
-                running.append((number, begin, end))
-    return running
-
-
-def running_reserve_percent(
-    windows: TimeWindowSequence,
-    reserve_percent: Optional[float],
-    slot0_datetime: DateTime,
-    start_slot: int,
-    end_slot: int,
-    slot_seconds: float,
-    first_slot_fraction: float = 1.0,
-) -> list[Optional[float]]:
-    """Return the reserve of each slot of the windows that run at the time of the run.
-
-    The counterpart of ``reserve_load_margin_wh``: an occurrence of a window that has begun at
-    the time of the run is no longer charged for ahead, so with ``reserve_mode = "load_margin"``
-    and threshold peak shaving it keeps the reserve as a floor instead. A slot belongs to it
-    where it overlaps the occurrence, also where the window began inside the current slot. A
-    window that follows or overlaps it without having begun carries the margin, not the floor,
-    outside the slots of the running occurrence. A slot takes the reserve of the first window
-    that contains its start, as with ``"window"`` (a window inside the running one keeps its own
-    value), or that of the running occurrence where none does.
-
-    Args:
-        windows: Reserve windows in local wall-clock time; windows may carry a ``value`` [%].
-        reserve_percent: Reserve of windows without a value [%], None for none.
-        slot0_datetime: Start of slot 0, in the local time zone the windows are read in.
-        start_slot: First slot (the current one).
-        end_slot: Exclusive end slot.
-        slot_seconds: Slot duration [s].
-        first_slot_fraction: Part of the first slot still ahead, in (0, 1]; gives the time of
-            the run.
-
-    Returns:
-        One reserve per slot ``start_slot ... end_slot - 1``; None outside the running windows
-        and inside a running window without a value when ``reserve_percent`` is None.
-    """
-    count = max(end_slot - start_slot, 0)
-    percent: list[Optional[float]] = [None] * count
-    if count == 0:
-        return percent
-    first = slot0_datetime.add(seconds=start_slot * slot_seconds)
-    last = slot0_datetime.add(seconds=end_slot * slot_seconds)
-    now = (1.0 - first_slot_fraction) * slot_seconds
-    # A slot takes the reserve of the first window that contains its start, as with "window",
-    # so a window inside the running one keeps its own value; a slot that starts before the
-    # running occurrence (it began inside the slot) takes the value of that occurrence.
-    at_start = reserve_window_percent(
-        windows, reserve_percent, slot0_datetime, start_slot, end_slot, slot_seconds
-    )
-    claimed = [False] * count
-    for number, begin, end in _running_occurrences(windows, first, last, now):
-        own = getattr(windows.windows[number], "value", None)
-        value = float(own) if own is not None else reserve_percent
-        lowest, highest = _slot_span(begin, end, slot_seconds, count)
-        for index in range(lowest, highest):
-            if not claimed[index]:
-                claimed[index] = True
-                moment = first.add(seconds=index * slot_seconds)
-                started = any(window.contains(moment) for window in windows.windows)
-                percent[index] = at_start[index] if started else value
-    return percent
-
-
-def _slot_span(begin: float, end: float, slot_seconds: float, count: int) -> tuple[int, int]:
-    """Return the first and the exclusive last slot that overlap ``begin ... end``."""
-    return max(int(begin // slot_seconds), 0), min(math.ceil(end / slot_seconds), count)
-
-
 def reserve_load_margin_wh(
     windows: TimeWindowSequence,
     reserve_percent: Optional[float],
@@ -293,9 +198,9 @@ def reserve_load_margin_wh(
     energy once, spread evenly over its duration: a slot carries the share of the time it
     overlaps the occurrence, also where a window does not start or end on a slot boundary.
 
-    An occurrence that has begun carries no margin, and neither does the time of another window
-    it covers (see ``running_reserve_percent``). The reserve is charged before a window; inside
-    it the plan follows the forecast and the battery is free to cover whatever comes.
+    An occurrence that has begun carries no margin, and neither does the time of a window listed
+    after it that it covers. The reserve is charged before a window; inside it the plan follows
+    the forecast and the battery is free to cover whatever comes.
 
     Where windows overlap, the first window applies for the time they share, as for the reserve
     itself (``reserve_window_percent``); the later window keeps its rate for the rest of its
@@ -325,12 +230,7 @@ def reserve_load_margin_wh(
     first = slot0_datetime.add(seconds=start_slot * slot_seconds)
     last = slot0_datetime.add(seconds=end_slot * slot_seconds)
     now = (1.0 - first_slot_fraction) * slot_seconds
-    # The slots of a running occurrence keep the reserve as a floor (running_reserve_percent),
-    # whole slots also where it ends inside one: no margin there.
     covered: list[tuple[float, float]] = []
-    for _, begin, end in _running_occurrences(windows, first, last, now):
-        lowest, highest = _slot_span(begin, end, slot_seconds, count)
-        covered.append((lowest * slot_seconds, highest * slot_seconds))
     for window in windows.windows:
         own = getattr(window, "value", None)
         percent = float(own) if own is not None else reserve_percent
@@ -444,18 +344,15 @@ def reserve_targets(
     )
 
 
-def reserve_import_threshold_w(
-    planned_import_w: float, margin_w: float = RESERVE_IMPORT_MARGIN_W
-) -> float:
+def reserve_import_threshold_w(planned_import_w: float) -> float:
     """Return the grid import above which a battery covers the house inside a reserve window.
 
-    The planned import of the slot plus a margin, rounded up to a whole watt. Where the
-    instruction holds the battery the caller passes no margin: there every watt above the
-    planned import, the ordinary deviation of the load from its forecast included, comes from
-    the reserve.
+    The planned import of the slot, rounded up to a whole watt: every watt above it, the
+    ordinary deviation of the load from its forecast included, is consumption the plan does not
+    contain and comes from the reserve. Where the instruction lets the battery discharge for the
+    house, the threshold changes nothing.
 
     Args:
         planned_import_w: Grid import power the plan expects in the slot [W].
-        margin_w: Import above the planned one that is not covered [W].
     """
-    return float(math.ceil(max(planned_import_w, 0.0) + max(margin_w, 0.0) - 1e-9))
+    return float(math.ceil(max(planned_import_w, 0.0) - 1e-9))
