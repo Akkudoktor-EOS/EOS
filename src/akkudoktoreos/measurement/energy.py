@@ -6,7 +6,7 @@ No extrapolation beyond the last sample. Intervals use elapsed UTC seconds.
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import isfinite
-from typing import TYPE_CHECKING, Iterable, Literal
+from typing import TYPE_CHECKING, Collection, Iterable, Literal, Sequence
 
 from akkudoktoreos.measurement.quality import SampleQuality
 from akkudoktoreos.utils.datetimeutil import DateTime, to_duration
@@ -14,7 +14,11 @@ from akkudoktoreos.utils.datetimeutil import DateTime, to_duration
 if TYPE_CHECKING:
     from akkudoktoreos.measurement.measurement import MeasurementChannelSettings
 
-_EnergySegment = tuple[float, float, float | None, float | None, str, str | None]
+# Start, end, start/end power in W, method, flags that exclude the segment's energy.
+_EnergySegment = tuple[float, float, float | None, float | None, str, tuple[str, ...]]
+
+# Flag of slots touched by interval energy readings whose source intervals overlap.
+OVERLAPPING_SAMPLES = "overlapping_samples"
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,33 @@ def hourly_energy_to_meter_readings(
     return reading_dates, reading_values
 
 
+def overlapping_readings(
+    timestamps: Sequence[float], channel: "MeasurementChannelSettings"
+) -> frozenset[float]:
+    """Readings of an interval energy channel whose source interval overlaps another.
+
+    All source intervals of a channel have the same duration, so a reading overlaps
+    another one exactly when one of its neighbours in time is less than that duration
+    away. Both readings of such a pair are returned: which of them holds the right
+    total is unknown.
+
+    Args:
+        timestamps: Times of the stored readings [epoch seconds], sorted ascending.
+        channel: Channel of the readings.
+
+    Returns:
+        Times of the overlapping readings; empty for other quantities.
+    """
+    duration = channel.interval_seconds
+    if channel.quantity != "interval_energy" or duration is None:
+        return frozenset()
+    overlapping: set[float] = set()
+    for earlier, later in zip(timestamps, timestamps[1:]):
+        if later - earlier < duration:
+            overlapping.update((earlier, later))
+    return frozenset(overlapping)
+
+
 def energy_intervals(
     samples: Iterable[tuple[datetime, float | None]],
     channel: "MeasurementChannelSettings",
@@ -119,12 +150,29 @@ def energy_intervals(
     end: datetime,
     interval_seconds: int = 900,
     quality: dict[float, SampleQuality] | None = None,
+    overlapping: Collection[float] = frozenset(),
 ) -> list[EnergyInterval]:
     """Convert finite samples, preserving gaps, resets and partial coverage.
 
     Hold applies only between consecutive observations within max_gap_seconds.
     Null/invalid observations break continuity. Meter resets invalidate that segment.
     Fixed interval energy is uniformly allocated when a target cuts its source interval.
+    Interval energy readings whose source intervals overlap contribute neither energy
+    nor coverage; the slots they touch carry the flag ``overlapping_samples``.
+
+    Args:
+        samples: Times and raw values of the readings.
+        channel: Channel of the readings.
+        start: Start of the first slot.
+        end: End of the last slot; a last partial slot ends here.
+        interval_seconds: Slot length [s].
+        quality: Sample quality by reading time [epoch seconds].
+        overlapping: Times [epoch seconds] of readings the caller classified as
+            overlapping, e.g. against readings outside ``samples``. Overlaps among
+            ``samples`` are detected here as well.
+
+    Returns:
+        One energy interval per slot.
     """
     if channel.quantity not in ("power", "cumulative_energy", "interval_energy"):
         raise ValueError("Energy conversion requires a power or energy channel.")
@@ -133,7 +181,7 @@ def energy_intervals(
         raise ValueError("Require end > start and positive integer interval_seconds.")
     points = sorted(((_timestamp(t), v) for t, v in samples), key=lambda point: point[0])
     quality = quality or {}
-    segments = _energy_segments(points, channel, quality)
+    segments = _energy_segments(points, channel, quality, overlapping)
     return _integrate_energy_segments(segments, channel, left, right, interval_seconds, quality)
 
 
@@ -141,6 +189,7 @@ def _energy_segments(
     points: list[tuple[float, float | None]],
     channel: "MeasurementChannelSettings",
     quality: dict[float, SampleQuality],
+    overlapping: Collection[float] = frozenset(),
 ) -> list[_EnergySegment]:
     if any(a[0] == b[0] for a, b in zip(points, points[1:])):
         raise ValueError("Duplicate sample timestamps must be resolved before conversion.")
@@ -154,24 +203,21 @@ def _energy_segments(
         reading = valid_reading(value, sample)
         return None if reading is None else reading * scale
 
-    # Segment: start, end, start/end power in W, method, error flag.
     segments: list[_EnergySegment] = []
     if channel.quantity == "interval_energy":
         duration = channel.interval_seconds
         if duration is None:
             raise ValueError("Interval duration is required.")
-        previous_end = None
+        excluded = overlapping_readings([time for time, _ in points], channel) | set(overlapping)
         for time, raw in points:
             a = time if channel.timestamp_reference == "start" else time - duration
             b = a + duration
-            if previous_end is not None and a < previous_end:
-                raise ValueError("Overlapping source energy intervals.")
-            previous_end = b
             value = number(raw, sample_quality(time))
             power = value * 3600 / duration if value is not None else None
-            segments.append(
-                (a, b, power, power, "interval_energy", "invalid_sample" if power is None else None)
-            )
+            flags: tuple[str, ...] = ("invalid_sample",) if power is None else ()
+            if time in excluded:
+                flags += (OVERLAPPING_SAMPLES,)
+            segments.append((a, b, power, power, "interval_energy", flags))
     else:
         for (a, raw_a), (b, raw_b) in zip(points, points[1:]):
             qa, qb = sample_quality(a), sample_quality(b)
@@ -202,7 +248,7 @@ def _energy_segments(
                 method = "integrated_power"
                 pa = va
                 pb = vb if channel.integration_method == "linear" else va
-            segments.append((a, b, pa, pb, method, flag))
+            segments.append((a, b, pa, pb, method, () if flag is None else (flag,)))
 
     return segments
 
@@ -232,7 +278,7 @@ def _integrate_energy_segments(
         while segment_index < len(segments) and segments[segment_index][1] <= slot:
             segment_index += 1
         for index in range(segment_index, len(segments)):
-            a, b, pa, pb, method, flag = segments[index]
+            a, b, pa, pb, method, segment_flags = segments[index]
             if a >= stop:
                 break
             lo, hi = max(a, slot), min(b, stop)
@@ -246,8 +292,8 @@ def _integrate_energy_segments(
             if channel.quantity == "cumulative_energy" or channel.integration_method == "linear":
                 statuses.add(sample_quality(b).status)
             flags.update(s for s in statuses if s != "measured")
-            if flag is not None:
-                flags.add(flag)
+            if segment_flags:
+                flags.update(segment_flags)
                 continue
             if pa is None or pb is None:
                 raise ValueError("Valid segment requires finite endpoint powers.")

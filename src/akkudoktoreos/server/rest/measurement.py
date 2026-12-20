@@ -81,7 +81,11 @@ async def get_energy(
     end: AwareDatetime,
     interval_seconds: Annotated[int, Query(gt=0)] = 900,
 ) -> list[EnergyInterval]:
-    """Energy in Wh, with temporal coverage and quality; no missing-to-zero filling."""
+    """Energy in Wh, with temporal coverage and quality; no missing-to-zero filling.
+
+    Overlapping interval energy readings are left out; the intervals they touch carry
+    the flag `overlapping_samples`.
+    """
     try:
         return await get_measurement().energy_intervals(key, start, end, interval_seconds)
     except ValueError as exc:
@@ -94,7 +98,11 @@ async def get_energy(
 async def get_household(
     start: AwareDatetime, end: AwareDatetime, interval_seconds: Annotated[int, Query(gt=0)] = 900
 ) -> dict[str, list[EnergyInterval]]:
-    """Site, household without EV, and base without separately measured devices."""
+    """Site, household without EV, and base without separately measured devices.
+
+    Overlapping interval energy readings are left out; the intervals they touch carry
+    the flag `overlapping_samples`.
+    """
     try:
         return await get_measurement().household_intervals(start, end, interval_seconds)
     except ValueError as exc:

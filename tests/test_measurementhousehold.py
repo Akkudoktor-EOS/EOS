@@ -2,12 +2,13 @@
 
 # ruff: noqa: S101
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from loguru import logger
 from pydantic import ValidationError
 
 from akkudoktoreos.core.coreabc import get_database, get_measurement
@@ -395,3 +396,177 @@ async def test_hour_energy_allocation_and_short_last_interval(setup_measurement)
     row = (await m.energy_intervals("site", START, START + timedelta(seconds=60)))[0]
     assert row.coverage_seconds == 60
     assert row.energy_wh == pytest.approx(1000 / 60)
+
+
+INTERVAL = dict(
+    quantity="interval_energy", unit="Wh", interval_seconds=900, timestamp_reference="start"
+)
+# Worked example of #1557: the readings at 900 and 1350 s overlap.
+OVERLAPPING = [
+    (0, 100, None),
+    (900, 200, None),
+    (1350, 300, None),
+    (2250, 400, None),
+    (3150, 500, None),
+]
+
+
+class TestOverlappingIntervalEnergy:
+    """Overlapping interval energy readings answer flagged slots, not an error (#1557)."""
+
+    @pytest.fixture
+    def overlap_warnings(self) -> Iterator[Callable[[], list[str]]]:
+        """Read and forget the warnings about overlapping source intervals logged so far."""
+        messages: list[str] = []
+        handler = logger.add(
+            lambda message: messages.append(message.record["message"]),
+            level="WARNING",
+            filter=lambda record: record["message"].startswith("Overlapping source energy"),
+        )
+
+        def read() -> list[str]:
+            logged = list(messages)
+            messages.clear()
+            return logged
+
+        yield read
+        logger.remove(handler)
+
+    @pytest.mark.asyncio
+    async def test_energy_query_flags_only_affected_slots(
+        self, setup_measurement, overlap_warnings
+    ):
+        m = setup_measurement(channels={"site": INTERVAL})
+        await write(m, "site", OVERLAPPING)
+        rows = await m.energy_intervals("site", START, START + timedelta(seconds=3600))
+        assert len(overlap_warnings()) == 1
+        await m.energy_intervals("site", START, START + timedelta(seconds=3600))
+        # Once per request, not once per process.
+        assert len(overlap_warnings()) == 1
+        assert [r.coverage_status for r in rows] == ["complete", "invalid", "partial", "complete"]
+        assert [r.energy_wh for r in rows] == [100, None, None, 450]
+        assert [r.observed_energy_wh for r in rows] == [100, None, 200, 450]
+        assert [r.coverage_seconds for r in rows] == [900, 0, 450, 900]
+        assert [("overlapping_samples" in r.flags) for r in rows] == [False, True, True, False]
+
+    @pytest.mark.asyncio
+    async def test_api_answers_200_with_flagged_slots(self, setup_measurement, overlap_warnings):
+        """Also a pair outside the requested period but inside the read context."""
+        setup_measurement(channels={"site": INTERVAL})
+        app = FastAPI()
+        register_problem_handlers(app)
+        app.include_router(router)
+        affected = dict(start=START.isoformat(), end=(START + timedelta(hours=1)).isoformat())
+        clean = dict(
+            start=(START + timedelta(hours=2)).isoformat(),
+            end=(START + timedelta(hours=2, minutes=15)).isoformat(),
+        )
+        with TestClient(app) as client:
+            samples = [
+                dict(date_time=(START + timedelta(seconds=t)).isoformat(), key="site", value=v)
+                for t, v, _ in [*OVERLAPPING, (7200, 100, None)]
+            ]
+            assert client.put("/v1/measurement/samples", json=samples).status_code == 200
+            overlap_warnings()
+            energy = client.get("/v1/measurement/energy", params=affected | dict(key="site"))
+            household = client.get("/v1/measurement/household", params=affected)
+            affected_warnings = overlap_warnings()
+            clean_energy = client.get("/v1/measurement/energy", params=clean | dict(key="site"))
+            clean_household = client.get("/v1/measurement/household", params=clean)
+            clean_warnings = overlap_warnings()
+        answers = [energy, household, clean_energy, clean_household]
+        assert [answer.status_code for answer in answers] == [200] * 4
+        # One warning per affected channel and request, none for an unaffected period.
+        assert (len(affected_warnings), clean_warnings) == (2, [])
+        for rows in (energy.json(), household.json()["site"]):
+            assert [r["coverage_status"] for r in rows] == [
+                "complete",
+                "invalid",
+                "partial",
+                "complete",
+            ]
+            assert [r["energy_wh"] for r in rows] == [100, None, None, 450]
+            assert rows[2]["observed_energy_wh"] == 200
+            assert "overlapping_samples" in rows[1]["flags"]
+        for row in (clean_energy.json()[0], clean_household.json()["site"][0]):
+            assert row["coverage_status"] == "complete"
+            assert row["energy_wh"] == 100
+            assert row["flags"] == []
+
+    @pytest.mark.asyncio
+    async def test_household_balances_the_remaining_support(
+        self, setup_measurement, overlap_warnings
+    ):
+        m = setup_measurement(
+            topology="separate_ac",
+            inputs=[
+                dict(key="grid", branch="grid", role="grid"),
+                dict(key="pv", branch="pv", role="pv"),
+            ],
+            channels={"grid": INTERVAL, "pv": POWER},
+        )
+        await write(m, "grid", OVERLAPPING)
+        await write(m, "pv", [(t, 800, None) for t in range(0, 3601, 900)])
+        site = (await m.household_intervals(START, START + timedelta(hours=1)))["site"]
+        warnings = overlap_warnings()
+        assert len(warnings) == 1 and "'grid'" in warnings[0]
+        assert [r.coverage_status for r in site] == ["complete", "invalid", "partial", "complete"]
+        assert [r.energy_wh for r in site] == [300, None, None, 650]
+        assert site[2].observed_energy_wh == pytest.approx(300)
+        assert site[2].coverage_ranges == (
+            (START + timedelta(seconds=2250), START + timedelta(seconds=2700)),
+        )
+        assert [("overlapping_samples" in r.flags) for r in site] == [False, True, True, False]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reference", "points", "status", "flags"),
+        [
+            # The partner at 0 s lies before the 300 s context of [600, 750).
+            ("start", [(0, 100, None), (450, 200, None)], "invalid", ("overlapping_samples",)),
+            # The partner at 1350 s lies after it.
+            ("end", [(900, 100, None), (1350, 200, None)], "invalid", ("overlapping_samples",)),
+            # A reading fetched only for detection contributes no energy or coverage.
+            ("start", [(0, 100, None)], "missing", ()),
+        ],
+    )
+    async def test_detection_reaches_beyond_the_read_context(
+        self, setup_measurement, config_eos, reference, points, status, flags
+    ):
+        m = setup_measurement(channels={"site": INTERVAL | dict(timestamp_reference=reference)})
+        config_eos.measurement.energy_context_seconds = 300
+        await write(m, "site", points)
+        left, right = START + timedelta(seconds=600), START + timedelta(seconds=750)
+        row = (await m.energy_intervals("site", left, right))[0]
+        assert (row.coverage_status, row.flags, row.coverage_seconds) == (status, flags, 0)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("channel", "before", "after"),
+        [
+            (INTERVAL, 1800, 900),
+            (INTERVAL | dict(timestamp_reference="end"), 900, 1800),
+            (INTERVAL | dict(interval_seconds=60), 300, 300),
+            (POWER, 300, 300),
+        ],
+    )
+    async def test_read_is_bounded_by_the_source_interval(
+        self, setup_measurement, config_eos, monkeypatch, channel, before, after
+    ):
+        """Read only as far as an overlap with a reading of the context can reach."""
+        m = setup_measurement(channels={"site": channel})
+        config_eos.measurement.energy_context_seconds = 300
+        calls = []
+        original = type(m).db_iterate_records
+
+        def record_window(self, start_timestamp=None, end_timestamp=None):
+            calls.append((start_timestamp, end_timestamp))
+            return original(self, start_timestamp, end_timestamp)
+
+        monkeypatch.setattr(type(m), "db_iterate_records", record_window)
+        await m.energy_intervals("site", START, END)
+        # The store keeps whole seconds; the end bound includes its last second.
+        left, right = START - timedelta(seconds=before), END + timedelta(seconds=after)
+        assert [(a.to_datetime().timestamp(), b.to_datetime().timestamp()) for a, b in calls] == [
+            (left.timestamp(), right.timestamp())
+        ]

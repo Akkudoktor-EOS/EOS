@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612200373098665"
+    "version": "v0.4.2.dev2612200653468350"
   },
   "paths": {
     "/v1/measurement/battery-capacity/{battery_id}": {
@@ -186,7 +186,7 @@
           "measurement"
         ],
         "summary": "Get Energy",
-        "description": "Energy in Wh, with temporal coverage and quality; no missing-to-zero filling.",
+        "description": "Energy in Wh, with temporal coverage and quality; no missing-to-zero filling.\n\nOverlapping interval energy readings are left out; the intervals they touch carry\nthe flag `overlapping_samples`.",
         "operationId": "get_energy_v1_measurement_energy_get",
         "parameters": [
           {
@@ -264,7 +264,7 @@
           "measurement"
         ],
         "summary": "Get Household",
-        "description": "Site, household without EV, and base without separately measured devices.",
+        "description": "Site, household without EV, and base without separately measured devices.\n\nOverlapping interval energy readings are left out; the intervals they touch carry\nthe flag `overlapping_samples`.",
         "operationId": "get_household_v1_measurement_household_get",
         "parameters": [
           {

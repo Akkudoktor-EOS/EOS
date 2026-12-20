@@ -205,3 +205,32 @@ or with a longer gap:
   }
 }
 ```
+
+## Energy Queries
+
+`GET /v1/measurement/energy` converts one power or energy channel, `GET /v1/measurement/household`
+the household balance, into energy per interval (`interval_seconds`, default 900 s). Missing data is
+never counted as zero. Each interval reports:
+
+- `coverage_status`: `complete`, `partial` (some of the interval has valid data), `missing` (no
+  data) or `invalid` (no valid data, but data the conversion had to reject).
+- `energy_wh`: the energy of a `complete` interval, otherwise `null`.
+- `observed_energy_wh`: the energy of the valid part (`coverage_seconds`, `coverage_ranges`) of a
+  `complete` or `partial` interval.
+- `flags`: why data was rejected or what to know about it, for example `gap_too_large`,
+  `invalid_sample`, `meter_reset`, `overlapping_samples`, the sample quality (`estimated`,
+  `invalid`, `unavailable`) and, for the household balance, `negative_balance`.
+
+### Overlapping interval energy
+
+The source intervals of two readings of an `interval_energy` channel overlap when their times are
+closer than its `interval_seconds`, for example 900 s readings at 00:00 and 00:07:30. Which of the
+two totals is right is unknown, so both readings are left out in full, here from 00:00 to 00:22:30.
+Intervals that they touch carry the flag `overlapping_samples`: `invalid` without other valid data,
+`partial` with the energy of the remaining valid data in `observed_energy_wh`. Other intervals are
+not affected, and EOS logs one warning per channel and query. To find an overlap at the edge of the
+read context (`measurement.energy_context_seconds`), EOS reads up to two `interval_seconds` beyond the
+queried period; readings outside the context add no energy or coverage.
+
+Before, such a query failed with 422 for the whole period
+([#1557](https://github.com/Akkudoktor-EOS/EOS/issues/1557)).

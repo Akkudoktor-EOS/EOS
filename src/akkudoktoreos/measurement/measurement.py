@@ -543,19 +543,46 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         return channel
 
     def _energy_bounds(
-        self, start: datetime, end: datetime
+        self,
+        start: datetime,
+        end: datetime,
+        channels: Iterable[MeasurementChannelSettings] = (),
     ) -> tuple[DatabaseTimestamp, DatabaseTimestamp]:
-        """Store bounds including the configured context, at database precision."""
+        """Store bounds including the configured context, at database precision.
+
+        With ``channels``, the bounds also hold every overlap partner of an interval
+        energy reading that touches the period. Such a reading's source interval of
+        duration ``d`` intersects [start, end), and its partners start less than ``d``
+        before or after it: referenced to the interval start they lie in
+        (start - 2d, end + d), referenced to the end in (start - d, end + 2d). The
+        configured context is kept where it reaches further.
+
+        Args:
+            start: Start of the period.
+            end: End of the period.
+            channels: Channels whose overlaps are to be detected.
+
+        Returns:
+            Start and exclusive end of the store read.
+        """
         if any(dt.tzinfo is None or dt.utcoffset() is None for dt in (start, end)):
             raise ValueError("Explicit timezone required.")
         left = to_datetime(start, in_timezone="UTC")
         right = to_datetime(end, in_timezone="UTC")
         if compare_datetimes(right, left).le:
             raise ValueError("Energy queries require a positive range.")
-        context = self.config.measurement.energy_context_seconds
+        before = after = self.config.measurement.energy_context_seconds
+        for channel in channels:
+            duration = channel.interval_seconds
+            if channel.quantity != "interval_energy" or duration is None:
+                continue
+            reach = (2 * duration, duration)
+            if channel.timestamp_reference == "end":
+                reach = reach[::-1]
+            before, after = max(before, reach[0]), max(after, reach[1])
         return (
-            DatabaseTimestamp.from_datetime(left.subtract(seconds=context)),
-            DatabaseTimestamp.from_datetime(right.add(seconds=context, microseconds=1)),
+            DatabaseTimestamp.from_datetime(left.subtract(seconds=before)),
+            DatabaseTimestamp.from_datetime(right.add(seconds=after, microseconds=1)),
         )
 
     async def cumulative_meter_intervals(
@@ -645,6 +672,14 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
     ) -> Callable[[str, datetime, datetime, int], list[EnergyInterval]]:
         """Load a window once, including configured boundary context.
 
+        Interval energy readings whose source intervals overlap are classified once
+        per channel, before any slicing, and excluded from the conversion with the
+        flag ``overlapping_samples``. To find the partner of a reading at the edge,
+        the store is read beyond the configured context where needed
+        (`_energy_bounds`); readings outside the context only serve this
+        classification and contribute no energy or coverage. Each channel with an
+        overlap that touches the window is warned about once per call.
+
         The query limits that protect the API are checked by the public wrappers
         (`_check_energy_query`), not here.
 
@@ -656,11 +691,33 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         Returns:
             Converter from a channel and a sub-window to energy intervals.
         """
-        from akkudoktoreos.measurement.energy import energy_intervals
+        from akkudoktoreos.measurement.energy import (
+            energy_intervals,
+            overlapping_readings,
+        )
 
         bounds = self._energy_bounds(start, end)
         channels = {key: self._energy_channel(key) for key in keys}
-        records = [record async for record in self.db_iterate_records(*bounds)]
+        loaded: list[tuple[DateTime, MeasurementDataRecord]] = [
+            (record.date_time, record)
+            async for record in self.db_iterate_records(
+                *self._energy_bounds(start, end, channels.values())
+            )
+            if record.date_time is not None
+        ]
+        # Readings outside the configured context only serve the overlap detection.
+        records = [
+            record
+            for stamp, record in loaded
+            if bounds[0] <= DatabaseTimestamp.from_datetime(stamp) < bounds[1]
+        ]
+        overlapping = {
+            key: overlapping_readings(
+                [stamp.timestamp() for stamp, record in loaded if key in record.configured_data],
+                channel,
+            )
+            for key, channel in channels.items()
+        }
         samples = {
             key: [
                 (record.date_time, record.configured_data[key])
@@ -679,13 +736,9 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         }
         timestamps = {key: [dt.timestamp() for dt, _ in values] for key, values in samples.items()}
         for key, channel in channels.items():
-            duration = channel.interval_seconds
-            if (
-                channel.quantity == "interval_energy"
-                and duration is not None
-                and any(b - a < duration for a, b in zip(timestamps[key], timestamps[key][1:]))
-            ):
-                raise ValueError(f"Overlapping source energy intervals for {key!r}.")
+            self._warn_overlapping_readings(
+                key, channel, sorted(overlapping[key].intersection(timestamps[key])), start, end
+            )
 
         def convert(
             key: str, left: datetime, right: datetime, interval_seconds: int
@@ -693,10 +746,49 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             lo = max(0, bisect_left(timestamps[key], left.timestamp()) - 1)
             hi = bisect_right(timestamps[key], right.timestamp()) + 1
             return energy_intervals(
-                samples[key][lo:hi], channels[key], left, right, interval_seconds, quality[key]
+                samples[key][lo:hi],
+                channels[key],
+                left,
+                right,
+                interval_seconds,
+                quality[key],
+                overlapping[key],
             )
 
         return convert
+
+    @staticmethod
+    def _warn_overlapping_readings(
+        key: str,
+        channel: MeasurementChannelSettings,
+        overlapping: list[float],
+        start: datetime,
+        end: datetime,
+    ) -> None:
+        """Warn about excluded overlapping readings whose source intervals touch the window.
+
+        Args:
+            key: Channel key.
+            channel: Channel of the readings.
+            overlapping: Times of the excluded readings [epoch seconds], sorted.
+            start: Start of the window.
+            end: End of the window.
+        """
+        duration = channel.interval_seconds
+        if not overlapping or duration is None:
+            return
+        offset = 0 if channel.timestamp_reference == "start" else duration
+        left, right = start.timestamp(), end.timestamp()
+        touching = [t for t in overlapping if t - offset < right and t - offset + duration > left]
+        if not touching:
+            return
+        first = to_datetime(touching[0] - offset, in_timezone="UTC")
+        last = to_datetime(touching[-1] - offset + duration, in_timezone="UTC")
+        readings = "1 reading" if len(touching) == 1 else f"{len(touching)} readings"
+        logger.warning(
+            f"Overlapping source energy intervals for {key!r}: {readings} between {first} "
+            f"and {last} excluded; the affected intervals are flagged 'overlapping_samples'."
+        )
 
     @staticmethod
     def _check_energy_query(start: datetime, end: datetime, interval_seconds: int) -> None:
