@@ -84,8 +84,8 @@ class IngressMiddleware(BaseHTTPMiddleware):
             Response: The response from the application after processing.
 
         Note:
-            The X-Ingress-Path header is automatically added by Home Assistant
-            when proxying requests through Ingress. A value that is not a path is ignored.
+            Home Assistant supplies the Ingress path in X-Forwarded-Prefix or,
+            on older versions, X-Ingress-Path. Invalid paths are ignored.
         """
         ingress_path = (
             request.headers.get("X-Forwarded-Prefix") or request.headers.get("X-Ingress-Path") or ""
