@@ -321,6 +321,77 @@ class TestDeprecatedForecasts:
         assert response.status_code == 500
         assert "Traceback" in caplog.text
 
+    @pytest.mark.asyncio
+    async def test_strompreis_without_prices_names_the_problem(
+        self,
+        client: TestClient,
+        caplog: pytest.LogCaptureFixture,
+        log_records: list[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The update of the price provider fails.
+
+        The answer names the problem, and the log names the cause.
+        """
+
+        async def fail(self: object, force_update: Optional[bool] = False) -> NoReturn:
+            raise RuntimeError("price source unreachable")
+
+        monkeypatch.setattr(ElecPriceAkkudoktor, "_update_data", fail)
+        await get_prediction().provider_by_id("ElecPriceAkkudoktor").delete_by_datetime()
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).get("/strompreis")
+
+        assert response.status_code == 503
+        assert response.json()["title"] == "Electricity price prediction failed"
+        assert response.json()["detail"] == (
+            "EOS has no electricity price for today and tomorrow. "
+            "Check the electricity price configuration and the EOS log."
+        )
+        assert "price source unreachable" not in response.text
+        assert "price source unreachable" in caplog.text
+        with_traceback = [record for record in log_records if "Traceback" in record]
+        assert len(with_traceback) == 1
+
+    @pytest.mark.asyncio
+    async def test_strompreis_answers_former_data_when_the_update_fails(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed update does not stop the answer while the provider has the prices."""
+
+        async def fail(self: object, force_update: Optional[bool] = False) -> NoReturn:
+            raise RuntimeError("failed")
+
+        monkeypatch.setattr(ElecPriceAkkudoktor, "_update_data", fail)
+        await self.store("ElecPriceAkkudoktor", {"elecprice_marketprice_wh": 0.0003})
+
+        response = client.get("/strompreis")
+
+        assert response.status_code == 200
+        assert response.json() == pytest.approx([0.0003] * 48)
+
+    def test_a_key_error_of_the_price_read_is_an_error_of_eos(
+        self,
+        client: TestClient,
+        updates: list[str],
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The route takes no input, so a `KeyError` of the price read is no error of the client."""
+
+        async def missing(self: object, **kwargs: object) -> NoReturn:
+            raise KeyError("No valid data found for the requested keys.")
+
+        provider = get_prediction().provider_by_id("ElecPriceAkkudoktor")
+        monkeypatch.setattr(type(provider), "key_to_array", missing)
+        caplog.clear()
+
+        response = TestClient(app, raise_server_exceptions=False).get("/strompreis")
+
+        assert response.status_code == 500
+        assert "Traceback" in caplog.text
+
     def test_gesamtlast_simple(self, client: TestClient) -> None:
         """The energy of two days of a household with 3650 kWh per year, scaled by the energy."""
         one, two = (
@@ -561,6 +632,26 @@ class TestStrompreisFees:
 
         assert response.status_code == 200
         assert response.json() == pytest.approx(([0.0002] * 10 + [0.0003] * 14) * 2)
+
+    def test_without_prices_the_route_names_the_problem(
+        self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without prices the route names the problem, also with the configured fees."""
+
+        async def fail(self: object, force_update: Optional[bool] = False) -> NoReturn:
+            raise RuntimeError("failed")
+
+        monkeypatch.setattr(ElecPriceAkkudoktor, "_update_data", fail)
+        self.configure(config_eos, 0.1, 0.2)
+
+        response = TestClient(app, raise_server_exceptions=False).get("/strompreis")
+
+        assert response.status_code == 503
+        assert response.json()["title"] == "Electricity price prediction failed"
+        assert response.json()["detail"] == (
+            "EOS has no electricity price for today and tomorrow. "
+            "Check the electricity price configuration and the EOS log."
+        )
 
     def test_imported_fees(self, client: TestClient, config_eos: ConfigEOS) -> None:
         """The imported fees are added, and if the import fails the last ones stay."""
