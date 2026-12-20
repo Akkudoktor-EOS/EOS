@@ -8,7 +8,10 @@ import pytest
 import yaml
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
-from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.homeassistant import (
+    HomeAssistantAdapter,
+    convert_to_expected_unit,
+)
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.core.ems import EnergyManagementStage
 
@@ -373,6 +376,7 @@ class _HomeAssistantAdapterHarness:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
+    _expected_unit = staticmethod(HomeAssistantAdapter._expected_unit)
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key
     )
@@ -397,7 +401,42 @@ class _HomeAssistantAdapterHarness:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = lambda _entity_id: "0.75"
+        self.get_entity_unit = lambda _entity_id: None
         self._legacy_device_measurement_key_warning_emitted = False
+
+
+class TestConvertToExpectedUnit:
+    @pytest.mark.parametrize(
+        "value, unit, expected_unit, result",
+        [
+            (85.0, "%", "factor", 0.85),
+            (0.85, None, "factor", 0.85),
+            (1.5, "kW", "W", 1500.0),
+            (2500.0, "Wh", "kWh", 2.5),
+            (3.0, "MWh", "kWh", 3000.0),
+            (68.0, "°F", "degC", 20.0),
+            (293.15, "K", "degC", 20.0),
+            (7.0, "", "W", 7.0),
+        ],
+    )
+    def test_converts(self, value, unit, expected_unit, result) -> None:
+        assert convert_to_expected_unit(value, unit, expected_unit) == pytest.approx(result)
+
+    def test_rejects_unknown_unit(self) -> None:
+        with pytest.raises(ValueError, match="cannot be converted"):
+            convert_to_expected_unit(1.0, "A", "W")
+
+    @pytest.mark.parametrize(
+        "key, expected",
+        [
+            ("battery1-soc-factor", "factor"),
+            ("battery1-charge-power-w", "W"),
+            ("battery1-temperature-degc", "degC"),
+            ("battery1-full-charge-completed", None),
+        ],
+    )
+    def test_expected_unit_of_key(self, key, expected) -> None:
+        assert HomeAssistantAdapter._expected_unit(key) == expected
 
 
 class TestHomeAssistantDeviceMeasurementKeys:
@@ -578,6 +617,7 @@ class _ConfigEntityHarness:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = lambda entity_id: states[entity_id]
+        self.get_entity_unit = lambda _entity_id: None
 
 
 class TestHomeAssistantConfigEntityIds:

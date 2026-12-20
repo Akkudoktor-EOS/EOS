@@ -56,6 +56,7 @@ class _Adapter:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _read_energy_meters = HomeAssistantAdapter._read_energy_meters
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
+    _expected_unit = staticmethod(HomeAssistantAdapter._expected_unit)
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key
@@ -70,6 +71,7 @@ class _Adapter:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = get_entity_state
+        self.get_entity_unit = lambda _entity_id: None
         self.update_datetime = None
         self._legacy_device_measurement_key_warning_emitted = False
 
