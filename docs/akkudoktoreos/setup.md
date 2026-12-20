@@ -126,10 +126,11 @@ language to the selector. Missing messages use the English text.
   without a warning does not prove that the state of charge arrives: the **Home Assistant** step
   only checks that an entity is mapped, not that it delivers a value. Look at the **Plan** page or
   the EOS log to see whether EOS plans with the real state of charge.
-- **The Home Assistant adapter needs the add-on.** It reaches Home Assistant only when EOS runs as
-  a Home Assistant add-on; there is no setting for an address or a token. If EOS runs elsewhere,
-  let Home Assistant send the measurements with `PUT /v1/measurement/value`, e.g. with a
-  `rest_command`.
+- **The Home Assistant adapter also works with a standalone EOS installation.** Configure
+  the Home Assistant URL and a long-lived access token as described in the
+  [Home Assistant adapter guide](#adapter-homeassistant-page). The EOS add-on uses the Supervisor
+  automatically. If you prefer to send measurements from your own Home Assistant automation,
+  use `PUT /v1/measurement/value`, for example with a `rest_command`.
 - **EOS does not switch your devices.** With the Home Assistant adapter EOS writes its instruction
   for a device to the entity `sensor.eos_<device_id>`. An automation in Home Assistant has to act
   on it.
