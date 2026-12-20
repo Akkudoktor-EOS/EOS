@@ -343,12 +343,6 @@ Once installed, click `Start` in the add-on panel.
 
 Click `Open Web UI` in the add-on panel.
 
-Home Assistant opens EOSdash through Ingress without publishing port `8504`. EOSdash uses
-the Ingress path supplied by Home Assistant for dashboard links and redirects. Home Assistant
-2026.12 introduced `X-Forwarded-Prefix`; EOSdash also accepts `X-Ingress-Path` for older
-installations. Both forms work with or without a trailing slash.
-See the [Home Assistant Ingress header migration](https://contributors.home-assistant.io/blog/2026/12/09/ingress-path-deprecation/).
-
 ### 5) Configure EOS (M5)
 
 In the dashboard, go to:
