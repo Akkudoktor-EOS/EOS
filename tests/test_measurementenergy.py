@@ -90,16 +90,78 @@ def test_hour_allocation_conserves_energy_and_is_labelled():
     assert all("allocated_energy" in r.methods for r in result)
 
 
-@pytest.mark.parametrize(
-    "quantity,points",
-    [
-        ("power", [(0, 1), (0, 2)]),
-        ("interval_energy", [(0, 100), (450, 100)]),
-    ],
-)
-def test_ambiguous_time_support_rejected(quantity, points):
+def test_ambiguous_time_support_rejected():
     with pytest.raises(ValueError):
-        convert(points, channel(quantity))
+        convert([(0, 1), (0, 2)], channel("power"))
+
+
+class TestEnergyIntervalsOverlap:
+    """Interval energy readings whose source intervals overlap (#1557)."""
+
+    def test_both_readings_are_excluded_in_full(self):
+        """Starts at 0 and 450 s with 900 s each exclude [0, 1350), tails included."""
+        result = convert([(0, 100), (450, 200)], channel("interval_energy"), 1800)
+        assert [r.coverage_status for r in result] == ["invalid", "invalid"]
+        assert [r.energy_wh for r in result] == [None, None]
+        assert [r.observed_energy_wh for r in result] == [None, None]
+        assert [r.coverage_seconds for r in result] == [0, 0]
+        assert all(r.flags == ("overlapping_samples",) for r in result)
+
+    @pytest.mark.parametrize("reference,shift", [("start", 0), ("end", 900)])
+    def test_worked_example_of_the_issue(self, reference, shift):
+        """Complete 100 Wh, invalid, partial 200 Wh over 450 s, complete 450 Wh."""
+        starts = [(0, 100), (900, 200), (1350, 300), (2250, 400), (3150, 500)]
+        points = [(t + shift, v) for t, v in starts]
+        result = convert(points, channel("interval_energy", timestamp_reference=reference), 3600)
+        assert [r.coverage_status for r in result] == ["complete", "invalid", "partial", "complete"]
+        assert [r.energy_wh for r in result] == [100, None, None, 450]
+        assert [r.observed_energy_wh for r in result] == [100, None, 200, 450]
+        assert [r.coverage_seconds for r in result] == [900, 0, 450, 900]
+        assert result[2].coverage_ranges == (
+            (START + timedelta(seconds=2250), START + timedelta(seconds=2700)),
+        )
+        assert [r.flags for r in result] == [
+            (),
+            ("overlapping_samples",),
+            ("overlapping_samples",),
+            (),
+        ]
+
+    def test_other_quality_flags_are_preserved(self):
+        """Quality of an excluded reading and of a valid neighbour both stay visible."""
+        result = energy_intervals(
+            [
+                (START, 100),
+                (START + timedelta(seconds=300), None),
+                (START + timedelta(seconds=1200), 100),
+            ],
+            channel("interval_energy"),
+            START + timedelta(seconds=900),
+            START + timedelta(seconds=1800),
+            quality={
+                (START + timedelta(seconds=1200)).timestamp(): SampleQuality(status="estimated")
+            },
+        )[0]
+        assert result.coverage_status == "partial"
+        assert result.observed_energy_wh == pytest.approx(100 * 600 / 900)
+        assert result.flags == ("estimated", "invalid_sample", "overlapping_samples")
+
+    def test_classification_of_the_caller_reaches_beyond_the_samples(self):
+        """A reading flagged by the caller stays excluded without its partner in the slice."""
+        result = energy_intervals(
+            [(START + timedelta(seconds=450), 200)],
+            channel("interval_energy"),
+            START + timedelta(seconds=600),
+            START + timedelta(seconds=750),
+            overlapping=frozenset({(START + timedelta(seconds=450)).timestamp()}),
+        )[0]
+        assert result.coverage_status == "invalid"
+        assert result.flags == ("overlapping_samples",)
+
+    def test_adjacent_intervals_are_not_flagged(self):
+        result = convert([(0, 100), (900, 200)], channel("interval_energy"), 1800)
+        assert [r.energy_wh for r in result] == [100, 200]
+        assert all(r.flags == () for r in result)
 
 
 def test_nan_and_signed_power():
