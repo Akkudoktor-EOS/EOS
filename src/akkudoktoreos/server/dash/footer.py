@@ -60,7 +60,13 @@ def running_versions(health: Optional[dict]) -> Optional[str]:
     return f"v{server_version} · EOSdash v{__version__}"
 
 
-def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request_host: str) -> str:
+def Footer(
+    eos_host: Optional[str],
+    eos_port: Optional[Union[str, int]],
+    request_host: str,
+    *,
+    api_link: bool = True,
+) -> str:
     if eos_host is None:
         eos_host = get_config().server.host
     if eos_port is None:
@@ -91,7 +97,7 @@ def Footer(eos_host: Optional[str], eos_port: Optional[Union[str, int]], request
     return DivFullySpaced(
         P(
             alive_icon,
-            A(alive, href=docs_url, target="_blank", cls=alive_cls),
+            A(alive, href=docs_url, target="_blank", cls=alive_cls) if api_link else alive,
             Span(versions, cls="ml-2 text-xs text-muted-foreground") if versions else None,
         ),
         P(
