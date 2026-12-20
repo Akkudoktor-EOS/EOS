@@ -236,6 +236,10 @@ _SUFFIX_FIELDS: dict[str, dict[str, Any]] = {
 }
 
 
+# Entity with the time of the last run that published values.
+LAST_UPDATE_OBJECT_ID = "eos_last_update"
+
+
 def discovery_node_id(base_topic: str) -> str:
     """Return the Home Assistant discovery node ID of an EOS instance.
 
@@ -350,13 +354,18 @@ class MQTTPublisher:
         self._client = client
 
     def publish_entity(
-        self, object_id: str, state: Any, attributes: Optional[dict[str, Any]] = None
+        self,
+        object_id: str,
+        state: Any,
+        attributes: Optional[dict[str, Any]] = None,
+        discovery: Optional[dict[str, Any]] = None,
     ) -> None:
         """Publish an entity with Home Assistant discovery.
 
         Sends the discovery configuration (if enabled), then the state and the
-        attributes (plus ``updated_at``). Errors are logged and never raised, so an
-        unreachable broker does not stop the energy management run.
+        attributes. An unchanged value gives unchanged messages, so Home Assistant sees no
+        change and automations that react to the entity do not run again. Errors are logged
+        and never raised, so an unreachable broker does not stop the energy management run.
 
         Args:
             object_id: Entity name in the topics, e.g. ``eos_battery1``. Home Assistant
@@ -364,6 +373,7 @@ class MQTTPublisher:
             state: Entity state. ``None``, NaN and infinite values are sent as ``None``,
                 which Home Assistant shows as unknown.
             attributes: Entity attributes.
+            discovery: Further fields of the discovery configuration, e.g. a device class.
         """
         try:
             if self._refused:  # re-resolve broker: supervisor credentials may have changed
@@ -406,6 +416,7 @@ class MQTTPublisher:
                     config.update(
                         next((v for k, v in _SUFFIX_FIELDS.items() if object_id.endswith(k)), {})
                     )
+                config.update(discovery or {})
                 self._pub(
                     client,
                     f"{self.settings.discovery_prefix}/sensor/{self._node_id}/{object_id}/config",
@@ -414,7 +425,6 @@ class MQTTPublisher:
             state = _clean(state)
             self._pub(client, f"{base}/state", "None" if state is None else str(state))
             attrs = {k: _clean(v) for k, v in (attributes or {}).items()}
-            attrs["updated_at"] = to_datetime(in_timezone="UTC", as_string=True)
             self._pub(client, f"{base}/attributes", json.dumps(attrs, default=str, allow_nan=False))
         except Exception as ex:
             logger.error(f"MQTT publish of {object_id} failed: {ex}")
@@ -444,12 +454,23 @@ class MQTTAdapter(AdapterProvider):
         if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
             return
         publisher = self._get_publisher(self.config.adapter.mqtt)
+        published = False
         for key, value in active_solution_values(self.ems).items():
             if self._selected(key):
                 publisher.publish_entity(f"eos_{key}", value)
+                published = True
         for device_id, (state, attributes) in active_instruction_states(self.ems).items():
             if self._selected(device_id, device=True):
                 publisher.publish_entity(f"eos_{device_id}", state, attributes)
+                published = True
+        if published:
+            # The time of the run in its own entity, not in the attributes of the others:
+            # a time stamp there would change every entity at every run (#1735).
+            publisher.publish_entity(
+                LAST_UPDATE_OBJECT_ID,
+                to_datetime(in_timezone="UTC", as_string=True),
+                discovery={"device_class": "timestamp"},
+            )
 
     def _selected(self, key: str, device: bool = False) -> bool:
         """Whether a solution key or device ID is published (filters, not ``date_time``)."""

@@ -11,7 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **MQTT adapter.** `MQTT` in `adapter.provider` publishes the current solution values and device
   instructions to an MQTT broker, with Home Assistant MQTT discovery. In the add-on the broker
   comes from the Supervisor. Together with the Home Assistant adapter the entities get a unique
-  ID and are restored right after a Home Assistant restart.
+  ID and are restored right after a Home Assistant restart. The time of the last run is the
+  entity `eos_last_update`; the other entities carry no time, so an unchanged plan does not
+  trigger automations, and writes to the devices, again.
 
 ### Forecasts and measurements
 

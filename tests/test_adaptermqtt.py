@@ -19,6 +19,7 @@ from akkudoktoreos.adapter.mqtt import (
 )
 from akkudoktoreos.core.coreabc import get_adapter
 from akkudoktoreos.core.ems import EnergyManagementStage
+from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
 class TestMQTTAdapterCommonSettings:
@@ -151,7 +152,7 @@ class TestMQTTPublisher:
         assert "state_class" not in cfg and "unit_of_measurement" not in cfg
         assert calls["eos/eos_battery1/state"].args[1] == "42"
         attrs = json.loads(calls["eos/eos_battery1/attributes"].args[1])
-        assert attrs["a"] == 1 and "updated_at" in attrs
+        assert attrs == {"a": 1}
         for c in client.publish.call_args_list:
             assert c.kwargs["qos"] == 1 and c.kwargs["retain"] is True
 
@@ -175,7 +176,9 @@ class TestMQTTPublisher:
     def test_discovery_fields_by_key_suffix(self, pub, object_id, fields):
         publisher, client = pub
         publisher.publish_entity(object_id, 1)
-        cfg = json.loads(self._published(client)[f"homeassistant/sensor/eos/{object_id}/config"].args[1])
+        cfg = json.loads(
+            self._published(client)[f"homeassistant/sensor/eos/{object_id}/config"].args[1]
+        )
         assert {k: cfg.get(k) for k in fields} == fields
         if not fields:
             assert "state_class" not in cfg
@@ -301,13 +304,30 @@ class TestMQTTPublisher:
 
     def test_nan_and_numpy_serialization(self, pub):
         publisher, client = pub
-        publisher.publish_entity(
-            "eos_a", float("nan"), {"f": np.float64(0.5), "n": float("nan")}
-        )
+        publisher.publish_entity("eos_a", float("nan"), {"f": np.float64(0.5), "n": float("nan")})
         calls = self._published(client)
         assert calls["eos/eos_a/state"].args[1] == "None"
         attrs = json.loads(calls["eos/eos_a/attributes"].args[1])
-        assert attrs["f"] == 0.5 and attrs["n"] is None and "updated_at" in attrs
+        assert attrs == {"f": 0.5, "n": None}
+
+    def test_an_unchanged_value_gives_unchanged_messages(self, pub):
+        """No time stamp in the attributes: Home Assistant sees no change (#1735)."""
+        publisher, client = pub
+        publisher.publish_entity("eos_battery1", "idle", {"operation_mode_factor": 0.0})
+        first = [(c.args[0], c.args[1]) for c in client.publish.call_args_list]
+        client.publish.reset_mock()
+        publisher.publish_entity("eos_battery1", "idle", {"operation_mode_factor": 0.0})
+        assert [(c.args[0], c.args[1]) for c in client.publish.call_args_list] == first
+
+    def test_discovery_fields_are_added(self, pub):
+        publisher, client = pub
+        publisher.publish_entity(
+            "eos_last_update", "2026-12-20T05:00:00Z", discovery={"device_class": "timestamp"}
+        )
+        calls = self._published(client)
+        cfg = json.loads(calls["homeassistant/sensor/eos/eos_last_update/config"].args[1])
+        assert cfg["device_class"] == "timestamp"
+        assert calls["eos/eos_last_update/state"].args[1] == "2026-12-20T05:00:00Z"
 
     def test_refused_connect_no_online_and_reconnects(self, pub):
         publisher, client = pub
@@ -433,17 +453,28 @@ class TestMQTTAdapter:
             "eos_grid_wh",
             "eos_battery1",
             "eos_ev11",
+            "eos_last_update",
         ]
         publisher.publish_entity.assert_any_call(
             "eos_battery1", "self_consumption", {"operation_mode_factor": 1.0}
         )
+        last = publisher.publish_entity.call_args_list[-1]
+        assert last.kwargs["discovery"] == {"device_class": "timestamp"}
+        assert to_datetime(last.args[1]) is not None
+
+    @pytest.mark.asyncio
+    async def test_no_last_update_without_published_values(self, adapter, publisher):
+        adapter.config.adapter.mqtt.solution_keys = ["unknown"]
+        adapter.config.adapter.mqtt.device_ids = []
+        await adapter.update_data()
+        publisher.publish_entity.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_publishes_selected_keys_and_devices(self, adapter, publisher):
         adapter.config.adapter.mqtt.solution_keys = ["costs_amt"]
         adapter.config.adapter.mqtt.device_ids = ["ev11"]
         await adapter.update_data()
-        assert self._object_ids(publisher) == ["eos_costs_amt", "eos_ev11"]
+        assert self._object_ids(publisher) == ["eos_costs_amt", "eos_ev11", "eos_last_update"]
 
     @pytest.mark.asyncio
     async def test_publishes_only_at_control_dispatch(self, adapter, publisher):
@@ -548,7 +579,14 @@ async def test_each_entity_delivered_once(config_eos):
         MQTTAdapter().stop()
     rest = sorted(c.args[0] for c in set_state.call_args_list)
     mqtt_states = sorted(
-        c.args[0] for c in client_cls.return_value.publish.call_args_list if c.args[0].endswith("/state")
+        c.args[0]
+        for c in client_cls.return_value.publish.call_args_list
+        if c.args[0].endswith("/state")
     )
     assert rest == ["sensor.eos_ev11", "sensor.eos_grid_wh"]
-    assert mqtt_states == ["eos/eos_battery1/state", "eos/eos_costs_amt/state"]
+    # eos_last_update is MQTT only: the Home Assistant adapter has no such entity.
+    assert mqtt_states == [
+        "eos/eos_battery1/state",
+        "eos/eos_costs_amt/state",
+        "eos/eos_last_update/state",
+    ]

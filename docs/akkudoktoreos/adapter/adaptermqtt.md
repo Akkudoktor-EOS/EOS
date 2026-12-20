@@ -106,7 +106,7 @@ entity is `akkudoktor_<node_id>_<object_id>`, e.g. `akkudoktor_eos_eos_battery1`
 | ---------------------------------------------- | ----------------------------------------- |
 | `homeassistant/sensor/<node_id>/<object_id>/config` | Discovery configuration (if enabled) |
 | `eos/<object_id>/state`                        | Entity state                              |
-| `eos/<object_id>/attributes`                   | Attributes as JSON, plus `updated_at`     |
+| `eos/<object_id>/attributes`                   | Attributes as JSON                        |
 | `eos/status`                                   | `online`, or `offline` (last will)        |
 
 The state of a device instruction is its operation mode, e.g. `self_consumption`. Its
@@ -120,8 +120,12 @@ The entities belong to the device "Akkudoktor EOS" and are named after the objec
 `_factor` are numeric sensors with `state_class: measurement` (and the unit `Wh` for
 `_energy_wh`), so Home Assistant keeps history graphs and long-term statistics for them.
 
-`updated_at` is the time EOS published the value. Use it to detect an outdated plan: after a
-Home Assistant restart `last_changed` shows the restart time, not the age of the value.
+The entity `eos_last_update` (a time stamp, `sensor.eos_last_update`) is the time of the last run
+that published values. Use it to detect an outdated plan: after a Home Assistant restart
+`last_changed` shows the restart time, not the age of the values. The other entities carry no
+time: an unchanged value gives unchanged messages, so Home Assistant sees no change and an
+automation that reacts to an instruction does not run again (and does not write to the device
+again) when the plan has not changed.
 
 `eos/status` is not used as availability of the entities: a restart of EOS does not make the
 entities unavailable. The last plan stays valid until it is replaced or outdated.
@@ -139,7 +143,7 @@ waits at most 30 seconds between connection attempts. The first energy managemen
 has reconnected publishes the current values. EOS connects without TLS.
 
 If the broker is already unreachable when EOS connects for the first time, values published before
-the connection attempt fails are sent once the broker is back; `updated_at` shows their age.
+the connection attempt fails are sent once the broker is back; `eos_last_update` shows their age.
 
 If the broker refuses the login, EOS logs an error and asks the Supervisor for the broker again
 at a later run, at most once a minute.
