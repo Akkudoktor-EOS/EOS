@@ -11,6 +11,34 @@
     "version": "v0.4.2.dev2612200919880708"
   },
   "paths": {
+    "/v1/homeassistant/location": {
+      "get": {
+        "tags": [
+          "homeassistant"
+        ],
+        "summary": "Preview the Home Assistant location",
+        "description": "Preview the home coordinates from Home Assistant without changing EOS.\n\nUses the configured Home Assistant access or the add-on Supervisor, even when\nthe measurement adapter is inactive. Only the two coordinates are returned.",
+        "operationId": "get_homeassistant_location_v1_homeassistant_location_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationCoordinates"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Home Assistant did not provide valid coordinates"
+          },
+          "503": {
+            "description": "Home Assistant access is not configured"
+          }
+        }
+      }
+    },
     "/v1/measurement/battery-capacity/{battery_id}": {
       "post": {
         "tags": [
@@ -14471,6 +14499,25 @@
         "type": "object",
         "title": "LoadVrmCommonSettings",
         "description": "Common settings for load forecast VRM API."
+      },
+      "LocationCoordinates": {
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          }
+        },
+        "type": "object",
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "title": "LocationCoordinates",
+        "description": "A complete location in decimal degrees."
       },
       "LoggingCommonSettings-Input": {
         "properties": {

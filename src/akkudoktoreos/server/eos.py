@@ -106,6 +106,7 @@ from akkudoktoreos.server.rest.error import (
     create_error_page,
     register_problem_handlers,
 )
+from akkudoktoreos.server.rest.homeassistant import router as homeassistant_router
 from akkudoktoreos.server.rest.legacyload import legacy_load_forecast
 from akkudoktoreos.server.rest.legacysolution import (
     Genetic0Solution,
@@ -365,6 +366,7 @@ The compatibility optimization API accepts both English and historically German 
 # Application generic exception handling
 # ----------------------
 
+app.include_router(homeassistant_router)
 app.include_router(measurement_router)
 app.include_router(presence_router)
 app.include_router(profile_router)

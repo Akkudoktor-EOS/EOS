@@ -79,6 +79,16 @@ Open-Meteo's free service is for non-commercial use; see its
 [GeoNames](https://www.geonames.org/) via [Open-Meteo](https://open-meteo.com/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+If Home Assistant already knows your location, choose **Preview location from Home Assistant**
+in the same step. **Dismiss** leaves your entries in place. **Use this location** applies
+both coordinates immediately and keeps any time zone override. The preview does not contact
+Open-Meteo.
+
+The EOS add-on uses the Supervisor. For a separate installation, set
+`adapter.homeassistant.base_url` and `adapter.homeassistant.token` in the **Home Assistant**
+step. You can leave the measurement adapter off. Anyone with access to the EOS REST API can
+request the home coordinates, so restrict access to trusted users.
+
 You do not need every step. Skip the **Home Assistant** step if you do not use Home Assistant, and
 set up only the devices you have. EOS needs a PV forecast and an inverter also if you have no PV
 system, the **PV system** step explains how to provide a forecast of zeros.
