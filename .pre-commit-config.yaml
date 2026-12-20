@@ -9,6 +9,8 @@ repos:
       - id: check-merge-conflict
       - id: check-toml
       - id: check-yaml
+        # Compose's !reset tag is unknown to the YAML loader; docker compose config checks it.
+        exclude: '^docker-compose\.host\.yaml$'
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: check-merge-conflict

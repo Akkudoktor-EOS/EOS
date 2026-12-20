@@ -76,15 +76,39 @@ mDNS uses multicast, which does not cross routers and network bridges. Discovery
 
 - EOS installed from source, a release package or as a systemd service on a host in the same
   network as the client.
-- EOS in Docker with the host network (`network_mode: host` in `docker-compose.yaml`,
-  `--network host` for `docker run`) on Linux. The shipped Docker setup uses a bridge network
-  with port mapping; switch it to the host network to make EOS discoverable.
+- EOS in Docker with the host network on Linux, see
+  [Docker with the host network](#network-discovery-docker-host).
 
 Discovery does not work for EOS in a Docker bridge network: the bridge does not forward
-multicast to the local network. `server.mdns_host` does not change that, it only sets the
-announced address. Docker Desktop on macOS and Windows runs containers in a virtual machine,
-so multicast does not reach the local network there either, even with host networking. In
-these cases enter the address of EOS in the client by hand.
+multicast to the local network. The shipped Docker setup (`docker-compose.yaml`, the
+`docker run` examples) uses a bridge network with port mapping. `server.mdns_host` does not
+change that, it only sets the announced address. Docker Desktop on macOS and Windows runs
+containers in a virtual machine, so multicast does not reach the local network there either,
+even with host networking. In these cases enter the address of EOS in the client by hand.
+
+(network-discovery-docker-host)=
+
+### Docker with the host network
+
+On Linux, the override file `docker-compose.host.yaml` runs EOS in the network of the host,
+so the announcement reaches the local network:
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.host.yaml up -d
+```
+
+For `docker run`, replace `-p 8503:8503 -p 8504:8504` with `--network host`.
+
+With the host network:
+
+- EOS listens directly on the host ports `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT`
+  (`.env`, default 8503 and 8504). There is no port mapping, and the ports must be free on the
+  host.
+- EOS is reachable on all addresses of the host and shares the network of the host.
+- Other containers can no longer reach EOS by the service name `eos` in the compose network.
+  They reach it on an address of the host instead.
+- It works on Linux only. Docker Desktop on macOS and Windows has no host network that reaches
+  the local network, use the shipped bridge setup there.
 
 ## EOSdash
 

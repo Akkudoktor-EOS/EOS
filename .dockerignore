@@ -7,6 +7,7 @@
 .env
 .gitignore
 docker-compose.yaml
+docker-compose.host.yaml
 Dockerfile
 Makefile
 .venv/
