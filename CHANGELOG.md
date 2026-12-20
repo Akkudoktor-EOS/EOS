@@ -32,6 +32,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   PV forecast, for example on a fresh instance without PV planes. The answer names no cause. The log
   names it with one traceback.
 
+### Docker
+
+- **Host network override for mDNS discovery.** On Linux,
+  `docker compose -f docker-compose.yaml -f docker-compose.host.yaml up -d` runs EOS in the
+  network of the host, so its mDNS announcement reaches the local network. EOS then listens
+  directly on the host ports `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT` of `.env`, and
+  other containers no longer reach it by the service name `eos`. The default setup is unchanged:
+  `docker-compose.yaml` keeps the bridge network with port mapping. See
+  [Network Discovery](docs/akkudoktoreos/integration.md).
+
 ### Fixes
 
 - **One update of the predictions per run.** A run of the energy management updated the
