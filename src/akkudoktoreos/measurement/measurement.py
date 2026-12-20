@@ -121,6 +121,38 @@ class MeasurementChannelSettings(SettingsBaseModel):
         return self
 
 
+# Longest gap [s] over which the reading of a heat-source power sensor without its own
+# `channels` entry holds; see `sensor_channel`.
+SENSOR_POWER_MAX_GAP_SECONDS = 600
+
+
+def sensor_channel(
+    quantity: Literal["temperature", "presence", "power"],
+) -> MeasurementChannelSettings:
+    """Return the channel of a heat-source or thermal-zone sensor without own channel entry.
+
+    The setting that names the sensor says what it measures: temperatures are in degC,
+    presence is 0 or 1, and powers are in W. A power reading holds until the next one, for
+    at most `SENSOR_POWER_MAX_GAP_SECONDS`.
+
+    Args:
+        quantity: What the sensor measures.
+
+    Returns:
+        The channel of the sensor.
+    """
+    if quantity == "power":
+        return MeasurementChannelSettings(
+            quantity="power",
+            unit="W",
+            integration_method="hold",
+            max_gap_seconds=SENSOR_POWER_MAX_GAP_SECONDS,
+        )
+    if quantity == "presence":
+        return MeasurementChannelSettings(quantity="presence", unit="1")
+    return MeasurementChannelSettings(quantity="temperature", unit="degC")
+
+
 class MeasurementCommonSettings(SettingsBaseModel):
     """Measurement Configuration."""
 
@@ -283,7 +315,8 @@ class MeasurementDataRecord(DataRecord):
         # The zones of the thermal planning read their sensors from the measurements too.
         if cls.config.thermal is not None:
             keys.extend(cls.config.thermal.measurement_keys)
-        return keys
+        # A sensor that also has a `channels` entry, or is used twice, is one key.
+        return list(dict.fromkeys(keys))
 
 
 class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataRecord]):
@@ -468,7 +501,21 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             await self.db_mark_dirty_record(stored)
 
     def measurement_channel(self, key: str) -> MeasurementChannelSettings:
-        """Resolve any typed raw channel, preserving legacy kWh meter semantics."""
+        """Resolve the typed raw channel of a measurement key.
+
+        A `channels` entry comes first. A legacy `*_emr_keys` meter is a cumulative kWh
+        meter. A sensor of a heat source or thermal zone gets the channel of what its
+        setting measures (see `sensor_channel`).
+
+        Args:
+            key: Measurement key.
+
+        Returns:
+            The channel of the key.
+
+        Raises:
+            ValueError: If none of these defines the key.
+        """
         channel = self.config.measurement.channels.get(key)
         if channel is not None:
             return channel
@@ -479,6 +526,14 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                     unit="kWh",
                     max_gap_seconds=self.config.measurement.emr_max_gap_seconds,
                 )
+        if self.config.thermal is not None:
+            zone_quantity = self.config.thermal.measurement_quantities.get(key)
+            if zone_quantity is not None:
+                return sensor_channel(zone_quantity)
+        for source in (self.config.devices.heat_sources or {}).values():
+            source_quantity = source.measurement_quantities.get(key)
+            if source_quantity is not None:
+                return sensor_channel(source_quantity)
         raise ValueError(f"No measurement channel definition for {key!r}.")
 
     def _energy_channel(self, key: str) -> MeasurementChannelSettings:

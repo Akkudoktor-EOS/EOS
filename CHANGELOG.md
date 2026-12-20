@@ -16,6 +16,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   control horizon" when `optimization.horizon_hours` equals `prediction.hours`. The adaptive
   provider (`pvforecast.adaptive.forecast_days`) is fixed as well
   ([#1763](https://github.com/Akkudoktor-EOS/EOS/issues/1763)).
+- **Sensors of heat sources and zones without a channel.** The sensors of `devices.heat_sources`
+  and `thermal.zones` need no `measurement.channels` entry any more: the setting that names a
+  sensor says what it measures (temperatures in degC, presence 0 or 1, powers in W). Before, the
+  heat pump was not planned and the warning said "No measurement channel definition for ...". A
+  sensor that also has a `measurement.channels` entry keeps that entry and is listed once by
+  `GET /v1/measurement/keys`, not twice ([#1745](https://github.com/Akkudoktor-EOS/EOS/issues/1745)).
 
 ### Adapters
 

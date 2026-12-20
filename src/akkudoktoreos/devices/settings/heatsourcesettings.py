@@ -153,13 +153,28 @@ class HeatSourceSettings(DevicesBaseSettings):
     )
 
     @property
+    def measurement_quantities(self) -> dict[str, Literal["power", "temperature"]]:
+        """What each measurement key of this source measures; a key bound twice keeps its first.
+
+        Both powers are in watts: the electrical input and the delivered heat.
+        """
+        keys: list[tuple[str | None, Literal["power", "temperature"]]] = [
+            (self.electric_power_measurement_key, "power"),
+            (self.thermal_power_measurement_key, "power"),
+        ]
+        if self.heat_pump is not None:
+            keys.append((self.heat_pump.delivery_temperature_measurement_key, "temperature"))
+            keys.append((self.heat_pump.source_temperature_measurement_key, "temperature"))
+        quantities: dict[str, Literal["power", "temperature"]] = {}
+        for key, quantity in keys:
+            if key:
+                quantities.setdefault(key, quantity)
+        return quantities
+
+    @property
     def measurement_keys(self) -> list[str]:
         """The measurement keys of this heat source, without duplicates."""
-        keys = [self.electric_power_measurement_key, self.thermal_power_measurement_key]
-        if self.heat_pump is not None:
-            keys.append(self.heat_pump.delivery_temperature_measurement_key)
-            keys.append(self.heat_pump.source_temperature_measurement_key)
-        return list(dict.fromkeys(key for key in keys if key))
+        return list(self.measurement_quantities)
 
     @model_validator(mode="before")
     @classmethod
