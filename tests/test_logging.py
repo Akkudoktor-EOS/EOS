@@ -12,9 +12,11 @@ from loguru import logger
 
 from akkudoktoreos.core.logging import (
     InterceptHandler,
+    QuietAccessFilter,
     _iter_lines_reverse,
     logging_track_config,
     read_file_log,
+    uvicorn_log_config,
 )
 from akkudoktoreos.server import eos
 from akkudoktoreos.utils.datetimeutil import to_datetime
@@ -67,6 +69,36 @@ class TestCredentialsInLogs:
 
         assert add.call_args_list
         assert all(call.kwargs["diagnose"] is False for call in add.call_args_list)
+
+
+class TestQuietAccessLog:
+    """Polling requests are hidden from the uvicorn access log, except when debugging."""
+
+    @staticmethod
+    def _passes(log_level: str, request_path: str) -> bool:
+        config = uvicorn_log_config(log_level)
+        has_filter = bool(config["handlers"]["access"].get("filters"))
+        record = logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            "",
+            0,
+            '%s - "%s %s HTTP/%s" %d',
+            ("127.0.0.1:1", "GET", request_path, "1.1", 200),
+            None,
+        )
+        return QuietAccessFilter().filter(record) if has_filter else True
+
+    @pytest.mark.parametrize("path", ["/v1/health", "/eosdash/footer"])
+    def test_polling_requests_are_dropped(self, path):
+        assert self._passes("info", path) is False
+
+    def test_other_requests_are_kept(self):
+        assert self._passes("info", "/v1/config") is True
+
+    @pytest.mark.parametrize("level", ["debug", "trace", "DEBUG"])
+    def test_polling_requests_are_kept_when_debugging(self, level):
+        assert self._passes(level, "/v1/health") is True
 
 
 # -----------------------------

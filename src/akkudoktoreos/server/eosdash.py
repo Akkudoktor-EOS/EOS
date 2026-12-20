@@ -712,7 +712,7 @@ def run_eosdash() -> None:
             host=config_eosdash["eosdash_host"],
             port=config_eosdash["eosdash_port"],
             log_level=uv_log_level,
-            log_config=uvicorn_log_config(),
+            log_config=uvicorn_log_config(uv_log_level),
             access_log=config_eosdash["access_log"],
             reload=config_eosdash["reload"],
             proxy_headers=True,

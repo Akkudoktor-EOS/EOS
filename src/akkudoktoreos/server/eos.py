@@ -3070,7 +3070,7 @@ def run_eos() -> None:
             host=str(config_eos.server.host),
             port=config_eos.server.port,
             log_level=uv_log_level,
-            log_config=uvicorn_log_config(),
+            log_config=uvicorn_log_config(uv_log_level),
             access_log=True,  # Fix server access logging to True
             reload=bool(config_eos.server.reload),
             proxy_headers=True,

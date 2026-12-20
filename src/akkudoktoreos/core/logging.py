@@ -82,15 +82,22 @@ class QuietAccessFilter(pylogging.Filter):
         return not any(path in message for path in InterceptHandler.quiet_access_paths)
 
 
-def uvicorn_log_config() -> dict[str, Any]:
+def uvicorn_log_config(log_level: Optional[str] = None) -> dict[str, Any]:
     """Builds the uvicorn log config with polling requests filtered from the access log.
 
+    Args:
+        log_level (Optional[str]): Uvicorn log level. On "debug" or "trace" the polling
+            requests stay in the access log.
+
     Returns:
-        dict[str, Any]: Uvicorn default logging config extended by a `QuietAccessFilter`.
+        dict[str, Any]: Uvicorn default logging config, extended by a `QuietAccessFilter`
+            unless debugging.
     """
     from uvicorn.config import LOGGING_CONFIG
 
     config: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
+    if log_level and log_level.lower() in ("debug", "trace"):
+        return config
     config.setdefault("filters", {})["quiet_access"] = {"()": f"{__name__}.QuietAccessFilter"}
     config["handlers"]["access"]["filters"] = ["quiet_access"]
     return config
