@@ -945,6 +945,8 @@ def LocationSearch(locations: list[Location], status: Any, query: str = "") -> C
             ),
             Input(type="hidden", name="action", value="search_location"),
             Button(tr("Search"), type="submit", cls="px-4 py-2 rounded border"),
+            # FastHTML can drop multipart fields when Ingress forwards a request without a length.
+            enctype="application/x-www-form-urlencoded",
             hx_post=request_url_for(WIZARD_PATH),
             hx_target="#page-content",
             hx_swap="innerHTML",

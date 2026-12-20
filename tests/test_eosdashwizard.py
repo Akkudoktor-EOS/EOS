@@ -454,6 +454,20 @@ class TestWizardPage:
         assert eos["save"] == []
         assert f"Step 2 of {len(WIZARD_STEPS)}: Location" in html
 
+    def test_location_search_form_through_ingress(self, eos: dict[str, list]) -> None:
+        """Send the query and the current wizard step without multipart encoding."""
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        page = BeautifulSoup(html, "html.parser")
+        query = page.select_one("input[name=location_query]")
+        assert query is not None
+        form = query.find_parent("form")
+        assert form is not None
+        assert form["enctype"] == "application/x-www-form-urlencoded"
+        assert form.select_one("input[name=action][value=search_location]") is not None
+        wizard_page = form.find_parent(id="wizard")
+        assert wizard_page is not None
+        assert json.loads(str(wizard_page["hx-vals"]))["wizard_step"] == "location"
+
     def test_search_does_not_change_config(self, eos, monkeypatch):
         calls = []
         monkeypatch.setattr(

@@ -79,6 +79,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixes
 
+- **Location search in Home Assistant.** Searching for a town or postal code through
+  Ingress keeps the setup assistant on the Location step and shows the Open-Meteo results.
+  Previously the search could return to the Start step.
 - **One update of the predictions per run.** A run of the energy management updated the
   predictions and the planning then updated them a second time. The planning now uses the
   update of the run; if that update failed, it tries once more. A planning request outside
