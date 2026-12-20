@@ -348,7 +348,7 @@ def get_eosdash(request: Request):  # type: ignore
                 tr("About"): "/eosdash/about",
             },
             About(),
-            Footer(*eos_server(), request.url.hostname or "localhost"),
+            Footer(*eos_server(), request.url.hostname or "localhost", api_link=not root_path),
             "/eosdash/footer",
             controls=Form(
                 Label(tr("Language"), fr="dashboard-language", cls="text-sm"),
@@ -411,7 +411,11 @@ def get_eosdash_footer(request: Request):  # type: ignore
     Returns:
         Footer: The Footer component.
     """
-    return Footer(*eos_server(), request.url.hostname or "localhost")
+    return Footer(
+        *eos_server(),
+        request.url.hostname or "localhost",
+        api_link=not request.scope.get("root_path"),
+    )
 
 
 @app.get("/eosdash/about")

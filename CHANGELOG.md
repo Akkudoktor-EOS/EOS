@@ -57,6 +57,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /pvforecast` answers 503 with the problem `PV forecast prediction failed` when EOS has no
   PV forecast, for example on a fresh instance without PV planes. The answer names no cause. The log
   names it with one traceback.
+- `GET /strompreis` answers 503 with the problem `Electricity price prediction failed` when EOS has
+  no electricity prices. EOS has no prices, for example, when it cannot reach the price provider.
+  Without prices, the route answered 500 before, or 200 with `null` values with `ElecFeeFixed` as
+  the fee provider. The route now answers 500 for a `KeyError` of the price read, and no longer
+  404. The answer names no cause. The log names it in the record of the failed update.
+
+### Docker
+
+- **Host network override for mDNS discovery.** On Linux,
+  `docker compose -f docker-compose.yaml -f docker-compose.host.yaml up -d` runs EOS in the
+  network of the host, so its mDNS announcement reaches the local network. EOS then listens
+  directly on the host ports `EOS_SERVER__PORT` and `EOS_SERVER__EOSDASH_PORT` of `.env`, and
+  other containers no longer reach it by the service name `eos`. The default setup is unchanged:
+  `docker-compose.yaml` keeps the bridge network with port mapping. See
+  [Network Discovery](docs/akkudoktoreos/integration.md).
 
 ### Fixes
 
