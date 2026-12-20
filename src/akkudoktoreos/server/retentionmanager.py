@@ -107,7 +107,8 @@ class JobState:
         last ran.
 
         The first run of a job with a startup delay is due as soon as the delay is over. It does
-        not depend on the interval.
+        not depend on the interval. The first run of a job without a startup delay is due at
+        once, also on a host that started less than the interval ago.
 
         Returns:
             ``True`` if the job should be executed on this tick, ``False`` otherwise.
@@ -118,7 +119,8 @@ class JobState:
         if self.startup_delay_attr is not None and self.last_run_at == 0.0:
             delay = float(self.config_getter(self.startup_delay_attr))
             return (time.monotonic() - self.started_at) >= delay
-        return (time.monotonic() - self.last_run_at) >= interval
+        # 0.0 means never run, not the time the host started
+        return self.last_run_at == 0.0 or (time.monotonic() - self.last_run_at) >= interval
 
     def summary(self) -> dict:
         """Build a serialisable snapshot of the job's current state.

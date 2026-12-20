@@ -146,8 +146,13 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         ),
     )
 
-    async def resolve(self) -> PlanningTask:
+    async def resolve(self, *, predictions_updated: bool = False) -> PlanningTask:
         """Resolve the planning task inside the EMS lock, after its slot start has been set.
+
+        Args:
+            predictions_updated: The energy management has already updated the predictions
+                successfully in this run; they are not updated again. Standalone callers leave
+                it ``False``, so the providers are updated.
 
         Raises:
             ValueError: For incomplete or inconsistent configuration, devices, forecasts or
@@ -167,7 +172,9 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             start=ems.start_datetime,
             observation=ems.observation_datetime,
         )
-        forecasts, forecast_warnings = await self._forecasts(grid)
+        forecasts, forecast_warnings = await self._forecasts(
+            grid, predictions_updated=predictions_updated
+        )
         devices = await DeviceResolver(
             grid,
             dict(self.soc),
@@ -210,10 +217,13 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             warnings=tuple(forecast_warnings) + tuple(devices.warnings) + tuple(warnings),
         )
 
-    async def _forecasts(self, grid: TimeGrid) -> tuple[Forecasts, list[PlanningWarning]]:
+    async def _forecasts(
+        self, grid: TimeGrid, *, predictions_updated: bool = False
+    ) -> tuple[Forecasts, list[PlanningWarning]]:
         """Read or take the four forecast series and cut them to the grid.
 
-        The providers are updated once if a series is read. A failing provider does not stop
+        The providers are updated once if a series is read, unless the energy management
+        has updated them in this run (``predictions_updated``). A failing provider does not stop
         the planning (#1696): it plans with the data held and notes the failure; series that
         still miss values in the control horizon stop it in ``slice_forecasts``. Without a feed-in
         tariff provider the feed-in tariff is 0 where the prediction holds no value.
@@ -226,7 +236,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             supplied.feed_in_tariff_per_wh,
         )
         warnings: list[PlanningWarning] = []
-        if any(values is None for values in given):
+        if not predictions_updated and any(values is None for values in given):
             try:
                 await self.prediction.update_data()
             except Exception as e:
