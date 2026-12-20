@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
 from starlette.testclient import TestClient
 
@@ -55,9 +56,16 @@ class TestGetRequests:
         direct = client.get(path)
         ingress = client.get(path, headers={"X-Ingress-Path": INGRESS})
         assert direct.status_code == ingress.status_code == 200
-        assert ":8503/docs" in direct.text
-        assert ":8503/docs" not in ingress.text
-        assert "https://akkudoktor-eos.readthedocs.io/" in ingress.text
+        direct_links = {
+            tag["href"] for tag in BeautifulSoup(direct.text, "html.parser").select("a[href]")
+        }
+        ingress_links = {
+            tag["href"] for tag in BeautifulSoup(ingress.text, "html.parser").select("a[href]")
+        }
+        api_link = "http://127.0.0.1:8503/docs"
+        assert api_link in direct_links
+        assert api_link not in ingress_links
+        assert "https://akkudoktor-eos.readthedocs.io/en/latest/" in ingress_links
 
     @pytest.mark.parametrize(
         "page, query, shown",
