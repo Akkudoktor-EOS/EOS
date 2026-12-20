@@ -1,8 +1,8 @@
 """Compiled simulation of a plan: one pass over the slots of the horizon.
 
-The order within a slot is fixed:
+Battery self-discharge and standby reduce stored energy before dispatch.
+The following steps then run in order within each slot.
 
-0. Battery self-discharge and standby reduce stored energy before dispatch.
 1. Fixed loads: base load, appliances, vehicle charging (a vehicle's charge energy including
    its losses is load).
 2. Direct consumption from PV (probability table).
