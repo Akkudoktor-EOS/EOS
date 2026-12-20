@@ -56,7 +56,9 @@ save the configuration in the last step of the assistant. See the
    management runs and how often. See [automatic optimization](optimauto.md).
 4. **PV system**: the PV forecast provider and what it needs, e.g. the planes of your PV system. See
    [predictions](#prediction-page).
-5. **Weather**: the weather forecast provider.
+5. **Weather**: choose a forecast provider from the list and apply the selection.
+   Open-Meteo uses the location you already set. Choose **WeatherImport** to see
+   the settings for using your own forecast data.
 6. **Prices and fees**: the electricity price, the fees added to it and the feed-in tariff.
 7. **Load**: the forecast of your consumption.
 8. **Devices**: batteries, inverters, electric vehicles and home appliances, and the size of each

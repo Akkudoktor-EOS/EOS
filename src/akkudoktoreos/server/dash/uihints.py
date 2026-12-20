@@ -341,9 +341,10 @@ UI_HINTS: dict[str, UiHint] = {
     # ------------------------------------------------------------------
     # Weather
     # ------------------------------------------------------------------
-    "weather.providers": UiHint(
-        form="select_list",
+    "weather.provider": UiHint(
+        form="select",
         options_from="weather.providers",
+        append_none=True,
     ),
 }
 

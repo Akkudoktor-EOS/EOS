@@ -314,6 +314,11 @@ def make_config_update_value_form(
 
     def ConfigUpdateValueForm(config_name: str, value: str) -> Grid:
         config_id = config_name.lower().replace(".", "-")
+        # Configuration values are JSON, while a pending edit can be a plain string.
+        selected_value = next(
+            (option for option in available_values if value in (option, json.dumps(option))),
+            None,
+        )
 
         return Grid(
             DivRAligned(P(tr("update value"))),
@@ -333,12 +338,17 @@ def make_config_update_value_form(
                     hx_include=HTMX_INCLUDE,
                 ),
                 Select(
-                    Option(tr("Select a value..."), value="", selected=True, disabled=True),
+                    Option(
+                        tr("Select a value..."),
+                        value="",
+                        selected=selected_value is None,
+                        disabled=True,
+                    ),
                     *[
                         Option(
                             val,
                             value=val,
-                            selected=(val == value),
+                            selected=(val == selected_value),
                         )
                         for val in available_values
                     ],
