@@ -1,6 +1,7 @@
 """Tests for the shared EOSdash components."""
 
 import pytest
+from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
 
 from akkudoktoreos.server.dash.components import (
@@ -10,8 +11,34 @@ from akkudoktoreos.server.dash.components import (
     Success,
     UpdateError,
     make_config_update_time_windows_windows_form,
+    make_config_update_value_form,
 )
 from akkudoktoreos.server.dash.translation import LANGUAGE
+
+
+class TestConfigUpdateValueForm:
+    """The form selects exactly one option, including when there is no match."""
+
+    @pytest.mark.parametrize(
+        ("value", "selected"),
+        [
+            ('"OpenMeteo"', "OpenMeteo"),
+            ("OpenMeteo", "OpenMeteo"),
+            ("UnknownProvider", ""),
+            ("null", ""),
+        ],
+    )
+    def test_selected_option(self, value: str, selected: str) -> None:
+        form = make_config_update_value_form(["BrightSky", "OpenMeteo", "None"])
+        page = BeautifulSoup(to_xml(form("weather.provider", value)), "html.parser")
+        options = page.select("option[selected]")
+        assert [option["value"] for option in options] == [selected]
+        assert options[0].has_attr("disabled") == (selected == "")
+
+    def test_literal_null_option(self) -> None:
+        form = make_config_update_value_form(["loadforecast_power_w", "null"])
+        page = BeautifulSoup(to_xml(form("load.example", "null")), "html.parser")
+        assert [option["value"] for option in page.select("option[selected]")] == ["null"]
 
 
 class TestTimeWindowLanguage:

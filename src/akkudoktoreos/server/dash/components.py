@@ -300,10 +300,18 @@ def make_config_update_form() -> Callable[[str, str], Grid]:
     return ConfigUpdateForm
 
 
+def _decode_config_value(value: str) -> object:
+    """Decode a stored configuration value or return a plain pending edit."""
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
 def make_config_update_value_form(
     available_values: list[str],
 ) -> Callable[[str, str], Grid]:
-    """Factory for a form that sets a single configuration value with pre-set avaliable values.
+    """Factory for a form that sets a single configuration value from preset options.
 
     Args:
         available_values: Allowed values for the configuration
@@ -314,11 +322,10 @@ def make_config_update_value_form(
 
     def ConfigUpdateValueForm(config_name: str, value: str) -> Grid:
         config_id = config_name.lower().replace(".", "-")
-        # Configuration values are JSON, while a pending edit can be a plain string.
-        selected_value = next(
-            (option for option in available_values if value in (option, json.dumps(option))),
-            None,
-        )
+        decoded = _decode_config_value(value)
+        # Some lists offer the literal JSON token "null" as an option.
+        current = decoded if isinstance(decoded, str) else value
+        matching_option = current if current in available_values else None
 
         return Grid(
             DivRAligned(P(tr("update value"))),
@@ -341,14 +348,14 @@ def make_config_update_value_form(
                     Option(
                         tr("Select a value..."),
                         value="",
-                        selected=selected_value is None,
+                        selected=matching_option is None,
                         disabled=True,
                     ),
                     *[
                         Option(
                             val,
                             value=val,
-                            selected=(val == selected_value),
+                            selected=(val == matching_option),
                         )
                         for val in available_values
                     ],
@@ -488,12 +495,7 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
         select_id = f"{config_id}-lazy-select"
         select_name = f"{config_id}_lazy_selected_value"
 
-        # value arrives JSON-encoded (e.g. '"SomeModule"') same as the
-        # other form factories receive it from ConfigCard.
-        try:
-            parsed = json.loads(value) if value else None
-        except (TypeError, ValueError):
-            parsed = value
+        parsed = _decode_config_value(value)
         current = "" if parsed is None else str(parsed)
 
         return Grid(
