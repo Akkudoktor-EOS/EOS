@@ -61,7 +61,11 @@ from akkudoktoreos.core.coreabc import (
     singletons_init,
 )
 from akkudoktoreos.core.dataabc import DataImportMixin
-from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanControlViolation, ResourceStatus
+from akkudoktoreos.core.emplan import (
+    EnergyManagementPlan,
+    PlanControlViolation,
+    ResourceStatus,
+)
 from akkudoktoreos.core.ems import (
     PLANNING_REJECTIONS,
     PredictionUpdateError,

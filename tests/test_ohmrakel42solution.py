@@ -27,7 +27,11 @@ from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture regi
 )
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.core.emplan import DDBCInstruction, FRBCInstruction, PlanControlViolation
+from akkudoktoreos.core.emplan import (
+    DDBCInstruction,
+    FRBCInstruction,
+    PlanControlViolation,
+)
 from akkudoktoreos.devices.devicesabc import (
     ApplianceOperationMode,
     BatteryOperationMode,

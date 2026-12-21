@@ -79,6 +79,8 @@ The snapshot excludes all computed settings, including `general.timezone`,
 `general.data_output_path`, `general.config_folder_path`, `general.config_file_path`,
 `logging.file_path` and computed Home Assistant entity mappings. Device IDs and
 EOS measurement keys remain visible so maintainers can follow configuration references.
+The snapshot also retains the stationary battery's `reserve_mode` (`window` or
+`load_margin`) to show how the reserve was planned.
 
 EOS keeps the ten newest reports locally and never uploads them. **Read the entire
 file before deciding whether to share it.**

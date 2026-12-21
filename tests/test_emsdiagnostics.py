@@ -29,7 +29,11 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module
-from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanControlViolation, PlanningRejection
+from akkudoktoreos.core.emplan import (
+    EnergyManagementPlan,
+    PlanControlViolation,
+    PlanningRejection,
+)
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.core.emsdiagnostics import (
     _CONFIG_SNAPSHOT_EXCLUDE,
@@ -64,7 +68,8 @@ _REPORTED_CONFIG_FIELDS = {
         "full_charge_max_hold_hours full_charge_soc_percentage grid_export_rates "
         "levelized_cost_of_storage_amt_kwh max_soc_percentage min_charge_power_w "
         "min_soc_deadline_datetime min_soc_max_duration_h min_soc_percentage profile_adjustment "
-        "pv_charge_switchable reserve_soc_percentage reserve_soc_time_windows soc_value_steps"
+        "pv_charge_switchable reserve_mode reserve_soc_percentage reserve_soc_time_windows "
+        "soc_value_steps"
     ),
     "BatteryCapacityEstimationSettings": (
         "max_duration_hours measurement_boundary min_soc_change_percentage positive_power power_key"
