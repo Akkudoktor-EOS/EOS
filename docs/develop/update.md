@@ -51,13 +51,30 @@ Follow steps from [Installation from Release Package (GitHub) (M2)](install-page
 
 ## Updating Docker Installation (M3)
 
+Your data is in the volume that is mounted at `/data`. Check its name before you remove the container:
+
+```bash
+docker inspect --format '{{json .Mounts}}' akkudoktoreos
+```
+
+A long random name means that the container was started without `-v`. The next container would not use
+this volume and start without configuration and measurements. Copy the data to the volume `eos-data`
+once, after `docker stop` and before `docker rm`:
+
+```bash
+docker run --rm --volumes-from akkudoktoreos -v eos-data:/new --user root \
+  akkudoktor/eos:latest cp -a /data/. /new/
+```
+
+Then replace the container:
+
 ```bash
 docker pull akkudoktor/eos:latest
 docker stop akkudoktoreos
 docker rm akkudoktoreos
 ```
 
-Then start the container again using your normal `docker run` command.
+Start the container again using your normal `docker run` command with `-v eos-data:/data`.
 
 ## Updating Docker Compose Installation (M4)
 
@@ -74,6 +91,9 @@ Then start the container again using your normal `docker run` command.
    ```bash
    docker compose up --build
    ```
+
+   On Windows, use `docker compose build` and then `.\docker-compose.ps1`, which sets the data
+   directory of the host.
 
 ## Verify Docker Update (M3/M4)
 

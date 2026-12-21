@@ -117,6 +117,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Restart in a container.** `POST /v1/admin/server/restart` ended the container instead of
+  restarting EOS. EOS now restarts in the same process if it is the main process.
+- **Stop.** A failed save of the predictions no longer prevents the save of the measurements and the
+  cache, nor the shutdown. EOS waits at most 30 s for running requests; Docker Compose and the Home
+  Assistant add-on grant 60 s instead of 10 s for the stop.
+- **REST API.** A 422 response names the invalid field, and the OpenAPI schema describes it as
+  `application/problem+json`. Long series of measurements and predictions no longer block the server
+  while the response is created.
+- **Home Assistant backup.** The backup of the add-on no longer contains the cache and output folders.
+- **Docker documentation.** The `docker run` examples keep the data in a named volume. The update guide
+  tells how to keep the data of a container without one.
 
 ## 0.4.2
 

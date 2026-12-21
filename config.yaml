@@ -52,8 +52,12 @@ panel_icon: "mdi:web"
 
 # EOS uses several directories under /data - config, cache, output
 backup_exclude:
-  - /data/cache
-  - /data/output
+  # Home Assistant compares these patterns with the end of the path on the host.
+  - cache
+  - output
+
+# Seconds for a stop: it waits for a running optimization and then saves the state (default: 10).
+timeout: 60
 
 # We do not use options
 options: {}

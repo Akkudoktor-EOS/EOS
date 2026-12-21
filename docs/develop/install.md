@@ -223,6 +223,9 @@ docker pull akkudoktor/eos:<version>
 ```bash
 docker run -d \
   --name akkudoktoreos \
+  --restart unless-stopped \
+  --stop-timeout 60 \
+  -v eos-data:/data \
   -p 8503:8503 \
   -p 8504:8504 \
   -e OPENBLAS_NUM_THREADS=1 \
@@ -237,6 +240,10 @@ docker run -d \
   --security-opt seccomp=unconfined \
   akkudoktor/eos:latest
 ```
+
+`-v eos-data:/data` keeps the configuration and the measurements in the named volume `eos-data`. Without
+it, Docker creates a new, empty volume for every new container, and an update loses all data. If your
+container runs without it, see [Updating Docker Installation (M3)](update-page) before you remove it.
 
 For discovery of EOS via mDNS on Linux, use `--network host` instead of the port mappings, see
 [Docker with the host network](#network-discovery-docker-host).
@@ -275,7 +282,8 @@ You may use either method M1 or method M2 to get the source code.
 
      .. code-block:: powershell
 
-        docker compose up --build
+        docker compose build
+        .\docker-compose.ps1
 
   .. tab:: Linux
 
@@ -284,6 +292,9 @@ You may use either method M1 or method M2 to get the source code.
         docker compose up --build
 
 ```
+
+On Windows, `docker-compose.ps1` sets the data directory of the host and starts the container in the
+background.
 
 `docker-compose.yaml` runs EOS in a bridge network with port mapping. For discovery of EOS via
 mDNS on Linux, add the host network override `docker-compose.host.yaml`, see
@@ -441,10 +452,10 @@ docker rm -f akkudoktoreos
 ### Update to latest version
 
 ```bash
-docker pull Akkudoktor-EOS/EOS:latest
+docker pull akkudoktor/eos:latest
 docker stop akkudoktoreos
 docker rm akkudoktoreos
-# Then run the container again with the run command
+# Then run the container again with the run command, with the same volume
 ```
 
 ### Solve docker DNS not working

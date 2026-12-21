@@ -159,11 +159,22 @@ from akkudoktoreos.utils.datetimeutil import (
 # ----------------------
 
 
+# Longest wait for running requests at a stop. docker-compose.yaml and config.yaml grant 60 s for
+# the whole stop, so this leaves time to end the background jobs and to save the state.
+GRACEFUL_SHUTDOWN_SECONDS = 30
+
+
 async def save_eos_state() -> None:
-    """Save EOS state."""
-    await get_prediction().save()
-    await get_measurement().save()
-    cache_save()  # keep last
+    """Save EOS state. A part that cannot be saved is logged and does not prevent the others."""
+    for name, storage in (("predictions", get_prediction()), ("measurements", get_measurement())):
+        try:
+            await storage.save()
+        except Exception:
+            logger.exception(f"Cannot save the {name}")
+    try:
+        cache_save()  # keep last
+    except Exception:
+        logger.exception("Cannot save the cache")
 
 
 async def load_eos_state() -> None:
@@ -227,18 +238,37 @@ async def server_shutdown_task() -> None:
     The task then returns: Uvicorn ends the process on the signal. Raising ``SystemExit`` here
     would leave an exception in the task, logged as "Task exception was never retrieved".
     """
-    await save_eos_state()
+    try:
+        await save_eos_state()
 
-    # Give EOS time to finish some work
-    await asyncio.sleep(5)
+        # Give EOS time to finish some work
+        await asyncio.sleep(5)
 
-    await stop_eosdash()
-    terminate_eos()
+        await stop_eosdash()
+    finally:
+        terminate_eos()
 
 
 # The event loop holds tasks only weakly. The admin endpoints keep their shutdown task here
 # until it ends, so it is not garbage collected while it waits.
 background_shutdown_tasks: set[asyncio.Task[None]] = set()
+
+
+# Set to restart EOS in the same process at the end of the shutdown, see restart_in_place().
+_restart_environment: Optional[dict[str, str]] = None
+
+
+def restart_in_place() -> None:
+    """Replace this process by a new EOS if a restart of the main process was requested.
+
+    EOS is the first process of its container (PID 1). A container ends with this process and
+    takes every other process with it, so a new process beside it could not take over.
+    """
+    if _restart_environment is None:
+        return
+    logger.info("🚀 EOS restarts in the same process")
+    logger.complete()  # The new program does not write what is still in the queue
+    os.execve(sys.executable, [sys.executable] + sys.argv, _restart_environment)  # noqa: S606
 
 
 def start_server_shutdown() -> None:
@@ -331,9 +361,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await asyncio.gather(mdns_announcement.stop(), retention_manager_task, return_exceptions=True)
 
     # On shutdown
-    await save_eos_state()
-    # Every stop ends here, also the one of the admin endpoints (after server_shutdown_task()).
-    await stop_eosdash()
+    try:
+        await save_eos_state()
+    finally:
+        # Every stop ends here, also the one of the admin endpoints (after server_shutdown_task()).
+        await stop_eosdash()
+    restart_in_place()
 
 
 app = FastAPI(
@@ -549,8 +582,11 @@ async def fastapi_admin_database_vacuum_post() -> dict:
 async def fastapi_admin_server_restart_post() -> dict:
     """Restart the server.
 
-    Restart EOS properly by starting a new instance before exiting the old one.
+    Restart EOS properly by starting a new instance before exiting the old one. As the main process
+    of a container (PID 1) EOS restarts in the same process instead, so the container goes on.
     """
+    global _restart_environment
+
     await save_eos_state()
 
     # Start a new EOS (Uvicorn) process
@@ -561,6 +597,14 @@ async def fastapi_admin_server_restart_post() -> dict:
     env = os.environ.copy()
     env["EOS_DIR"] = str(get_config().general.data_folder_path)
     env["EOS_CONFIG_DIR"] = str(get_config().general.config_folder_path)
+
+    if os.getpid() == 1:
+        _restart_environment = env
+        start_server_shutdown()
+        return {
+            "message": "Restarting EOS...",
+            "pid": 1,
+        }
 
     if os.name == "nt":
         # Windows
@@ -1239,7 +1283,7 @@ async def fastapi_measurement_series_get(
                 boundary=boundary,
                 align_to_interval=align_to_interval,
             )
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1253,7 +1297,7 @@ async def fastapi_measurement_series_get(
             detail=str(e),
         ) from e
 
-    return PydanticDateTimeSeries.from_series(pdseries)
+    return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
 
 
 @app.put("/v1/measurement/value", tags=["measurement"])
@@ -1305,7 +1349,7 @@ async def fastapi_measurement_value_put(
             detail=str(e),
         ) from e
 
-    return PydanticDateTimeSeries.from_series(pdseries)
+    return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
 
 
 @app.put(
@@ -1448,7 +1492,7 @@ async def fastapi_measurement_range_delete(
         )
 
         pdseries = await get_measurement().key_to_raw_series(key=key)
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1667,7 +1711,7 @@ async def fastapi_prediction_series_get(
                 boundary=boundary,
                 align_to_interval=align_to_interval,
             )
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -2183,7 +2227,7 @@ async def fastapi_prediction_range_delete(
         )
 
         pdseries = await get_prediction().key_to_raw_series(key=key)
-        return PydanticDateTimeSeries.from_series(pdseries)
+        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -3072,6 +3116,8 @@ def run_eos() -> None:
             reload=bool(config_eos.server.reload),
             proxy_headers=True,
             forwarded_allow_ips="*",
+            # Do not wait for a running optimization without end: the state is saved afterwards.
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         )
     except Exception as e:
         logger.exception("Failed to start uvicorn server.")

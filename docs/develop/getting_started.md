@@ -68,6 +68,9 @@ docker pull akkudoktor/eos:latest
 # Run the application
 docker run -d \
   --name akkudoktoreos \
+  --restart unless-stopped \
+  --stop-timeout 60 \
+  -v eos-data:/data \
   -p 8503:8503 \
   -p 8504:8504 \
   -e OPENBLAS_NUM_THREADS=1 \

@@ -11,7 +11,7 @@ import time
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 import psutil
 import pytest
@@ -312,6 +312,72 @@ class TestShutdownTask:
         await eos.server_shutdown_task()
 
         assert calls == ["save", "sleep 5", "stop eosdash", "terminate"]
+
+    @pytest.mark.asyncio
+    async def test_a_failed_save_does_not_prevent_the_rest(self, monkeypatch, caplog):
+        """Each part is saved on its own, and the process still ends."""
+        from akkudoktoreos.server import eos
+
+        calls: list[str] = []
+
+        class Storage:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            async def save(self) -> None:
+                calls.append(self.name)
+                raise RuntimeError("disk full")
+
+        async def no_wait(seconds: float) -> None:
+            """Do not wait."""
+
+        async def broken_stop() -> None:
+            raise RuntimeError("EOSdash does not stop")
+
+        monkeypatch.setattr(eos, "get_prediction", lambda: Storage("predictions"))
+        monkeypatch.setattr(eos, "get_measurement", lambda: Storage("measurements"))
+        monkeypatch.setattr(eos, "cache_save", lambda: calls.append("cache"))
+        monkeypatch.setattr(eos, "stop_eosdash", broken_stop)
+        monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))
+        monkeypatch.setattr(eos.asyncio, "sleep", no_wait)
+
+        with pytest.raises(RuntimeError, match="EOSdash"):
+            await eos.server_shutdown_task()
+
+        assert calls == ["predictions", "measurements", "cache", "terminate"]
+        assert "Cannot save the predictions" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_the_main_process_of_a_container_restarts_in_place(self, monkeypatch, config_eos):
+        """A new process would end with the container, whose main process (PID 1) is EOS."""
+        from akkudoktoreos.server import eos
+
+        calls: list[Any] = []
+
+        async def no_save() -> None:
+            """Save nothing."""
+
+        monkeypatch.setattr(eos, "_restart_environment", None)
+        monkeypatch.setattr(eos, "save_eos_state", no_save)
+        monkeypatch.setattr(eos, "start_server_shutdown", lambda: calls.append("shutdown"))
+        monkeypatch.setattr(eos.subprocess, "Popen", lambda *args, **kwargs: calls.append("Popen"))
+        monkeypatch.setattr(eos.os, "getpid", lambda: 1)
+        monkeypatch.setattr(eos.os, "execve", lambda *args: calls.append(args))
+        monkeypatch.setattr(sys, "argv", ["eos.py", "--host", "192.0.2.1"])
+
+        eos.restart_in_place()
+        assert calls == []
+
+        assert (await eos.fastapi_admin_server_restart_post())["pid"] == 1
+        eos.restart_in_place()
+
+        stop, (program, arguments, environment) = calls
+        assert stop == "shutdown"
+        assert (program, arguments) == (
+            sys.executable,
+            [sys.executable, "eos.py", "--host", "192.0.2.1"],
+        )
+        assert environment["EOS_CONFIG_DIR"] == str(config_eos.general.config_folder_path)
 
     @pytest.mark.parametrize(
         ("os_name", "expected"),

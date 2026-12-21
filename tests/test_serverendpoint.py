@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterator, NoReturn, Optional
 from unittest.mock import Mock
 
+import pandas as pd
 import pytest
 import requests
 from fastapi.testclient import TestClient
@@ -17,7 +18,10 @@ from akkudoktoreos.core import ems
 from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
-from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
+from akkudoktoreos.core.pydantic import (
+    PydanticDateTimeDataFrame,
+    PydanticDateTimeSeries,
+)
 from akkudoktoreos.measurement.measurement import Measurement
 from akkudoktoreos.prediction.elecfeefixed import ElecFeeFixed
 from akkudoktoreos.prediction.elecpriceakkudoktor import (
@@ -223,6 +227,28 @@ class TestNaiveTimes:
 
         read = client.get("/v1/measurement/series", params={"key": KEY})
         assert self.instants(read) == {"01 06:00": 1}
+
+    def test_the_answer_with_a_long_history_does_not_block_the_server(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The answer holds all values of the key: it is created beside the event loop."""
+        in_event_loop: list[bool] = []
+        from_series = PydanticDateTimeSeries.from_series
+
+        def recorded(series: pd.Series) -> PydanticDateTimeSeries:
+            try:
+                asyncio.get_running_loop()
+                in_event_loop.append(True)
+            except RuntimeError:
+                in_event_loop.append(False)
+            return from_series(series)
+
+        monkeypatch.setattr(PydanticDateTimeSeries, "from_series", recorded)
+        params: dict[str, Any] = {"datetime": "2026-07-01T08:00", "key": KEY, "value": 5}
+
+        assert client.put("/v1/measurement/value", params=params).status_code == 200
+        assert client.get("/v1/measurement/series", params={"key": KEY}).status_code == 200
+        assert in_event_loop == [False, False]
 
     @pytest.mark.parametrize(
         "body",

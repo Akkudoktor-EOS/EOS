@@ -33,6 +33,8 @@ services:
     security_opt:
       - seccomp:unconfined
     restart: unless-stopped
+    # A stop waits for a running optimization and then saves the state (default: 10s).
+    stop_grace_period: 60s
     ports:
       # Configure what ports to expose on host
       - "${EOS_SERVER__PORT}:8503"

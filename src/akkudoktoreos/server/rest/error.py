@@ -1,11 +1,12 @@
 import html
 from dataclasses import dataclass
-from typing import Optional, cast
+from typing import Any, Optional, cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.responses import JSONResponse
 from loguru import logger
+from pydantic import BaseModel, Field
 
 
 @dataclass(slots=True)
@@ -87,16 +88,63 @@ async def unexpected_exception_handler(request: Request, exc: Exception) -> JSON
 
 
 async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Starlette dispatches this handler by the registered exception class.
+    exc = cast(RequestValidationError, exc)
+    # Name the fields without the input, which may be a credential.
+    detail = "\n".join(
+        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}" for error in exc.errors()
+    )
     return _problem_response(
         request=request,
         status=422,
         title="Validation Error",
-        detail="Request validation failed.",
+        detail=detail,
         type="/problems/validation",
     )
 
 
+class ProblemDetails(BaseModel):
+    """Body of an error response (RFC 7807, `application/problem+json`)."""
+
+    type: str = Field(examples=["/problems/validation"])
+    title: str = Field(examples=["Validation Error"])
+    status: int = Field(examples=[422])
+    detail: str = Field(examples=["query.value: Field required"])
+    instance: str = Field(examples=["/v1/measurement/value"])
+
+
+def _describe_validation_errors(app: FastAPI) -> None:
+    """Let the OpenAPI schema describe the 422 response of `validation_handler`.
+
+    FastAPI documents its own default response, which the handler replaces.
+    """
+    create_schema = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = create_schema()
+        default = {"$ref": "#/components/schemas/HTTPValidationError"}
+        content = {
+            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
+        }
+        for path in schema["paths"].values():
+            for operation in path.values():
+                response = operation.get("responses", {}).get("422", {})
+                if response.get("content") == {"application/json": {"schema": default}}:
+                    response["content"] = content
+        schemas = schema.get("components", {}).get("schemas", {})
+        if schemas.pop("HTTPValidationError", None) is not None:
+            schemas.pop("ValidationError", None)
+            schemas["ProblemDetails"] = ProblemDetails.model_json_schema()
+            schema["components"]["schemas"] = dict(sorted(schemas.items()))
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
+
+
 def register_problem_handlers(app: FastAPI) -> None:
+    _describe_validation_errors(app)
     app.add_exception_handler(EOSProblem, eos_problem_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(Exception, unexpected_exception_handler)

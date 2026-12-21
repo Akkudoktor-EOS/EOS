@@ -89,10 +89,31 @@ def test_http_and_validation_errors_preserve_public_details():
         "type": "/problems/validation",
         "title": "Validation Error",
         "status": 422,
-        "detail": "Request validation failed.",
+        "detail": "query.value: Input should be a valid integer, "
+        "unable to parse string as an integer",
         "instance": "/validate",
     }
     assert "private-invalid-input" not in validation_response.text
+
+
+class TestValidationErrorSchema:
+    def test_openapi_describes_the_problem_response(self) -> None:
+        app = FastAPI()
+        register_problem_handlers(app)
+
+        @app.get("/validate")
+        def validate(value: int) -> dict[str, int]:
+            return {"value": value}
+
+        for _ in range(2):  # the second call returns the stored schema
+            schema = app.openapi()
+            response = schema["paths"]["/validate"]["get"]["responses"]["422"]
+            assert response["content"] == {
+                "application/problem+json": {
+                    "schema": {"$ref": "#/components/schemas/ProblemDetails"}
+                }
+            }
+            assert list(schema["components"]["schemas"]) == ["ProblemDetails"]
 
 
 class TestProblemHandlers:

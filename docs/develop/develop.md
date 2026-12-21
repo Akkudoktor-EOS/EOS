@@ -250,7 +250,7 @@ interfere with the EOS server trying to start EOSdash.
           --ulimit nproc=65535:65535 `
           --ulimit nofile=65535:65535 `
           --security-opt seccomp=unconfined `
-          akkudoktor-eos:latest
+          akkudoktoreos
 
   .. tab:: Linux
 
@@ -270,7 +270,7 @@ interfere with the EOS server trying to start EOSdash.
             --ulimit nproc=65535:65535 \
             --ulimit nofile=65535:65535 \
             --security-opt seccomp=unconfined \
-            akkudoktor-eos:latest
+            akkudoktoreos
 ```
 
 #### Step 3.3 – Manage the Container
@@ -445,13 +445,13 @@ To do profiling use:
 
      .. code-block:: powershell
 
-        uv run python tests/single_test_optimization.py --profile
+        uv run python -m cProfile -s tottime -m pytest -q tests/test_optimizationcompatibility.py
 
   .. tab:: Linux
 
      .. code-block:: bash
 
-        uv run python tests/single_test_optimization.py --profile
+        uv run python -m cProfile -s tottime -m pytest -q tests/test_optimizationcompatibility.py
 
   .. tab:: Linux Make
 

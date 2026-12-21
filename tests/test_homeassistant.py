@@ -1,5 +1,5 @@
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Optional, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
@@ -41,6 +41,11 @@ class TestHomeAssistantAddon:
         # Additional validation
         assert isinstance(cfg["arch"], list), "arch must be a list"
         assert len(cfg["arch"]) > 0, "arch list cannot be empty"
+
+        # The Supervisor matches the end of the host path, e.g. .../addons/data/<slug>/cache.
+        for folder in ("cache", "output"):
+            path = PurePosixPath(f"/data/addons/data/a0d7b954_eos/{folder}")
+            assert any(path.match(pattern) for pattern in cfg["backup_exclude"])
 
         print("✓ config.yaml valid:")
         print(f"  Name: {cfg['name']}")
