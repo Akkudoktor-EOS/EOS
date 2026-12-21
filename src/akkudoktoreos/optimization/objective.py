@@ -41,7 +41,11 @@ from akkudoktoreos.devices.models.inverter import (
 )
 from akkudoktoreos.devices.models.jit import njit
 from akkudoktoreos.devices.models.storage import StorageParams
-from akkudoktoreos.devices.models.thermal import ThermalParams, base_electric_w
+from akkudoktoreos.devices.models.thermal import (
+    ThermalParams,
+    base_electric_w,
+    thermal_electric_wh,
+)
 from akkudoktoreos.optimization.kernel import core
 from akkudoktoreos.optimization.kernel.problem import Plan, PlanningProblem
 from akkudoktoreos.optimization.kernel.simulate import (
@@ -438,6 +442,29 @@ def heat_value_per_wh(unit: ThermalParams, problem: PlanningProblem, scale: floa
     if not cops:
         return 0.0
     return max(float(scale * np.mean(prices) / np.mean(cops)), 0.0)
+
+
+def expected_electric_w(unit: ThermalParams) -> float:
+    """Return the electric power a thermal device is expected to draw after the horizon [W].
+
+    There is no outdoor temperature forecast for the time after the horizon. As for the end
+    value of the heat, the device is taken to hold the reference state: the reference heat at
+    the efficiency of the last 24 hours of the horizon, plus the power it draws at all times.
+    """
+    data = unit.arrays()
+    hours = np.cumsum(unit.slot_hours[::-1])[::-1]
+    powers = []
+    for slot in np.flatnonzero(hours <= 24.0 + 1e-9):
+        limits = unit.heat_range_w(int(slot))
+        if limits is None:
+            continue
+        heat = min(max(unit.reference_heat_w, 0.0), limits[1])
+        # A share before of 1: the energy of single starts does not count.
+        energy_wh, _ = thermal_electric_wh(data, int(slot), heat, 1.0)
+        powers.append(energy_wh / unit.slot_hours[slot])
+    if not powers:
+        return float(np.mean(unit.fixed_power_w)) if unit.fixed_power_w is not None else 0.0
+    return float(np.mean(powers))
 
 
 @njit
@@ -1009,7 +1036,12 @@ class Objective:
         )
         base_window = trailing_window(load_full, end_slot, terminal.window_slots)
         estimate = terminal.appliance_estimate_window_wh
-        window_load = base_window + (estimate if estimate is not None else 0.0)
+        # The load forecast does not hold the planned heat pumps. They go on after the horizon,
+        # so energy left in the battery supplies them, too.
+        thermal_wh = problem.slot_duration_h * sum(
+            expected_electric_w(unit) for unit in problem.thermal
+        )
+        window_load = base_window + thermal_wh + (estimate if estimate is not None else 0.0)
         export_bounds = self._export_capacity_by_rate_wh(terminal.tail_export_rates)
         export_capacity_wh = max(export_bounds.values(), default=0.0)
         if problem.grid.export_limit_w is not None:
@@ -1035,6 +1067,7 @@ class Objective:
                 slot_duration_h=problem.slot_duration_h,
                 prices_per_wh=problem.tail_import_price_per_wh,
                 load_wh=problem.tail_load_wh
+                + thermal_wh
                 + (tail_estimate if tail_estimate is not None else 0.0),
                 pv_wh=problem.tail_pv_wh,
                 feed_in_per_wh=problem.tail_feed_in_tariff_per_wh,
@@ -1049,6 +1082,9 @@ class Objective:
                 grid_export_limit_w=problem.grid.export_limit_w,
                 export_capacity_by_rate_wh=export_bounds,
                 pv_charge_switchable=terminal.tail_pv_charge_switchable,
+                pv_inverters=tuple(
+                    unit for unit in problem.inverters if unit.battery_index is None
+                ),
             )
         return continuation
 

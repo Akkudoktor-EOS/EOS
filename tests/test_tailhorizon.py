@@ -223,6 +223,29 @@ class TestValueOfStoredEnergy:
         assert slot.battery_discharge_wh == pytest.approx(1000.0 * ceiling)
         assert slot.discharge_allowed == int(ceiling > 0.0)
 
+    @pytest.mark.parametrize("split", [False, True])
+    def test_an_inverter_without_battery_carries_pv_in_the_tail(self, split: bool) -> None:
+        """5 kW of PV reach house and grid through the 4 kW beside the 1 kW of the battery."""
+        inverters = (InverterParams(1000.0, 0), InverterParams(4000.0, None))
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(1),
+            load_wh=np.zeros(1),
+            import_price_per_wh=np.full(1, 3e-4),
+            feed_in_tariff_per_wh=np.full(1, 1e-4),
+            batteries=(battery(),),
+            inverters=inverters if split else (InverterParams(5000.0, 0),),
+            tail_pv_wh=np.array([5000.0]),
+            tail_load_wh=np.zeros(1),
+            tail_import_price_per_wh=np.full(1, 3e-4),
+            tail_feed_in_tariff_per_wh=np.full(1, 1e-4),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=True, window_slots=1)
+        curve = Objective(problem, ObjectiveSettings(terminal_value=terminal)).curve
+        assert curve.operating_eur[-1] == pytest.approx(0.5)
+        (slot,) = tail_plan(curve, 1000.0, 24.0)
+        assert slot.grid_export_wh == pytest.approx(5000.0)
+
     def test_the_tail_plan_explains_the_value(self) -> None:
         """From empty: charge 1 kWh at -0.10 EUR, then export it at 0.30 EUR."""
         curve = tail_curve()

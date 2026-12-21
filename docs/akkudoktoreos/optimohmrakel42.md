@@ -374,6 +374,10 @@ its last setpoint needs a local fallback if communication fails.
   not learned, it comes from the configuration.
 - The heat pump is planned in time steps of the grid (900 or 3600 s), the comfort band is checked
   at the start of a step.
+- After the control horizon a planned heat pump counts with a constant power when EOS values the
+  energy left in the battery: the power that holds the target room temperature at the mean outdoor
+  temperature of the last 24 hours of the horizon. The outdoor temperature after the horizon is
+  not used.
 - Households with several heat sources plan each source with its own zone.
 - Paired moves of a vehicle and a battery run after a pass of single devices found no better plan.
   Those of two batteries or two vehicles are off; they brought no gain in the measurements.

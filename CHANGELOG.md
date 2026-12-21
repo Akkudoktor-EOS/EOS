@@ -105,6 +105,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixes
 
+- **Value of stored energy with a heat pump.** The energy left in the battery at the end of the
+  horizon was valued without the consumption of the planned heat pump, so the plan kept too little
+  for the time after it. The heat pump now counts there with the power that holds the target
+  temperature.
+- **Value of stored energy with a PV inverter without a battery.** The forecast after the horizon
+  used only the inverters of the batteries, so it curtailed PV that the PV inverter carries, and
+  energy in the battery was worth too little. All inverters now count.
 - **Standby of idle inverters and the grid import limit.** A battery with
   `adapter_supports_peak_shaving` kept the import at the limit before the standby of idle inverters
   was added at night, so the plan exceeded it by a few watts and avoided this with needless

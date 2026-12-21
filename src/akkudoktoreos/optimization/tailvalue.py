@@ -3,8 +3,8 @@
 Beyond the planning horizon the forecasts continue for some hours (the tail). A Bellman
 recursion over a grid of stored-energy states finds, per state at the end of the horizon, the
 best cash flow the battery can earn in the tail plus the continuation value after it. The
-lookahead uses the same slot kernel as the executable plan. For several batteries it
-pools stored energy, load and PV, and caps each sale level using the physical inverter pairs.
+lookahead uses the same slot kernel as the executable plan, with the inverters without a
+battery beside that of the battery. For several batteries it pools stored energy, load and PV, and caps each sale level using the physical inverter pairs.
 
 The curve is neither monotone nor clamped: an empty battery can earn money by charging at
 negative prices and selling later.
@@ -410,6 +410,7 @@ def build_tail_value_curve(
     grid_import_limit_w: float | None = None,
     import_excess_eur_per_wh: float = 0.0,
     highest_wh: float | None = None,
+    pv_inverters: tuple[InverterParams, ...] = (),
 ) -> ValueCurve:
     """Solve the finite tail once, backwards in time.
 
@@ -436,6 +437,8 @@ def build_tail_value_curve(
         import_excess_eur_per_wh: Price of import above that limit [EUR/Wh].
         highest_wh: Most energy the battery can hold at the start of the tail [Wh], None for the
             operating ceiling or the higher initial state of ``battery``.
+        pv_inverters: Inverters without a battery. Their power carries PV to the house and to
+            the grid beside the inverter of the battery.
 
     Returns:
         The tail value curve over usable AC energy, with operating and continuation parts.
@@ -451,7 +454,7 @@ def build_tail_value_curve(
         raise ValueError("Tail forecasts must have equal lengths and contain only finite values")
     storage = (battery,)
     fields, tables, rates, _ = pack_storages(storage, slot_duration_h, 1)
-    i_fields, curve_x, curve_y = pack_inverters((inverter,))
+    i_fields, curve_x, curve_y = pack_inverters((inverter, *pv_inverters))
     axis, levels, values = load_table()
     capacity = battery.capacity_wh
     min_soc_wh = battery.min_soc_pct / 100 * capacity
