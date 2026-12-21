@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 from contextlib import contextmanager
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from typing import (
     Any,
@@ -1475,11 +1475,19 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         planning_block = ConfigEOS._planning_block
         load_error = ConfigEOS._config_file_load_error
         source_settings = ConfigEOS._source_settings
+        # Pydantic fills this instance before the validators of the whole configuration run.
+        previous_state = {
+            name: copy(getattr(self, name))
+            for name in ("__dict__", "__pydantic_fields_set__", "__pydantic_private__")
+            if hasattr(self, "_initialized")
+        }
         ConfigEOS._source_settings = dict(source_settings)
         try:
             SettingsEOSDefaults.__init__(self, *args, **kwargs)
         except Exception:
             # The previous settings stay in use, and so does what saving them depends on.
+            for name, value in previous_state.items():
+                object.__setattr__(self, name, value)
             ConfigEOS._planning_block = planning_block or ConfigEOS._planning_block
             ConfigEOS._config_file_load_error = load_error or ConfigEOS._config_file_load_error
             ConfigEOS._source_settings = source_settings

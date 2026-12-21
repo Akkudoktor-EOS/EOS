@@ -117,6 +117,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Refused configuration changes.** A change that `PUT /v1/config` refused because of a wrong
+  reference between devices, such as an unknown thermal zone, stayed in use and was saved, and EOS
+  did not start again. A refused change now leaves the configuration as it was.
+- **Error of a wrong list index.** The answer to a configuration path with an invalid list index
+  names only the path. It repeated the surrounding settings, including masked credentials.
 
 ## 0.4.2
 

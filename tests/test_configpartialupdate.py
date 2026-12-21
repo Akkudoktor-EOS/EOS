@@ -413,6 +413,31 @@ class TestAsBefore:
         config.to_config_file()
         assert file.read_bytes() == saved
 
+    @pytest.mark.parametrize("rest", [True, False])
+    def test_a_refused_reference_changes_nothing(self, rest: bool, config_eos: ConfigEOS) -> None:
+        """The check of the whole configuration refuses an update as a whole."""
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 40}})
+        before = config_eos.model_dump(mode="json")
+        heat_source = {
+            "device_id": "hp1",
+            "kind": "heat_pump",
+            "max_electric_power_w": 2000,
+            "heat_pump": {"preset": "aira_8", "delivery_temperature_c": 35},
+            "zone_ids": ["missing"],
+        }
+        update = {
+            "prediction": {"hours": 96},
+            "devices": {"heat_sources": {"hp1": heat_source}},
+        }
+        if rest:
+            assert TestClient(app).put("/v1/config", json=update).status_code == 400
+        else:
+            with pytest.raises(ValueError, match="unknown thermal zones"):
+                config_eos.merge_settings_from_dict(update)
+        assert config_eos.model_dump(mode="json") == before
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 41}})
+        assert config_eos.prediction.hours == 41
+
     def test_reset_drops_the_runtime_settings(self, file: Path) -> None:
         data = {"general": {"version": __version__}, "devices": {"batteries": {"dev": BATTERY}}}
         file.write_text(json.dumps(data), encoding="utf-8")
