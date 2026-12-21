@@ -285,7 +285,7 @@ class EnergyManagement(
                 set_report_id(exc, identifier)
                 logger.error("EMS diagnostic report {}", identifier)
             except Exception:
-                logger.warning("Could not save EMS diagnostic report")
+                logger.opt(exception=True).warning("Could not save EMS diagnostic report")
             raise
         finally:
             EnergyManagement._stage = EnergyManagementStage.IDLE

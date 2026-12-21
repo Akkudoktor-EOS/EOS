@@ -61,11 +61,7 @@ from akkudoktoreos.core.coreabc import (
     singletons_init,
 )
 from akkudoktoreos.core.dataabc import DataImportMixin
-from akkudoktoreos.core.emplan import (
-    EnergyManagementPlan,
-    PlanControlViolation,
-    ResourceStatus,
-)
+from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
 from akkudoktoreos.core.ems import (
     PLANNING_REJECTIONS,
     PredictionUpdateError,
@@ -2389,11 +2385,10 @@ def fastapi_energy_management_report_get(report_id: UUID, download: bool = False
 
 def _planning_error(exc: ValueError, *, status: int, title: str) -> EOSProblem:
     rejected = isinstance(exc, PLANNING_REJECTIONS)
-    show_detail = rejected or isinstance(exc, PlanControlViolation)
     return EOSProblem(
         status=status,
         title=title,
-        detail=str(exc) if show_detail else "An unexpected error occurred.",
+        detail=str(exc),
         cause=None if rejected else exc,
         report_id=report_id_of(exc),
     )

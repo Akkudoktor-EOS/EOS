@@ -928,10 +928,14 @@ class TestReportApi:
         assert (report_dir / f"{identifier}.json").is_file()
 
     @pytest.mark.usefixtures("ems_world")
-    @pytest.mark.parametrize(("error", "status"), [(RuntimeError, 500), (ValueError, 422)])
+    @pytest.mark.parametrize(
+        ("error", "message", "status"),
+        [(RuntimeError, PRIVATE_DETAIL, 500), (ValueError, "Invalid appliance cycle.", 422)],
+    )
     def test_failed_run_links_to_local_report(
         self,
         error: type[Exception],
+        message: str,
         status: int,
         sut: TestClient,
         config_eos: ConfigEOS,
@@ -940,12 +944,14 @@ class TestReportApi:
     ) -> None:
         configure(config_eos, SIMPLE_DEVICES)
         monkeypatch.setattr(ems_module, "to_datetime", running_clock(ems_module.to_datetime))
-        provider = Mock(key_to_raw_series=AsyncMock(side_effect=error(PRIVATE_DETAIL)))
+        provider = Mock(key_to_raw_series=AsyncMock(side_effect=error(message)))
         monkeypatch.setattr(PlanningRequest, "prediction", provider)
 
         response = sut.post("/v1/energy-management/run", json={})
 
         assert response.status_code == status
+        if error is ValueError:
+            assert response.json()["detail"] == message
         identifier = response.json()["report_id"]
         report = json.loads((report_dir / f"{identifier}.json").read_text())
         assert report["report_id"] == identifier
