@@ -1427,3 +1427,31 @@ class TestMeasurementKeysOfThermalPlanning:
         keys = thermal_client.get("/v1/measurement/keys").json()
 
         assert keys.count("living_room_temp_c") == 1
+
+
+@pytest.mark.parametrize(
+    "url", ["/v1/prediction/import/LoadImport?force_enable=true", "/v1/measurement/data"]
+)
+def test_an_import_without_a_known_key_answers_400(client: TestClient, url: str) -> None:
+    body = {"start_datetime": "2026-07-01 00:00:00", "loadforecast_power": [1.0, 2.0]}
+    response = client.put(url, json=body)
+    assert response.status_code == 400
+    assert "loadforecast_power" in response.json()["detail"]
+    assert "Allowed keys" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "body, detail",
+    [
+        ({"data": {"2026-07-01T08:00:00": {"unknown_key": 1.0}}}, "unknown_key"),
+        ({"interval": "7 minutes", "loadforecast_power_w": [1.0]}, "does not fit into hour"),
+        ({"interval": "often", "loadforecast_power_w": [1.0]}, "often"),
+        ({"loadforecast_power_w": ["much"]}, "loadforecast_power_w"),
+    ],
+)
+def test_invalid_prediction_import_answers_400(
+    client: TestClient, body: dict[str, Any], detail: str
+) -> None:
+    response = client.put("/v1/prediction/import/LoadImport?force_enable=true", json=body)
+    assert (response.status_code, response.json()["title"]) == (400, "Prediction import failed")
+    assert detail in response.json()["detail"]

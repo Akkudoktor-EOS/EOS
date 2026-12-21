@@ -14,6 +14,7 @@ import json
 import traceback
 from abc import abstractmethod
 from collections.abc import KeysView, MutableMapping
+from contextlib import contextmanager
 from itertools import chain
 from pathlib import Path
 from typing import (
@@ -50,6 +51,7 @@ from akkudoktoreos.core.coreabc import (
     ConfigMixin,
     SingletonMixin,
     StartMixin,
+    get_config,
 )
 from akkudoktoreos.core.databaseabc import (
     UNBOUND_WINDOW,
@@ -64,6 +66,7 @@ from akkudoktoreos.core.pydantic import (
     PydanticBaseModel,
     PydanticDateTimeData,
     PydanticDateTimeDataFrame,
+    naive_input_timezone,
 )
 from akkudoktoreos.core.types import (
     BoundaryMode,
@@ -1939,6 +1942,39 @@ class DataImportMixin(StartMixin):
         @property
         def record_keys_writable(self) -> list[str]: ...
 
+    @staticmethod
+    def _import_timezone() -> str:
+        """Time zone of imported times without an offset: that of the location, never the host's."""
+        return get_config().general.timezone or "UTC"
+
+    @classmethod
+    @contextmanager
+    def _naive_times_of_location(cls) -> Iterator[None]:
+        """Validate times without an offset as local times of the location."""
+        token = naive_input_timezone.set(cls._import_timezone())
+        try:
+            yield
+        finally:
+            naive_input_timezone.reset(token)
+
+    def _raise_no_import_key(self, keys: list[str], key_prefix: str) -> None:
+        """Report data of which nothing can be imported, e.g. due to a misspelled key.
+
+        Args:
+            keys: Keys of the data.
+            key_prefix: Prefix of the keys to import.
+
+        Raises:
+            ValueError: If there are keys.
+        """
+        if not keys:
+            return
+        allowed = sorted(key for key in self.record_keys_writable if key.startswith(key_prefix))
+        raise ValueError(
+            f"No key of the import data can be imported: {', '.join(sorted(keys))}. "
+            f"Allowed keys: {', '.join(allowed)}."
+        )
+
     async def _import_from_dict(
         self,
         import_data: dict,
@@ -1964,12 +2000,15 @@ class DataImportMixin(StartMixin):
             interval (Duration, optional): The fixed time interval if not in dict.
 
         Raises:
-            ValueError: If value lists have different lengths or if datetime conversion fails.
+            ValueError: If value lists have different lengths, if datetime conversion fails or if
+                none of the keys can be imported.
         """
         # Handle datetime and interval from dict or parameters
         if "start_datetime" in import_data:
             try:
-                start_datetime = to_datetime(import_data["start_datetime"])
+                start_datetime = to_datetime(
+                    import_data["start_datetime"], in_timezone=self._import_timezone()
+                )
             except (ValueError, TypeError) as e:
                 raise ValueError(f"Invalid start_datetime in import data: {e}")
 
@@ -2000,6 +2039,10 @@ class DataImportMixin(StartMixin):
         ]
 
         if not valid_keys:
+            self._raise_no_import_key(
+                [key for key in import_data if key not in ("start_datetime", "interval")],
+                key_prefix,
+            )
             return
 
         # Validate all value lists have the same length
@@ -2061,7 +2104,8 @@ class DataImportMixin(StartMixin):
             interval (Duration, optional): The fixed time interval if DataFrame doesn't have datetime index.
 
         Raises:
-            ValueError: If DataFrame structure is invalid or datetime conversion fails.
+            ValueError: If DataFrame structure is invalid, datetime conversion fails or none of the
+                columns can be imported.
         """
         # Validate DataFrame
         if not isinstance(df, pd.DataFrame):
@@ -2070,7 +2114,9 @@ class DataImportMixin(StartMixin):
         # Handle datetime index
         if isinstance(df.index, pd.DatetimeIndex):
             try:
-                index_datetimes = [to_datetime(dt) for dt in df.index]
+                index_datetimes = [
+                    to_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
+                ]
                 has_datetime_index = True
             except (ValueError, TypeError) as e:
                 raise ValueError(f"Invalid datetime index in DataFrame: {e}")
@@ -2090,6 +2136,9 @@ class DataImportMixin(StartMixin):
         ]
 
         if not valid_columns:
+            self._raise_no_import_key(
+                [str(column) for column in df.columns if column != "date_time"], key_prefix
+            )
             return
 
         # For DataFrame, length validation is implicit since all columns have same length
@@ -2183,7 +2232,8 @@ class DataImportMixin(StartMixin):
         # Try pandas dataframe with orient="split"
         import_data: PydanticDateTimeDataFrame | PydanticDateTimeData | dict[str, Any]
         try:
-            import_data = PydanticDateTimeDataFrame.model_validate_json(json_str)
+            with self._naive_times_of_location():
+                import_data = PydanticDateTimeDataFrame.model_validate_json(json_str)
             await self._import_from_dataframe(import_data.to_dataframe())
             return
         except ValidationError as e:
@@ -2197,7 +2247,8 @@ class DataImportMixin(StartMixin):
 
         # Try dictionary with special keys start_datetime and interval
         try:
-            import_data = PydanticDateTimeData.model_validate_json(json_str)
+            with self._naive_times_of_location():
+                import_data = PydanticDateTimeData.model_validate_json(json_str)
             await self._import_from_dict(import_data.to_dict())
             return
         except ValidationError as e:

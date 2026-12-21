@@ -71,8 +71,10 @@ A dictionary with the following structure:
     }
 ```
 
-If `start_datetime` is not provided EOS defaults to the `start_datetime` of the current energy
-management run. If `interval` is not provided EOS defaults to one hour.
+A `start_datetime` without an offset is a local time of the configured location
+(`general.timezone`). If `start_datetime` is not provided EOS defaults to the `start_datetime` of the current energy
+management run. If `interval` is not provided EOS defaults to one hour. Data without any known
+prediction key of the provider are rejected.
 
 #### 2. DateTimeDataFrame
 

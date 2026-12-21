@@ -141,7 +141,7 @@
        "feedintariff": {
            "feedintariffimport": {
                "import_file_path": null,
-               "import_json": "{\"fead_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
+               "import_json": "{\"feed_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
            }
        }
    }

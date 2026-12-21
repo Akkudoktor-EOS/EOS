@@ -2076,7 +2076,15 @@ async def fastapi_prediction_import_provider(
             title="Prediction import failed",
             detail=f"Provider '{provider_id}' does not support data imports.",
         )
-    await provider.import_from_json(json_str=json_str)
+    try:
+        await provider.import_from_json(json_str=json_str)
+    except (TypeError, ValueError, NotImplementedError) as e:
+        # The message of a parser error repeats the whole data, its cause does not.
+        raise EOSProblem(
+            status=400,
+            title="Prediction import failed",
+            detail=str(e.__cause__ or e),
+        ) from e
     provider.update_datetime = to_datetime(in_timezone=_location_timezone())
 
     return Response()
