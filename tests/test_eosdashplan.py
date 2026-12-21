@@ -219,6 +219,20 @@ class TestInstructionCard:
 
         assert f'icon="{icon}"' in card
 
+    @pytest.mark.parametrize("host", ["UTC", "America/New_York"])
+    def test_the_time_is_the_one_of_the_location(
+        self, config_eos: Any, set_other_timezone: Any, host: str
+    ) -> None:
+        """The chart shows the time of the location, too, whatever the time zone of the host is."""
+        set_other_timezone(host)
+        config_eos.merge_settings_from_dict({"general": {"latitude": 52.5, "longitude": 13.4}})
+        instruction = make_plan((to_datetime("2026-12-21T17:00:00Z"), "IDLE")).instructions[0]
+
+        card = to_xml(plan.InstructionCard(instruction, config_eos, None))
+
+        assert "2026-12-21T18:00:00" in card
+        assert "17:00:00" not in card
+
 
 def test_the_plan_page_does_not_print_its_request(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -231,7 +245,10 @@ def test_the_plan_page_does_not_print_its_request(
     monkeypatch.setattr(eosstatus, "eos_config", None)
     monkeypatch.setattr(plan.requests, "get", unreachable)
 
-    with pytest.raises(requests.exceptions.ConnectionError):
-        plan.Plan("localhost", 8503, {"dark": "true"})
+    page = to_xml(plan.Plan("localhost", 8503, {"dark": "true"}))
+
+    # An answer with an error status would not be shown by htmx.
+    assert "Can not retrieve configuration" in page
+    assert "EOS not reachable" in page
 
     assert capsys.readouterr().out == ""

@@ -24,7 +24,9 @@ from akkudoktoreos.server.dash.components import (
     HTMX_INCLUDE,
     ConfigCard,
     ConfigSection,
+    Error,
     Input,
+    UpdateError,
 )
 from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.eosstatus import eos_pvlib_cec_names, eos_server_address
@@ -343,7 +345,7 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
         eos_port (Union[str, int]): The port of the EOS server.
 
     Returns:
-        dict[str, Any]: A dict of configuration data.
+        dict[str, Any]: A dict of configuration data. Empty if EOS does not deliver it.
     """
     server = f"http://{eos_host}:{eos_port}"
 
@@ -360,6 +362,9 @@ def get_config(eos_host: str, eos_port: Union[str, int]) -> dict[str, Any]:
             detail = result.text
         warning_msg = f"Can not retrieve configuration from {server}: {e}, {detail}"
         logger.warning(warning_msg)
+    except requests.exceptions.RequestException as e:
+        config = {}
+        logger.warning(f"Can not retrieve configuration from {server}: {e}")
 
     return config
 
@@ -521,11 +526,14 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
     still the one shown, with the ``ETag`` of the value read, so nothing changed elsewhere
     meanwhile is lost. Otherwise nothing is changed and the card shows the value as it is.
 
+    A text form sends the value it was opened with in ``current`` instead. The check is the same,
+    but the card keeps the submitted text after an error.
+
     Args:
         eos_host (str): The hostname of the EOS server.
         eos_port (Union[str, int]): The port of the EOS server.
         data (dict): Request data with the config name in ``key``, the new value in ``value`` and
-            optionally the value the form showed in ``shown``.
+            optionally the value the form showed in ``shown`` or ``current``.
     """
     key = data["key"]
     value_json_str: str = data.get("value", "")
@@ -543,6 +551,8 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
     if shown_text is not None:
         # The card shows the value as it is after the change, not one built from an old one
         shown_value = ""
+    else:
+        shown_text = data.get("current")
 
     error = None
     config = None
@@ -573,6 +583,8 @@ def config_update(eos_host: str, eos_port: Union[str, int], data: dict) -> None:
         error = f"Can not set {key}: {exc}"
     except requests.exceptions.HTTPError as err:
         error = _update_error(key, server, err, response, value, secret)
+    except requests.exceptions.RequestException as exc:
+        error = _no_answer_error(key, exc)
     _remember_update(key, error, config, shown_value)
 
 
@@ -594,7 +606,7 @@ def changed_group(
         Any: The group with the change. Every other entry stays as it is now.
 
     Raises:
-        ValueError: If the key is missing or the action is unknown.
+        ValueError: If the key is missing or not possible, or the action is unknown.
         EntryChanged: If the entry to delete is not there any more, or the item to delete is no
             longer the one at its index.
     """
@@ -603,6 +615,11 @@ def changed_group(
         if not entry_key:
             raise ValueError("The name of the entry is missing.")
         if action == "add_entry":
+            if "." in entry_key or "/" in entry_key:
+                # Both separate the parts of a configuration name.
+                raise ValueError(
+                    f"The name '{entry_key}' contains a dot or a slash. Choose a name without them."
+                )
             entries[entry_key] = entry
         elif action == "delete_entry":
             if entry_key not in entries:
@@ -680,7 +697,14 @@ def config_entry_change(eos_host: str, eos_port: Union[str, int], data: dict) ->
         error = f"Can not change {key}: {exc}"
     except requests.exceptions.HTTPError as err:
         error = _update_error(key, server, err, response, None, secret)
+    except requests.exceptions.RequestException as exc:
+        error = _no_answer_error(key, exc)
     _remember_update(key, error, config, "")
+
+
+def _no_answer_error(key: str, exc: Exception) -> str:
+    """Message of a configuration change that EOS did not answer: it may be in effect."""
+    return f"EOS did not answer. Check whether {key} was changed: {exc}"
 
 
 def _update_error(
@@ -838,6 +862,20 @@ def Configuration(
 
     # (Re-)read configuration details to be shure we display actual data
     config = get_config(eos_host, eos_port)
+    if not config:
+        # get_config() logs the error and returns nothing
+        latest = config_update_latest.get(str(data.get("key"))) if data else None
+        return Div(
+            Error(
+                tr(
+                    "Can not read the configuration from '{eos_host}': {e}",
+                    eos_host=eos_host,
+                    e="no configuration",
+                )
+            ),
+            UpdateError(str(latest["error"])) if latest and latest["error"] else None,
+            cls="space-y-4",
+        )
 
     # Process configuration data
     config_details = create_config_details(ConfigEOS, config)

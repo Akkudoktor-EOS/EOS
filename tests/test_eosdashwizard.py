@@ -663,7 +663,7 @@ class TestWizardPage:
             8503,
             {"wizard_step": "location", "action": "update", "key": "general.latitude", "value": "1"},
         )
-        assert "Can not read the configuration from" in to_xml(page)
+        assert "Check whether general.latitude was changed" in to_xml(page)
 
     def test_configuration_error_of_the_server(self, eos, monkeypatch):
         """A configuration the server could not give is no empty setup."""

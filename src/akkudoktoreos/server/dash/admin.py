@@ -368,6 +368,12 @@ def AdminConfig(
                             import_file_path=import_file_path,
                             eosdash_hostname=eosdash_hostname,
                         )
+                        + " "
+                        + tr(
+                            "Settings that are not in the file stay as they are, e.g. devices added "
+                            "since the export. Passwords and tokens are not part of an export, enter "
+                            "them again on a new system."
+                        )
                     )
                 except requests.exceptions.HTTPError as e:
                     detail = result.json()["detail"]

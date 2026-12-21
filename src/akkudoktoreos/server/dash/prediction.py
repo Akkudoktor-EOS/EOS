@@ -235,6 +235,10 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
             ),
             cls="text-center",
         )
+    except requests.exceptions.RequestException as err:
+        return Error(
+            tr("Can not retrieve configuration from {value0}: {value1}", value0=server, value1=err)
+        )
     config = result.json()
 
     # ---------------------------------------------------------------------

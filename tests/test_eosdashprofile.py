@@ -139,6 +139,22 @@ class TestSave:
         assert "copy (user)" in html
         assert "Edit &#x27;copy&#x27;" in html or "Edit 'copy'" in html
 
+    @pytest.mark.parametrize("existing", ["mine", "generic-lfp"])
+    def test_save_as_does_not_replace_a_profile(self, rest, existing):
+        get_profile_store().save(
+            "mine", BatteryProfileSettings.model_validate({**generic_lfp(), "battery_model": "Mine"})
+        )
+        html = render(
+            {
+                "action": "save_as",
+                "profile_name": "generic-lfp",
+                "new_name": existing,
+                "document": json.dumps({**generic_lfp(), "battery_model": "Copy"}),
+            }
+        )
+        assert "already exists" in html
+        assert user_profile(existing).battery_model != "Copy"
+
     def test_save_as_without_a_name_is_refused(self, rest):
         html = render(
             {"action": "save_as", "profile_name": "generic-lfp", "document": "{}", "new_name": " "}

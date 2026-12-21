@@ -117,6 +117,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **EOSdash, configuration.** Single values and JSON texts are saved only if they still have the value
+  the page shows, so a page that is out of date no longer changes another plane or removes a new
+  battery. The name of a device can no longer inject a script. New entries with a dot or a slash in the
+  name are refused, because EOSdash cannot edit their fields.
+- **EOSdash without EOS.** Plan, prediction and configuration show a message instead of nothing while
+  EOS does not answer, also if it is unknown whether a change was saved.
+- **EOSdash, plan.** The table shows the times of the location like the chart, not of the host.
+- **EOSdash, profiles and import.** "Save as" no longer replaces an existing profile. The import of a
+  configuration file tells that it keeps settings that are not in the file and has no passwords.
 
 ## 0.4.2
 

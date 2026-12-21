@@ -271,15 +271,57 @@ def Badge(icon: str, text: str, tone: str = "muted") -> Div:
     )
 
 
-def make_config_update_form() -> Callable[[str, str], Grid]:
+def config_element_id(config_name: str) -> str:
+    """Return the prefix of the ids and names of the form elements of a configuration value.
+
+    A configuration name can contain any text, e.g. the name of a device. The prefix is safe in
+    selectors and in JavaScript strings.
+
+    Args:
+        config_name: Dotted config key name.
+
+    Returns:
+        str: Letters, digits, ``-`` and ``_`` only.
+    """
+    return re.sub(
+        r"[^\w-]", lambda match: f"_{ord(match[0]):x}_", config_name.lower().replace(".", "-")
+    )
+
+
+# JSON text of a configuration value that does not exist, see ``create_config_details``.
+UNKNOWN_VALUE = json.dumps("<unknown>")
+
+
+def _shown_value(value: str) -> str:
+    """Return the ``shown`` property of the request of a select form, see ``config_update``."""
+    return "" if value == UNKNOWN_VALUE else f"shown: {json.dumps(value)},"
+
+
+def current_value_input(value: str) -> Any:
+    """Return the hidden input of a text form with the value it shows, see ``config_update``.
+
+    Args:
+        value: The current value of the configuration as JSON text.
+
+    Returns:
+        The hidden input, None if there is no value yet.
+    """
+    return None if value == UNKNOWN_VALUE else Input(value=value, type="hidden", id="current")
+
+
+def make_config_update_form(current: str = UNKNOWN_VALUE) -> Callable[[str, str], Grid]:
     """Factory for a form that sets a single configuration value.
+
+    Args:
+        current: The current value as JSON text. The text of the form can differ from it: after an
+            error it is the rejected value.
 
     Returns:
         A function (config_name: str, value: str) -> Grid
     """
 
     def ConfigUpdateForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         return Grid(
             DivRAligned(P(tr("update"))),
@@ -287,6 +329,7 @@ def make_config_update_form() -> Callable[[str, str], Grid]:
                 Form(
                     Input(value="update", type="hidden", id="action"),
                     Input(value=config_name, type="hidden", id="key"),
+                    current_value_input(current),
                     Input(value=value, type="text", id="value"),
                     hx_put=request_url_for("/eosdash/configuration"),
                     hx_target="#page-content",
@@ -313,7 +356,7 @@ def make_config_update_value_form(
     """
 
     def ConfigUpdateValueForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         return Grid(
             DivRAligned(P(tr("update value"))),
@@ -325,7 +368,8 @@ def make_config_update_value_form(
                     hx_swap="innerHTML",
                     hx_vals=f"""js:{{
                         action: "update",
-                        key: "{config_name}",
+                        key: {json.dumps(config_name)},
+                        {_shown_value(value)}
                         value: document
                             .querySelector("[name='{config_id}_selected_value']")
                             .value
@@ -383,7 +427,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
         current_values = json.loads(value)
         if current_values is None:
             current_values = []
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         return Grid(
             DivRAligned(P(tr("update list"))),
@@ -397,7 +441,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 [...new Set([
@@ -429,7 +473,7 @@ def make_config_update_list_form(available_values: list[str]) -> Callable[[str, 
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 [...new Set([
@@ -474,7 +518,7 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
     """
 
     def ConfigUpdateLazySelectForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
         select_id = f"{config_id}-lazy-select"
         select_name = f"{config_id}_lazy_selected_value"
 
@@ -496,7 +540,8 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
                     hx_swap="innerHTML",
                     hx_vals=f"""js:{{
                         action: "update",
-                        key: "{config_name}",
+                        key: {json.dumps(config_name)},
+                        {_shown_value(value)}
                         value: document.querySelector("#{select_id}").value
                     }}""",
                     hx_include=HTMX_INCLUDE,
@@ -557,7 +602,7 @@ def make_config_update_map_form(
     def ConfigUpdateMapForm(config_name: str, value: str) -> Grid:
         """Creates a card with a form to add/update/delete entries in a map."""
         current_map: dict[str, str] = json.loads(value) or {}
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         return Grid(
             DivRAligned(P(tr("update map"))),
@@ -571,7 +616,7 @@ def make_config_update_map_form(
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 Object.assign(
@@ -625,7 +670,7 @@ def make_config_update_map_form(
                         hx_swap="innerHTML",
                         hx_vals=f"""js:{{
                             action: "update",
-                            key: "{config_name}",
+                            key: {json.dumps(config_name)},
                             shown: {json.dumps(value)},
                             value: JSON.stringify(
                                 Object.fromEntries(
@@ -789,7 +834,7 @@ def make_config_update_time_windows_windows_form(
         return DivHStacked(*pills, cls="flex-wrap gap-1.5 ml-2")
 
     def ConfigUpdateTimeWindowsWindowsForm(config_name: str, value: str) -> Grid:
-        config_id = config_name.lower().replace(".", "-")
+        config_id = config_element_id(config_name)
 
         try:
             parsed = json.loads(value)
@@ -825,7 +870,7 @@ def make_config_update_time_windows_windows_form(
                         hx_target="#page-content",
                         hx_swap="innerHTML",
                         hx_vals=(
-                            f'js:{{ action: "update", key: "{config_name}", '
+                            f'js:{{ action: "update", key: {json.dumps(config_name)}, '
                             f"shown: {json.dumps(value)}, value: {rem_json} }}"
                         ),
                         hx_include=HTMX_INCLUDE,
@@ -855,7 +900,7 @@ def make_config_update_time_windows_windows_form(
                 hx_swap="innerHTML",
                 hx_vals=f"""js:{{
                     action: "update",
-                    key: "{config_name}",
+                    key: {json.dumps(config_name)},
                     shown: {json.dumps(value)},
                     value: (() => {{
                         const start    = document.querySelector("[name='{wid}_start_time']").value.trim();
@@ -1034,7 +1079,7 @@ def make_config_update_time_windows_windows_form(
                 hx_swap="innerHTML",
                 hx_vals=f"""js:{{
                     action: "update",
-                    key: "{config_name}",
+                    key: {json.dumps(config_name)},
                     shown: {json.dumps(value)},
                     value: (() => {{
                         const start    = document.querySelector("[name='{add_wid}_start_time']").value.trim();
@@ -1135,7 +1180,7 @@ def ConfigCard(
         update_open = False
     if not update_form_factory:
         # Default update form
-        update_form = make_config_update_form()(config_name, update_value)
+        update_form = make_config_update_form(value)(config_name, update_value)
     else:
         update_form = update_form_factory(config_name, update_value)
     if deprecated:
@@ -1194,7 +1239,7 @@ def ConfigCard(
             if update_error
             else None,
             # Provide minimal update form on error if complex update_form is used
-            make_config_update_form()(config_name, update_value)
+            make_config_update_form(value)(config_name, update_value)
             if update_error and update_form_factory is not None
             else None,
             cls="space-y-4 gap-4",
