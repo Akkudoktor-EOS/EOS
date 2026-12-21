@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 
 from akkudoktoreos.core.coreabc import get_config
+from akkudoktoreos.core.logging import effective_console_level
 from akkudoktoreos.server.server import (
     validate_ip_or_hostname,
     wait_for_port_free,
@@ -375,7 +376,7 @@ async def supervise_eosdash() -> None:
         "--eos-port",
         str(eos_port),
         "--log_level",
-        str(getattr(config_eos.logging, "console_level", "info")),
+        effective_console_level(config_eos),
         "--access_log",
         "True",
         "--reload",

@@ -154,13 +154,14 @@ stage of the installation provide appropriate IP addresses on startup.
 
      .. code-block:: powershell
 
-        uv run python -m akkudoktoreos.server.eos --host 0.0.0.0 --eosdash-host 0.0.0.0
+        $env:EOS_SERVER__EOSDASH_HOST = "0.0.0.0"
+        uv run python -m akkudoktoreos.server.eos --host 0.0.0.0
 
   .. tab:: Linux
 
      .. code-block:: bash
 
-        uv run python -m akkudoktoreos.server.eos --host 0.0.0.0 --eosdash-host 0.0.0.0
+        EOS_SERVER__EOSDASH_HOST=0.0.0.0 uv run python -m akkudoktoreos.server.eos --host 0.0.0.0
 
 ```
 <!-- pyml enable line-length -->

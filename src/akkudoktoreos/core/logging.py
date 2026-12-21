@@ -68,6 +68,39 @@ console_handler_id = None
 file_handler_id = None
 
 
+def logging_until_configured() -> None:
+    """Log to the console until the configuration names the logging.
+
+    The default handler of Loguru shows the values of variables in tracebacks. While the
+    configuration is loaded, these can be credentials.
+    """
+    logger.remove()
+    logger.add(sys.stderr, backtrace=True, diagnose=False)
+
+
+def effective_console_level(config_eos: Any) -> str:
+    """Return the console log level in use.
+
+    Args:
+        config_eos: The EOS configuration.
+
+    Returns:
+        str: The configured level, else the one of the environment variable
+            ``EOS_LOGGING__LEVEL``, else ``INFO``.
+    """
+    return _known_level(
+        config_eos.logging.console_level or os.getenv("EOS_LOGGING__LEVEL") or "INFO", "console"
+    )
+
+
+def _known_level(level: str, name: str) -> str:
+    """Return the log level, or ``INFO`` if there is no such level."""
+    if level in LOGGING_LEVELS:
+        return level
+    logger.error(f"Invalid {name} log level '{level}' - forced to INFO.")
+    return "INFO"
+
+
 def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any) -> None:
     """Track logging config changes."""
     global console_handler_id, file_handler_id
@@ -75,12 +108,8 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
     if not path.startswith("logging"):
         raise ValueError(f"Logging shall not track '{path}'")
 
-    if not config_eos.logging.console_level:
-        # No value given - check environment value - may also be None
-        config_eos.logging.console_level = os.getenv("EOS_LOGGING__LEVEL")
-    if not config_eos.logging.file_level:
-        # No value given - check environment value - may also be None
-        config_eos.logging.file_level = os.getenv("EOS_LOGGING__LEVEL")
+    # Do not write the levels back: a level of the environment is not saved to the file.
+    file_level = config_eos.logging.file_level or os.getenv("EOS_LOGGING__LEVEL")
 
     # Remove handlers
     if console_handler_id:
@@ -98,29 +127,19 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
 
     # Create handlers with new configuration
     # Always add console handler
-    if config_eos.logging.console_level not in LOGGING_LEVELS:
-        logger.error(
-            f"Invalid console log level '{config_eos.logging.console_level} - forced to INFO'."
-        )
-        config_eos.logging.console_level = "INFO"
-
+    console_level = effective_console_level(config_eos)
     console_handler_id = logger.add(
         sys.stderr,
         enqueue=True,
         backtrace=True,
         diagnose=False,  # Tracebacks must not show variable values, e.g. credentials
-        level=config_eos.logging.console_level,
+        level=console_level,
         # format=_console_format
     )
 
     # Add file handler
-    if config_eos.logging.file_level and config_eos.logging.file_path:
-        if config_eos.logging.file_level not in LOGGING_LEVELS:
-            logger.error(
-                f"Invalid file log level '{config_eos.logging.console_level}' - forced to INFO."
-            )
-            config_eos.logging.file_level = "INFO"
-
+    if file_level and config_eos.logging.file_path:
+        file_level = _known_level(file_level, "file")
         file_handler_id = logger.add(
             sink=config_eos.logging.file_path,
             rotation="100 MB",
@@ -128,7 +147,7 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
             enqueue=True,
             backtrace=True,
             diagnose=False,
-            level=config_eos.logging.file_level,
+            level=file_level,
             serialize=True,  # JSON dict formatting
             # format=_file_format
         )
@@ -142,9 +161,7 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
         pylogger.handlers = [InterceptHandler()]
         pylogger.propagate = False
 
-    logger.info(
-        f"Logger reconfigured - console: {config_eos.logging.console_level}, file: {config_eos.logging.file_level}."
-    )
+    logger.info(f"Logger reconfigured - console: {console_level}, file: {file_level}.")
 
 
 def read_file_log(

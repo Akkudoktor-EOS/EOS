@@ -57,6 +57,23 @@ class TestConfigSecretResponses:
         config_eos.merge_settings_from_dict({"pvforecast": {"homeassistant": {"token": HA_TOKEN}}})
         return TestClient(app), config_eos
 
+    def test_reset_and_revert_report_client_errors(
+        self, settings: tuple[TestClient, ConfigEOS], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An invalid value of a configuration source is named, and nothing changes."""
+        client, config = settings
+        response = client.put(f"{CONFIG}/revert", params={"backup_id": "unknown"})
+        assert (response.status_code, response.json()["title"]) == (
+            404,
+            "Configuration backup not found",
+        )
+
+        monkeypatch.setenv("EOS_PREDICTION__HOURS", "abc")
+        response = client.post(f"{CONFIG}/reset")
+        assert response.status_code == 400
+        assert "prediction.hours" in response.json()["detail"]
+        assert config.pvforecast.homeassistant.token == HA_TOKEN
+
     def test_read_and_save_responses(self, settings: tuple[TestClient, ConfigEOS]) -> None:
         http, config = settings
         for response in (

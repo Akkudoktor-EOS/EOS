@@ -663,7 +663,8 @@ MIGRATION_MAP: Dict[
     "optimization/interval": None,
     "optimization/ev_available_charge_rates_percent": (
         "devices/electric_vehicles/ev0/charge_rates",
-        lambda v: [x / 100 for x in v],
+        # The defaults of 0.1.0 were fractions already, despite the name.
+        lambda v: [x / 100 for x in v] if max(v, default=0) > 1 else v,
     ),
     # pvforecast
     # ==========
@@ -906,6 +907,16 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     )
     if skipped_paths:
         logger.debug(f"Skipped paths: {', '.join(skipped_paths)}")
+    for path in skipped_paths:
+        try:
+            new_config._validate_path_structure(path)
+        except Exception:  # noqa: S112
+            continue  # No setting of this version: nothing is lost
+        # Without the value: it may be a credential.
+        logger.warning(
+            f"The value of '{path}' in the configuration file is not valid any more and was left "
+            "out. Set it again."
+        )
 
     logger.success(f"Configuration successfully migrated to version {__version__}.")
     return new_config

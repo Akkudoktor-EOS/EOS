@@ -63,7 +63,12 @@ from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
 from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
 from akkudoktoreos.core.emsettings import EnergyManagementMode
-from akkudoktoreos.core.logging import logging_track_config, read_file_log
+from akkudoktoreos.core.logging import (
+    effective_console_level,
+    logging_track_config,
+    logging_until_configured,
+    read_file_log,
+)
 from akkudoktoreos.core.pydantic import (
     BaseModel,
     PydanticBaseModel,
@@ -101,6 +106,7 @@ from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
 from akkudoktoreos.server.mdns import MdnsAnnouncement
+from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
@@ -269,6 +275,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if not config_initialized():
         # The worker process of uvicorn's auto-reload (server.reload) imports the
         # app afresh; run_eos() did not run in this process.
+        logging_until_configured()
         setup_eos_config(get_config(init=True))
     # Keep the compiled optimizer functions in the cache folder. run_eos() handed it over to
     # the user, who may not be allowed to write next to the source and may have no home.
@@ -737,10 +744,15 @@ def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
 def fastapi_config_reset_post() -> JSONResponse:
     """Reset the configuration to the EOS configuration file.
 
+    If the file holds an invalid value, the answer is 400 and the configuration stays as it is.
+
     Returns:
         configuration (ConfigEOS): The current configuration after update.
     """
-    get_config().reset_settings()
+    try:
+        get_config().reset_settings()
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
     return _config_response()
 
 
@@ -760,10 +772,17 @@ def fastapi_config_revert_put(
 ) -> JSONResponse:
     """Revert the configuration to a EOS configuration backup.
 
+    The answer is 404 for an unknown backup, and 400 if the backup holds an invalid value.
+
     Returns:
         configuration (ConfigEOS): The current configuration after revert.
     """
-    get_config().revert_settings(backup_id)
+    try:
+        get_config().revert_settings(backup_id)
+    except FileNotFoundError as e:
+        raise EOSProblem(status=404, title="Configuration backup not found", detail=str(e)) from e
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
     return _config_response()
 
 
@@ -3021,10 +3040,14 @@ def run_eos() -> None:
     Returns:
         None
     """
+    logging_until_configured()
     # get_config(init=True) creates the configuration, includes also ARGV args.
     # This should not be done before nor later
     config_eos = get_config(init=True)
     setup_eos_config(config_eos)
+    _, unknown_arguments = cli_parse_args()
+    if unknown_arguments:
+        logger.warning(f"Unknown command line arguments ignored: {' '.join(unknown_arguments)}")
     if config_eos.server.port is None:  # make mypy happy
         raise RuntimeError("server.port is None despite default setup")
 
@@ -3045,11 +3068,7 @@ def run_eos() -> None:
 
     # Normalize log_level to uvicorn log level
     VALID_UVICORN_LEVELS = {"critical", "error", "warning", "info", "debug", "trace"}
-    uv_log_level: Optional[str] = config_eos.logging.console_level
-    if uv_log_level is None:
-        uv_log_level = "critical"  # effectively disables logging
-    else:
-        uv_log_level = uv_log_level.lower()
+    uv_log_level = effective_console_level(config_eos).lower()
     if uv_log_level == "none":
         uv_log_level = "critical"  # effectively disables logging
     elif uv_log_level not in VALID_UVICORN_LEVELS:

@@ -1299,7 +1299,7 @@
           "config"
         ],
         "summary": "Fastapi Config Reset Post",
-        "description": "Reset the configuration to the EOS configuration file.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after update.",
+        "description": "Reset the configuration to the EOS configuration file.\n\nIf the file holds an invalid value, the answer is 400 and the configuration stays as it is.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after update.",
         "operationId": "fastapi_config_reset_post_v1_config_reset_post",
         "responses": {
           "200": {
@@ -1348,7 +1348,7 @@
           "config"
         ],
         "summary": "Fastapi Config Revert Put",
-        "description": "Revert the configuration to a EOS configuration backup.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after revert.",
+        "description": "Revert the configuration to a EOS configuration backup.\n\nThe answer is 404 for an unknown backup, and 400 if the backup holds an invalid value.\n\nReturns:\n    configuration (ConfigEOS): The current configuration after revert.",
         "operationId": "fastapi_config_revert_put_v1_config_revert_put",
         "parameters": [
           {

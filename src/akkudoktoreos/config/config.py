@@ -45,6 +45,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import to_jsonable_python
 
 # settings
 from akkudoktoreos.adapter.adapter import AdapterCommonSettings
@@ -1019,6 +1020,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     # Why the configuration file could not be loaded, None if it was loaded. The automatic save
     # never replaces such a file by the default configuration EOS falls back to.
     _config_file_load_error: ClassVar[Optional[str]] = None
+    # Why the settings of the configuration file are left out, see _build_settings().
+    _rejected_file_error: ClassVar[Optional[str]] = None
     # Why EOS must not plan, see planning_block().
     _planning_block: ClassVar[Optional[str]] = None
     _config_autosave: ClassVar[str] = ""
@@ -1290,6 +1293,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             settings = {}
             try:
+                if cls._rejected_file_error is not None:
+                    cls._planning_block = (
+                        "The configuration file holds an invalid value, see the log. EOS does "
+                        "not plan and keeps the file. Correct the file and restart EOS."
+                    )
+                    raise ValueError(cls._rejected_file_error)
                 # They may name another site, which the device times in the file refer to.
                 overrides = [lazy_env_settings(), lazy_dotenv_settings()]
                 backup_file = config_file.with_suffix(f".{to_datetime(as_string='YYYYMMDDHHmmss')}")
@@ -1475,9 +1484,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         planning_block = ConfigEOS._planning_block
         load_error = ConfigEOS._config_file_load_error
         source_settings = ConfigEOS._source_settings
+        tracked_values = self._tracked_values()
         ConfigEOS._source_settings = dict(source_settings)
         try:
-            SettingsEOSDefaults.__init__(self, *args, **kwargs)
+            self._build_settings(*args, **kwargs)
         except Exception:
             # The previous settings stay in use, and so does what saving them depends on.
             ConfigEOS._planning_block = planning_block or ConfigEOS._planning_block
@@ -1492,6 +1502,48 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         # the battery profile lookups. Only do it if trace logging is enabled.
         logger.opt(lazy=True).trace("Config setup:\n{config}", config=self._settings_for_log)
         self._log_device_profile_problems()
+        for path, value in self._tracked_values().items():
+            if path in tracked_values and value != tracked_values[path]:
+                self._report_tracked_value(path, tracked_values[path], self.get_nested_value(path))
+
+    def _tracked_values(self) -> dict[str, Any]:
+        """Return the current values somebody tracks as plain data, see `track_nested_value`."""
+        if not hasattr(self, "_initialized"):
+            return {}
+        return {
+            path: to_jsonable_python(self.get_nested_value(path)) for path in self._tracked_paths()
+        }
+
+    def _build_settings(self, *args: Any, **kwargs: Any) -> None:
+        """Build the settings from all sources.
+
+        At the start of EOS, a configuration file with an invalid value is treated like a file that
+        cannot be read: EOS reports the error and runs without the settings of the file. It does not
+        plan, as the limits of the devices are missing. Later on, the settings in use are better
+        than none, so the error is raised.
+
+        Raises:
+            ValidationError: If the settings are not valid.
+        """
+        fall_back = (
+            not hasattr(self, "_initialized") or ConfigEOS._config_file_load_error is not None
+        )
+        try:
+            SettingsEOSDefaults.__init__(self, *args, **kwargs)
+        except ValidationError as error:
+            if not fall_back or ConfigEOS._config_file_load_error is not None:
+                raise  # The settings of the file are not the reason, they are not in use
+            # Without the values: one may be a credential.
+            ConfigEOS._rejected_file_error = "; ".join(
+                f"{'.'.join(map(str, detail['loc']))}: {detail['msg']}"
+                for detail in error.errors(include_input=False, include_context=False)
+            )
+            try:
+                SettingsEOSDefaults.__init__(self, *args, **kwargs)
+            except ValidationError:
+                raise error
+            finally:
+                ConfigEOS._rejected_file_error = None
 
     def _settings_for_log(self) -> str:
         """Return the settings as JSON, without the values of credentials."""
@@ -1883,7 +1935,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             None: The method does not return a value.
 
         Raises:
-            ValueError: If the backup file cannot be found at the constructed path.
+            FileNotFoundError: If the backup file cannot be found at the constructed path.
             json.JSONDecodeError: If the backup file exists but contains invalid JSON.
             TypeError: If the unpacked backup data fails to match the signature
                 required by ``self._setup()``.
@@ -1897,7 +1949,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if not backup_file_path.exists():
             error_msg = f"Configuration backup `{backup_id}` not found."
             logger.error(error_msg)
-            raise ValueError(error_msg)
+            raise FileNotFoundError(error_msg)
 
         with backup_file_path.open("r", encoding="utf-8") as f:
             backup_data: dict[str, Any] = json.load(f)
@@ -2076,6 +2128,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             config_dirs.append(config_dir)
         else:
             logger.info(f"User config dir: '{config_dir}' does not exist.")
+            # EOS creates it with the configuration file, unless the user has no home directory.
+            existing = next(parent for parent in config_dir.parents if parent.exists())
+            if os.access(existing, os.W_OK):
+                config_dirs.append(config_dir)
 
         # 5. Current working directory
         config_dir = Path.cwd()
@@ -2282,6 +2338,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             )
         write_config_file(config_file_path, config_json)
         ConfigEOS._config_file_load_error = None
+        ConfigEOS._config_autosave = config_json
         logger.info(f"Saved configuration to '{config_file_path}'.")
 
     @_one_at_a_time
@@ -2300,7 +2357,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         config_str = self.to_config_json()
         if config_str != ConfigEOS._config_autosave:
             self.to_config_file()
-            ConfigEOS._config_autosave = config_str
 
     def update(self) -> None:
         """Updates all configuration fields.

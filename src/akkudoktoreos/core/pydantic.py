@@ -394,6 +394,20 @@ class PydanticModelNestedValueMixin:
         # Proceed with core logic
         self._set_nested_value(path, value)
 
+        self._report_tracked_value(path, old_value, value)
+
+    def _tracked_paths(self) -> list[str]:
+        """Return the paths with a callback, see `track_nested_value`."""
+        return list(get_private_attr(self, "nested_value_callbacks", dict()))
+
+    def _report_tracked_value(self, path: str, old_value: Any, value: Any) -> None:
+        """Trigger the callbacks for a value that was set.
+
+        Args:
+            path (str): '/'-separated path of the value.
+            old_value (Any): The value before.
+            value (Any): The value now.
+        """
         # Trigger all callbacks whose path is a prefix of set path
         triggered = set()
         nested_value_callbacks = get_private_attr(self, "nested_value_callbacks", dict())

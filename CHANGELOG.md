@@ -117,6 +117,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Invalid value in the configuration file.** EOS no longer stops at the start. As with a syntax
+  error, it names the setting in the log, runs with the default configuration and keeps the file. It
+  does not plan until the file is corrected.
+  `POST /v1/config/reset` and `PUT /v1/config/revert` answer 400 with the setting instead of 500,
+  and 404 for an unknown backup.
+- **Migration.** The default charge rates of a 0.1.0 configuration stay as they are instead of being
+  divided by 100. Settings the new version refuses are named as warnings in the log.
+- **Host names** in `server.host`, `server.eosdash_host` and `adapter.nodered.host` are no longer
+  resolved when the configuration is checked, so an outage of the name service neither stops the
+  start nor blocks other changes.
+- **Logging.** A log level set with `PUT /v1/config`, a reset or a revert takes effect at once.
+  `EOS_LOGGING__LEVEL` is no longer written to the configuration file. A failed migration no longer
+  shows variable values, e.g. a token, in the log.
+- **Command line and environment.** `--log-level` works as documented, `EOS_SERVER__RELOAD` has an
+  effect, and EOS warns about unknown options such as `--eosdash-host`.
+- **First start.** Without `EOS_DIR` and `EOS_CONFIG_DIR`, the new configuration file goes to the
+  documented user directory instead of the working directory. An existing file is still found.
+- **Automatic save.** A setting changed back after an explicit save is saved again.
 
 ## 0.4.2
 

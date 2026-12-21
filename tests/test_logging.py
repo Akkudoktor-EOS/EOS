@@ -13,10 +13,13 @@ from loguru import logger
 from akkudoktoreos.core.logging import (
     InterceptHandler,
     _iter_lines_reverse,
+    effective_console_level,
     logging_track_config,
+    logging_until_configured,
     read_file_log,
 )
 from akkudoktoreos.server import eos
+from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 # -----------------------------
@@ -67,6 +70,59 @@ class TestCredentialsInLogs:
 
         assert add.call_args_list
         assert all(call.kwargs["diagnose"] is False for call in add.call_args_list)
+
+    def test_no_variable_values_while_the_configuration_loads(self, capsys):
+        """A failed migration must not show the token next to its traceback."""
+        logging_until_configured()
+        token = "key-" + str(12345)
+        try:
+            raise ValueError(len(token) * "x")
+        except ValueError:
+            logger.exception("Migration failed")
+        output = capsys.readouterr().err
+        assert "Migration failed" in output
+        assert "key-12345" not in output
+
+
+class TestLoggingLevels:
+    @pytest.fixture(autouse=True)
+    def handlers(self):
+        yield
+        logger.remove()
+
+    def test_environment_level_is_not_saved(self, config_eos, monkeypatch):
+        """A level that only comes from the environment stays out of the configuration."""
+        monkeypatch.setenv("EOS_LOGGING__LEVEL", "DEBUG")
+        logging_track_config(config_eos, "logging", None, None)
+
+        assert effective_console_level(config_eos) == "DEBUG"
+        assert config_eos.logging.console_level is None
+        assert config_eos.logging.file_level is None
+
+    def test_every_way_to_set_the_level_takes_effect(self, config_eos):
+        """A merge and a reset report the change like a single value."""
+        levels = []
+        config_eos.track_nested_value(
+            "/logging", lambda config, *_: levels.append(config.logging.console_level)
+        )
+
+        config_eos.merge_settings_from_dict({"logging": {"console_level": "ERROR"}})
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 72}})
+        config_eos.reset_settings()
+
+        assert levels == ["ERROR", None]
+
+
+class TestCommandLine:
+    @pytest.mark.parametrize("option", ["--log_level", "--log-level"])
+    def test_log_level(self, option):
+        assert cli_parse_args([option, "DEBUG"])[0].log_level == "DEBUG"
+
+    def test_reload_is_taken_from_the_configuration(self, config_eos, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["eos"])
+        monkeypatch.setenv("EOS_SERVER__RELOAD", "true")
+        config_eos.reset_settings()
+        assert config_eos.server.reload is True
 
 
 # -----------------------------

@@ -222,7 +222,8 @@ Restart EOS with your existing service or launcher. For a manual LAN start
 from the checkout, using the same configuration environment as before:
 
 ```bash
-uv run python -m akkudoktoreos.server.eos --host 0.0.0.0 --eosdash-host 0.0.0.0
+export EOS_SERVER__EOSDASH_HOST=0.0.0.0
+uv run python -m akkudoktoreos.server.eos --host 0.0.0.0
 ```
 
 Retain your existing port options if customized. Check the adaptive `status`

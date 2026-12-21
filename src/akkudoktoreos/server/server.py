@@ -66,11 +66,17 @@ def validate_ip_or_hostname(value: str) -> str:
     is a valid hostname according to RFC 1123, which allows domain names consisting
     of alphanumeric characters and hyphens, with specific length and structure rules.
 
+    A hostname is not resolved: an outage of the name service must not make the configuration
+    invalid. An unknown host shows when it is used.
+
     Args:
         value (str): The input string to validate.
 
     Returns:
         IP address: Valid IP address or hostname.
+
+    Raises:
+        ValueError: If the string is neither.
     """
     try:
         ipaddress.ip_address(value)
@@ -85,12 +91,10 @@ def validate_ip_or_hostname(value: str) -> str:
         r"^(?=.{1,253}$)(?!-)[A-Z\d-]{1,63}(?<!-)" r"(?:\.(?!-)[A-Z\d-]{1,63}(?<!-))*\.?$",
         re.IGNORECASE,
     )
-    if not bool(hostname_regex.fullmatch(value)):
+    # A name whose last label is a number is a mistyped IP address, e.g. "192.0.2.300".
+    last_label = value.rstrip(".").rpartition(".")[2]
+    if not hostname_regex.fullmatch(value) or last_label.isdigit():
         raise ValueError(f"Not a valid hostname: {value}")
-
-    ip = socket.gethostbyname(value)
-    if ip is None:
-        raise ValueError(f"Unknown host: {value}")
 
     return value
 
