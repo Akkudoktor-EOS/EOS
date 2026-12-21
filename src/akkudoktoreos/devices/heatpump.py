@@ -774,6 +774,43 @@ def evaluate_heat_pump(
     )
 
 
+def outside_operating_range(profile: HeatPumpProfile, source_temperature_c: float) -> bool:
+    """Return whether the declared operating range forbids running at a source temperature."""
+    lowest = profile.minimum_operating_outdoor_temperature_c
+    highest = profile.maximum_operating_outdoor_temperature_c
+    return (lowest is not None and source_temperature_c < lowest) or (
+        highest is not None and source_temperature_c > highest
+    )
+
+
+def describe_rated_temperatures(profile: HeatPumpProfile) -> str:
+    """Return the temperatures a profile has performance data for, as text for a message."""
+    maps: list[dict[float, set[float]]] = []
+    for points in (
+        (profile.operating_points,)
+        if profile.operating_points
+        else (
+            profile.thermal_max_points,
+            profile.cop_points,
+        )
+    ):
+        slices: dict[float, set[float]] = {}
+        for point in points:
+            slices.setdefault(point.delivery_temperature_c, set()).add(point.outdoor_temperature_c)
+        maps.append(slices)
+    exact = bool(profile.operating_points) and profile.operating_point_interpolation == "exact"
+    parts = []
+    for delivery in sorted(set.intersection(*(set(slices) for slices in maps))):
+        if exact:
+            text = "only exactly " + ", ".join(f"{t:g}" for t in sorted(maps[0][delivery]))
+        else:
+            low = max(min(slices[delivery]) for slices in maps)
+            high = min(max(slices[delivery]) for slices in maps)
+            text = f"{low:g} to {high:g}"
+        parts.append(f"{text} C outdoor or source temperature at {delivery:g} C delivery")
+    return "; ".join(parts) or "no common delivery temperature of the maps"
+
+
 def get_heat_pump_operating_points(
     profile: HeatPumpProfile,
     weather: WeatherDataRecord,
@@ -792,13 +829,7 @@ def get_heat_pump_operating_points(
     """
     outdoor = _source_temperature(profile, weather, source_temperature_c)
     delivery = _finite(delivery_temperature_c, "Delivery temperature")
-    if (
-        profile.minimum_operating_outdoor_temperature_c is not None
-        and outdoor < profile.minimum_operating_outdoor_temperature_c
-    ) or (
-        profile.maximum_operating_outdoor_temperature_c is not None
-        and outdoor > profile.maximum_operating_outdoor_temperature_c
-    ):
+    if outside_operating_range(profile, outdoor):
         return ()
     exact = tuple(
         sorted(

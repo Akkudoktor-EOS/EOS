@@ -243,6 +243,20 @@ vehicles and appliances are planned anyway, the log carries a warning, and the s
 `warnings` entry with the code `thermal_not_planned`, the heat source ids and the cause. Water and
 buffer distributions are not supported yet.
 
+The performance data must cover the outdoor (or source) temperature and the delivery temperature of
+every slot of the control horizon. EOS does not extend them beyond their edges. If a slot is outside,
+the heat pump is left out of the plan with the warning `thermal_not_planned`, which names the slot
+and the covered temperatures. The packaged presets cover little:
+
+| Preset | Delivery temperature | Outdoor temperature |
+|---|---|---|
+| `vaillant_105`, `viessmann_250A` | 35 °C | 2 to 7 °C |
+| `panasonic_vz12ske` | 20 °C (room air) | only exactly -35, -25, -15, -10, -7, 2, 7 and 12 °C |
+| All others | 35 °C | -7 to 7 °C |
+
+A heating curve rarely gives exactly 35 °C. For a whole heating season use a `custom_profile` with
+the data sheet values of the heat pump at the temperatures of your site.
+
 #### Defrost: `frost_physics`
 
 An air-source heat pump frosts up in cold, humid air and has to defrost. With
