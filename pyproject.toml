@@ -28,7 +28,7 @@ dependencies = [
     "python-fasthtml==0.15.5",
     "MonsterUI==1.0.48",
     "markdown-it-py==4.3.0",
-    "mdit-py-plugins==0.7.0",
+    "mdit-py-plugins==0.8.0",
     "bokeh==3.9.2",
     "uvicorn==0.58.0",
     "scipy==1.17.1",
