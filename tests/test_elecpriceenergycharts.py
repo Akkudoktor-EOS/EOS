@@ -19,6 +19,7 @@ from akkudoktoreos.prediction.elecpriceenergycharts import (
     ElecPriceEnergyCharts,
     EnergyChartsElecPrice,
 )
+from akkudoktoreos.prediction.feedintariffenergycharts import FeedInTariffEnergyCharts
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 DIR_TESTDATA = Path(__file__).absolute().parent.joinpath("testdata")
@@ -1002,3 +1003,52 @@ class TestExtrapolationHistory:
         history = predict.call_args.args[0]
         assert len(history) == 48
         assert history[-1] == pytest.approx(77.0 / 1_000_000)
+
+
+class TestSourceDoesNotAnswer:
+    """Every attempt may block a run for minutes."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "provider_class, key",
+        [
+            (ElecPriceEnergyCharts, "elecprice_marketprice_raw_wh"),
+            (FeedInTariffEnergyCharts, "feed_in_tariff_raw_wh"),
+        ],
+    )
+    async def test_requests_pause_after_a_timeout(self, config_eos, provider_class, key):
+        start = to_datetime(in_timezone="Europe/Berlin").start_of("hour")
+        get_ems().set_start_datetime(start)
+        provider = provider_class()
+        provider._db_reset_state()
+        provider._held_market = provider._requested_market = None
+        provider._request_paused_until = None
+        await provider.key_from_series(
+            key, pd.Series(0.0001, index=[start.subtract(hours=hour) for hour in range(400, 0, -1)])
+        )
+        provider.highest_orig_datetime = start.subtract(hours=1)
+
+        async def requested(error, **kwargs):
+            with (
+                patch.object(provider, "_request_forecast", side_effect=error) as request,
+                patch.object(
+                    provider_class, "_predict_ets", side_effect=lambda h, **kw: np.zeros(kw["hours"])
+                ),
+            ):
+                await provider.update_data(force_enable=True, **kwargs)
+            return request.call_count == 1
+
+        timeout = requests.exceptions.ReadTimeout("boom")
+        # An error that comes at once does not pause the requests.
+        assert await requested(ValueError("schema"))
+        assert await requested(timeout)
+        assert not await requested(timeout)
+        assert await requested(timeout, force_update=True)
+        assert not await requested(timeout)
+        provider._request_paused_until = to_datetime().subtract(seconds=1)
+        assert await requested(timeout)
+        # Without prices there is nothing to plan with.
+        provider.highest_orig_datetime = None
+        with pytest.raises(requests.exceptions.ReadTimeout):
+            await requested(timeout)
+        provider._request_paused_until = None

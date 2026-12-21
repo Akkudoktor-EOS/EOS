@@ -371,6 +371,18 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
         else:
             needs_update = True
 
+        if (
+            needs_update
+            and not force_update
+            and self.highest_orig_datetime
+            and self._requests_paused()
+        ):
+            logger.info(
+                "FeedInTariffEnergyCharts: the source did not answer, next request not before {}",
+                self._request_paused_until,
+            )
+            needs_update = False
+
         if needs_update:
             logger.info(
                 "Update FeedInTariffEnergyCharts is needed, last in history: {}, "
@@ -385,6 +397,7 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
                 as_string="YYYY-MM-DD",
             )
             # Get Energy-Charts electricity price data
+            self._request_paused_until = None
             try:
                 energy_charts_data = await self._run_request(
                     self._request_forecast,
@@ -406,6 +419,7 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
             except Exception as exc:
                 if self.highest_orig_datetime is None:
                     raise
+                self._pause_requests(exc)
                 logger.warning(
                     "Energy-Charts feed-in tariff update failed ({}); keeping "
                     "existing history until {} and extrapolating the remaining "

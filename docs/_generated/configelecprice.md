@@ -249,8 +249,8 @@ price applicable during that interval.
                    "windows": [
                        {
                            "start_time": "00:00:00.000000",
-                           "duration": "8 hours",
-                           "end_time": null,
+                           "duration": "PT0S",
+                           "end_time": "08:00:00.000000",
                            "day_of_week": null,
                            "date": null,
                            "month": null,
@@ -259,8 +259,8 @@ price applicable during that interval.
                        },
                        {
                            "start_time": "08:00:00.000000",
-                           "duration": "16 hours",
-                           "end_time": null,
+                           "duration": "PT0S",
+                           "end_time": "00:00:00.000000",
                            "day_of_week": null,
                            "date": null,
                            "month": null,

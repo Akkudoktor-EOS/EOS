@@ -1,14 +1,21 @@
 """Tests for the native quarter-hour Tibber feed-in tariff provider."""
 
 import json
+import threading
 from typing import Any
 from unittest.mock import Mock, patch
 
+import numpy as np
+import pandas as pd
 import pytest
 import pytest_asyncio
+import requests
 
 from akkudoktoreos.core.coreabc import get_ems
-from akkudoktoreos.prediction.elecpricetibber import TibberGraphQLResponse
+from akkudoktoreos.prediction.elecpricetibber import (
+    ElecPriceTibber,
+    TibberGraphQLResponse,
+)
 from akkudoktoreos.prediction.feedintarifftibber import FeedInTariffTibber
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
@@ -168,3 +175,35 @@ class TestFeedInTariffTibber:
         assert raw.iloc[:8].tolist() == pytest.approx([(0.10 + i / 100) / 1000 for i in range(8)])
         assert gross.index.equals(raw.index)
         assert gross.to_numpy() == pytest.approx(raw.to_numpy() * 0.9 - 0.01 / 1000)
+
+
+class TestOutage:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("outage_hours", [0, 5, 30])
+    async def test_forecast_reaches_the_end_of_the_horizon(self, provider, outage_hours):
+        """The forecast starts at the last known price, also if that is before the start."""
+        provider.config.prediction.hours = 48
+        start = to_datetime("2026-01-15T00:00:00", in_timezone="Europe/Berlin")
+        await provider.key_from_series(
+            "feed_in_tariff_raw_wh",
+            pd.Series(0.0001, index=[start.subtract(minutes=15 * i) for i in range(288, -1, -1)]),
+        )
+        provider.highest_orig_datetime = start
+        start = get_ems().set_start_datetime(start.add(hours=outage_hours))
+        threads = []
+
+        def predict(history, slots, slots_per_hour):
+            threads.append(threading.get_ident())
+            return np.full(slots, 0.0002)
+
+        with (
+            patch.object(
+                provider, "_request_forecast", side_effect=requests.exceptions.ReadTimeout("boom")
+            ),
+            patch.object(ElecPriceTibber, "_predict_missing_prices", side_effect=predict),
+        ):
+            await provider.update_data()
+
+        series = await provider.key_to_raw_series("feed_in_tariff_raw_wh")
+        assert to_datetime(series.index.max()) == start.add(hours=48).subtract(minutes=15)
+        assert threads and threading.get_ident() not in threads

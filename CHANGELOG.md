@@ -118,6 +118,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
 
+- **Feed-in tariff during an outage of the source.** `FeedInTariffAkkudoktor` and
+  `FeedInTariffTibber` extrapolate up to the end of the forecast horizon however old the last
+  known price is. Before, the planning failed with "Missing or invalid feed-in tariff within the
+  control horizon" after about a day without an answer.
+- **Fixed prices on the days of the clock change.** The examples for fixed prices and fees, and
+  the settings migrated from an older version, define their windows by `end_time`. With `duration`
+  the price was 0 for an hour on the day the clocks go back. `ElecPriceFixed` now warns about
+  slots without a window. If your windows have a `duration`, replace it by an `end_time`.
+- **Price source that does not answer.** `ElecPriceEnergyCharts`, `ElecPriceSMARD`,
+  `ElecPriceResidualLoad` and `FeedInTariffEnergyCharts` wait 15 minutes after a timeout before
+  they request again, and plan with the prices they have. Before, every run waited for minutes.
+- **REST API during the price extrapolation.** The Akkudoktor and Tibber price providers no longer
+  block other requests while they extrapolate, nor does `ElecPriceResidualLoad` on its first run.
+- **Residual-load model during the monthly training.** The model of the previous month stays in use
+  until the new one is complete.
+
 ## 0.4.2
 
 ### Features

@@ -270,6 +270,13 @@ class TestPredictionProvider:
         )
 
 
+@pytest.mark.parametrize("historic_hours, expected", [(None, 48), (72, 72)])
+def test_db_initial_time_window(config_eos, historic_hours, expected):
+    config_eos.prediction.hours = 48
+    config_eos.prediction.historic_hours = historic_hours
+    assert DerivedPredictionProvider().db_initial_time_window() == to_duration(f"{expected} hours")
+
+
 @pytest.mark.asyncio
 class TestPredictionContainer:
     # Fixture and helpers

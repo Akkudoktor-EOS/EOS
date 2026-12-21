@@ -612,7 +612,7 @@ MIGRATION_MAP: Dict[
         "feedintariff/feedintarifffixed/feed_in_tariff_amt_kwh",
         lambda v: {
             "windows": [
-                {"start_time": "00:00", "duration": "24 hours", "value": float(v)},
+                {"start_time": "00:00", "end_time": "00:00", "value": float(v)},
             ],
         },
     ),
@@ -620,7 +620,7 @@ MIGRATION_MAP: Dict[
         "feedintariff/feedintarifffixed/feed_in_tariff_amt_kwh",
         lambda v: {
             "windows": [
-                {"start_time": "00:00", "duration": "24 hours", "value": float(v)},
+                {"start_time": "00:00", "end_time": "00:00", "value": float(v)},
             ],
         },
     ),

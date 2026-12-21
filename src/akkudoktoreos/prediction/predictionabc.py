@@ -361,7 +361,9 @@ class PredictionProvider(
             The initial loading time window as a Duration, or ``None`` to indicate
             that no initial window constraint should be applied.
         """
-        hours = max(self.config.prediction.hours, self.config.prediction_historic_hours, 24)
+        hours = max(
+            self.config.prediction.hours or 0, self.config.prediction.historic_hours or 0, 24
+        )
         return to_duration(hours * 3600)
 
     async def update_data(

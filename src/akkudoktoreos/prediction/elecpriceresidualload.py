@@ -101,6 +101,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
             }
         except (requests.RequestException, ValueError) as exc:
             logger.warning("ElecPriceResidualLoad: Energy-Charts fallback failed ({})", exc)
+            self._pause_requests(exc)
             if smard_error is not None:
                 raise smard_error from exc
             if smard is None:
@@ -209,7 +210,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
         model_day = known_day - to_duration((1, 0, 0, 0))
         now_local = pd.Timestamp(to_datetime(in_timezone=self.config.general.timezone))
         engine = get_engine(self._engine_folder())
-        core.preload()
+        await asyncio.to_thread(core.preload)
         outcome, reason = await asyncio.to_thread(
             engine.forecast, model_day, hourly, now_local.date()
         )

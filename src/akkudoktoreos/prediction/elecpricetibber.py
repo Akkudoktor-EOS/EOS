@@ -1,5 +1,6 @@
 """Retrieves and processes electricity price forecast data from Tibber."""
 
+from asyncio import to_thread
 from typing import Any, List, Optional, Union
 
 import numpy as np
@@ -440,8 +441,8 @@ class ElecPriceTibber(ElecPriceProvider):
             len(history),
             needed_slots,
         )
-        prediction = self._predict_missing_prices(
-            history, slots=needed_slots, slots_per_hour=slots_per_hour
+        prediction = await to_thread(
+            self._predict_missing_prices, history, slots=needed_slots, slots_per_hour=slots_per_hour
         )
 
         prediction_series = pd.Series(

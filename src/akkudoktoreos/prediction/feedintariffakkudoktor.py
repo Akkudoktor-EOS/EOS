@@ -1,6 +1,7 @@
 """Provide feed-in tariff data from Akkudoktor market prices."""
 
 import time
+from asyncio import to_thread
 from datetime import datetime
 from typing import Optional
 
@@ -130,10 +131,12 @@ class FeedInTariffAkkudoktor(FeedInTariffProvider):
             ),
             dtype=np.float64,
         )
+        # Negative after an outage: the forecast also has to bridge the hours between the last
+        # known price and the start.
         covered_hours = (
             int((self.highest_orig_datetime - self.ems_start_datetime).total_seconds() // 3600) + 1
         )
-        needed_hours = self.config.prediction.hours - max(covered_hours, 0)
+        needed_hours = self.config.prediction.hours - covered_hours
         if needed_hours <= 0:
             await self._store_gross_series(
                 start_datetime=gross_start_datetime,
@@ -141,7 +144,7 @@ class FeedInTariffAkkudoktor(FeedInTariffProvider):
             )
             return
 
-        prediction = self._predict(history, needed_hours)
+        prediction = await to_thread(self._predict, history, needed_hours)
 
         prediction_series = pd.Series(
             data=prediction,

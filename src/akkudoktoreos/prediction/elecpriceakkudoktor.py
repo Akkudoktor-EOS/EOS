@@ -6,6 +6,7 @@ humidity, cloud cover, and solar irradiance. The data is mapped to the `ElecPric
 format, enabling consistent access to forecasted and historical electricity price attributes.
 """
 
+from asyncio import to_thread
 from typing import Any, List, Optional, Union
 
 import pandas as pd
@@ -205,7 +206,7 @@ class ElecPriceAkkudoktor(ElecPriceProvider):
             )
             return
 
-        prediction = self._predict(history, needed_hours)
+        prediction = await to_thread(self._predict, history, needed_hours)
 
         # write predictions into the records, update if exist.
         prediction_series = pd.Series(

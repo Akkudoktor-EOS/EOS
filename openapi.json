@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612200919880708"
+    "version": "v0.4.2.dev2612212384451488"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -8715,12 +8715,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8735,7 +8735,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8750,12 +8750,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8770,7 +8770,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8792,12 +8792,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8812,7 +8812,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8827,12 +8827,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8847,7 +8847,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -9036,12 +9036,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.34
                   }
@@ -9063,12 +9063,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.34
                   }
@@ -10033,12 +10033,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.028
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.034
                   }
@@ -10060,12 +10060,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.028
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.034
                   }

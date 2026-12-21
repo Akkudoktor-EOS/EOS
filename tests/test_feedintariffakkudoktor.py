@@ -1,9 +1,13 @@
 import asyncio
 import json
+import threading
 from unittest.mock import Mock, patch
 
+import numpy as np
+import pandas as pd
 import pytest
 import pytest_asyncio
+import requests
 
 from akkudoktoreos.core.coreabc import get_ems
 from akkudoktoreos.prediction.elecpriceakkudoktor import AkkudoktorElecPrice
@@ -118,3 +122,37 @@ class TestFeedInTariffAkkudokor:
         assert raw.tolist() == pytest.approx([0.0001, 0.0002])
         # Hourly prices get the fees of every quarter-hour.
         assert gross.to_numpy() == pytest.approx(raw.to_numpy().repeat(4) * 0.9 - 0.01 / 1000)
+
+
+class TestOutage:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("outage_hours", [0, 5, 30])
+    async def test_forecast_reaches_the_end_of_the_horizon(self, provider, outage_hours):
+        """The forecast starts at the last known price, also if that is before the start."""
+        provider.config.prediction.hours = 48
+        start = to_datetime("2026-01-15T00:00:00", in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(start)
+        await provider.key_from_series(
+            "feed_in_tariff_raw_wh",
+            pd.Series(0.0001, index=[start.subtract(hours=hour) for hour in range(72, -1, -1)]),
+        )
+        provider.highest_orig_datetime = start
+        start = get_ems().set_start_datetime(start.add(hours=outage_hours))
+        threads = []
+
+        def predict(history, hours):
+            threads.append(threading.get_ident())
+            return np.full(hours, 0.0002)
+
+        with (
+            patch.object(
+                provider, "_request_forecast", side_effect=requests.exceptions.ReadTimeout("boom")
+            ),
+            patch.object(FeedInTariffAkkudoktor, "_predict", side_effect=predict),
+        ):
+            await provider.update_data()
+
+        series = await provider.key_to_raw_series("feed_in_tariff_raw_wh")
+        assert series.index.max() + pd.Timedelta(hours=1) >= start.add(hours=48)
+        assert series.index.max() < start.add(hours=48)
+        assert threads and threading.get_ident() not in threads

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -289,3 +290,48 @@ class TestElecPriceFixedCleared:
         prices = await provider.key_to_raw_series("elecprice_marketprice_wh")
         assert len(prices) == 48 * 4
         assert prices.abs().max() == 0.0
+
+
+class TestUncoveredSlots:
+    """A slot without a time window has the price 0."""
+
+    @staticmethod
+    async def _prices(config_eos, windows, start):
+        config_eos.merge_settings_from_dict(
+            {
+                "general": {"timezone": "Europe/Berlin"},
+                "prediction": {"hours": 24},
+                "elecprice": {
+                    "provider": "ElecPriceFixed",
+                    "elecpricefixed": {"elecprice_marketprice_amt_kwh": {"windows": windows}},
+                },
+            }
+        )
+        get_ems().set_start_datetime(to_datetime(start, in_timezone="Europe/Berlin"))
+        provider = ElecPriceFixed()
+        await provider.delete_by_datetime()
+        await provider.update_data(force_enable=True)
+        return await provider.key_to_raw_series("elecprice_marketprice_raw_wh")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("start", ["2026-10-25T00:00:00", "2027-03-28T00:00:00"])
+    async def test_example_covers_the_days_of_the_clock_change(self, config_eos, caplog, start):
+        field = ElecPriceFixedCommonSettings.model_fields["elecprice_marketprice_amt_kwh"]
+        assert isinstance(field.json_schema_extra, dict)
+        extra: dict[str, Any] = field.json_schema_extra
+        windows = extra["examples"][0]["windows"]
+        prices = await self._prices(config_eos, windows, start)
+        for slot, price in prices.tz_convert("Europe/Berlin").items():
+            assert price * 1000 == pytest.approx(0.288 if slot.hour < 8 else 0.34)
+        assert "no time window" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_gap_is_reported(self, config_eos, caplog):
+        windows = [
+            {"start_time": "00:00", "duration": "8 hours", "value": 0.288},
+            {"start_time": "08:00", "duration": "16 hours", "value": 0.0},
+        ]
+        await self._prices(config_eos, windows, "2026-10-24T00:00:00")
+        assert "no time window" not in caplog.text
+        await self._prices(config_eos, windows, "2026-10-25T00:00:00")
+        assert "no time window for 4 slots from 2026-10-25 07:00:00+01:00 on" in caplog.text

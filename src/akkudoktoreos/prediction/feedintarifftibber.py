@@ -1,5 +1,6 @@
 """Provide native quarter-hour feed-in prices from the Tibber API."""
 
+from asyncio import to_thread
 from datetime import datetime
 from typing import Optional
 
@@ -175,15 +176,15 @@ class FeedInTariffTibber(FeedInTariffProvider):
             ),
             dtype=np.float64,
         )
-        covered_slots = 0
-        if self.highest_orig_datetime >= self.ems_start_datetime:
-            covered_slots = (
-                int(
-                    (self.highest_orig_datetime - self.ems_start_datetime).total_seconds()
-                    // interval_seconds
-                )
-                + 1
+        # Negative after an outage: the forecast also has to bridge the slots between the last
+        # known price and the start.
+        covered_slots = (
+            int(
+                (self.highest_orig_datetime - self.ems_start_datetime).total_seconds()
+                // interval_seconds
             )
+            + 1
+        )
         needed_slots = self.config.prediction.hours * 4 - covered_slots
         if needed_slots <= 0:
             await self._store_gross_series(
@@ -192,8 +193,8 @@ class FeedInTariffTibber(FeedInTariffProvider):
             )
             return
 
-        prediction = ElecPriceTibber()._predict_missing_prices(
-            history, slots=needed_slots, slots_per_hour=4
+        prediction = await to_thread(
+            ElecPriceTibber()._predict_missing_prices, history, slots=needed_slots, slots_per_hour=4
         )
         prediction_series = pd.Series(
             data=prediction,

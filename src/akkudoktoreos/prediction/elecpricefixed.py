@@ -10,7 +10,7 @@ from akkudoktoreos.config.configabc import (
     ValueTimeWindowSequence,
 )
 from akkudoktoreos.prediction.elecpriceabc import ElecPriceProvider
-from akkudoktoreos.utils.datetimeutil import DateTime, to_duration
+from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 
 class ElecPriceFixedCommonSettings(SettingsBaseModel):
@@ -31,8 +31,8 @@ class ElecPriceFixedCommonSettings(SettingsBaseModel):
             "examples": [
                 {
                     "windows": [
-                        {"start_time": "00:00", "duration": "8 hours", "value": 0.288},
-                        {"start_time": "08:00", "duration": "16 hours", "value": 0.34},
+                        {"start_time": "00:00", "end_time": "08:00", "value": 0.288},
+                        {"start_time": "08:00", "end_time": "00:00", "value": 0.34},
                     ],
                 }
             ],
@@ -108,6 +108,23 @@ class ElecPriceFixed(ElecPriceProvider):
             boundary="context",
             align_to_interval=True,
         )
+
+        if time_windows_seq.windows:
+            uncovered = [
+                slot
+                for slot in prices_kwh.index[prices_kwh == 0.0]
+                if not any(
+                    window.contains(to_datetime(slot)) for window in time_windows_seq.windows
+                )
+            ]
+            if uncovered:
+                logger.warning(
+                    "ElecPriceFixed: no time window for {} slots from {} on, their price is 0. "
+                    "Windows defined by `duration` leave a gap on the day the clocks go back, "
+                    "use `end_time` instead.",
+                    len(uncovered),
+                    uncovered[0],
+                )
 
         # Convert kWh → Wh
         prices_wh = prices_kwh / 1000.0
