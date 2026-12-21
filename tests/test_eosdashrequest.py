@@ -202,7 +202,7 @@ class TestSubmittedSecrets:
 
     @pytest.mark.parametrize("status", [200, 400])
     @pytest.mark.parametrize(
-        "key, value, remembered",
+        "key, value, remembered_on_error",
         [
             ("elecprice.tibber.access_token", SECRET, "***"),
             ("elecprice.tibber", json.dumps({"access_token": SECRET, "x": 1}), '"x": 1'),
@@ -216,7 +216,7 @@ class TestSubmittedSecrets:
         status: int,
         key: str,
         value: str,
-        remembered: str,
+        remembered_on_error: str,
     ) -> None:
         sent: list[Any] = []
 
@@ -234,7 +234,10 @@ class TestSubmittedSecrets:
         configuration.config_update("localhost", 8503, {"key": key, "value": value})
 
         latest = configuration.config_update_latest[key]
-        assert remembered in str(latest["value"])
+        if status == 200:
+            assert latest["value"] == ""
+        else:
+            assert remembered_on_error in str(latest["value"])
         assert (latest["error"] is None) == (status == 200)
         if self.SECRET in value:
             assert self.SECRET in str(sent)

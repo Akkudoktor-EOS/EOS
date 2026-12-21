@@ -231,20 +231,37 @@ class TestEOSdashInBrowser:
         assert "Standort" in dash.page_content()
         assert dash.errors == []
 
-    def test_setup_wizard_shows_provider_settings(self, dash: DashPage) -> None:
-        """Selecting a provider in the setup wizard shows its settings, which work in the wizard."""
+    def test_setup_wizard_shows_provider_settings(
+        self, dash: DashPage, servers: dict[str, Any]
+    ) -> None:
+        """Provider settings and the dropdown follow both wizard edits and API changes."""
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.click("#wizard-step-pv")
         dash.page.wait_for_selector("#wizard[hx-vals*='\"pv\"']")
 
         dash.page.click("#wizard summary:has-text('pvforecast.provider')")
-        dash.page.select_option("#pvforecast-provider-value-select", "PVForecastAkkudoktor")
+        provider_select = "#pvforecast-provider-value-select"
+        dash.page.select_option(provider_select, "PVForecastAkkudoktor")
         dash.page.click("#pvforecast-provider-update-value-form button")
         planes = "#wizard summary:has-text('pvforecast.planes')"
         dash.page.wait_for_selector(planes)
+        assert dash.page.locator(provider_select).input_value() == "PVForecastAkkudoktor"
 
         # The card of a list of items sends its updates to the wizard, too
         dash.page.click(f"{planes} button:has-text('Add item')")
         dash.page.wait_for_selector(f"{planes} >> text=1 item")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
+
+        response = requests.put(
+            f"{servers['server']}/v1/config/pvforecast/provider",
+            data="null",
+            headers={"Content-Type": "application/json"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.page.click("#wizard-step-pv")
+        dash.page.wait_for_selector("#wizard[hx-vals*='\"pv\"']")
+        assert dash.page.locator(provider_select).input_value() == ""
+        assert dash.page.locator(planes).count() == 0
         assert dash.errors == []
