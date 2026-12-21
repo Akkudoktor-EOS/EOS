@@ -53,6 +53,7 @@ from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, ca
 from akkudoktoreos.core.coreabc import (
     config_initialized,
     get_config,
+    get_database,
     get_ems,
     get_measurement,
     get_prediction,
@@ -161,8 +162,7 @@ from akkudoktoreos.utils.datetimeutil import (
 
 async def save_eos_state() -> None:
     """Save EOS state."""
-    await get_prediction().save()
-    await get_measurement().save()
+    await save_eos_database()
     cache_save()  # keep last
 
 
@@ -190,9 +190,12 @@ def terminate_eos() -> None:
 
 
 async def save_eos_database() -> None:
-    """Save EOS database."""
+    """Save prediction and measurement records, then flush the active database."""
     await get_prediction().save()
     await get_measurement().save()
+    database = get_database()
+    if database.is_open:
+        await database.flush()
 
 
 async def compact_eos_database() -> None:

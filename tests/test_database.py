@@ -16,6 +16,7 @@ import pytest
 import pytest_asyncio
 from pydantic import Field
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core.coreabc import get_database
 from akkudoktoreos.core.dataabc import DataProvider, DataRecord, DataSequence
 from akkudoktoreos.core.database import Database, LMDBDatabase, SQLiteDatabase
@@ -481,6 +482,27 @@ class TestDatabase:
 
 class TestLMDBDatabase:
     """LMDB-specific tests."""
+
+    def test_flush_persists_records_without_backend_close(self, config_eos: ConfigEOS) -> None:
+        """A flush persists pending records independently of shutdown."""
+        backend = LMDBDatabase(map_size=8 * 1024**2)
+        backend.open(namespace="measurements")
+        environment = backend.env
+        assert environment is not None
+        records = [(b"key", b"sample")]
+        try:
+            backend.save_records(records)
+            backend.flush()
+        finally:
+            # Bypass the backend's shutdown flush to exercise only the explicit flush.
+            environment.close()
+
+        reopened = LMDBDatabase(map_size=8 * 1024**2)
+        reopened.open(namespace="measurements")
+        try:
+            assert list(reopened.iterate_records()) == records
+        finally:
+            reopened.close()
 
     @pytest.mark.asyncio
     async def test_lmdb_compact(self, config_eos):

@@ -127,8 +127,9 @@ such as a Raspberry Pi without a UPS. A power cut between autosaves loses that w
 autosave is a full flush of all dirty records, so frequent saves on large dirty sets are
 more expensive.
 
-**Leave as `None`** only if you call `db_save_records()` manually at appropriate points in
-your application code. With `None`, data written since the last manual save is lost on crash.
+With `None`, EOS skips periodic saves and still saves and flushes on a graceful shutdown.
+If application code writes records directly with `db_save_records()`, call `Database.flush()`
+when the pending LMDB writes need to be durable.
 
 #### `compaction_interval_sec` — automatic tiered downsampling
 
@@ -196,7 +197,7 @@ provider = "SQLite"            # or None for fully in-memory
 compression_level = 0          # faster without compression overhead
 initial_load_window_h = None   # always load everything
 keep_duration_h = None         # never vacuum automatically
-autosave_interval_sec = None   # manual saves only
+autosave_interval_sec = None   # disable periodic saves
 compaction_interval_sec = None # disable compaction
 ```
 

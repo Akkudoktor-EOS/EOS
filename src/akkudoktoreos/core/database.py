@@ -220,9 +220,9 @@ class LMDBDatabase(DatabaseBackendABC):
             self._ensure_dbi(namespace=namespace)
 
     def close(self) -> None:
-        """Close the LMDB environment and clear cached DBIs."""
+        """Force pending writes to disk, close LMDB, and clear cached DBIs."""
         if self.env:
-            self.env.sync()
+            self.env.sync(force=True)
             self.env.close()
         self.env = None
         self.connection = None
@@ -236,7 +236,8 @@ class LMDBDatabase(DatabaseBackendABC):
             raise ValueError(f"LMDB Environment is of wrong tpe `{type(self.env)}`.")
 
         with self.lock:
-            self.env.sync()
+            # A normal sync respects the environment's asynchronous write settings.
+            self.env.sync(force=True)
 
     # ------------------------------------------------------------------
     # Namespace helpers

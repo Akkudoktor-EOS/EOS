@@ -285,6 +285,39 @@ def wait_for_eosdash(eosdash_server: str, timeout: float) -> int:
         time.sleep(0.5)
 
 
+class TestSaveEOSState:
+    """Saving EOS state flushes the active database after saving dirty records."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("database_open", [True, False])
+    async def test_flush_follows_database_saves(
+        self, database_open: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from akkudoktoreos.server import eos
+
+        calls: list[str] = []
+
+        async def record(action: str) -> None:
+            calls.append(action)
+
+        monkeypatch.setattr(
+            eos, "get_prediction", lambda: SimpleNamespace(save=lambda: record("prediction"))
+        )
+        monkeypatch.setattr(
+            eos, "get_measurement", lambda: SimpleNamespace(save=lambda: record("measurement"))
+        )
+        monkeypatch.setattr(
+            eos,
+            "get_database",
+            lambda: SimpleNamespace(is_open=database_open, flush=lambda: record("flush")),
+        )
+        monkeypatch.setattr(eos, "cache_save", lambda: calls.append("cache"))
+
+        await eos.save_eos_state()
+
+        assert calls == ["prediction", "measurement", *(["flush"] if database_open else []), "cache"]
+
+
 class TestShutdownTask:
     """The shutdown that the admin endpoints start in the background."""
 
