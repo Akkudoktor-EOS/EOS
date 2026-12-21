@@ -161,6 +161,40 @@ def discharge_to_ac(
 
 
 @njit
+def idle_standby_wh(
+    s_fields: np.ndarray,
+    i_fields: np.ndarray,
+    grid_factor: np.ndarray,
+    discharged_raw: np.ndarray,
+    discharge_limit: np.ndarray,
+    slot_h: float,
+    scale: float,
+    before_shaving: bool,
+) -> float:
+    """Return the standby demand of the inverters that stay idle in a slot without PV [Wh].
+
+    Only what is certain counts: an inverter without a battery, and one whose battery neither
+    discharged nor is to be charged from the grid. ``discharge_limit`` is the discharge ceiling
+    per battery in this slot. ``before_shaving`` leaves out the held batteries that shave
+    peaks, as they may still discharge.
+    """
+    standby_wh = 0.0
+    for inverter in range(i_fields.shape[0]):
+        battery = int(i_fields[inverter, inv.F_BATTERY])
+        if battery >= 0:
+            if grid_factor[inverter] > 0.0 or discharged_raw[battery] > 0.0:
+                continue
+            if (
+                before_shaving
+                and s_fields[battery, sto.F_PEAK_SHAVING] != 0.0
+                and discharge_limit[battery] <= 0.0
+            ):
+                continue
+        standby_wh += i_fields[inverter, inv.F_STANDBY_POWER_W] * slot_h * scale
+    return standby_wh
+
+
+@njit
 def shave_peak(
     s_fields: np.ndarray,
     s_tables: np.ndarray,
@@ -481,6 +515,21 @@ def run_plan(
         # before PV is charged and fed in. They do not cover the grid charging of other batteries:
         # it stays an excess with its penalty.
         import_cap = import_limit_w * slot_h * scale
+        limited = not math.isnan(import_cap)
+        # The standby of idle inverters is import, too (below); it takes its part of the limit.
+        shave_cap = import_cap
+        if limited and generation == 0.0:
+            shave_cap -= idle_standby_wh(
+                s_fields,
+                i_fields,
+                grid_factor,
+                discharged_raw,
+                plan_discharge_limit[:, slot],
+                slot_h,
+                scale,
+                True,
+            )
+            shave_cap = max(shave_cap, 0.0)
         remaining_load, losses = shave_peak(
             s_fields,
             s_tables,
@@ -495,7 +544,7 @@ def run_plan(
             spare,
             slot,
             remaining_load,
-            import_cap,
+            shave_cap,
             slot_h,
             scale,
             floor_wh,
@@ -613,20 +662,33 @@ def run_plan(
 
         # Grid charging: its AC energy is load and import. The batteries that shave peaks come
         # last, as only they are cut to what is left of the limit.
+        standby_import = 0.0
+        if limited and generation == 0.0:
+            standby_import = idle_standby_wh(
+                s_fields,
+                i_fields,
+                grid_factor,
+                discharged_raw,
+                plan_discharge_limit[:, slot],
+                slot_h,
+                scale,
+                False,
+            )
+            standby_import = max(standby_import - feed_in, 0.0)
         for last in range(2):
             for inverter in range(inverters):
                 factor = grid_factor[inverter]
                 if factor <= 0.0:
                     continue
                 battery = int(i_fields[inverter, inv.F_BATTERY])
-                cut = s_fields[battery, sto.F_PEAK_SHAVING] != 0.0 and not math.isnan(import_cap)
+                cut = s_fields[battery, sto.F_PEAK_SHAVING] != 0.0 and limited
                 if cut != (last == 1):
                     continue
                 points = int(i_fields[inverter, inv.F_AC_TO_DC_POINTS])
                 headroom = math.inf
                 if cut:
                     # Cut the level before charging, so a lower one still counts as requested.
-                    headroom = max(import_cap - grid_import, 0.0)
+                    headroom = max(import_cap - standby_import - grid_import, 0.0)
                     rated_wh = i_fields[inverter, inv.F_MAX_POWER_W] * slot_h * scale
                     if points > 0:
                         # Without a rated power the charging below counts with the last point
@@ -712,6 +774,8 @@ def run_plan(
                 supplied = min(feed_in, standby_wh)
                 feed_in -= supplied
                 grid_import += standby_wh - supplied
+                if limited and import_cap < grid_import <= import_cap * (1.0 + 1e-9):
+                    grid_import = import_cap  # no rounding residue above the limit
                 consumption += standby_wh
                 losses_inverter += standby_wh
 

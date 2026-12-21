@@ -105,6 +105,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixes
 
+- **Standby of idle inverters and the grid import limit.** A battery with
+  `adapter_supports_peak_shaving` kept the import at the limit before the standby of idle inverters
+  was added at night, so the plan exceeded it by a few watts and avoided this with needless
+  discharging or slower charging. The standby now takes its part of the limit.
 - **Location search in Home Assistant.** Searching for a town or postal code through
   Ingress keeps the setup assistant on the Location step and shows the Open-Meteo results.
   Previously the search could return to the Start step.
