@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612212306364708"
+    "version": "v0.4.2.dev2612212389160807"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -4629,7 +4629,7 @@
               }
             ],
             "title": "Min Soc Max Duration H",
-            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies.",
+            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies. The time starts again with every run: with periodic runs the charging can be put off again and again. Use 'min_soc_deadline_datetime' there.",
             "examples": [
               null,
               6.0
@@ -5192,7 +5192,7 @@
               }
             ],
             "title": "Min Soc Max Duration H",
-            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies.",
+            "description": "Maximum time from the start of the optimization until 'min_soc_percentage' has to be reached [h]. Combined with 'min_soc_deadline_datetime' the earlier of the two applies. The time starts again with every run: with periodic runs the charging can be put off again and again. Use 'min_soc_deadline_datetime' there.",
             "examples": [
               null,
               6.0
@@ -8035,7 +8035,6 @@
               {
                 "bat0": {
                   "device_id": "bat0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 8000
                   }
@@ -8083,7 +8082,6 @@
               {
                 "ev0": {
                   "device_id": "ev0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 60000
                   }
@@ -8165,14 +8163,7 @@
                 "dishwasher": {
                   "consumption_wh": 1500,
                   "device_id": "dishwasher",
-                  "duration_h": 2.0,
-                  "ports": [
-                    {
-                      "bus_id": "bus_ac",
-                      "direction": "sink",
-                      "port_id": "p_ac"
-                    }
-                  ]
+                  "duration_h": 2.0
                 }
               }
             ],
@@ -8248,7 +8239,6 @@
               {
                 "bat0": {
                   "device_id": "bat0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 8000
                   }
@@ -8296,7 +8286,6 @@
               {
                 "ev0": {
                   "device_id": "ev0",
-                  "ports": [],
                   "profile_adjustment": {
                     "nominal_capacity_wh": 60000
                   }
@@ -8378,14 +8367,7 @@
                 "dishwasher": {
                   "consumption_wh": 1500,
                   "device_id": "dishwasher",
-                  "duration_h": 2.0,
-                  "ports": [
-                    {
-                      "bus_id": "bus_ac",
-                      "direction": "sink",
-                      "port_id": "p_ac"
-                    }
-                  ]
+                  "duration_h": 2.0
                 }
               }
             ],
@@ -11653,7 +11635,7 @@
               }
             ],
             "title": "Cycles Completed Measurement Key",
-            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read by HomeApplianceDevice.setup_run via context.resolve_measurement. Defaults to '{device_id}.cycles_completed' when null.",
+            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read at the start of a planning. Defaults to '{device_id}.cycles_completed' when null.",
             "examples": [
               "dishwasher.cycles_completed",
               null
@@ -11816,7 +11798,7 @@
         },
         "type": "object",
         "title": "HomeApplianceCommonSettings",
-        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore inside ``HomeApplianceDevice.setup_run``.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
+        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore when the planning request is resolved.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
       },
       "HomeApplianceCommonSettings-Output": {
         "properties": {
@@ -11942,7 +11924,7 @@
               }
             ],
             "title": "Cycles Completed Measurement Key",
-            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read by HomeApplianceDevice.setup_run via context.resolve_measurement. Defaults to '{device_id}.cycles_completed' when null.",
+            "description": "Measurement store key holding the number of cycles already completed in the current planning day. Read at the start of a planning. Defaults to '{device_id}.cycles_completed' when null.",
             "examples": [
               "dishwasher.cycles_completed",
               null
@@ -12131,7 +12113,7 @@
           "measurement_keys"
         ],
         "title": "HomeApplianceCommonSettings",
-        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore inside ``HomeApplianceDevice.setup_run``.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    ports:\n      - port_id: p_ac\n        bus_id: bus_ac\n        direction: sink\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
+        "description": "Controllable home appliance device settings.\n\nRepresents a shiftable load whose start time \u2014 and optionally the\nstart times for multiple sequential runs \u2014 can be deferred by the\noptimiser within per-cycle allowed time windows.\n\nThe number of remaining cycles to plan is determined at runtime by\nreading ``cycles_completed_measurement_key`` from the measurement\nstore when the planning request is resolved.\n\n``num_cycles`` is required when ``cycle_time_windows`` is ``None``\n(unconstrained); when windows are provided it is derived from\n``cycle_time_windows.num_cycles()``.\n\nSingle-cycle, unconstrained (start any time)\n---------------------------------------------\n\n::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    num_cycles: 1\n\nSingle-cycle, constrained to one window\n----------------------------------------\n\nEach window's ``value`` field carries the **cycle index** (0-based).\nWindows without a ``value`` are ignored by the optimizer::\n\n    device_id: dishwasher\n    consumption_wh: 1500\n    duration_h: 2\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"12 hours\"\n          value: 0\n\nMulti-cycle, per-cycle windows\n--------------------------------\n\nTwo cycles, each with its own window.  Cycle 0 runs in the morning,\ncycle 1 in the evening::\n\n    device_id: washing_machine\n    consumption_wh: 2000\n    duration_h: 2\n    min_cycle_gap_h: 1\n    cycle_time_windows:\n      windows:\n        - start_time: \"07:00\"\n          duration: \"5 hours\"\n          value: 0\n        - start_time: \"17:00\"\n          duration: \"5 hours\"\n          value: 1\n\nMulti-cycle, shared window (both cycles may run any time 10:00-20:00)\n-----------------------------------------------------------------------\n\nAssign the same-shaped windows to distinct cycle indices so the\noptimizer can place them independently::\n\n    cycle_time_windows:\n      windows:\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 0\n        - start_time: \"10:00\"\n          duration: \"10 hours\"\n          value: 1"
       },
       "HomeAssistantAdapterCommonSettings-Input": {
         "properties": {
@@ -15937,11 +15919,11 @@
           },
           "prediction": {
             "$ref": "#/components/schemas/PydanticDateTimeDataFrame",
-            "description": "Datetime data frame with time series prediction data per optimization interval:- pv_energy_wh: PV energy prediction (positive) in wh- elec_price_amt_kwh: Electricity price prediction in money per kwh- feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh- weather_temp_air_celcius: Temperature in \u00b0C- loadforecast_energy_wh: Load mean energy prediction in wh- loadakkudoktor_std_energy_wh: Load energy standard deviation prediction in wh- loadakkudoktor_mean_energy_wh: Load mean energy prediction in wh"
+            "description": "Datetime data frame with time series prediction data per optimization interval. The first interval holds the energy of the whole interval, also if the run started within it: - pvforecast_ac_energy_wh: PV energy prediction (positive) in wh - loadforecast_energy_wh: Load energy prediction in wh - elec_price_amt_kwh: Electricity price prediction in money per kwh - feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh - weather_air_temp_celcius: Outdoor temperature in \u00b0C (only with a planned heat source) - <source-id>_planned_heat_w, <source-id>_planned_electric_w: Planned heat and electric power of a heat source in w - <source-id>_room_temperature_c: Planned room temperature in \u00b0C - <source-id>_presence_probability, <source-id>_presence_comfort_weight: Chance of presence and weight of the comfort, only with a presence forecast."
           },
           "solution": {
             "$ref": "#/components/schemas/PydanticDateTimeDataFrame",
-            "description": "Datetime data frame with time series solution data per optimization interval:- load_energy_wh: Load of all energy consumers in wh- grid_energy_wh: Grid energy feed in (negative) or consumption (positive) in wh- costs_amt: Costs in money amount- revenue_amt: Revenue in money amount- losses_energy_wh: Energy losses in wh- <device-id>_operation_mode_id: Operation mode id of the device.- <device-id>_operation_mode_factor: Operation mode factor of the device.- <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity.- <device-id>_energy_wh: Energy consumption (positive) of a device in wh."
+            "description": "Datetime data frame with time series solution data per optimization interval. The first interval holds only the energy from the start of the run on: - load_energy_wh: Load of all energy consumers in wh - grid_feedin_energy_wh: Energy fed into the grid in wh - grid_consumption_energy_wh: Energy drawn from the grid in wh - costs_amt: Costs in money amount - revenue_amt: Revenue in money amount - losses_energy_wh: Energy losses in wh - <device-id>_<mode>_op_mode: 1 if the operation mode of the device is active, else 0 - <device-id>_<mode>_op_factor: Operation mode factor of the active mode, else 0 - <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity at the start of the interval - <device-id>_energy_wh: Energy consumption (positive) of an electric vehicle or home appliance in wh - genetic_...: Controls of the first devices in the form of the former optimizer."
           }
         },
         "type": "object",

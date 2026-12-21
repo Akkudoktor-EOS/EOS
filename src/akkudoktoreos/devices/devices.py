@@ -53,7 +53,6 @@ class DevicesCommonSettings(SettingsBaseModel):
                     "bat0": {
                         "device_id": "bat0",
                         "profile_adjustment": {"nominal_capacity_wh": 8000},
-                        "ports": [],
                     }
                 }
             ],
@@ -84,7 +83,6 @@ class DevicesCommonSettings(SettingsBaseModel):
                     "ev0": {
                         "device_id": "ev0",
                         "profile_adjustment": {"nominal_capacity_wh": 60000},
-                        "ports": [],
                     }
                 }
             ],
@@ -139,7 +137,6 @@ class DevicesCommonSettings(SettingsBaseModel):
                         "device_id": "dishwasher",
                         "consumption_wh": 1500,
                         "duration_h": 2.0,  # required field
-                        "ports": [{"bus_id": "bus_ac", "port_id": "p_ac", "direction": "sink"}],
                     },
                 },
             ],

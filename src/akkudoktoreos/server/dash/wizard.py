@@ -632,7 +632,7 @@ In EOS set:
 - `device_instruction_entity_ids` = `["sensor.eos_battery1"]`
 
 Then let Home Assistant follow the instruction. The state is the operation mode, the attribute
-`operation_mode_factor` is the share of the rated power:
+`operation_mode_factor` is the share of the highest power EOS plans the battery with:
 
 - `self_consumption` - the battery supplies the house with at most the factor of its power.
 - `forced_charge` - charge from the grid with the factor of the charging power.
@@ -642,7 +642,8 @@ Then let Home Assistant follow the instruction. The state is the operation mode,
 
 An automation must handle every mode: a battery that discharges while EOS asks for `idle` or
 `non_export` is empty when EOS has planned to use it. Replace the actions with the ones of your
-inverter integration, and `5000` with the power of your battery in W:
+inverter integration, and `5000` with this power in W. It is the power of your battery in EOS. If
+EOS gets the battery temperature, the power is lower in cold and heat: `5000` is then too much.
 
 ```yaml
 automation:

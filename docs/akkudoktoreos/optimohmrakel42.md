@@ -321,6 +321,11 @@ adjusted; the log carries the same text.
 | `vehicle_target_unreachable` | The plan charges the vehicle as much as it can but does not reach its target by the deadline (or the end of the horizon). The message gives the state of charge reached and the shortfall. |
 | `vehicle_deadline_adjusted` | The deadline of the vehicle has passed or is shorter than one slot; the target is charged as early as possible. Or it is not after `charge_start_datetime`; the target then applies at the end of the horizon. |
 | `battery_soc_missing`, `vehicle_soc_missing` | Neither the request nor a fresh measurement gave the state of charge; the device is planned as 0 % (not a measurement). The message names the cause. |
+| `appliance_not_planned` | No run of the home appliance is planned, as none fits its windows, deadline and the horizon. |
+| `appliance_cycles_reduced` | Not all cycles of the home appliance are planned, as the others do not fit. A run in progress is kept. |
+| `appliance_count_invalid` | A report of the completed cycles of the home appliance is invalid. A count above its cycles means that all are done; otherwise the last valid count of the day is used, and without one only a run in progress is planned. |
+| `appliance_rule_strict` | The home appliance has too many cycles, or there are too many home appliances, for the exact rule. A cycle that may already have been served is not planned. |
+| `inverter_no_power` | The profile of the inverter allows no power at its ambient temperature. The inverter is planned with 0 W AC power. |
 | `prediction_update_failed` | A prediction provider failed on update; the plan uses the predictions held from earlier updates. Missing values in the control horizon still stop the planning. The message names the cause. |
 <!-- pyml enable line-length -->
 

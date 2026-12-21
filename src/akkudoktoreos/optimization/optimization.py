@@ -405,14 +405,20 @@ class OptimizationSolution(PydanticBaseModel):
     prediction: PydanticDateTimeDataFrame = Field(
         json_schema_extra={
             "description": (
-                "Datetime data frame with time series prediction data per optimization interval:"
-                "- pv_energy_wh: PV energy prediction (positive) in wh"
-                "- elec_price_amt_kwh: Electricity price prediction in money per kwh"
-                "- feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh"
-                "- weather_temp_air_celcius: Temperature in °C"
-                "- loadforecast_energy_wh: Load mean energy prediction in wh"
-                "- loadakkudoktor_std_energy_wh: Load energy standard deviation prediction in wh"
-                "- loadakkudoktor_mean_energy_wh: Load mean energy prediction in wh"
+                "Datetime data frame with time series prediction data per optimization interval. "
+                "The first interval holds the energy of the whole interval, also if the run "
+                "started within it: "
+                "- pvforecast_ac_energy_wh: PV energy prediction (positive) in wh "
+                "- loadforecast_energy_wh: Load energy prediction in wh "
+                "- elec_price_amt_kwh: Electricity price prediction in money per kwh "
+                "- feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh "
+                "- weather_air_temp_celcius: Outdoor temperature in °C (only with a planned heat "
+                "source) "
+                "- <source-id>_planned_heat_w, <source-id>_planned_electric_w: Planned heat and "
+                "electric power of a heat source in w "
+                "- <source-id>_room_temperature_c: Planned room temperature in °C "
+                "- <source-id>_presence_probability, <source-id>_presence_comfort_weight: Chance "
+                "of presence and weight of the comfort, only with a presence forecast."
             )
         }
     )
@@ -420,16 +426,21 @@ class OptimizationSolution(PydanticBaseModel):
     solution: PydanticDateTimeDataFrame = Field(
         json_schema_extra={
             "description": (
-                "Datetime data frame with time series solution data per optimization interval:"
-                "- load_energy_wh: Load of all energy consumers in wh"
-                "- grid_energy_wh: Grid energy feed in (negative) or consumption (positive) in wh"
-                "- costs_amt: Costs in money amount"
-                "- revenue_amt: Revenue in money amount"
-                "- losses_energy_wh: Energy losses in wh"
-                "- <device-id>_operation_mode_id: Operation mode id of the device."
-                "- <device-id>_operation_mode_factor: Operation mode factor of the device."
-                "- <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity."
-                "- <device-id>_energy_wh: Energy consumption (positive) of a device in wh."
+                "Datetime data frame with time series solution data per optimization interval. "
+                "The first interval holds only the energy from the start of the run on: "
+                "- load_energy_wh: Load of all energy consumers in wh "
+                "- grid_feedin_energy_wh: Energy fed into the grid in wh "
+                "- grid_consumption_energy_wh: Energy drawn from the grid in wh "
+                "- costs_amt: Costs in money amount "
+                "- revenue_amt: Revenue in money amount "
+                "- losses_energy_wh: Energy losses in wh "
+                "- <device-id>_<mode>_op_mode: 1 if the operation mode of the device is active, else 0 "
+                "- <device-id>_<mode>_op_factor: Operation mode factor of the active mode, else 0 "
+                "- <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as "
+                "factor of total capacity at the start of the interval "
+                "- <device-id>_energy_wh: Energy consumption (positive) of an electric vehicle or "
+                "home appliance in wh "
+                "- genetic_...: Controls of the first devices in the form of the former optimizer."
             )
         }
     )

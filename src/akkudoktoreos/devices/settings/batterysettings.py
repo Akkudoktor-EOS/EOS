@@ -1151,7 +1151,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
             "description": (
                 "Maximum time from the start of the optimization until "
                 "'min_soc_percentage' has to be reached [h]. Combined with "
-                "'min_soc_deadline_datetime' the earlier of the two applies."
+                "'min_soc_deadline_datetime' the earlier of the two applies. The time starts "
+                "again with every run: with periodic runs the charging can be put off again and "
+                "again. Use 'min_soc_deadline_datetime' there."
             ),
             "examples": [None, 6.0],
         },
