@@ -82,8 +82,9 @@ E.g.:
 * **Entity attributes** provide additional parameters for the operation mode, such as:
 
   * `operation_mode_factor`
-  * `<resource>_peak_shaving_threshold_w` (battery with `adapter_supports_peak_shaving` and a grid
-    import limit only)
+  * `<resource>_peak_shaving_threshold_w` (battery with `adapter_supports_peak_shaving` only: with
+    a grid import limit, and inside the reserve windows of a battery with a reserve, where it
+    changes with every time step; without the value no threshold applies)
   * `<resource>_pv_charge_limit_w` (battery with `adapter_supports_pv_charge_limit` only)
   * Power or rate limits
   * Mode-specific control parameters

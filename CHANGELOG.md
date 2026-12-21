@@ -20,6 +20,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ID and are restored right after a Home Assistant restart. The time of the last run is the
   entity `eos_last_update`; the other entities carry no time, so an unchanged plan does not
   trigger automations, and writes to the devices, again.
+- **Battery reserve for unplanned consumption only.** With an adapter or flow that applies the
+  import threshold of the instructions (`adapter_supports_peak_shaving`), the instructions of a
+  battery inside its reserve windows now carry the grid import the plan expects as
+  `peak_shaving_threshold_w` (not while the plan charges the battery from the grid), and hold the
+  battery where the reserve limits the planned discharge. The battery then covers from the reserve
+  what the house draws beyond the plan, and the planned consumption no longer uses the reserve up.
+  The plan itself does not change. Without `adapter_supports_peak_shaving` nothing changes: a
+  battery at its reserve is still sent as "discharge allowed".
+  [#1761](https://github.com/Akkudoktor-EOS/EOS/pull/1761)
+- **Battery reserve as a margin on the load forecast.** Set `reserve_mode` of a battery to
+  `"load_margin"` to plan its reserve as consumption the forecast may miss: the energy between
+  `min_soc_percentage` and the reserve is added to the load forecast of the reserve windows ahead,
+  spread evenly over each window, so the plan charges for it before a window where that is cheaper
+  than importing later. Inside a window the plan follows the forecast and the battery has no reserve
+  floor, also with `adapter_supports_peak_shaving`: the reserve is used for planned and unplanned
+  consumption alike. The default `"window"` keeps the reserve as before.
+  [#1761](https://github.com/Akkudoktor-EOS/EOS/pull/1761)
 
 ### Forecasts and measurements
 
