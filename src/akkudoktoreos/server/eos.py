@@ -67,7 +67,7 @@ from akkudoktoreos.core.ems import (
     PredictionUpdateError,
     ems_manage_energy,
 )
-from akkudoktoreos.core.emsdiagnostics import report_directory, report_id_of
+from akkudoktoreos.core.emsdiagnostics import load_report, report_id_of
 from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.core.logging import logging_track_config, read_file_log
 from akkudoktoreos.core.pydantic import (
@@ -2374,11 +2374,7 @@ def fastapi_energy_management_thermal_plan_get() -> list[ThermalPlan]:
 def fastapi_energy_management_report_get(report_id: UUID, download: bool = False) -> Response:
     """Review a local EMS failure report or download it for manual sharing."""
     try:
-        directory = report_directory(get_config().general.data_output_path)
-        path = directory / f"{report_id}.json"
-        if path.is_symlink() or not path.is_file():
-            raise FileNotFoundError
-        content = path.read_bytes()
+        content = load_report(get_config().general.data_output_path, report_id)
     except OSError as exc:
         raise EOSProblem(status=404, title="Report unavailable", detail=str(report_id)) from exc
     headers = {"Cache-Control": "no-store"}
@@ -2393,7 +2389,7 @@ def _planning_error(exc: ValueError, *, status: int, title: str) -> EOSProblem:
         status=status,
         title=title,
         detail=str(exc) if rejected else "An unexpected error occurred.",
-        cause=exc if not rejected and status >= 500 else None,
+        cause=None if rejected else exc,
         report_id=report_id_of(exc),
     )
 

@@ -160,24 +160,67 @@ class DiagnosticReport(PydanticBaseModel):
 
 
 def set_report_id(exc: Exception, identifier: UUID | None) -> None:
-    """Associate a saved report with the original exception across API boundaries."""
+    """Associate a saved report with the original exception across API boundaries.
+
+    Args:
+        exc: The exception that caused the run to fail.
+        identifier: The ID of the saved report, or None to clear a previous one.
+    """
     exc.__dict__[_REPORT_ID] = identifier
 
 
 def report_id_of(exc: Exception) -> UUID | None:
-    """Return the ID attached by EMS after a successful write."""
+    """Return the ID attached by EMS after a successful write.
+
+    Args:
+        exc: The exception that caused the run to fail.
+
+    Returns:
+        The ID of the saved report, or None if no report was saved for the exception.
+    """
     identifier = exc.__dict__.get(_REPORT_ID)
     return identifier if isinstance(identifier, UUID) else None
 
 
 def report_directory(output: Path | None) -> Path:
-    """Locate the private report directory without creating it on reads."""
+    """Locate the private report directory without creating it on reads.
+
+    Args:
+        output: The EOS output directory.
+
+    Returns:
+        The report directory below the output directory.
+
+    Raises:
+        FileNotFoundError: If no output directory is configured.
+        OSError: If the report directory is a symbolic link.
+    """
     if output is None:
         raise FileNotFoundError("No EOS output directory configured")
     directory = output / "ems-reports"
     if directory.is_symlink():
         raise OSError("Invalid EMS report directory")
     return directory
+
+
+def load_report(output: Path | None, report_id: UUID) -> bytes:
+    """Read a saved report exactly as it was written.
+
+    Args:
+        output: The EOS output directory.
+        report_id: The ID of the report.
+
+    Returns:
+        The JSON content of the report.
+
+    Raises:
+        FileNotFoundError: If the report does not exist or is not a regular file.
+        OSError: If the report directory is unavailable or the report cannot be read.
+    """
+    path = report_directory(output) / f"{report_id}.json"
+    if path.is_symlink() or not path.is_file():
+        raise FileNotFoundError(f"No EMS report {report_id}")
+    return path.read_bytes()
 
 
 def _save(output: Path | None, report: DiagnosticReport) -> None:
