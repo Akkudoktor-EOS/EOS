@@ -29,11 +29,11 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module
-from akkudoktoreos.core.emplan import EnergyManagementPlan
+from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanControlViolation, PlanningRejection
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.core.emsdiagnostics import (
-    DiagnosticEvent,
     _CONFIG_SNAPSHOT_EXCLUDE,
+    DiagnosticEvent,
     report_directory,
     report_id_of,
     save_report,
@@ -872,6 +872,40 @@ class TestReportApi:
         from akkudoktoreos.server import eos
 
         return TestClient(eos.app, raise_server_exceptions=False)
+
+    @pytest.mark.usefixtures("ems_world")
+    @pytest.mark.parametrize(
+        ("endpoint", "status"), [("/v1/energy-management/run", 422), ("/v1/optimize", 503)]
+    )
+    def test_planning_failure_detail(
+        self,
+        endpoint: str,
+        status: int,
+        sut: TestClient,
+        config_eos: ConfigEOS,
+        report_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        configure(config_eos, SIMPLE_DEVICES)
+        monkeypatch.setattr(ems_module, "to_datetime", running_clock(ems_module.to_datetime))
+        provider = Mock(key_to_raw_series=AsyncMock())
+        monkeypatch.setattr(PlanningRequest, "prediction", provider)
+
+        rejection = PlanningRejection("The objective of the plan is not finite.")
+        provider.key_to_raw_series.side_effect = rejection
+        response = sut.post(endpoint, json={})
+        assert response.status_code == status
+        assert response.json()["detail"] == str(rejection)
+        assert "report_id" not in response.json()
+        assert not report_dir.exists()
+
+        violation = PlanControlViolation("The plan violates the allowed values.")
+        provider.key_to_raw_series.side_effect = violation
+        response = sut.post(endpoint, json={})
+        assert response.status_code == status
+        assert response.json()["detail"] == str(violation)
+        identifier = response.json()["report_id"]
+        assert (report_dir / f"{identifier}.json").is_file()
 
     @pytest.mark.usefixtures("ems_world")
     @pytest.mark.parametrize(("error", "status"), [(RuntimeError, 500), (ValueError, 422)])

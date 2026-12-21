@@ -25,6 +25,10 @@ class PlanningRejection(ValueError):
     """Expected rejection of a planning request or its requested output format."""
 
 
+class PlanControlViolation(ValueError):
+    """A computed plan violates a control constraint, with a caller-safe description."""
+
+
 # S2 Basic Data Types
 # - Array -> list
 # - Boolean -> bool
