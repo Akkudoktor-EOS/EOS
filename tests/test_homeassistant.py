@@ -457,6 +457,17 @@ class TestHomeAssistantDeviceMeasurementKeys:
         assert adapter.ems.observation_datetime is not adapter.ems_start_datetime
 
     @pytest.mark.asyncio
+    async def test_converts_legacy_key_with_unit_of_registered_key(self) -> None:
+        adapter = _HomeAssistantAdapterHarness("battery1_soc_factor", {"battery1-soc-factor"})
+        adapter.get_entity_state_and_unit = lambda _entity_id: ("75", "%")
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_awaited_once_with(
+            adapter.ems.observation_datetime, "battery1-soc-factor", pytest.approx(0.75)
+        )
+
+    @pytest.mark.asyncio
     async def test_warns_only_once_when_mapping_legacy_key(self, monkeypatch) -> None:
         adapter = _HomeAssistantAdapterHarness("battery1_soc_factor", {"battery1-soc-factor"})
         mock_logger = Mock()
@@ -529,7 +540,9 @@ class TestHomeAssistantMeasurementEntities:
         )
         assert sensor["state_class"] == "measurement"
 
-    def _adapter(self, group: str, state: str) -> _HomeAssistantAdapterHarness:
+    def _adapter(
+        self, group: str, state: str, unit: Optional[str] = None
+    ) -> _HomeAssistantAdapterHarness:
         adapter = _HomeAssistantAdapterHarness("battery1-soc-factor", {"battery1-soc-factor"})
         homeassistant = adapter.config.adapter.homeassistant
         homeassistant.device_measurement_entity_ids = None
@@ -545,7 +558,7 @@ class TestHomeAssistantMeasurementEntities:
                 pv_production_emr_keys=None,
             )
         adapter.get_entity_state = lambda _entity_id: state
-        adapter.get_entity_state_and_unit = lambda _entity_id: (state, None)
+        adapter.get_entity_state_and_unit = lambda _entity_id: (state, unit)
         return adapter
 
     @pytest.mark.asyncio
@@ -572,6 +585,39 @@ class TestHomeAssistantMeasurementEntities:
 
         adapter.measurement.update_value.assert_awaited_once()
         assert adapter.measurement.update_value.await_args.args[2] == 12.5
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("group", "state", "unit", "stored"),
+        [
+            ("device_measurement_entity_ids", "85", "%", 0.85),
+            ("load_emr_entity_ids", "2500", "Wh", 2.5),
+            ("pv_production_emr_entity_ids", "1.5", "MWh", 1500.0),
+        ],
+    )
+    async def test_stores_reading_in_eos_unit(self, group, state, unit, stored) -> None:
+        adapter = self._adapter(group, state, unit)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_awaited_once()
+        assert adapter.measurement.update_value.await_args.args[2] == pytest.approx(stored)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("group", "unit"), [("device_measurement_entity_ids", "A"), ("load_emr_entity_ids", "W")]
+    )
+    async def test_reports_unconvertible_unit(self, group, unit, monkeypatch) -> None:
+        adapter = self._adapter(group, "12.5", unit)
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_not_awaited()
+        mock_logger.error.assert_called_once()
+        assert "sensor.synthetic" in mock_logger.error.call_args.args[0]
+        assert f"'{unit}'" in mock_logger.error.call_args.args[0]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("state", ["playing", "on"])
