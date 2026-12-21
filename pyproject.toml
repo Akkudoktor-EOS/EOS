@@ -88,7 +88,7 @@ dev = [
     "pytest-cov==7.1.0",
     "pytest-xdist==3.9.0",
     "pytest-xprocess==1.0.2",
-    "coverage==7.16.2",
+    "coverage==7.18.0",
     "pypdf==7.0.0",
     # Browser tests of EOSdash (pytest --browser-test). The browser itself is installed
     # separately: uv run playwright install chromium
