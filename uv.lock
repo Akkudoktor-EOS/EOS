@@ -3,17 +3,17 @@ revision = 5
 requires-python = ">=3.11.5"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -143,7 +143,7 @@ requires-dist = [
     { name = "statsmodels", specifier = "==0.15.0" },
     { name = "tokenize-rt", marker = "extra == 'dev'", specifier = "==6.2.0" },
     { name = "types-docutils", marker = "extra == 'dev'", specifier = "==0.23.1.20261212" },
-    { name = "types-psutil", marker = "extra == 'dev'", specifier = "==7.2.2.20261122" },
+    { name = "types-psutil", marker = "extra == 'dev'", specifier = "==7.2.2.20261217" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = "==6.0.12.20261103" },
     { name = "types-requests", marker = "extra == 'dev'", specifier = "==2.33.0.20261030" },
     { name = "tzfpy", specifier = "==2.1.2" },
@@ -3649,11 +3649,11 @@ wheels = [
 
 [[package]]
 name = "types-psutil"
-version = "7.2.2.20261122"
+version = "7.2.2.20261217"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/af/c3/f2b13b3a78628887c407bee49eed3e8bfb5e23e2e8407c31146269226215/types_psutil-7.2.2.20261122.tar.gz", hash = "sha256:30879c88d871c99f4a632cb17826ce8ec55de2c4884ed84e4f8f293b91c6439e", size = 27671, upload-time = "2026-11-22T09:00:03.397Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/02/d8/40f3e360323377f9d8d5c23fc3b3a616c8055a5c8c742f53c24aa4c9c5a7/types_psutil-7.2.2.20261217.tar.gz", hash = "sha256:750b33c29a19f4932df8de26f583c29220c2b830261a682310dc09520d468697", size = 27909, upload-time = "2026-12-17T07:52:55.572Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/78/da/cc4e00f377450ebc69075f10eea90dce14a534e789426367347e1a1a64b2/types_psutil-7.2.2.20261122-py3-none-any.whl", hash = "sha256:ee60d47cddb6ecace68aeb5326bce47fef706a00f728df7ec27dae31d4ed8472", size = 33505, upload-time = "2026-11-22T09:00:02.507Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/a0/273d8a6a47287ed7fe5945e3192600b585ba802d6b70824320190d22662d/types_psutil-7.2.2.20261217-py3-none-any.whl", hash = "sha256:395153efd176eecfb0b1e5661e52cb7053f46bcceb22dfe52183c07d99968512", size = 33459, upload-time = "2026-12-17T07:52:54.577Z" },
 ]
 
 [[package]]
