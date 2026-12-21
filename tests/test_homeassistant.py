@@ -1,7 +1,7 @@
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional, cast
+from typing import Callable, Optional, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
@@ -401,7 +401,9 @@ class _HomeAssistantAdapterHarness:
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
         self.get_entity_state = lambda _entity_id: "0.75"
-        self.get_entity_state_and_unit = lambda _entity_id: ("0.75", None)
+        self.get_entity_state_and_unit: Callable[[str], tuple[str, Optional[str]]] = (
+            lambda _entity_id: ("0.75", None)
+        )
         self._legacy_device_measurement_key_warning_emitted = False
 
 
