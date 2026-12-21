@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
-import math
 import os
 import re
 import time
@@ -18,6 +18,7 @@ from akkudoktoreos.adapter.adapterabc import AdapterProvider
 from akkudoktoreos.adapter.dispatch import (
     active_instruction_states,
     active_solution_values,
+    clean_value,
 )
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.ems import EnergyManagementStage
@@ -212,15 +213,6 @@ def resolve_broker(settings: MQTTAdapterCommonSettings) -> dict[str, Any]:
         "username": data.get("username"),
         "password": data.get("password"),
     }
-
-
-def _clean(value: Any) -> Any:
-    """Numpy scalar -> python; NaN/inf -> None (invalid JSON / meaningless state)."""
-    if hasattr(value, "item"):
-        value = value.item()
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
 
 
 # Discovery fields by EOS solution key suffix (see optimization.py): unit and state
@@ -422,9 +414,9 @@ class MQTTPublisher:
                     f"{self.settings.discovery_prefix}/sensor/{self._node_id}/{object_id}/config",
                     json.dumps(config),
                 )
-            state = _clean(state)
+            state = clean_value(state)
             self._pub(client, f"{base}/state", "None" if state is None else str(state))
-            attrs = {k: _clean(v) for k, v in (attributes or {}).items()}
+            attrs = {k: clean_value(v) for k, v in (attributes or {}).items()}
             self._pub(client, f"{base}/attributes", json.dumps(attrs, default=str, allow_nan=False))
         except Exception as ex:
             logger.error(f"MQTT publish of {object_id} failed: {ex}")
@@ -446,24 +438,46 @@ class MQTTAdapter(AdapterProvider):
             force_enable: If True, publish even if the provider is not selected.
         """
         if not force_enable and not self.enabled():
-            self.stop()
+            async with self._adapter_lock:
+                if self._publisher is not None:
+                    # Waits for paho's network thread, see _publish
+                    await asyncio.to_thread(self.stop)
             return
         await super().update_data(force_enable=force_enable)
 
     async def _update_data(self) -> None:
         if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
             return
-        publisher = self._get_publisher(self.config.adapter.mqtt)
-        published = False
-        for key, value in active_solution_values(self.ems).items():
-            if self._selected(key):
-                publisher.publish_entity(f"eos_{key}", value)
-                published = True
-        for device_id, (state, attributes) in active_instruction_states(self.ems).items():
-            if self._selected(device_id, device=True):
-                publisher.publish_entity(f"eos_{device_id}", state, attributes)
-                published = True
-        if published:
+        entities: list[tuple[str, Any, Optional[dict[str, Any]]]] = [
+            (f"eos_{key}", value, None)
+            for key, value in active_solution_values(self.ems).items()
+            if self._selected(key)
+        ]
+        entities += [
+            (f"eos_{device_id}", state, attributes)
+            for device_id, (state, attributes) in active_instruction_states(self.ems).items()
+            if self._selected(device_id, device=True)
+        ]
+        await asyncio.to_thread(self._publish, self.config.adapter.mqtt, entities)
+
+    def _publish(
+        self,
+        settings: MQTTAdapterCommonSettings,
+        entities: list[tuple[str, Any, Optional[dict[str, Any]]]],
+    ) -> None:
+        """Publish entities; called in a worker thread while ``_adapter_lock`` is held.
+
+        Asking the Supervisor for the broker and closing a connection wait for up to several
+        seconds. On the event loop they would stop the REST API and all other tasks meanwhile.
+
+        Args:
+            settings: MQTT adapter settings.
+            entities: Object ID, state and attributes of each entity.
+        """
+        publisher = self._get_publisher(settings)
+        for object_id, state, attributes in entities:
+            publisher.publish_entity(object_id, state, attributes)
+        if entities:
             # The time of the run in its own entity, not in the attributes of the others:
             # a time stamp there would change every entity at every run (#1735).
             publisher.publish_entity(

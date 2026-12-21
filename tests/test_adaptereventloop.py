@@ -16,6 +16,7 @@ import akkudoktoreos.adapter.homeassistant as homeassistant_module
 import akkudoktoreos.config.config as config_module
 import akkudoktoreos.measurement.measurement as measurement_module
 from akkudoktoreos.adapter.homeassistant import HomeAssistantAdapter
+from akkudoktoreos.adapter.mqtt import MQTTAdapter
 from akkudoktoreos.adapter.nodered import NodeREDAdapter
 from akkudoktoreos.core.coreabc import get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
@@ -526,6 +527,57 @@ class TestNodeREDRequests:
         await adapter.update_data(force_enable=True)
 
         assert adapter.update_datetime is not None
+
+
+class TestMQTTBroker:
+    @pytest.fixture
+    def adapter(self, config_eos):
+        config_eos.set_nested_value("adapter/provider", ["MQTT"])
+        config_eos.adapter.mqtt.host = None
+        adapter = MQTTAdapter()
+        adapter._publisher = None  # the provider is a singleton
+        saved = adapter.__dict__.get("ems")
+        ems = Mock()
+        ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
+        object.__setattr__(adapter, "ems", ems)
+        yield adapter
+        adapter._publisher = None
+        if saved is None:
+            adapter.__dict__.pop("ems", None)
+        else:
+            object.__setattr__(adapter, "ems", saved)
+
+    @pytest.mark.asyncio
+    async def test_the_supervisor_is_asked_outside_the_event_loop(self, adapter, monkeypatch):
+        askers: list[int] = []
+
+        def get(*_args, **_kwargs):
+            askers.append(threading.get_ident())
+            raise requests.Timeout("no answer")
+
+        monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+        monkeypatch.setattr(requests, "get", get)
+        monkeypatch.setattr(
+            "akkudoktoreos.adapter.mqtt.active_solution_values", lambda _ems: {"costs_amt": 1.0}
+        )
+        monkeypatch.setattr(
+            "akkudoktoreos.adapter.mqtt.active_instruction_states", lambda _ems: {}
+        )
+
+        await adapter.update_data()
+
+        assert len(askers) == 1 and askers[0] != threading.get_ident()
+
+    @pytest.mark.asyncio
+    async def test_the_connection_is_closed_outside_the_event_loop(self, adapter):
+        closers: list[int] = []
+        adapter._publisher = Mock(stop=lambda: closers.append(threading.get_ident()))
+        adapter.config.adapter.provider = ["HomeAssistant"]
+
+        await adapter.update_data()
+
+        assert len(closers) == 1 and closers[0] != threading.get_ident()
+        assert adapter._publisher is None
 
 
 class TestMeasurementFileSave:

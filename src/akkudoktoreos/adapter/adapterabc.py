@@ -1,6 +1,7 @@
 """Abstract and base classes for adapters."""
 
 import asyncio
+import traceback
 from abc import abstractmethod
 from typing import Any, Generic, Optional, TypeVar
 
@@ -210,13 +211,29 @@ class AdapterContainer(SingletonMixin, ConfigMixin, PydanticBaseModel, Generic[A
     ) -> None:
         """Calls the custom update function of all adapters if enabled or forced.
 
+        A failing adapter does not stop the others: they are updated first, then the failures
+        are raised together. An adapter may rely on a later one, e.g. the Home Assistant adapter
+        leaves the entities to the MQTT adapter that this one publishes.
+
         Args:
             force_enable (bool, optional): If True, forces the update even if the provider is disabled.
+
+        Raises:
+            RuntimeError: If one or more adapters fail, after all adapters have been updated.
         """
         if len(self.providers) <= 0:
             return
 
         # Call the custom update logic
         async with self._container_lock:
+            errors: list[str] = []
             for provider in self.providers:
-                await provider.update_data(force_enable=force_enable)
+                try:
+                    await provider.update_data(force_enable=force_enable)
+                except Exception as e:
+                    trace = "".join(traceback.TracebackException.from_exception(e).format())
+                    errors.append(
+                        f"Adapter {provider.provider_id()} fails on update:\n{e}\n{trace}"
+                    )
+        if errors:
+            raise RuntimeError("\n".join(errors))

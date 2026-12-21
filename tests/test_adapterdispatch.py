@@ -1,12 +1,16 @@
 """Tests for the values the adapters hand over at control dispatch."""
 
+import json
 from unittest.mock import MagicMock
 
+import numpy as np
 import pandas as pd
+import pytest
 
 from akkudoktoreos.adapter.dispatch import (
     active_instruction_states,
     active_solution_values,
+    clean_value,
 )
 from akkudoktoreos.core.emplan import DDBCInstruction, FRBCInstruction
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
@@ -33,6 +37,18 @@ class TestActiveSolutionValues:
         assert values["costs_amt"] == 2.0
         assert set(values) == {"costs_amt", "date_time"}  # the model adds the interval start
 
+    def test_values_are_json_values(self):
+        """Home Assistant and MQTT get them as JSON, which has no NaN and no time stamp."""
+        ems = _ems()
+        frame = ems.optimization_solution.return_value.solution.to_dataframe()
+        frame["costs_amt"] = np.nan
+        ems.optimization_solution.return_value.solution = MagicMock()
+        ems.optimization_solution.return_value.solution.to_dataframe.return_value = frame
+        values = active_solution_values(ems)
+        assert values["costs_amt"] is None
+        json.dumps(values, allow_nan=False)
+        assert to_datetime(values["date_time"]).minute == 0
+
     def test_outdated_solution(self):
         assert active_solution_values(_ems(valid_until=to_datetime().subtract(minutes=1))) == {}
 
@@ -40,6 +56,23 @@ class TestActiveSolutionValues:
         ems = MagicMock()
         ems.optimization_solution.return_value = None
         assert active_solution_values(ems) == {}
+
+
+class TestCleanValue:
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            (np.float64(1.5), 1.5),
+            (np.float64("nan"), None),
+            (float("inf"), None),
+            (pd.NaT, None),
+            (pd.Timestamp("2026-12-11T10:00:00+01:00"), "2026-12-11T10:00:00+01:00"),
+            ("idle", "idle"),
+            (None, None),
+        ],
+    )
+    def test_clean_value(self, value, expected):
+        assert clean_value(value) == expected
 
 
 class TestActiveInstructionStates:

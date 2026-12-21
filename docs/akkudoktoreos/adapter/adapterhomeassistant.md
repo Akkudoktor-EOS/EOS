@@ -122,13 +122,13 @@ To use the entity information in the Home Assistant UI, a template sensor should
 ```yaml
 template:
   - sensor:
+      # The state is a text: a state_class or unit would require a number.
       - name: "Battery1 Operation Mode"
         unique_id: "battery1_op_mode"
         state: >
           {% set battery1_op_mode = states('sensor.eos_battery1') -%}
           {{ battery1_op_mode }}
-        state_class: measurement
-````
+```
 <!-- pyml enable line-length -->
 
 ## 2. Data obtained *from EOS*
@@ -223,7 +223,12 @@ entity ID from the adapter settings, then from the key list. If a key cannot be 
 because a measurement channel of another unit uses it, the adapter logs an error and reads the
 other entities.
 
-### 3.4 Unreachable Home Assistant
+### 3.4 Reading time
+
+Each measurement and meter reading is stored with the time of the energy management run that reads
+it. A meter is read once per run (`ems.interval`); the energy between two readings is interpolated.
+
+### 3.5 Unreachable Home Assistant
 
 The adapter waits for Home Assistant in a worker thread, so the REST API and EOSdash keep
 answering meanwhile. If no connection to Home Assistant can be established, e.g. it is refused,
@@ -281,6 +286,23 @@ template:
 The template sensor becomes unavailable if the reading is missing or outside the 0% to 100% range.
 EOS skips the measurement and reports `battery_soc_missing` if it has no other valid SoC.
 
+### Example: Presence conversion
+
+A binary sensor cannot be read as a measurement. For `presence_measurement_key` of a thermal zone
+convert it to `0` or `1`:
+
+<!-- pyml disable line-length -->
+```yaml
+template:
+  - sensor:
+      - name: "Living Room Presence Value"
+        unique_id: "living_room_presence_value"
+        availability: "{{ states('binary_sensor.living_room_presence') in ['on', 'off'] }}"
+        state: "{{ 1 if is_state('binary_sensor.living_room_presence', 'on') else 0 }}"
+        state_class: measurement
+```
+<!-- pyml enable line-length -->
+
 ## 5. Further processing of EOS data in Home Assistant
 
 Once published, EOS data behaves like any other Home Assistant entity and can be:
@@ -303,7 +325,7 @@ All data sent to EOS is provided via **Home Assistant entity states and attribut
 | Configuration values  | Sensor / Number | Device modelling     |
 | Measurements          | Sensor          | Initial device state |
 | Energy meter readings | Sensor          | Forecast correction  |
-| Availability flags    | Binary sensor   | Device availability  |
+| Presence              | Sensor (0 or 1) | Comfort of a zone    |
 
 > EOS always **reads** this data; Home Assistant remains the authoritative source for measurements and configuration.
 

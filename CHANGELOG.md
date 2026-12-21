@@ -54,6 +54,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   heat pump was not planned and the warning said "No measurement channel definition for ...". A
   sensor that also has a `measurement.channels` entry keeps that entry and is listed once by
   `GET /v1/measurement/keys`, not twice ([#1745](https://github.com/Akkudoktor-EOS/EOS/issues/1745)).
+- **Meter readings of the Home Assistant adapter are stored with their reading time.** Before, all
+  readings of an optimization slot were stored at the start of the slot, so the energy appeared up
+  to one slot too early and `LoadAkkudoktorAdjusted` learned the consumption for the wrong hour.
+  Stored readings are not changed; the load adjustment uses the last seven days.
+- **A single missed state of charge no longer means an empty battery.** The default of
+  `optimization.measurement_max_age_seconds` is now 900 (before: 300, less than the time between
+  two energy management runs), so the last reading still counts if one run cannot read the state of
+  charge. A longer gap is planned with 0 % and a warning as before.
+- **Heat pumps with sensors read once per run.** The default of
+  `thermal.measurement_max_age_seconds` is now 600 (before: 180). With readings of the Home
+  Assistant adapter the room history never reached the required coverage, and the heat pump was
+  left out of every plan. The error now names the setting.
 
 ### Adapters
 
@@ -63,6 +75,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   checks ask for both outside of an add-on, and report them as not needed in an add-on, where
   EOS reaches Home Assistant through the Supervisor
   ([#1766](https://github.com/Akkudoktor-EOS/EOS/pull/1766)).
+- **An adapter that fails no longer stops the others.** With Node-RED unreachable the MQTT adapter
+  published nothing, and the Home Assistant adapter had already left its entities to MQTT, so no
+  new instruction arrived anywhere.
+- The Home Assistant adapter writes `sensor.eos_date_time`, and `unknown` for a solution value that
+  does not exist in the current interval, for example a PV charge limit that no longer applies.
+  Before, both failed and Home Assistant kept the last value.
+- The MQTT adapter no longer blocks the REST API and EOSdash while it asks the Supervisor for the
+  broker or closes the connection.
+- `POST /v1/prediction/update?force_enable=true` no longer runs adapters that are not selected.
 
 ### REST API and EOSdash
 

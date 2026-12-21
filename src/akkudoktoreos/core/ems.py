@@ -303,9 +303,9 @@ class EnergyManagement(
                 them first, starting from the last plan. An unknown id is an error.
             include_outcome: Include the simulation and plan for callers translating the result.
             binary_discharge: Limit discharge to on/off for compatibility clients.
-            force_enable (bool, optional): If True, bypasses any disabled state
-                to force the update process. This is mostly applicable to
-                prediction providers.
+            force_enable (bool, optional): If True, updates also the prediction providers that
+                are disabled. Adapters that are not selected never run: they change settings
+                and control devices.
             force_update (bool, optional): If True, forces data to be refreshed
                 even if a cached version is still valid.
             before_publish: Called with the outcome before it is published, e.g. to build a
@@ -348,7 +348,7 @@ class EnergyManagement(
 
             # --- Adapter update     ---
             try:
-                await self.adapter.update_data(force_enable)
+                await self.adapter.update_data()
             except Exception as e:
                 trace = "".join(traceback.TracebackException.from_exception(e).format())
                 error_msg = (
@@ -466,7 +466,7 @@ class EnergyManagement(
 
             # Dispatch (sync → optionally offload)
             try:
-                await self.adapter.update_data(force_enable)
+                await self.adapter.update_data()
             except Exception as e:
                 trace = "".join(traceback.TracebackException.from_exception(e).format())
                 error_msg = (

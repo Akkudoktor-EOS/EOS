@@ -101,11 +101,13 @@ class ThermalZoneSettings(SettingsBaseModel):
         gt=0,
         le=20,
         description=(
+            "Not used yet: the setting has no effect. "
             "Optional: when the room starts below the comfort minimum, the initial recovery "
             "aims at a rise of at most this many kelvin per hour (raised automatically if "
             "the minimum could not be reached in time). Null keeps the immediate-target "
             "recovery at full available power."
         ),
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
     )
     comfort: ThermalComfortBand | None = Field(
         default=None, description="Explicit default room comfort band; no temperature is invented."
@@ -151,7 +153,11 @@ class ThermalZoneSettings(SettingsBaseModel):
     distribution_measurements: ThermalDistributionMeasurementBindings = Field(
         default_factory=ThermalDistributionMeasurementBindings
     )
-    distribution_observer: ThermalDistributionObserverSettings | None = None
+    distribution_observer: ThermalDistributionObserverSettings | None = Field(
+        default=None,
+        description="Not used yet: the setting has no effect.",
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
+    )
     distribution: ThermalDistributionSettings | None = None
 
     @property
@@ -265,45 +271,66 @@ class ThermalCommonSettings(SettingsBaseModel):
     zones: dict[str, ThermalZoneSettings] = Field(default_factory=dict)
     tracking: ThermalTrackingSettings = Field(
         default_factory=ThermalTrackingSettings,
-        description="Separate disabled-by-default room-target pilot; never executes the full plan.",
+        description=(
+            "Not used yet: the setting has no effect. "
+            "Separate disabled-by-default room-target pilot; never executes the full plan."
+        ),
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
     )
     planning_time_limit_seconds: FiniteNumber = Field(
         default=60.0,
         gt=0,
         le=3600,
         description=(
+            "Not used yet: the setting has no effect. "
             "Cooperative total optimization budget, including all thermal planning stages; "
             "not a hard process timeout or the native-data resolver duration."
         ),
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
     )
     electric_power_block_seconds: int | None = Field(
         default=1800,
         ge=900,
         multiple_of=900,
         strict=True,
-        description="Optional hard constant-electric-power blocks; null lets electricity follow the physical heat-pump map each slot. Not an actuator dwell time.",
+        description=(
+            "Not used yet: the setting has no effect. "
+            "Optional hard constant-electric-power blocks; null lets electricity follow the "
+            "physical heat-pump map each slot. Not an actuator dwell time."
+        ),
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
     )
     solver_process_memory_limit_mb: int = Field(
         default=1024,
         ge=128,
         le=8192,
         strict=True,
-        description="Isolated solver memory limit; Linux address-space cap plus sampled process-tree RSS.",
+        description=(
+            "Not used yet: the setting has no effect. "
+            "Isolated solver memory limit; Linux address-space cap plus sampled process-tree RSS."
+        ),
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
     )
     solver_process_grace_seconds: FiniteNumber = Field(
         default=5.0,
         gt=0,
         le=30,
-        description="Startup/transport allowance beyond the cooperative planning budget; then kill worker.",
+        description=(
+            "Not used yet: the setting has no effect. "
+            "Startup/transport allowance beyond the cooperative planning budget; then kill worker."
+        ),
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
     )
     pattern_polish_seconds: FiniteNumber = Field(
         default=0.0,
         ge=0,
         le=60,
         description=(
+            "Not used yet: the setting has no effect. "
             "Seconds of the joint stage spent on exact local improvement of the heat-source "
             "on/off pattern (short pauses/bursts); 0 disables it (previous behaviour)."
         ),
+        json_schema_extra={"x-scope": [str(ConfigScope.UNUSED)]},
     )
     plan_ttl_seconds: int = Field(
         default=1800, gt=0, description="Configured future plan lease in seconds."
@@ -314,7 +341,14 @@ class ThermalCommonSettings(SettingsBaseModel):
         description="Required continuous valid absence before an absence policy.",
     )
     measurement_max_age_seconds: int = Field(
-        default=180, gt=0, description="Maximum age of room measurements in seconds."
+        default=600,
+        gt=0,
+        description=(
+            "Maximum age of the measurements of zones and heat sources [s]. A reading also "
+            "counts this long in the room history, which has to be covered to 90 %. Set it to "
+            "more than the time between two readings: an adapter reads once per energy "
+            "management run (ems.interval)."
+        ),
     )
     presence_max_age_seconds: int = Field(
         default=90, gt=0, description="Maximum age of valid presence data in seconds."

@@ -200,10 +200,12 @@ class OptimizationCommonSettings(SettingsBaseModel):
     )
 
     measurement_max_age_seconds: int = Field(
-        default=300,
+        default=900,
         gt=0,
         description=(
             "Maximum age of SoC measurements used for configuration-based optimization [s]. "
+            "Set it to more than twice ems.interval, so that the last SoC still counts if a "
+            "single run cannot read a new one. "
             "Without an explicit SoC or usable measurement, the initial SoC defaults to 0%."
         ),
     )
