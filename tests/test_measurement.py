@@ -813,6 +813,12 @@ class TestMeasurementFileRestore:
         assert await measurement.load() is False
         assert measurement.records == []
 
+        # The next save writes a new file; the former one stays for a repair.
+        assert await measurement.save()
+        path = measurement._measurement_file_path()
+        (kept,) = path.parent.glob("measurement.json.invalid-*")
+        assert kept.read_text(encoding="utf-8") == payload
+
     @pytest.mark.asyncio
     async def test_database_success_does_not_read_json(self, file_measurements, monkeypatch):
         measurement = file_measurements

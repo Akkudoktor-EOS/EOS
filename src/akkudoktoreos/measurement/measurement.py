@@ -1253,9 +1253,12 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         Used when removing old records from database to free space.
 
         Returns:
-            Datetime or None.
+            Datetime or None if `measurement.historic_hours` sets no limit.
         """
-        return to_datetime().subtract(hours=self.config.measurement.historic_hours)
+        historic_hours = self.config.measurement.historic_hours
+        if historic_hours is None:
+            return None
+        return to_datetime().subtract(hours=historic_hours)
 
     async def save(self) -> bool:
         """Save the measurements to persistent storage.
@@ -1314,6 +1317,9 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
     async def load(self) -> bool:
         """Load measurements from persistent storage.
 
+        A measurement file that cannot be read is kept under another name, as the next save
+        replaces the file.
+
         Returns:
             True in case the measurements were loaded, False otherwise.
         """
@@ -1336,7 +1342,15 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 ]
                 for record in records:
                     await self.insert_by_datetime(record)
-            except Exception as e:
-                logger.exception("Cannot load measurements")
+            except Exception:
+                invalid_path = measurement_file_path.with_name(
+                    f"{measurement_file_path.name}.invalid-"
+                    f"{to_datetime(as_string='YYYYMMDDTHHmmss', in_timezone='UTC')}"
+                )
+                logger.exception(f"Cannot load measurements, keeping the file as '{invalid_path}'")
+                try:
+                    measurement_file_path.replace(invalid_path)
+                except OSError:
+                    logger.exception(f"Cannot rename '{measurement_file_path}'")
                 return False
         return True

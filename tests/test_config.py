@@ -1304,7 +1304,7 @@ class TestMeaningfulEmptySettings:
     }
     NULLS = {
         "database": {"autosave_interval_sec": None, "compaction_interval_sec": None},
-        "measurement": {"emr_max_gap_seconds": None},
+        "measurement": {"emr_max_gap_seconds": None, "historic_hours": None},
         "thermal": {"electric_power_block_seconds": None},
     }
 
@@ -1318,6 +1318,7 @@ class TestMeaningfulEmptySettings:
         assert config.database.autosave_interval_sec is None
         assert config.database.compaction_interval_sec is None
         assert config.measurement.emr_max_gap_seconds is None
+        assert config.measurement.historic_hours is None
         assert config.thermal.electric_power_block_seconds is None
 
     def test_saved_and_loaded(self, config_eos_file: ConfigEOS) -> None:

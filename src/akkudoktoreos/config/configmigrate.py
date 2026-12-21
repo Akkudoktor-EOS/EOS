@@ -925,6 +925,7 @@ _SWITCHED_OFF_BY_NULL = (
     "database/compaction_interval_sec",
     "measurement/emr_max_gap_seconds",
     "thermal/electric_power_block_seconds",
+    "measurement/historic_hours",
 )
 _MEANINGFUL_NULLS = frozenset(path.rsplit("/", 1)[-1] for path in _SWITCHED_OFF_BY_NULL)
 

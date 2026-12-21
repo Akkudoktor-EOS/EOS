@@ -7819,7 +7819,7 @@
               }
             ],
             "title": "Initial Load Window H",
-            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows.",
+            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows. The EOS server loads the full range at its start, whatever is set here.",
             "examples": [
               "48",
               "None"
@@ -7930,7 +7930,7 @@
               }
             ],
             "title": "Initial Load Window H",
-            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows.",
+            "description": "Specifies the default duration of the initial load window when loading records from the database, in hours. If set to None, the full available range is loaded. The window is centered around the current time by default, unless a different center time is specified. Different database namespaces may define their own default windows. The EOS server loads the full range at its start, whatever is set here.",
             "examples": [
               "48",
               "None"

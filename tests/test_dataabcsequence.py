@@ -88,6 +88,83 @@ class DerivedSequence2(DataSequence[DerivedRecord]):
 
 @pytest.mark.asyncio
 class TestDataSequence:
+    @pytest.mark.parametrize(
+        "fill_method, expected", [(None, [70, 80, 90]), ("ffill", [50, 50, 90])]
+    )
+    async def test_key_to_series_context_skips_other_keys(
+        self, sequence: DerivedSequence, fill_method: Optional[FillMethod], expected: list[float]
+    ) -> None:
+        """Values before and after the window count, also behind records of another key."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.update_value(start.add(hours=10), "solar_power", 50.0)
+        await sequence.update_value(start.add(hours=14), "solar_power", 90.0)
+        await sequence.update_value(start.add(hours=11, minutes=59), "temp", 1.0)
+
+        series = await sequence.key_to_series(
+            "solar_power",
+            start_datetime=start.add(hours=12),
+            end_datetime=start.add(hours=15),
+            fill_method=fill_method,
+        )
+
+        assert series.tolist() == pytest.approx(expected)
+
+    async def test_insert_by_datetime_merges_by_key(self, sequence: DerivedSequence) -> None:
+        """A second record of the same time adds its values and keeps the ones it lacks."""
+        when = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.insert_by_datetime(DerivedRecord(date_time=when, data_value=1.0, temp=5.0))
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=when, data_value=None, solar_power=2.0)
+        )
+
+        (record,) = sequence.records
+        assert record.data_value == 1.0
+        assert record.configured_data == {"temp": 5.0, "solar_power": 2.0}
+
+    async def test_delete_removes_the_records_of_the_range_only(
+        self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Deleting the end of a long series does not compare the older records."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        for hour in range(6):
+            await sequence.update_value(start.add(hours=hour), "data_value", 1.0)
+
+        def compare(self: DerivedRecord, other: Any) -> bool:
+            raise AssertionError("Records are compared")
+
+        monkeypatch.setattr(DerivedRecord, "__eq__", compare)
+        assert (
+            await sequence.db_delete_records(DatabaseTimestamp.from_datetime(start.add(hours=4)))
+            == 2
+        )
+        assert [r.date_time for r in sequence.records] == [start.add(hours=h) for h in range(4)]
+
+    async def test_interval_mean_weights_values_by_duration(
+        self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each value counts until the next one, without a value for every second."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        # The value before the window is a year old.
+        for hours, value in ((-365 * 24, 10.0), (0.25, 20.0), (1.5, 40.0), (3, 0.0)):
+            await sequence.update_value(start.add(seconds=int(hours * 3600)), "data_value", value)
+        sizes = []
+        resample = pd.Series.resample
+
+        def recorded(self: pd.Series, rule: Any, **kwargs: Any) -> Any:
+            sizes.append(rule)
+            return resample(self, rule, **kwargs)
+
+        monkeypatch.setattr(pd.Series, "resample", recorded)
+        series = await sequence.key_to_series(
+            "data_value",
+            start_datetime=start,
+            end_datetime=start.add(hours=3),
+            resample_method="interval_mean",
+        )
+
+        assert series.tolist() == pytest.approx([17.5, 30.0, 40.0])
+        assert "1s" not in sizes
+
     async def test_date_time_is_no_deletable_value(self, sequence: DerivedSequence) -> None:
         """The index of the records must survive a delete or update by key."""
         when = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")

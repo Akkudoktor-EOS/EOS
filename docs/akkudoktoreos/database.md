@@ -41,8 +41,8 @@ provider: Optional[str] = None        # "LMDB" or "SQLite"
 compression_level: int = 9            # 0-9, gzip compression
 initial_load_window_h: Optional[int] = None  # Hours, None = full load
 keep_duration_h: Optional[int] = None        # Retention period
-autosave_interval_sec: Optional[int] = None  # Auto-flush interval
-compaction_interval_sec: Optional[int] = 604800  # Compaction interval
+autosave_interval_sec: Optional[int] = 10    # Auto-flush interval
+compaction_interval_sec: Optional[int] = 3600  # Compaction interval
 batch_size: int = 100                 # Batch operation size
 ```
 
@@ -93,6 +93,9 @@ Controls how much history is loaded into memory when the application first acces
 recent 48 hours are loaded immediately; older data is fetched on demand if a query reaches
 outside that window.
 
+**In the EOS server the window has no effect at present:** at its start, the server loads the
+whole history of every namespace. Limit the memory with `keep_duration_h` instead.
+
 **Leave as `None`** (the default) on well-resourced systems or when you need guaranteed
 access to all history from the first query. Full load is simpler and avoids the small latency
 spike of incremental loads.
@@ -104,7 +107,8 @@ small reads are slower than one full load.
 #### `keep_duration_h` — data retention
 
 Sets the age limit (in hours) for the vacuum operation. Records older than
-`max_timestamp - keep_duration_h` are permanently deleted when vacuum runs.
+`max_timestamp - keep_duration_h` are permanently deleted when vacuum runs. If the newest
+record lies in the future, as with predictions, the limit counts from the current time.
 
 **Set this** to match your actual analysis needs. If your forecast models only look back 7 days,
 keeping 14 days (`336`) gives a comfortable safety margin without accumulating indefinitely.
@@ -133,7 +137,7 @@ your application code. With `None`, data written since the last manual save is l
 #### `compaction_interval_sec` — automatic tiered downsampling
 
 Controls how often the compaction maintenance job runs, in seconds. The default is
-604 800 (one week). Set to `None` to disable automatic compaction entirely.
+3 600 (one hour). Vacuum runs in the same job. Set to `None` to disable automatic compaction entirely.
 
 Compaction applies a tiered downsampling policy to old records:
 
@@ -142,15 +146,14 @@ Compaction applies a tiered downsampling policy to old records:
 
 This reduces storage and speeds up range queries on historical data while preserving full
 resolution for recent data where it matters most. Each tier is processed incrementally —
-only the window since the last compaction run is examined, so weekly runs are fast regardless
-of total history length.
+only the window since the last compaction run is examined, so runs are fast regardless of
+total history length.
 
-**Leave at the default weekly interval** for most deployments. Compaction is idempotent and
+**Leave at the default hourly interval** for most deployments. Compaction is idempotent and
 cheap when run frequently on small new windows.
 
-**Set to a shorter interval** (e.g. `86400`, daily) if your device records at very high
-frequency (sub-minute) and disk space is a concern. Measurements are not compacted (see
-[Compaction](#compaction)); `keep_duration_h` limits their history.
+**Set to a longer interval** (e.g. `86400`, daily) to write less to the disk. Measurements are not
+compacted (see [Compaction](#compaction)); `keep_duration_h` limits their history.
 
 **Set to `None`** only if you have a custom retention policy and manage downsampling manually,
 or if you store data that must not be averaged (e.g. raw event logs where mean resampling
@@ -161,7 +164,7 @@ backend and a record that has not been saved yet will not be visible to it.
 
 **Interaction with vacuum:** compaction and vacuum are complementary. Compaction reduces
 resolution of old data; vacuum deletes it entirely past `keep_duration_h`. The recommended
-pipeline is: compaction runs first (weekly), then vacuum runs immediately after. This means
+pipeline is: compaction runs first, then vacuum runs immediately after. This means
 vacuum always operates on already-downsampled data, which is faster and produces cleaner
 storage boundaries.
 
@@ -550,7 +553,8 @@ db_vacuum(keep_timestamp=cutoff) # Keep from cutoff onward
 
 **Strategy:**
 
-- Computes cutoff relative to `max_timestamp - keep_hours`
+- Computes the cutoff `min(max_timestamp, now) - keep_hours`
+- Without arguments, uses `db_keep_duration()` (`database.keep_duration_h`)
 - Deletes all records before cutoff
 - Immediately persists changes via `db_save_records()`
 

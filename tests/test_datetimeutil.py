@@ -501,6 +501,12 @@ class TestToTime:
         assert result.minute == 30
         assert result.second == 45
 
+    def test_to_time_keeps_the_clock_of_a_fixed_offset(self):
+        """The offset of a standard datetime is no reason to fail or to shift the time."""
+        offset = datetime.timezone(datetime.timedelta(hours=2))
+        result = to_time(datetime.datetime(2026, 7, 1, 14, 30, tzinfo=offset))
+        assert (result.hour, result.minute) == (14, 30)
+
     def test_to_time_time_object_input(self):
         """Test to_time with Time object input."""
         t = Time(14, 30, 45)
@@ -1424,6 +1430,11 @@ class TestToDuration:
             ("1 hour 30 min", pendulum.duration(minutes=90)),
             ("900.0 seconds", pendulum.duration(minutes=15)),
             ("1.5 days", to_duration(36 * 3600)),
+            ("1 Hour", pendulum.duration(hours=1)),
+            ("900", pendulum.duration(minutes=15)),
+            ("0.5", pendulum.duration(seconds=0.5)),
+            ("PT15M", pendulum.duration(minutes=15)),
+            ("00:15", pendulum.duration(minutes=15)),
 
             # Integer / Float
             (3600, pendulum.duration(seconds=3600)),
@@ -1513,6 +1524,9 @@ class TestToDuration:
             "1.2.3 days",
             "1hr.30min",
             "1. hour 30 min",
+            "1,5 hours",  # was 5 hours
+            "-1 hour",  # was 1 hour
+            "2024-01-01 05:00",  # a date is no duration
             (1, 2, 3),             # wrong tuple size
             {"a": 1},              # unsupported type
             None,
@@ -1571,6 +1585,33 @@ class TestToDuration:
 # -----------------------------
 # to_timezone
 # -----------------------------
+
+
+class TestCompareDatetimes:
+    def test_tolerance_counts_in_both_directions(self):
+        early = to_datetime("2026-01-01T00:00:00Z")
+        late = early.add(seconds=10)
+        for first, second in ((early, late), (late, early)):
+            assert not compare_datetimes(first, second, tolerance=9).approximately_equal
+            assert compare_datetimes(first, second, tolerance=10).approximately_equal
+
+    def test_moments_of_one_second_are_ordered(self):
+        """Two moments that differ by a fraction of a second are neither before nor after."""
+        moment = to_datetime("2026-01-01T00:00:00Z")
+        result = compare_datetimes(moment, moment.add(microseconds=5))
+        assert result.same_instant and result.le and result.ge
+        assert not (result.lt or result.gt)
+
+
+class TestDateInput:
+    @pytest.mark.parametrize("zone", ["America/New_York", "Europe/Berlin"])
+    def test_a_date_is_the_day_in_the_target_zone(self, zone: str, set_other_timezone):
+        set_other_timezone("UTC")
+        day = datetime.date(2024, 10, 13)
+        start = to_datetime(day, in_timezone=zone)
+        end = to_datetime(day, in_timezone=zone, to_maxtime=True)
+        assert (start.date(), start.hour) == (day, 0)
+        assert (end.date(), end.hour) == (day, 23)
 
 
 class TestToTimezone:

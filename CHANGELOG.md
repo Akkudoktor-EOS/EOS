@@ -117,6 +117,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **A wrong clock no longer deletes measurements.** With `database.keep_duration_h`, one reading
+  dated in the future made EOS delete all readings before. The limit now counts from the current
+  time at the latest.
+- **Damaged records.** One unreadable record in the database no longer stops the start of EOS. It is
+  reported, skipped and kept. A `measurement.json` that cannot be read is kept as
+  `measurement.json.invalid-<time>` instead of being overwritten by the next save.
+- **Measurement series.** `GET /v1/measurement/series` interpolates correctly when several sensors
+  report at different times. `resample_method=interval_mean` no longer needs memory for every
+  second since the last reading, and deleting the end of a long series is fast.
+- **Gaps in a weather update** keep the former value of the hour instead of clearing it.
+- **Durations.** A duration given as text is read as meant or refused: `"900"` is 900 seconds (was
+  0), and `"1,5 hours"` (was 5 hours) and `"-1 hour"` (was 1 hour) are errors.
 
 ## 0.4.2
 

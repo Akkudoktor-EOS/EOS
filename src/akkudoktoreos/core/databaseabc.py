@@ -701,12 +701,29 @@ class DatabaseRecordProtocolMixin(
     async def db_previous_timestamp(
         self,
         timestamp: DatabaseTimestamp,
+        record_filter: Optional[Callable[[T_Record], bool]] = None,
     ) -> Optional[DatabaseTimestamp]:
         """Find the largest timestamp < given timestamp.
 
         Search memory-first, then fallback to database if necessary.
+
+        Args:
+            timestamp: The timestamp to search from.
+            record_filter: Optional condition the record must meet, e.g. holding a value for a
+                key. Records that do not meet it are skipped.
+
+        Returns:
+            The timestamp of the record, or None if there is no such record.
         """
         await self._db_ensure_initialized()
+
+        if record_filter is not None:
+            # The filter needs the records, not only their keys.
+            await self._db_ensure_loaded(end_timestamp=timestamp)
+            idx = bisect.bisect_left(self._db_sorted_timestamps, timestamp) - 1
+            while idx >= 0 and not record_filter(self.records[idx]):
+                idx -= 1
+            return self._db_sorted_timestamps[idx] if idx >= 0 else None
 
         # Step 1: Memory-first search
         if self._db_sorted_timestamps:
@@ -728,7 +745,6 @@ class DatabaseRecordProtocolMixin(
 
         # Step 3: Load left part of DB if not already in memory
         # We want records < timestamp
-        start_key = None
         end_key = self._db_key_from_timestamp(timestamp)
 
         # Only load if timestamp is out of currently loaded memory
@@ -736,11 +752,11 @@ class DatabaseRecordProtocolMixin(
             loaded_start, _ = self._db_loaded_range
             if isinstance(loaded_start, DatabaseTimestamp) and timestamp > loaded_start:
                 # Already partially loaded, restrict iterator to unloaded portion
-                start_key = self._db_key_from_timestamp(loaded_start)
+                end_key = self._db_key_from_timestamp(loaded_start)
 
         previous_ts: Optional[DatabaseTimestamp] = None
         async for key, _ in self.database.iterate_records(
-            start_key=start_key,
+            start_key=None,
             end_key=end_key,
             namespace=self.db_namespace(),
         ):
@@ -754,12 +770,28 @@ class DatabaseRecordProtocolMixin(
     async def db_next_timestamp(
         self,
         timestamp: DatabaseTimestamp,
+        record_filter: Optional[Callable[[T_Record], bool]] = None,
     ) -> Optional[DatabaseTimestamp]:
         """Find the smallest timestamp > given timestamp.
 
         Search memory-first, then fallback to database if necessary.
+
+        Args:
+            timestamp: The timestamp to search from.
+            record_filter: Optional condition the record must meet, see `db_previous_timestamp`.
+
+        Returns:
+            The timestamp of the record, or None if there is no such record.
         """
         await self._db_ensure_initialized()
+
+        if record_filter is not None:
+            # The filter needs the records, not only their keys.
+            await self._db_ensure_loaded(start_timestamp=timestamp)
+            idx = bisect.bisect_right(self._db_sorted_timestamps, timestamp)
+            while idx < len(self.records) and not record_filter(self.records[idx]):
+                idx += 1
+            return self._db_sorted_timestamps[idx] if idx < len(self.records) else None
 
         # Step 1: Memory-first search
         if self._db_sorted_timestamps:
@@ -1533,6 +1565,9 @@ class DatabaseRecordProtocolMixin(
         and the first record >= end_timestamp, so nearest-neighbor searches do not require
         additional DB lookups.
 
+        A record that cannot be read, e.g. damaged or of a former format, is reported and left in
+        the database; the other records are loaded.
+
         The `_db_loaded_range` is updated to reflect the total timestamp span
         currently present in memory after this method completes.
 
@@ -1573,6 +1608,7 @@ class DatabaseRecordProtocolMixin(
         namespace = self.db_namespace()
 
         loaded_count = 0
+        unreadable: list[str] = []
 
         # Iterate DB records (already sorted by key)
         async for db_key, value in self.database.iterate_records(
@@ -1583,10 +1619,14 @@ class DatabaseRecordProtocolMixin(
             if db_key == DATABASE_METADATA_KEY:
                 continue
 
-            record = self._db_deserialize_record(value)
-            db_record_date_time = DatabaseTimestamp.from_datetime(
-                self._db_require_date_time(record)
-            )
+            try:
+                record = self._db_deserialize_record(value)
+                db_record_date_time = DatabaseTimestamp.from_datetime(
+                    self._db_require_date_time(record)
+                )
+            except Exception as ex:  # Unpickling damaged data can raise any exception.
+                unreadable.append(f"{db_key!r} ({type(ex).__name__})")
+                continue
 
             # Do not resurrect explicitly deleted records
             if db_record_date_time in self._db_deleted_timestamps:
@@ -1605,6 +1645,13 @@ class DatabaseRecordProtocolMixin(
             self._db_record_index[db_record_date_time] = record
 
             loaded_count += 1
+
+        if unreadable:
+            logger.error(
+                f"Skipped {len(unreadable)} unreadable records of database '{namespace}', "
+                f"they stay in the database: {', '.join(unreadable[:5])}"
+                f"{', ...' if len(unreadable) > 5 else ''}"
+            )
 
         # Update range of timestamps the was already queried from database storage during load
         if self._db_loaded_range is None:
@@ -1651,16 +1698,14 @@ class DatabaseRecordProtocolMixin(
                 continue
             to_delete.append(dt)
 
+        removed: set[int] = set()
         for dt in to_delete:
             record = self._db_record_index.pop(dt, None)
             if record is not None:
                 idx = bisect.bisect_left(self._db_sorted_timestamps, dt)
                 if idx < len(self._db_sorted_timestamps) and self._db_sorted_timestamps[idx] == dt:
                     self._db_sorted_timestamps.pop(idx)
-                try:
-                    self.records.remove(record)
-                except Exception as ex:
-                    logger.debug(f"Failed to remove record: {ex}")
+                removed.add(id(record))
 
             # Mark for physical deletion
             self._db_deleted_timestamps.add(dt)
@@ -1668,6 +1713,10 @@ class DatabaseRecordProtocolMixin(
             # If it was dirty (new record), cancel the insert instead
             self._db_dirty_timestamps.discard(dt)
             self._db_new_timestamps.discard(dt)
+
+        if removed:
+            # By identity and at once: comparing records is slow.
+            self.records[:] = [record for record in self.records if id(record) not in removed]
 
         return len(to_delete)
 
@@ -1809,15 +1858,17 @@ class DatabaseRecordProtocolMixin(
 
         Semantics:
 
-        - keep_hours is relative to the DB's max timestamp: cutoff = db_max - keep_hours, and records
-            with timestamp < cutoff are deleted. A record exactly at the cutoff is kept. 0 deletes
-            all records.
+        - keep_hours is relative to the DB's max timestamp, or to now if that is in the future:
+            cutoff = min(db_max, now) - keep_hours, and records with timestamp < cutoff are deleted.
+            A record exactly at the cutoff is kept. 0 deletes all records.
         - keep_timestamp is an absolute cutoff; records with timestamp < cutoff are deleted (exclusive).
 
-        Uses self.keep_duration() if both of keep_hours and keep_timestamp are None.
+        Uses self.db_keep_duration() if both of keep_hours and keep_timestamp are None. With two
+        limits, records beyond either one are deleted.
 
         Args:
-            keep_hours: Keep only records from the last N hours (relative to the data's max timestamp)
+            keep_hours: Keep only records from the last N hours (relative to the data's max
+                timestamp, at most to now)
             keep_timestamp: Keep only records from this timestamp on (absolute cutoff)
 
         Returns:
@@ -1836,23 +1887,21 @@ class DatabaseRecordProtocolMixin(
                 return 0
             keep_hours = int(keep_duration.total_seconds() // 3600)
 
+        db_cutoff_timestamp = keep_timestamp
         if keep_hours is not None:
             _, db_max = await self.db_timestamp_range()
             if db_max is None or isinstance(db_max, _DatabaseTimestampUnbound):
                 # No records
                 return 0  # nothing to delete
             if keep_hours <= 0:
-                db_cutoff_timestamp: DatabaseTimestampType = UNBOUND_END
+                db_cutoff_timestamp = UNBOUND_END
             else:
-                # cutoff = oldest time we want to keep; everything before is removed
-                datetime_max: DateTime = DatabaseTimestamp.to_datetime(db_max)
-                db_cutoff_timestamp = DatabaseTimestamp.from_datetime(
-                    datetime_max.subtract(hours=keep_hours)
-                )
-        elif keep_timestamp is not None:
-            db_cutoff_timestamp = keep_timestamp
-        else:
-            raise ValueError("Must specify either keep_hours or keep_timestamp")
+                # cutoff = oldest time we want to keep; everything before is removed. A single
+                # record of the future, e.g. of a device with a wrong clock, must not count.
+                newest = min(DatabaseTimestamp.to_datetime(db_max), to_datetime(in_timezone="UTC"))
+                hours_cutoff = DatabaseTimestamp.from_datetime(newest.subtract(hours=keep_hours))
+                if db_cutoff_timestamp is None or hours_cutoff > db_cutoff_timestamp:
+                    db_cutoff_timestamp = hours_cutoff
 
         # Delete records
         deleted_count = await self.db_delete_records(end_timestamp=db_cutoff_timestamp)

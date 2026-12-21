@@ -1140,7 +1140,7 @@ class PydanticDateTimeDataFrame(PydanticBaseModel):
 
     @field_validator("data", mode="before")
     @classmethod
-    def validate_data(cls, v: Dict[str, Any], info: ValidationInfo) -> Dict[str, Any]:
+    def validate_data(cls, v: Dict[str, Any]) -> Dict[str, Any]:
         if not v:
             return v
 
@@ -1162,25 +1162,25 @@ class PydanticDateTimeDataFrame(PydanticBaseModel):
         except (ValueError, TypeError) as e:
             raise ValueError(f"Invalid datetime string in index: {e}")
 
-        # Convert datetime columns
-        datetime_cols = info.data.get("datetime_columns", [])
-        try:
-            for dt_str, value in v.items():
-                for column_name, column_value in value.items():
-                    if column_name in datetime_cols and column_value is not None:
-                        v[dt_str][column_name] = to_datetime(
-                            column_value,
-                            in_timezone=info.data.get("tz") or naive_input_timezone.get(),
-                        )
-        except (ValueError, TypeError) as e:
-            raise ValueError(f"Invalid datetime value in column: {e}")
-
         return v
 
     @model_validator(mode="after")
     def render_index_in_tz(self) -> "PydanticDateTimeDataFrame":
         """Render the index keys in ``tz``, once all fields are validated."""
         _render_index_in_tz(self.data, self.tz)
+        return self
+
+    @model_validator(mode="after")
+    def convert_datetime_columns(self) -> "PydanticDateTimeDataFrame":
+        """Convert the values of ``datetime_columns``, once all fields are validated."""
+        in_timezone = self.tz or naive_input_timezone.get()
+        try:
+            for row in self.data.values():
+                for column in self.datetime_columns:
+                    if row.get(column) is not None:
+                        row[column] = to_datetime(row[column], in_timezone=in_timezone)
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"Invalid datetime value in column: {e}")
         return self
 
     @field_validator("dtypes")
