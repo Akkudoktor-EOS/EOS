@@ -117,6 +117,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Configuration changes in the Docker Compose setup.** The container has a read-only file system,
+  and EOS needed a temporary directory outside of `/data` to save the configuration, so changes
+  were lost at the next restart. EOS now saves without one, and `docker-compose.yaml` provides
+  `/tmp` in memory.
+- **Configuration changes right before a stop.** EOS now also saves the configuration when it stops
+  or restarts. Changes since the last automatic save, up to 60 seconds by default, were lost.
 
 ## 0.4.2
 

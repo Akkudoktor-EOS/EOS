@@ -1054,7 +1054,15 @@ def write_config_file(config_file: Path, content: str) -> None:
     if not config_file.exists():
         config_file.write_text(content, encoding="utf-8", newline="\n")
         return
-    with tempfile.TemporaryDirectory() as backup_dir:
+    try:
+        temporary_directory = tempfile.TemporaryDirectory()
+    except OSError as e:
+        # No writable temporary directory, e.g. a container with a read-only root file system.
+        # The copy is only needed to write the file in place; replacing it works without.
+        logger.debug(f"No temporary copy of '{config_file}': {e}")
+        _replace_config_file(config_file, content, None)
+        return
+    with temporary_directory as backup_dir:
         copy = Path(backup_dir) / config_file.name
         backup_file: Optional[Path] = copy
         try:

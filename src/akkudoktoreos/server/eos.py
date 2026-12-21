@@ -160,7 +160,12 @@ from akkudoktoreos.utils.datetimeutil import (
 
 
 async def save_eos_state() -> None:
-    """Save EOS state."""
+    """Save EOS state, including configuration changes the periodic autosave has not saved yet."""
+    try:
+        autosave_config()
+    except Exception:
+        # The remaining state must be saved nevertheless.
+        logger.exception("Cannot save the configuration")
     await get_prediction().save()
     await get_measurement().save()
     cache_save()  # keep last
