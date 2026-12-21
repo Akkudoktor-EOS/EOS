@@ -100,7 +100,8 @@ config path from ``self.device_id`` without needing an external index.
                    "full_charge_hold_hours": null,
                    "full_charge_max_hold_hours": 12.0,
                    "reserve_soc_percentage": null,
-                   "reserve_soc_time_windows": null
+                   "reserve_soc_time_windows": null,
+                   "reserve_mode": "window"
                }
            },
            "max_batteries": 1,
@@ -170,7 +171,8 @@ config path from ``self.device_id`` without needing an external index.
                    "full_charge_hold_hours": null,
                    "full_charge_max_hold_hours": 12.0,
                    "reserve_soc_percentage": null,
-                   "reserve_soc_time_windows": null
+                   "reserve_soc_time_windows": null,
+                   "reserve_mode": "window"
                }
            },
            "max_electric_vehicles": 1,
@@ -282,6 +284,7 @@ config path from ``self.device_id`` without needing an external index.
                    "full_charge_max_hold_hours": 12.0,
                    "reserve_soc_percentage": null,
                    "reserve_soc_time_windows": null,
+                   "reserve_mode": "window",
                    "effective_nominal_capacity_wh": 8000,
                    "effective_max_charge_power_w": 5000.0,
                    "effective_max_discharge_power_w": 4000.0,
@@ -380,6 +383,7 @@ config path from ``self.device_id`` without needing an external index.
                    "full_charge_max_hold_hours": 12.0,
                    "reserve_soc_percentage": null,
                    "reserve_soc_time_windows": null,
+                   "reserve_mode": "window",
                    "effective_nominal_capacity_wh": 60000,
                    "effective_max_charge_power_w": 5000.0,
                    "effective_max_discharge_power_w": 0.0,

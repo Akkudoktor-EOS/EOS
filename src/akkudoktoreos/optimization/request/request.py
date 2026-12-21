@@ -278,6 +278,11 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         if fraction < 1.0:
             pv[0] *= fraction
             load[0] *= fraction
+        # A reserve as a margin on the load forecast (reserve_mode "load_margin"); its slot 0
+        # is already the part ahead.
+        margin = np.array(devices.load_margin_wh, dtype=float)
+        if margin.size:
+            load = load + margin
         limits = self.config.devices.grid_connection
         return PlanningProblem(
             slot_duration_h=grid.slot_duration_h,
@@ -298,6 +303,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             tail_load_wh=forecasts.load_wh[control:],
             tail_import_price_per_wh=forecasts.price_per_wh[control:],
             tail_feed_in_tariff_per_wh=forecasts.tariff_per_wh[control:],
+            load_margin_wh=margin,
         )
 
     def _objective(
