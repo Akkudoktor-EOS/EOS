@@ -15,6 +15,7 @@ from contextvars import copy_context
 from functools import partial
 from typing import Any, Callable, Generic, List, Optional, TypeVar
 
+import numpy as np
 from loguru import logger
 from pydantic import Field, computed_field
 from pydantic_core import to_jsonable_python
@@ -30,7 +31,12 @@ from akkudoktoreos.core.dataabc import (
     DataRecordT,
     DataSequence,
 )
-from akkudoktoreos.utils.datetimeutil import DateTime, Duration, to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    Duration,
+    to_datetime,
+    to_duration,
+)
 
 T = TypeVar("T")
 
@@ -402,7 +408,31 @@ class PredictionImportProvider(
     Subclasses must implement the logic for managing prediction data based on the imported records.
     """
 
-    pass
+    async def _drop_superseded_values(
+        self, key: str, start_datetimes: list[DateTime], interval: Duration
+    ) -> None:
+        """Remove the stored values of an earlier import within the imported intervals.
+
+        Without a ``start_datetime`` each import starts at the current run. The values of an
+        earlier import on another time grid would otherwise stay between the new ones.
+
+        Args:
+            key: Key of the imported values.
+            start_datetimes: Interval starts of the imported values.
+            interval: Length of each interval.
+        """
+        if not start_datetimes:
+            return
+        first, end = start_datetimes[0], start_datetimes[-1].add(seconds=interval.total_seconds())
+        stored = await self.key_to_raw_series(key, first, end)
+        starts = np.array([start.timestamp() for start in start_datetimes])
+        for stamp in stored.index:
+            offset = (
+                stamp.timestamp() - starts[np.searchsorted(starts, stamp.timestamp(), "right") - 1]
+            )
+            if 0 < offset < interval.total_seconds():
+                date_time = to_datetime(stamp, in_timezone="UTC")
+                await self.key_delete_by_datetime(key, date_time, date_time.add(seconds=1))
 
 
 PredictionProviderT = TypeVar("PredictionProviderT", bound=PredictionProvider)

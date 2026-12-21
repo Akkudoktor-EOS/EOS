@@ -74,6 +74,10 @@ A dictionary with the following structure:
 If `start_datetime` is not provided EOS defaults to the `start_datetime` of the current energy
 management run. If `interval` is not provided EOS defaults to one hour.
 
+Each value is valid for its whole interval. An import replaces the stored values of the same key
+within the intervals it provides, also those of an earlier import on another time grid. A `null`
+keeps the stored values of its interval.
+
 #### 2. DateTimeDataFrame
 
 A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a
