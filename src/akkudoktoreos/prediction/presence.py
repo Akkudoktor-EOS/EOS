@@ -5,6 +5,7 @@ Missing or invalid samples never count as absence. This provider does not contro
 heating or persist manual intent in the installation configuration.
 """
 
+import asyncio
 import math
 import re
 from collections import defaultdict
@@ -642,7 +643,10 @@ class PresenceHistory(PredictionProvider[PresenceDataRecord]):
             now - to_duration((settings.history_days, 0, 0, 0)),
             now + to_duration(1),
         )
-        estimates = forecast_presence(
+        # In a worker thread: weeks of samples take up to seconds, on the event loop they
+        # would stop the REST API meanwhile.
+        estimates = await asyncio.to_thread(
+            forecast_presence,
             samples,
             measurement_key=binding.measurement_key,
             now=now,

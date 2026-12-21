@@ -13,7 +13,7 @@ import pandas as pd
 import requests
 from loguru import logger
 
-from akkudoktoreos.prediction.predictionabc import cache_request
+from akkudoktoreos.prediction.predictionabc import REQUEST_CACHE_TTL, cache_request
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord, WeatherProvider
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
@@ -162,10 +162,14 @@ class WeatherOpenMeteo(WeatherProvider):
             "timezone": self.config.general.timezone,
         }
 
-        # Calculate the number of days between start and end
-        start_dt = to_datetime(self.ems_start_datetime)
-        end_dt = to_datetime(self.end_datetime)
-        days_diff = (end_dt - start_dt).days + 1  # +1 for inclusive range
+        # Open-Meteo answers whole local days: count the days the horizon touches. The response
+        # is reused for REQUEST_CACHE_TTL, also by a run whose horizon ends on the next day.
+        timezone = self.config.general.timezone
+        start_dt = to_datetime(self.ems_start_datetime, in_timezone=timezone)
+        end_dt = to_datetime(self.end_datetime, in_timezone=timezone) + to_duration(
+            REQUEST_CACHE_TTL
+        )
+        days_diff = (end_dt.date() - start_dt.date()).days + 1  # +1 for inclusive range
 
         # Open-Meteo has a maximum of 16 days
         forecast_days = min(days_diff, 16)

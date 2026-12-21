@@ -540,3 +540,32 @@ async def test_openmeteo_development_forecast_data(provider, config_eos, is_syst
         # Debug-Ausgabe
         logger.error(f"Request would have been: https://api.open-meteo.com/v1/forecast?latitude=50.0&longitude=10.0&hourly=temperature_2m,relative_humidity_2m,shortwave_radiation&timezone=Europe/Berlin&forecast_days=3")
         raise
+
+
+class TestRequestedDays:
+    """Open-Meteo answers whole local days."""
+
+    @pytest.mark.parametrize(
+        "start, hours, days",
+        [
+            ("2026-06-10T10:00:00+02:00", 48, 3),
+            ("2026-06-10T23:00:00+02:00", 36, 3),
+            # The horizon of 48 h over the start of the summer time is 47 h long.
+            ("2026-03-28T14:00:00+01:00", 48, 3),
+            # A run after midnight still uses the response of up to an hour ago.
+            ("2026-06-10T23:30:00+02:00", 48, 4),
+        ],
+    )
+    def test_cover_the_horizon(self, config_eos, monkeypatch, start, hours, days) -> None:
+        config_eos.merge_settings_from_dict(
+            {
+                "general": {"latitude": 50.0, "longitude": 10.0, "timezone": "Europe/Berlin"},
+                "prediction": {"hours": hours},
+            }
+        )
+        now = to_datetime(start, in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(now)
+        monkeypatch.setattr("pendulum.now", lambda tz=None: now.in_timezone(tz or "UTC"))
+        with patch("requests.get", return_value=Mock(json=lambda: {"hourly": {}})) as mock_get:
+            WeatherOpenMeteo()._request_forecast(force_update=True)  # type: ignore[call-arg]
+        assert mock_get.call_args.kwargs["params"]["forecast_days"] == days

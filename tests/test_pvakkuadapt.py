@@ -2,7 +2,7 @@
 
 import json
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
@@ -872,3 +872,88 @@ async def test_forced_update_of_the_disabled_provider_is_not_skipped(provider, c
     await provider.update_data()
     with pytest.raises(ValueError, match="distinct measurement keys"):
         await provider.update_data(force_enable=True)
+
+
+def test_an_outage_is_not_learned_as_a_weak_plant():
+    from akkudoktoreos.prediction.pvakkuadaptmodel import AdaptivePVModel
+
+    cutoff = pd.Timestamp("2026-06-22T00:20", tz="Europe/Berlin")
+    today = cutoff.normalize()
+    index = pd.date_range(today - pd.Timedelta(days=21), today, freq="15min", inclusive="left")
+    hour = index.hour + index.minute / 60
+    raw = pd.Series(np.maximum(0, np.sin((hour - 6) / 14 * np.pi)) * 5000 * (hour > 6), index=index)
+    measured = 0.8 * raw
+
+    def fit(measured_power, **settings):
+        history = pd.DataFrame(
+            dict(
+                raw_power=raw,
+                measured_power=measured_power,
+                available_at=index + pd.Timedelta(minutes=16),
+            )
+        )
+        return AdaptivePVModel(learning_days=21, half_life_days=14, **settings).fit(history, cutoff)
+
+    outage = measured.where(index < today - pd.Timedelta(days=5), 0.0)
+    model = fit(outage)
+    assert model.gain == pytest.approx(0.8)
+    assert model.shape.max() == pytest.approx(0.8, rel=0.01)
+    assert model.trained_days == fit(measured).trained_days - 5
+    assert fit(outage, outage_threshold=0.0).gain < 0.6
+    # A lasting change is learned once it covers most of the days.
+    weak = measured.where(index < today - pd.Timedelta(days=17), 0.3 * raw)
+    assert fit(weak).gain == pytest.approx(0.3, rel=0.2)
+
+
+class TestAdaptiveRequestCache:
+    @pytest.mark.asyncio
+    async def test_the_adaptive_settings_are_part_of_the_cache_key(self, provider):
+        """Also a response for the settings of the local provider is not reused."""
+        from test_pvforecastakkudoktorlocal import synthetic_openmeteo
+
+        from akkudoktoreos.core.cache import CacheFileStore
+
+        CacheFileStore().clear(clear_all=True)
+        models = []
+
+        def respond(url, params, timeout):
+            models.append(params["models"])
+            response = Mock(url=url)
+            response.json.return_value = synthetic_openmeteo()
+            return response
+
+        with (
+            patch(
+                "akkudoktoreos.prediction.pvforecastakkudoktorlocal.requests.get",
+                side_effect=respond,
+            ),
+            patch("akkudoktoreos.core.cache._key_context_states", {}),
+        ):
+            provider._request_local_forecast()
+            provider._request_local_forecast()
+            provider.config.merge_settings_from_dict(
+                {"pvforecast": {"adaptive": {"weather_models": ["gfs_seamless"]}}}
+            )
+            provider._request_local_forecast()
+        assert len(models) == 2 and models[1] == "gfs_seamless"
+
+    @pytest.mark.asyncio
+    async def test_the_forecast_is_calculated_outside_the_event_loop(self, provider):
+        import threading
+
+        from test_pvforecastakkudoktorlocal import synthetic_openmeteo
+
+        threads = []
+        cls = type(provider)
+        calculate = cls._forecast_records
+
+        def recording(self, *args):
+            threads.append(threading.get_ident())
+            return calculate(self, *args)
+
+        with (
+            patch.object(cls, "_request_local_forecast", return_value=synthetic_openmeteo()),
+            patch.object(cls, "_forecast_records", recording),
+        ):
+            await provider._update_data()
+        assert threads and threading.get_ident() not in threads

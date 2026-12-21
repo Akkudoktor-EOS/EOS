@@ -1,9 +1,10 @@
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import pendulum
 import pytest
 import requests
 
+from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.prediction.pvforecastpvnode import PVForecastPVNode
 
 
@@ -107,9 +108,20 @@ async def test_update_data_skips_on_empty_forecast(pvforecast_instance):
         mock_update.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_an_answer_without_values_is_an_error_and_not_cached(pvforecast_instance):
+    CacheFileStore().clear(clear_all=True)
+    fake = Mock(json=lambda: {"message": "changed"})
+    with patch("requests.get", return_value=fake) as mock_get:
+        for _ in range(2):
+            with pytest.raises(ValueError, match="no PV forecast values"):
+                await pvforecast_instance._update_data()
+    assert mock_get.call_count == 2
+
+
 def test_request_forecast_uses_saved_site_get(pvforecast_instance):
     """site_id set -> GET /v2/forecast/{site_id} with Bearer auth."""
-    fake = type("R", (), {"raise_for_status": lambda self: None, "json": lambda self: {"values": []}})()
+    fake = type("R", (), {"raise_for_status": lambda self: None, "json": lambda self: mock_v2_body()})()
     with patch("requests.get", return_value=fake) as mock_get:
         pvforecast_instance._request_forecast(force_update=True)
         url = mock_get.call_args[0][0]
@@ -130,7 +142,7 @@ def test_request_forecast_inline_post_when_no_site(config_eos):
         }
     )
     pv = PVForecastPVNode(config=config_eos.load, start_datetime=pendulum.datetime(2025, 1, 1, tz="UTC"))
-    fake = type("R", (), {"raise_for_status": lambda self: None, "json": lambda self: {"values": []}})()
+    fake = type("R", (), {"raise_for_status": lambda self: None, "json": lambda self: mock_v2_body()})()
     with patch("requests.post", return_value=fake) as mock_post:
         # force_update is consumed by the cache_in_file decorator at runtime
         # (same call convention as pvforecastakkudoktor.py).

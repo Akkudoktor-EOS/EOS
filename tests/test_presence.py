@@ -1,15 +1,18 @@
 """Causal native presence forecasting; no household or controller is contacted."""
 
 import functools
+import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
 from pydantic import ValidationError
 
+from akkudoktoreos.measurement.measurement import Measurement
 from akkudoktoreos.measurement.quality import MeasurementSample, SampleQuality
 from akkudoktoreos.prediction.presence import (
     PresenceAbsence,
@@ -503,3 +506,24 @@ class TestPartialPresenceInterval:
                 starts=[observation, edge] if next_slot else [observation],
                 first_interval_end=observation + to_duration(f"{minutes} minutes"),
             )
+
+
+@pytest.mark.asyncio
+async def test_the_forecast_is_calculated_outside_the_event_loop(config_eos):
+    """Weeks of samples take up to seconds to evaluate."""
+    config_eos.merge_settings_from_dict(
+        {"presence": {"zones": {"living": {"measurement_key": "presence-living"}}}}
+    )
+    threads = []
+
+    def forecast(*_args, **_kwargs):
+        threads.append(threading.get_ident())
+        return []
+
+    now = to_datetime("2026-06-10T12:00:00+02:00")
+    with (
+        patch.object(Measurement, "get_samples", AsyncMock(return_value=[])),
+        patch("akkudoktoreos.prediction.presence.forecast_presence", side_effect=forecast),
+    ):
+        await PresenceHistory().forecast_zone("living", now=now, starts=[now])
+    assert len(threads) == 1 and threads[0] != threading.get_ident()

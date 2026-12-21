@@ -726,8 +726,8 @@ data and rely on file/JSON imports only for initial setup.
 
 Prediction keys:
 
-- `pvforecast_ac_power`: Total DC power (W).
-- `pvforecast_dc_power`: Total AC power (W).
+- `pvforecast_ac_power`: Total AC power (W).
+- `pvforecast_dc_power`: Total DC power (W).
 
 Configuration options:
 
@@ -919,28 +919,28 @@ Example:
     "planes": [
       {
         "peakpower": 5.0,
-        "surface_azimuth": -10,
+        "surface_azimuth": 170,
         "surface_tilt": 7,
         "userhorizon": [20, 27, 22, 20],
         "inverter_paco": 10000
       },
       {
         "peakpower": 4.8,
-        "surface_azimuth": -90,
+        "surface_azimuth": 90,
         "surface_tilt": 7,
         "userhorizon": [30, 30, 30, 50],
         "inverter_paco": 10000
       },
       {
         "peakpower": 1.4,
-        "surface_azimuth": -40,
+        "surface_azimuth": 140,
         "surface_tilt": 60,
         "userhorizon": [60, 30, 0, 30],
         "inverter_paco": 2000
       },
       {
         "peakpower": 1.6,
-        "surface_azimuth": 5,
+        "surface_azimuth": 185,
         "surface_tilt": 45,
         "userhorizon": [45, 25, 30, 60],
         "inverter_paco": 1400
@@ -988,7 +988,8 @@ The local backend needs no extra settings. Its common options are:
 
 Configure `general.latitude`, `general.longitude` and `pvforecast.planes` as
 usual. The local PVWatts model uses plane peak power, tilt, azimuth, horizon,
-tracking, mounting, losses and inverter power. It does not use the CEC module
+tracking, mounting, losses and inverter power. It limits every plane to its own
+`inverter_paco`, also if several planes share an inverter. It does not use the CEC module
 and inverter names required by `PVForecastPVLib`; that provider remains a
 separate option backed by the selected weather provider.
 
@@ -1144,6 +1145,9 @@ Module and inverter models are selected from the CEC database by name or by
 their nominal power rating. AkkudoktorEOS automatically generates and caches
 the required CEC databases on first use by combining the current SAM database,
 legacy PVLib entries, and the additional EMHASS models.
+
+The forecast ends with the weather data. If they do not cover the prediction horizon, EOS logs a
+warning, and the time behind them has no PV forecast.
 
 The following prediction keys are provided:
 

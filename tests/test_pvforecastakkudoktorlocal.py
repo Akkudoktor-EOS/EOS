@@ -1686,3 +1686,58 @@ class TestSharedMeterGrids:
             await pv._forecast_frame(synthetic_openmeteo())
         both.assert_not_awaited()
         assert one.await_count == reads
+
+
+class TestMissingIrradiance:
+    """Open-Meteo answers null where the weather model has no irradiance."""
+
+    IRRADIANCE = ("shortwave_radiation", "diffuse_radiation", "direct_normal_irradiance")
+
+    @classmethod
+    def _response(cls, missing_from: str, missing_until: str) -> dict:
+        """Return a response with null in the period, for interval ends."""
+        data = synthetic_openmeteo()
+        block = data["minutely_15"]
+        for variable in cls.IRRADIANCE:
+            block[variable] = [
+                None if missing_from < stamp <= missing_until else value
+                for stamp, value in zip(block["time"], block[variable])
+            ]
+        return data
+
+    @staticmethod
+    async def _update(provider: PVForecastAkkudoktorLocal, data: dict) -> pd.Series:
+        with patch.object(PVForecastAkkudoktorLocal, "_request_local_forecast", return_value=data):
+            await provider._update_data()
+        return await provider.key_to_raw_series("pvforecast_ac_power")
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_former_forecast(self, pvforecast_instance, caplog):
+        before = await self._update(pvforecast_instance, synthetic_openmeteo())
+        after = await self._update(
+            pvforecast_instance, self._response("2025-06-16T00:00", "2025-06-30T00:00")
+        )
+        assert before.max() > 5000
+        pd.testing.assert_series_equal(before, after)
+        assert "no irradiance" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_is_missing_without_a_former_forecast(self, pvforecast_instance):
+        series = await self._update(
+            pvforecast_instance, self._response("2025-06-16T00:00", "2025-06-30T00:00")
+        )
+        day = series[(series.index >= "2025-06-16T06:00Z") & (series.index < "2025-06-16T18:00Z")]
+        assert day.empty
+        # The night is 0 W, the day before is known.
+        assert series[pd.Timestamp("2025-06-16T23:00Z")] == 0.0
+        assert series[pd.Timestamp("2025-06-15T11:00Z")] > 5000
+
+    @pytest.mark.asyncio
+    async def test_a_short_gap_is_interpolated(self, pvforecast_instance):
+        full = await self._update(pvforecast_instance, synthetic_openmeteo())
+        await pvforecast_instance.delete_by_datetime()
+        series = await self._update(
+            pvforecast_instance, self._response("2025-06-16T11:00", "2025-06-16T12:00")
+        )
+        assert len(series) == len(full)
+        assert series.to_numpy() == pytest.approx(full.to_numpy(), rel=0.02, abs=1)

@@ -386,7 +386,7 @@ class PVForecastCommonSettings(SettingsBaseModel):
                 peakpower = plane.peakpower
                 if peakpower is None:
                     # TODO calculate peak power from modules/strings
-                    planes_peakpower.append(float(5000))
+                    planes_peakpower.append(5.0)  # kW
                 else:
                     planes_peakpower.append(float(peakpower))
 

@@ -1,6 +1,8 @@
 """Calculates pvforecast forecast data using PVLib."""
 
+import asyncio
 import bz2
+import os
 import pickle
 from pathlib import Path
 from typing import ClassVar, Literal, Optional, Union
@@ -8,11 +10,17 @@ from typing import ClassVar, Literal, Optional, Union
 import numpy as np
 import pandas as pd
 from loguru import logger
+from pydantic import PrivateAttr
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import PredictionMixin, get_config
 from akkudoktoreos.prediction.pvforecastabc import PVForecastProvider
-from akkudoktoreos.utils.datetimeutil import to_duration
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    compare_datetimes,
+    to_datetime,
+    to_duration,
+)
 
 DeviceType = Literal["module", "inverter"]
 
@@ -133,19 +141,32 @@ def _update_cec_database() -> None:
     #
     # Save databases
     #
-    with bz2.BZ2File(_cec_modules_path(), "wb") as file:
-        pickle.dump(cec_modules, file)
-
-    with bz2.BZ2File(_cec_inverters_path(), "wb") as file:
-        pickle.dump(cec_inverters, file)
+    for path, database in (
+        (_cec_modules_path(), cec_modules),
+        (_cec_inverters_path(), cec_inverters),
+    ):
+        # Replace the file in one step: an interrupted write must not leave half a file.
+        partial_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            with bz2.BZ2File(partial_path, "wb") as file:
+                pickle.dump(database, file)
+            os.replace(partial_path, path)
+        finally:
+            partial_path.unlink(missing_ok=True)
 
     logger.info(f"CEC databases written: {_cec_modules_path()}, {_cec_inverters_path()}")
+
+
+def _read_cec_database(path: Path) -> pd.DataFrame:
+    """Read a CEC database file."""
+    with bz2.BZ2File(path, "rb") as f:
+        return pickle.load(f)  # noqa: S301
 
 
 def _load_cec_database(path: Path) -> pd.DataFrame:
     """Load a CEC database, reloading only if the file changed.
 
-    If database does not exists it is created.
+    If the database does not exist or its file is damaged, it is created.
     """
     if not path.exists():
         # Create databases
@@ -159,8 +180,13 @@ def _load_cec_database(path: Path) -> pd.DataFrame:
         if cached_mtime == mtime:
             return database
 
-    with bz2.BZ2File(path, "rb") as f:
-        database = pickle.load(f)  # noqa: S301
+    try:
+        database = _read_cec_database(path)
+    except (EOFError, OSError, pickle.UnpicklingError) as e:
+        logger.warning(f"CEC database {path} is damaged, building it again: {e}")
+        _update_cec_database()
+        mtime = path.stat().st_mtime_ns
+        database = _read_cec_database(path)
 
     _cec_cache[path] = (mtime, database)
     return database
@@ -186,6 +212,9 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
     """Calculate PV forecast data using PVLib."""
 
     _warned_features: ClassVar[set[str]] = set()
+
+    # End of the weather data that was last reported as too early.
+    _weather_end_reported: Optional[DateTime] = PrivateAttr(default=None)
 
     @classmethod
     def provider_id(cls) -> str:
@@ -463,6 +492,28 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         df["hour_cos"] = np.cos(2 * np.pi * fractional_hour / 24.0)
         return df
 
+    async def _weather_end(self, start_datetime: DateTime) -> DateTime:
+        """Return the end of the interval of the last weather value.
+
+        Args:
+            start_datetime: Start of the calculation.
+
+        Returns:
+            The end of the value that ends first, of those the calculation needs. It is
+            ``start_datetime`` if there is none since the day before.
+        """
+        ends = []
+        for key in ("weather_temp_air", "weather_ghi", "weather_dni", "weather_dhi"):
+            series = await self.prediction.key_to_raw_series(
+                key, start_datetime=start_datetime.subtract(days=1)
+            )
+            if series.empty:
+                return start_datetime
+            stamps = sorted(series.index)[-2:]
+            step = stamps[-1] - stamps[0] if len(stamps) > 1 else to_duration("1 hour")
+            ends.append(to_datetime(stamps[-1] + step))
+        return min(ends)
+
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         # Both _sequence_lock and _record_lock are already held by the caller.
         # Use internal sync methods only — never await public async counterparts.
@@ -528,8 +579,33 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
         if "wind_speed" in df_weather:
             df_weather["wind_speed"] = df_weather["wind_speed"] / 3.6
 
-        # Calculate th PV forecast
-        df_pvforecast = self._calculate_pvlib_power(df_weather)
+        # The weather is extrapolated to the end of the horizon with its last values, e.g. the
+        # irradiance of the night. That is no forecast: leave the time behind the weather data
+        # without PV power, so that the planning sees that it is missing.
+        if not df_weather.empty:
+            weather_end = await self._weather_end(start_datetime)
+            await self.key_delete_by_datetime("pvforecast_dc_power", start_datetime=weather_end)
+            await self.key_delete_by_datetime("pvforecast_ac_power", start_datetime=weather_end)
+            if compare_datetimes(weather_end, end_datetime).lt:
+                message = (
+                    f"PVForecastPVLib: the weather data of '{self.config.weather.provider}' end at "
+                    f"{weather_end}, before the end of the prediction at {end_datetime}. There is "
+                    "no PV forecast from then on."
+                )
+                if self._weather_end_reported == weather_end:
+                    logger.debug(message)
+                else:
+                    self._weather_end_reported = weather_end
+                    logger.warning(message)
+                df_weather = df_weather[df_weather.index < pd.Timestamp(weather_end)].copy()
+                if df_weather.empty:
+                    raise ValueError(message)
+            else:
+                self._weather_end_reported = None
+
+        # Calculate the PV forecast. In a worker thread: the first use builds the CEC database,
+        # which takes seconds; on the event loop it would stop the REST API meanwhile.
+        df_pvforecast = await asyncio.to_thread(self._calculate_pvlib_power, df_weather)
 
         for row in df_pvforecast.itertuples():
             await self._update_value(row.Index, "pvforecast_dc_power", float(row.pv_dc_power))  # type: ignore

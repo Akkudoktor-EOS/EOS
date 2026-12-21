@@ -27,7 +27,7 @@ from pydantic import Field
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.prediction.predictionabc import cache_request
 from akkudoktoreos.prediction.pvforecastabc import PVForecastProvider
-from akkudoktoreos.utils.datetimeutil import to_datetime
+from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
 SOLCAST_BASE = "https://api.solcast.com.au/rooftop_sites"
 
@@ -96,16 +96,17 @@ class PVForecastSolcast(PVForecastProvider):
             logger.error(f"Failed to fetch pvforecast from Solcast: {e}")
             raise RuntimeError("Failed to fetch pvforecast from Solcast API") from e
 
+        answer = response.json()
+        if not self._extract_values(answer):
+            # Raise here, so that the answer is not cached.
+            raise ValueError("The answer of the Solcast API holds no PV forecast values.")
         self.update_datetime = to_datetime(in_timezone=self.config.general.timezone)
-        return response.json()
+        return answer
 
-    async def _update_data(self, force_update: Optional[bool] = False) -> None:
-        """Update forecast data in the PVForecastDataRecord format."""
-        body = await self._run_request(self._request_forecast, force_update=force_update)
-        forecasts = body.get("forecasts", []) if isinstance(body, dict) else []
-
-        count = 0
-        for entry in forecasts:
+    def _extract_values(self, body: Any) -> list[tuple[DateTime, float]]:
+        """Extract the start of the period and the mean power [W] of each forecast entry."""
+        rows: list[tuple[DateTime, float]] = []
+        for entry in (body.get("forecasts") or []) if isinstance(body, dict) else []:
             if not isinstance(entry, dict):
                 continue
             estimate_kw = entry.get("pv_estimate")
@@ -121,14 +122,20 @@ class PVForecastSolcast(PVForecastProvider):
                 continue
             minutes = self._period_minutes(entry.get("period"))
             date = end.subtract(minutes=minutes) if minutes else end
-            power_w = round(float(estimate_kw) * 1000.0, 1)
+            rows.append((date, round(float(estimate_kw) * 1000.0, 1)))
+        return rows
+
+    async def _update_data(self, force_update: Optional[bool] = False) -> None:
+        """Update forecast data in the PVForecastDataRecord format."""
+        body = await self._run_request(self._request_forecast, force_update=force_update)
+        rows = self._extract_values(body)
+        for date, power_w in rows:
             await self.update_value(
                 date,
                 {"pvforecast_ac_power": power_w, "pvforecast_dc_power": power_w},
             )
-            count += 1
 
-        logger.debug(f"Updated pvforecast from Solcast with {count} entries.")
+        logger.debug(f"Updated pvforecast from Solcast with {len(rows)} entries.")
         self.update_datetime = to_datetime(in_timezone=self.config.general.timezone)
 
 

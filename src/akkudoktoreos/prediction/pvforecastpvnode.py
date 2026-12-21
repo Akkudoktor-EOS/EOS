@@ -186,8 +186,12 @@ class PVForecastPVNode(PVForecastProvider):
             logger.error(f"Failed to fetch pvforecast from pvnode: {e}")
             raise RuntimeError("Failed to fetch pvforecast from pvnode API") from e
 
+        answer = response.json()
+        if not self._extract_values(answer):
+            # Raise here, so that the answer is not cached.
+            raise ValueError("The answer of the pvnode API holds no PV forecast values.")
         self.update_datetime = to_datetime(in_timezone=self.config.general.timezone)
-        return response.json()
+        return answer
 
     def _inline_body(self) -> dict:
         """Build the inline-mode request body from latitude/longitude + planes."""

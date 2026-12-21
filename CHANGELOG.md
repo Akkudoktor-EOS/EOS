@@ -118,6 +118,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
 
+- **PV forecast without weather data.** `PVForecastPVLib` ends its forecast with the weather data
+  and warns. `PVForecastAkkudoktorLocal` keeps the former forecast where Open-Meteo has no
+  irradiance, and interpolates gaps of up to an hour. Before, both planned such times with 0 W or
+  with the last weather value.
+- **Forecasts without values are errors.** PVNode, Solcast and Forecast.Solar report an answer
+  without values and request again with the next update. Before, the empty answer was kept in the
+  cache for up to its whole validity. A ClearOutside page that cannot be read no longer deletes
+  the stored weather forecast.
+- **Days of the Open-Meteo weather forecast.** `OpenMeteo` requests all local days of the horizon,
+  also over a clock change and for a horizon that starts late in the day.
+- **Adaptive PV forecast.** A change of its settings requests a new forecast at once. Days with an
+  outage no longer lower the learned yield (`pvforecast.adaptive.calibration_outage_threshold`).
+- **REST API during the PV and presence forecasts.** `PVForecastPVLib`, the adaptive PV forecast
+  and the presence forecast no longer block other requests while they calculate.
+- **CEC database of `PVForecastPVLib`.** A file damaged by an interrupted write is built again.
+- **PV planes without `peakpower`.** They count as 5 kW, not as 5000 kW.
+
 ## 0.4.2
 
 ### Features

@@ -69,6 +69,10 @@ OPENMETEO_VARIABLES = (
     "diffuse_radiation",
     "direct_normal_irradiance",
 )
+IRRADIANCE_VARIABLES = OPENMETEO_VARIABLES[3:]
+
+# Longest gap in the irradiance of a daytime weather response that is interpolated.
+MAX_IRRADIANCE_GAP = pd.Timedelta(hours=1)
 
 # Snow variables. Open-Meteo serves snow depth only hourly, so both are always taken
 # from the `hourly` block, whatever the PV resolution.
@@ -648,7 +652,11 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         "pvforecast/akkudoktor",
     )
     def _request_local_forecast(self) -> Any:
-        """Fetch raw irradiance and weather from Open-Meteo."""
+        """Fetch raw irradiance and weather from Open-Meteo, or reuse the cached response."""
+        return self._fetch_open_meteo()
+
+    def _fetch_open_meteo(self) -> Any:
+        """Fetch raw irradiance and weather from Open-Meteo for the settings of the provider."""
         latitude = self.config.general.latitude
         longitude = self.config.general.longitude
         if latitude is None or longitude is None:
@@ -712,7 +720,10 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
     # ------------------------------------------------------------------ weather
 
     def _weather_frame(self, data: Any) -> pd.DataFrame:
-        """Build a UTC-indexed weather frame from the Open-Meteo response."""
+        """Build a UTC-indexed weather frame from the Open-Meteo response.
+
+        Missing irradiance stays NaN, see ``_fill_irradiance_gaps``.
+        """
         block = "minutely_15" if self._settings.resolution_minutes == 15 else "hourly"
         raw = data[block]
 
@@ -734,11 +745,10 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 raise ValueError(f"Open-Meteo response is missing '{variable}'")
             frame[variable] = pd.concat(members, axis=1).mean(axis=1, skipna=True)
 
-        # Night rows and occasional gaps arrive as null. Irradiance is genuinely zero
-        # then; temperature and wind are interpolated so the temperature model stays
-        # defined instead of poisoning the whole row with NaN.
-        for variable in ("shortwave_radiation", "diffuse_radiation", "direct_normal_irradiance"):
-            frame[variable] = frame[variable].fillna(0.0).clip(lower=0.0)
+        # Occasional gaps arrive as null. Temperature and wind are interpolated so the
+        # temperature model stays defined instead of poisoning the whole row with NaN.
+        for variable in IRRADIANCE_VARIABLES:
+            frame[variable] = frame[variable].clip(lower=0.0)
         for variable in ("temperature_2m", "relative_humidity_2m", "wind_speed_10m"):
             frame[variable] = frame[variable].interpolate(method="time").ffill().bfill()
         frame["wind_speed_10m"] = frame["wind_speed_10m"].fillna(1.0).clip(lower=0.0)
@@ -750,6 +760,34 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             frame["snow_depth_cm"] = snow_depth
 
         return frame
+
+    def _fill_irradiance_gaps(self, weather: pd.DataFrame, elevation: pd.Series) -> pd.Series:
+        """Fill the missing irradiance of a weather frame in place where that is safe.
+
+        With the sun below the horizon it is zero. By day a gap of up to
+        ``MAX_IRRADIANCE_GAP`` is interpolated. A longer one, e.g. behind the end of the
+        weather model, says nothing about the production: it is set to zero for the
+        calculation only and reported, so that it does not become a forecast of 0 W.
+
+        Args:
+            weather: Weather frame.
+            elevation: Apparent solar elevation per row [°].
+
+        Returns:
+            Whether the irradiance of the row is unknown.
+        """
+        night = elevation <= 0.0
+        longest = MAX_IRRADIANCE_GAP // pd.Timedelta(minutes=self._settings.resolution_minutes)
+        unknown = pd.Series(False, index=weather.index)
+        for variable in IRRADIANCE_VARIABLES:
+            values = weather[variable].mask(weather[variable].isna() & night, 0.0)
+            missing = values.isna()
+            gap_length = missing.groupby((~missing).cumsum()).transform("sum")
+            filled = values.interpolate(method="time", limit_area="inside")
+            values = values.where(~missing | (gap_length > longest), filled)
+            unknown |= values.isna()
+            weather[variable] = values.fillna(0.0)
+        return unknown
 
     def _snow_weather(self, data: Any, index: pd.DatetimeIndex) -> tuple[pd.Series, pd.Series]:
         """Map Open-Meteo's hourly snow variables onto the PV weather rows.
@@ -995,6 +1033,9 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             calibrate: Apply the measurement-fitted correction and, when enabled, the
                 snow coverage. Pass False to obtain the raw clean-module model output,
                 which is what the fit itself compares against.
+
+        Returns:
+            The frame. The power is NaN where the weather lacks the irradiance by day.
         """
         import pvlib
 
@@ -1017,6 +1058,9 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
         solpos_solar = location.get_solarposition(solar_times)
         solpos = solpos_solar.set_axis(weather.index)
+        irradiance_unknown = self._fill_irradiance_gaps(
+            weather, solpos["apparent_elevation"]
+        ).to_numpy()
         dni_extra = pd.Series(
             np.asarray(pvlib.irradiance.get_extra_radiation(solar_times), dtype=float),
             index=weather.index,
@@ -1110,6 +1154,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 pv_window,
                 snow_grid,
             )
+        frame.loc[irradiance_unknown, ["dc_power", "ac_power"]] = np.nan
         return frame
 
     # ------------------------------------------------------------ calibration
@@ -2082,14 +2127,31 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             logger.warning("Open-Meteo returned no weather rows for local pvforecast.")
             return
 
+        frame = frame[["dc_power", "ac_power"]].rename(columns=lambda name: "pvforecast_" + name)
+        unknown = frame["pvforecast_ac_power"].isna()
+        if unknown.any():
+            # Keep what an earlier forecast says there; without one the value stays missing.
+            for key in frame.columns:
+                held = await self.key_to_raw_series(key)
+                if held.empty:
+                    continue
+                held.index = pd.DatetimeIndex(held.index).tz_convert("UTC")
+                frame[key] = frame[key].fillna(held[~held.index.duplicated()].astype(float))
+            upcoming = unknown[unknown & (unknown.index >= _utc_timestamp(self.ems_start_datetime))]
+            if len(upcoming) > 0:
+                logger.warning(
+                    "Open-Meteo has no irradiance for {} daytime interval(s) from {} on; the "
+                    "local pvforecast keeps the values of the previous forecast there.",
+                    len(upcoming),
+                    to_datetime(upcoming.index[0], in_timezone=self.config.general.timezone),
+                )
+            frame = frame.dropna()
+
         await self._replace_forecast(
             [
                 (
                     to_datetime(pd.Timestamp(str(timestamp)).to_pydatetime()),
-                    {
-                        "pvforecast_dc_power": round(float(row["dc_power"]), 1),
-                        "pvforecast_ac_power": round(float(row["ac_power"]), 1),
-                    },
+                    {str(key): round(float(value), 1) for key, value in row.items()},
                 )
                 for timestamp, row in frame.iterrows()
             ]
