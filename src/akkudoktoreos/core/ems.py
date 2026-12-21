@@ -431,6 +431,15 @@ class EnergyManagement(
             EnergyManagement._optimization_solution = outcome.optimization_solution
             EnergyManagement._plan = outcome.energy_management_plan
             EnergyManagement._thermal_plans = list(outcome.thermal_plans)
+            if outcome.thermal_plans and ttl_seconds <= self.config.ems.interval:
+                # The next run starts at the earliest one interval after the end of this one.
+                logger.warning(
+                    "The thermal plan is valid for {} s, but the next run starts after {:g} s at "
+                    "the earliest. Set thermal.plan_ttl_seconds higher than ems.interval plus the "
+                    "duration of a run.",
+                    ttl_seconds,
+                    self.config.ems.interval,
+                )
             # The outcome's task may be the one without heat pumps (see ``run_planning``).
             EnergyManagement._ohmrakel42_warm_start = warm_start_of(outcome.task, outcome.plan)
 

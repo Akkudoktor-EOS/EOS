@@ -105,6 +105,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixes
 
+- **Checks of planning settings.** EOS now rejects values that turned the plan around or let every
+  run fail without naming the setting: a price in `optimization.penalties` that is negative, not
+  finite or no number (a number as text is converted, an unknown name is logged), a negative or not
+  finite `levelized_cost_of_storage_amt_kwh`, a not finite `min_charge_power_w`, and `charge_rates`
+  that are not finite or nested. A configuration with such a value has to be corrected. A
+  `min_charge_power_w` above the power the battery can charge with leaves no charge level and is
+  logged.
+- **Warning for a thermal plan that ends before the next run.** With `ems.interval` at or above
+  `thermal.plan_ttl_seconds` (default 1800 s) no valid thermal plan was left for a part of the time.
+  EOS now logs this at every run.
 - **Location search in Home Assistant.** Searching for a town or postal code through
   Ingress keeps the setup assistant on the Location step and shows the Open-Meteo results.
   Previously the search could return to the Start step.

@@ -322,6 +322,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     )
     levelized_cost_of_storage_amt_kwh: float = Field(
         default=0.0,
+        ge=0,
+        allow_inf_nan=False,
         json_schema_extra={
             "description": (
                 "Levelized cost of storage (LCOS), the average lifetime cost "
@@ -333,6 +335,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
     min_charge_power_w: Optional[float] = Field(
         default=50,
         gt=0,
+        allow_inf_nan=False,
         json_schema_extra={
             "description": (
                 "Minimum charging power [W]. Charge rates below it at the highest charging "
@@ -906,7 +909,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
 
         Resolves the battery at the reference operating point. Also checks
         that every power limit of the profile adjustment lowers the profile
-        limit; a higher one has no effect.
+        limit; a higher one has no effect. A minimum charging power above the
+        resulting limit leaves no charge level.
 
         Returns:
             ``(errors, warnings)``: messages naming the battery. No errors means
@@ -946,6 +950,13 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     f"above the {peak_w} W of battery profile '{self.battery_profile}' and "
                     "has no effect; the profile value applies."
                 )
+        least_w = self.min_charge_power_w
+        if least_w is not None and least_w > reference.max_charge_power_w:
+            warnings.append(
+                f"Battery '{self.device_id}': 'min_charge_power_w' {least_w} W is above the "
+                f"{reference.max_charge_power_w} W the battery can charge with; it is never "
+                "charged at a planned level, e.g. from the grid."
+            )
         return [], warnings
 
     def _reference_key(self) -> tuple[Any, ...]:
@@ -1491,6 +1502,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         # Must not be empty
         if arr.size == 0:
             raise ValueError("charge_rates must contain at least one value.")
+        if arr.ndim != 1 or not np.isfinite(arr).all():
+            raise ValueError("charge_rates must be a one-dimensional list of finite values.")
 
         # Enforce bounds: 0.0 ≤ x ≤ 1.0
         if (arr < 0.0).any() or (arr > 1.0).any():

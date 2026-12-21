@@ -109,6 +109,24 @@ def test_search_settings() -> None:
             SearchCommonSettings(**invalid)
 
 
+class TestPenalties:
+    """The prices of the objective are checked before a run uses them."""
+
+    @pytest.mark.parametrize("price", [-10, float("nan"), float("inf"), "-1", "abc"])
+    def test_an_invalid_price_is_rejected(self, price: Any) -> None:
+        with pytest.raises(ValidationError, match="penalties.ev_soc_miss"):
+            OptimizationCommonSettings(penalties={"ev_soc_miss": price})
+
+    def test_a_number_as_text_is_converted(self) -> None:
+        settings = OptimizationCommonSettings(penalties={"ev_soc_miss": "7.5", "ac_charge_break_even": 0})
+        assert settings.penalties == {"ev_soc_miss": 7.5, "ac_charge_break_even": 0}
+
+    def test_an_unknown_name_is_kept_and_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        settings = OptimizationCommonSettings(penalties={"ev_soc_mis": 5})
+        assert settings.penalties == {"ev_soc_mis": 5}
+        assert "'ev_soc_mis' is unknown" in caplog.text
+
+
 def test_the_settings_load_from_a_configuration(config_eos: ConfigEOS) -> None:
     config_eos.merge_settings_from_dict(
         {

@@ -306,7 +306,13 @@ class ThermalCommonSettings(SettingsBaseModel):
         ),
     )
     plan_ttl_seconds: int = Field(
-        default=1800, gt=0, description="Configured future plan lease in seconds."
+        default=1800,
+        gt=0,
+        description=(
+            "Validity of the thermal plan from the start of a run in seconds. Must be longer than "
+            "'ems.interval' plus the duration of a run; otherwise no valid thermal plan is left "
+            "before the next run."
+        ),
     )
     absence_delay_seconds: int = Field(
         default=1800,

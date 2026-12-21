@@ -1749,6 +1749,21 @@ class TestStoragePowerCurves:
         )
         assert storage_params(settings).charge_rates == (0.0,)
 
+    @pytest.mark.parametrize("value", [-0.5, float("nan"), float("inf")])
+    def test_storage_cost_must_be_finite_and_not_negative(self, value):
+        """A negative cost would reward every use of the battery."""
+        with pytest.raises(ValidationError, match="levelized_cost_of_storage_amt_kwh"):
+            BatteriesCommonSettings(device_id="bat", levelized_cost_of_storage_amt_kwh=value)
+
+    def test_minimum_charge_power_must_be_finite(self):
+        with pytest.raises(ValidationError, match="min_charge_power_w"):
+            BatteriesCommonSettings(device_id="bat", min_charge_power_w=float("inf"))
+
+    @pytest.mark.parametrize("rates", [[float("nan"), 0.5], [[0.0, 0.5], [0.5, 1.0]], "[nan, 1]"])
+    def test_charge_rates_must_be_a_finite_list(self, rates):
+        with pytest.raises(ValidationError, match="one-dimensional list of finite values"):
+            BatteriesCommonSettings(device_id="bat", charge_rates=rates)
+
     def test_snapshot_without_profile_converts_without_tables(self, broken_profile_loader):
         """A snapshot resolved without profile is converted as is: no load, no abort."""
         snapshot = self.snapshot()
@@ -1794,6 +1809,18 @@ class TestProfileCheck:
 
     def test_power_limit_below_profile_is_no_warning(self):
         settings = make_settings(capacity_wh=10000, charge_limit_w=2000.0)
+        assert settings.check_profile() == ([], [])
+
+    def test_minimum_charge_power_above_the_profile_is_a_warning(self):
+        # The plain profile allows 0.5 C of 10 kWh = 5 kW charging: no charge level is left.
+        settings = make_settings(capacity_wh=10000, min_charge_power_w=6000.0)
+        assert storage_params(settings).charge_rates == (0.0,)
+        errors, warnings = settings.check_profile()
+        assert errors == []
+        assert len(warnings) == 1
+        assert "'min_charge_power_w' 6000.0 W" in warnings[0]
+        # The highest level may be the minimum itself.
+        settings = make_settings(capacity_wh=10000, min_charge_power_w=5000.0)
         assert settings.check_profile() == ([], [])
 
     def test_no_charging_at_the_reference_point_is_an_error(self, make_profiled_settings):

@@ -103,14 +103,18 @@ def request_for(interval: int, soc: Mapping[str, float], **kwargs: Any) -> Plann
 
 @pytest.mark.asyncio
 async def test_two_batteries_two_vehicles_and_a_heat_pump(
-    ems_world: EnergyManagement, config_eos: ConfigEOS, thermal_world: dict[str, Any]
+    ems_world: EnergyManagement,
+    config_eos: ConfigEOS,
+    thermal_world: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     devices = {
         **MANY_DEVICES,
         "batteries": NO_PV_SWITCH,
         "heat_sources": THERMAL_DEVICES["heat_sources"],
     }
-    configure(config_eos, devices, extra=THERMAL)
+    # The next run starts only after the validity of the thermal plan has ended.
+    configure(config_eos, devices, extra={**THERMAL, "ems": {"interval": 1800}})
     soc = {"bat1": 40, "bat2": 70, "ev1": 20, "ev2": 30}
     begun = time.perf_counter()
     solution = await ems_world.run(
@@ -134,6 +138,7 @@ async def test_two_batteries_two_vehicles_and_a_heat_pump(
     }
     thermal = ems_world.thermal_plans()
     assert len(thermal) == 1 and thermal[0].zone_id == "living"
+    assert "thermal plan is valid for 1800 s, but the next run starts after 1800 s" in caplog.text
     # The search checks its plan against the allowed values; the solution carries no violation
     # and no penalty for the comfort band.
     assert solution.objective["comfort_penalty_eur"] == pytest.approx(0.0, abs=1e-6)

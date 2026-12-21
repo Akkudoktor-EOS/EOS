@@ -1,9 +1,16 @@
 import json
+import math
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Optional, Union
 
 from loguru import logger
-from pydantic import Field, TypeAdapter, computed_field, model_validator
+from pydantic import (
+    Field,
+    TypeAdapter,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import documentation_mode, get_ems
@@ -14,6 +21,14 @@ from akkudoktoreos.core.pydantic import (
 from akkudoktoreos.optimization.searchsettings import SearchCommonSettings
 from akkudoktoreos.utils.datetimeutil import DateTime
 from akkudoktoreos.utils.gridinterpolator import GridInterpolatorBackend
+
+# Prices of the objective, with their default (see ``OptimizationCommonSettings.penalties``).
+DEFAULT_PENALTIES: dict[str, float | int | str] = {
+    "ev_soc_miss": 10,
+    "ac_charge_break_even": 1.0,
+    "battery_full_charge_miss": 10,
+    "battery_reserve_miss": 10,
+}
 
 
 class TerminalValueMode(StrEnum):
@@ -258,17 +273,41 @@ class OptimizationCommonSettings(SettingsBaseModel):
     # --- Penalties (existing) -------------------------------------------------
 
     penalties: dict[str, Union[float, int, str]] = Field(
-        default_factory=lambda: dict[str, float | int | str](
-            ev_soc_miss=10,
-            ac_charge_break_even=1.0,
-            battery_full_charge_miss=10,
-            battery_reserve_miss=10,
-        ),
+        default_factory=lambda: dict(DEFAULT_PENALTIES),
         json_schema_extra={
             "description": "Penalty parameters used in fitness evaluation.",
             "examples": [{"ev_soc_miss": 10}],
         },
     )
+
+    @field_validator("penalties", mode="after")
+    @classmethod
+    def validate_penalties(
+        cls, value: dict[str, Union[float, int, str]]
+    ) -> dict[str, Union[float, int, str]]:
+        """Require finite prices of at least 0; a negative one would reward missing the target.
+
+        A number given as text is converted. A name the optimizer does not know, for example one
+        of an earlier version, stays without effect and is logged.
+        """
+        prices: dict[str, Union[float, int, str]] = {}
+        for name, price in value.items():
+            if name not in DEFAULT_PENALTIES:
+                logger.warning(
+                    "optimization.penalties: '{}' is unknown and has no effect. Known are: {}.",
+                    name,
+                    ", ".join(DEFAULT_PENALTIES),
+                )
+                prices[name] = price
+                continue
+            try:
+                number = float(price)
+            except ValueError as exc:
+                raise ValueError(f"penalties.{name} must be a number, got {price!r}.") from exc
+            if not math.isfinite(number) or number < 0:
+                raise ValueError(f"penalties.{name} must be finite and at least 0, got {price!r}.")
+            prices[name] = number if isinstance(price, str) else price
+        return prices
 
     @computed_field  # type: ignore[prop-decorator]
     @property

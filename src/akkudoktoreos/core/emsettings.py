@@ -44,7 +44,10 @@ class EnergyManagementCommonSettings(SettingsBaseModel):
         default=300.0,
         ge=60.0,
         json_schema_extra={
-            "description": "Intervall between EOS energy management runs [seconds].",
+            "description": (
+                "Interval between EOS energy management runs [seconds]. With a heat pump "
+                "'thermal.plan_ttl_seconds' must be longer."
+            ),
             "examples": ["300"],
         },
     )

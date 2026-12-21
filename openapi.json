@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612200919880708"
+    "version": "v0.4.2.dev2612212306364708"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -4378,6 +4378,7 @@
           },
           "levelized_cost_of_storage_amt_kwh": {
             "type": "number",
+            "minimum": 0.0,
             "title": "Levelized Cost Of Storage Amt Kwh",
             "description": "Levelized cost of storage (LCOS), the average lifetime cost of delivering one kWh [\u20ac/kWh].",
             "default": 0.0,
@@ -4940,6 +4941,7 @@
           },
           "levelized_cost_of_storage_amt_kwh": {
             "type": "number",
+            "minimum": 0.0,
             "title": "Levelized Cost Of Storage Amt Kwh",
             "description": "Levelized cost of storage (LCOS), the average lifetime cost of delivering one kWh [\u20ac/kWh].",
             "default": 0.0,
@@ -9321,7 +9323,7 @@
             "type": "number",
             "minimum": 60.0,
             "title": "Interval",
-            "description": "Intervall between EOS energy management runs [seconds].",
+            "description": "Interval between EOS energy management runs [seconds]. With a heat pump 'thermal.plan_ttl_seconds' must be longer.",
             "default": 300.0,
             "examples": [
               "300"
@@ -9368,7 +9370,7 @@
             "type": "number",
             "minimum": 60.0,
             "title": "Interval",
-            "description": "Intervall between EOS energy management runs [seconds].",
+            "description": "Interval between EOS energy management runs [seconds]. With a heat pump 'thermal.plan_ttl_seconds' must be longer.",
             "default": 300.0,
             "examples": [
               "300"
@@ -21432,7 +21434,7 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Plan Ttl Seconds",
-            "description": "Configured future plan lease in seconds.",
+            "description": "Validity of the thermal plan from the start of a run in seconds. Must be longer than 'ems.interval' plus the duration of a run; otherwise no valid thermal plan is left before the next run.",
             "default": 1800
           },
           "absence_delay_seconds": {

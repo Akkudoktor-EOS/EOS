@@ -15,7 +15,7 @@ are intentionally not persisted in this configuration model.
 | measurement_max_age_seconds | `EOS_THERMAL__MEASUREMENT_MAX_AGE_SECONDS` | `int` | `rw` | `180` | Maximum age of room measurements in seconds. |
 | mode | `EOS_THERMAL__MODE` | `Literal['off', 'shadow', 'control']` | `rw` | `off` | Off preserves normal planning; shadow permits only the separate thermal API. Live control is not implemented. |
 | pattern_polish_seconds | `EOS_THERMAL__PATTERN_POLISH_SECONDS` | `float` | `rw` | `0.0` | Seconds of the joint stage spent on exact local improvement of the heat-source on/off pattern (short pauses/bursts); 0 disables it (previous behaviour). |
-| plan_ttl_seconds | `EOS_THERMAL__PLAN_TTL_SECONDS` | `int` | `rw` | `1800` | Configured future plan lease in seconds. |
+| plan_ttl_seconds | `EOS_THERMAL__PLAN_TTL_SECONDS` | `int` | `rw` | `1800` | Validity of the thermal plan from the start of a run in seconds. Must be longer than 'ems.interval' plus the duration of a run; otherwise no valid thermal plan is left before the next run. |
 | planning_time_limit_seconds | `EOS_THERMAL__PLANNING_TIME_LIMIT_SECONDS` | `float` | `rw` | `60.0` | Cooperative total optimization budget, including all thermal planning stages; not a hard process timeout or the native-data resolver duration. |
 | presence_max_age_seconds | `EOS_THERMAL__PRESENCE_MAX_AGE_SECONDS` | `int` | `rw` | `90` | Maximum age of valid presence data in seconds. |
 | solver_process_grace_seconds | `EOS_THERMAL__SOLVER_PROCESS_GRACE_SECONDS` | `float` | `rw` | `5.0` | Startup/transport allowance beyond the cooperative planning budget; then kill worker. |
