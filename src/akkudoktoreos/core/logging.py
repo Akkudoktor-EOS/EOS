@@ -14,6 +14,22 @@ from loguru import logger
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
+# Access log requests of the periodic polling (health check, dashboard footer)
+QUIET_ACCESS_PATHS: tuple[str, ...] = ("GET /v1/health ", "GET /eosdash/footer ")
+
+
+def is_polling_access_record(record: pylogging.LogRecord) -> bool:
+    """Tells whether a uvicorn access log record is a periodic polling request.
+
+    Args:
+        record (logging.LogRecord): The log record.
+
+    Returns:
+        bool: True for health check and dashboard footer requests.
+    """
+    message = record.getMessage()
+    return any(path in message for path in QUIET_ACCESS_PATHS)
+
 
 class InterceptHandler(pylogging.Handler):
     """A logging handler that redirects standard Python logging messages to Loguru.
@@ -36,8 +52,6 @@ class InterceptHandler(pylogging.Handler):
         0: "NOTSET",
     }
 
-    quiet_access_paths: tuple[str, ...] = ("GET /v1/health ", "GET /eosdash/footer ")
-
     def emit(self, record: pylogging.LogRecord) -> None:
         """Emits a logging record by forwarding it to Loguru with preserved metadata.
 
@@ -57,11 +71,15 @@ class InterceptHandler(pylogging.Handler):
         except AttributeError:
             level = self.loglevel_mapping.get(record.levelno, "INFO")
 
-        # Periodic polling requests (health check, dashboard footer) are noise at INFO
-        if record.name == "uvicorn.access" and record.levelno == pylogging.INFO:
-            message = record.getMessage()
-            if any(path in message for path in self.quiet_access_paths):
-                level = "DEBUG"
+        # Periodic polling requests are noise at INFO. At startup, uvicorn drops them with
+        # QuietAccessFilter; after a runtime change of the logging config,
+        # logging_track_config() hands the uvicorn access log to this handler instead.
+        if (
+            record.name == "uvicorn.access"
+            and record.levelno == pylogging.INFO
+            and is_polling_access_record(record)
+        ):
+            level = "DEBUG"
 
         frame: Optional[FrameType] = pylogging.currentframe()
         depth: int = 2
@@ -78,8 +96,7 @@ class QuietAccessFilter(pylogging.Filter):
 
     def filter(self, record: pylogging.LogRecord) -> bool:
         """Returns False for health check and dashboard footer requests."""
-        message = record.getMessage()
-        return not any(path in message for path in InterceptHandler.quiet_access_paths)
+        return not is_polling_access_record(record)
 
 
 def uvicorn_log_config(log_level: Optional[str] = None) -> dict[str, Any]:
