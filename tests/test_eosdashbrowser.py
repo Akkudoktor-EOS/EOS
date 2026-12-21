@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from typing import TYPE_CHECKING, Any, Iterator, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
@@ -200,6 +200,47 @@ class TestEOSdashInBrowser:
         # Still the location step of the wizard, not the Config page
         assert dash.page.locator("#wizard").count() == 1
         assert "Step 2 of" in dash.page_content()
+        assert dash.errors == []
+
+    def test_setup_requires_a_provider_selection_before_sending_an_update(
+        self, dash: DashPage
+    ) -> None:
+        """Only an actual option can be submitted, including the explicit None option."""
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.page.click("#wizard-step-load")
+        dash.page.wait_for_selector("#wizard[hx-vals*='\"load\"']")
+        dash.page.click("#wizard summary:has-text('load.provider')")
+        select = dash.page.locator("#load-provider-value-select")
+        set_button = dash.page.locator("#load-provider-update-value-form button")
+        assert select.input_value() == ""
+
+        select.evaluate(
+            """field => field.addEventListener('invalid', () => {
+                field.dataset.validationReported = 'true'
+            }, {once: true})"""
+        )
+        set_button.evaluate(
+            """button => button.addEventListener('htmx:before-request', event => {
+                button.dataset.requestPrevented = String(event.defaultPrevented)
+            }, {once: true})"""
+        )
+        set_button.click()
+        assert select.get_attribute("data-validation-reported") == "true"
+        assert set_button.get_attribute("data-request-prevented") == "true"
+
+        select.select_option("None")
+        with dash.page.expect_response(
+            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
+            and response.request.method == "PUT"
+        ) as response_info:
+            set_button.click()
+        response = response_info.value
+        assert response.ok
+        assert 'id="wizard"' in response.text()
+        params = parse_qs(response.request.post_data or "")
+        assert params["key"] == ["load.provider"]
+        assert params["value"] == ["None"]
+        assert params["wizard_step"] == ["load"]
         assert dash.errors == []
 
     def test_setup_language_survives_navigation_and_config_update(self, dash: DashPage) -> None:

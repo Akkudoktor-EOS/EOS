@@ -315,6 +315,7 @@ def make_config_update_value_form(
     def ConfigUpdateValueForm(config_name: str, value: str) -> Grid:
         config_id = config_name.lower().replace(".", "-")
 
+        select_id = f"{config_id}-value-select"
         return Grid(
             DivRAligned(P(tr("update value"))),
             DivHStacked(
@@ -331,6 +332,12 @@ def make_config_update_value_form(
                             .value
                     }}""",
                     hx_include=HTMX_INCLUDE,
+                    **{
+                        "hx-on::before-request": (
+                            f"const select = document.getElementById({json.dumps(select_id)}); "
+                            "if (!select.reportValidity()) event.preventDefault()"
+                        ),
+                    },
                 ),
                 Select(
                     Option(tr("Select a value..."), value="", selected=True, disabled=True),
@@ -342,7 +349,7 @@ def make_config_update_value_form(
                         )
                         for val in available_values
                     ],
-                    id=f"{config_id}-value-select",
+                    id=select_id,
                     name=f"{config_id}_selected_value",
                     required=True,
                     cls="border rounded px-3 py-2 mr-2 col-span-4",
