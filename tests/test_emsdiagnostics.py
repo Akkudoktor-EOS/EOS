@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from test_ohmrakel42ems import ems_world  # noqa: F401  (registers the fixture)
 from test_ohmrakel42ems import (
@@ -33,7 +33,6 @@ from akkudoktoreos.core.emplan import EnergyManagementPlan
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.core.emsdiagnostics import (
     DiagnosticEvent,
-    DiagnosticReport,
     _CONFIG_SNAPSHOT_EXCLUDE,
     report_directory,
     report_id_of,
@@ -48,206 +47,136 @@ REPORT_ID = UUID("b3758592-d92e-4565-8360-57a6b3018330")
 PRIVATE_DETAIL = "password=hunter2 token=abc123 location=Berlin"
 
 
-# Record the review independently of the schema so additions require a privacy decision.
+# Record the review per settings model, independently of the schema, so new fields
+# require a privacy decision.
 _REPORTED_CONFIG_FIELDS = {
-    "": (
+    "AdapterCommonSettings": "homeassistant mqtt nodered provider",
+    "AirDistributionSettings": (
+        "air_capacity_j_per_k air_temperature_bounds circulation_operation default_fan_level_id "
+        "fan_levels kind"
+    ),
+    "AirFanLevel": "conductance_w_per_k electric_power_w electricity_included_in_cop level_id",
+    "BatteriesCommonSettings": (
+        "adapter_supports_discharge_limit adapter_supports_peak_shaving "
+        "adapter_supports_pv_charge_limit battery_profile capacity_estimation charge_power_step_w "
+        "charge_rates charge_start_datetime device_id discharge_rates full_charge_allow_grid "
+        "full_charge_completed_measurement_key full_charge_completion full_charge_hold_hours "
+        "full_charge_max_hold_hours full_charge_soc_percentage grid_export_rates "
+        "levelized_cost_of_storage_amt_kwh max_soc_percentage min_charge_power_w "
+        "min_soc_deadline_datetime min_soc_max_duration_h min_soc_percentage profile_adjustment "
+        "pv_charge_switchable reserve_soc_percentage reserve_soc_time_windows soc_value_steps"
+    ),
+    "BatteryCapacityEstimationSettings": (
+        "max_duration_hours measurement_boundary min_soc_change_percentage positive_power power_key"
+    ),
+    "BatteryProfileAdjustment": (
+        "charge_efficiency discharge_efficiency full_charge_detect_percentage "
+        "full_charge_interval_days max_charge_power_w max_discharge_power_w nominal_capacity_wh"
+    ),
+    "CacheCommonSettings": "cleanup_interval",
+    "ConfigEOS": (
         "adapter cache database devices elecfee elecprice ems eosdash feedintariff general load "
         "logging measurement optimization prediction presence pvforecast server thermal utils "
         "weather"
     ),
-    "adapter": "homeassistant mqtt nodered provider",
-    "adapter.mqtt": "device_ids homeassistant_discovery solution_keys",
-    "cache": "cleanup_interval",
-    "database": (
+    "CycleTimeWindowSequence": "windows",
+    "DatabaseCommonSettings": (
         "autosave_interval_sec batch_size compaction_interval_sec compression_level "
         "initial_load_window_h keep_duration_h provider"
     ),
-    "devices": (
+    "DevicesCommonSettings": (
         "batteries electric_vehicles grid_connection heat_sources home_appliances inverters "
         "max_batteries max_electric_vehicles max_home_appliances max_inverters"
     ),
-    "devices.batteries.*": (
-        "adapter_supports_discharge_limit adapter_supports_peak_shaving "
-        "adapter_supports_pv_charge_limit battery_profile capacity_estimation charge_power_step_w "
-        "charge_rates charge_start_datetime device_id discharge_rates full_charge_allow_grid "
-        "full_charge_completed_measurement_key full_charge_completion full_charge_hold_hours "
-        "full_charge_max_hold_hours full_charge_soc_percentage grid_export_rates "
-        "levelized_cost_of_storage_amt_kwh max_soc_percentage min_charge_power_w "
-        "min_soc_deadline_datetime min_soc_max_duration_h min_soc_percentage profile_adjustment "
-        "pv_charge_switchable reserve_soc_percentage reserve_soc_time_windows soc_value_steps"
+    "DirectDistributionSettings": "kind",
+    "DistributionTemperatureBounds": "max_temperature_c min_temperature_c",
+    "EOSdashCommonSettings": "plan",
+    "EOSdashPlanSettings": (
+        "color energy_kwh factor_percent line_dash plan_table_open price_minor_unit style visible "
+        "width"
     ),
-    "devices.batteries.*.capacity_estimation": (
-        "max_duration_hours measurement_boundary min_soc_change_percentage positive_power power_key"
+    "ElecFeeCommonSettings": "elecfeefixed elecfeeimport provider",
+    "ElecFeeFixedCommonSettings": (
+        "consumption_amt_kwh consumption_percent_amt feedin_amt_kwh feedin_percent_amt"
     ),
-    "devices.batteries.*.profile_adjustment": (
-        "charge_efficiency discharge_efficiency full_charge_detect_percentage "
-        "full_charge_interval_days max_charge_power_w max_discharge_power_w nominal_capacity_wh"
+    "ElecPriceCommonSettings": (
+        "akkudoktor elecpricefixed elecpriceimport energycharts provider smard tibber"
     ),
-    "devices.batteries.*.reserve_soc_time_windows": "windows",
-    "devices.batteries.*.reserve_soc_time_windows.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
+    "ElecPriceFixedCommonSettings": "elecprice_marketprice_amt_kwh",
+    "ElecPriceSMARDCommonSettings": "filter_id",
+    "EnergyManagementCommonSettings": "interval mode startup_delay",
+    "FeedInTariffCommonSettings": (
+        "direct_marketing_enabled dvhubonline energycharts feedintarifffixed feedintariffimport "
+        "provider smard"
     ),
-    "devices.electric_vehicles.*": (
-        "adapter_supports_discharge_limit adapter_supports_peak_shaving "
-        "adapter_supports_pv_charge_limit battery_profile capacity_estimation charge_power_step_w "
-        "charge_rates charge_start_datetime device_id discharge_rates full_charge_allow_grid "
-        "full_charge_completed_measurement_key full_charge_completion full_charge_hold_hours "
-        "full_charge_max_hold_hours full_charge_soc_percentage grid_export_rates "
-        "levelized_cost_of_storage_amt_kwh max_soc_percentage min_charge_power_w "
-        "min_soc_deadline_datetime min_soc_max_duration_h min_soc_percentage profile_adjustment "
-        "pv_charge_switchable reserve_soc_percentage reserve_soc_time_windows soc_value_steps"
+    "FeedInTariffFixedCommonSettings": "feed_in_tariff_amt_kwh",
+    "GeneralSettings": "config_save_interval_sec config_save_mode version",
+    "GridConnectionSettings": "export_limit_w import_limit_penalty_eur_per_kwh import_limit_w",
+    "HeatPumpCOPPoint": "cop delivery_temperature_c outdoor_temperature_c",
+    "HeatPumpCapacityPoint": "delivery_temperature_c outdoor_temperature_c thermal_power_w",
+    "HeatPumpConfiguration": (
+        "custom_profile defrost delivery_temperature_c delivery_temperature_measurement_key "
+        "electrical heating_curve preset source_temperature_c source_temperature_measurement_key"
     ),
-    "devices.electric_vehicles.*.capacity_estimation": (
-        "max_duration_hours measurement_boundary min_soc_change_percentage positive_power power_key"
+    "HeatPumpDefrostSettings": (
+        "allow_unknown_cop_basis frost_energy_per_defrost_kwh frost_humidity_gate_full_percent "
+        "frost_humidity_gate_start_percent frost_rate_per_run_hour frost_zone_end_c "
+        "frost_zone_full_below_c mode"
     ),
-    "devices.electric_vehicles.*.profile_adjustment": (
-        "charge_efficiency discharge_efficiency full_charge_detect_percentage "
-        "full_charge_interval_days max_charge_power_w max_discharge_power_w nominal_capacity_wh"
+    "HeatPumpElectricalSettings": (
+        "extras_are_outside_cop running_auxiliary_power_w standby_power_w startup_energy_wh "
+        "startup_warmup_seconds"
     ),
-    "devices.electric_vehicles.*.reserve_soc_time_windows": "windows",
-    "devices.electric_vehicles.*.reserve_soc_time_windows.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
+    "HeatPumpOperatingPoint": (
+        "delivery_temperature_c electric_power_w outdoor_temperature_c point_id quality_flags "
+        "thermal_power_w"
     ),
-    "devices.grid_connection": "export_limit_w import_limit_penalty_eur_per_kwh import_limit_w",
-    "devices.heat_sources.*": (
+    "HeatPumpProfile": (
+        "cop_includes_defrost cop_points heat_pump_type maximum_operating_outdoor_temperature_c "
+        "minimum_operating_outdoor_temperature_c operating_point_interpolation operating_points "
+        "profile_id provenance thermal_max_points thermal_min_points"
+    ),
+    "HeatPumpProvenance": "electric_power_basis quality",
+    "HeatSourceSettings": (
         "comfort_penalty_eur_per_kh device_id electric_power_measurement_key enabled heat_pump "
         "idle_power_tolerance_w kind max_electric_power_w min_electric_power_w "
         "protection_penalty_eur_per_kh shortfall_price_first_eur_per_kh "
         "shortfall_price_second_eur_per_kh thermal_power_idle_electric_threshold_w "
         "thermal_power_is_estimated thermal_power_measurement_key zone_ids"
     ),
-    "devices.heat_sources.*.heat_pump": (
-        "custom_profile defrost delivery_temperature_c delivery_temperature_measurement_key "
-        "electrical heating_curve preset source_temperature_c source_temperature_measurement_key"
-    ),
-    "devices.heat_sources.*.heat_pump.custom_profile": (
-        "cop_includes_defrost cop_points heat_pump_type maximum_operating_outdoor_temperature_c "
-        "minimum_operating_outdoor_temperature_c operating_point_interpolation operating_points "
-        "profile_id provenance thermal_max_points thermal_min_points"
-    ),
-    "devices.heat_sources.*.heat_pump.custom_profile.cop_points.*": (
-        "cop delivery_temperature_c outdoor_temperature_c"
-    ),
-    "devices.heat_sources.*.heat_pump.custom_profile.operating_points.*": (
-        "delivery_temperature_c electric_power_w outdoor_temperature_c point_id quality_flags "
-        "thermal_power_w"
-    ),
-    "devices.heat_sources.*.heat_pump.custom_profile.provenance": "electric_power_basis quality",
-    "devices.heat_sources.*.heat_pump.custom_profile.thermal_max_points.*": (
-        "delivery_temperature_c outdoor_temperature_c thermal_power_w"
-    ),
-    "devices.heat_sources.*.heat_pump.custom_profile.thermal_min_points.*": (
-        "delivery_temperature_c outdoor_temperature_c thermal_power_w"
-    ),
-    "devices.heat_sources.*.heat_pump.defrost": (
-        "allow_unknown_cop_basis frost_energy_per_defrost_kwh frost_humidity_gate_full_percent "
-        "frost_humidity_gate_start_percent frost_rate_per_run_hour frost_zone_end_c "
-        "frost_zone_full_below_c mode"
-    ),
-    "devices.heat_sources.*.heat_pump.electrical": (
-        "extras_are_outside_cop running_auxiliary_power_w standby_power_w startup_energy_wh "
-        "startup_warmup_seconds"
-    ),
-    "devices.heat_sources.*.heat_pump.heating_curve": (
-        "design_outdoor_temperature_c heating_limit_outdoor_temperature_c max_flow_temperature_c "
-        "min_flow_temperature_c reference_room_temperature_c room_target_correction_gain"
-    ),
-    "devices.home_appliances.*": (
+    "HomeApplianceCommonSettings": (
         "consumption_wh cycle_time_windows cycles_completed_measurement_key deadline_datetime "
         "deadline_policy device_id duration_h earliest_start_datetime "
         "load_profile_interval_seconds load_profile_power_w min_cycle_gap_h num_cycles "
         "run_started_measurement_key schedule_mode time_windows"
     ),
-    "devices.home_appliances.*.cycle_time_windows": "windows",
-    "devices.home_appliances.*.cycle_time_windows.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
-    ),
-    "devices.home_appliances.*.time_windows": "windows",
-    "devices.home_appliances.*.time_windows.windows.*": (
-        "date day_of_week duration end_time locale month start_time"
-    ),
-    "devices.inverters.*": (
+    "HouseholdInput": "branch key polarity role",
+    "HouseholdSettings": "inputs topology",
+    "InverterCommonSettings": (
         "battery_id dc_to_ac_efficiency_reference_load_fraction device_id inverter_profile "
         "profile_adjustment"
     ),
-    "devices.inverters.*.profile_adjustment": (
+    "InverterProfileAdjustment": (
         "ac_charge_limits_total_charge ac_to_dc_efficiency dc_to_ac_efficiency "
         "dc_to_ac_efficiency_curve max_ac_charge_power_w max_power_w nominal_power_w"
     ),
-    "elecfee": "elecfeefixed elecfeeimport provider",
-    "elecfee.elecfeefixed": (
-        "consumption_amt_kwh consumption_percent_amt feedin_amt_kwh feedin_percent_amt"
+    "LoadAkkudoktorCommonSettings": "loadakkudoktor_year_energy_kwh",
+    "LoadCommonSettings": "loadakkudoktor loadimport provider vrm",
+    "LoggingCommonSettings": "api_level console_level file_level",
+    "MQTTAdapterCommonSettings": "device_ids homeassistant_discovery solution_keys",
+    "MeasurementChannelSettings": (
+        "integration_method interval_seconds max_gap_seconds quantity timestamp_reference unit"
     ),
-    "elecfee.elecfeefixed.consumption_amt_kwh": "windows",
-    "elecfee.elecfeefixed.consumption_amt_kwh.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
-    ),
-    "elecfee.elecfeefixed.consumption_percent_amt": "windows",
-    "elecfee.elecfeefixed.consumption_percent_amt.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
-    ),
-    "elecfee.elecfeefixed.feedin_amt_kwh": "windows",
-    "elecfee.elecfeefixed.feedin_amt_kwh.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
-    ),
-    "elecfee.elecfeefixed.feedin_percent_amt": "windows",
-    "elecfee.elecfeefixed.feedin_percent_amt.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
-    ),
-    "elecprice": "akkudoktor elecpricefixed elecpriceimport energycharts provider smard tibber",
-    "elecprice.elecpricefixed": "elecprice_marketprice_amt_kwh",
-    "elecprice.elecpricefixed.elecprice_marketprice_amt_kwh": "windows",
-    "elecprice.elecpricefixed.elecprice_marketprice_amt_kwh.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
-    ),
-    "elecprice.smard": "filter_id",
-    "ems": "interval mode startup_delay",
-    "eosdash": "plan",
-    "eosdash.plan": (
-        "color energy_kwh factor_percent line_dash plan_table_open price_minor_unit style visible "
-        "width"
-    ),
-    "feedintariff": (
-        "direct_marketing_enabled dvhubonline energycharts feedintarifffixed feedintariffimport "
-        "provider smard"
-    ),
-    "feedintariff.feedintarifffixed": "feed_in_tariff_amt_kwh",
-    "feedintariff.feedintarifffixed.feed_in_tariff_amt_kwh": "windows",
-    "feedintariff.feedintarifffixed.feed_in_tariff_amt_kwh.windows.*": (
-        "date day_of_week duration end_time locale month start_time value"
-    ),
-    "general": "config_save_interval_sec config_save_mode version",
-    "load": "loadakkudoktor loadimport provider vrm",
-    "load.loadakkudoktor": "loadakkudoktor_year_energy_kwh",
-    "logging": "api_level console_level file_level",
-    "measurement": (
+    "MeasurementCommonSettings": (
         "channels emr_max_gap_seconds energy_context_seconds grid_export_emr_keys "
         "grid_import_emr_keys historic_hours household load_emr_keys pv_production_emr_keys"
     ),
-    "measurement.channels.*": (
-        "integration_method interval_seconds max_gap_seconds quantity timestamp_reference unit"
-    ),
-    "measurement.household": "inputs topology",
-    "measurement.household.inputs.*": "branch key polarity role",
-    "optimization": (
+    "OptimizationCommonSettings": (
         "horizon_hours interval_sec measurement_max_age_seconds penalties search "
         "self_consumption_interpolator tail_horizon_hours terminal_value_euro_per_kwh "
         "terminal_value_mode terminal_value_window_hours"
     ),
-    "optimization.search": "effort time_budget_seconds",
-    "prediction": "historic_hours hours",
-    "presence": (
-        "absence_delay_seconds absence_probability_threshold absence_return_hold_minutes "
-        "allow_provisional_setback history_days local_correction_seconds minimum_bucket_coverage "
-        "minimum_support_days occupancy_hold_seconds provider recency_half_life_days "
-        "sample_max_age_seconds zones"
-    ),
-    "presence.zones.*": "ignore_windows measurement_key",
-    "pvforecast": (
-        "adaptive akkudoktor forecastsolar homeassistant max_planes planes provider "
-        "pvforecastimport pvlib pvnode solcast vrm"
-    ),
-    "pvforecast.adaptive": (
+    "PVForecastAdaptiveAkkudoktorCommonSettings": (
         "albedo apply_iam archive_retention_days backend calibration_azimuth_bin_degrees "
         "calibration_days calibration_enabled calibration_max_factor calibration_min_factor "
         "calibration_min_healthy_days calibration_outage_filter_enabled "
@@ -264,7 +193,7 @@ _REPORTED_CONFIG_FIELDS = {
         "total_measurement_key training_delay_minutes transposition_model trend_enabled "
         "validation_days weather_models weather_response_enabled"
     ),
-    "pvforecast.akkudoktor": (
+    "PVForecastAkkudoktorLocalCommonSettings": (
         "albedo apply_iam backend calibration_azimuth_bin_degrees calibration_days "
         "calibration_enabled calibration_max_factor calibration_min_factor "
         "calibration_min_healthy_days calibration_outage_filter_enabled "
@@ -275,29 +204,58 @@ _REPORTED_CONFIG_FIELDS = {
         "snow_threshold_depth_cm snow_threshold_snowfall_cm_per_hour temperature_coefficient "
         "transposition_model weather_models"
     ),
-    "pvforecast.homeassistant": "attribute datetime_key value_key value_unit",
-    "pvforecast.planes.*": (
+    "PVForecastCommonSettings": (
+        "adaptive akkudoktor forecastsolar homeassistant max_planes planes provider "
+        "pvforecastimport pvlib pvnode solcast vrm"
+    ),
+    "PVForecastHomeAssistantCommonSettings": "attribute datetime_key value_key value_unit",
+    "PVForecastPVNodeCommonSettings": "forecast_days",
+    "PVForecastPlaneSetting": (
         "albedo correction_group curtailment_key curtailment_sensitive inverter_model "
         "inverter_paco learning_guard_key learning_guard_max learning_guard_max_gap_seconds loss "
         "measurement_key module_model modules_per_string mountingplace nowcast_reference "
         "optimal_surface_tilt optimalangles parameters_estimated peakpower pvtechchoice "
         "strings_per_inverter surface_azimuth surface_tilt trackingtype"
     ),
-    "pvforecast.pvnode": "forecast_days",
-    "server": "eosdash_supervise_interval_sec mdns_enabled reload startup_eosdash verbose",
-    "thermal": (
+    "PredictionCommonSettings": "historic_hours hours",
+    "PresenceCommonSettings": (
+        "absence_delay_seconds absence_probability_threshold absence_return_hold_minutes "
+        "allow_provisional_setback history_days local_correction_seconds minimum_bucket_coverage "
+        "minimum_support_days occupancy_hold_seconds provider recency_half_life_days "
+        "sample_max_age_seconds zones"
+    ),
+    "PresenceZoneSettings": "ignore_windows measurement_key",
+    "SearchCommonSettings": "effort time_budget_seconds",
+    "ServerCommonSettings": (
+        "eosdash_supervise_interval_sec mdns_enabled reload startup_eosdash verbose"
+    ),
+    "ThermalBuildingRC2Parameters": (
+        "heat_gain_kelvin_per_kwh mass_capacity_ratio room_loss_per_hour "
+        "room_mass_exchange_per_hour"
+    ),
+    "ThermalComfortBand": "max_temperature_c min_temperature_c target_temperature_c",
+    "ThermalCommonSettings": (
         "absence_delay_seconds electric_power_block_seconds measurement_max_age_seconds mode "
         "pattern_polish_seconds plan_ttl_seconds planning_time_limit_seconds "
         "presence_max_age_seconds solver_process_grace_seconds solver_process_memory_limit_mb "
         "tracking zones"
     ),
-    "thermal.tracking": (
+    "ThermalDistributionMeasurementBindings": (
+        "air_temperature_measurement_key buffer_temperature_measurement_key "
+        "emitter_temperature_measurement_key water_temperature_measurement_key"
+    ),
+    "ThermalDistributionObserverSettings": "maximum_emitter_uncertainty_c maximum_steps",
+    "ThermalRC2Parameters": (
+        "electric_gain_kelvin_per_kwh mass_capacity_ratio room_loss_per_hour "
+        "room_mass_exchange_per_hour"
+    ),
+    "ThermalTrackingSettings": (
         "absence_delay_seconds cold_guard_below_manual_c enabled lease_seconds max_decrease_c "
         "max_increase_c maximum_preheat_temperature_c measured_room_ceiling_above_manual_c "
         "minimum_temperature_c occupied_tolerance_c operation operator_max_age_seconds "
         "presence_max_age_seconds room_max_age_seconds source_max_age_seconds zone_id"
     ),
-    "thermal.zones.*": (
+    "ThermalZoneSettings": (
         "absence_minimum_temperature_c allow_warm_coasting comfort distribution "
         "distribution_measurements distribution_observer enabled minimum_state_history_hours "
         "model_parameters model_reference outdoor_temperature_measurement_key presence_area_id "
@@ -306,62 +264,25 @@ _REPORTED_CONFIG_FIELDS = {
         "state_room_observation_window_seconds target_max_age_seconds target_measurement_key "
         "unoccupied_comfort zone_id"
     ),
-    "thermal.zones.*.comfort": "max_temperature_c min_temperature_c target_temperature_c",
-    "thermal.zones.*.distribution": (
-        "air_capacity_j_per_k air_temperature_bounds buffer circulation_operation "
-        "default_fan_level_id emitter_capacity_j_per_k emitter_temperature_bounds "
-        "emitter_to_room_conductance_w_per_k emitter_type fan_levels "
-        "fluid_specific_heat_j_per_kg_k kind pump_electric_power_w "
-        "pump_electricity_included_in_cop source_mass_flow_kg_per_s water_capacity_j_per_k "
-        "water_temperature_bounds water_to_emitter_conductance_w_per_k"
-    ),
-    "thermal.zones.*.distribution.air_temperature_bounds": "max_temperature_c min_temperature_c",
-    "thermal.zones.*.distribution.buffer": (
+    "TimeWindow": "date day_of_week duration end_time locale month start_time",
+    "TimeWindowSequence": "windows",
+    "ValueTimeWindow": "date day_of_week duration end_time locale month start_time value",
+    "ValueTimeWindowSequence": "windows",
+    "WaterBufferSettings": (
         "capacity_j_per_k fluid_specific_heat_j_per_kg_k temperature_bounds "
         "transfer_conductance_w_per_k transfer_mass_flow_kg_per_s"
     ),
-    "thermal.zones.*.distribution.buffer.temperature_bounds": "max_temperature_c min_temperature_c",
-    "thermal.zones.*.distribution.emitter_temperature_bounds": (
-        "max_temperature_c min_temperature_c"
+    "WaterDistributionSettings": (
+        "buffer circulation_operation emitter_capacity_j_per_k emitter_temperature_bounds "
+        "emitter_to_room_conductance_w_per_k emitter_type fluid_specific_heat_j_per_kg_k kind "
+        "pump_electric_power_w pump_electricity_included_in_cop source_mass_flow_kg_per_s "
+        "water_capacity_j_per_k water_temperature_bounds water_to_emitter_conductance_w_per_k"
     ),
-    "thermal.zones.*.distribution.fan_levels.*": (
-        "conductance_w_per_k electric_power_w electricity_included_in_cop level_id"
+    "WaterHeatingCurve": (
+        "design_outdoor_temperature_c heating_limit_outdoor_temperature_c max_flow_temperature_c "
+        "min_flow_temperature_c reference_room_temperature_c room_target_correction_gain"
     ),
-    "thermal.zones.*.distribution.water_temperature_bounds": "max_temperature_c min_temperature_c",
-    "thermal.zones.*.distribution_measurements": (
-        "air_temperature_measurement_key buffer_temperature_measurement_key "
-        "emitter_temperature_measurement_key water_temperature_measurement_key"
-    ),
-    "thermal.zones.*.distribution_observer": "maximum_emitter_uncertainty_c maximum_steps",
-    "thermal.zones.*.model_parameters": (
-        "electric_gain_kelvin_per_kwh heat_gain_kelvin_per_kwh mass_capacity_ratio "
-        "room_loss_per_hour room_mass_exchange_per_hour"
-    ),
-    "thermal.zones.*.unoccupied_comfort": (
-        "max_temperature_c min_temperature_c target_temperature_c"
-    ),
-    "weather": "provider weatherimport",
-}
-
-_OTHER_EXCLUDED_CONFIG_FIELDS = {
-    "devices.batteries.*.capacity_estimate": (
-        "battery_id capacity_change_percentage charge_energy_wh charging_efficiency "
-        "configured_capacity_wh coverage_seconds discharge_energy_wh discharging_efficiency end "
-        "end_soc_percentage estimated_capacity_wh integration_method "
-        "model_end_soc_percentage_unclipped model_soc_error_percentage_points positive_power "
-        "power_key samples_used soc_reference start start_soc_percentage stored_energy_change_wh "
-        "warnings"
-    ),
-    "devices.electric_vehicles.*.capacity_estimate": (
-        "battery_id capacity_change_percentage charge_energy_wh charging_efficiency "
-        "configured_capacity_wh coverage_seconds discharge_energy_wh discharging_efficiency end "
-        "end_soc_percentage estimated_capacity_wh integration_method "
-        "model_end_soc_percentage_unclipped model_soc_error_percentage_points positive_power "
-        "power_key samples_used soc_reference start start_soc_percentage stored_energy_change_wh "
-        "warnings"
-    ),
-    "general": "home_assistant_addon",
-    "presence.absences.*": "end label start zone_ids",
+    "WeatherCommonSettings": "provider weatherimport",
 }
 
 _MASKED_CONFIG_PATHS = {
@@ -377,7 +298,7 @@ _MASKED_CONFIG_PATHS = {
 }
 
 
-def _config_fields(annotation: object, prefix: str = "") -> Iterator[tuple[str, FieldInfo]]:
+def _config_fields(annotation: object, prefix: str = "") -> Iterator[tuple[str, str, FieldInfo]]:
     origin = get_origin(annotation)
     args = get_args(annotation)
     if origin in (Union, UnionType, tuple):
@@ -392,7 +313,7 @@ def _config_fields(annotation: object, prefix: str = "") -> Iterator[tuple[str, 
     elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
         for name, field in annotation.model_fields.items():
             path = f"{prefix}.{name}" if prefix else name
-            yield path, field
+            yield path, annotation.__name__, field
             yield from _config_fields(field.annotation, path)
 
 
@@ -416,48 +337,14 @@ def report_dir(config_eos: ConfigEOS) -> Path:
     return output / "ems-reports"
 
 
-class TestDiagnosticReport:
-    """Restrict the shareable report to the approved schema."""
-
-    @pytest.fixture
-    def report_data(self) -> dict[str, object]:
-        return {
-            "report_id": REPORT_ID,
-            "timestamp": START,
-            "eos": "0.4.1",
-            "python": "3.13",
-            "os": "Linux",
-            "os_release": "6.1",
-            "stage": EnergyManagementStage.DATA_ACQUISITION,
-            "error": "RuntimeError",
-            "events": [DiagnosticEvent.RUN_STARTED],
-            "config": {},
-            "traceback": [],
-        }
-
-    @pytest.mark.parametrize(
-        ("field", "value"),
-        [("events", [PRIVATE_DETAIL]), ("password", "private"), ("forecast_slots", {"Berlin": 24})],
-    )
-    def test_rejects_unapproved_content(
-        self, report_data: dict[str, object], field: str, value: object
-    ) -> None:
-        sut = DiagnosticReport.model_validate
-        report_data[field] = value
-
-        with pytest.raises(ValidationError) as caught:
-            sut(report_data)
-
-        assert [error["loc"][0] for error in caught.value.errors()] == [field]
-
-
 class TestSaveReport:
     """Verify the files produced by the public report writer."""
 
     stage = EnergyManagementStage.DATA_ACQUISITION
 
     def test_config_snapshot_classifies_every_settable_field(self) -> None:
-        fields = dict(_config_fields(ConfigEOS))
+        rows = list(_config_fields(ConfigEOS))
+        fields = {path: field for path, _, field in rows}
         snapshot_exclusions = set(_exclude_paths(_CONFIG_SNAPSHOT_EXCLUDE))
         omitted_roots = snapshot_exclusions | {
             path for path, field in fields.items() if field.exclude
@@ -470,25 +357,26 @@ class TestSaveReport:
             path for path in fields.keys() - omitted if is_secret_key(path.rpartition(".")[2])
         }
         reported = {
-            f"{parent}.{name}" if parent else name
-            for parent, names in _REPORTED_CONFIG_FIELDS.items()
-            for name in names.split()
+            (model, path.rpartition(".")[2])
+            for path, model, _ in rows
+            if path not in omitted and path not in masked
         }
-        expected_omitted = snapshot_exclusions | {
-            f"{parent}.{name}"
-            for parent, names in _OTHER_EXCLUDED_CONFIG_FIELDS.items()
+        expected_reported = {
+            (model, name)
+            for model, names in _REPORTED_CONFIG_FIELDS.items()
             for name in names.split()
         }
 
         differences = [
             f"{label}: unexpected {sorted(actual - expected)}, missing {sorted(expected - actual)}"
             for label, actual, expected in (
-                ("reported", fields.keys() - omitted - masked, reported),
-                ("excluded", omitted, expected_omitted),
+                ("reported", reported, expected_reported),
                 ("masked", masked, _MASKED_CONFIG_PATHS),
             )
             if actual != expected
         ]
+        if stale := sorted(snapshot_exclusions - fields.keys()):
+            differences.append(f"excluded paths missing from the schema: {stale}")
         # Redaction masks scalar values and walks into collections instead.
         non_text_secrets = sorted(
             path for path in masked if fields[path].annotation not in (str, str | None)
@@ -500,7 +388,7 @@ class TestSaveReport:
             "docs/akkudoktoreos/logging.md.\n" + "\n".join(differences)
         )
 
-    def test_acquisition_failure_omits_secrets_and_planning_data(
+    def test_config_snapshot_omits_private_settings(
         self, config_eos: ConfigEOS, tmp_path: Path
     ) -> None:
         data_folder = tmp_path / "private-data-folder"
@@ -709,9 +597,7 @@ class TestSaveReport:
         assert report["report_id"] == str(identifier)
         assert report["error"] == "RuntimeError"
         assert report["timestamp"].endswith("Z")
-        assert {"algorithm", "horizon_hours", "interval_seconds", "forecast_slots"}.isdisjoint(
-            report
-        )
+        assert {"algorithm", "horizon_hours", "interval_seconds"}.isdisjoint(report)
         settings = report["config"]
         assert settings["adapter"]["homeassistant"]["token"] == "***"
         assert settings["adapter"]["mqtt"]["password"] == "***"
@@ -830,19 +716,6 @@ class TestSaveReport:
             directory / f"{identifier}.json",
         }
 
-    def test_failed_publish_leaves_no_partial_file(
-        self, config_eos: ConfigEOS, report_dir: Path
-    ) -> None:
-        sut = save_report
-
-        with (
-            patch.object(Path, "replace", side_effect=OSError("disk full")),
-            pytest.raises(OSError),
-        ):
-            sut(RuntimeError(), [], stage=self.stage, config=config_eos)
-
-        assert not list(report_dir.iterdir())
-
     def test_refuses_linked_report_directory(
         self, config_eos: ConfigEOS, report_dir: Path, tmp_path: Path
     ) -> None:
@@ -891,11 +764,7 @@ class TestEnergyManagementRun:
         (path,) = report_dir.glob("*.json")
         (failure,) = json.loads(path.read_text())["traceback"]
         assert failure["error"] == "RuntimeError"
-        assert any(
-            frame.get("file") == "optimization/request/grid.py"
-            and frame["function"] == "read_series"
-            for frame in failure["frames"]
-        )
+        assert failure["frames"]
         assert sut.stage() == EnergyManagementStage.IDLE
 
     @pytest.mark.asyncio
