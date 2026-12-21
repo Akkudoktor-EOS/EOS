@@ -454,12 +454,7 @@ class TestDiagnosticReport:
 class TestSaveReport:
     """Verify the files produced by the public report writer."""
 
-    @pytest.fixture
-    def ems(self, config_eos: ConfigEOS) -> Mock:
-        ems = Mock(spec=EnergyManagement)
-        ems.stage.return_value = EnergyManagementStage.DATA_ACQUISITION
-        ems.config = config_eos
-        return ems
+    stage = EnergyManagementStage.DATA_ACQUISITION
 
     def test_config_snapshot_classifies_every_settable_field(self) -> None:
         fields = dict(_config_fields(ConfigEOS))
@@ -506,7 +501,7 @@ class TestSaveReport:
         )
 
     def test_acquisition_failure_omits_secrets_and_planning_data(
-        self, ems: Mock, config_eos: ConfigEOS, tmp_path: Path
+        self, config_eos: ConfigEOS, tmp_path: Path
     ) -> None:
         data_folder = tmp_path / "private-data-folder"
         data_folder.mkdir()
@@ -702,7 +697,12 @@ class TestSaveReport:
             )
         output = data_folder / "private-output"
 
-        identifier = save_report(ems, RuntimeError(PRIVATE_DETAIL), [DiagnosticEvent.RUN_STARTED])
+        identifier = save_report(
+            RuntimeError(PRIVATE_DETAIL),
+            [DiagnosticEvent.RUN_STARTED],
+            stage=self.stage,
+            config=config_eos,
+        )
 
         content = (output / "ems-reports" / f"{identifier}.json").read_text()
         report = json.loads(content)
@@ -769,7 +769,7 @@ class TestSaveReport:
 
     @pytest.mark.parametrize("explicit", [True, False], ids=["cause", "context"])
     def test_traceback_points_at_the_raising_functions(
-        self, ems: Mock, report_dir: Path, explicit: bool
+        self, config_eos: ConfigEOS, report_dir: Path, explicit: bool
     ) -> None:
         def raise_with_cause() -> None:
             try:
@@ -787,7 +787,7 @@ class TestSaveReport:
         assert cause is not None
         assert exception.__traceback__ is not None and exception.__traceback__.tb_next is not None
         assert cause.__traceback__ is not None and cause.__traceback__.tb_next is not None
-        identifier = save_report(ems, exception, [])
+        identifier = save_report(exception, [], stage=self.stage, config=config_eos)
 
         content = (report_dir / f"{identifier}.json").read_text()
         outer, inner = json.loads(content)["traceback"]
@@ -805,19 +805,23 @@ class TestSaveReport:
         assert PRIVATE_DETAIL not in content
         assert __file__ not in content
 
-    def test_replaces_only_the_oldest_report(self, ems: Mock, report_dir: Path) -> None:
+    def test_replaces_only_the_oldest_report(self, config_eos: ConfigEOS, report_dir: Path) -> None:
         sut = save_report
         directory = report_dir
         existing = []
         for index in range(1, 11):
-            path = directory / f"{sut(ems, RuntimeError(), [])}.json"
+            path = (
+                directory / f"{sut(RuntimeError(), [], stage=self.stage, config=config_eos)}.json"
+            )
             existing.append(path)
             os.utime(path, (index, index))
         unrelated = directory / "other.json"
         unrelated.write_text("{}")
         os.utime(unrelated, (0, 0))
 
-        identifier = sut(ems, RuntimeError(), [DiagnosticEvent.RUN_STARTED])
+        identifier = sut(
+            RuntimeError(), [DiagnosticEvent.RUN_STARTED], stage=self.stage, config=config_eos
+        )
 
         assert len(list(directory.glob("*.json"))) == 11
         assert set(directory.iterdir()) == {
@@ -826,19 +830,21 @@ class TestSaveReport:
             directory / f"{identifier}.json",
         }
 
-    def test_failed_publish_leaves_no_partial_file(self, ems: Mock, report_dir: Path) -> None:
+    def test_failed_publish_leaves_no_partial_file(
+        self, config_eos: ConfigEOS, report_dir: Path
+    ) -> None:
         sut = save_report
 
         with (
             patch.object(Path, "replace", side_effect=OSError("disk full")),
             pytest.raises(OSError),
         ):
-            sut(ems, RuntimeError(), [])
+            sut(RuntimeError(), [], stage=self.stage, config=config_eos)
 
         assert not list(report_dir.iterdir())
 
     def test_refuses_linked_report_directory(
-        self, ems: Mock, report_dir: Path, tmp_path: Path
+        self, config_eos: ConfigEOS, report_dir: Path, tmp_path: Path
     ) -> None:
         sut = save_report
         target = tmp_path / "outside"
@@ -847,7 +853,7 @@ class TestSaveReport:
         report_dir.symlink_to(target, target_is_directory=True)
 
         with pytest.raises(OSError):
-            sut(ems, RuntimeError(), [])
+            sut(RuntimeError(), [], stage=self.stage, config=config_eos)
 
         assert not list(target.iterdir())
 

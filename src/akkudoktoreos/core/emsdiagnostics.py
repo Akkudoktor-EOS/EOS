@@ -23,7 +23,6 @@ from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
 if TYPE_CHECKING:
     from akkudoktoreos.config.config import ConfigEOS
-    from akkudoktoreos.core.ems import EnergyManagement
 
 REPORT_LIMIT = 10
 _REPORT_ID = "_ems_report_id"
@@ -264,10 +263,29 @@ def _exception_tracebacks(exc: BaseException) -> list[DiagnosticTraceback]:
     return chain
 
 
-def save_report(ems: "EnergyManagement", exc: Exception, events: list[DiagnosticEvent]) -> UUID:
-    """Validate the diagnostic report before creating a file."""
-    stage = ems.stage()
-    settings = ems.config.optimization if stage == EnergyManagementStage.OPTIMIZATION else None
+def save_report(
+    exc: Exception,
+    events: list[DiagnosticEvent],
+    *,
+    stage: EnergyManagementStage,
+    config: "ConfigEOS",
+) -> UUID:
+    """Validate and save a diagnostic report for an unexpected EMS failure.
+
+    Args:
+        exc: The exception that caused the run to fail.
+        events: The diagnostic events recorded during the run.
+        stage: The EMS stage at the time of failure.
+        config: The effective EOS configuration, including the report output path.
+
+    Returns:
+        The identifier of the saved report.
+
+    Raises:
+        ValidationError: If the diagnostic report fails validation.
+        OSError: If the report directory is unavailable or the report cannot be saved.
+    """
+    settings = config.optimization if stage == EnergyManagementStage.OPTIMIZATION else None
     report = DiagnosticReport(
         report_id=uuid4(),
         timestamp=to_datetime(in_timezone="UTC"),
@@ -278,11 +296,11 @@ def save_report(ems: "EnergyManagement", exc: Exception, events: list[Diagnostic
         stage=stage,
         error=type(exc).__name__,
         events=tuple(events),
-        config=_config_snapshot(ems.config),
+        config=_config_snapshot(config),
         traceback=_exception_tracebacks(exc),
         algorithm=OHMRAKEL42_ALGORITHM_NAME if settings else None,
         horizon_hours=settings.horizon_hours if settings else None,
         interval_seconds=settings.interval_sec if settings else None,
     )
-    _save(ems.config.general.data_output_path, report)
+    _save(config.general.data_output_path, report)
     return report.report_id

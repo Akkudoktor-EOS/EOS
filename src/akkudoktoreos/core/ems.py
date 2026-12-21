@@ -281,7 +281,7 @@ class EnergyManagement(
         except Exception as exc:
             try:
                 set_report_id(exc, None)
-                identifier = save_report(self, exc, events)
+                identifier = save_report(exc, events, stage=self.stage(), config=self.config)
                 set_report_id(exc, identifier)
                 logger.error("EMS diagnostic report {}", identifier)
             except Exception:
