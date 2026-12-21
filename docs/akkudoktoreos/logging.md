@@ -16,12 +16,13 @@ to troubleshoot problems.
 
 When an unexpected exception aborts a run, look for `EMS diagnostic report` in the log.
 The next value is the report ID. The API returns the same ID as `report_id` in the
-error response (HTTP 422, 500 or 503). Input rejections and errors that let the run
-continue do not create reports.
+error response (HTTP 422, 500 or 503). Input rejections, standalone prediction update
+failures and errors that let the run continue do not create reports.
 
 Open `ems-reports/<report_id>.json` under the EOS output directory, or use
 `GET /v1/energy-management/reports/{report_id}` on your EOS server. Anyone with API access
-and the ID can read the report. Add `?download=true` to save a copy.
+and the ID can read the report. Add `?download=true` to save a copy. The API returns
+404 for an unavailable report and 500 for storage errors such as denied read access.
 
 The report contains the report ID, UTC timestamp, EOS and Python versions, operating
 system and release, the failed operation and stage, the exception type, and selected
@@ -70,6 +71,9 @@ The snapshot omits the following settings.
   `provenance.source`, `provenance.source_sha256`, `provenance.assumptions` and
   each `operating_points` entry's `source`.
 - `capacity_estimate` for each entry in `devices.batteries` and `devices.electric_vehicles`.
+- `locale` in schedule windows for fixed electricity fees, prices and feed-in tariffs,
+  reserve schedules for batteries and electric vehicles, and shared and per-cycle
+  home appliance schedules.
 
 Absolute scheduling times are reported in UTC. This applies to
 `min_soc_deadline_datetime` and `charge_start_datetime` in batteries and electric

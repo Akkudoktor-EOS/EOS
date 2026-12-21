@@ -269,9 +269,9 @@ _REPORTED_CONFIG_FIELDS = {
         "state_room_observation_window_seconds target_max_age_seconds target_measurement_key "
         "unoccupied_comfort zone_id"
     ),
-    "TimeWindow": "date day_of_week duration end_time locale month start_time",
+    "TimeWindow": "date day_of_week duration end_time month start_time",
     "TimeWindowSequence": "windows",
-    "ValueTimeWindow": "date day_of_week duration end_time locale month start_time value",
+    "ValueTimeWindow": "date day_of_week duration end_time month start_time value",
     "ValueTimeWindowSequence": "windows",
     "WaterBufferSettings": (
         "capacity_j_per_k fluid_specific_heat_j_per_kg_k temperature_bounds "
@@ -404,6 +404,12 @@ class TestSaveReport:
             "import_file_path": import_file,
             "import_json": '{"password":"private-import-password","address":"private-address"}',
         }
+        schedule_window = {
+            "start_time": "15:00",
+            "duration": "2 hours",
+            "day_of_week": "Montag",
+            "locale": "de_AT",
+        }
         config_eos.merge_settings_from_dict(
             {
                 "general": {
@@ -517,6 +523,8 @@ class TestSaveReport:
                             **SIMPLE_DEVICES["home_appliances"]["dishwasher"],
                             "earliest_start_datetime": "2037-03-11T13:00:00+12:45",
                             "deadline_datetime": "2037-03-11T14:00:00+12:45",
+                            "time_windows": {"windows": [schedule_window]},
+                            "cycle_time_windows": {"windows": [{**schedule_window, "value": 0}]},
                         }
                     },
                     "heat_sources": {
@@ -617,6 +625,12 @@ class TestSaveReport:
         assert vehicle["min_soc_deadline_datetime"] == "2037-03-10T23:15:00Z"
         assert appliance["earliest_start_datetime"] == "2037-03-11T00:15:00Z"
         assert appliance["deadline_datetime"] == "2037-03-11T01:15:00Z"
+        window = appliance["time_windows"]["windows"][0]
+        cycle_window = appliance["cycle_time_windows"]["windows"][0]
+        assert window["day_of_week"] == 0
+        assert cycle_window["value"] == 0
+        assert "locale" not in window
+        assert "locale" not in cycle_window
         assert "file_path" not in settings["logging"]
         assert {
             "latitude",
@@ -654,6 +668,7 @@ class TestSaveReport:
             "+12:45",
             "SE4",
             "NO2",
+            "de_AT",
             "a1b2" * 16,
         ):
             assert value not in content
@@ -937,7 +952,7 @@ class TestReportApi:
         assert "hunter2" not in response.text
 
     @pytest.mark.usefixtures("ems_world")
-    def test_explicit_prediction_failure_links_to_report(
+    def test_explicit_prediction_failure_creates_no_report(
         self, sut: TestClient, report_dir: Path
     ) -> None:
         error = RuntimeError(PRIVATE_DETAIL)
@@ -945,15 +960,9 @@ class TestReportApi:
             response = sut.post("/v1/prediction/update")
 
         assert response.status_code == 503
-        identifier = response.json()["report_id"]
-        report = json.loads((report_dir / f"{identifier}.json").read_text())
-        assert report["stage"] == "FORECAST_RETRIEVAL"
-        assert [entry["error"] for entry in report["traceback"]] == [
-            "PredictionUpdateError",
-            "RuntimeError",
-        ]
-        assert PRIVATE_DETAIL not in json.dumps(report)
-        assert "algorithm" not in report
+        assert "report_id" not in response.json()
+        assert PRIVATE_DETAIL not in response.text
+        assert not report_dir.exists()
 
     @pytest.mark.parametrize("download", [False, True])
     def test_returns_exact_report_for_review_or_download(
@@ -987,4 +996,30 @@ class TestReportApi:
         response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
 
         assert response.status_code == 404
+        assert PRIVATE_DETAIL not in response.text
+
+    def test_rejects_linked_report_directory(
+        self, sut: TestClient, report_dir: Path, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "private-reports"
+        target.mkdir()
+        (target / f"{REPORT_ID}.json").write_text(PRIVATE_DETAIL)
+        report_dir.parent.mkdir(parents=True, exist_ok=True)
+        report_dir.symlink_to(target, target_is_directory=True)
+
+        response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
+
+        assert response.status_code == 500
+        assert response.json()["title"] == "Internal Server Error"
+        assert PRIVATE_DETAIL not in response.text
+
+    def test_reports_permission_failure(self, sut: TestClient, report_dir: Path) -> None:
+        report_dir.mkdir(parents=True)
+        (report_dir / f"{REPORT_ID}.json").write_text("{}")
+
+        with patch.object(Path, "read_bytes", side_effect=PermissionError(PRIVATE_DETAIL)):
+            response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
+
+        assert response.status_code == 500
+        assert response.json()["title"] == "Internal Server Error"
         assert PRIVATE_DETAIL not in response.text

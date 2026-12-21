@@ -276,7 +276,7 @@ class EnergyManagement(
         events: list[DiagnosticEvent] = []
         try:
             yield events
-        except PLANNING_REJECTIONS:
+        except (*PLANNING_REJECTIONS, PredictionUpdateError):
             raise
         except Exception as exc:
             try:

@@ -4,6 +4,7 @@ import platform
 import site
 from enum import StrEnum
 from pathlib import Path
+from stat import S_ISREG
 from sysconfig import get_path
 from tempfile import NamedTemporaryFile
 from traceback import walk_tb
@@ -35,6 +36,13 @@ _TRACEBACK_ROOTS = (
 )
 
 _IMPORT_FIELDS = {"import_file_path", "import_json"}
+_SCHEDULE_WINDOW_EXCLUDE: IncEx = {"windows": {"__all__": {"locale"}}}
+_BATTERY_EXCLUDE: IncEx = {
+    "__all__": {
+        "capacity_estimate": True,
+        "reserve_soc_time_windows": _SCHEDULE_WINDOW_EXCLUDE,
+    }
+}
 _CONFIG_SNAPSHOT_EXCLUDE: dict[str, IncEx] = {
     "general": {
         "latitude",
@@ -69,8 +77,17 @@ _CONFIG_SNAPSHOT_EXCLUDE: dict[str, IncEx] = {
         "mqtt": {"host", "port", "username", "base_topic", "discovery_prefix"},
         "nodered": {"host", "port"},
     },
-    "elecfee": {"elecfeeimport": _IMPORT_FIELDS},
+    "elecfee": {
+        "elecfeefixed": {
+            "consumption_amt_kwh": _SCHEDULE_WINDOW_EXCLUDE,
+            "consumption_percent_amt": _SCHEDULE_WINDOW_EXCLUDE,
+            "feedin_amt_kwh": _SCHEDULE_WINDOW_EXCLUDE,
+            "feedin_percent_amt": _SCHEDULE_WINDOW_EXCLUDE,
+        },
+        "elecfeeimport": _IMPORT_FIELDS,
+    },
     "elecprice": {
+        "elecpricefixed": {"elecprice_marketprice_amt_kwh": _SCHEDULE_WINDOW_EXCLUDE},
         "elecpriceimport": _IMPORT_FIELDS,
         "energycharts": {"bidding_zone"},
         "smard": {"region"},
@@ -80,6 +97,7 @@ _CONFIG_SNAPSHOT_EXCLUDE: dict[str, IncEx] = {
         "feedintariffimport": _IMPORT_FIELDS,
         "dvhubonline": {"base_url", "zone"},
         "energycharts": {"bidding_zone"},
+        "feedintarifffixed": {"feed_in_tariff_amt_kwh": _SCHEDULE_WINDOW_EXCLUDE},
     },
     "eosdash": {"plan": {"alias", "device_alias"}},
     "load": {"loadimport": _IMPORT_FIELDS, "vrm": {"site_id"}},
@@ -94,8 +112,14 @@ _CONFIG_SNAPSHOT_EXCLUDE: dict[str, IncEx] = {
     },
     "weather": {"weatherimport": _IMPORT_FIELDS},
     "devices": {
-        "batteries": {"__all__": {"capacity_estimate"}},
-        "electric_vehicles": {"__all__": {"capacity_estimate"}},
+        "batteries": _BATTERY_EXCLUDE,
+        "electric_vehicles": _BATTERY_EXCLUDE,
+        "home_appliances": {
+            "__all__": {
+                "time_windows": _SCHEDULE_WINDOW_EXCLUDE,
+                "cycle_time_windows": _SCHEDULE_WINDOW_EXCLUDE,
+            }
+        },
         "heat_sources": {
             "__all__": {
                 "heat_pump": {
@@ -218,7 +242,7 @@ def load_report(output: Path | None, report_id: UUID) -> bytes:
         OSError: If the report directory is unavailable or the report cannot be read.
     """
     path = report_directory(output) / f"{report_id}.json"
-    if path.is_symlink() or not path.is_file():
+    if not S_ISREG(path.lstat().st_mode):
         raise FileNotFoundError(f"No EMS report {report_id}")
     return path.read_bytes()
 

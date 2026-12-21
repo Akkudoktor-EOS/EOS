@@ -2379,7 +2379,7 @@ def fastapi_energy_management_report_get(report_id: UUID, download: bool = False
     """Review a local EMS failure report or download it for manual sharing."""
     try:
         content = load_report(get_config().general.data_output_path, report_id)
-    except OSError as exc:
+    except FileNotFoundError as exc:
         raise EOSProblem(status=404, title="Report unavailable", detail=str(report_id)) from exc
     headers = {"Cache-Control": "no-store"}
     if download:
