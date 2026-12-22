@@ -117,6 +117,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Electricity prices with gaps from Energy-Charts.** Slots without a published price are left
+  out, so one day without prices no longer stops the whole update and the planning. Seen for the
+  bidding zone `HR`
+  ([#1829](https://github.com/Akkudoktor-EOS/EOS/issues/1829)).
 
 ## 0.4.2
 

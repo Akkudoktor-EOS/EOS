@@ -14,7 +14,7 @@ from typing import Any, Callable, List, Optional, Union
 import pandas as pd
 import requests
 from loguru import logger
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.pydantic import PydanticBaseModel
@@ -51,6 +51,22 @@ class EnergyChartsElecPrice(PydanticBaseModel):
     price: List[float]
     unit: str
     deprecated: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_missing_prices(cls, data: Any) -> Any:
+        """Drop the slots Energy-Charts has no price for, which it returns as ``null``."""
+        if not isinstance(data, dict):
+            return data
+        unix_seconds, price = data.get("unix_seconds"), data.get("price")
+        if not isinstance(unix_seconds, list) or not isinstance(price, list) or None not in price:
+            return data
+        priced = [slot for slot in zip(unix_seconds, price) if slot[1] is not None]
+        return {
+            **data,
+            "unix_seconds": [seconds for seconds, _ in priced],
+            "price": [value for _, value in priced],
+        }
 
 
 class ElecPriceEnergyChartsCommonSettings(SettingsBaseModel):

@@ -1002,3 +1002,44 @@ class TestExtrapolationHistory:
         history = predict.call_args.args[0]
         assert len(history) == 48
         assert history[-1] == pytest.approx(77.0 / 1_000_000)
+
+
+class TestMissingPrices:
+    """Energy-Charts returns ``null`` for slots without a published price."""
+
+    def test_slots_without_a_price_are_dropped(self, provider, sample_energycharts_json):
+        seconds = sample_energycharts_json["unix_seconds"]
+        prices = sample_energycharts_json["price"]
+        response = {**sample_energycharts_json, "price": [None, *prices[1:-1], None]}
+
+        data = provider._validate_data(json.dumps(response))
+
+        assert data.unix_seconds == seconds[1:-1]
+        assert data.price == prices[1:-1]
+
+    def test_invalid_prices_are_still_rejected(self, provider, sample_energycharts_json):
+        prices = sample_energycharts_json["price"]
+        response = {**sample_energycharts_json, "price": [None, "n/a", *prices[2:]]}
+
+        with pytest.raises(ValueError, match="Input should be a valid number"):
+            provider._validate_data(json.dumps(response))
+
+    @pytest.mark.asyncio
+    async def test_update_data_bridges_a_day_without_prices(self, provider):
+        """The bidding zone HR had no prices for a whole day (issue #1829)."""
+        start = to_datetime("2024-12-11 00:00:00", in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(start)
+        response = _hourly_prices("2024-12-08 00:00:00", 10.0, 96).model_dump()
+        response["price"][24:48] = [None] * 24
+        prices = provider._validate_data(json.dumps(response))
+        with (
+            patch.object(ElecPriceEnergyCharts, "_request_forecast", return_value=prices),
+            patch.object(
+                ElecPriceEnergyCharts, "_predict", side_effect=lambda history, slots, **_: np.zeros(slots)
+            ) as predict,
+        ):
+            await provider._update_data(force_update=True)
+
+        history = predict.call_args.args[0]
+        assert len(history) == 96
+        assert history == pytest.approx(10.0 / 1_000_000)
