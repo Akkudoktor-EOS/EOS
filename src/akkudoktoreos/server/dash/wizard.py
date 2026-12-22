@@ -306,8 +306,8 @@ Select the service with `weather.provider`: `BrightSky`, `ClearOutside` or `Open
 retrieve the forecast for your location, `WeatherImport` takes a forecast you provide.
 """,
         example="""
-To use Open-Meteo set `weather.provider` to `OpenMeteo`. The provider needs no further
-settings; it takes the location from the **Location** step.
+To use Open-Meteo, select `OpenMeteo` from the list and press **Set**. It uses the
+location from the **Location** step.
 """,
         config_names=("weather.provider",),
         choices=(
