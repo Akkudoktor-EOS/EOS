@@ -326,7 +326,11 @@ class TestUncoveredSlots:
         assert "no time window" not in caplog.text
 
     @pytest.mark.asyncio
-    async def test_a_gap_is_reported(self, config_eos, caplog):
+    @pytest.mark.parametrize("host_timezone", ["Europe/Berlin", "UTC", "Asia/Singapore"])
+    async def test_a_gap_is_reported(
+        self, config_eos, caplog, host_timezone, set_other_timezone
+    ):
+        set_other_timezone(host_timezone)
         windows = [
             {"start_time": "00:00", "duration": "8 hours", "value": 0.288},
             {"start_time": "08:00", "duration": "16 hours", "value": 0.0},

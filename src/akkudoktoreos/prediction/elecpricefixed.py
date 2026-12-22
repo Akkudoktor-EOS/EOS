@@ -113,8 +113,8 @@ class ElecPriceFixed(ElecPriceProvider):
             uncovered = [
                 slot
                 for slot in prices_kwh.index[prices_kwh == 0.0]
-                if not any(
-                    window.contains(to_datetime(slot)) for window in time_windows_seq.windows
+                if not time_windows_seq.contains(
+                    to_datetime(slot, in_timezone=self.config.general.timezone)
                 )
             ]
             if uncovered:
