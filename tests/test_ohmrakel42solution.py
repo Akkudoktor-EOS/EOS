@@ -27,11 +27,7 @@ from test_requestfixtures import (  # noqa: F401  (fake_measurement_fixture regi
 )
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.core.emplan import (
-    DDBCInstruction,
-    FRBCInstruction,
-    PlanControlViolation,
-)
+from akkudoktoreos.core.emplan import DDBCInstruction, FRBCInstruction
 from akkudoktoreos.devices.devicesabc import (
     ApplianceOperationMode,
     BatteryOperationMode,
@@ -388,7 +384,7 @@ class TestRunPlanning:
     ) -> None:
         task = await resolve_task(config_eos, THERMAL_DEVICES, {"bat1": 50}, extra=THERMAL)
         inject_violation(monkeypatch, Violation("battery", 0, 2, "discharge level not allowed"))
-        with pytest.raises(PlanControlViolation, match="violates the allowed values"):
+        with pytest.raises(ValueError, match="violates the allowed values"):
             run_planning(task)
 
     @pytest.mark.asyncio

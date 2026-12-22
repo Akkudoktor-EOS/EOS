@@ -24,7 +24,6 @@ import numpy as np
 from loguru import logger
 
 from akkudoktoreos.config.configabc import TimeWindow, ValueTimeWindow
-from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.appliancehistory import (
     OpenOrders,
     exact_rule_applies,
@@ -165,7 +164,7 @@ class ApplianceTimes:
         self.min_cycle_gap_h = 0 if ignore_gap else settings.min_cycle_gap_h
         self.completed_cycles = completed_cycles
         if completed_cycles > self.num_cycles:
-            raise PlanningRejection("completed_cycles must not exceed num_cycles.")
+            raise ValueError("completed_cycles must not exceed num_cycles.")
         self.run_started = run_started
         self._build_run_profile()
         self.pinned_load = np.zeros(total_slots)

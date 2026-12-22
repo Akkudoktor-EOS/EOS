@@ -182,7 +182,7 @@ class EnergyManagement(
         if interval_seconds is None:
             interval_seconds = cls.config.optimization.interval_sec
         if interval_seconds not in (900, 3600):
-            raise PlanningRejection("Optimization slots must be 900 or 3600 seconds.")
+            raise ValueError("Optimization slots must be 900 or 3600 seconds.")
         midnight = start_datetime.start_of("day").int_timestamp
         elapsed = start_datetime.int_timestamp - midnight
         cls._start_datetime = to_datetime(
@@ -279,6 +279,9 @@ class EnergyManagement(
         except (*PLANNING_REJECTIONS, PredictionUpdateError):
             raise
         except Exception as exc:
+            # Before the task is resolved, a ValueError is a configuration or input error.
+            if isinstance(exc, ValueError) and DiagnosticEvent.TASK_RESOLVED not in events:
+                raise
             try:
                 set_report_id(exc, None)
                 identifier = save_report(exc, events, stage=self.stage(), config=self.config)
@@ -348,7 +351,7 @@ class EnergyManagement(
                 mode = self.config.ems.mode
 
             if mode not in EnergyManagementMode._value2member_map_:
-                raise PlanningRejection(f"Unknown energy management mode {mode}.")
+                raise ValueError(f"Unknown energy management mode {mode}.")
             if mode == EnergyManagementMode.DISABLED:
                 logger.info("Energy management run disabled.")
                 return None
@@ -426,6 +429,7 @@ class EnergyManagement(
                 )
                 # The predictions were updated above; a failed update is tried once more.
                 task = await request.resolve(predictions_updated=prediction_error is None)
+                events.append(DiagnosticEvent.TASK_RESOLVED)
                 if binary_discharge:
                     task = replace(
                         task,

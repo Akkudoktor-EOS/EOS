@@ -20,7 +20,6 @@ from akkudoktoreos.core.coreabc import (
     PredictionMixin,
     get_ems,
 )
-from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.appliancescheduling import estimate_daily_load
 from akkudoktoreos.optimization.kernel.problem import GridConnection, PlanningProblem
@@ -161,7 +160,7 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
         """
         config = self.config
         if (reason := config.planning_block()) is not None:
-            raise PlanningRejection(reason)
+            raise ValueError(reason)
         config.validate_optimization_horizons()
         ems = get_ems()
         settings = config.optimization

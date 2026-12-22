@@ -62,11 +62,7 @@ from akkudoktoreos.core.coreabc import (
 )
 from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
-from akkudoktoreos.core.ems import (
-    PLANNING_REJECTIONS,
-    PredictionUpdateError,
-    ems_manage_energy,
-)
+from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
 from akkudoktoreos.core.emsdiagnostics import load_report, report_id_of
 from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.core.logging import logging_track_config, read_file_log
@@ -2384,13 +2380,13 @@ def fastapi_energy_management_report_get(report_id: UUID, download: bool = False
 
 
 def _planning_error(exc: ValueError, *, status: int, title: str) -> EOSProblem:
-    rejected = isinstance(exc, PLANNING_REJECTIONS)
+    report_id = report_id_of(exc)
     return EOSProblem(
         status=status,
         title=title,
         detail=str(exc),
-        cause=None if rejected else exc,
-        report_id=report_id_of(exc),
+        cause=None if report_id is None else exc,
+        report_id=report_id,
     )
 
 

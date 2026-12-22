@@ -15,7 +15,7 @@ from typing import Any, Optional, Sequence
 import numpy as np
 from loguru import logger
 
-from akkudoktoreos.core.emplan import PlanControlViolation, PlanningRejection
+from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.models.thermal import clip_heat_plan
 from akkudoktoreos.optimization.kernel.problem import Plan
 from akkudoktoreos.optimization.kernel.simulate import SimulationResult, simulate
@@ -263,7 +263,7 @@ def _plan(
         found, held = _hold_valid_heat(task, objective, search, found, start)
     if found.violations:
         first = found.violations[0]
-        raise PlanControlViolation(
+        raise ValueError(
             f"The plan violates the allowed values ({len(found.violations)} times), first: "
             f"{first.device} {first.index}, slot {first.slot}: {first.reason}."
         )

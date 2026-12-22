@@ -17,7 +17,11 @@ to troubleshoot problems.
 When an unexpected exception aborts a run, look for `EMS diagnostic report` in the log.
 The next value is the report ID. The API returns the same ID as `report_id` in the
 error response (HTTP 422, 500 or 503). Input rejections, standalone prediction update
-failures and errors that let the run continue do not create reports.
+failures and errors that let the run continue do not create reports. Input rejections
+include every `ValueError` raised while EOS builds the planning task from the
+configuration, measurements and forecasts, for example a missing setting. Failures after
+the task is built, in the solver or while building the response, create a report, unless
+EOS rejects the input, for example unknown `changed_devices` or a non-finite objective.
 
 Open `ems-reports/<report_id>.json` under the EOS output directory, or use
 `GET /v1/energy-management/reports/{report_id}` on your EOS server. Anyone with API access

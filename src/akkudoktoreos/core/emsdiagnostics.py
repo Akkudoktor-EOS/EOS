@@ -142,6 +142,7 @@ class DiagnosticEvent(StrEnum):
     PREDICTION_STARTED = "Starting energy management prediction update."
     PREDICTION_FAILED = "FORECAST_RETRIEVAL update failed."
     OPTIMIZATION_STARTED = "Starting energy management optimization."
+    TASK_RESOLVED = "Planning task resolved."
     OPTIMIZATION_FAILED = "Energy management optimization failed."
     DISPATCH_FAILED = "CONTROL_DISPATCH update failed."
 

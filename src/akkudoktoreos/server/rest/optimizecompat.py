@@ -7,7 +7,6 @@ from typing import Any, Optional
 
 import numpy as np
 
-from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.appliancescheduling import ApplianceTimes
 from akkudoktoreos.devices.models.appliance import ApplianceParams
 from akkudoktoreos.devices.models.inverter import InverterParams
@@ -109,14 +108,14 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
         devices = self.config.devices
         for group in ("batteries", "electric_vehicles", "inverters"):
             if len(getattr(devices, group) or {}) > 1:
-                raise PlanningRejection(
+                raise ValueError(
                     f"/v1/optimize supports at most one device in devices.{group}. "
                     "Use /v1/energy-management/run for multiple devices."
                 )
         task = await super().resolve(predictions_updated=predictions_updated)
         for warning in task.warnings:
             if warning.code == APPLIANCE_COUNT_INVALID:
-                raise PlanningRejection(warning.message)  # as in 0.4.0rc3
+                raise ValueError(warning.message)  # as in 0.4.0rc3
             if warning.code not in (APPLIANCE_NOT_PLANNED, APPLIANCE_CYCLES_REDUCED):
                 continue
             index = {name: i for i, name in enumerate(task.appliance_ids)}.get(warning.devices[0])
@@ -124,7 +123,7 @@ class ConfiguredCompatibilityPlanningRequest(PlanningRequest):
                 warning.code == APPLIANCE_CYCLES_REDUCED
                 and task.appliance_pinned_end_slots[index] == 0
             ):
-                raise PlanningRejection(warning.message)
+                raise ValueError(warning.message)
         midnight = task.forecasts.midnight_series
         if (
             self.display_temperatures is not None

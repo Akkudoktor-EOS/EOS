@@ -23,17 +23,14 @@ from test_ohmrakel42ems import (
     request_for,
     running_clock,
 )
+from test_optimizeresponse import body as optimize_body
 from test_requestfixtures import (  # noqa: F401  (registers the fixture)
     fake_measurement_fixture,
 )
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module
-from akkudoktoreos.core.emplan import (
-    EnergyManagementPlan,
-    PlanControlViolation,
-    PlanningRejection,
-)
+from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanningRejection
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
 from akkudoktoreos.core.emsdiagnostics import (
     _CONFIG_SNAPSHOT_EXCLUDE,
@@ -842,6 +839,7 @@ class TestEnergyManagementRun:
             DiagnosticEvent.RUN_STARTED,
             DiagnosticEvent.PREDICTION_STARTED,
             DiagnosticEvent.OPTIMIZATION_STARTED,
+            DiagnosticEvent.TASK_RESOLVED,
             DiagnosticEvent.OPTIMIZATION_FAILED,
         ]
         for value in ("hunter2", "abc123", "Berlin", "latitude", "longitude"):
@@ -871,6 +869,38 @@ class TestEnergyManagementRun:
         assert not report_dir.exists()
 
     @pytest.mark.asyncio
+    async def test_rejection_after_task_resolution_creates_no_report(
+        self, sut: EnergyManagement, report_dir: Path
+    ) -> None:
+        request = request_for(3600, SIMPLE_SOC)
+
+        with pytest.raises(PlanningRejection, match="^Unknown devices in changed_devices"):
+            await sut.run(
+                START, EnergyManagementMode.OPTIMIZATION, request, changed_devices=["unknown"]
+            )
+
+        assert not report_dir.exists()
+
+    @pytest.mark.asyncio
+    async def test_value_error_after_task_resolution_creates_report(
+        self, sut: EnergyManagement, report_dir: Path
+    ) -> None:
+        request = request_for(3600, SIMPLE_SOC)
+
+        with (
+            patch(
+                "akkudoktoreos.optimization.planner.run_planning",
+                side_effect=ValueError(PRIVATE_DETAIL),
+            ),
+            pytest.raises(ValueError) as caught,
+        ):
+            await sut.run(START, EnergyManagementMode.OPTIMIZATION, request)
+
+        identifier = report_id_of(caught.value)
+        assert identifier is not None
+        assert (report_dir / f"{identifier}.json").is_file()
+
+    @pytest.mark.asyncio
     async def test_cancelled_run_creates_no_report(
         self, sut: EnergyManagement, report_dir: Path
     ) -> None:
@@ -895,12 +925,21 @@ class TestReportApi:
 
     @pytest.mark.usefixtures("ems_world")
     @pytest.mark.parametrize(
-        ("endpoint", "status"), [("/v1/energy-management/run", 422), ("/v1/optimize", 503)]
+        ("endpoint", "status", "body"),
+        [
+            (
+                "/v1/energy-management/run",
+                422,
+                request_for(3600, SIMPLE_SOC).model_dump(mode="json", exclude_unset=True),
+            ),
+            ("/v1/optimize", 503, optimize_body()),
+        ],
     )
     def test_planning_failure_detail(
         self,
         endpoint: str,
         status: int,
+        body: dict[str, object],
         sut: TestClient,
         config_eos: ConfigEOS,
         report_dir: Path,
@@ -908,35 +947,29 @@ class TestReportApi:
     ) -> None:
         configure(config_eos, SIMPLE_DEVICES)
         monkeypatch.setattr(ems_module, "to_datetime", running_clock(ems_module.to_datetime))
-        provider = Mock(key_to_raw_series=AsyncMock())
-        monkeypatch.setattr(PlanningRequest, "prediction", provider)
-
-        rejection = PlanningRejection("The objective of the plan is not finite.")
-        provider.key_to_raw_series.side_effect = rejection
-        response = sut.post(endpoint, json={})
+        config_error = "Flat appliance load requires duration and consumption."
+        provider = Mock(key_to_raw_series=AsyncMock(side_effect=ValueError(config_error)))
+        with monkeypatch.context() as resolving:
+            resolving.setattr(PlanningRequest, "prediction", provider)
+            response = sut.post(endpoint, json={})
         assert response.status_code == status
-        assert response.json()["detail"] == str(rejection)
+        assert response.json()["detail"] == config_error
         assert "report_id" not in response.json()
         assert not report_dir.exists()
 
-        violation = PlanControlViolation("The plan violates the allowed values.")
-        provider.key_to_raw_series.side_effect = violation
-        response = sut.post(endpoint, json={})
+        violation = "The plan violates the allowed values."
+        with patch(
+            "akkudoktoreos.optimization.planner.run_planning", side_effect=ValueError(violation)
+        ):
+            response = sut.post(endpoint, json=body)
         assert response.status_code == status
-        assert response.json()["detail"] == str(violation)
+        assert response.json()["detail"] == violation
         identifier = response.json()["report_id"]
         assert (report_dir / f"{identifier}.json").is_file()
 
     @pytest.mark.usefixtures("ems_world")
-    @pytest.mark.parametrize(
-        ("error", "message", "status"),
-        [(RuntimeError, PRIVATE_DETAIL, 500), (ValueError, "Invalid appliance cycle.", 422)],
-    )
     def test_failed_run_links_to_local_report(
         self,
-        error: type[Exception],
-        message: str,
-        status: int,
         sut: TestClient,
         config_eos: ConfigEOS,
         report_dir: Path,
@@ -944,14 +977,12 @@ class TestReportApi:
     ) -> None:
         configure(config_eos, SIMPLE_DEVICES)
         monkeypatch.setattr(ems_module, "to_datetime", running_clock(ems_module.to_datetime))
-        provider = Mock(key_to_raw_series=AsyncMock(side_effect=error(message)))
+        provider = Mock(key_to_raw_series=AsyncMock(side_effect=RuntimeError(PRIVATE_DETAIL)))
         monkeypatch.setattr(PlanningRequest, "prediction", provider)
 
         response = sut.post("/v1/energy-management/run", json={})
 
-        assert response.status_code == status
-        if error is ValueError:
-            assert response.json()["detail"] == message
+        assert response.status_code == 500
         identifier = response.json()["report_id"]
         report = json.loads((report_dir / f"{identifier}.json").read_text())
         assert report["report_id"] == identifier

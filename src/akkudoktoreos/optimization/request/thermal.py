@@ -26,7 +26,6 @@ import numpy as np
 from loguru import logger
 
 from akkudoktoreos.core.coreabc import ConfigMixin, MeasurementMixin, PredictionMixin
-from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.heatpump import (
     HeatPumpProfile,
     evaluate_water_heating_curve,
@@ -188,7 +187,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         for source_id, intervals in self.blocks.items():
             for start, end in intervals:
                 if compare_datetimes(end, start).le:
-                    raise PlanningRejection(
+                    raise ValueError(
                         f"A block of heat source {source_id} must end after its start: "
                         f"{start} to {end}."
                     )
@@ -198,7 +197,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             s.device_id for s in self.config.devices.heat_sources.values() if s.enabled
         }
         if unknown:
-            raise PlanningRejection(
+            raise ValueError(
                 f"Blocks supplied for unknown or disabled heat sources: {sorted(unknown)}."
             )
 
