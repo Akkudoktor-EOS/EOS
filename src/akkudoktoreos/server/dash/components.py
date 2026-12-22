@@ -1149,7 +1149,9 @@ def ConfigCard(
         # Default update form
         update_form = make_config_update_form()(config_name, update_value)
     else:
-        update_form = update_form_factory(config_name, update_value)
+        # After a rejected edit, the text field below keeps the input. The editor needs the current
+        # value: it builds the next one from it and may not be able to read the input.
+        update_form = update_form_factory(config_name, value if update_error else update_value)
     if deprecated:
         if isinstance(deprecated, bool):
             deprecated = "Deprecated"
