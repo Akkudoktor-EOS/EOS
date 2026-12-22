@@ -157,6 +157,7 @@ class PVForecastPVNode(PVForecastProvider):
     @cache_request(
         "general/latitude",
         "general/longitude",
+        "general/timezone",
         "pvforecast/planes",
         "pvforecast/pvnode",
     )

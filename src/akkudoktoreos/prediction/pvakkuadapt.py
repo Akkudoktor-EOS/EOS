@@ -343,11 +343,12 @@ class PVForecastAdaptiveAkkudoktor(
         "general/latitude",
         "general/longitude",
         "prediction/hours",
+        "prediction/historic_hours",
         "pvforecast/adaptive",
     )
     def _request_local_forecast(self) -> Any:
         """Fetch the weather for the adaptive settings, or reuse the cached response."""
-        return self._fetch_open_meteo()
+        return self._fetch_open_meteo(self._settings)
 
     def _weather_frame(self, data: dict[str, Any]) -> pd.DataFrame:
         """Preserve radiation gaps, coherent D2 rows and a finite regional transition."""

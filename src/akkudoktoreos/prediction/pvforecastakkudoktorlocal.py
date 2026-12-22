@@ -653,9 +653,9 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
     )
     def _request_local_forecast(self) -> Any:
         """Fetch raw irradiance and weather from Open-Meteo, or reuse the cached response."""
-        return self._fetch_open_meteo()
+        return self._fetch_open_meteo(self._settings)
 
-    def _fetch_open_meteo(self) -> Any:
+    def _fetch_open_meteo(self, settings: PVForecastAkkudoktorLocalCommonSettings) -> Any:
         """Fetch raw irradiance and weather from Open-Meteo for the settings of the provider."""
         latitude = self.config.general.latitude
         longitude = self.config.general.longitude
@@ -664,7 +664,6 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 "PVForecastAkkudoktorLocal needs general.latitude and general.longitude"
             )
 
-        settings = self._settings
         block = "minutely_15" if settings.resolution_minutes == 15 else "hourly"
         forecast_days, past_days = self._horizon_days()
 
