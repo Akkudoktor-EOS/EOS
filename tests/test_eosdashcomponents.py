@@ -32,7 +32,7 @@ class TestConfigUpdateValueForm:
             ('"OpenMeteo"', "OpenMeteo"),
             ("OpenMeteo", "OpenMeteo"),
             ("UnknownProvider", ""),
-            ("null", ""),
+            ("null", "None"),
         ],
     )
     def test_selected_option(self, value: str, selected: str) -> None:
@@ -43,7 +43,7 @@ class TestConfigUpdateValueForm:
         assert options[0].has_attr("disabled") == (selected == "")
 
     def test_literal_null_option(self) -> None:
-        form = make_config_update_value_form(["loadforecast_power_w", "null"])
+        form = make_config_update_value_form(["loadforecast_power_w", "None", "null"])
         page = BeautifulSoup(to_xml(form("load.example", "null")), "html.parser")
         assert [option["value"] for option in page.select("option[selected]")] == ["null"]
 

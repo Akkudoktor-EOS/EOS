@@ -325,6 +325,8 @@ def make_config_update_value_form(
         decoded = _decode_config_value(value)
         # Some lists offer the literal JSON token "null" as an option.
         current = decoded if isinstance(decoded, str) else value
+        if decoded is None and "null" not in available_values:
+            current = "None"
         matching_option = current if current in available_values else None
 
         select_id = f"{config_id}-value-select"

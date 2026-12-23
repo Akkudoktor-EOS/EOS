@@ -8,10 +8,12 @@ import json
 from collections.abc import Iterator
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Union
+from typing import Any, Union
 from unittest.mock import patch
 
 import pytest
+import requests
+from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 from pydantic.fields import FieldInfo
 
@@ -256,8 +258,13 @@ class TestConfigurationPage:
     }
 
     @pytest.fixture
+    def values(self, config_eos: ConfigEOS) -> dict[str, Any]:
+        """Current EOS configuration as returned to the dashboard."""
+        return config_eos.model_dump(mode="json")
+
+    @pytest.fixture
     def client(
-        self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+        self, values: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> Iterator[TestClient]:
         """A client of the EOSdash app. EOS answers with the configuration of the test.
 
@@ -272,7 +279,6 @@ class TestConfigurationPage:
         monkeypatch.setitem(
             configuration.config_visible["config-visible-read-only"], "visible", False
         )
-        values = config_eos.model_dump(mode="json")
         with patch.object(configuration, "get_config", return_value=values):
             yield TestClient(eosdash.app)
 
@@ -359,3 +365,42 @@ class TestConfigurationPage:
         with patch.object(configuration.requests, "put") as put:
             client.post("/eosdash/configuration", data=self.UPDATE_DATA)
         put.assert_called_once()
+
+    def test_edit_field_uses_current_eos_value_after_success(
+        self, client: TestClient, values: dict[str, Any]
+    ) -> None:
+        """An earlier successful edit does not shadow a later API change."""
+        data = {**self.UPDATE_DATA, "search": "general.latitude"}
+        values["general"]["latitude"] = 1.0
+        with patch.object(configuration.requests, "put") as put:
+            response = client.put("/eosdash/configuration", data=data)
+        assert response.status_code == 200
+        put.assert_called_once()
+
+        selector = "#general-latitude-update-form input[type='text']"
+        page = BeautifulSoup(response.text, "html.parser")
+        field = page.select_one(selector)
+        assert field is not None
+        assert field["value"] == "1.0"
+
+        values["general"]["latitude"] = 2.5
+        page = BeautifulSoup(config_page(client, "general.latitude").html, "html.parser")
+        field = page.select_one(selector)
+        assert field is not None
+        assert field["value"] == "2.5"
+
+    def test_rejected_edit_keeps_input_and_error(self, client: TestClient) -> None:
+        """A refused update keeps the card open and its input available for correction."""
+        data = {**self.UPDATE_DATA, "value": "invalid", "search": "general.latitude"}
+        with patch.object(configuration.requests, "put") as put:
+            put.return_value.raise_for_status.side_effect = requests.HTTPError("Invalid latitude")
+            put.return_value.json.return_value = {"detail": "Latitude must be a number"}
+            response = client.put("/eosdash/configuration", data=data)
+        assert response.status_code == 200
+        page = BeautifulSoup(response.text, "html.parser")
+        field = page.select_one("#general-latitude-update-form input[type='text']")
+        assert field is not None
+        assert field["value"] == "invalid"
+        card = field.find_parent("details")
+        assert card is not None and card.has_attr("open")
+        assert "Latitude must be a number" in card.get_text()
