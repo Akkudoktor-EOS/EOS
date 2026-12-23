@@ -19,6 +19,7 @@ def cli_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--log_level",
+        "--log-level",
         type=str,
         default="none",
         help='Log level for the server console. Options: "critical", "error", "warning", "info", "debug", "trace" (default: "none")',
@@ -26,8 +27,8 @@ def cli_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--reload",
         type=str2bool,
-        default=False,
-        help="Enable or disable auto-reload. Useful for development. Options: True or False (default: False)",
+        default=None,
+        help="Enable or disable auto-reload. Useful for development. Options: True or False (default: value from config)",
     )
     parser.add_argument(
         "--startup_eosdash",

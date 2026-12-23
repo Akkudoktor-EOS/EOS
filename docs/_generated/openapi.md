@@ -634,6 +634,8 @@ Fastapi Config Reset Post
 """
 Reset the configuration to the EOS configuration file.
 
+If the file holds an invalid value, the answer is 400 and the configuration stays as it is.
+
 Returns:
     configuration (ConfigEOS): The current configuration after update.
 """
@@ -658,6 +660,8 @@ Fastapi Config Revert Put
 ```python
 """
 Revert the configuration to a EOS configuration backup.
+
+The answer is 404 for an unknown backup, and 400 if the backup holds an invalid value.
 
 Returns:
     configuration (ConfigEOS): The current configuration after revert.
