@@ -79,6 +79,22 @@ class TestConfigSecretResponses:
         assert HA_TOKEN in saved
         assert TIBBER_TOKEN not in saved
 
+    @pytest.mark.parametrize("path", ["pvforecast/planes/x", "adapter/mqtt/device_ids/x"])
+    def test_invalid_list_index_names_only_the_path(
+        self, settings: tuple[TestClient, ConfigEOS], path: str
+    ) -> None:
+        http, config = settings
+        config.merge_settings_from_dict(
+            {
+                "pvforecast": {"solcast": {"api_key": HA_TOKEN}},
+                "adapter": {"mqtt": {"password": HA_TOKEN}},
+            }
+        )
+        response = http.put(f"{CONFIG}/{path}", json="value")
+        assert response.status_code == 400
+        assert "Invalid list index 'x'" in response.text
+        assert HA_TOKEN not in response.text
+
     def test_reset_and_revert_mask_effective_settings(
         self, settings: tuple[TestClient, ConfigEOS]
     ) -> None:
