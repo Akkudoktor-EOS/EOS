@@ -14,6 +14,7 @@ from akkudoktoreos.devices.heatpump import (
     evaluate_heat_pump,
     evaluate_heat_pump_electricity,
     get_heat_pump_operating_points,
+    get_heat_pump_preset,
     infer_thermal_power_from_electric,
 )
 from akkudoktoreos.devices.models import thermal as thm
@@ -777,3 +778,35 @@ def test_started_marks_the_switch_on_slots() -> None:
     result = simulate(house(running), plan)
     assert result.thermal is not None
     assert not result.thermal.started[0].any()
+
+
+class TestTemperaturesWithoutRating:
+    """A slot the profile has no data for leaves the heat pump out, with the cause."""
+
+    PANASONIC = "panasonic_vz12ske"
+
+    def test_the_operating_points_must_cover_every_slot(self) -> None:
+        profile = get_heat_pump_preset(self.PANASONIC)
+        rated = np.full(8, 7.0)
+        assert device("direct", profile, outdoor=rated).operating_count.tolist() == [2] * 8
+        outdoor = np.array([7.0, 3.4, *rated[2:]])
+        with pytest.raises(ValueError, match="slot 1 .3.4 C outdoor.*only exactly -35, .* -7, 2, 7, 12 C"):
+            device("direct", profile, outdoor=outdoor)
+        # A blocked slot needs no operating point.
+        unit = device("direct", profile, outdoor=outdoor, blocked=np.arange(8) == 1)
+        assert unit.operating_count.tolist() == [2, 0, 2, 2, 2, 2, 2, 2]
+
+    def test_the_declared_operating_range_bars_a_slot(self) -> None:
+        profile = OPERATING_PROFILE.model_copy(
+            update={"minimum_operating_outdoor_temperature_c": -10.0}
+        )
+        outdoor = np.array([-12.0, -5.0])
+        unit = device("direct", profile, outdoor=outdoor)
+        assert unit.operating_count[0] == 0 and unit.operating_count[1] > 0
+        with pytest.raises(ValueError, match="-10 to 10 C"):
+            device("direct", OPERATING_PROFILE, outdoor=outdoor)
+
+    def test_the_message_names_the_range_of_the_map(self) -> None:
+        profile = get_heat_pump_preset("aira_12")
+        with pytest.raises(ValueError, match="slot 0 .11.0 C outdoor.*-7 to 7 C .* at 35 C"):
+            device("direct", profile, outdoor=np.full(4, 11.0), delivery_temperature_c=35.0)

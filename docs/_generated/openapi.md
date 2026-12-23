@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612212364855776`
+**Version**: `v0.4.2.dev2612212384451488`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -897,6 +897,36 @@ Get the latest energy management plan.
 **Responses**:
 
 - **200**: Successful Response
+
+---
+
+## GET /v1/energy-management/reports/{report_id}
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_energy_management_report_get_v1_energy-management_reports__report_id__get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_energy_management_report_get_v1_energy-management_reports__report_id__get)
+<!-- pyml enable line-length -->
+
+Fastapi Energy Management Report Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Review a local EMS failure report or download it for manual sharing.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `report_id` (path, required): No description provided.
+
+- `download` (query, optional): No description provided.
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
 
 ---
 
