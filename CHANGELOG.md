@@ -40,6 +40,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Forecasts and measurements
 
+- **Forecasts with a changed time grid.** The planning took the smallest distance between any two
+  stored values of a forecast, up to 48 hours back, as the validity of every value. A single
+  closer pair made a complete hourly forecast look full of gaps, and every run failed with
+  "Missing or invalid ... within the control horizon": for example after an import changed from
+  15 minutes to one hour, or when another value of the same provider came every 15 minutes. The
+  validity is now determined from the values around it; real gaps still stop the run.
+- **Imported forecasts without `start_datetime` on a 15-minute grid.** Such an import starts at the
+  current run, so each quarter of an hour left the values of the previous import between the new
+  ones, and the run failed with missing values. An import now replaces the stored values within the
+  intervals it provides.
 - **Local PV forecast around UTC midnight.** With `pvforecast.akkudoktor.forecast_days` left empty,
   the local Akkudoktor PV forecast requests enough days to cover `prediction.hours` also with a
   response fetched shortly before UTC midnight and reused from the cache for up to an hour. Before,
@@ -105,6 +115,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixes
 
+- **Heat pump without an operating point for the outdoor temperature.** With a profile that has
+  operating points, such as the preset `panasonic_vz12ske`, EOS planned no heat at all in slots
+  whose temperature the profile does not cover, without naming the cause. The heat pump is now left
+  out of the plan with the warning `thermal_not_planned`, as with a performance map. The warning
+  names the slot, its temperatures and what the profile covers.
 - **Location search in Home Assistant.** Searching for a town or postal code through
   Ingress keeps the setup assistant on the Location step and shows the Open-Meteo results.
   Previously the search could return to the Start step.
@@ -117,6 +132,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Refused configuration changes.** A change that `PUT /v1/config` refused because of a wrong
+  reference between devices, such as an unknown thermal zone, stayed in use and was saved, and EOS
+  did not start again. A refused change now leaves the configuration as it was.
+- **Error of a wrong list index.** The answer to a configuration path with an invalid list index
+  names only the path. It repeated the surrounding settings, including masked credentials.
+
+- **Feed-in tariff during an outage of the source.** `FeedInTariffAkkudoktor` and
+  `FeedInTariffTibber` extrapolate up to the end of the forecast horizon however old the last
+  known price is. Before, the planning failed with "Missing or invalid feed-in tariff within the
+  control horizon" after about a day without an answer.
+- **Fixed prices on the days of the clock change.** The examples for fixed prices and fees, and
+  the settings migrated from an older version, define their windows by `end_time`. With `duration`
+  the price was 0 for an hour on the day the clocks go back. `ElecPriceFixed` now warns about
+  slots without a window. If your windows have a `duration`, replace it by an `end_time`.
+- **Price source that does not answer.** `ElecPriceEnergyCharts`, `ElecPriceSMARD`,
+  `ElecPriceResidualLoad` and `FeedInTariffEnergyCharts` wait 15 minutes after a timeout before
+  they request again, and plan with the prices they have. Before, every run waited for minutes.
+- **REST API during the price extrapolation.** The Akkudoktor and Tibber price providers no longer
+  block other requests while they extrapolate, nor does `ElecPriceResidualLoad` on its first run.
+- **Residual-load model during the monthly training.** The model of the previous month stays in use
+  until the new one is complete.
 - **Electricity prices with gaps from Energy-Charts.** Slots without a published price are left
   out, so one day without prices no longer stops the whole update and the planning. Seen for the
   bidding zone `HR`

@@ -23,6 +23,7 @@ from typing import (
     cast,
 )
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 import pandas as pd
 import psutil
@@ -62,8 +63,13 @@ from akkudoktoreos.core.coreabc import (
 from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
 from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
+from akkudoktoreos.core.emsdiagnostics import load_report, report_id_of
 from akkudoktoreos.core.emsettings import EnergyManagementMode
-from akkudoktoreos.core.logging import logging_track_config, read_file_log
+from akkudoktoreos.core.logging import (
+    logging_track_config,
+    read_file_log,
+    uvicorn_log_config,
+)
 from akkudoktoreos.core.pydantic import (
     BaseModel,
     PydanticBaseModel,
@@ -2104,7 +2110,9 @@ async def fastapi_prediction_update(
             force_enable=force_enable,
         )
     except PredictionUpdateError as e:
-        raise EOSProblem(status=503, title="Prediction update failed", detail=str(e)) from e
+        raise EOSProblem(
+            status=503, title="Prediction update failed", detail=str(e), cause=e
+        ) from e
 
     return Response()
 
@@ -2362,6 +2370,30 @@ def fastapi_energy_management_thermal_plan_get() -> list[ThermalPlan]:
     return get_ems().thermal_plans()
 
 
+@app.get("/v1/energy-management/reports/{report_id}", tags=["energy-management"])
+def fastapi_energy_management_report_get(report_id: UUID, download: bool = False) -> Response:
+    """Review a local EMS failure report or download it for manual sharing."""
+    try:
+        content = load_report(get_config().general.data_output_path, report_id)
+    except FileNotFoundError as exc:
+        raise EOSProblem(status=404, title="Report unavailable", detail=str(report_id)) from exc
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{report_id}.json"'
+    return Response(content, media_type="application/json", headers=headers)
+
+
+def _planning_error(exc: ValueError, *, status: int, title: str) -> EOSProblem:
+    report_id = report_id_of(exc)
+    return EOSProblem(
+        status=status,
+        title=title,
+        detail=str(exc),
+        cause=None if report_id is None else exc,
+        report_id=report_id,
+    )
+
+
 @app.post("/v1/energy-management/run", tags=["energy-management"])
 async def fastapi_energy_management_run_post(
     request: Request,
@@ -2387,7 +2419,7 @@ async def fastapi_energy_management_run_post(
             changed_devices=parameters.changed_devices,
         )
     except ValueError as exc:
-        raise EOSProblem(status=422, title="Planning failed", detail=str(exc)) from exc
+        raise _planning_error(exc, status=422, title="Planning failed") from exc
     plan = get_ems().plan()
     if solution is None or plan is None:
         raise EOSProblem(
@@ -2740,7 +2772,7 @@ async def fastapi_optimize_config(
             detail=f"{exc} Use /v1/energy-management/run.",
         ) from exc
     except ValueError as exc:
-        raise EOSProblem(status=503, title="Optimization failed", detail=str(exc)) from exc
+        raise _planning_error(exc, status=503, title="Optimization failed") from exc
     if not responses:
         raise EOSProblem(
             status=503,
@@ -3068,6 +3100,7 @@ def run_eos() -> None:
             host=str(config_eos.server.host),
             port=config_eos.server.port,
             log_level=uv_log_level,
+            log_config=uvicorn_log_config(uv_log_level),
             access_log=True,  # Fix server access logging to True
             reload=bool(config_eos.server.reload),
             proxy_headers=True,
