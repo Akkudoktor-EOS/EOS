@@ -89,13 +89,13 @@ A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html)
 
 ## Adjusted Predictions
 
-Certain prediction keys include an `_adjusted` suffix, such as `load_total_adjusted`. These
-predictions are adjusted by real data from your system's measurements if given to enhance accuracy.
+Some providers adjust their prediction by real data from your system's measurements to enhance
+accuracy.
 
-For example, the load prediction provider `LoadAkkudoktor` takes generic load data assembled by
-Akkudoktor.net, maps that to the yearly energy consumption given in the configuration option
-`loadakkudoktor_year_energy`, and finally adjusts the predicted load by the `loads`
-of your system.
+For example, the load prediction provider `LoadAkkudoktorAdjusted` takes generic load data assembled
+by Akkudoktor.net, maps that to the yearly energy consumption given in the configuration option
+`loadakkudoktor.loadakkudoktor_year_energy_kwh`, and finally adjusts the predicted load by the
+measured load of your system.
 
 ## Prediction Updates
 
@@ -185,7 +185,7 @@ Configuration options:
     surcharge on consumed energy, given as a percentage of the amount already charged,
     accumulating surcharges such as VAT into a single percentage (%).
   - `elecfeefixed.feedin_amt_kwh.windows`: Time windows defining the total fixed per-kWh fee
-    or credit for feed-in energy, accumulating fees such as network charge and metering fee
+    for feed-in energy, accumulating fees such as network charge and metering fee
     into a single amount (amount/kWh).
   - `elecfeefixed.feedin_percent_amt.windows`: Time windows defining the total fixed
     deduction on feed-in energy, given as a percentage of the raw feed-in price (spot price),
@@ -259,8 +259,11 @@ Configuration options:
 
     - `ElecPriceAkkudoktor`: Retrieves from Akkudoktor.net.
     - `ElecPriceEnergyCharts`: Retrieves from Energy-Charts.info.
-    - `ElecPriceFixed`: Caluclates from configured time window prices.
+    - `ElecPriceFixed`: Calculates from configured time window prices.
     - `ElecPriceImport`: Imports from a file or JSON string or by endpoint data provision.
+    - `ElecPriceResidualLoad`: Retrieves from SMARD and extends by a residual-load forecast.
+    - `ElecPriceSMARD`: Retrieves from SMARD.
+    - `ElecPriceTibber`: Retrieves the end-customer price from Tibber.
 
   - `elecpricefixed.elecprice_marketprice_amt_kwh.windows`: The time windows with associated
     electricity prices.
@@ -306,7 +309,9 @@ For the most accurate forecasts, it is recommended to set the `historic_hours` p
 ### ElecPriceFixed Provider
 
 The `ElecPriceFixed` provider calculates the day-ahead electricity market prices from the configuration
-of electricity price time windows set up by the user.
+of electricity price time windows set up by the user. The windows have to cover the whole day: a slot
+without a window has the price 0, and EOS logs a warning. Define the end of a window by `end_time`
+rather than by `duration`, see [Duration and clock changes](configtimewindow-clock-change).
 
 Fees are applied if given by the `ElecFee` prediction.
 
@@ -439,6 +444,7 @@ Configuration options:
 
     - `FeedInTariffAkkudoktor`: Retrieves raw day-ahead market prices from the public
       Akkudoktor API.
+    - `FeedInTariffDvhubOnline`: Retrieves published day-ahead prices from dvhub.online.
     - `FeedInTariffEnergyCharts`: Retrieves Energy-Charts day-ahead market prices and extends
       them to the configured prediction horizon when necessary.
       With `feedintariff.direct_marketing_enabled` and an `ElecPriceAkkudoktor`,
@@ -447,6 +453,7 @@ Configuration options:
       purchase and feed-in forecasts do not diverge.
     - `FeedInTariffFixed`: Provides fixed feed in tariff values.
     - `FeedInTariffImport`: Imports from a file or JSON string or by endpoint data provision.
+    - `FeedInTariffSMARD`: Retrieves German/Luxembourg day-ahead prices from SMARD.
     - `FeedInTariffTibber`: Retrieves Tibber's native quarter-hour energy-price component.
 
   - `energycharts.bidding_zone`: Bidding zone Energy Charts shall provide feed-in tariff for.
@@ -524,9 +531,9 @@ zone. The native Energy-Charts resolution, including quarter-hour data, is retai
 Energy-Charts usually supplies prices only for the published day-ahead period. If that data does
 not cover the complete configured prediction horizon, the provider extends it as follows:
 
-- With more than 800 hours of history, an ETS (Holt-Winters exponential smoothing) forecast with
+- With at least 336 hours (two weeks) of history, an ETS (Holt-Winters exponential smoothing) forecast with
   weekly seasonality is used.
-- With more than 168 hours of history, an ETS forecast with daily seasonality is used.
+- With at least 48 hours of history, an ETS forecast with daily seasonality is used.
 - With less history, the median of the available values is used as a constant fallback.
 
 The seasonal periods are adjusted to the source resolution. For example, quarter-hour data uses
@@ -633,20 +640,21 @@ Configuration options:
   - `provider`: Load provider id of provider to be used.
 
     - `LoadAkkudoktor`: Retrieves from local database.
+    - `LoadAkkudoktorAdjusted`: Same, adjusted by the measured load.
     - `LoadVrm`: Retrieves data from the Victron Remeote Management (VRM) API by Victron Energy.
     - `LoadImport`: Imports from a file or JSON string or by endpoint data provision.
 
   - `loadakkudoktor.loadakkudoktor_year_energy_kwh`: Yearly energy consumption (kWh).
-  - `vrm.load_vrm_token`: API token.
-  - `vrm.load_vrm_idsite`: load_vrm_idsite.
-  - `loadimport.loadimport_file_path`: Path to the file to import load forecast data from.
-  - `loadimport.loadimport_json`: JSON string, dictionary of load forecast value lists.
+  - `vrm.token`: API token.
+  - `vrm.site_id`: VRM installation ID.
+  - `loadimport.import_file_path`: Path to the file to import load forecast data from.
+  - `loadimport.import_json`: JSON string, dictionary of load forecast value lists.
 
 ### LoadAkkudoktor Provider
 
 The `LoadAkkudoktor` provider retrieves generic load data from the local database and scales
 it to match the annual energy consumption specified in the
-`LoadAkkudoktor.loadakkudoktor_year_energy` configuration option.
+`loadakkudoktor.loadakkudoktor_year_energy_kwh` configuration option.
 
 Prediction keys:
 
@@ -658,7 +666,7 @@ Prediction keys:
 
 The `LoadAkkudoktorAdjusted` provider retrieves generic load data from the local database and scales
 it to match the annual energy consumption specified in the
-`LoadAkkudoktor.loadakkudoktor_year_energy` configuration option. In addition, the provider refines
+`loadakkudoktor.loadakkudoktor_year_energy_kwh` configuration option. In addition, the provider refines
 the forecast by incorporating available measured load data, ensuring a more realistic and
 site-specific consumption profile. It compares the last 7 days that every configured load meter
 reports; if a load meter has no readings or stopped reporting more than 7 days ago, the forecast
@@ -700,7 +708,7 @@ The prediction key for the load forecast data is:
 The `LoadImport` provider is designed to import load forecast data from:
 
 - A file or a JSON string (primarily for initialization). The data source can be given in the
-  `loadimport_file_path` or `loadimport_json` configuration option.
+  `import_file_path` or `import_json` configuration option.
 - The **PUT** `/v1/prediction/import/LoadImport` endpoint (recommended for dynamic updates).
 
 The prediction key for the load forecast data is:
