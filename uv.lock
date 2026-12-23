@@ -108,7 +108,7 @@ requires-dist = [
     { name = "mdit-py-plugins", specifier = "==0.8.0" },
     { name = "monsterui", specifier = "==1.0.48" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.5.0" },
-    { name = "myst-parser", marker = "extra == 'dev'", specifier = "==5.2.0" },
+    { name = "myst-parser", marker = "extra == 'dev'", specifier = "==5.2.1" },
     { name = "numba", specifier = "==0.68.1" },
     { name = "numpy", specifier = "==2.4.6" },
     { name = "numpydantic", specifier = "==2.0.1" },
@@ -1961,7 +1961,7 @@ wheels = [
 
 [[package]]
 name = "myst-parser"
-version = "5.2.0"
+version = "5.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docutils" },
@@ -1971,9 +1971,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "sphinx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/11/51/82c2dff56e171db778dc68bf8d7902fcc8ea1687b67f716baf1abb94cd6a/myst_parser-5.2.0.tar.gz", hash = "sha256:749cc02793f2be6b984b0b59b1fe33b6ed61d77644499b85db436d0d20117fa4", size = 92240, upload-time = "2026-11-10T19:52:29.176Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/17/10/972ea332ed342ca106eb492a4d540beb92d4e19f47e64626f4bbd4657f31/myst_parser-5.2.1.tar.gz", hash = "sha256:abafc07e5ed7f78f1fe4d47281bbae5a0fcce28adeb5ba751203a0f38214fc09", size = 95994, upload-time = "2026-12-17T15:23:57.958Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/71/6e/d6b49e7311da9b679ae0494bddb34fb2ffe3c6fe61b4f7cf58c06913a28d/myst_parser-5.2.0-py3-none-any.whl", hash = "sha256:517c91da81e6898c6aaa223c236f384e6f5cc5d14ab7df38b11164862c1b6e1a", size = 103281, upload-time = "2026-11-10T19:52:27.823Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/5c/cea001df25d444919aa4eadc5c4a81fe2f921af73ae91639e5e254f3f2a3/myst_parser-5.2.1-py3-none-any.whl", hash = "sha256:7fa3531303efc8f8818d0f9fddc3dc0b674979ecade48d7de4ff11e8390ea077", size = 107059, upload-time = "2026-12-17T15:23:56.573Z" },
 ]
 
 [[package]]
