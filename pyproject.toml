@@ -16,7 +16,7 @@ classifiers = [
 dependencies = [
     "babel==2.19.0",
     "beautifulsoup4==4.15.0",
-    "cachebox==6.2.11",
+    "cachebox==6.2.12",
     "numpy==2.4.6",
     "numba==0.68.1",
     "scikit-learn==1.9.1",
