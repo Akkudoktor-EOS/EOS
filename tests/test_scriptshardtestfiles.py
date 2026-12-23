@@ -246,9 +246,14 @@ class TestBalance:
 
         output = capsys.readouterr().out
         assert exit_code == 0
-        assert f"Measured runtime of the shards: {stored_loads}" in output
+        assert f"Test seconds per shard, summed over all workers: {stored_loads}" in output
         assert f"After an update of the runtimes: {updated_loads}" in output
-        assert ("::warning title=Test shards out of balance::" in output) == warns
+        ratio = stored_loads.split("heaviest: ")[1].split(" ")[0]
+        warning = (
+            "::warning title=Test shards out of balance::The heaviest test shard carries "
+            f"{ratio} times the mean test seconds of all shards."
+        )
+        assert (warning in output) == warns
 
     @pytest.mark.parametrize(
         ("arguments", "measured", "message"),

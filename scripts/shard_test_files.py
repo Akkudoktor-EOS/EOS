@@ -21,6 +21,10 @@ After a run in which all shards passed, CI reports how well the stored runtimes 
 balance the shards and warns when an update would help::
 
     python scripts/shard_test_files.py 4 --check junit-shard-*.xml
+
+The report gives the seconds of the tests of each shard, summed over all workers of
+pytest-xdist. A shard normally takes less time than this sum, and how long it takes also
+depends on how the tests fall to the workers.
 """
 
 import argparse
@@ -33,7 +37,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DURATIONS_FILE = Path(__file__).resolve().with_name("test_durations.json")
 DEFAULT_DURATION = 1.0
-# --check warns if the heaviest shard runs this many times the mean of all shards ...
+# --check warns if the heaviest shard carries this many times the mean test seconds ...
 BALANCE_WARNING_RATIO = 1.3
 # ... and an update of the stored runtimes would lower that ratio by at least this much.
 BALANCE_WARNING_GAIN = 0.1
@@ -218,14 +222,14 @@ def main(argv: list[str] | None = None) -> int:
                 )
         stored_loads = shard_loads(stored_shards, measured)
         updated_loads = shard_loads(split(modules, measured, args.shards), measured)
-        print(f"Measured runtime of the shards: {_format_loads(stored_loads)}")
+        print(f"Test seconds per shard, summed over all workers: {_format_loads(stored_loads)}")
         print(f"After an update of the runtimes: {_format_loads(updated_loads)}")
         gain = imbalance(stored_loads) - imbalance(updated_loads)
         if imbalance(stored_loads) > BALANCE_WARNING_RATIO and gain >= BALANCE_WARNING_GAIN:
             # A workflow command: GitHub shows it as a warning of the run.
             print(
-                "::warning title=Test shards out of balance::The heaviest test shard runs "
-                f"{imbalance(stored_loads):.2f} times the mean of all shards. Update "
+                "::warning title=Test shards out of balance::The heaviest test shard carries "
+                f"{imbalance(stored_loads):.2f} times the mean test seconds of all shards. Update "
                 f"{DURATIONS_FILE.name} with 'scripts/shard_test_files.py --update', see "
                 "docs/develop/develop.md."
             )

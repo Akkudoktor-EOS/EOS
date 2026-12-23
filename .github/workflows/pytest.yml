@@ -228,8 +228,8 @@ jobs:
 
       - name: Report the balance of the test shards
         # A report only, after a run in which all shards passed: it warns when
-        # scripts/test_durations.json is out of date and the heaviest shard takes much
-        # longer than the others.
+        # scripts/test_durations.json is out of date and the tests of one shard take far
+        # more seconds in total than the tests of the others.
         if: needs.test-shard.result == 'success'
         continue-on-error: true
         run: |
