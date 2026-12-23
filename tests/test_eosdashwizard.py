@@ -385,7 +385,10 @@ class TestWizardPage:
 
     @pytest.mark.parametrize("step", WIZARD_STEPS, ids=lambda step: step.id)
     def test_german_step_text_is_available(self, eos, step):
-        """Every step has German explanations and keeps the selected language."""
+        """Every step has German explanations and keeps the selected language.
+
+        Variants: one per step of the wizard.
+        """
         assert step.title in CATALOGUES["de"]
         assert step.intro in CATALOGUES["de"]
         if step.example:
@@ -409,6 +412,10 @@ class TestWizardPage:
 
     @pytest.mark.parametrize("step_id", [step.id for step in WIZARD_STEPS])
     def test_every_step_renders(self, eos, step_id):
+        """Every step shows its number and its title.
+
+        Variants: one per step of the wizard.
+        """
         html = to_xml(Wizard("localhost", 8503, {"wizard_step": step_id}))
         number = [step.id for step in WIZARD_STEPS].index(step_id) + 1
         assert f"Step {number} of {len(WIZARD_STEPS)}: {wizard_step(step_id).title}" in html

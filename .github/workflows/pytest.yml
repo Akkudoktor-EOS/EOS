@@ -13,7 +13,8 @@ on:
 #                (scripts/shard_test_files.py), each on all cores with pytest-xdist
 #   test-server  the tests that start an EOS or EOSdash server on the fixed ports
 #                (marker 'eos_server'), one after the other
-#   test-count   checks that these parts add up to the tests of one plain run
+#   test-count   checks that these parts add up to the tests of one plain run, and the limit
+#                for the variants of a test function (scripts/check_test_budget.py)
 #   test         prints the coverage report of all parts and fails if one of the jobs above,
 #                'docs-test' or 'docker-test' failed. It is the required check, and on main
 #                the single test job ran the docs and Docker tests as well.
@@ -137,11 +138,15 @@ jobs:
     # shards must add up to the tests of one plain run. The marker of the server tests is
     # derived from the xprocess fixture; if that stopped working, they would run inside
     # the shards, so one of them is checked by name.
+    # The job also checks the test budget: the variants of a test function are limited.
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # The commit before is the base of the balance of the test functions.
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -179,6 +184,12 @@ jobs:
           test "$server" -gt 0
           test "$sum" -eq "$total"
           uv run pytest --collect-only -q --finalize -m "eos_server" tests/test_server.py | grep -q "TestServer::test_server_setup_for_class"
+
+      - name: Check the test budget
+        # A test function has at most eight variants, see ai/skills/testing/SKILL.md. HEAD^1 is
+        # the tip of the base branch in a pull request and the commit before on main.
+        run: |
+          uv run python scripts/check_test_budget.py --base HEAD^1
 
   test:
     # The result of all test jobs under the name of the former single test job. The
