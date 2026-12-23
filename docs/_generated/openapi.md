@@ -900,6 +900,36 @@ Get the latest energy management plan.
 
 ---
 
+## GET /v1/energy-management/reports/{report_id}
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_energy_management_report_get_v1_energy-management_reports__report_id__get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_energy_management_report_get_v1_energy-management_reports__report_id__get)
+<!-- pyml enable line-length -->
+
+Fastapi Energy Management Report Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Review a local EMS failure report or download it for manual sharing.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Parameters**:
+
+- `report_id` (path, required): No description provided.
+
+- `download` (query, optional): No description provided.
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
 ## POST /v1/energy-management/run
 
 <!-- pyml disable line-length -->
