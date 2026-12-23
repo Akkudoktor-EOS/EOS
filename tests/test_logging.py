@@ -99,6 +99,45 @@ class TestLoggingLevels:
         assert config_eos.logging.console_level is None
         assert config_eos.logging.file_level is None
 
+    @pytest.mark.parametrize(
+        "value, console, file",
+        [
+            ("debug", "DEBUG", "DEBUG"),
+            ("Warning", "WARNING", "WARNING"),
+            ("none", "INFO", None),
+            ("NONE", "INFO", None),
+            ("", "INFO", None),
+        ],
+    )
+    def test_environment_level_is_spelled_like_a_setting(
+        self, config_eos, monkeypatch, value, console, file
+    ):
+        """Upper and lower case are the same, and ``none`` is no level."""
+        monkeypatch.setenv("EOS_LOGGING__LEVEL", value)
+        with patch("akkudoktoreos.core.logging.logger.add", return_value=0) as add:
+            logging_track_config(config_eos, "logging", None, None)
+
+        levels = [call.kwargs["level"] for call in add.call_args_list]
+        assert levels == [console] + ([file] if file else [])
+
+    def test_log_file_that_can_not_be_opened(self, config_eos):
+        """The change stays in use as a whole, and later changes do not take it back."""
+        log_file = config_eos.logging.file_path
+        log_file.mkdir(parents=True)  # a folder can not be opened as file
+        logging_track_config(config_eos, "logging", None, None)
+        config_eos.track_nested_value("/logging", logging_track_config)
+        messages: list[str] = []
+        logger.add(lambda message: messages.append(str(message)), level="ERROR")
+
+        http = TestClient(eos.app)
+        response = http.put("/v1/config", json={"logging": {"file_level": "DEBUG"}})
+        assert response.status_code == 200
+        assert any("logging' did not take full effect" in message for message in messages)
+        assert config_eos.logging.file_level == "DEBUG"
+
+        assert http.put("/v1/config", json={"prediction": {"hours": 72}}).status_code == 200
+        assert config_eos.logging.file_level == "DEBUG"
+
     def test_every_way_to_set_the_level_takes_effect(self, config_eos):
         """A merge and a reset report the change like a single value."""
         levels = []

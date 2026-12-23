@@ -78,6 +78,16 @@ def logging_until_configured() -> None:
     logger.add(sys.stderr, backtrace=True, diagnose=False)
 
 
+def _environment_level() -> Optional[str]:
+    """Return the log level of ``EOS_LOGGING__LEVEL``, spelled like a configured level.
+
+    Returns:
+        Optional[str]: The level in upper case, None if there is none or it is ``NONE``.
+    """
+    level = os.getenv("EOS_LOGGING__LEVEL", "").upper()
+    return None if level in ("", "NONE") else level
+
+
 def effective_console_level(config_eos: Any) -> str:
     """Return the console log level in use.
 
@@ -89,7 +99,7 @@ def effective_console_level(config_eos: Any) -> str:
             ``EOS_LOGGING__LEVEL``, else ``INFO``.
     """
     return _known_level(
-        config_eos.logging.console_level or os.getenv("EOS_LOGGING__LEVEL") or "INFO", "console"
+        config_eos.logging.console_level or _environment_level() or "INFO", "console"
     )
 
 
@@ -109,7 +119,7 @@ def logging_track_config(config_eos: Any, path: str, old_value: Any, value: Any)
         raise ValueError(f"Logging shall not track '{path}'")
 
     # Do not write the levels back: a level of the environment is not saved to the file.
-    file_level = config_eos.logging.file_level or os.getenv("EOS_LOGGING__LEVEL")
+    file_level = config_eos.logging.file_level or _environment_level()
 
     # Remove handlers
     if console_handler_id:

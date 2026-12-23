@@ -1504,7 +1504,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._log_device_profile_problems()
         for path, value in self._tracked_values().items():
             if path in tracked_values and value != tracked_values[path]:
-                self._report_tracked_value(path, tracked_values[path], self.get_nested_value(path))
+                try:
+                    self._report_tracked_value(
+                        path, tracked_values[path], self.get_nested_value(path)
+                    )
+                except Exception:
+                    # The settings are valid and in use. An error raised here would make the
+                    # caller take back the runtime settings only.
+                    logger.exception(f"The change of '{path}' did not take full effect.")
 
     def _tracked_values(self) -> dict[str, Any]:
         """Return the current values somebody tracks as plain data, see `track_nested_value`."""
