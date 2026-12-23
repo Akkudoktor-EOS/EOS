@@ -300,10 +300,18 @@ def make_config_update_form() -> Callable[[str, str], Grid]:
     return ConfigUpdateForm
 
 
+def _decode_config_value(value: str) -> object:
+    """Decode a stored configuration value or return a plain pending edit."""
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
 def make_config_update_value_form(
     available_values: list[str],
 ) -> Callable[[str, str], Grid]:
-    """Factory for a form that sets a single configuration value with pre-set avaliable values.
+    """Factory for a form that sets a single configuration value from preset options.
 
     Args:
         available_values: Allowed values for the configuration
@@ -314,7 +322,12 @@ def make_config_update_value_form(
 
     def ConfigUpdateValueForm(config_name: str, value: str) -> Grid:
         config_id = config_name.lower().replace(".", "-")
+        decoded = _decode_config_value(value)
+        # Some lists offer the literal JSON token "null" as an option.
+        current = decoded if isinstance(decoded, str) else value
+        matching_option = current if current in available_values else None
 
+        select_id = f"{config_id}-value-select"
         return Grid(
             DivRAligned(P(tr("update value"))),
             DivHStacked(
@@ -331,18 +344,29 @@ def make_config_update_value_form(
                             .value
                     }}""",
                     hx_include=HTMX_INCLUDE,
+                    **{
+                        "hx-on::before-request": (
+                            f"const select = document.getElementById({json.dumps(select_id)}); "
+                            "if (!select.reportValidity()) event.preventDefault()"
+                        ),
+                    },
                 ),
                 Select(
-                    Option(tr("Select a value..."), value="", selected=True, disabled=True),
+                    Option(
+                        tr("Select a value..."),
+                        value="",
+                        selected=matching_option is None,
+                        disabled=True,
+                    ),
                     *[
                         Option(
                             val,
                             value=val,
-                            selected=(val == value),
+                            selected=(val == matching_option),
                         )
                         for val in available_values
                     ],
-                    id=f"{config_id}-value-select",
+                    id=select_id,
                     name=f"{config_id}_selected_value",
                     required=True,
                     cls="border rounded px-3 py-2 mr-2 col-span-4",
@@ -478,12 +502,7 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
         select_id = f"{config_id}-lazy-select"
         select_name = f"{config_id}_lazy_selected_value"
 
-        # value arrives JSON-encoded (e.g. '"SomeModule"') same as the
-        # other form factories receive it from ConfigCard.
-        try:
-            parsed = json.loads(value) if value else None
-        except (TypeError, ValueError):
-            parsed = value
+        parsed = _decode_config_value(value)
         current = "" if parsed is None else str(parsed)
 
         return Grid(
@@ -539,6 +558,10 @@ def make_config_update_lazy_select_form(options_source: str) -> Callable[[str, s
     return ConfigUpdateLazySelectForm
 
 
+# HTML pattern of a text input that needs more than spaces.
+NOT_BLANK_PATTERN = r".*\S.*"
+
+
 def make_config_update_map_form(
     available_keys: list[str] | None = None,
     available_values: list[str] | None = None,
@@ -558,6 +581,9 @@ def make_config_update_map_form(
         """Creates a card with a form to add/update/delete entries in a map."""
         current_map: dict[str, str] = json.loads(value) or {}
         config_id = config_name.lower().replace(".", "-")
+
+        # The button is in no form, so htmx does not check required fields by itself.
+        entry_fields = json.dumps(f"[name='{config_id}_set_key'], [name='{config_id}_set_value']")
 
         return Grid(
             DivRAligned(P(tr("update map"))),
@@ -584,12 +610,20 @@ def make_config_update_map_form(
                             )
                         }}""",
                         hx_include=HTMX_INCLUDE,
+                        **{
+                            "hx-on::before-request": (
+                                f"const fields = [...document.querySelectorAll({entry_fields})]; "
+                                "if (!fields.every(field => field.reportValidity())) "
+                                "event.preventDefault()"
+                            ),
+                        },
                     ),
                     (
                         Select(
                             Option(tr("Select key..."), value="", selected=True, disabled=True),
                             *[Option(k, value=k) for k in (sorted(available_keys) or [])],
                             name=f"{config_id}_set_key",
+                            required=True,
                             cls="border rounded px-3 py-2 col-span-2",
                         )
                         if available_keys
@@ -597,6 +631,7 @@ def make_config_update_map_form(
                             name=f"{config_id}_set_key",
                             placeholder=tr("Key"),
                             required=True,
+                            pattern=NOT_BLANK_PATTERN,
                             cls="border rounded px-3 py-2 col-span-2",
                         ),
                     ),
@@ -605,6 +640,7 @@ def make_config_update_map_form(
                             Option(tr("Select value..."), value="", selected=True, disabled=True),
                             *[Option(k, value=k) for k in (sorted(available_values) or [])],
                             name=f"{config_id}_set_value",
+                            required=True,
                             cls="border rounded px-3 py-2 col-span-2",
                         )
                         if available_values
@@ -612,6 +648,7 @@ def make_config_update_map_form(
                             name=f"{config_id}_set_value",
                             placeholder=tr("Value"),
                             required=True,
+                            pattern=NOT_BLANK_PATTERN,
                             cls="border rounded px-3 py-2 col-span-2",
                         ),
                     ),
@@ -1137,7 +1174,9 @@ def ConfigCard(
         # Default update form
         update_form = make_config_update_form()(config_name, update_value)
     else:
-        update_form = update_form_factory(config_name, update_value)
+        # After a rejected edit, the text field below keeps the input. The editor needs the current
+        # value: it builds the next one from it and may not be able to read the input.
+        update_form = update_form_factory(config_name, value if update_error else update_value)
     if deprecated:
         if isinstance(deprecated, bool):
             deprecated = "Deprecated"

@@ -24,6 +24,7 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 
 import akkudoktoreos
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.core.emplan import PlanningRejection
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.profile.batteryprofile import BatteryProfileSettings
 from akkudoktoreos.devices.profile.profilestore import get_profile_store
@@ -1073,7 +1074,7 @@ async def test_an_objective_that_is_only_infinite_with_the_other_costs_is_an_err
     revenue = run_planning(await task_with(0.3, 1e303))
     assert np.isfinite(revenue.breakdown.total_eur) and revenue.result.total_revenue_eur > 1e307
     task = await task_with(2.9e306, 1e303)
-    with pytest.raises(ValueError, match="^The objective of the plan is not finite"):
+    with pytest.raises(PlanningRejection, match="^The objective of the plan is not finite"):
         run_planning(task)
 
 
