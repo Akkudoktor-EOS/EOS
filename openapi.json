@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612200919880708"
+    "version": "v0.4.2.dev2612212384451488"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -3725,6 +3725,58 @@
                   },
                   "type": "array",
                   "title": "Response Fastapi Energy Management Thermal Plan Get V1 Energy Management Thermal Plan Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/energy-management/reports/{report_id}": {
+      "get": {
+        "tags": [
+          "energy-management"
+        ],
+        "summary": "Fastapi Energy Management Report Get",
+        "description": "Review a local EMS failure report or download it for manual sharing.",
+        "operationId": "fastapi_energy_management_report_get_v1_energy_management_reports__report_id__get",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Download"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -8715,12 +8767,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8735,7 +8787,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8750,12 +8802,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8770,7 +8822,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8792,12 +8844,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8812,7 +8864,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -8827,12 +8879,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.00288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.0034
                   }
@@ -8847,7 +8899,7 @@
               {
                 "windows": [
                   {
-                    "duration": "24 hours",
+                    "end_time": "00:00",
                     "start_time": "00:00",
                     "value": 19.0
                   }
@@ -9036,12 +9088,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.34
                   }
@@ -9063,12 +9115,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.288
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.34
                   }
@@ -10033,12 +10085,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.028
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.034
                   }
@@ -10060,12 +10112,12 @@
               {
                 "windows": [
                   {
-                    "duration": "8 hours",
+                    "end_time": "08:00",
                     "start_time": "00:00",
                     "value": 0.028
                   },
                   {
-                    "duration": "16 hours",
+                    "end_time": "00:00",
                     "start_time": "08:00",
                     "value": 0.034
                   }
@@ -10112,7 +10164,7 @@
             "title": "Import Json",
             "description": "JSON string, dictionary of feed in tariff forecast value lists.",
             "examples": [
-              "{\"fead_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
+              "{\"feed_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
             ]
           }
         },
@@ -10900,6 +10952,7 @@
                   "aira_8",
                   "alpha_08",
                   "alpha_11",
+                  "hoval_ultrasource_b_comfort_c_17_measured",
                   "lambda_10L",
                   "lambda_13L",
                   "lambda_15L",

@@ -1,11 +1,14 @@
 import html
 from dataclasses import dataclass
 from typing import Optional, cast
+from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.responses import JSONResponse
 from loguru import logger
+
+from akkudoktoreos.core.emsdiagnostics import report_id_of
 
 
 @dataclass(slots=True)
@@ -17,6 +20,7 @@ class EOSProblem(Exception):
     detail: str
     type: str = "about:blank"
     cause: Exception | None = None
+    report_id: UUID | None = None
 
     def __str__(self) -> str:
         return self.detail
@@ -30,6 +34,7 @@ def _problem_response(
     detail: str,
     type: str,
     cause: Exception | None = None,
+    report_id: UUID | None = None,
 ) -> JSONResponse:
     body = {
         "type": type,
@@ -40,7 +45,10 @@ def _problem_response(
     }
 
     if cause is not None:
+        report_id = report_id or report_id_of(cause)
         logger.exception(cause)
+    if report_id is not None:
+        body["report_id"] = str(report_id)
 
     return JSONResponse(
         status_code=status,
@@ -58,6 +66,7 @@ async def eos_problem_handler(request: Request, exc: Exception) -> JSONResponse:
         title=exc.title,
         detail=exc.detail,
         cause=exc.cause,
+        report_id=exc.report_id,
         type=exc.type,
     )
 

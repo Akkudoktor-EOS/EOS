@@ -14,7 +14,7 @@ from typing import Any, Callable, List, Optional, Union
 import pandas as pd
 import requests
 from loguru import logger
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.pydantic import PydanticBaseModel
@@ -51,6 +51,22 @@ class EnergyChartsElecPrice(PydanticBaseModel):
     price: List[float]
     unit: str
     deprecated: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_missing_prices(cls, data: Any) -> Any:
+        """Drop the slots Energy-Charts has no price for, which it returns as ``null``."""
+        if not isinstance(data, dict):
+            return data
+        unix_seconds, price = data.get("unix_seconds"), data.get("price")
+        if not isinstance(unix_seconds, list) or not isinstance(price, list) or None not in price:
+            return data
+        priced = [slot for slot in zip(unix_seconds, price) if slot[1] is not None]
+        return {
+            **data,
+            "unix_seconds": [seconds for seconds, _ in priced],
+            "price": [value for _, value in priced],
+        }
 
 
 class ElecPriceEnergyChartsCommonSettings(SettingsBaseModel):
@@ -335,6 +351,18 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
         else:
             needs_update = True
 
+        if (
+            needs_update
+            and not force_update
+            and self.highest_orig_datetime
+            and self._requests_paused()
+        ):
+            logger.info(
+                "ElecPriceEnergyCharts: the source did not answer, next request not before {}",
+                self._request_paused_until,
+            )
+            needs_update = False
+
         if needs_update:
             logger.info(
                 "Update ElecPriceEnergyCharts is needed, last in history: {}, "
@@ -345,6 +373,7 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
             )
 
             # Get Energy-Charts electricity price data
+            self._request_paused_until = None
             try:
                 energy_charts_data = await self._fetch_forecast(
                     start_date=to_datetime(start_datetime, as_string="YYYY-MM-DD"),
@@ -366,6 +395,7 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
             except Exception as exc:
                 if self.highest_orig_datetime is None:
                     raise
+                self._pause_requests(exc)
                 logger.warning(
                     "Energy-Charts electricity price update failed ({}); keeping "
                     "existing history until {} and extrapolating the remaining "

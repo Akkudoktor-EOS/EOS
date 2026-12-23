@@ -10,6 +10,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # scikit-learn 1.10 requires Python 3.12+, while EOS supports Python 3.11.5.
+      - dependency-name: "scikit-learn"
+        versions: [">=1.10.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

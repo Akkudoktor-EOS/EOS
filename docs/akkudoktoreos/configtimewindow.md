@@ -433,6 +433,26 @@ When both times are equal, the explicit end is on the following day:
 
 In this example, the explicit end is midnight at the end of the start date.
 
+(configtimewindow-clock-change)=
+
+#### Duration and Clock Changes
+
+`end_time` follows the local clock, `duration` is elapsed time. On the day the clocks go back, a
+window from 00:00 with a duration of 8 hours ends at 07:00, on the day they go forward at 09:00. A
+price or fee schedule made of durations then has an hour without a window, in which the price or fee
+is 0, or an hour with the value of the wrong window. Use `end_time` for such schedules:
+
+```json
+{
+  "windows": [
+    { "start_time": "00:00", "end_time": "08:00", "value": 0.288 },
+    { "start_time": "08:00", "end_time": "00:00", "value": 0.34 }
+  ]
+}
+```
+
+A window for the whole day is `"start_time": "00:00", "end_time": "00:00"`.
+
 The end boundary is exclusive. A timestamp exactly at the effective end does not belong to
 the window.
 
@@ -841,7 +861,7 @@ Define a window covering a full day:
   "windows": [
     {
       "start_time": "00:00",
-      "duration": "PT24H"
+      "end_time": "00:00"
     }
   ]
 }
