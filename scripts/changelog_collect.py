@@ -140,10 +140,24 @@ def text_problems(text: str) -> list[str]:
         return ["the fragment is empty"]
     problems = []
     if _LIST_MARKER.match(text):
-        problems.append("the text must not start with a list marker, the script adds it")
+        problems.append(
+            "the text must not start with a list marker, the script adds it; use one file per entry"
+        )
     if has_heading(text):
         problems.append("the text must not have a heading, the category sets it")
     return problems
+
+
+def _name_of(file_name: str) -> str:
+    """Give the name of a fragment file.
+
+    Args:
+        file_name: The file name without directory.
+
+    Returns:
+        The file name without category and extension.
+    """
+    return file_name.rsplit(".", 2)[0]
 
 
 def load_fragments(directory: Path) -> tuple[list[Fragment], list[str]]:
@@ -154,13 +168,15 @@ def load_fragments(directory: Path) -> tuple[list[Fragment], list[str]]:
             other than Markdown are not fragments. A missing directory has none.
 
     Returns:
-        The valid fragments in the order of their file names, and one line per problem.
+        The valid fragments in the order of their names, the file name without category and
+        extension, and one line per problem. A name that is extended follows the shorter one:
+        ``config-startup.fix.md`` comes before ``config-startup-log.fix.md``.
     """
     fragments: list[Fragment] = []
     problems: list[str] = []
     if not directory.is_dir():
         return fragments, problems
-    for path in sorted(directory.iterdir(), key=lambda entry: entry.name):
+    for path in sorted(directory.iterdir(), key=lambda entry: (_name_of(entry.name), entry.name)):
         if path.name == README_NAME:
             continue
         # Files of the operating system and of editors, such as .DS_Store.

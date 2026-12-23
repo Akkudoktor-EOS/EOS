@@ -133,7 +133,7 @@ class TestCheck:
             (" \n\n", "empty"),
             ("Text.\n\n## Heading\n", "heading"),
             ("Heading\n---\n\nText.\n", "heading"),
-            ("- Text.\n", "list marker"),
+            ("- Text.\n", "list marker, the script adds it; use one file per entry"),
             ("\n* Text.\n", "list marker"),
             ("1. Text.\n", "list marker"),
         ],
@@ -315,13 +315,16 @@ class TestCollect:
             == "# Changelog\n\n## Unreleased\n\n### Fixes\n\n- New fix.\n"
         )
 
-    def test_fragments_of_a_category_are_in_file_name_order(self, project: Project) -> None:
-        for name in ("c", "a.1", "b"):
+    def test_fragments_of_a_category_are_in_the_order_of_their_names(
+        self, project: Project
+    ) -> None:
+        """An extended name follows the shorter one, which the order of the file names would not."""
+        for name in ("c", "a.1", "a-further", "b", "a"):
             project.add(f"{name}.fix.md", f"Fix {name}.\n")
 
         assert _collect.main([]) == 0
         assert (
-            "- Old fix.\n- Fix a.1.\n- Fix b.\n- Fix c.\n\n## 0.4.2"
+            "- Old fix.\n- Fix a.\n- Fix a-further.\n- Fix a.1.\n- Fix b.\n- Fix c.\n\n## 0.4.2"
             in project.changelog.read_text(encoding="utf-8")
         )
 

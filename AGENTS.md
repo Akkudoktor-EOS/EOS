@@ -26,8 +26,9 @@ maintainable code, testability, and type safety.
 - Preserve compatibility with existing tests and supported integrations unless
   a change explicitly requires otherwise.
 - Describe a change that users notice in a changelog fragment
-  `changelog.d/<name>.<category>.md`, see `changelog.d/README.md`. Do not edit
-  `CHANGELOG.md` in a pull request, except in the one that prepares a release.
+  `changelog.d/<name>.<category>.md`, one file per entry, see
+  `changelog.d/README.md`. Do not edit `CHANGELOG.md` in a pull request, except
+  in the one that prepares a release.
 - **Create, parse, convert and compare dates, times, durations and time zones
   with `akkudoktoreos.utils.datetimeutil`** (`to_datetime`, `to_duration`,
   `to_timezone`, `to_time`, `compare_datetimes`, `DateTime`, `Duration`). Do not call
