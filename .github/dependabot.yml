@@ -10,7 +10,15 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      numpy-typing:
+        patterns:
+          - "numpy"
+          - "scipy-stubs"
     ignore:
+      # NumPy 2.5+ requires Python 3.12+, while EOS supports Python 3.11.5.
+      - dependency-name: "numpy"
+        versions: [">=2.5.0"]
       # scikit-learn 1.10 requires Python 3.12+, while EOS supports Python 3.11.5.
       - dependency-name: "scikit-learn"
         versions: [">=1.10.0"]
