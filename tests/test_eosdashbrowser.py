@@ -8,19 +8,24 @@ JavaScript errors. This is also the place for checks of htmx page actions,
 BokehJS plots and their dark mode.
 
 Keep these tests few and coarse; test the logic of the pages in unit tests.
+What only needs a form and htmx intercepts the requests and starts no server.
 """
 
 from __future__ import annotations
 
 import time
 from typing import TYPE_CHECKING, Any, Iterator, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from fasthtml.common import to_xml
+from fasthtml.core import htmxsrc
+
+from akkudoktoreos.server.dash import components
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, ConsoleMessage, Page
+    from playwright.sync_api import Browser, ConsoleMessage, Page, Route
 
 pytestmark = pytest.mark.browser
 
@@ -248,3 +253,67 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_selector(f"{planes} >> text=1 item")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
         assert dash.errors == []
+
+
+class TestConfigMapFormInBrowser:
+    """The map editor with htmx, without servers: the requests it sends are intercepted."""
+
+    URL = "http://eosdash.test/"
+
+    @pytest.mark.parametrize(
+        "available, incomplete",
+        [
+            (["K"], [("", ""), ("K", ""), ("", "V")]),
+            (None, [("", ""), ("K", ""), ("", "V"), ("  ", "V"), ("K", "  ")]),
+        ],
+        ids=["dropdowns", "text"],
+    )
+    def test_set_sends_only_complete_entries(
+        self,
+        chromium: Browser,
+        monkeypatch: pytest.MonkeyPatch,
+        available: list[str] | None,
+        incomplete: list[tuple[str, str]],
+    ) -> None:
+        """An entry without key or value is not sent, a complete one is."""
+        monkeypatch.setattr(components, "request_url_for", lambda path: self.URL + path[1:])
+        factory = components.make_config_update_map_form(available, available and ["V"])
+        html = (
+            f"<html><head>{to_xml(htmxsrc)}</head><body><div id='config-search'></div>"
+            f"<div id='page-content'></div>{to_xml(factory('a.b', '{}'))}</body></html>"
+        )
+        sent: list[str] = []
+
+        def answer(route: Route) -> None:
+            if route.request.method == "PUT":
+                sent.append(parse_qs(route.request.post_data or "")["value"][0])
+                route.fulfill(body="")
+            else:
+                route.fulfill(body=html, content_type="text/html")
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route(f"{self.URL}**", answer)
+            page.goto(self.URL)
+            button = page.get_by_role("button", name="Set")
+
+            def enter(key: str, value: str) -> None:
+                for name, text in (("a-b_set_key", key), ("a-b_set_value", value)):
+                    field = page.locator(f"[name='{name}']")
+                    if available is None:
+                        field.fill(text)
+                    elif text:
+                        field.select_option(text)
+
+            for key, value in incomplete:
+                page.reload()
+                enter(key, value)
+                button.click()
+            page.reload()
+            enter("K", "V")
+            with page.expect_request(lambda request: request.method == "PUT"):
+                button.click()
+            assert sent == ['{"K":"V"}']
+        finally:
+            context.close()
