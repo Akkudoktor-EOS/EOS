@@ -16,6 +16,11 @@ on:
   # GITHUB_TOKEN does not trigger the push event above.
   workflow_dispatch:
 
+# A new commit in a pull request ends the run of the one before. Runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   DOCKERHUB_REPO: akkudoktor/eos
   GHCR_REPO: ghcr.io/akkudoktor-eos/eos

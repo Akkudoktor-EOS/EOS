@@ -19,6 +19,11 @@ on:
   schedule:
     - cron: '20 7 * * 1'
 
+# A new commit in a pull request ends the run of the one before. Runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})

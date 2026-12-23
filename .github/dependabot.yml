@@ -10,6 +10,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # One pull request a week; a major version still gets its own. Security updates are
+      # not part of a group and come at once.
+      python:
+        applies-to: "version-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       # scikit-learn 1.10 requires Python 3.12+, while EOS supports Python 3.11.5.
       - dependency-name: "scikit-learn"
@@ -19,8 +26,22 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # One pull request a week; a major version still gets its own. Security updates are
+      # not part of a group and come at once.
+      actions:
+        applies-to: "version-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # One pull request a week; a major version still gets its own. Security updates are
+      # not part of a group and come at once.
+      docker:
+        applies-to: "version-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
