@@ -327,6 +327,7 @@ def make_config_update_value_form(
         current = decoded if isinstance(decoded, str) else value
         matching_option = current if current in available_values else None
 
+        select_id = f"{config_id}-value-select"
         return Grid(
             DivRAligned(P(tr("update value"))),
             DivHStacked(
@@ -343,6 +344,12 @@ def make_config_update_value_form(
                             .value
                     }}""",
                     hx_include=HTMX_INCLUDE,
+                    **{
+                        "hx-on::before-request": (
+                            f"const select = document.getElementById({json.dumps(select_id)}); "
+                            "if (!select.reportValidity()) event.preventDefault()"
+                        ),
+                    },
                 ),
                 Select(
                     Option(
@@ -359,7 +366,7 @@ def make_config_update_value_form(
                         )
                         for val in available_values
                     ],
-                    id=f"{config_id}-value-select",
+                    id=select_id,
                     name=f"{config_id}_selected_value",
                     required=True,
                     cls="border rounded px-3 py-2 mr-2 col-span-4",
@@ -1167,7 +1174,9 @@ def ConfigCard(
         # Default update form
         update_form = make_config_update_form()(config_name, update_value)
     else:
-        update_form = update_form_factory(config_name, update_value)
+        # After a rejected edit, the text field below keeps the input. The editor needs the current
+        # value: it builds the next one from it and may not be able to read the input.
+        update_form = update_form_factory(config_name, value if update_error else update_value)
     if deprecated:
         if isinstance(deprecated, bool):
             deprecated = "Deprecated"
