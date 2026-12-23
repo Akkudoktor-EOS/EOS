@@ -62,7 +62,7 @@ dev = [
     #
     # !!! Sync .pre-commit-config.yaml with these dependencies !!!
     "pre-commit==4.7.0",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "types-requests==2.33.0.20261030", # for mypy
     "pandas-stubs==3.1.2.261202", # for mypy
     "tokenize-rt==6.2.0", # for mypy
