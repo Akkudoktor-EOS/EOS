@@ -40,6 +40,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Forecasts and measurements
 
+- **Forecasts with a changed time grid.** The planning took the smallest distance between any two
+  stored values of a forecast, up to 48 hours back, as the validity of every value. A single
+  closer pair made a complete hourly forecast look full of gaps, and every run failed with
+  "Missing or invalid ... within the control horizon": for example after an import changed from
+  15 minutes to one hour, or when another value of the same provider came every 15 minutes. The
+  validity is now determined from the values around it; real gaps still stop the run.
+- **Imported forecasts without `start_datetime` on a 15-minute grid.** Such an import starts at the
+  current run, so each quarter of an hour left the values of the previous import between the new
+  ones, and the run failed with missing values. An import now replaces the stored values within the
+  intervals it provides.
 - **Local PV forecast around UTC midnight.** With `pvforecast.akkudoktor.forecast_days` left empty,
   the local Akkudoktor PV forecast requests enough days to cover `prediction.hours` also with a
   response fetched shortly before UTC midnight and reused from the cache for up to an hour. Before,
