@@ -137,6 +137,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   did not start again. A refused change now leaves the configuration as it was.
 - **Error of a wrong list index.** The answer to a configuration path with an invalid list index
   names only the path. It repeated the surrounding settings, including masked credentials.
+- **Configuration changes in the Docker Compose setup.** The container has a read-only file system,
+  and EOS needed a temporary directory outside of `/data` to save the configuration, so changes
+  were lost at the next restart. EOS now saves without one, and `docker-compose.yaml` provides
+  `/tmp` in memory.
+- **Configuration changes right before a stop.** EOS now also saves the configuration when it stops
+  or restarts. Changes since the last automatic save, up to 60 seconds by default, were lost.
 
 - **Feed-in tariff during an outage of the source.** `FeedInTariffAkkudoktor` and
   `FeedInTariffTibber` extrapolate up to the end of the forecast horizon however old the last
