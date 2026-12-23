@@ -43,7 +43,7 @@ dependencies = [
     "pydantic_extra_types==2.11.2",
     "statsmodels==0.15.0",
     "pydantic-settings==2.16.4",
-    "linkify-it-py==2.2.0",
+    "linkify-it-py==2.2.3",
     "loguru==0.8.0",
     "lmdb==3.0.0",
     "zeroconf==0.154.1",
