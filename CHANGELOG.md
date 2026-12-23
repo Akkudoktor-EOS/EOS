@@ -102,6 +102,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /v1/config/{path}` answers 404 with the problem `Error on config value retrieval` when the
   path names no setting, for example `no_such_key`. Before, the route answered 400. An index of a
   list with a value, but out of bounds or not a number, still answers 400.
+- The `detail` of a 404 or 400 answer of `GET /v1/config/{path}` names the path first, as the
+  `detail` of `PUT /v1/config/{path}` does. For example, with one PV plane,
+  `GET /v1/config/pvforecast/planes/5` answers `pvforecast/planes/5: Invalid list index at
+  'pvforecast/planes/5': 5; list index out of range`. An empty path gives the message alone, as
+  with PUT. Before, the path stood in single quotes after the message, and the detail ended with
+  a comma.
 
 ### Docker
 

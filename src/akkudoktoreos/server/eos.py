@@ -739,6 +739,14 @@ def _check_config_precondition(path: str, if_match: str) -> None:
         )
 
 
+def _config_path_detail(path: str, message: str) -> str:
+    """Name the configuration path first in the detail of an error about it.
+
+    An empty path gives the message alone.
+    """
+    return f"{path}: {message}" if path else message
+
+
 def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
     """Report validation failures without including rejected configuration input."""
     validation = exc if isinstance(exc, ValidationError) else exc.__cause__
@@ -752,7 +760,7 @@ def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
     return EOSProblem(
         status=400,
         title="Error on update of configuration",
-        detail=f"{path}: {detail}" if path else detail,
+        detail=_config_path_detail(path, detail),
     )
 
 
@@ -988,13 +996,13 @@ def fastapi_config_get_key(
         raise EOSProblem(
             status=404,
             title="Error on config value retrieval",
-            detail=f"{str(e)},'{path}', ",
+            detail=_config_path_detail(path, str(e)),
         ) from e
     except (AttributeError, IndexError) as e:
         raise EOSProblem(
             status=400,
             title="Error on config value retrieval",
-            detail=f"{str(e)},'{path}', ",
+            detail=_config_path_detail(path, str(e)),
         ) from e
     return _config_value_response(path, value)
 
