@@ -14,14 +14,18 @@ to troubleshoot problems.
 
 ## Reviewing a failed energy-management run
 
-When an unexpected exception aborts a run, look for `EMS diagnostic report` in the log.
+When a run creates a report, look for `EMS diagnostic report` in the log.
 The next value is the report ID. The API returns the same ID as `report_id` in the
-error response (HTTP 422, 500 or 503). Input rejections, standalone prediction update
-failures and errors that let the run continue do not create reports. Input rejections
-include every `ValueError` raised while EOS builds the planning task from the
-configuration, measurements and forecasts, for example a missing setting. Failures after
-the task is built, in the solver or while building the response, create a report, unless
-EOS rejects the input, for example unknown `changed_devices` or a non-finite objective.
+error response (HTTP 422, 500 or 503). EOS normally records input rejections in the log
+only, including `ValueError` raised while building the planning task from configuration,
+measurements and forecasts. Scheduled optimization runs also create a report when unusable
+forecasts prevent planning over the control horizon. A gap limited to the optional forecast
+tail can shorten the tail while the run continues.
+
+Failures after the task is built, in the solver or while building the response, create a
+report unless EOS rejects the input, for example unknown `changed_devices` or a non-finite
+objective. Standalone prediction update failures and errors that let the run continue
+leave only log entries.
 
 Open `ems-reports/<report_id>.json` under the EOS output directory, or use
 `GET /v1/energy-management/reports/{report_id}` on your EOS server. Anyone with API access
@@ -38,7 +42,15 @@ unsuppressed exception contexts. Each entry records the exception type and the f
 line number and function for each frame. File paths are relative to the EOS package,
 site-packages or the Python standard library. Frames outside those roots retain only
 their line number and function. Exception messages, raw log lines, source lines and
-local variables are excluded. Reports contain no runtime forecast values or slot counts.
+local variables are excluded. Reports contain no runtime forecast values or provider payloads.
+
+For a scheduled run rejected on forecasts, `forecast_coverage` gives the `requested_slots`
+and the number of valid slots for `pv`, `load`, `import_price` and `feed_in_tariff` in each
+window (`control` and `tail`). For example, `"requested_slots": 4, "pv": 3` in `control`
+means one of the four required PV slots was unusable. The counts include valid slots
+after a gap and reflect the feed-in tariff fallback when it applies. A count of zero
+with a positive request means that series had no usable slots in the window. A window
+with zero requested slots requires no coverage.
 
 `config` is a snapshot of the effective EOS settings at failure. EOS masks passwords,
 tokens and API keys with the same redaction used by the configuration API. The masked

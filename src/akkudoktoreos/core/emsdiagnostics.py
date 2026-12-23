@@ -1,4 +1,4 @@
-"""Local diagnostics for unexpected EMS failures."""
+"""Local diagnostics for EMS failures."""
 
 import platform
 import site
@@ -19,6 +19,7 @@ from akkudoktoreos.config.configabc import OHMRAKEL42_ALGORITHM_NAME
 from akkudoktoreos.core.emsettings import EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.core.version import __version__
+from akkudoktoreos.optimization.request.grid import ForecastCoverage
 from akkudoktoreos.server.rest.secrets import redact
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 
@@ -182,6 +183,7 @@ class DiagnosticReport(PydanticBaseModel):
     algorithm: str | None = None
     horizon_hours: int | None = None
     interval_seconds: int | None = None
+    forecast_coverage: ForecastCoverage | None = None
 
 
 def set_report_id(exc: Exception, identifier: UUID | None) -> None:
@@ -337,14 +339,16 @@ def save_report(
     *,
     stage: EnergyManagementStage,
     config: "ConfigEOS",
+    forecast_coverage: ForecastCoverage | None = None,
 ) -> UUID:
-    """Validate and save a diagnostic report for an unexpected EMS failure.
+    """Validate and save a diagnostic report for an EMS failure.
 
     Args:
         exc: The exception that caused the run to fail.
         events: The diagnostic events recorded during the run.
         stage: The EMS stage at the time of failure.
         config: The effective EOS configuration, including the report output path.
+        forecast_coverage: Coverage counts for a scheduled run rejected on forecasts.
 
     Returns:
         The identifier of the saved report.
@@ -369,6 +373,7 @@ def save_report(
         algorithm=OHMRAKEL42_ALGORITHM_NAME if settings else None,
         horizon_hours=settings.horizon_hours if settings else None,
         interval_seconds=settings.interval_sec if settings else None,
+        forecast_coverage=forecast_coverage,
     )
     _save(config.general.data_output_path, report)
     return report.report_id

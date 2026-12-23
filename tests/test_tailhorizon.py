@@ -44,6 +44,8 @@ from akkudoktoreos.optimization.objective import (
 )
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.request.grid import (
+    ForecastCoverageError,
+    ForecastCoverageWindow,
     Forecasts,
     build_time_grid,
     slice_forecasts,
@@ -264,6 +266,27 @@ class TestForecastCoverage:
             name: 1000.0 * number + np.arange(count)
             for number, name in enumerate(("pv", "load", "prices", "tariffs"), start=1)
         }
+
+    def test_coverage_counts_each_series_from_the_run_start(self) -> None:
+        start = to_datetime("2026-09-05T02:00:00+02:00", in_timezone=BERLIN)
+        grid = build_time_grid(
+            interval_seconds=3600,
+            horizon_hours=4,
+            tail_horizon_hours=2,
+            prediction_hours=6,
+            start=start,
+            observation=start,
+        )
+        pv = np.array([np.nan, np.nan, 10, np.nan, 10, 10, 10, 10])
+        load = np.array([np.nan, np.nan, 20, 20, 20, -1, np.inf])
+        prices = np.full(8, -0.01)
+        tariffs = np.full(6, -0.02)
+
+        with pytest.raises(ForecastCoverageError, match="Missing or invalid PV") as caught:
+            slice_forecasts(grid, pv, load, prices, tariffs)
+
+        assert caught.value.coverage.control == ForecastCoverageWindow(4, 3, 3, 4, 4)
+        assert caught.value.coverage.tail == ForecastCoverageWindow(2, 2, 0, 2, 0)
 
     @pytest.mark.parametrize(
         ("interval", "count", "prediction_hours", "tail_hours"),

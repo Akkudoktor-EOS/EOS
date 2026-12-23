@@ -8,7 +8,9 @@ horizon are an error; a tail that is not completely covered is shortened to the 
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Optional
 
 import numpy as np
@@ -193,10 +195,48 @@ async def read_series(
     return values
 
 
-def finite_prefix(values: np.ndarray, start: int, limit: int) -> int:
-    """Return the end of the contiguous finite stretch of ``values[start:]`` capped at ``limit``."""
+@dataclass(frozen=True)
+class ForecastCoverageWindow:
+    """Requested slots and valid counts per series in one forecast window."""
+
+    requested_slots: int
+    pv: int
+    load: int
+    import_price: int
+    feed_in_tariff: int
+
+
+@dataclass(frozen=True)
+class ForecastCoverage:
+    """Coverage of the control horizon and the requested forecast tail."""
+
+    control: ForecastCoverageWindow
+    tail: ForecastCoverageWindow
+
+
+class ForecastCoverageError(ValueError):
+    """Unusable forecasts within the control horizon."""
+
+    def __init__(self, message: str, count_coverage: Callable[[], ForecastCoverage]) -> None:
+        super().__init__(message)
+        self._count_coverage = count_coverage
+
+    @cached_property
+    def coverage(self) -> ForecastCoverage:
+        """Count coverage when requested by diagnostics."""
+        return self._count_coverage()
+
+
+def _valid_forecast_slots(values: np.ndarray, nonnegative: bool) -> np.ndarray:
+    values = np.asarray(values, dtype=float)
+    valid = np.isfinite(values)
+    return valid & (values >= 0.0) if nonnegative else valid
+
+
+def finite_prefix(values: np.ndarray, start: int, limit: int, *, nonnegative: bool = False) -> int:
+    """Return the end of the contiguous usable stretch starting at ``start``."""
     end = min(len(values), limit)
-    missing = np.flatnonzero(~np.isfinite(values[start:end]))
+    missing = np.flatnonzero(~_valid_forecast_slots(values[start:end], nonnegative))
     if missing.size:
         end = start + int(missing[0])
     return end
@@ -214,17 +254,33 @@ def slice_forecasts(
     The tail ends before the first slot without a finite value or with negative PV or load.
 
     Raises:
-        ValueError: For an empty forecast, one that does not cover the control horizon,
+        ForecastCoverageError: For an empty forecast, one that does not cover the control horizon,
             missing or invalid values in it, or negative PV or load energy.
     """
-    # Before the series are cut to the common length, which would make all of them too short.
-    stop = grid.first + grid.control_slots + grid.requested_tail_slots
+    first = grid.first
+    last = first + grid.control_slots
+    stop = last + grid.requested_tail_slots
+    original = (pv, load, prices, tariffs)
 
-    def tail_end(values: np.ndarray, nonnegative: bool) -> int:
-        checked = np.array(values, dtype=float)
-        if nonnegative:
-            checked[checked < 0.0] = np.nan
-        return finite_prefix(checked, grid.first, stop)
+    def coverage(start: int, end: int) -> ForecastCoverageWindow:
+        # Common-length slicing would hide valid slots in the longer series.
+        pv_valid, load_valid, price_valid, tariff_valid = (
+            int(np.count_nonzero(_valid_forecast_slots(values[start:end], nonnegative)))
+            for values, nonnegative in zip(original, (True, True, False, False))
+        )
+        return ForecastCoverageWindow(
+            requested_slots=end - start,
+            pv=pv_valid,
+            load=load_valid,
+            import_price=price_valid,
+            feed_in_tariff=tariff_valid,
+        )
+
+    def coverage_error(message: str) -> ForecastCoverageError:
+        return ForecastCoverageError(
+            message,
+            lambda: ForecastCoverage(control=coverage(first, last), tail=coverage(last, stop)),
+        )
 
     limiting = tuple(
         name
@@ -234,18 +290,16 @@ def slice_forecasts(
             ("import price", prices, False),
             ("feed-in tariff", tariffs, False),
         )
-        if tail_end(values, nonnegative) < stop
+        if finite_prefix(values, first, stop, nonnegative=nonnegative) < stop
     )
     length = min(len(pv), len(load), len(prices), len(tariffs))
     if not length:
-        raise ValueError("Forecast series must be nonempty.")
+        raise coverage_error("Forecast series must be nonempty.")
     pv, load, prices, tariffs = (
         np.asarray(v[:length], dtype=float) for v in (pv, load, prices, tariffs)
     )
-    first = grid.first
-    last = first + grid.control_slots
     if length < last:
-        raise ValueError("Forecast does not cover the positive control horizon.")
+        raise coverage_error("Forecast does not cover the positive control horizon.")
     for name, values in (
         ("PV", pv),
         ("load", load),
@@ -256,17 +310,19 @@ def slice_forecasts(
         if missing:
             left = grid.origin.add(seconds=missing[0] * grid.interval_seconds)
             right = left.add(seconds=grid.interval_seconds)
-            raise ValueError(
+            raise coverage_error(
                 f"Missing or invalid {name} within the control horizon. "
                 f"First invalid interval: [{left.isoformat()}, {right.isoformat()}); "
                 f"{len(missing)} invalid interval(s)."
             )
     if any(value < 0 for values in (pv, load) for value in values[first:last]):
-        raise ValueError("PV and load energy must be nonnegative.")
+        raise coverage_error("PV and load energy must be nonnegative.")
     requested = grid.control_slots + grid.requested_tail_slots
     available = requested
     for values, nonnegative in ((load, True), (pv, True), (prices, False), (tariffs, False)):
-        available = min(available, tail_end(values, nonnegative) - first)
+        available = min(
+            available, finite_prefix(values, first, stop, nonnegative=nonnegative) - first
+        )
     tail = max(0, available - grid.control_slots)
     if available < requested:
         logger.warning(
