@@ -161,9 +161,15 @@ from akkudoktoreos.utils.datetimeutil import (
 
 
 async def save_eos_state() -> None:
-    """Save EOS state."""
-    await save_eos_database()
-    cache_save()  # keep last
+    """Attempt to save EOS state before shutdown or restart."""
+    try:
+        await save_eos_database()
+    except Exception:
+        logger.exception("Could not save EOS database state before shutdown or restart")
+    try:
+        cache_save()  # keep last
+    except OSError:
+        logger.exception("Could not save EOS cache before shutdown or restart")
 
 
 async def load_eos_state() -> None:
@@ -217,7 +223,7 @@ async def server_shutdown_task() -> None:
     """One-shot task for shutting down the EOS server.
 
     This coroutine performs the following actions:
-    1. Ensures the EOS state is saved by calling the save_eos_state function.
+    1. Attempts to save the EOS state and logs storage failures before continuing.
     2. Waits for 5 seconds to allow the EOS server to complete any ongoing tasks.
     3. Stops the EOSdash subprocess that EOS started.
     4. Gracefully shuts down the current process by sending the appropriate signal.

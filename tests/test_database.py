@@ -485,6 +485,29 @@ class TestDatabase:
 class TestLMDBDatabase:
     """LMDB-specific tests."""
 
+    def test_compaction_aborts_if_close_fails(
+        self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed close leaves the live database available for subsequent writes."""
+        backend = LMDBDatabase(map_size=8 * 1024**2)
+        backend.open()
+        try:
+            backend.save_records([(b"before", b"sample")])
+            with monkeypatch.context() as patch:
+                patch.setattr(backend, "close", Mock(side_effect=lmdb.DiskError("disk unavailable")))
+                with pytest.raises(lmdb.DiskError, match="disk unavailable"):
+                    backend.compact()
+            assert backend.is_open
+            backend.save_records([(b"after", b"sample")])
+        finally:
+            backend.close()
+
+        backend.open()
+        try:
+            assert dict(backend.iterate_records()) == {b"before": b"sample", b"after": b"sample"}
+        finally:
+            backend.close()
+
     @pytest.mark.parametrize("operation", ["flush", "close"])
     def test_failed_sync_keeps_environment_open_for_retry(
         self,
@@ -498,23 +521,27 @@ class TestLMDBDatabase:
         monkeypatch.setattr(lmdb, "open", Mock(return_value=environment))
         backend = LMDBDatabase()
         backend.open()
-        sync = getattr(backend, operation)
+        run_operation = getattr(backend, operation)
 
-        with pytest.raises(lmdb.DiskError, match="disk unavailable"):
-            sync()
+        try:
+            with pytest.raises(lmdb.DiskError, match="disk unavailable"):
+                run_operation()
 
-        assert backend.is_open
-        environment.close.assert_not_called()
-
-        sync()
-
-        assert environment.sync.call_args_list == [call(force=True), call(force=True)]
-        if operation == "close":
-            environment.close.assert_called_once_with()
-            assert not backend.is_open
-        else:
-            environment.close.assert_not_called()
             assert backend.is_open
+            environment.close.assert_not_called()
+
+            run_operation()
+
+            assert environment.sync.call_args_list == [call(force=True), call(force=True)]
+            if operation == "close":
+                environment.close.assert_called_once_with()
+                assert not backend.is_open
+            else:
+                environment.close.assert_not_called()
+                assert backend.is_open
+        finally:
+            environment.sync.side_effect = None
+            backend.close()
 
     def test_flush_persists_records_without_backend_close(self, config_eos: ConfigEOS) -> None:
         """A flush persists pending records independently of shutdown."""

@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional, Union
 
+import lmdb
 import psutil
 import pytest
 import requests
@@ -322,7 +323,17 @@ class TestShutdownTask:
     """The shutdown that the admin endpoints start in the background."""
 
     @pytest.mark.asyncio
-    async def test_it_ends_without_an_exception(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("flush_fails", "cache_fails"),
+        [(False, False), (True, False), (True, True)],
+    )
+    async def test_it_ends_without_an_exception(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        flush_fails: bool,
+        cache_fails: bool,
+    ) -> None:
         """The task saves, stops EOSdash and signals the process, then simply returns.
 
         An exception left in the task is logged as "Task exception was never retrieved".
@@ -337,14 +348,41 @@ class TestShutdownTask:
         async def no_wait(seconds: float) -> None:
             calls.append(f"sleep {seconds}")
 
-        monkeypatch.setattr(eos, "save_eos_state", lambda: record("save"))
+        async def flush() -> None:
+            await record("flush")
+            if flush_fails:
+                raise lmdb.DiskError("disk unavailable")
+
+        def save_cache() -> None:
+            calls.append("cache")
+            if cache_fails:
+                raise OSError("disk unavailable")
+
+        monkeypatch.setattr(
+            eos, "get_prediction", lambda: SimpleNamespace(save=lambda: record("prediction"))
+        )
+        monkeypatch.setattr(
+            eos, "get_measurement", lambda: SimpleNamespace(save=lambda: record("measurement"))
+        )
+        monkeypatch.setattr(eos, "get_database", lambda: SimpleNamespace(is_open=True, flush=flush))
+        monkeypatch.setattr(eos, "cache_save", save_cache)
         monkeypatch.setattr(eos, "stop_eosdash", lambda: record("stop eosdash"))
         monkeypatch.setattr(eos, "terminate_eos", lambda: calls.append("terminate"))
         monkeypatch.setattr(eos.asyncio, "sleep", no_wait)
 
         await eos.server_shutdown_task()
 
-        assert calls == ["save", "sleep 5", "stop eosdash", "terminate"]
+        assert calls == [
+            "prediction",
+            "measurement",
+            "flush",
+            "cache",
+            "sleep 5",
+            "stop eosdash",
+            "terminate",
+        ]
+        assert ("Could not save EOS database state" in caplog.text) == flush_fails
+        assert ("Could not save EOS cache" in caplog.text) == cache_fails
 
     @pytest.mark.parametrize(
         ("os_name", "expected"),

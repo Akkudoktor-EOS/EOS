@@ -617,12 +617,8 @@ class LMDBDatabase(DatabaseBackendABC):
             backup_dir.mkdir(parents=True, exist_ok=False)
             with self.lock:
                 self.env.copy(str(backup_dir), compact=True)
-            try:
-                self.close()
-            except Exception:
-                logger.exception(
-                    "Failed to close LMDB environment after copy; proceeding with replacement"
-                )
+            # Only replace files after the original environment has closed successfully.
+            self.close()
 
             try:
                 if orig_path.exists():
