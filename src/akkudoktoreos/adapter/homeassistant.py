@@ -34,6 +34,43 @@ ENTITY_IDS_FAILURE_TTL_S = 30.0
 
 _T = TypeVar("_T")
 
+# Factor from each Home Assistant unit to the unit EOS stores.
+_UNIT_FACTORS: dict[str, dict[str, float]] = {
+    "W": {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0},
+    "kWh": {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0},
+    "factor": {"%": 0.01, "factor": 1.0},
+}
+_TEMPERATURE_TO_DEGC: dict[str, Callable[[float], float]] = {
+    "°C": lambda v: v,
+    "°F": lambda v: (v - 32.0) * 5.0 / 9.0,
+    "K": lambda v: v - 273.15,
+}
+
+
+def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: str) -> float:
+    """Convert a Home Assistant reading to the unit EOS stores.
+
+    Args:
+        value: The reading.
+        unit: The ``unit_of_measurement`` of the entity. ``None`` or empty: the reading is
+            taken to be in ``expected_unit`` already.
+        expected_unit: One of ``"W"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
+
+    Returns:
+        The reading in ``expected_unit``.
+
+    Raises:
+        ValueError: If ``unit`` cannot be converted to ``expected_unit``.
+    """
+    if not unit:
+        return value
+    if expected_unit == "degC":
+        if unit in _TEMPERATURE_TO_DEGC:
+            return _TEMPERATURE_TO_DEGC[unit](value)
+    elif unit in _UNIT_FACTORS.get(expected_unit, {}):
+        return value * _UNIT_FACTORS[expected_unit][unit]
+    raise ValueError(f"Unit '{unit}' cannot be converted to '{expected_unit}'.")
+
 
 class HomeAssistantUnreachable(RuntimeError):
     """Home Assistant did not answer: the remaining requests of a stage are not sent."""
@@ -401,7 +438,9 @@ class HomeAssistantAdapter(AdapterProvider):
             return
         for entity_id in entity_ids:
             try:
-                measurement_value = await self._request(self._read_measurement_value, entity_id)
+                measurement_value = await self._request(
+                    self._read_measurement_value, entity_id, "kWh"
+                )
                 if measurement_value is not None:
                     await self.measurement.update_value(
                         self.ems_start_datetime, entity_id, measurement_value
@@ -505,6 +544,23 @@ class HomeAssistantAdapter(AdapterProvider):
             >>> print(state)
             "on"
         """
+        return self.get_entity_state_and_unit(entity_id)[0]
+
+    def get_entity_state_and_unit(self, entity_id: str) -> tuple[str, Optional[str]]:
+        """Retrieve the state and the unit of measurement of an entity in one request.
+
+        Reading both from one response keeps the value and its unit consistent.
+
+        Args:
+            entity_id (str): The Home Assistant entity ID to query.
+
+        Returns:
+            tuple[str, Optional[str]]: The current state and the unit of measurement of the
+            entity, ``None`` if it has none.
+
+        Raises:
+            ValueError: If Home Assistant does not answer the request successfully.
+        """
         base_url, headers = self._api_base_and_headers()
 
         url = f"{base_url}/states/{entity_id}"
@@ -513,7 +569,8 @@ class HomeAssistantAdapter(AdapterProvider):
             data = resp.json()
             debug_msg = f"{entity_id}: {data['state']}"
             logger.debug(debug_msg)
-            return data["state"]
+            unit = (data.get("attributes") or {}).get("unit_of_measurement")
+            return data["state"], unit if isinstance(unit, str) else None
         else:
             error_msg = f"Failed to read {entity_id}: {resp.text}"
             logger.error(error_msg)
@@ -602,7 +659,20 @@ class HomeAssistantAdapter(AdapterProvider):
             # Preserve original state for enums and free-text states
             return raw_state
 
-    def _read_measurement_value(self, entity_id: str) -> Optional[float]:
+    @staticmethod
+    def _expected_unit(measurement_key: str) -> Optional[str]:
+        """Return the unit EOS stores under a device measurement key, if it is defined."""
+        if measurement_key.endswith("-soc-factor"):
+            return "factor"
+        if measurement_key.endswith("-degc"):
+            return "degC"
+        if measurement_key.endswith("-w"):
+            return "W"
+        return None
+
+    def _read_measurement_value(
+        self, entity_id: str, expected_unit: Optional[str] = None
+    ) -> Optional[float]:
         """Read the state of an entity as a numeric measurement value.
 
         The state is converted with :meth:`_convert_entity_state`. An entity that is
@@ -610,15 +680,18 @@ class HomeAssistantAdapter(AdapterProvider):
 
         Args:
             entity_id: The Home Assistant entity ID to read.
+            expected_unit: The unit EOS stores (see :func:`convert_to_expected_unit`). The
+                reading is converted from the unit of the entity. ``None``: no conversion.
 
         Returns:
             The measurement value, or ``None`` when the entity has no state, or is
             unavailable or unknown.
 
         Raises:
-            ValueError: If the state is not numeric, e.g. ``"playing"`` or ``"on"``.
+            ValueError: If the state is not numeric, e.g. ``"playing"`` or ``"on"``, or the
+                unit of the entity cannot be converted to ``expected_unit``.
         """
-        state = self.get_entity_state(entity_id)
+        state, unit = self.get_entity_state_and_unit(entity_id)
         if not state:
             return None
         value = self._convert_entity_state(state)
@@ -627,7 +700,12 @@ class HomeAssistantAdapter(AdapterProvider):
             return None
         if isinstance(value, (bool, str)):
             raise ValueError(f"State '{state}' of entity '{entity_id}' is not a number.")
-        return value
+        if expected_unit is None:
+            return value
+        try:
+            return convert_to_expected_unit(value, unit, expected_unit)
+        except ValueError as e:
+            raise ValueError(f"Entity '{entity_id}': {e}") from e
 
     async def _update_data(self) -> None:
         stage = self.ems.stage()
@@ -701,7 +779,9 @@ class HomeAssistantAdapter(AdapterProvider):
                 if entity_id:
                     try:
                         measurement_value = await self._request(
-                            self._read_measurement_value, entity_id
+                            self._read_measurement_value,
+                            entity_id,
+                            self._expected_unit(measurement_key),
                         )
                         if measurement_value is not None:
                             await self.measurement.update_value(

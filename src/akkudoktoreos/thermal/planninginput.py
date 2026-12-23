@@ -37,11 +37,13 @@ from akkudoktoreos.devices.heatpump import (
     HeatPumpDefrostSettings,
     HeatPumpElectricalSettings,
     HeatPumpProfile,
+    describe_rated_temperatures,
     evaluate_heat_pump,
     frost_defrost_rate_per_hour,
     frost_energy_per_defrost_kwh,
     frost_physics_skip_flag,
     get_heat_pump_operating_points,
+    outside_operating_range,
 )
 from akkudoktoreos.devices.models.thermal import ThermalParams
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
@@ -201,7 +203,8 @@ def build_thermal_device(
 
     Raises:
         ValueError: For an unsupported distribution, inconsistent lengths, or a slot whose rating
-            lies outside the support of the performance map.
+            lies outside the support of the performance map. With operating points this is a slot
+            without any, unless it is blocked or outside the declared operating range.
     """
     if isinstance(distribution, AirDistributionSettings):
         if not profile.heat_pump_type.endswith("_to_air"):
@@ -268,6 +271,7 @@ def build_thermal_device(
         fixed[slot] = standby + (circulation or 0.0)
 
     # Operating table per slot.
+    blocked_slots = None if blocked is None else np.asarray(blocked, dtype=bool)
     points = np.zeros((slots, MAX_OPERATING_POINTS))
     electric = np.zeros((slots, MAX_OPERATING_POINTS))
     count = np.zeros(slots, dtype=np.int64)
@@ -281,10 +285,18 @@ def build_thermal_device(
             ),
         )
         source = None if source_series is None else float(source_series[slot])
+        rated_at = float(outdoor[slot]) if source is None else source
         if profile.operating_points:
             table = get_heat_pump_operating_points(
                 profile, record, float(delivery[slot]), source_temperature_c=source
             )
+            barred = blocked_slots is not None and bool(blocked_slots[slot])
+            if not table and not barred and not outside_operating_range(profile, rated_at):
+                raise ValueError(
+                    f"The heat pump profile has no operating point for slot {slot} "
+                    f"({rated_at:.1f} C outdoor or source, {delivery[slot]:.1f} C delivery "
+                    f"temperature). It has data for {describe_rated_temperatures(profile)}."
+                )
             if len(table) > MAX_OPERATING_POINTS:
                 raise ValueError(f"At most {MAX_OPERATING_POINTS} operating points per slot.")
             heat = [p.thermal_power_w for p in table]
@@ -305,8 +317,10 @@ def build_thermal_device(
             )
             if not rating.supported and not allow_clamped_rating:
                 raise ValueError(
-                    f"The rating of slot {slot} is outside of the support of the performance map "
-                    f"({', '.join(rating.quality_flags)})."
+                    f"The rating of slot {slot} ({rated_at:.1f} C outdoor or source, "
+                    f"{delivery[slot]:.1f} C delivery temperature) is outside of the support of "
+                    f"the performance map ({', '.join(rating.quality_flags)}). The map covers "
+                    f"{describe_rated_temperatures(profile)}."
                 )
             performance = evaluate_heat_pump(
                 profile,
@@ -383,7 +397,7 @@ def build_thermal_device(
         operating_heat_w=points,
         operating_electric_w=electric,
         operating_count=count,
-        blocked=None if blocked is None else np.asarray(blocked, dtype=bool),
+        blocked=blocked_slots,
         fixed_power_w=fixed,
         running_auxiliary_power_w=electrical.running_auxiliary_power_w or 0.0,
         startup_energy_wh=electrical.startup_energy_wh or 0.0,

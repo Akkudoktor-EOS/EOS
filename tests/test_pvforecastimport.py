@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import numpy.testing as npt
 import pytest
 
 from akkudoktoreos.core.coreabc import get_ems
+from akkudoktoreos.optimization.forecast import bounded_forecast_array
 from akkudoktoreos.prediction.pvforecastimport import PVForecastImport
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
@@ -113,3 +115,52 @@ async def test_import(provider, sample_import_1_json, start_datetime, from_file,
     )
     # Allow for some difference due to value calculation on DST change
     npt.assert_allclose(result_values, expected_values, rtol=0.001)
+
+
+class TestImportOnAnotherTimeGrid:
+    """An import replaces the values of an earlier import within its intervals."""
+
+    KEY = "pvforecast_ac_power"
+
+    async def _missing(self, provider, start):
+        values = await bounded_forecast_array(
+            provider,
+            key=self.KEY,
+            start_datetime=start,
+            end_datetime=start.add(hours=24),
+            interval=to_duration(900),
+        )
+        return int(np.isnan(values).sum())
+
+    @pytest.mark.asyncio
+    async def test_default_start_on_quarter_hours(self, provider, config_eos):
+        data = {self.KEY: [1000.0 + i for i in range(48)]}
+        config_eos.merge_settings_from_dict(
+            {
+                "pvforecast": {
+                    "pvforecastimport": {"import_file_path": None, "import_json": json.dumps(data)}
+                }
+            }
+        )
+        for clock in ("10:00", "10:15", "10:30", "10:45", "11:00"):
+            start = get_ems().set_start_datetime(
+                to_datetime(f"2026-12-21 {clock}:00"), interval_seconds=900
+            )
+            await provider.update_data(force_enable=True, force_update=True)
+            assert await self._missing(provider, start) == 0
+
+    @pytest.mark.asyncio
+    async def test_null_and_other_keys_keep_stored_values(self, provider):
+        start = to_datetime("2026-12-21 10:00:00")
+        await provider.import_from_dict(
+            {
+                "start_datetime": start,
+                "interval": "15 minutes",
+                self.KEY: [float(i) for i in range(8)],
+                "pvforecast_dc_power": [float(i) for i in range(8)],
+            }
+        )
+        await provider.import_from_dict({"start_datetime": start, self.KEY: [500.0, None]})
+        series = await provider.key_to_raw_series(self.KEY)
+        assert series.to_list() == [500.0, 4.0, 5.0, 6.0, 7.0]
+        assert len(await provider.key_to_raw_series("pvforecast_dc_power")) == 8

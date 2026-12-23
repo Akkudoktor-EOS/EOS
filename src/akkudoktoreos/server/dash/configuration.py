@@ -749,7 +749,7 @@ def _remember_update(key: str, error: Optional[str], config: Any, shown_value: s
         key (str): Name of the configuration value.
         error (Optional[str]): The error, if any.
         config (Any): The configuration after the change, if it succeeded.
-        shown_value (str): The value as it may be shown to every visitor.
+        shown_value (str): The submitted value, with secrets masked, to show if EOS rejected it.
     """
     # Mark all updates as closed
     for k in config_update_latest:
@@ -758,7 +758,8 @@ def _remember_update(key: str, error: Optional[str], config: Any, shown_value: s
     config_update_latest[key] = {
         "error": error,
         "result": config,
-        "value": shown_value,
+        # After success, the edit field follows the configuration read from EOS.
+        "value": shown_value if error is not None else "",
         "open": True,
     }
 

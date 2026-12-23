@@ -34,8 +34,8 @@ class ElecFeeFixedCommonSettings(SettingsBaseModel):
             "examples": [
                 {
                     "windows": [
-                        {"start_time": "00:00", "duration": "8 hours", "value": 0.00288},
-                        {"start_time": "08:00", "duration": "16 hours", "value": 0.0034},
+                        {"start_time": "00:00", "end_time": "08:00", "value": 0.00288},
+                        {"start_time": "08:00", "end_time": "00:00", "value": 0.0034},
                     ],
                 }
             ],
@@ -57,7 +57,7 @@ class ElecFeeFixedCommonSettings(SettingsBaseModel):
             "examples": [
                 {
                     "windows": [
-                        {"start_time": "00:00", "duration": "24 hours", "value": 19.0},
+                        {"start_time": "00:00", "end_time": "00:00", "value": 19.0},
                     ],
                 }
             ],
@@ -79,8 +79,8 @@ class ElecFeeFixedCommonSettings(SettingsBaseModel):
             "examples": [
                 {
                     "windows": [
-                        {"start_time": "00:00", "duration": "8 hours", "value": 0.00288},
-                        {"start_time": "08:00", "duration": "16 hours", "value": 0.0034},
+                        {"start_time": "00:00", "end_time": "08:00", "value": 0.00288},
+                        {"start_time": "08:00", "end_time": "00:00", "value": 0.0034},
                     ],
                 }
             ],
@@ -102,7 +102,7 @@ class ElecFeeFixedCommonSettings(SettingsBaseModel):
             "examples": [
                 {
                     "windows": [
-                        {"start_time": "00:00", "duration": "24 hours", "value": 19.0},
+                        {"start_time": "00:00", "end_time": "00:00", "value": 19.0},
                     ],
                 }
             ],

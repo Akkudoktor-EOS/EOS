@@ -3,6 +3,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
@@ -518,12 +519,13 @@ class TestUpdateVersionMain:
         via_symlink: bool,
         old_version: str,
         expected_calls: int,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         """main() regenerates the version date only if a project version file gets a new version."""
         config_file = write_file(tmp_path / "config.yaml", f'version: "{old_version}"\n')
         version_file = tmp_path / "linked-config.yaml" if via_symlink else config_file
         if via_symlink:
-            version_file.symlink_to(config_file)
+            symlink_or_skip(version_file, config_file)
         calls: list[bool] = []
         monkeypatch.setattr(
             update_version, "DEFAULT_VERSION_FILES", [version_file] if is_version_file else []

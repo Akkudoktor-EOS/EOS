@@ -23,6 +23,7 @@ from typing import (
     cast,
 )
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 import pandas as pd
 import psutil
@@ -53,6 +54,7 @@ from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, ca
 from akkudoktoreos.core.coreabc import (
     config_initialized,
     get_config,
+    get_database,
     get_ems,
     get_measurement,
     get_prediction,
@@ -62,8 +64,13 @@ from akkudoktoreos.core.coreabc import (
 from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
 from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
+from akkudoktoreos.core.emsdiagnostics import load_report, report_id_of
 from akkudoktoreos.core.emsettings import EnergyManagementMode
-from akkudoktoreos.core.logging import logging_track_config, read_file_log
+from akkudoktoreos.core.logging import (
+    logging_track_config,
+    read_file_log,
+    uvicorn_log_config,
+)
 from akkudoktoreos.core.pydantic import (
     BaseModel,
     PydanticBaseModel,
@@ -160,10 +167,23 @@ from akkudoktoreos.utils.datetimeutil import (
 
 
 async def save_eos_state() -> None:
-    """Save EOS state."""
-    await get_prediction().save()
-    await get_measurement().save()
-    cache_save()  # keep last
+    """Attempt to save EOS state before shutdown or restart.
+
+    Includes configuration changes the periodic autosave has not saved yet.
+    """
+    try:
+        autosave_config()
+    except Exception:
+        # The remaining state must be saved nevertheless.
+        logger.exception("Cannot save the configuration")
+    try:
+        await save_eos_database()
+    except Exception:
+        logger.exception("Could not save EOS database state before shutdown or restart")
+    try:
+        cache_save()  # keep last
+    except OSError:
+        logger.exception("Could not save EOS cache before shutdown or restart")
 
 
 async def load_eos_state() -> None:
@@ -190,9 +210,12 @@ def terminate_eos() -> None:
 
 
 async def save_eos_database() -> None:
-    """Save EOS database."""
+    """Save prediction and measurement records, then flush the active database."""
     await get_prediction().save()
     await get_measurement().save()
+    database = get_database()
+    if database.is_open:
+        await database.flush()
 
 
 async def compact_eos_database() -> None:
@@ -214,7 +237,7 @@ async def server_shutdown_task() -> None:
     """One-shot task for shutting down the EOS server.
 
     This coroutine performs the following actions:
-    1. Ensures the EOS state is saved by calling the save_eos_state function.
+    1. Attempts to save the EOS state and logs storage failures before continuing.
     2. Waits for 5 seconds to allow the EOS server to complete any ongoing tasks.
     3. Stops the EOSdash subprocess that EOS started.
     4. Gracefully shuts down the current process by sending the appropriate signal.
@@ -2076,7 +2099,15 @@ async def fastapi_prediction_import_provider(
             title="Prediction import failed",
             detail=f"Provider '{provider_id}' does not support data imports.",
         )
-    await provider.import_from_json(json_str=json_str)
+    try:
+        await provider.import_from_json(json_str=json_str)
+    except (TypeError, ValueError, NotImplementedError) as e:
+        # The message of a parser error repeats the whole data, its cause does not.
+        raise EOSProblem(
+            status=400,
+            title="Prediction import failed",
+            detail=str(e.__cause__ or e),
+        ) from e
     provider.update_datetime = to_datetime(in_timezone=_location_timezone())
 
     return Response()
@@ -2104,7 +2135,9 @@ async def fastapi_prediction_update(
             force_enable=force_enable,
         )
     except PredictionUpdateError as e:
-        raise EOSProblem(status=503, title="Prediction update failed", detail=str(e)) from e
+        raise EOSProblem(
+            status=503, title="Prediction update failed", detail=str(e), cause=e
+        ) from e
 
     return Response()
 
@@ -2362,6 +2395,30 @@ def fastapi_energy_management_thermal_plan_get() -> list[ThermalPlan]:
     return get_ems().thermal_plans()
 
 
+@app.get("/v1/energy-management/reports/{report_id}", tags=["energy-management"])
+def fastapi_energy_management_report_get(report_id: UUID, download: bool = False) -> Response:
+    """Review a local EMS failure report or download it for manual sharing."""
+    try:
+        content = load_report(get_config().general.data_output_path, report_id)
+    except FileNotFoundError as exc:
+        raise EOSProblem(status=404, title="Report unavailable", detail=str(report_id)) from exc
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{report_id}.json"'
+    return Response(content, media_type="application/json", headers=headers)
+
+
+def _planning_error(exc: ValueError, *, status: int, title: str) -> EOSProblem:
+    report_id = report_id_of(exc)
+    return EOSProblem(
+        status=status,
+        title=title,
+        detail=str(exc),
+        cause=None if report_id is None else exc,
+        report_id=report_id,
+    )
+
+
 @app.post("/v1/energy-management/run", tags=["energy-management"])
 async def fastapi_energy_management_run_post(
     request: Request,
@@ -2387,7 +2444,7 @@ async def fastapi_energy_management_run_post(
             changed_devices=parameters.changed_devices,
         )
     except ValueError as exc:
-        raise EOSProblem(status=422, title="Planning failed", detail=str(exc)) from exc
+        raise _planning_error(exc, status=422, title="Planning failed") from exc
     plan = get_ems().plan()
     if solution is None or plan is None:
         raise EOSProblem(
@@ -2740,7 +2797,7 @@ async def fastapi_optimize_config(
             detail=f"{exc} Use /v1/energy-management/run.",
         ) from exc
     except ValueError as exc:
-        raise EOSProblem(status=503, title="Optimization failed", detail=str(exc)) from exc
+        raise _planning_error(exc, status=503, title="Optimization failed") from exc
     if not responses:
         raise EOSProblem(
             status=503,
@@ -3068,6 +3125,7 @@ def run_eos() -> None:
             host=str(config_eos.server.host),
             port=config_eos.server.port,
             log_level=uv_log_level,
+            log_config=uvicorn_log_config(uv_log_level),
             access_log=True,  # Fix server access logging to True
             reload=bool(config_eos.server.reload),
             proxy_headers=True,

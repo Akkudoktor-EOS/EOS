@@ -10,12 +10,15 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, AsyncIterator, Optional, Type, cast
+from typing import Any, AsyncIterator, Literal, Optional, Type, cast
+from unittest.mock import Mock, call
 
+import lmdb
 import pytest
 import pytest_asyncio
 from pydantic import Field
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core.coreabc import get_database
 from akkudoktoreos.core.dataabc import DataProvider, DataRecord, DataSequence
 from akkudoktoreos.core.database import Database, LMDBDatabase, SQLiteDatabase
@@ -481,6 +484,85 @@ class TestDatabase:
 
 class TestLMDBDatabase:
     """LMDB-specific tests."""
+
+    def test_compaction_aborts_if_close_fails(
+        self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed close leaves the live database available for subsequent writes."""
+        backend = LMDBDatabase(map_size=8 * 1024**2)
+        backend.open()
+        try:
+            backend.save_records([(b"before", b"sample")])
+            with monkeypatch.context() as patch:
+                patch.setattr(backend, "close", Mock(side_effect=lmdb.DiskError("disk unavailable")))
+                with pytest.raises(lmdb.DiskError, match="disk unavailable"):
+                    backend.compact()
+            assert backend.is_open
+            backend.save_records([(b"after", b"sample")])
+        finally:
+            backend.close()
+
+        backend.open()
+        try:
+            assert dict(backend.iterate_records()) == {b"before": b"sample", b"after": b"sample"}
+        finally:
+            backend.close()
+
+    @pytest.mark.parametrize("operation", ["flush", "close"])
+    def test_failed_sync_keeps_environment_open_for_retry(
+        self,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        operation: Literal["flush", "close"],
+    ) -> None:
+        """A failed disk sync propagates and leaves pending writes available for retry."""
+        environment = Mock(spec=lmdb.Environment)
+        environment.sync.side_effect = [lmdb.DiskError("disk unavailable"), None]
+        monkeypatch.setattr(lmdb, "open", Mock(return_value=environment))
+        backend = LMDBDatabase()
+        backend.open()
+        run_operation = getattr(backend, operation)
+
+        try:
+            with pytest.raises(lmdb.DiskError, match="disk unavailable"):
+                run_operation()
+
+            assert backend.is_open
+            environment.close.assert_not_called()
+
+            run_operation()
+
+            assert environment.sync.call_args_list == [call(force=True), call(force=True)]
+            if operation == "close":
+                environment.close.assert_called_once_with()
+                assert not backend.is_open
+            else:
+                environment.close.assert_not_called()
+                assert backend.is_open
+        finally:
+            environment.sync.side_effect = None
+            backend.close()
+
+    def test_flush_persists_records_without_backend_close(self, config_eos: ConfigEOS) -> None:
+        """A flush persists pending records independently of shutdown."""
+        backend = LMDBDatabase(map_size=8 * 1024**2)
+        backend.open(namespace="measurements")
+        environment = backend.env
+        assert environment is not None
+        records = [(b"key", b"sample")]
+        try:
+            backend.save_records(records)
+            backend.flush()
+        finally:
+            # Bypass the backend's shutdown flush to exercise only the explicit flush.
+            environment.close()
+
+        reopened = LMDBDatabase(map_size=8 * 1024**2)
+        reopened.open(namespace="measurements")
+        try:
+            assert list(reopened.iterate_records()) == records
+        finally:
+            reopened.close()
 
     @pytest.mark.asyncio
     async def test_lmdb_compact(self, config_eos):
