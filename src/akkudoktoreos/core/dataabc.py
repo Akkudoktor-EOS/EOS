@@ -1939,6 +1939,20 @@ class DataImportMixin(StartMixin):
         @property
         def record_keys_writable(self) -> list[str]: ...
 
+    async def _drop_superseded_values(
+        self, key: str, start_datetimes: list[DateTime], interval: Duration
+    ) -> None:
+        """Remove stored values that imported interval values replace.
+
+        Called before the values of ``key`` are stored. Does nothing by default, as imported
+        data such as meter readings add to the stored values.
+
+        Args:
+            key: Key of the imported values.
+            start_datetimes: Interval starts of the imported values.
+            interval: Length of each interval.
+        """
+
     async def _import_from_dict(
         self,
         import_data: dict,
@@ -2025,13 +2039,18 @@ class DataImportMixin(StartMixin):
                 values = import_data[key]
 
                 # Update values, skipping any None/NaN
+                updates = []
                 for value_index, value_db_datetime in enumerate(
                     self.db_generate_timestamps(start_timestamp, values_count, interval)  # type: ignore[attr-defined]
                 ):
                     value = values[value_index]
-                    value_datetime = DatabaseTimestamp.to_datetime(value_db_datetime)
                     if value is not None and not pd.isna(value):
-                        await self._update_value(value_datetime, key, value)  # type: ignore
+                        updates.append((DatabaseTimestamp.to_datetime(value_db_datetime), value))
+                await self._drop_superseded_values(
+                    key, [value_datetime for value_datetime, _ in updates], interval
+                )
+                for value_datetime, value in updates:
+                    await self._update_value(value_datetime, key, value)  # type: ignore
 
             except (IndexError, TypeError) as e:
                 raise ValueError(f"Error processing values for key '{key}': {e}")

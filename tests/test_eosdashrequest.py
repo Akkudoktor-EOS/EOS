@@ -1,6 +1,7 @@
 """Requests to the EOSdash application in this process, without servers."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -187,10 +188,12 @@ class TestConfigExport:
         assert "Can not export" in self.export(tag)
         assert set(directory.parent.rglob("*")) == before
 
-    def test_symbolic_links_are_refused(self, directory: Path) -> None:
+    def test_symbolic_links_are_refused(
+        self, directory: Path, symlink_or_skip: Callable[[Path, Path], None]
+    ) -> None:
         target = directory.parent / "target.json"
         target.write_text("{}")
-        (directory / "eos_config_link.json").symlink_to(target)
+        symlink_or_skip(directory / "eos_config_link.json", target)
         assert "Can not export" in self.export("link")
         assert target.read_text() == "{}"
 

@@ -335,6 +335,18 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
         else:
             needs_update = True
 
+        if (
+            needs_update
+            and not force_update
+            and self.highest_orig_datetime
+            and self._requests_paused()
+        ):
+            logger.info(
+                "ElecPriceEnergyCharts: the source did not answer, next request not before {}",
+                self._request_paused_until,
+            )
+            needs_update = False
+
         if needs_update:
             logger.info(
                 "Update ElecPriceEnergyCharts is needed, last in history: {}, "
@@ -345,6 +357,7 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
             )
 
             # Get Energy-Charts electricity price data
+            self._request_paused_until = None
             try:
                 energy_charts_data = await self._fetch_forecast(
                     start_date=to_datetime(start_datetime, as_string="YYYY-MM-DD"),
@@ -366,6 +379,7 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
             except Exception as exc:
                 if self.highest_orig_datetime is None:
                     raise
+                self._pause_requests(exc)
                 logger.warning(
                     "Energy-Charts electricity price update failed ({}); keeping "
                     "existing history until {} and extrapolating the remaining "
