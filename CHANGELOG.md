@@ -162,6 +162,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   block other requests while they extrapolate, nor does `ElecPriceResidualLoad` on its first run.
 - **Residual-load model during the monthly training.** The model of the previous month stays in use
   until the new one is complete.
+- **Electricity prices with gaps from Energy-Charts.** Slots without a published price are left
+  out, so one day without prices no longer stops the whole update and the planning. Seen for the
+  bidding zone `HR`
+  ([#1829](https://github.com/Akkudoktor-EOS/EOS/issues/1829)).
 
 - **Imported times without an offset.** Times in the import files and in `import_json` of the
   import providers are local times of the location, as with the import endpoints. Before, they
