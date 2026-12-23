@@ -1053,6 +1053,8 @@
   "Exported to '{export_to_file_path}' on '{eosdash_hostname}'": "Nach „{export_to_file_path}“ auf „{eosdash_hostname}“ exportiert",
   "Can not export actual config to '{export_to_file_path}' on '{eosdash_hostname}': {e}": "Export nach „{export_to_file_path}“ auf „{eosdash_hostname}“ fehlgeschlagen: {e}",
   "Can not export actual config to '{export_to_file_path}' on '{eosdash_hostname}': {e}, {detail}": "Export nach „{export_to_file_path}“ auf „{eosdash_hostname}“ fehlgeschlagen: {e}, {detail}",
+  "Settings that are not in the file stay as they are, e.g. devices added since the export. Passwords and tokens are not part of an export, enter them again on a new system.": "Einstellungen, die nicht in der Datei stehen, bleiben unverändert, z. B. nach dem Export angelegte Geräte. Passwörter und Tokens sind nicht Teil eines Exports; gib sie auf einem neuen System erneut ein.",
+  "A profile '{target}' already exists. Choose another name, or edit that profile.": "Ein Profil „{target}“ gibt es bereits. Wähle einen anderen Namen oder bearbeite dieses Profil.",
   "Config imported from '{import_file_path}' on '{eosdash_hostname}'": "Konfiguration aus „{import_file_path}“ auf „{eosdash_hostname}“ importiert",
   "Can not import config from '{import_file_name}' on '{eosdash_hostname}' {e}": "Import aus „{import_file_name}“ auf „{eosdash_hostname}“ fehlgeschlagen: {e}",
   "Can not import config from '{import_file_name}' on '{eosdash_hostname}' {e}, {detail}": "Import aus „{import_file_name}“ auf „{eosdash_hostname}“ fehlgeschlagen: {e}, {detail}",
