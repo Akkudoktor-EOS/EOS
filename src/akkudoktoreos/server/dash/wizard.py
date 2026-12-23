@@ -33,7 +33,11 @@ from monsterui.franken import (
 )
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.config.readiness import ConfigReadiness
+from akkudoktoreos.config.readiness import (
+    PLANE_REQUIREMENTS,
+    PV_PLANES,
+    ConfigReadiness,
+)
 from akkudoktoreos.server.dash.components import (
     Badge,
     ConfigButton,
@@ -242,6 +246,8 @@ The most important settings of a plane:
 
 - `peakpower` - nominal power of the modules of the plane in kW. **Peak power from modules**
   below the planes calculates it from the number of modules and the Wp of one module.
+  `PVForecastPVLib` does not use it: there, set `module_model`, `modules_per_string` and
+  `strings_per_inverter` instead.
 - `surface_azimuth` - orientation, clockwise from north: north = 0, east = 90, south = 180,
   west = 270.
 - `surface_tilt` - tilt from the horizontal in degrees: 0 is flat, 90 is vertical.
@@ -870,23 +876,40 @@ def set_peakpower_from_modules(eos_host: str, eos_port: Union[str, int], data: d
     Args:
         eos_host (str): The hostname of the EOS server.
         eos_port (Union[str, int]): The port of the EOS server.
-        data (dict): Request data with the index of the plane in ``plane``, the number of
-            modules in ``modules`` and the Wp of one module in ``module_power``.
+        data (dict): Request data with the index of the plane in ``plane``, the planes as the form
+            showed them as JSON text in ``shown``, the number of modules in ``modules`` and the
+            Wp of one module in ``module_power``.
 
     Returns:
         A success or an error message.
     """
     try:
-        plane = int(str(data.get("plane")))
         peakpower = peakpower_from_modules(data.get("modules"), data.get("module_power"))
     except ValueError as e:
         return Error(str(e))
-    key = f"pvforecast.planes.{plane}.peakpower"
-    config_update(eos_host, eos_port, {"key": key, "value": json.dumps(peakpower)})
-    error = config_update_latest.get(key, {}).get("error")
+    index = str(data.get("plane"))
+    try:
+        shown = json.loads(data["shown"])[int(index)]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return Error(tr("Select a plane."))
+    # EOS adds planes up to an index that does not exist, so the plane has to be the one shown.
+    config_entry_change(
+        eos_host,
+        eos_port,
+        {
+            "key": PV_PLANES,
+            "action": "change_entry",
+            "entry_key": index,
+            "entry": json.dumps(shown),
+            "change": json.dumps({"peakpower": peakpower}),
+        },
+    )
+    error = config_update_latest[PV_PLANES]["error"]
     if error:
         return Error(str(error))
-    return Success(tr("Set {key} to {value} kW.", key=key, value=peakpower))
+    return Success(
+        tr("Set {key} to {value} kW.", key=f"{PV_PLANES}.{index}.peakpower", value=peakpower)
+    )
 
 
 def location_search(
@@ -1091,7 +1114,7 @@ def _todo_list(step: WizardStep, readiness: Optional[ConfigReadiness]) -> Any:
 
 def PeakpowerHelper(config_details: dict[str, dict], status: Any = None) -> Card:
     """Card that sets the peak power of a plane from its modules."""
-    planes = config_value(config_details, "pvforecast.planes") or []
+    planes = config_value(config_details, PV_PLANES) or []
     if not planes:
         return Card(
             P(
@@ -1119,6 +1142,7 @@ def PeakpowerHelper(config_details: dict[str, dict], status: Any = None) -> Card
         ),
         Form(
             Input(value="peakpower_from_modules", type="hidden", name="action"),
+            Input(value=json.dumps(planes), type="hidden", name="shown"),
             DivHStacked(
                 Select(
                     *options,
@@ -1147,6 +1171,8 @@ def PeakpowerHelper(config_details: dict[str, dict], status: Any = None) -> Card
                 ConfigButton(tr("Set peakpower"), type="submit", id="wizard-peakpower-set"),
                 cls="gap-2",
             ),
+            # FastHTML can drop multipart fields when Ingress forwards a request without a length.
+            enctype="application/x-www-form-urlencoded",
             hx_post=request_url_for(WIZARD_PATH),
             hx_target="#page-content",
             hx_swap="innerHTML",
@@ -1299,7 +1325,9 @@ def _wizard(eos_host: str, eos_port: Union[str, int], data: dict) -> Div:
         card = config_card(config_details[name], config_details)
         if card is not None:
             content.append(card)
-        if name == "pvforecast.planes":
+        if name == PV_PLANES and "peakpower" in PLANE_REQUIREMENTS.get(
+            config_value(config_details, "pvforecast.provider"), ("peakpower",)
+        ):
             content.append(PeakpowerHelper(config_details, peakpower_status))
 
     if step is WIZARD_STEPS[-1]:

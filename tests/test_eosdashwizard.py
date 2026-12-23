@@ -815,13 +815,17 @@ class TestPeakpowerHelper:
 
     @pytest.fixture
     def eos(self, monkeypatch, config) -> dict[str, list]:
-        """Replace the access to the EOS server; records the updates."""
-        calls: dict[str, list] = {"update": []}
+        """Replace the access to the EOS server; records the changes."""
+        calls: dict[str, list] = {"change": []}
+
+        def change(eos_host, eos_port, data):
+            calls["change"].append(data)
+            wizard.config_update_latest[data["key"]] = {"error": None, "value": "", "open": True}
+
         monkeypatch.setattr(wizard, "get_config", lambda eos_host, eos_port: config)
         monkeypatch.setattr(wizard, "get_readiness", lambda eos_host, eos_port: None)
-        monkeypatch.setattr(
-            wizard, "config_update", lambda eos_host, eos_port, data: calls["update"].append(data)
-        )
+        monkeypatch.setattr(wizard, "config_entry_change", change)
+        monkeypatch.delitem(wizard.config_update_latest, "pvforecast.planes", raising=False)
         return calls
 
     def test_shown_with_the_planes(self, eos, config):
@@ -849,19 +853,26 @@ class TestPeakpowerHelper:
         html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
         assert 'id="wizard-peakpower-set"' not in html
 
-    def test_sets_the_peakpower(self, eos, config):
+    def test_not_shown_for_a_provider_without_peakpower(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastPVLib"
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        assert "pvforecast.planes" in html
+        assert 'id="wizard-peakpower-set"' not in html
+
+    def test_form_through_ingress(self, eos, config):
+        """Send the form without multipart encoding, like the location search."""
         config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
-        config["pvforecast"]["planes"] = [{"name": "West"}, {"name": "East"}]
-        data = {
-            "wizard_step": "pv",
-            "action": "peakpower_from_modules",
-            "plane": "1",
-            "modules": "3",
-            "module_power": "500",
-        }
-        html = to_xml(Wizard("localhost", 8503, data))
-        assert eos["update"] == [{"key": "pvforecast.planes.1.peakpower", "value": "1.5"}]
-        assert "Set pvforecast.planes.1.peakpower to 1.5 kW." in html
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        button = BeautifulSoup(html, "html.parser").select_one("#wizard-peakpower-set")
+        assert button is not None
+        form = button.find_parent("form")
+        assert form is not None
+        assert form["enctype"] == "application/x-www-form-urlencoded"
+        wizard_page = form.find_parent(id="wizard")
+        assert wizard_page is not None
+        assert json.loads(str(wizard_page["hx-vals"]))["wizard_step"] == "pv"
 
     def test_invalid_input_sets_nothing(self, eos, config):
         config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
@@ -870,11 +881,12 @@ class TestPeakpowerHelper:
             "wizard_step": "pv",
             "action": "peakpower_from_modules",
             "plane": "0",
+            "shown": '[{"name": "West"}]',
             "modules": "0",
             "module_power": "500",
         }
         html = to_xml(Wizard("localhost", 8503, data))
-        assert eos["update"] == []
+        assert eos["change"] == []
         assert "at least 1" in html
 
     def test_texts_in_german(self, eos, config):
@@ -885,6 +897,7 @@ class TestPeakpowerHelper:
             "wizard_language": "de",
             "action": "peakpower_from_modules",
             "plane": "0",
+            "shown": '[{"name": "West"}]',
             "modules": "1",
             "module_power": "500",
         }
@@ -892,18 +905,18 @@ class TestPeakpowerHelper:
         assert "Leistung aus den Modulen" in html
         assert "pvforecast.planes.0.peakpower auf 0.5 kW gesetzt." in html
 
-    def test_rejected_value_is_shown_as_error(self, eos, config, monkeypatch):
+    @pytest.mark.parametrize("shown", ["", "[]", "no json"])
+    def test_a_form_without_the_plane_sets_nothing(self, eos, config, shown):
         config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
         config["pvforecast"]["planes"] = [{"name": "West"}]
-        key = "pvforecast.planes.3.peakpower"
-        monkeypatch.setitem(wizard.config_update_latest, key, {"error": "rejected-by-test"})
         data = {
             "wizard_step": "pv",
             "action": "peakpower_from_modules",
-            "plane": "3",
-            "modules": "2",
+            "plane": "0",
+            "shown": shown,
+            "modules": "3",
             "module_power": "500",
         }
         html = to_xml(Wizard("localhost", 8503, data))
-        assert "rejected-by-test" in html
-        assert "Set pvforecast.planes.3.peakpower" not in html
+        assert eos["change"] == []
+        assert "Select a plane." in html
