@@ -1,6 +1,7 @@
 """Requests to the EOSdash application in this process, without servers."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -187,10 +188,12 @@ class TestConfigExport:
         assert "Can not export" in self.export(tag)
         assert set(directory.parent.rglob("*")) == before
 
-    def test_symbolic_links_are_refused(self, directory: Path) -> None:
+    def test_symbolic_links_are_refused(
+        self, directory: Path, symlink_or_skip: Callable[[Path, Path], None]
+    ) -> None:
         target = directory.parent / "target.json"
         target.write_text("{}")
-        (directory / "eos_config_link.json").symlink_to(target)
+        symlink_or_skip(directory / "eos_config_link.json", target)
         assert "Can not export" in self.export("link")
         assert target.read_text() == "{}"
 
@@ -202,7 +205,7 @@ class TestSubmittedSecrets:
 
     @pytest.mark.parametrize("status", [200, 400])
     @pytest.mark.parametrize(
-        "key, value, remembered",
+        "key, value, remembered_on_error",
         [
             ("elecprice.tibber.access_token", SECRET, "***"),
             ("elecprice.tibber", json.dumps({"access_token": SECRET, "x": 1}), '"x": 1'),
@@ -216,7 +219,7 @@ class TestSubmittedSecrets:
         status: int,
         key: str,
         value: str,
-        remembered: str,
+        remembered_on_error: str,
     ) -> None:
         sent: list[Any] = []
 
@@ -234,7 +237,10 @@ class TestSubmittedSecrets:
         configuration.config_update("localhost", 8503, {"key": key, "value": value})
 
         latest = configuration.config_update_latest[key]
-        assert remembered in str(latest["value"])
+        if status == 200:
+            assert latest["value"] == ""
+        else:
+            assert remembered_on_error in str(latest["value"])
         assert (latest["error"] is None) == (status == 200)
         if self.SECRET in value:
             assert self.SECRET in str(sent)

@@ -1,15 +1,22 @@
 """Tests for the shared EOSdash components."""
 
+import json
+from collections.abc import Callable
+
 import pytest
 from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
+from monsterui.franken import Grid
 
 from akkudoktoreos.server.dash.components import (
     STATUS_TONES,
+    ConfigCard,
     Error,
     Info,
     Success,
     UpdateError,
+    make_config_update_list_form,
+    make_config_update_map_form,
     make_config_update_time_windows_windows_form,
     make_config_update_value_form,
 )
@@ -25,7 +32,7 @@ class TestConfigUpdateValueForm:
             ('"OpenMeteo"', "OpenMeteo"),
             ("OpenMeteo", "OpenMeteo"),
             ("UnknownProvider", ""),
-            ("null", ""),
+            ("null", "None"),
         ],
     )
     def test_selected_option(self, value: str, selected: str) -> None:
@@ -36,9 +43,49 @@ class TestConfigUpdateValueForm:
         assert options[0].has_attr("disabled") == (selected == "")
 
     def test_literal_null_option(self) -> None:
-        form = make_config_update_value_form(["loadforecast_power_w", "null"])
+        form = make_config_update_value_form(["loadforecast_power_w", "None", "null"])
         page = BeautifulSoup(to_xml(form("load.example", "null")), "html.parser")
         assert [option["value"] for option in page.select("option[selected]")] == ["null"]
+
+
+class TestConfigCard:
+    """The card of a configuration value whose last edit EOS rejected."""
+
+    @pytest.mark.parametrize("rejected", ["foo", '["foo"]'])
+    @pytest.mark.parametrize(
+        ("form", "value"),
+        [
+            (make_config_update_list_form(["A", "B"]), '["A"]'),
+            (make_config_update_map_form(), '{"a": "A"}'),
+            (make_config_update_time_windows_windows_form(), '[{"start_time": "08:00"}]'),
+        ],
+        ids=["list", "map", "time_windows"],
+    )
+    def test_rejected_edit_keeps_the_current_value_in_the_editor(
+        self, form: Callable[[str, str], Grid], value: str, rejected: str
+    ) -> None:
+        """The editor builds on the current value. The text field keeps the rejected input."""
+        card = ConfigCard(
+            config_name="test.setting",
+            config_type="test",
+            read_only="rw",
+            value=value,
+            default="null",
+            description="",
+            deprecated=None,
+            scope=None,
+            update_error="Can not set test.setting",
+            update_value=rejected,
+            update_open=True,
+            update_form_factory=form,
+        )
+        page = BeautifulSoup(to_xml(card), "html.parser")
+        editor_buttons = page.select("button[hx-vals*='shown:']")
+        assert editor_buttons
+        assert all(f"shown: {json.dumps(value)}" in str(b["hx-vals"]) for b in editor_buttons)
+        field = page.select_one("#test-setting-update-form input[type='text']")
+        assert field is not None
+        assert field["value"] == rejected
 
 
 class TestTimeWindowLanguage:

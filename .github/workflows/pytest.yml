@@ -19,6 +19,11 @@ on:
 #                the single test job ran the docs and Docker tests as well.
 # The Sphinx build ('docs') and the Docker checks ('docker') have their own jobs below.
 
+# A new commit in a pull request ends the run of the one before. Runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Line coverage through sys.monitoring instead of the default sys.settrace
   # tracer: the report stays the same, the tracing overhead mostly goes away.

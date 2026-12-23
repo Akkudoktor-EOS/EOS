@@ -30,7 +30,9 @@ The configuration cards are the same as on the **Config** page of EOSdash:
 
 - Click a card to open it. It shows the description, the type and the default of the setting.
 - Type the new value into the **update** field and press Enter, or choose a value and press **Set**.
-  EOS checks the value. If EOS rejects it, the card shows why.
+  EOS checks the value. If EOS rejects it, the card shows why so you can correct the entry.
+  After a successful edit, the field shows the value read from EOS. Reopen the step or the
+  **Config** page to see changes made through the server API.
 
 The list at the top shows all steps. A check mark means EOS has what it needs from the step, a
 warning sign means something is left to do. Click a step to go there directly, or use **Back** and
