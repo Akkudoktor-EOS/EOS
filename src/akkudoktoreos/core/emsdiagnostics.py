@@ -19,7 +19,7 @@ from akkudoktoreos.config.configabc import OHMRAKEL42_ALGORITHM_NAME
 from akkudoktoreos.core.emsettings import EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.core.version import __version__
-from akkudoktoreos.optimization.request.grid import ForecastCoverage
+from akkudoktoreos.optimization.forecast import ForecastCoverage
 from akkudoktoreos.server.rest.secrets import redact
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
 

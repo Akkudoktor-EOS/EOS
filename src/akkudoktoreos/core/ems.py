@@ -31,8 +31,8 @@ from akkudoktoreos.core.emsettings import (
 from akkudoktoreos.core.emsettings import EnergyManagementStage as EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.settings.batteryresolution import BatteryResolutionError
+from akkudoktoreos.optimization.forecast import ForecastCoverageError
 from akkudoktoreos.optimization.optimization import OptimizationSolution
-from akkudoktoreos.optimization.request.grid import ForecastCoverageError
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime

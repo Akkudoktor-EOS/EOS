@@ -1,11 +1,46 @@
-"""Read forecast interval averages without filling gaps or extrapolating the tail."""
+"""Forecast coverage and reading interval averages without filling gaps."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from akkudoktoreos.utils.datetimeutil import DateTime, Duration
+
+
+@dataclass(frozen=True)
+class ForecastCoverageWindow:
+    """Requested slots and valid counts per series in one forecast window."""
+
+    requested_slots: int
+    pv: int
+    load: int
+    import_price: int
+    feed_in_tariff: int
+
+
+@dataclass(frozen=True)
+class ForecastCoverage:
+    """Coverage of the control horizon and the requested forecast tail."""
+
+    control: ForecastCoverageWindow
+    tail: ForecastCoverageWindow
+
+
+class ForecastCoverageError(ValueError):
+    """Unusable forecasts within the control horizon."""
+
+    def __init__(self, message: str, count_coverage: Callable[[], ForecastCoverage]) -> None:
+        super().__init__(message)
+        self._count_coverage = count_coverage
+
+    @cached_property
+    def coverage(self) -> ForecastCoverage:
+        """Count coverage when requested by diagnostics."""
+        return self._count_coverage()
 
 
 async def bounded_forecast_array(

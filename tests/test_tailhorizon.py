@@ -30,7 +30,11 @@ from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.settings.homeappliancesettings import (
     HomeApplianceCommonSettings,
 )
-from akkudoktoreos.optimization.forecast import bounded_forecast_array
+from akkudoktoreos.optimization.forecast import (
+    ForecastCoverageError,
+    ForecastCoverageWindow,
+    bounded_forecast_array,
+)
 from akkudoktoreos.optimization.kernel import (
     GridConnection,
     Plan,
@@ -44,8 +48,6 @@ from akkudoktoreos.optimization.objective import (
 )
 from akkudoktoreos.optimization.planner import run_planning
 from akkudoktoreos.optimization.request.grid import (
-    ForecastCoverageError,
-    ForecastCoverageWindow,
     Forecasts,
     build_time_grid,
     slice_forecasts,

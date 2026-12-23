@@ -8,16 +8,19 @@ horizon are an error; a tail that is not completely covered is shortened to the 
 """
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cached_property
 from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
 from loguru import logger
 
-from akkudoktoreos.optimization.forecast import bounded_forecast_array
+from akkudoktoreos.optimization.forecast import (
+    ForecastCoverage,
+    ForecastCoverageError,
+    ForecastCoverageWindow,
+    bounded_forecast_array,
+)
 from akkudoktoreos.utils.datetimeutil import DateTime, to_duration
 
 
@@ -195,38 +198,6 @@ async def read_series(
     return values
 
 
-@dataclass(frozen=True)
-class ForecastCoverageWindow:
-    """Requested slots and valid counts per series in one forecast window."""
-
-    requested_slots: int
-    pv: int
-    load: int
-    import_price: int
-    feed_in_tariff: int
-
-
-@dataclass(frozen=True)
-class ForecastCoverage:
-    """Coverage of the control horizon and the requested forecast tail."""
-
-    control: ForecastCoverageWindow
-    tail: ForecastCoverageWindow
-
-
-class ForecastCoverageError(ValueError):
-    """Unusable forecasts within the control horizon."""
-
-    def __init__(self, message: str, count_coverage: Callable[[], ForecastCoverage]) -> None:
-        super().__init__(message)
-        self._count_coverage = count_coverage
-
-    @cached_property
-    def coverage(self) -> ForecastCoverage:
-        """Count coverage when requested by diagnostics."""
-        return self._count_coverage()
-
-
 def _valid_forecast_slots(values: np.ndarray, nonnegative: bool) -> np.ndarray:
     values = np.asarray(values, dtype=float)
     valid = np.isfinite(values)
@@ -260,13 +231,18 @@ def slice_forecasts(
     first = grid.first
     last = first + grid.control_slots
     stop = last + grid.requested_tail_slots
-    original = (pv, load, prices, tariffs)
+    forecast_series = (
+        ("load", load, True),
+        ("pv", pv, True),
+        ("import price", prices, False),
+        ("feed-in tariff", tariffs, False),
+    )
 
     def coverage(start: int, end: int) -> ForecastCoverageWindow:
         # Common-length slicing would hide valid slots in the longer series.
-        pv_valid, load_valid, price_valid, tariff_valid = (
+        load_valid, pv_valid, price_valid, tariff_valid = (
             int(np.count_nonzero(_valid_forecast_slots(values[start:end], nonnegative)))
-            for values, nonnegative in zip(original, (True, True, False, False))
+            for _, values, nonnegative in forecast_series
         )
         return ForecastCoverageWindow(
             requested_slots=end - start,
@@ -282,16 +258,11 @@ def slice_forecasts(
             lambda: ForecastCoverage(control=coverage(first, last), tail=coverage(last, stop)),
         )
 
-    limiting = tuple(
-        name
-        for name, values, nonnegative in (
-            ("load", load, True),
-            ("pv", pv, True),
-            ("import price", prices, False),
-            ("feed-in tariff", tariffs, False),
-        )
-        if finite_prefix(values, first, stop, nonnegative=nonnegative) < stop
+    prefix_ends = tuple(
+        (name, finite_prefix(values, first, stop, nonnegative=nonnegative))
+        for name, values, nonnegative in forecast_series
     )
+    limiting = tuple(name for name, end in prefix_ends if end < stop)
     length = min(len(pv), len(load), len(prices), len(tariffs))
     if not length:
         raise coverage_error("Forecast series must be nonempty.")
@@ -318,11 +289,8 @@ def slice_forecasts(
     if any(value < 0 for values in (pv, load) for value in values[first:last]):
         raise coverage_error("PV and load energy must be nonnegative.")
     requested = grid.control_slots + grid.requested_tail_slots
-    available = requested
-    for values, nonnegative in ((load, True), (pv, True), (prices, False), (tariffs, False)):
-        available = min(
-            available, finite_prefix(values, first, stop, nonnegative=nonnegative) - first
-        )
+    # The shortest original prefix already accounts for the common-length cut.
+    available = min(end for _, end in prefix_ends) - first
     tail = max(0, available - grid.control_slots)
     if available < requested:
         logger.warning(
