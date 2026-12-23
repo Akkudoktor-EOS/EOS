@@ -10164,7 +10164,7 @@
             "title": "Import Json",
             "description": "JSON string, dictionary of feed in tariff forecast value lists.",
             "examples": [
-              "{\"fead_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
+              "{\"feed_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
             ]
           }
         },

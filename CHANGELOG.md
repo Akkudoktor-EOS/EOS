@@ -160,6 +160,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Residual-load model during the monthly training.** The model of the previous month stays in use
   until the new one is complete.
 
+- **Imported times without an offset.** Times in the import files and in `import_json` of the
+  import providers are local times of the location, as with the import endpoints. Before, they
+  were local times of the host, usually UTC in a container.
+- **Import without a known key.** Imported predictions and measurements of which no key is known are
+  an error that names the allowed keys; the endpoints answer 400. Before, they were ignored without
+  a message, as was the example for `feedintariff.feedintariffimport.import_json`, which had a
+  misspelled key.
+
 ## 0.4.2
 
 ### Features
