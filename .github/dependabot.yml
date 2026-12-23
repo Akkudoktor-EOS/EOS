@@ -11,10 +11,17 @@ updates:
     schedule:
       interval: "weekly"
     groups:
+      # Listed first: a dependency goes to the first group that it matches.
       numpy-typing:
         patterns:
           - "numpy"
           - "scipy-stubs"
+      # One pull request a week; a major version still gets its own. Security updates are
+      # not part of a group and come at once.
+      python:
+        applies-to: "version-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       # NumPy 2.5+ requires Python 3.12+, while EOS supports Python 3.11.5.
       - dependency-name: "numpy"
@@ -27,8 +34,22 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # One pull request a week; a major version still gets its own. Security updates are
+      # not part of a group and come at once.
+      actions:
+        applies-to: "version-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # One pull request a week; a major version still gets its own. Security updates are
+      # not part of a group and come at once.
+      docker:
+        applies-to: "version-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
