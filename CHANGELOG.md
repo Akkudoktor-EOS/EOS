@@ -120,6 +120,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   whose temperature the profile does not cover, without naming the cause. The heat pump is now left
   out of the plan with the warning `thermal_not_planned`, as with a performance map. The warning
   names the slot, its temperatures and what the profile covers.
+- **Map settings in EOSdash.** **Set** no longer saves an entry without key or value, for
+  example in `adapter.homeassistant.device_measurement_entity_ids`. The browser asks for the
+  missing field.
 - **Location search in Home Assistant.** Searching for a town or postal code through
   Ingress keeps the setup assistant on the Location step and shows the Open-Meteo results.
   Previously the search could return to the Start step.
