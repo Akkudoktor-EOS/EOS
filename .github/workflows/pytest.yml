@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         # The number of shards also appears in the calls of scripts/shard_test_files.py
-        # in this job and in test-count.
+        # in this job, in test-count and in test.
         shard: [0, 1, 2, 3]
     env:
       COVERAGE_FILE: covdata.shard${{ matrix.shard }}
@@ -216,6 +216,24 @@ jobs:
         run: |
           uv run coverage combine covdata/covdata.*
           uv run coverage report -m
+
+      - name: Download junit reports
+        if: needs.test-shard.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: junit-shard-*
+          path: junit
+          merge-multiple: true
+
+      - name: Report the balance of the test shards
+        # A report only, after a run in which all shards passed: it warns when
+        # scripts/test_durations.json is out of date and the heaviest shard takes much
+        # longer than the others.
+        if: needs.test-shard.result == 'success'
+        continue-on-error: true
+        run: |
+          uv run python scripts/shard_test_files.py 4 --check junit/junit-shard-*.xml
 
       - name: Check the test jobs
         if: always()
