@@ -20,7 +20,7 @@ import pytest
 import requests
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, ConsoleMessage, Page
+    from playwright.sync_api import Browser, ConsoleMessage, Page, Request
 
 pytestmark = pytest.mark.browser
 
@@ -212,6 +212,8 @@ class TestEOSdashInBrowser:
         dash.page.click("#wizard summary:has-text('load.provider')")
         select = dash.page.locator("#load-provider-value-select")
         set_button = dash.page.locator("#load-provider-update-value-form button")
+        # Exercise the placeholder even when a missing provider is displayed as None.
+        select.evaluate("field => field.selectedIndex = 0")
         assert select.input_value() == ""
 
         select.evaluate(
@@ -219,14 +221,15 @@ class TestEOSdashInBrowser:
                 field.dataset.validationReported = 'true'
             }, {once: true})"""
         )
-        set_button.evaluate(
-            """button => button.addEventListener('htmx:before-request', event => {
-                button.dataset.requestPrevented = String(event.defaultPrevented)
-            }, {once: true})"""
-        )
+        updates: list[Request] = []
+
+        def capture_update(request: Request) -> None:
+            if request.method == "PUT" and urlsplit(request.url).path == "/eosdash/configuration":
+                updates.append(request)
+
+        dash.page.on("request", capture_update)
         set_button.click()
         assert select.get_attribute("data-validation-reported") == "true"
-        assert set_button.get_attribute("data-request-prevented") == "true"
 
         select.select_option("None")
         with dash.page.expect_response(
@@ -236,6 +239,7 @@ class TestEOSdashInBrowser:
             set_button.click()
         response = response_info.value
         assert response.ok
+        assert len(updates) == 1
         assert 'id="wizard"' in response.text()
         params = parse_qs(response.request.post_data or "")
         assert params["key"] == ["load.provider"]
