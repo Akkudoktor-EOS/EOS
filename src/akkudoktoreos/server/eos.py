@@ -54,6 +54,7 @@ from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, ca
 from akkudoktoreos.core.coreabc import (
     config_initialized,
     get_config,
+    get_database,
     get_ems,
     get_measurement,
     get_prediction,
@@ -166,15 +167,23 @@ from akkudoktoreos.utils.datetimeutil import (
 
 
 async def save_eos_state() -> None:
-    """Save EOS state, including configuration changes the periodic autosave has not saved yet."""
+    """Attempt to save EOS state before shutdown or restart.
+
+    Includes configuration changes the periodic autosave has not saved yet.
+    """
     try:
         autosave_config()
     except Exception:
         # The remaining state must be saved nevertheless.
         logger.exception("Cannot save the configuration")
-    await get_prediction().save()
-    await get_measurement().save()
-    cache_save()  # keep last
+    try:
+        await save_eos_database()
+    except Exception:
+        logger.exception("Could not save EOS database state before shutdown or restart")
+    try:
+        cache_save()  # keep last
+    except OSError:
+        logger.exception("Could not save EOS cache before shutdown or restart")
 
 
 async def load_eos_state() -> None:
@@ -201,9 +210,12 @@ def terminate_eos() -> None:
 
 
 async def save_eos_database() -> None:
-    """Save EOS database."""
+    """Save prediction and measurement records, then flush the active database."""
     await get_prediction().save()
     await get_measurement().save()
+    database = get_database()
+    if database.is_open:
+        await database.flush()
 
 
 async def compact_eos_database() -> None:
@@ -225,7 +237,7 @@ async def server_shutdown_task() -> None:
     """One-shot task for shutting down the EOS server.
 
     This coroutine performs the following actions:
-    1. Ensures the EOS state is saved by calling the save_eos_state function.
+    1. Attempts to save the EOS state and logs storage failures before continuing.
     2. Waits for 5 seconds to allow the EOS server to complete any ongoing tasks.
     3. Stops the EOSdash subprocess that EOS started.
     4. Gracefully shuts down the current process by sending the appropriate signal.
