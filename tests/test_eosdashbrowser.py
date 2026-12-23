@@ -262,6 +262,22 @@ class TestEOSdashInBrowser:
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.click("#wizard-step-pv")
         dash.page.wait_for_selector("#wizard[hx-vals*='\"pv\"']")
-        assert dash.page.locator(provider_select).input_value() == ""
+        dropdown = dash.page.locator(provider_select)
+        assert dropdown.input_value() == "None"
         assert dash.page.locator(planes).count() == 0
+
+        # A successful clear must still leave the explicit None option selected.
+        dropdown.evaluate("field => field.closest('details').open = true")
+        previous_dropdown = dropdown.element_handle()
+        with dash.page.expect_response(
+            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
+            and response.request.method == "PUT"
+        ) as response_info:
+            dash.page.click("#pvforecast-provider-update-value-form button")
+        assert response_info.value.ok
+        dash.page.wait_for_function("previous => !previous.isConnected", arg=previous_dropdown)
+        assert dropdown.input_value() == "None"
+        response = requests.get(f"{servers['server']}/v1/config/pvforecast/provider", timeout=10)
+        response.raise_for_status()
+        assert response.json() is None
         assert dash.errors == []
