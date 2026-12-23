@@ -27,7 +27,11 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module
 from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanningRejection
-from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage, ems_manage_energy
+from akkudoktoreos.core.ems import (
+    EnergyManagement,
+    EnergyManagementStage,
+    ems_manage_energy,
+)
 from akkudoktoreos.core.emsdiagnostics import (
     DiagnosticEvent,
     report_directory,
