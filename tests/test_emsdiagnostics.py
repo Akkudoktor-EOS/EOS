@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from test_ohmrakel42ems import ems_world  # noqa: F401  (registers the fixture)
@@ -26,8 +27,13 @@ from test_requestfixtures import (  # noqa: F401  (registers the fixture)
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.core import ems as ems_module
 from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanningRejection
-from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
+from akkudoktoreos.core.ems import (
+    EnergyManagement,
+    EnergyManagementStage,
+    ems_manage_energy,
+)
 from akkudoktoreos.core.emsdiagnostics import (
+    REPORT_LIMIT,
     DiagnosticEvent,
     report_directory,
     report_id_of,
@@ -416,9 +422,9 @@ class TestEnergyManagementRun:
     """Capture unexpected failures without changing the outcome of the run."""
 
     @pytest.fixture
-    def sut(self, config_eos: ConfigEOS) -> EnergyManagement:
+    def sut(self, config_eos: ConfigEOS, ems_world: EnergyManagement) -> EnergyManagement:
         configure(config_eos, SIMPLE_DEVICES)
-        return EnergyManagement()
+        return ems_world
 
     @pytest.fixture
     def provider_error(self) -> RuntimeError:
@@ -442,7 +448,9 @@ class TestEnergyManagementRun:
             await sut.run(START, EnergyManagementMode.OPTIMIZATION, interrupted_request)
 
         (path,) = report_dir.glob("*.json")
-        (failure,) = json.loads(path.read_text())["traceback"]
+        report = json.loads(path.read_text())
+        assert "forecast_coverage" not in report
+        (failure,) = report["traceback"]
         assert failure["error"] == "RuntimeError"
         assert failure["frames"]
         assert sut.stage() == EnergyManagementStage.IDLE
@@ -526,10 +534,188 @@ class TestEnergyManagementRun:
         request = request_for(3600, SIMPLE_SOC)
         request.forecasts.total_load = []
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Forecast series must be nonempty."):
             await sut.run(START, EnergyManagementMode.OPTIMIZATION, request)
 
         assert not report_dir.exists()
+
+    @pytest.fixture
+    def scheduled_forecasts(
+        self, sut: EnergyManagement, monkeypatch: pytest.MonkeyPatch
+    ) -> dict[str, list[float]]:
+        monkeypatch.setattr(EnergyManagement, "_reported_forecast_gap", None)
+        sut.config.merge_settings_from_dict(
+            {
+                "ems": {"mode": "OPTIMIZATION"},
+                "general": {"timezone_override": "Europe/Berlin"},
+                "optimization": {"horizon_hours": 4, "tail_horizon_hours": 2},
+                "feedintariff": {"provider": None},
+            }
+        )
+        monkeypatch.setattr(ems_module, "to_datetime", running_clock(ems_module.to_datetime))
+        series = {
+            "pvforecast_ac_power": [9876.54321] * 6,
+            "loadforecast_power_w": [100.0] * 6,
+            "elecprice_marketprice_wh": [-0.00025] * 6,
+        }
+
+        def read(*, key: str, dropna: bool) -> pd.Series:
+            if key not in series:
+                raise KeyError(PRIVATE_DETAIL)
+            values = series[key]
+            return pd.Series(
+                values, index=pd.date_range(start=START, periods=len(values), freq="h")
+            )
+
+        monkeypatch.setattr(sut.prediction, "key_to_raw_series", AsyncMock(side_effect=read))
+        monkeypatch.setattr(PlanningRequest, "prediction", sut.prediction)
+        return series
+
+    @pytest.mark.asyncio
+    async def test_scheduled_forecast_gap_records_counts_and_keeps_plan(
+        self,
+        sut: EnergyManagement,
+        scheduled_forecasts: dict[str, list[float]],
+        report_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        previous = Mock(spec=EnergyManagementPlan)
+        monkeypatch.setattr(EnergyManagement, "_plan", previous)
+        scheduled_forecasts["pvforecast_ac_power"][1] = float("nan")
+        del scheduled_forecasts["loadforecast_power_w"][3:]
+        with (
+            patch.object(sut.prediction, "update_data", side_effect=RuntimeError(PRIVATE_DETAIL)),
+            pytest.raises(ValueError, match="Missing or invalid PV") as caught,
+        ):
+            await ems_manage_energy()
+
+        assert sut.plan() is previous
+        assert sut.stage() == EnergyManagementStage.IDLE
+        (path,) = report_dir.glob("*.json")
+        content = path.read_text()
+        report = json.loads(content)
+        assert path.stem == report["report_id"] == str(report_id_of(caught.value))
+        assert report["stage"] == "OPTIMIZATION"
+        assert DiagnosticEvent.TASK_RESOLVED not in report["events"]
+        assert report["forecast_coverage"] == {
+            "control": {
+                "requested_slots": 4,
+                "pv": 3,
+                "load": 3,
+                "import_price": 4,
+                "feed_in_tariff": 4,
+            },
+            "tail": {
+                "requested_slots": 2,
+                "pv": 2,
+                "load": 0,
+                "import_price": 2,
+                "feed_in_tariff": 2,
+            },
+        }
+        assert "9876.54321" not in content
+        assert PRIVATE_DETAIL not in content
+        assert str(caught.value) not in content
+
+    @pytest.mark.asyncio
+    async def test_repeated_scheduled_gap_preserves_unexpected_failure_report(
+        self,
+        sut: EnergyManagement,
+        scheduled_forecasts: dict[str, list[float]],
+        report_dir: Path,
+    ) -> None:
+        with (
+            patch.object(sut.prediction, "key_to_raw_series", side_effect=RuntimeError()),
+            pytest.raises(RuntimeError) as unexpected,
+        ):
+            await ems_manage_energy()
+        unexpected_report = report_dir / f"{report_id_of(unexpected.value)}.json"
+        assert unexpected_report.is_file()
+
+        scheduled_forecasts["pvforecast_ac_power"][1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as first_gap:
+            await ems_manage_energy()
+        gap_report = report_dir / f"{report_id_of(first_gap.value)}.json"
+
+        for _ in range(REPORT_LIMIT):
+            with pytest.raises(ValueError, match="Missing or invalid PV"):
+                await ems_manage_energy()
+
+        assert set(report_dir.glob("*.json")) == {unexpected_report, gap_report}
+
+    @pytest.mark.asyncio
+    async def test_changed_or_recurrent_scheduled_gap_creates_report(
+        self, scheduled_forecasts: dict[str, list[float]], report_dir: Path
+    ) -> None:
+        pv = scheduled_forecasts["pvforecast_ac_power"]
+        load = scheduled_forecasts["loadforecast_power_w"]
+        pv[1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as pv_gap:
+            await ems_manage_energy()
+
+        load[1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as new_gap:
+            await ems_manage_energy()
+
+        pv[1], load[1] = pv[0], load[0]
+        await ems_manage_energy()
+
+        pv[1] = load[1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as recurrent_gap:
+            await ems_manage_energy()
+
+        identifiers = {report_id_of(gap.value) for gap in (pv_gap, new_gap, recurrent_gap)}
+        assert len(identifiers) == 3
+        assert set(report_dir.glob("*.json")) == {
+            report_dir / f"{identifier}.json" for identifier in identifiers
+        }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("update_failed", [False, True], ids=["tail-gap", "held-data"])
+    async def test_scheduled_run_with_usable_control_horizon_creates_no_report(
+        self,
+        sut: EnergyManagement,
+        scheduled_forecasts: dict[str, list[float]],
+        report_dir: Path,
+        update_failed: bool,
+    ) -> None:
+        if not update_failed:
+            scheduled_forecasts["pvforecast_ac_power"][4] = float("nan")
+
+        failure = RuntimeError(PRIVATE_DETAIL) if update_failed else None
+        with patch.object(sut.prediction, "update_data", side_effect=failure):
+            await ems_manage_energy()
+
+        assert sut.plan() is not None
+        assert not report_dir.exists()
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("scheduled_forecasts")
+    async def test_other_scheduled_input_error_creates_no_report(
+        self, sut: EnergyManagement, report_dir: Path
+    ) -> None:
+        error = ValueError("Missing or invalid PV within the control horizon.")
+        with (
+            patch.object(sut.prediction, "key_to_raw_series", side_effect=error),
+            pytest.raises(ValueError) as caught,
+        ):
+            await ems_manage_energy()
+
+        assert caught.value is error
+        assert not report_dir.exists()
+
+    @pytest.mark.asyncio
+    async def test_unwritable_storage_preserves_scheduled_forecast_error(
+        self, scheduled_forecasts: dict[str, list[float]], report_dir: Path
+    ) -> None:
+        scheduled_forecasts["pvforecast_ac_power"][1] = float("nan")
+        report_dir.parent.mkdir(parents=True, exist_ok=True)
+        report_dir.touch()
+
+        with pytest.raises(ValueError, match="Missing or invalid PV") as caught:
+            await ems_manage_energy()
+
+        assert report_id_of(caught.value) is None
 
     @pytest.mark.asyncio
     async def test_rejection_after_task_resolution_creates_no_report(

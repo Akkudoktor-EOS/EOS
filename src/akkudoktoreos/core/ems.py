@@ -31,6 +31,7 @@ from akkudoktoreos.core.emsettings import (
 from akkudoktoreos.core.emsettings import EnergyManagementStage as EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.devices.settings.batteryresolution import BatteryResolutionError
+from akkudoktoreos.optimization.forecast import ForecastCoverageError
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
@@ -49,7 +50,7 @@ async def ems_manage_energy() -> None:
     This task should be executed by the server regularly
     to ensure proper energy management.
     """
-    await EnergyManagement().run()
+    await EnergyManagement().run(_periodic=True)
 
 
 class PredictionUpdateError(RuntimeError):
@@ -115,6 +116,7 @@ class EnergyManagement(
 
     # last run datetime. Used by energy management task
     _last_run_datetime: ClassVar[Optional[DateTime]] = None
+    _reported_forecast_gap: ClassVar[tuple[str, ...] | None] = None
 
     # Current energy management stage
     _stage: ClassVar[EnergyManagementStage] = EnergyManagementStage.IDLE
@@ -272,25 +274,55 @@ class EnergyManagement(
                 EnergyManagement._stage = EnergyManagementStage.IDLE
 
     @asynccontextmanager
-    async def _diagnose_run(self) -> AsyncIterator[list[DiagnosticEvent]]:
+    async def _diagnose_run(self, *, periodic: bool) -> AsyncIterator[list[DiagnosticEvent]]:
         events: list[DiagnosticEvent] = []
+        reported_gap: tuple[str, ...] | None = None
         try:
             yield events
         except (*PLANNING_REJECTIONS, PredictionUpdateError):
             raise
         except Exception as exc:
-            # Before the task is resolved, a ValueError is a configuration or input error.
+            coverage_failure = None
             if isinstance(exc, ValueError) and DiagnosticEvent.TASK_RESOLVED not in events:
-                raise
+                if not periodic or not isinstance(exc, ForecastCoverageError):
+                    raise
+                coverage_failure = exc
             try:
                 set_report_id(exc, None)
-                identifier = save_report(exc, events, stage=self.stage(), config=self.config)
-                set_report_id(exc, identifier)
-                logger.error("EMS diagnostic report {}", identifier)
+                coverage = coverage_failure.coverage if coverage_failure else None
+                missing_series = None
+                if coverage is not None:
+                    control = coverage.control
+                    missing_series = tuple(
+                        name
+                        for name, valid_slots in (
+                            ("pv", control.pv),
+                            ("load", control.load),
+                            ("import_price", control.import_price),
+                            ("feed_in_tariff", control.feed_in_tariff),
+                        )
+                        if valid_slots < control.requested_slots
+                    )
+                if (
+                    missing_series is None
+                    or missing_series != EnergyManagement._reported_forecast_gap
+                ):
+                    identifier = save_report(
+                        exc,
+                        events,
+                        stage=self.stage(),
+                        config=self.config,
+                        forecast_coverage=coverage,
+                    )
+                    set_report_id(exc, identifier)
+                    logger.error("EMS diagnostic report {}", identifier)
+                reported_gap = missing_series
             except Exception:
                 logger.opt(exception=True).warning("Could not save EMS diagnostic report")
             raise
         finally:
+            if periodic:
+                EnergyManagement._reported_forecast_gap = reported_gap
             EnergyManagement._stage = EnergyManagementStage.IDLE
 
     async def run(
@@ -304,6 +336,8 @@ class EnergyManagement(
         force_enable: Optional[bool] = False,
         force_update: Optional[bool] = False,
         before_publish: Optional[Callable[["PlanningOutcome"], None]] = None,
+        *,
+        _periodic: bool = False,
     ) -> "Ohmrakel42Solution | PlanningOutcome | None":
         """Run the energy management.
 
@@ -335,6 +369,7 @@ class EnergyManagement(
             before_publish: Called with the outcome before it is published, e.g. to build a
                 response from it. It must only read the outcome. If it raises, nothing is
                 published or dispatched. It blocks the event loop, so it has to be short.
+            _periodic: Set by the scheduler to report failures caused by forecast gaps.
 
         Returns:
             The native optimization solution produced by this run, or None when
@@ -346,7 +381,7 @@ class EnergyManagement(
                 fails. The other providers are updated nevertheless.
         """
         prediction_requested = mode == EnergyManagementMode.PREDICTION
-        async with EnergyManagement._run_lock, self._diagnose_run() as events:
+        async with EnergyManagement._run_lock, self._diagnose_run(periodic=_periodic) as events:
             if mode is None:
                 mode = self.config.ems.mode
 
