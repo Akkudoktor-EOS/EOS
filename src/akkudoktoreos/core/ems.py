@@ -116,6 +116,7 @@ class EnergyManagement(
 
     # last run datetime. Used by energy management task
     _last_run_datetime: ClassVar[Optional[DateTime]] = None
+    _reported_forecast_gap: ClassVar[tuple[str, ...] | None] = None
 
     # Current energy management stage
     _stage: ClassVar[EnergyManagementStage] = EnergyManagementStage.IDLE
@@ -275,6 +276,7 @@ class EnergyManagement(
     @asynccontextmanager
     async def _diagnose_run(self, *, periodic: bool) -> AsyncIterator[list[DiagnosticEvent]]:
         events: list[DiagnosticEvent] = []
+        reported_gap: tuple[str, ...] | None = None
         try:
             yield events
         except (*PLANNING_REJECTIONS, PredictionUpdateError):
@@ -287,19 +289,40 @@ class EnergyManagement(
                 coverage_failure = exc
             try:
                 set_report_id(exc, None)
-                identifier = save_report(
-                    exc,
-                    events,
-                    stage=self.stage(),
-                    config=self.config,
-                    forecast_coverage=coverage_failure.coverage if coverage_failure else None,
-                )
-                set_report_id(exc, identifier)
-                logger.error("EMS diagnostic report {}", identifier)
+                coverage = coverage_failure.coverage if coverage_failure else None
+                missing_series = None
+                if coverage is not None:
+                    control = coverage.control
+                    missing_series = tuple(
+                        name
+                        for name, valid_slots in (
+                            ("pv", control.pv),
+                            ("load", control.load),
+                            ("import_price", control.import_price),
+                            ("feed_in_tariff", control.feed_in_tariff),
+                        )
+                        if valid_slots < control.requested_slots
+                    )
+                if (
+                    missing_series is None
+                    or missing_series != EnergyManagement._reported_forecast_gap
+                ):
+                    identifier = save_report(
+                        exc,
+                        events,
+                        stage=self.stage(),
+                        config=self.config,
+                        forecast_coverage=coverage,
+                    )
+                    set_report_id(exc, identifier)
+                    logger.error("EMS diagnostic report {}", identifier)
+                reported_gap = missing_series
             except Exception:
                 logger.opt(exception=True).warning("Could not save EMS diagnostic report")
             raise
         finally:
+            if periodic:
+                EnergyManagement._reported_forecast_gap = reported_gap
             EnergyManagement._stage = EnergyManagementStage.IDLE
 
     async def run(

@@ -33,6 +33,7 @@ from akkudoktoreos.core.ems import (
     ems_manage_energy,
 )
 from akkudoktoreos.core.emsdiagnostics import (
+    REPORT_LIMIT,
     DiagnosticEvent,
     report_directory,
     report_id_of,
@@ -542,6 +543,7 @@ class TestEnergyManagementRun:
     def scheduled_forecasts(
         self, sut: EnergyManagement, monkeypatch: pytest.MonkeyPatch
     ) -> dict[str, list[float]]:
+        monkeypatch.setattr(EnergyManagement, "_reported_forecast_gap", None)
         sut.config.merge_settings_from_dict(
             {
                 "ems": {"mode": "OPTIMIZATION"},
@@ -614,6 +616,59 @@ class TestEnergyManagementRun:
         assert "9876.54321" not in content
         assert PRIVATE_DETAIL not in content
         assert str(caught.value) not in content
+
+    @pytest.mark.asyncio
+    async def test_repeated_scheduled_gap_preserves_unexpected_failure_report(
+        self,
+        sut: EnergyManagement,
+        scheduled_forecasts: dict[str, list[float]],
+        report_dir: Path,
+    ) -> None:
+        with (
+            patch.object(sut.prediction, "key_to_raw_series", side_effect=RuntimeError()),
+            pytest.raises(RuntimeError) as unexpected,
+        ):
+            await ems_manage_energy()
+        unexpected_report = report_dir / f"{report_id_of(unexpected.value)}.json"
+        assert unexpected_report.is_file()
+
+        scheduled_forecasts["pvforecast_ac_power"][1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as first_gap:
+            await ems_manage_energy()
+        gap_report = report_dir / f"{report_id_of(first_gap.value)}.json"
+
+        for _ in range(REPORT_LIMIT):
+            with pytest.raises(ValueError, match="Missing or invalid PV"):
+                await ems_manage_energy()
+
+        assert set(report_dir.glob("*.json")) == {unexpected_report, gap_report}
+
+    @pytest.mark.asyncio
+    async def test_changed_or_recurrent_scheduled_gap_creates_report(
+        self, scheduled_forecasts: dict[str, list[float]], report_dir: Path
+    ) -> None:
+        pv = scheduled_forecasts["pvforecast_ac_power"]
+        load = scheduled_forecasts["loadforecast_power_w"]
+        pv[1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as pv_gap:
+            await ems_manage_energy()
+
+        load[1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as new_gap:
+            await ems_manage_energy()
+
+        pv[1], load[1] = pv[0], load[0]
+        await ems_manage_energy()
+
+        pv[1] = load[1] = float("nan")
+        with pytest.raises(ValueError, match="Missing or invalid PV") as recurrent_gap:
+            await ems_manage_energy()
+
+        identifiers = {report_id_of(gap.value) for gap in (pv_gap, new_gap, recurrent_gap)}
+        assert len(identifiers) == 3
+        assert set(report_dir.glob("*.json")) == {
+            report_dir / f"{identifier}.json" for identifier in identifiers
+        }
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("update_failed", [False, True], ids=["tail-gap", "held-data"])

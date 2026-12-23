@@ -50,7 +50,8 @@ window (`control` and `tail`). For example, `"requested_slots": 4, "pv": 3` in `
 means one of the four required PV slots was unusable. The counts include valid slots
 after a gap and reflect the feed-in tariff fallback when it applies. A count of zero
 with a positive request means that series had no usable slots in the window. A window
-with zero requested slots requires no coverage.
+with zero requested slots requires no coverage. Only the first in a series of consecutive
+scheduled rejections for the same affected control-horizon forecasts writes a report.
 
 `config` is a snapshot of the effective EOS settings at failure. EOS masks passwords,
 tokens and API keys with the same redaction used by the configuration API. The masked
