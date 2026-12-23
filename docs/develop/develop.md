@@ -462,6 +462,9 @@ To do profiling use:
 
 #### Step 4.5 - Commit the changes
 
+If users notice your change, describe it in a new file `changelog.d/<name>.<category>.md`. Do not edit
+`CHANGELOG.md`. See `changelog.d/README.md` for the categories and an example.
+
 Add the changed and new files to the commit.
 
 Create a commit.

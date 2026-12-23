@@ -25,6 +25,9 @@ maintainable code, testability, and type safety.
   management.
 - Preserve compatibility with existing tests and supported integrations unless
   a change explicitly requires otherwise.
+- Describe a change that users notice in a changelog fragment
+  `changelog.d/<name>.<category>.md`, see `changelog.d/README.md`. Do not edit
+  `CHANGELOG.md` in a pull request, except in the one that prepares a release.
 - **Create, parse, convert and compare dates, times, durations and time zones
   with `akkudoktoreos.utils.datetimeutil`** (`to_datetime`, `to_duration`,
   `to_timezone`, `to_time`, `compare_datetimes`, `DateTime`, `Duration`). Do not call
@@ -159,6 +162,7 @@ Before considering a change complete:
 - [ ] Ruff checks pass.
 - [ ] Mypy checks pass where applicable.
 - [ ] Configuration and documentation updated when necessary.
+- [ ] A change that users notice has a changelog fragment in `changelog.d/`.
 - [ ] No unrelated changes or unnecessary exceptions introduced.
 - [ ] Self-review done, hard violations fixed, judgement calls reported.
 - [ ] `.scratch/<branch>/pr.md` holds an up-to-date `## Self-review` section.
