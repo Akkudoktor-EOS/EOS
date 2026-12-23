@@ -120,7 +120,7 @@ requires-dist = [
     { name = "playwright", marker = "extra == 'dev'", specifier = "==1.66.1" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = "==4.7.0" },
     { name = "psutil", specifier = "==7.2.2" },
-    { name = "pvlib", specifier = "==0.16.1" },
+    { name = "pvlib", specifier = "==0.16.2" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pydantic-extra-types", specifier = "==2.11.2" },
     { name = "pydantic-settings", specifier = "==2.16.4" },
@@ -2669,7 +2669,7 @@ wheels = [
 
 [[package]]
 name = "pvlib"
-version = "0.16.1"
+version = "0.16.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "h5py" },
@@ -2680,9 +2680,9 @@ dependencies = [
     { name = "scipy" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/74/53/9f4b31b2c5c530f258713cee32b9dd653f6f158ca86d18671bbc7a175092/pvlib-0.16.1.tar.gz", hash = "sha256:58c435f93be516bcedf53dc3a49b2079e9e00af373f5c052cb7cf8d2b973ce62", size = 38792029, upload-time = "2026-09-26T09:23:28.825Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/6c/c0a48f7af93351960bd5b6adcc36b83245aa104fb9dff62a897dbd110f71/pvlib-0.16.2.tar.gz", hash = "sha256:2d5d143935e9ef61fd3d5dc9a7e49907983dfdc997bd11b2c6574256a60ce32c", size = 38810231, upload-time = "2026-12-19T20:11:41.713Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/aa/e5089a4a61fea61d9bd69c23b9fdbbacea6d175c114f2c45be7ef6391b3e/pvlib-0.16.1-py3-none-any.whl", hash = "sha256:4e61b5228a13f782413d7cf8cc48eb6e62e7bf55d155958fa9fd72420b63603d", size = 19368848, upload-time = "2026-09-26T09:23:24.3Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/6f/11e0861a56bbd4bffeda8f97ca2fbe96f8e108b34421a264ce44b19fbe79/pvlib-0.16.2-py3-none-any.whl", hash = "sha256:717e028713e63231329fbe3191ac50a358091c1001fc95a3561c8ba5e5a69ea3", size = 19378070, upload-time = "2026-12-19T20:11:38.457Z" },
 ]
 
 [[package]]
