@@ -462,6 +462,9 @@ To do profiling use:
 
 #### Step 4.5 - Commit the changes
 
+If users notice your change, describe it in a new file `changelog.d/<name>.<category>.md`. Do not edit
+`CHANGELOG.md`. See `changelog.d/README.md` for the categories and an example.
+
 Add the changed and new files to the commit.
 
 Create a commit.
@@ -609,6 +612,35 @@ variants of a test function and the runtime of a case. In short:
 - Do not wait in real time (no `sleep` or wait loops); use synthetic timestamps instead.
 - Remove the tests of behavior that a change replaces, and name them in the pull request.
 
+CI checks the limit for the variants. The `test-count` job fails if a test function has more than
+eight variants, its docstring does not give the reason in a line `Variants: <reason>`, and it is
+not on the list below. The variants are the tests that pytest collects for the function, so the
+parameters of a fixture and of the class count as well. A reason is that the variants follow the
+code under test, e.g. one per provider, not that independent values are combined. The check only
+looks for the text; whether the reason holds is a question for the review.
+
+The test functions that had more variants when the check was introduced are listed with their
+number in `scripts/test_budget.json`. They get no further variant. The list only gets shorter: do
+not add an entry or raise a number. The check does not compare the list with the one before, so a
+pull request that has to do it, e.g. a revert, says why. Run the check with:
+
+```bash
+uv run python scripts/check_test_budget.py
+```
+
+It collects all tests and does not run them. An entry of the list that is no longer needed or too
+high fails the check as well: after you removed variants from a listed test, gave it a reason in
+its docstring or removed the test, run the check with `--update` and commit the list. After you
+renamed or moved a listed test, rename its entry in the list by hand.
+
+The check needs every test. It stops if pytest skips a module at import, e.g. with
+`pytest.importorskip`, or deselects tests through its configuration: skip such tests with a
+`skipif` marker instead. It does not notice a file that the configuration of pytest ignores, or a
+test that a hook drops without reporting it.
+
+With `--base origin/main` the check also prints how many test functions the commits of the branch
+add and remove. It warns if they add over 30 more than they remove.
+
 The CI logs of the `test-shard` and `test-server` jobs list their 25 slowest tests
 (`--durations=25`). The Sphinx documentation build and the Docker checks run in their own CI
 jobs. Run them locally with `uv run pytest --finalize -m docs` and
@@ -630,8 +662,9 @@ CI runs every test exactly once, spread over several jobs:
 - `test-shard`: the tests that do not start a server, in four shards of about equal runtime, each
   with pytest-xdist on all cores of its runner.
 - `test-server`: the tests with the `eos_server` marker, one after the other.
-- `test-count`: fails if these parts do not add up to the tests of one plain run, or if the
-  marker of the server tests is no longer derived from the fixture.
+- `test-count`: fails if these parts do not add up to the tests of one plain run, if the
+  marker of the server tests is no longer derived from the fixture, or if a test function breaks
+  the limit for its variants (see above).
 - `test`: prints the coverage report of all parts. It is the required check and fails if one of
   these jobs, `docs-test` or `docker-test` failed.
 
@@ -657,7 +690,12 @@ runs missed 4523 to 4525 statements out of 26154, one plain run 4522.
 `scripts/shard_test_files.py` distributes the test modules to the shards by the runtimes in
 `scripts/test_durations.json`. Outdated runtimes only cost balance; a module without an entry
 counts one second. To rebalance, download the `junit-shard-*` artifacts of a CI run and call
-`uv run python scripts/shard_test_files.py --update junit-shard-*.xml`.
+`uv run python scripts/shard_test_files.py --update junit-shard-*.xml`. Take the reports of a CI
+run: runtimes measured on another machine do not fit the CI runner. After a run in which all
+shards passed, the `test` job prints the test seconds of every shard, summed over all workers of
+pytest-xdist. It warns when the heaviest shard carries more than 1.3 times the mean and an update
+would help. A shard normally takes less time than this sum, and the report does not show a shard
+that is slow because its long tests ran one after the other in one worker.
 
 CI measures coverage with the `sys.monitoring` core of coverage.py (`COVERAGE_CORE=sysmon`).
 The report is the same as with the default tracer, but a coverage run takes about a third less

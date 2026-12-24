@@ -94,8 +94,10 @@ Use the following endpoints to change the current runtime configuration:
 
 :::{admonition} Note
 :class: note
-Those updates are not persistent automatically. However it is possible to save the configuration to
-the `EOS configuration file`. See [Save Configuration File](#save-configuration-file) above.
+EOS uses an update right away. By default (`general.config_save_mode` is `AUTOMATIC`) it also saves
+the update to the `EOS configuration file` within `general.config_save_interval_sec` (60 seconds).
+With `MANUAL`, the update is lost on a restart unless you save it. See
+[Save Configuration File](#save-configuration-file) above.
 :::
 
 ### Environment Variables
