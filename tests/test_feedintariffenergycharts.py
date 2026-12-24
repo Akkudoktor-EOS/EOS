@@ -40,7 +40,9 @@ def provider(config_eos):
     )
     provider = FeedInTariffEnergyCharts()
     provider.highest_orig_datetime = None
-    provider._request_paused_until = None  # A failed request of another test pauses the next ones
+    # Left by another test: the pause after a failed request and the market of the stored prices.
+    provider._request_paused_until = None
+    provider._held_market = provider._requested_market = None
     assert provider.enabled()
     provider._db_reset_state()
     return provider
