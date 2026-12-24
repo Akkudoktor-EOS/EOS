@@ -469,7 +469,9 @@ def get_eosdash_report(report_id: str, download: bool = False) -> Response:
         return Response(tr("Could not load diagnostic reports."), status_code=502)
     headers = {"Cache-Control": "no-store"}
     if download:
-        headers["Content-Disposition"] = report.headers["Content-Disposition"]
+        headers["Content-Disposition"] = report.headers.get(
+            "Content-Disposition", f'attachment; filename="{identifier}.json"'
+        )
     return Response(report.content, media_type="application/json", headers=headers)
 
 

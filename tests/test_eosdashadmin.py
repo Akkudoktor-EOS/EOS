@@ -42,7 +42,7 @@ class TestAdminReports:
 
     def test_report_time_at_site(self) -> None:
         with patch.object(admin.requests, "get") as get:
-            get.return_value.json.return_value = [
+            reports = [
                 {
                     "report_id": "b3758592-d92e-4565-8360-57a6b3018330",
                     "timestamp": "2026-12-24T12:00:00Z",
@@ -52,6 +52,7 @@ class TestAdminReports:
                     "timestamp": "9999-12-31T23:59:59Z",
                 },
             ]
+            get.return_value.content = json.dumps(reports).encode()
             _, card = admin.AdminReports(SERVER, "Europe/Berlin")
         html = to_xml(card)
         assert "2026-12-24T13:00:00+01:00" in html
@@ -59,11 +60,14 @@ class TestAdminReports:
 
     def test_empty_and_unavailable(self) -> None:
         with patch.object(admin.requests, "get") as get:
-            get.return_value.json.return_value = []
+            get.return_value.content = b"[]"
             _, empty = admin.AdminReports(SERVER, "UTC")
+            get.return_value.content = b'[{"timestamp":"2026-12-24T12:00:00Z"}]'
+            _, incomplete = admin.AdminReports(SERVER, "UTC")
             get.side_effect = requests.Timeout()
             _, unavailable = admin.AdminReports(SERVER, "UTC")
         assert "No diagnostic reports available." in to_xml(empty)
+        assert "Could not load diagnostic reports." in to_xml(incomplete)
         assert "Could not load diagnostic reports." in to_xml(unavailable)
 
 

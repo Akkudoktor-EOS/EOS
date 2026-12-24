@@ -3,6 +3,7 @@
 import json
 import os
 from asyncio import CancelledError
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
@@ -404,13 +405,17 @@ class TestSaveReport:
         }
 
     def test_refuses_linked_report_directory(
-        self, config_eos: ConfigEOS, report_dir: Path, tmp_path: Path
+        self,
+        config_eos: ConfigEOS,
+        report_dir: Path,
+        tmp_path: Path,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         sut = save_report
         target = tmp_path / "outside"
         target.mkdir()
         report_dir.parent.mkdir(exist_ok=True)
-        report_dir.symlink_to(target, target_is_directory=True)
+        symlink_or_skip(report_dir, target)
 
         with pytest.raises(OSError):
             sut(RuntimeError(), [], stage=self.stage, config=config_eos)
@@ -865,10 +870,8 @@ class TestReportApi:
             path = report_dir / f"{item['report_id']}.json"
             path.write_text(json.dumps({**item, "config": PRIVATE_DETAIL}))
         (report_dir / f"{UUID(int=2)}.json").write_text("broken")
-        linked = {"report_id": str(UUID(int=3)), "timestamp": newest["timestamp"]}
-        target = report_dir.parent / "outside.json"
-        target.write_text(json.dumps(linked))
-        (report_dir / f"{linked['report_id']}.json").symlink_to(target)
+        incomplete = {"report_id": str(UUID(int=3)), "timestamp": "06:45"}
+        (report_dir / f"{incomplete['report_id']}.json").write_text(json.dumps(incomplete))
         overflow = {"report_id": str(UUID(int=4)), "timestamp": "9999-12-31T23:59:59-01:00"}
         (report_dir / f"{overflow['report_id']}.json").write_text(json.dumps(overflow))
 
@@ -899,27 +902,44 @@ class TestReportApi:
 
     @pytest.mark.parametrize("linked", [False, True], ids=["missing", "symlink"])
     def test_refuses_unavailable_reports(
-        self, sut: TestClient, report_dir: Path, linked: bool
+        self,
+        sut: TestClient,
+        report_dir: Path,
+        linked: bool,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         if linked:
             report_dir.mkdir(parents=True)
             private = report_dir.parent / "private.json"
-            private.write_text(PRIVATE_DETAIL)
-            (report_dir / f"{REPORT_ID}.json").symlink_to(private)
+            private.write_text(
+                json.dumps(
+                    {
+                        "report_id": str(REPORT_ID),
+                        "timestamp": "2026-12-24T12:00:00Z",
+                        "config": PRIVATE_DETAIL,
+                    }
+                )
+            )
+            symlink_or_skip(report_dir / f"{REPORT_ID}.json", private)
 
+        assert sut.get("/v1/energy-management/reports").json() == []
         response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
 
         assert response.status_code == 404
         assert PRIVATE_DETAIL not in response.text
 
     def test_rejects_linked_report_directory(
-        self, sut: TestClient, report_dir: Path, tmp_path: Path
+        self,
+        sut: TestClient,
+        report_dir: Path,
+        tmp_path: Path,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         target = tmp_path / "private-reports"
         target.mkdir()
         (target / f"{REPORT_ID}.json").write_text(PRIVATE_DETAIL)
         report_dir.parent.mkdir(parents=True, exist_ok=True)
-        report_dir.symlink_to(target, target_is_directory=True)
+        symlink_or_skip(report_dir, target)
 
         assert sut.get("/v1/energy-management/reports").status_code == 500
         response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")

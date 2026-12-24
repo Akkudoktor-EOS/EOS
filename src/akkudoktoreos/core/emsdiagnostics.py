@@ -12,7 +12,13 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 from loguru import logger
-from pydantic import ConfigDict, JsonValue, ValidationError
+from pydantic import (
+    ConfigDict,
+    JsonValue,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic.main import IncEx
 
 from akkudoktoreos.config.configabc import OHMRAKEL42_ALGORITHM_NAME
@@ -21,7 +27,11 @@ from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.optimization.forecast import ForecastCoverage
 from akkudoktoreos.server.rest.secrets import redact
-from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
+from akkudoktoreos.utils.datetimeutil import (
+    DateTime,
+    to_aware_iso_datetime,
+    to_datetime,
+)
 
 if TYPE_CHECKING:
     from akkudoktoreos.config.config import ConfigEOS
@@ -169,6 +179,15 @@ class ReportSummary(PydanticBaseModel):
     report_id: UUID
     timestamp: DateTime
 
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def _parse_timestamp(cls, value: object, info: ValidationInfo) -> object:
+        if isinstance(value, str):
+            return to_aware_iso_datetime(value, in_timezone="UTC")
+        if info.mode == "json":
+            raise ValueError("Expected an ISO timestamp with a timezone")
+        return value
+
 
 class DiagnosticReport(ReportSummary):
     """Fields permitted in a local EMS failure report."""
@@ -279,7 +298,6 @@ def list_reports(output: Path | None) -> list[ReportSummary]:
             continue
         try:
             summary = ReportSummary.model_validate_json(load_report(output, identifier))
-            summary.timestamp = to_datetime(summary.timestamp, in_timezone="UTC")
         except (FileNotFoundError, ValidationError, OverflowError):
             # Rotation or a damaged report should not hide the others.
             continue

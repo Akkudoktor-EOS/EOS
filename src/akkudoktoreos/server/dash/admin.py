@@ -25,7 +25,9 @@ from monsterui.franken import (  # Select, TODO: Select from FrankenUI does not 
     Summary,
     UkIcon,
 )
+from pydantic import TypeAdapter, ValidationError
 
+from akkudoktoreos.core.emsdiagnostics import ReportSummary
 from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
 from akkudoktoreos.server.dash.configuration import get_nested_value
 from akkudoktoreos.server.dash.context import export_import_directory, request_url_for
@@ -655,20 +657,20 @@ def AdminReports(server: str, timezone: str) -> tuple[str, Card]:
     try:
         response = requests.get(f"{server}/v1/energy-management/reports", timeout=10)
         response.raise_for_status()
-        reports = response.json()
-    except requests.RequestException:
+        reports = TypeAdapter(list[ReportSummary]).validate_json(response.content)
+    except (requests.RequestException, ValidationError, OverflowError):
         return title, Card(Error(tr("Could not load diagnostic reports.")))
     if not reports:
         return title, Card(P(tr("No diagnostic reports available.")))
 
     rows = []
     for report in reports:
-        identifier = report["report_id"]
+        identifier = str(report.report_id)
         url = request_url_for(f"admin/reports/{identifier}")
         try:
-            timestamp = to_datetime(report["timestamp"], in_timezone=timezone, as_string=True)
+            timestamp = to_datetime(report.timestamp, in_timezone=timezone, as_string=True)
         except OverflowError:
-            timestamp = report["timestamp"]
+            timestamp = to_datetime(report.timestamp, in_timezone="UTC", as_string=True)
         rows.append(
             Div(
                 P(timestamp),

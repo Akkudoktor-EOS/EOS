@@ -4,8 +4,10 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+import requests
 from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
 from starlette.testclient import TestClient
@@ -64,6 +66,20 @@ class TestIngress:
         assert download.headers["cache-control"] == "no-store"
         path.unlink()
         assert client.get(url).status_code == 404
+
+    def test_report_download_with_incomplete_or_failed_response(self, client: TestClient) -> None:
+        identifier = "b3758592-d92e-4565-8360-57a6b3018330"
+        url = f"/eosdash/admin/reports/{identifier}?download=true"
+        with patch.object(requests, "get") as get:
+            get.return_value.headers = {}
+            get.return_value.content = b"{}"
+            response = client.get(url)
+            assert (
+                response.headers["content-disposition"]
+                == f'attachment; filename="{identifier}.json"'
+            )
+            get.side_effect = requests.Timeout()
+            assert client.get(url).status_code == 502
 
     def test_path_is_kept_per_request(
         self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
