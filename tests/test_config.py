@@ -1,6 +1,7 @@
 import errno
 import json
 import os
+import socket
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -129,29 +130,28 @@ class TestConfigEOS:
         assert config_eos.server.eosdash_port == 8555
 
     def test_config_ipaddress(self, monkeypatch, config_eos):
-        """Validate configured IPs and hostnames without external DNS."""
-        resolver = Mock(side_effect={
-            "mail.akkudoktor.net": "192.0.2.1",
-            "localhost": "127.0.0.1",
-        }.__getitem__)
+        """Validate configured IPs and hostnames without DNS, which may fail."""
+        resolver = Mock(side_effect=socket.gaierror("no name service"))
         monkeypatch.setattr("akkudoktoreos.server.server.socket.gethostbyname", resolver)
         assert config_eos.server.host == "127.0.0.1"
 
         monkeypatch.setenv("EOS_SERVER__HOST", "0.0.0.0")
         config_eos.reset_settings()
         assert config_eos.server.host == "0.0.0.0"
-        resolver.assert_not_called()
 
         monkeypatch.setenv("EOS_SERVER__HOST", "mail.akkudoktor.net")
         config_eos.reset_settings()
         assert config_eos.server.host == "mail.akkudoktor.net"
-        resolver.assert_called_with("mail.akkudoktor.net")
+
+        for mistyped in ("192.0.2.300", "eos_host"):
+            with pytest.raises(ValueError, match="Not a valid hostname"):
+                config_eos.set_nested_value("server/host", mistyped)
 
         # keep last
         monkeypatch.setenv("EOS_SERVER__HOST", "localhost")
         config_eos.reset_settings()
         assert config_eos.server.host == "localhost"
-        resolver.assert_called_with("localhost")
+        resolver.assert_not_called()
 
     def test_singleton_behavior(self, config_eos, config_default_dirs, monkeypatch):
         """Test that ConfigEOS behaves as a singleton."""
@@ -243,6 +243,23 @@ class TestConfigEOS:
                 cfg_file(config_dir),
                 False,
             )
+
+    @patch("akkudoktoreos.config.config.user_config_dir")
+    def test_first_config_file_goes_to_the_user_config_dir(
+        self, user_config_dir_patch, config_eos, monkeypatch, tmp_path
+    ):
+        """The working directory of the first start does not matter."""
+        user_dir = tmp_path / "user" / "eos"
+        user_config_dir_patch.return_value = str(user_dir)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("EOS_DIR", raising=False)
+        monkeypatch.delenv("EOS_CONFIG_DIR", raising=False)
+        expected = user_dir.resolve() / ConfigEOS.CONFIG_FILE_NAME
+        assert config_eos._get_config_file_path() == (expected, False)
+
+        # Without a home directory there is only the working directory.
+        monkeypatch.setattr("akkudoktoreos.config.config.os.access", lambda path, mode: False)
+        assert config_eos._get_config_file_path()[0].parent == Path.cwd()
 
     @patch("akkudoktoreos.config.config.user_config_dir")
     def test_missing_eos_config_dir_is_created(
@@ -1251,6 +1268,19 @@ class TestConfigEOSToConfigFile:
         content = json.loads(config_file_path.read_text(encoding="utf-8"))
         assert content["general"]["latitude"] == 48.0
 
+    def test_autosave_after_an_explicit_save(self, config_eos, monkeypatch):
+        """Going back to the value of the last automatic save is a change, too."""
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+        config_path = config_eos.general.config_file_path
+        config_eos.prediction.hours = 60
+        config_eos.autosave()
+        config_eos.prediction.hours = 72
+        config_eos.to_config_file()
+        config_eos.prediction.hours = 60
+        config_eos.autosave()
+
+        assert json.loads(config_path.read_text())["prediction"]["hours"] == 60
+
     def test_to_config_file_excludes_none_fields(self, config_eos):
         config_eos.general.latitude = None
 
@@ -1436,6 +1466,33 @@ class TestUnreadableConfigFile:
         config.autosave()
 
         assert unreadable_config_file.read_bytes() == self.UNREADABLE
+
+    def test_invalid_value_does_not_stop_the_start(
+        self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        """A wrong value in the file is reported like a syntax error; the file is kept."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        content = json.dumps(
+            {"general": {"version": __version__, "latitude": 95.0}, "server": {"port": 9999}}
+        ).encode()
+        uncreated_config.write_bytes(content)
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+
+        config = get_config(init=True)
+        assert config.server.port != 9999
+        assert "general.latitude: Input should be less than or equal to 90" in caplog.text
+        assert ConfigEOS.planning_block() is not None  # no plan for devices of the defaults
+
+        config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        config.autosave()
+        assert config.general.longitude == 11.5
+        assert uncreated_config.read_bytes() == content
+
+        uncreated_config.write_bytes(content.replace(b"95.0", b"48.1"))
+        config.reset_settings()
+        assert config.general.latitude == 48.1
+        assert ConfigEOS.planning_block() is None
 
     def test_autosave_keeps_file_of_failed_migration(
         self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch

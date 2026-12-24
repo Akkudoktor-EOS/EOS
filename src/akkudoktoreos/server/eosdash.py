@@ -26,7 +26,11 @@ from starlette.responses import RedirectResponse, Response
 
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.logabc import LOGGING_LEVELS
-from akkudoktoreos.core.logging import logging_track_config
+from akkudoktoreos.core.logging import (
+    logging_track_config,
+    logging_until_configured,
+    uvicorn_log_config,
+)
 from akkudoktoreos.core.version import __version__
 
 # Pages
@@ -64,6 +68,7 @@ from akkudoktoreos.utils.stringutil import str2bool
 # Config is the EOS configuration
 # Config uses sysv args for initialisation
 # sysv host and port is set for EOSdash but expected to be set for EOS
+logging_until_configured()
 config_eos = get_config(init=True)
 
 
@@ -712,6 +717,7 @@ def run_eosdash() -> None:
             host=config_eosdash["eosdash_host"],
             port=config_eosdash["eosdash_port"],
             log_level=uv_log_level,
+            log_config=uvicorn_log_config(uv_log_level),
             access_log=config_eosdash["access_log"],
             reload=config_eosdash["reload"],
             proxy_headers=True,

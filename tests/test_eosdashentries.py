@@ -5,11 +5,12 @@ from typing import Any, Callable
 
 import pytest
 import requests
+from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 from fasthtml.common import to_xml
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.server.dash import components, configuration, wizard
+from akkudoktoreos.server.dash import components, configuration, prediction, wizard
 from akkudoktoreos.server.dash.itemscard import _delete_control as item_delete_control
 from akkudoktoreos.server.dash.mapcard import _delete_control as map_delete_control
 from akkudoktoreos.server.eos import app
@@ -462,3 +463,118 @@ class TestWholeValueForms:
         changes = html.count("action: &quot;update&quot;") + html.count('action: "update"')
         assert changes >= 2
         assert html.count("shown:") == changes
+
+
+class TestStalePage:
+    """A form changes a value only if it is still the one the page shows."""
+
+    @staticmethod
+    def submit(search: str, key: str, value: Callable[[str], str]) -> dict[str, Any]:
+        """Render the page, run the returned function to send its form with a new value."""
+        page = to_xml(configuration.Configuration("localhost", 8503, {"search": search}))
+        forms = BeautifulSoup(page, "html.parser").find_all("form")
+        form = next(f for f in forms if f.find("input", {"id": "key", "value": key}))
+        data = {str(i["name"]): str(i["value"]) for i in form.find_all("input")}
+        return {**data, "value": value(data["value"])}
+
+    def test_field_of_a_plane_that_moved(self, eos: TestClient, dashboard: Any) -> None:
+        key = "pvforecast.planes.1.peakpower"
+        data = self.submit("pvforecast.planes", key, lambda shown: "3.5")
+        assert eos.put("/v1/config/pvforecast/planes", json=[PLANE_B, PLANE_C]).status_code == 200
+
+        configuration.config_update("localhost", 8503, data)
+
+        latest = configuration.config_update_latest[key]
+        assert "changed meanwhile" in str(latest["error"])
+        assert latest["value"] == "3.5"  # the text is offered again
+        planes = eos.get("/v1/config/pvforecast/planes").json()
+        assert [plane["peakpower"] for plane in planes] == [3.0, 1.0]
+
+        # The page now shows the current value, so the change can be repeated.
+        again = self.submit("pvforecast.planes", key, lambda text: text)
+        configuration.config_update("localhost", 8503, again)
+        assert configuration.config_update_latest[key]["error"] is None
+        assert eos.get("/v1/config/pvforecast/planes/1/peakpower").json() == 3.5
+
+    def test_json_text_of_a_group(self, eos: TestClient, dashboard: Any) -> None:
+        key = "devices.batteries"
+        data = self.submit(key, key, lambda text: text.replace("10", "15"))
+        both = {name: battery(name) for name in ("bat1", "bat2")}
+        assert eos.put("/v1/config/devices/batteries", json=both).status_code == 200
+
+        configuration.config_update("localhost", 8503, data)
+
+        assert "changed meanwhile" in str(configuration.config_update_latest[key]["error"])
+        assert sorted(eos.get("/v1/config/devices/batteries").json()) == ["bat1", "bat2"]
+
+    def test_select_forms_send_the_shown_value(self) -> None:
+        for factory in (
+            components.make_config_update_value_form(["a", "b"]),
+            components.make_config_update_lazy_select_form("source"),
+        ):
+            for value, sent in (('"a"', True), (components.UNKNOWN_VALUE, False)):
+                soup = BeautifulSoup(to_xml(factory("x.y", value)), "html.parser")
+                button = soup.find("button")
+                assert button is not None
+                assert (f"shown: {json.dumps(value)}" in str(button["hx-vals"])) == sent
+
+
+class TestEntryNames:
+    @pytest.mark.parametrize("name", ["Akku 2.0", "a/b"])
+    def test_a_name_that_can_not_be_edited_is_refused(
+        self, eos: TestClient, dashboard: Any, name: str
+    ) -> None:
+        entry = json.dumps(battery(name))
+        latest = dashboard(
+            {"key": "devices.batteries", "action": "add_entry", "entry_key": name, "entry": entry}
+        )
+        assert "contains a dot or a slash" in latest["error"]
+        assert list(eos.get("/v1/config/devices/batteries").json()) == ["bat1"]
+
+    def test_a_name_is_no_script(self) -> None:
+        """The request values are evaluated as JavaScript in the browser of the user."""
+        name = """x"+(XSS=1)+"']"""
+        for factory in (
+            components.make_config_update_form(),
+            components.make_config_update_value_form(["a"]),
+            components.make_config_update_list_form(["a"]),
+            components.make_config_update_lazy_select_form("source"),
+            components.make_config_update_map_form(),
+            components.make_config_update_time_windows_windows_form("value"),
+        ):
+            soup = BeautifulSoup(to_xml(factory(f"devices.{name}.field", "null")), "html.parser")
+            for element in soup.select("[hx-vals]"):
+                script = str(element["hx-vals"]).replace(json.dumps(f"devices.{name}.field"), "")
+                assert "XSS=1" not in script.replace("xss", "XSS")
+
+
+class TestNoAnswer:
+    """EOS does not answer, e.g. while it restarts: htmx shows no answer with an error status."""
+
+    @pytest.fixture(autouse=True)
+    def unreachable(self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch) -> None:
+        def fail(*args: Any, **kwargs: Any) -> None:
+            raise requests.exceptions.ReadTimeout("timed out")
+
+        monkeypatch.setattr(requests, "get", fail)
+        monkeypatch.setattr(requests, "put", fail)
+        monkeypatch.setattr(configuration, "config_update_latest", {})
+
+    def test_configuration(self) -> None:
+        page = to_xml(configuration.Configuration("localhost", 8503))
+        assert "Can not read the configuration" in page
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"action": "update", "key": "general.latitude", "value": "50.0"},
+            {"action": "add_entry", "key": "devices.batteries", "entry_key": "a", "entry": "{}"},
+        ],
+    )
+    def test_change(self, change: dict[str, str]) -> None:
+        page = to_xml(configuration.Configuration("localhost", 8503, change))
+        assert f"Check whether {change['key']} was changed" in page
+
+    def test_prediction(self) -> None:
+        page = to_xml(prediction.Prediction("localhost", 8503))
+        assert "Can not retrieve configuration" in page

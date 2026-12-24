@@ -12,11 +12,16 @@ from loguru import logger
 
 from akkudoktoreos.core.logging import (
     InterceptHandler,
+    QuietAccessFilter,
     _iter_lines_reverse,
+    effective_console_level,
     logging_track_config,
+    logging_until_configured,
     read_file_log,
+    uvicorn_log_config,
 )
 from akkudoktoreos.server import eos
+from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 # -----------------------------
@@ -67,6 +72,148 @@ class TestCredentialsInLogs:
 
         assert add.call_args_list
         assert all(call.kwargs["diagnose"] is False for call in add.call_args_list)
+
+    def test_no_variable_values_while_the_configuration_loads(self, capsys):
+        """A failed migration must not show the token next to its traceback."""
+        logging_until_configured()
+        token = "key-" + str(12345)
+        try:
+            raise ValueError(len(token) * "x")
+        except ValueError:
+            logger.exception("Migration failed")
+        output = capsys.readouterr().err
+        assert "Migration failed" in output
+        assert "key-12345" not in output
+
+
+class TestLoggingLevels:
+    @pytest.fixture(autouse=True)
+    def handlers(self):
+        yield
+        logger.remove()
+
+    def test_environment_level_is_not_saved(self, config_eos, monkeypatch):
+        """A level that only comes from the environment stays out of the configuration."""
+        monkeypatch.setenv("EOS_LOGGING__LEVEL", "DEBUG")
+        logging_track_config(config_eos, "logging", None, None)
+
+        assert effective_console_level(config_eos) == "DEBUG"
+        assert config_eos.logging.console_level is None
+        assert config_eos.logging.file_level is None
+
+    @pytest.mark.parametrize(
+        "value, console, file",
+        [
+            ("debug", "DEBUG", "DEBUG"),
+            ("Warning", "WARNING", "WARNING"),
+            ("none", "INFO", None),
+            ("NONE", "INFO", None),
+            ("", "INFO", None),
+        ],
+    )
+    def test_environment_level_is_spelled_like_a_setting(
+        self, config_eos, monkeypatch, value, console, file
+    ):
+        """Upper and lower case are the same, and ``none`` is no level."""
+        monkeypatch.setenv("EOS_LOGGING__LEVEL", value)
+        with patch("akkudoktoreos.core.logging.logger.add", return_value=0) as add:
+            logging_track_config(config_eos, "logging", None, None)
+
+        levels = [call.kwargs["level"] for call in add.call_args_list]
+        assert levels == [console] + ([file] if file else [])
+
+    def test_log_file_that_can_not_be_opened(self, config_eos):
+        """The change stays in use as a whole, and later changes do not take it back."""
+        log_file = config_eos.logging.file_path
+        log_file.mkdir(parents=True)  # a folder can not be opened as file
+        logging_track_config(config_eos, "logging", None, None)
+        config_eos.track_nested_value("/logging", logging_track_config)
+        messages: list[str] = []
+        logger.add(lambda message: messages.append(str(message)), level="ERROR")
+
+        http = TestClient(eos.app)
+        response = http.put("/v1/config", json={"logging": {"file_level": "DEBUG"}})
+        assert response.status_code == 200
+        assert any("logging' did not take full effect" in message for message in messages)
+        assert config_eos.logging.file_level == "DEBUG"
+
+        assert http.put("/v1/config", json={"prediction": {"hours": 72}}).status_code == 200
+        assert config_eos.logging.file_level == "DEBUG"
+
+    def test_every_way_to_set_the_level_takes_effect(self, config_eos):
+        """A merge and a reset report the change like a single value."""
+        levels = []
+        config_eos.track_nested_value(
+            "/logging", lambda config, *_: levels.append(config.logging.console_level)
+        )
+
+        config_eos.merge_settings_from_dict({"logging": {"console_level": "ERROR"}})
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 72}})
+        config_eos.reset_settings()
+
+        assert levels == ["ERROR", None]
+
+
+class TestCommandLine:
+    @pytest.mark.parametrize("option", ["--log_level", "--log-level"])
+    def test_log_level(self, option):
+        assert cli_parse_args([option, "DEBUG"])[0].log_level == "DEBUG"
+
+    def test_reload_is_taken_from_the_configuration(self, config_eos, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["eos"])
+        monkeypatch.setenv("EOS_SERVER__RELOAD", "true")
+        config_eos.reset_settings()
+        assert config_eos.server.reload is True
+
+
+class TestQuietAccessLog:
+    """Polling requests are hidden from the uvicorn access log, except when debugging."""
+
+    def teardown_method(self):
+        logger.remove()
+
+    @staticmethod
+    def _access_record(request_path: str) -> logging.LogRecord:
+        return logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            "",
+            0,
+            '%s - "%s %s HTTP/%s" %d',
+            ("127.0.0.1:1", "GET", request_path, "1.1", 200),
+            None,
+        )
+
+    @classmethod
+    def _passes(cls, log_level: str, request_path: str) -> bool:
+        config = uvicorn_log_config(log_level)
+        has_filter = bool(config["handlers"]["access"].get("filters"))
+        record = cls._access_record(request_path)
+        return QuietAccessFilter().filter(record) if has_filter else True
+
+    @pytest.mark.parametrize("path", ["/v1/health", "/eosdash/footer"])
+    def test_polling_requests_are_dropped(self, path):
+        assert self._passes("info", path) is False
+
+    def test_other_requests_are_kept(self):
+        assert self._passes("info", "/v1/config") is True
+
+    @pytest.mark.parametrize("level", ["debug", "trace", "DEBUG"])
+    def test_polling_requests_are_kept_when_debugging(self, level):
+        assert self._passes(level, "/v1/health") is True
+
+    @pytest.mark.parametrize(
+        "path, level",
+        [("/v1/health", "DEBUG"), ("/eosdash/footer", "DEBUG"), ("/v1/config", "INFO")],
+    )
+    def test_intercept_handler_logs_polling_requests_at_debug(self, path, level):
+        # After a runtime logging config change, InterceptHandler gets the access log
+        levels: list[str] = []
+        logger.add(lambda message: levels.append(message.record["level"].name), level=0)
+
+        InterceptHandler().emit(self._access_record(path))
+
+        assert levels == [level]
 
 
 # -----------------------------
