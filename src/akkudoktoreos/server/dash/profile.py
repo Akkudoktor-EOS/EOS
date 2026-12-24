@@ -21,7 +21,8 @@ reach EOS and the device controllers. The plots show:
   (bilinear, nearest, none), the hard temperature cutoffs (inhibited cells) and
   the C-rate unit are all as EOS applies them. The breakpoints of the document
   are marked; their values are also listed in a table,
-- the charge and discharge efficiency curves.
+- the charge and discharge efficiency maps over temperature and C-rate, with
+  one-dimensional curves for directions that have no efficiency map.
 
 The efficiency plot draws each curve the way EOS evaluates it
 (``PrecomputedEfficiencyCurve.lookup``), by mapping the interpolation of the
@@ -81,8 +82,10 @@ from akkudoktoreos.devices.profile.batteryprofile import (
     BatteryProfileSettings,
     EfficiencyCurve,
     EfficiencyInterpolation,
+    EfficiencyMap,
     OutOfRangeBehavior,
 )
+from akkudoktoreos.devices.profile.batteryprofileruntime import CompiledEfficiencyMap
 from akkudoktoreos.devices.profile.inverterprofile import (
     InverterEfficiencyCurve,
     InverterProfileSettings,
@@ -163,6 +166,7 @@ EFFICIENCY_CURVES: tuple[tuple[str, str, str], ...] = (
 DARK_BACKGROUND = "#1e1e1e"
 # The plot extends this much beyond the last breakpoint, to show the out-of-range behavior.
 EFFICIENCY_PLOT_MARGIN = 0.25
+EFFICIENCY_HEATMAP_SAMPLES = 101
 
 # Fields shown in the summary: (document key, label, unit).
 SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
@@ -174,6 +178,8 @@ SUMMARY_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("nominal_voltage_v", "Nominal voltage", "V"),
     ("max_charge_power_w", "Max. charge power", "W"),
     ("max_discharge_power_w", "Max. discharge power", "W"),
+    ("standby_power_w", "Standby power", "W"),
+    ("self_discharge_per_day", "Daily self-discharge fraction", ""),
     ("technical_min_soc_percent", "Technical min. SoC", "%"),
     ("technical_max_soc_percent", "Technical max. SoC", "%"),
     ("full_charge_interval_days", "Full charge interval", "d"),
@@ -464,6 +470,14 @@ def LimitHeatMap(
                 ],
             )
         )
+    plot.add_layout(_profile_color_bar(mapper, unit, dark), "right")
+    plot.toolbar.autohide = True
+    bokey_apply_theme_to_plot(plot, dark)
+    return Bokeh(plot)
+
+
+def _profile_color_bar(mapper: LinearColorMapper, unit: str, dark: bool) -> ColorBar:
+    """Style a profile heat map color bar for the current theme."""
     color_bar = ColorBar(color_mapper=mapper, title=unit)
     if dark:
         # The theme of the plot does not reach annotations: the color bar has its own colors.
@@ -472,10 +486,7 @@ def LimitHeatMap(
         color_bar.title_text_color = "white"
         color_bar.major_label_text_color = "white"
         color_bar.major_tick_line_color = "white"
-    plot.add_layout(color_bar, "right")
-    plot.toolbar.autohide = True
-    bokey_apply_theme_to_plot(plot, dark)
-    return Bokeh(plot)
+    return color_bar
 
 
 def LimitMaps(document: dict[str, Any], dark: bool = False, open: bool = True) -> Any:
@@ -582,16 +593,117 @@ def _interpolation_label(curve: EfficiencyCurve) -> str:
     return f"{mode}, out of range {outside}"
 
 
-def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = True) -> Any:
-    """Bokeh plot of the charge and discharge efficiency curves of a profile document.
+def efficiency_heatmap_image(efficiency_map: CompiledEfficiencyMap) -> dict[str, Any]:
+    """Sample the runtime map at pixel centers, with temperature along rows."""
+    x_min, x_max = efficiency_map.c_rate[0], efficiency_map.c_rate[-1]
+    y_min, y_max = efficiency_map.temperature_degC[0], efficiency_map.temperature_degC[-1]
+    if x_min == x_max:
+        x_min, x_max = max(0.0, x_min - 0.05), x_max + 0.05
+    if y_min == y_max:
+        y_min, y_max = y_min - 0.5, y_max + 0.5
+    c_rates, dx = np.linspace(
+        x_min, x_max, EFFICIENCY_HEATMAP_SAMPLES, endpoint=False, retstep=True
+    )
+    temperatures, dy = np.linspace(
+        y_min, y_max, EFFICIENCY_HEATMAP_SAMPLES, endpoint=False, retstep=True
+    )
+    values = np.array(
+        [
+            [
+                100.0 * efficiency_map.lookup(float(temperature), float(c_rate))
+                for c_rate in c_rates + dx / 2.0
+            ]
+            for temperature in temperatures + dy / 2.0
+        ]
+    )
+    return {"image": values, "x": x_min, "y": y_min, "dw": x_max - x_min, "dh": y_max - y_min}
 
-    Curves the document does not have (e.g. while editing) are reported as an
-    error below the plot, as the profile requires both; invalid curves are
-    reported instead of drawn.
-    """
+
+def _efficiency_heatmap(
+    efficiency_map: CompiledEfficiencyMap, label: str, low: float, dark: bool
+) -> Any:
+    """Draw the interpolated efficiencies and their exact profile breakpoints."""
+    image = efficiency_heatmap_image(efficiency_map)
+    mapper = LinearColorMapper(palette=Viridis256, low=low, high=100.0)
+    plot = create_figure(
+        title=tr("{direction} efficiency map", direction=tr(label)),
+        x_axis_label="C-rate [1/h]",
+        y_axis_label=tr("Temperature [degC]"),
+        sizing_mode="stretch_width",
+        height=LIMIT_MAP_HEIGHT_PX,
+        tools="pan,wheel_zoom,box_zoom,reset,save",
+    )
+    renderer = plot.add_glyph(
+        ColumnDataSource({"image": [image["image"]]}),
+        ImageGlyph(
+            image="image",
+            x=image["x"],
+            y=image["y"],
+            dw=image["dw"],
+            dh=image["dh"],
+            color_mapper=mapper,
+        ),
+    )
+    plot.add_tools(
+        HoverTool(
+            renderers=[renderer],
+            tooltips=[
+                ("C-rate", "$x{0.00} C"),
+                (tr("Temperature [degC]"), "$y{0.0}"),
+                (tr("Efficiency [%]"), "@image{0.0}"),
+            ],
+        )
+    )
+    points = ColumnDataSource(
+        {
+            "c_rate": [c for _ in efficiency_map.temperature_degC for c in efficiency_map.c_rate],
+            "temperature": [
+                t for t in efficiency_map.temperature_degC for _ in efficiency_map.c_rate
+            ],
+            "efficiency": [100.0 * value for row in efficiency_map.values for value in row],
+        }
+    )
+    point_renderer = plot.scatter(
+        "c_rate", "temperature", source=points, size=6, fill_color="white", line_color="black"
+    )
+    plot.add_tools(
+        HoverTool(
+            renderers=[point_renderer],
+            tooltips=[
+                ("C-rate", "@c_rate{0.00} C"),
+                (tr("Temperature [degC]"), "@temperature{0.0}"),
+                (tr("Efficiency [%]"), "@efficiency{0.0}"),
+            ],
+        )
+    )
+    plot.add_layout(_profile_color_bar(mapper, "%", dark), "right")
+    plot.toolbar.autohide = True
+    bokey_apply_theme_to_plot(plot, dark)
+    return Bokeh(plot)
+
+
+def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = True) -> Any:
+    """Preview efficiency maps and curves, with validation errors for incomplete edits."""
     curves: list[tuple[str, str, EfficiencyCurve]] = []
+    maps: list[tuple[str, CompiledEfficiencyMap]] = []
     notes: list[Any] = []
     for key, label, color in EFFICIENCY_CURVES:
+        raw_map = document.get(f"{key}_map")
+        if raw_map is not None:
+            try:
+                compiled_map = CompiledEfficiencyMap.from_map(EfficiencyMap.model_validate(raw_map))
+                if compiled_map is not None:
+                    maps.append((label, compiled_map))
+            except ValueError as exc:
+                notes.append(
+                    Error(
+                        tr(
+                            "Invalid {direction} efficiency map: {exc}",
+                            direction=tr(label),
+                            exc=exc,
+                        )
+                    )
+                )
         raw = document.get(key)
         if raw is None:
             notes.append(
@@ -602,12 +714,35 @@ def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = Tr
             )
             continue
         try:
-            curves.append((label, color, EfficiencyCurve.model_validate(raw)))
+            curve = EfficiencyCurve.model_validate(raw)
+            if raw_map is None:
+                curves.append((label, color, curve))
         except ValueError as exc:
             notes.append(Error(f"Invalid {label.lower()} efficiency curve: {exc}"))
+    map_charts: list[Any] = []
+    if maps:
+        low = min(99.0, min(100.0 * min(row) for _, map_data in maps for row in map_data.values))
+        map_charts.append(
+            Grid(
+                *(_efficiency_heatmap(map_data, label, low, dark) for label, map_data in maps),
+                cols_max=2,
+            )
+        )
+        map_charts.append(
+            P(
+                tr(
+                    "Circles mark the profile breakpoints. EOS interpolates the efficiencies and clamps queries outside the map to its edges."
+                ),
+                cls=HINT_CLS,
+            )
+        )
     if not curves:
         return ProfileSection(
-            tr("Efficiency"), *notes, open=open, data_profile_section=SECTION_EFFICIENCY
+            tr("Efficiency"),
+            *map_charts,
+            *notes,
+            open=open,
+            data_profile_section=SECTION_EFFICIENCY,
         )
 
     c_rate_max = max(curve.c_rate[-1] for _, _, curve in curves) * (1.0 + EFFICIENCY_PLOT_MARGIN)
@@ -675,6 +810,7 @@ def EfficiencyPlot(document: dict[str, Any], dark: bool = False, open: bool = Tr
         plot.legend.label_text_color = "white"
     return ProfileSection(
         tr("Efficiency"),
+        *map_charts,
         Bokeh(plot),
         P(
             tr(

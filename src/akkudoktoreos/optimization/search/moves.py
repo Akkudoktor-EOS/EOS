@@ -111,6 +111,9 @@ class MoveContext:
             unit = problem.batteries[storage]
             low = unit.min_soc_pct / 100.0 * unit.capacity_wh
             low = min(low, float(sim.soc_wh[storage, 0]))
+            if unit.standby_power_w > 0.0 or unit.self_discharge_per_day > 0.0:
+                # Passive losses can drain energy below the planned discharge floor.
+                low = 0.0
             high = max(self.full_wh(storage), float(sim.soc_wh[storage, 0]))
         else:
             unit = problem.vehicles[storage - self.batteries]
