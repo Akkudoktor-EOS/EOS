@@ -277,6 +277,8 @@ def test_a_refused_value_is_not_remembered(single: bool, file: Path) -> None:
         ("measurement/load_emr_keys", 5),
         ("devices/batteries/dev/max_soc_percentage", 10),
         ("measurement/unknown", 1),
+        # One member of a dictionary, which only the check of the whole field refuses
+        ("optimization/penalties/ev_soc_miss", -7.5),
     ],
 )
 def test_a_refused_value_keeps_settings_that_are_in_no_source(
@@ -295,6 +297,11 @@ def test_a_refused_value_keeps_settings_that_are_in_no_source(
             config.set_nested_value(path, value)
         assert config.model_dump() == before
     assert config.measurement.load_emr_keys == ["load_emr"]
+    # It is not remembered either: another change is accepted, and the saved file is valid.
+    config.merge_settings_from_dict({"prediction": {"hours": 40}})
+    config.to_config_file()
+    config.reset_settings()
+    assert config.prediction.hours == 40
 
 
 @pytest.mark.parametrize(

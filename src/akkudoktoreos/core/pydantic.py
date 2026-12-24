@@ -346,6 +346,9 @@ class PydanticModelNestedValueMixin:
         """Set a nested value in the model using a '/'-separated path.
 
         Supports modifying nested attributes and list indices while preserving Pydantic validation.
+        A member of a dictionary is validated with the whole dictionary. An item of a list, also
+        one in a dictionary below a list, is only checked for its type. A member that is a model
+        cannot be set as a dictionary: set its fields or the whole dictionary.
         Automatically initializes missing `Optional`, `Union`, `dict`, and `list` fields if necessary.
         If a missing field cannot be initialized, raises an exception.
 
@@ -540,7 +543,10 @@ class PydanticModelNestedValueMixin:
                 next_type = parent_key_types[len(parent_key) - 1]
 
                 if is_final_key:
-                    if (
+                    # The field checks its members. Below a list nothing else does, and a model, e.g.
+                    # a device, is set by its group or its fields.
+                    is_model = isinstance(next_type, type) and issubclass(next_type, BaseModel)
+                    if (is_model or list in parent_key_types[: len(parent_key) - 1]) and (
                         (isinstance(next_type, type) and not isinstance(value, next_type))
                         or (next_type is dict and not isinstance(value, dict))
                         or (next_type is list and not isinstance(value, list))
@@ -548,7 +554,8 @@ class PydanticModelNestedValueMixin:
                         raise TypeError(
                             f"Expected type {next_type} for key '{key}' in path '{path}', but got {type(value)}: {value}"
                         )
-                    model[key] = value
+                    # Set the whole field: its validators check the member, too.
+                    self._set_nested_value("/".join(path_elements[:-1]), {**model, key: value})
                     return
 
                 if key not in model:

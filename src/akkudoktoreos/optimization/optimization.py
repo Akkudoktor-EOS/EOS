@@ -1,9 +1,16 @@
 import json
+import math
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Optional, Union
 
 from loguru import logger
-from pydantic import Field, TypeAdapter, computed_field, model_validator
+from pydantic import (
+    Field,
+    TypeAdapter,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import documentation_mode, get_ems
@@ -14,6 +21,15 @@ from akkudoktoreos.core.pydantic import (
 from akkudoktoreos.optimization.searchsettings import SearchCommonSettings
 from akkudoktoreos.utils.datetimeutil import DateTime
 from akkudoktoreos.utils.gridinterpolator import GridInterpolatorBackend
+
+# Prices of the objective, with their default (see ``OptimizationCommonSettings.penalties``).
+DEFAULT_PENALTIES: dict[str, float | int | str] = {
+    "ev_soc_miss": 10,
+    "ac_charge_break_even": 1.0,
+    "battery_full_charge_miss": 10,
+    "battery_reserve_miss": 10,
+}
+_unknown_penalties: set[str] = set()
 
 
 class TerminalValueMode(StrEnum):
@@ -258,17 +274,45 @@ class OptimizationCommonSettings(SettingsBaseModel):
     # --- Penalties (existing) -------------------------------------------------
 
     penalties: dict[str, Union[float, int, str]] = Field(
-        default_factory=lambda: dict[str, float | int | str](
-            ev_soc_miss=10,
-            ac_charge_break_even=1.0,
-            battery_full_charge_miss=10,
-            battery_reserve_miss=10,
-        ),
+        default_factory=lambda: dict(DEFAULT_PENALTIES),
         json_schema_extra={
             "description": "Penalty parameters used in fitness evaluation.",
             "examples": [{"ev_soc_miss": 10}],
         },
     )
+
+    @field_validator("penalties", mode="after")
+    @classmethod
+    def validate_penalties(
+        cls, value: dict[str, Union[float, int, str]]
+    ) -> dict[str, Union[float, int, str]]:
+        """Require finite prices of at least 0; a negative one would reward missing the target.
+
+        A number given as text is converted. A name the optimizer does not know, for example one
+        of an earlier version, stays without effect and is logged once.
+        """
+        prices: dict[str, Union[float, int, str]] = {}
+        for name, price in value.items():
+            if name not in DEFAULT_PENALTIES:
+                if name not in _unknown_penalties:
+                    _unknown_penalties.add(name)
+                    logger.warning(
+                        "optimization.penalties: '{}' is unknown and has no effect. Known are: {}.",
+                        name,
+                        ", ".join(DEFAULT_PENALTIES),
+                    )
+                prices[name] = price
+                continue
+            try:
+                number = float(price)
+            except (ValueError, OverflowError) as exc:
+                raise ValueError(
+                    f"penalties.{name} must be a finite number, got {price!r}."
+                ) from exc
+            if not math.isfinite(number) or number < 0:
+                raise ValueError(f"penalties.{name} must be finite and at least 0, got {price!r}.")
+            prices[name] = number if isinstance(price, str) else price
+        return prices
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -366,14 +410,20 @@ class OptimizationSolution(PydanticBaseModel):
     prediction: PydanticDateTimeDataFrame = Field(
         json_schema_extra={
             "description": (
-                "Datetime data frame with time series prediction data per optimization interval:"
-                "- pv_energy_wh: PV energy prediction (positive) in wh"
-                "- elec_price_amt_kwh: Electricity price prediction in money per kwh"
-                "- feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh"
-                "- weather_temp_air_celcius: Temperature in °C"
-                "- loadforecast_energy_wh: Load mean energy prediction in wh"
-                "- loadakkudoktor_std_energy_wh: Load energy standard deviation prediction in wh"
-                "- loadakkudoktor_mean_energy_wh: Load mean energy prediction in wh"
+                "Datetime data frame with time series prediction data per optimization interval. "
+                "The first interval holds the energy of the whole interval, also if the run "
+                "started within it: "
+                "- pvforecast_ac_energy_wh: PV energy prediction (positive) in wh "
+                "- loadforecast_energy_wh: Load energy prediction in wh "
+                "- elec_price_amt_kwh: Electricity price prediction in money per kwh "
+                "- feed_in_tariff_amt_kwh: Feed in tariff prediction in money per kwh "
+                "- weather_air_temp_celcius: Outdoor temperature in °C (only with a planned heat "
+                "source) "
+                "- <source-id>_planned_heat_w, <source-id>_planned_electric_w: Planned heat and "
+                "electric power of a heat source in w "
+                "- <source-id>_room_temperature_c: Planned room temperature in °C "
+                "- <source-id>_presence_probability, <source-id>_presence_comfort_weight: Chance "
+                "of presence and weight of the comfort, only with a presence forecast."
             )
         }
     )
@@ -381,16 +431,23 @@ class OptimizationSolution(PydanticBaseModel):
     solution: PydanticDateTimeDataFrame = Field(
         json_schema_extra={
             "description": (
-                "Datetime data frame with time series solution data per optimization interval:"
-                "- load_energy_wh: Load of all energy consumers in wh"
-                "- grid_energy_wh: Grid energy feed in (negative) or consumption (positive) in wh"
-                "- costs_amt: Costs in money amount"
-                "- revenue_amt: Revenue in money amount"
-                "- losses_energy_wh: Energy losses in wh"
-                "- <device-id>_operation_mode_id: Operation mode id of the device."
-                "- <device-id>_operation_mode_factor: Operation mode factor of the device."
-                "- <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity."
-                "- <device-id>_energy_wh: Energy consumption (positive) of a device in wh."
+                "Datetime data frame with time series solution data per optimization interval. "
+                "The first interval holds only the energy from the start of the run on: "
+                "- load_energy_wh: Load of all energy consumers in wh "
+                "- grid_feedin_energy_wh: Energy fed into the grid in wh "
+                "- grid_consumption_energy_wh: Energy drawn from the grid in wh "
+                "- costs_amt: Costs in money amount "
+                "- revenue_amt: Revenue in money amount "
+                "- losses_energy_wh: Energy losses in wh "
+                "- <device-id>_<mode>_op_mode: 1 if the operation mode of the device is active, else 0 "
+                "- <device-id>_<mode>_op_factor: Operation mode factor of the active mode, else 0 "
+                "- <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as "
+                "factor of total capacity at the start of the interval "
+                "- <device-id>_pv_charge_limit_w: Limit of the PV charging power of a battery in w, "
+                "only if its adapter can apply it "
+                "- <device-id>_energy_wh: Energy consumption (positive) of an electric vehicle or "
+                "home appliance in wh "
+                "- genetic_...: Controls of the first devices in the form of the former optimizer."
             )
         }
     )
