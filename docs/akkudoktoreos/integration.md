@@ -201,3 +201,17 @@ EOS announces itself via mDNS. A Home Assistant integration that lists the servi
 
 [EOS connect](https://github.com/ohAnd/EOS_connect) uses `EOS` for energy management and optimization,
 and connects to smart home platforms to monitor, forecast, and control energy flows.
+
+:::{admonition} Note
+:class: note
+EOS Connect writes some of its own settings to the EOS configuration, with recent versions before
+every optimization run. A value you change in EOSdash or with the REST API is then replaced. For
+example:
+
+- `optimization.interval_sec` is set from `eos.time_frame` of EOS Connect (default 3600). For
+  15-minute intervals, set `eos.time_frame` to 900 and restart EOS Connect.
+- `optimization.horizon_hours`, `optimization.terminal_value_mode` and
+  `optimization.terminal_value_euro_per_kwh` are set to values that EOS Connect calculates.
+- `feedintariff.direct_marketing_enabled` is set from the EOS Connect setting for discharging the
+  battery to the grid.
+:::
