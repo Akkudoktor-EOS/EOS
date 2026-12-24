@@ -126,7 +126,15 @@ class PresenceCommonSettings(SettingsBaseModel):
         description="Minimum history for comfort reduction; provisional probabilities appear earlier.",
     )
     allow_provisional_setback: bool = False
-    sample_max_age_seconds: int = Field(default=90, gt=0, le=3600, strict=True)
+    sample_max_age_seconds: int = Field(
+        default=600,
+        gt=0,
+        le=3600,
+        strict=True,
+        description="Maximum age of a presence reading [s]. A reading also counts this long in the "
+        "history, and a longer gap interrupts an absence. Set it to more than the time between two "
+        "readings: an adapter reads once per energy management run (ems.interval).",
+    )
     occupancy_hold_seconds: int = Field(
         default=600,
         ge=0,

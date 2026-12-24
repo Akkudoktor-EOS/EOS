@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612240274827964"
+    "version": "v0.4.2.dev2612240229419291"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -20144,7 +20144,8 @@
             "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "Sample Max Age Seconds",
-            "default": 90
+            "description": "Maximum age of a presence reading [s]. A reading also counts this long in the history, and a longer gap interrupts an absence. Set it to more than the time between two readings: an adapter reads once per energy management run (ems.interval).",
+            "default": 600
           },
           "occupancy_hold_seconds": {
             "type": "integer",
@@ -21524,8 +21525,8 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Presence Max Age Seconds",
-            "description": "Maximum age of valid presence data in seconds.",
-            "default": 90
+            "description": "Maximum age of valid presence data [s]. The planning uses the lower of this value and presence.sample_max_age_seconds.",
+            "default": 600
           }
         },
         "additionalProperties": false,

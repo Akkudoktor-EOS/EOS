@@ -288,8 +288,7 @@ EOS skips the measurement and reports `battery_soc_missing` if it has no other v
 
 ### Example: Presence conversion
 
-A binary sensor cannot be read as a measurement. For `presence_measurement_key` of a thermal zone
-convert it to `0` or `1`:
+A binary sensor cannot be read as a measurement. Convert it to `0` or `1`:
 
 <!-- pyml disable line-length -->
 ```yaml
@@ -302,6 +301,39 @@ template:
         state_class: measurement
 ```
 <!-- pyml enable line-length -->
+
+The presence forecast learns from this sensor through a presence area, which the thermal zone names:
+
+```json
+{
+  "adapter": {
+    "homeassistant": {
+      "device_measurement_entity_ids": {
+        "living_room_presence": "sensor.living_room_presence_value"
+      }
+    }
+  },
+  "measurement": {
+    "channels": {"living_room_presence": {"quantity": "presence", "unit": "1"}}
+  },
+  "presence": {
+    "provider": "PresenceHistory",
+    "zones": {"living_room": {"measurement_key": "living_room_presence"}}
+  },
+  "thermal": {
+    "zones": {"living_room": {"presence_area_id": "living_room"}}
+  }
+}
+```
+
+Once it has seven days of readings (`presence.minimum_support_days`), EOS plans less heating while
+nobody is there. By default the room can cool down to 14 °C.
+
+The adapter reads the sensor once per energy management run, and a reading counts for 600 seconds by
+default. If the time between two runs (`ems.interval` plus the duration of a run) is longer, raise
+both `presence.sample_max_age_seconds` (at most 3600) and `thermal.presence_max_age_seconds`. The
+lower one applies: if it is too low, EOS recognizes no absence. An update does not change a value
+you have set, so check it too.
 
 ## 5. Further processing of EOS data in Home Assistant
 

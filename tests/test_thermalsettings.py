@@ -107,7 +107,7 @@ class TestThermalSettings:
         assert settings.plan_ttl_seconds == 1800
         assert settings.absence_delay_seconds == 1800
         assert settings.measurement_max_age_seconds == 600
-        assert settings.presence_max_age_seconds == 90
+        assert settings.presence_max_age_seconds == 600
         require_thermal_control_disabled(settings)
 
     def test_shadow_mode_keeps_standard_electrical_planning_available(self):

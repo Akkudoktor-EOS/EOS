@@ -398,6 +398,24 @@ class TestPresenceComfortWeights:
         assert prediction["hp1_presence_probability"].tolist() == probabilities
         assert prediction["hp1_presence_comfort_weight"].tolist() == weights
 
+    @pytest.mark.asyncio
+    async def test_default_ages_cover_one_reading_per_energy_management_run(
+        self,
+        config_eos: ConfigEOS,
+        thermal_world: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """An adapter reads once per run, so two readings are further apart than the interval."""
+        provider = _real_presence(config_eos, thermal_world, monkeypatch)
+        monkeypatch.setattr(type(provider), "measurement", ThermalResolver.measurement)
+        spacing = config_eos.ems.interval + 60
+        thermal_world["series"]["away"] = [
+            (NOW.subtract(seconds=spacing * index), 0.0)
+            for index in reversed(range(int(8 * 86400 / spacing)))
+        ]
+        task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, horizon=5, extra=THERMAL)
+        np.testing.assert_allclose(task.thermal[0].presence_comfort_weight, 0.0, atol=0.01)
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
