@@ -2179,30 +2179,37 @@ class TestCustomEntries:
 
     @pytest.mark.parametrize("name", NEW_MODULES)
     def test_module_reproduces_datasheet_values(self, databases, name):
-        """The single diode parameters give the rated power, current and voltage at STC.
+        """The single diode parameters give the STC values and the temperature coefficient.
 
         Variants: one per module added to the CSV file, each has parameters of its own.
         """
         from pvlib import pvsystem
 
         params = databases[0][name]
-        diode = pvsystem.calcparams_cec(
-            1000.0,
-            25.0,
-            params["alpha_sc"],
-            params["a_ref"],
-            params["I_L_ref"],
-            params["I_o_ref"],
-            params["R_sh_ref"],
-            params["R_s"],
-            params["Adjust"],
-        )
-        stc = pvsystem.singlediode(*diode)
+
+        def at(temp_cell):
+            diode = pvsystem.calcparams_cec(
+                1000.0,
+                temp_cell,
+                params["alpha_sc"],
+                params["a_ref"],
+                params["I_L_ref"],
+                params["I_o_ref"],
+                params["R_sh_ref"],
+                params["R_s"],
+                params["Adjust"],
+            )
+            return pvsystem.singlediode(*diode)
+
+        stc = at(25.0)
         assert stc["p_mp"] == pytest.approx(params["STC"], rel=0.002)
         assert stc["i_mp"] == pytest.approx(params["I_mp_ref"], rel=0.002)
         assert stc["v_mp"] == pytest.approx(params["V_mp_ref"], rel=0.002)
         assert stc["i_sc"] == pytest.approx(params["I_sc_ref"], rel=0.002)
         assert stc["v_oc"] == pytest.approx(params["V_oc_ref"], rel=0.002)
+        # The model does not use gamma_pmp, a_ref has to be fitted to it
+        gamma = (at(65.0)["p_mp"] / stc["p_mp"] - 1) / 40 * 100
+        assert gamma == pytest.approx(params["gamma_pmp"], abs=0.002)
 
     @pytest.mark.parametrize("name", NEW_INVERTERS)
     def test_inverter_reaches_rated_power(self, databases, name):
