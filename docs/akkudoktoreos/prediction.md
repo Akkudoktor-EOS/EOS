@@ -87,10 +87,11 @@ A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html)
 [pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
 The column name of the data must be the same as the names of the `prediction key`s.
 
-An import replaces the stored values as described above. Each value is valid until the next
-timestamp of the index, but at most for one hour. Stored values in a gap of the index stay. A
-longer step counts as a gap until at least four steps of that length follow each other. A
-dataframe with one timestamp replaces only the value at that time.
+Each value is valid until the next stored value, but at most for one hour. A step that is longer
+than the ones before counts as a gap until at least four steps of that length follow each other.
+An import removes the stored values that its values cover by this rule. The others stay: one to
+three hourly values, for example, replace only the quarter-hour values at the full hour. An
+import with a value of the wrong type is rejected and changes nothing.
 
 #### 3. DateTimeSeries
 

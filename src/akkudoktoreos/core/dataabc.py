@@ -73,7 +73,6 @@ from akkudoktoreos.core.types import (
     FillMethod,
     ResampleMethod,
 )
-from akkudoktoreos.optimization.forecast import MAX_VALIDITY_SECONDS, validity_seconds
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     Duration,
@@ -2014,7 +2013,7 @@ class DataImportMixin(StartMixin):
         )
 
     async def _drop_superseded_values(
-        self, key: str, start_datetimes: list[DateTime], interval_seconds: list[float]
+        self, key: str, start_datetimes: list[DateTime], interval: Duration
     ) -> None:
         """Remove stored values that imported interval values replace.
 
@@ -2023,30 +2022,22 @@ class DataImportMixin(StartMixin):
 
         Args:
             key: Key of the imported values.
-            start_datetimes: Interval starts of the imported values, ascending.
-            interval_seconds: Length of each of these intervals [s].
+            start_datetimes: Interval starts of the imported values.
+            interval: Length of each interval.
         """
 
-    @staticmethod
-    def _index_interval_seconds(index_datetimes: list[DateTime]) -> list[float]:
-        """Return how long the value at each timestamp of a datetime index is valid.
+    async def _drop_covered_values(
+        self, key: str, start_datetimes: list[DateTime], interval: Duration
+    ) -> None:
+        """Remove stored values that imported values cover when they are read.
 
-        Uses the rule that also applies when a forecast is read: at most until the next timestamp
-        and at most one hour, and a gap in the time grid belongs to no value.
+        The default keeps them. Predictions override it, see ``PredictionImportProvider``.
 
         Args:
-            index_datetimes: Timestamps of the index in any order.
-
-        Returns:
-            list[float]: Validity [s] for each timestamp. 0 if the index has only one timestamp,
-                because its time grid is unknown.
+            key: Key of the imported values.
+            start_datetimes: Timestamps of the imported values, ascending and unique.
+            interval: Longest time a value covers.
         """
-        index_stamps = [index_datetime.timestamp() for index_datetime in index_datetimes]
-        stamps = np.unique(index_stamps)
-        if len(stamps) < 2:
-            return [0.0] * len(index_stamps)
-        validity = validity_seconds(stamps, stamps)
-        return validity[np.searchsorted(stamps, index_stamps)].tolist()
 
     async def _import_from_dict(
         self,
@@ -2149,9 +2140,7 @@ class DataImportMixin(StartMixin):
                     if value is not None and not pd.isna(value):
                         updates.append((DatabaseTimestamp.to_datetime(value_db_datetime), value))
                 await self._drop_superseded_values(
-                    key,
-                    [value_datetime for value_datetime, _ in updates],
-                    [interval.total_seconds()] * len(updates),
+                    key, [value_datetime for value_datetime, _ in updates], interval
                 )
                 for value_datetime, value in updates:
                     await self._update_value(value_datetime, key, value)  # type: ignore
@@ -2225,7 +2214,7 @@ class DataImportMixin(StartMixin):
 
         if index_datetimes is not None:
             value_datetimes = index_datetimes
-            interval_seconds = self._index_interval_seconds(index_datetimes)
+            interval = to_duration("1 hour")
         else:
             # Generate the datetimes of the values
             if start_datetime is None:
@@ -2239,31 +2228,29 @@ class DataImportMixin(StartMixin):
                     start_timestamp, values_count, interval
                 )
             ]
-            interval_seconds = [min(interval.total_seconds(), MAX_VALIDITY_SECONDS)] * values_count
 
-        # Process each valid column
+        # Check all values first, so a rejected import leaves the stored values as they are.
+        updates: dict[str, dict[DateTime, Any]] = {}
         for column in valid_columns:
             try:
-                values = df[column].tolist()
-                updates = sorted(
-                    (
-                        (value_datetime, seconds, value)
-                        for value_datetime, seconds, value in zip(
-                            value_datetimes, interval_seconds, values
-                        )
-                        if value is not None and not pd.isna(value)
-                    ),
-                    key=lambda update: update[0],
-                )
-                # Values of an earlier import on another time grid would stay between the new ones.
-                await self._drop_superseded_values(
-                    column,
-                    [value_datetime for value_datetime, _, _ in updates],
-                    [seconds for _, seconds, _ in updates],
-                )
-                for value_datetime, _, value in updates:
-                    await self._update_value(value_datetime, column, value)  # type: ignore
+                updates[column] = {
+                    value_datetime: value
+                    for value_datetime, value in zip(value_datetimes, df[column].tolist())
+                    if value is not None and not pd.isna(value)
+                }
+                for value_datetime, value in updates[column].items():
+                    self.record_class()(  # type: ignore[attr-defined]
+                        date_time=value_datetime, **{column: value}
+                    )
+            except Exception as e:
+                raise ValueError(f"Error processing column '{column}': {e}")
 
+        for column, values in updates.items():
+            try:
+                # Values of an earlier import on another time grid would stay between the new ones.
+                await self._drop_covered_values(column, sorted(values), interval)
+                for value_datetime, value in values.items():
+                    await self._update_value(value_datetime, column, value)  # type: ignore
             except Exception as e:
                 raise ValueError(f"Error processing column '{column}': {e}")
 

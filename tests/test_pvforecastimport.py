@@ -169,8 +169,9 @@ class TestImportOnAnotherTimeGrid:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("datetime_index", [True, False])
-    async def test_dataframe_on_another_time_grid(self, provider, datetime_index):
-        """A dataframe replaces quarter-hour values with hourly ones, as the dict import does."""
+    @pytest.mark.parametrize("hours, expected", [(1, 3750.0), (2, 3750.0), (4, 0.0)])
+    async def test_dataframe_on_another_time_grid(self, provider, datetime_index, hours, expected):
+        """Hourly values replace quarter-hour ones only if the reader takes them as hourly."""
         start = to_datetime("2026-12-21 10:00:00")
 
         async def import_frame(values, minutes):
@@ -185,18 +186,37 @@ class TestImportOnAnotherTimeGrid:
                     frame, start_datetime=start, interval=to_duration(f"{minutes} minutes")
                 )
 
-        await import_frame([5000.0] * 8, 15)
-        await import_frame([0.0, 0.0], 60)
-        series = await provider.key_to_raw_series(self.KEY)
-        assert series.to_list() == [0.0, 0.0]
+        await import_frame([5000.0] * 24, 15)
+        await import_frame([0.0] * hours, 60)
+        values = await bounded_forecast_array(
+            provider,
+            key=self.KEY,
+            start_datetime=start,
+            end_datetime=start.add(hours=6),
+            interval=to_duration("1 hour"),
+        )
+        assert values.tolist() == [expected] * hours + [5000.0] * (6 - hours)
+
+    @pytest.mark.asyncio
+    async def test_rejected_dataframe_keeps_stored_values(self, provider):
+        """A value that is not numeric rejects the import before any column is changed."""
+        index = pd.date_range("2026-12-21T10:00:00Z", periods=24, freq="15min")
+        old = pd.DataFrame({self.KEY: 5000.0, "pvforecast_dc_power": 5000.0}, index=index)
+        await provider.import_from_dataframe(old)
+        new = old[::4].astype(object) * 0
+        new.iloc[-1, 1] = "abc"
+        with pytest.raises(ValueError, match="pvforecast_dc_power"):
+            await provider.import_from_dataframe(new)
+        for key in old.columns:
+            assert (await provider.key_to_raw_series(key)).to_list() == [5000.0] * 24
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "minutes, kept",
         [
             ([0], range(15, 420, 15)),  # one timestamp has no known interval
-            ([60, 0, 30], range(90, 420, 15)),  # unsorted
-            ([0, 360], [*range(60, 360, 15)]),  # a gap belongs to no value
+            ([60, 0, 120, 90, 30], range(150, 420, 15)),  # unsorted
+            ([0, 360], [*range(15, 360, 15), *range(375, 420, 15)]),  # a gap belongs to no value
             ([-17, 0, 60, 120, 180, 240, 300, 360], []),  # another first step
         ],
     )

@@ -16,6 +16,7 @@ from functools import partial
 from typing import Any, Callable, Generic, List, Optional, TypeVar
 
 import numpy as np
+import pandas as pd
 from loguru import logger
 from pydantic import Field, computed_field
 from pydantic_core import to_jsonable_python
@@ -31,6 +32,7 @@ from akkudoktoreos.core.dataabc import (
     DataRecordT,
     DataSequence,
 )
+from akkudoktoreos.optimization.forecast import validity_seconds
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     Duration,
@@ -411,7 +413,7 @@ class PredictionImportProvider(
     """
 
     async def _drop_superseded_values(
-        self, key: str, start_datetimes: list[DateTime], interval_seconds: list[float]
+        self, key: str, start_datetimes: list[DateTime], interval: Duration
     ) -> None:
         """Remove the stored values of an earlier import within the imported intervals.
 
@@ -420,19 +422,66 @@ class PredictionImportProvider(
 
         Args:
             key: Key of the imported values.
-            start_datetimes: Interval starts of the imported values, ascending.
-            interval_seconds: Length of each of these intervals [s].
+            start_datetimes: Interval starts of the imported values.
+            interval: Length of each interval.
         """
         if not start_datetimes:
             return
-        first, end = start_datetimes[0], start_datetimes[-1].add(seconds=interval_seconds[-1])
+        first, end = start_datetimes[0], start_datetimes[-1].add(seconds=interval.total_seconds())
         stored = await self.key_to_raw_series(key, first, end)
         starts = np.array([start.timestamp() for start in start_datetimes])
         for stamp in stored.index:
-            position = np.searchsorted(starts, stamp.timestamp(), "right") - 1
-            if 0 < stamp.timestamp() - starts[position] < interval_seconds[position]:
+            offset = (
+                stamp.timestamp() - starts[np.searchsorted(starts, stamp.timestamp(), "right") - 1]
+            )
+            if 0 < offset < interval.total_seconds():
                 date_time = to_datetime(stamp, in_timezone="UTC")
                 await self.key_delete_by_datetime(key, date_time, date_time.add(seconds=1))
+
+    async def _drop_covered_values(
+        self, key: str, start_datetimes: list[DateTime], interval: Duration
+    ) -> None:
+        """Remove the stored values that the imported values cover when the forecast is read.
+
+        How long a value is valid follows from the timestamps around it (``validity_seconds``). A
+        few hourly values between quarter-hour ones, for example, are valid for a quarter of an
+        hour only. Stored values that are valid beyond that stay, otherwise the forecast had a gap.
+
+        Args:
+            key: Key of the imported values.
+            start_datetimes: Timestamps of the imported values, ascending and unique.
+            interval: Longest time a value covers.
+        """
+        if not start_datetimes:
+            return
+        series = await self.key_to_raw_series(key, dropna=False)
+        record_stamps = pd.to_datetime(series.index, utc=True).as_unit("ns").asi8 / 1e9
+        stored = record_stamps[np.isfinite(pd.to_numeric(series, errors="coerce").to_numpy(float))]
+        starts = np.array([start.timestamp() for start in start_datetimes])
+        record_stamps = np.union1d(record_stamps, starts)
+
+        # Imported value before each stored one. -1 is none, its offset is not in the interval.
+        position = np.searchsorted(starts, stored, "right") - 1
+        offset = np.where(position < 0, np.inf, stored - starts[position])
+        dropped = (offset > 0) & (offset < interval.total_seconds())
+
+        # End of each stored value if nothing is removed, relative to that imported value.
+        stamps = np.union1d(stored, starts)
+        ends = stamps + validity_seconds(stamps, record_stamps)
+        ends[:-1] = np.minimum(ends[:-1], stamps[1:])
+        end_offset = offset + ends[np.searchsorted(stamps, stored)] - stored
+        while dropped.any():
+            stamps = np.union1d(stored[~dropped], starts)
+            validity = validity_seconds(stamps, record_stamps)[np.searchsorted(stamps, starts)]
+            # The tolerance covers the float rounding of timestamps with a fraction of a second.
+            covered = dropped & (end_offset <= validity[position] + 1e-3)
+            if (covered == dropped).all():
+                break
+            # A value that stays shortens the validity of the imported one before it.
+            dropped = covered
+        for stamp in stored[dropped]:
+            date_time = to_datetime(float(stamp), in_timezone="UTC")
+            await self.key_delete_by_datetime(key, date_time, date_time.add(seconds=1))
 
 
 PredictionProviderT = TypeVar("PredictionProviderT", bound=PredictionProvider)
