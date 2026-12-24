@@ -827,8 +827,9 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
 
         If a record with the same datetime exists, merges non-None fields from
         the incoming record into the existing one. Fields holding a dictionary, e.g. the
-        configured field like data, are merged by key. Otherwise inserts the record
-        and maintains chronological order.
+        configured field like data, are merged by key: a key with the value None clears the
+        stored value, a missing key keeps it. Otherwise inserts the record and maintains
+        chronological order.
 
         Args:
             record: The record to insert or merge. ``record.date_time`` must

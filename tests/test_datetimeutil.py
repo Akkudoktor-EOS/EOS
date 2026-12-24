@@ -1463,6 +1463,7 @@ class TestToDuration:
     def test_as_string_true_iso8601(self, input_value, expected):
         """Test ISO-8601 duration strings for various inputs."""
         assert to_duration(input_value, as_string=True) == expected
+        assert to_duration(expected) == to_duration(input_value)
 
     # ------------------------------------------------------------------
     # Human readable (`as_string="human"`)
@@ -1534,8 +1535,8 @@ class TestToDuration:
             ("1 Hour", 3600),
             ("900", 900),  # was 0
             ("0.5", 0.5),
-            ("PT15M", 900),
             ("00:15", 900),
+            ("0:00:01.5", 1.5),
             ("1,5 hours", None),  # was 5 hours
             ("-1 hour", None),  # was 1 hour
             ("2024-01-01 05:00", None),  # was 5 hours
@@ -1616,7 +1617,7 @@ class TestCompareDatetimes:
         assert not (result.lt or result.gt)
 
 
-class TestDateInput:
+class TestToDatetime:
     @pytest.mark.parametrize("zone", ["America/New_York", "Europe/Berlin"])
     def test_a_date_is_the_day_in_the_target_zone(self, zone: str, set_other_timezone):
         set_other_timezone("UTC")

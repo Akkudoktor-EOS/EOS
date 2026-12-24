@@ -1231,9 +1231,11 @@ def _parse_duration(text: str) -> Duration:
             return parsed
         if re.fullmatch(r"[+-]?\d+(\.\d+)?", text):
             return pendulum.duration(seconds=float(text))
-        if clock := re.fullmatch(r"T?(\d{1,2}):([0-5]\d)(?::([0-5]\d))?", text):
-            hours, minutes, seconds = (int(part or 0) for part in clock.groups())
-            return pendulum.duration(hours=hours, minutes=minutes, seconds=seconds)
+        if clock := re.fullmatch(r"T?(\d{1,2}):([0-5]\d)(?::([0-5]\d(?:[.,]\d+)?))?", text):
+            hours, minutes, seconds = clock.groups(default="0")
+            return pendulum.duration(
+                hours=int(hours), minutes=int(minutes), seconds=float(seconds.replace(",", "."))
+            )
 
         # Handle strings like "2 days 5 hours 30 minutes" or "900.0 seconds", and the ones
         # Pendulum writes (`in_words()`), e.g. "1 week 1 day".
@@ -1291,8 +1293,8 @@ def to_duration(
             - `pendulum.Duration`: Returned unchanged unless formatting is requested.
             - `datetime.timedelta`: Converted based on total seconds.
             - `str`: A duration expression (e.g., `"15 minutes"`, `"2 hours"`), an ISO-8601
-              duration (`"PT15M"`), a clock time (`"HH:MM"` or `"HH:MM:SS"`), or a number of
-              seconds (`"900"`).
+              duration (`"PT15M"`), a clock time (`"HH:MM"`, `"HH:MM:SS"` or `"HH:MM:SS.f"`), or a
+              number of seconds (`"900"`).
             - `int` or `float`: Interpreted as a number of seconds.
             - `tuple` or `list`: Must be `(days, hours, minutes, seconds)`.
 

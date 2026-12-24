@@ -338,6 +338,9 @@ class _DatabaseTimestampUnbound(str):
     - dictionary keys
     - range queries
 
+    With a timestamp on the left, Python compares the plain strings. The value of each sentinel
+    therefore also has to sort before or after the digits of a timestamp.
+
     The type inherits from `str` to remain maximally efficient for hashing
     and dictionary usage.
     """
@@ -381,7 +384,7 @@ DatabaseTimestampType = Union[DatabaseTimestamp, _DatabaseTimestampUnbound]
 
 # Public sentinels
 UNBOUND_START: Final[_DatabaseTimestampUnbound] = _DatabaseTimestampUnbound(
-    "UNBOUND_START", is_start=True
+    "-UNBOUND_START", is_start=True
 )
 UNBOUND_END: Final[_DatabaseTimestampUnbound] = _DatabaseTimestampUnbound(
     "UNBOUND_END", is_start=False

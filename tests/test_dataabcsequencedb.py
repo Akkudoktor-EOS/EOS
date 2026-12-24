@@ -387,6 +387,39 @@ class TestDataSequenceDatabaseProtocol:
 
         assert await sequence.db_previous_timestamp(stamps[7]) == stamps[1]
 
+    @pytest.mark.parametrize(
+        "stored, loaded, window, expected",
+        [
+            ([*range(10)], None, (None, 5), [0, 1, 2, 3, 4]),
+            ([*range(10)], (2, 5), (3, None), [3, 4, 5, 6, 7, 8, 9]),
+            ([0, 1, 2, 3, 7, 8, 9], (5, 9), (5, 9), [5, 6, 7, 8]),
+            ([0, 1, 2, 6, 7, 8, 9], (0, 4), (1, 5), [1, 2, 3, 4]),
+        ],
+        ids=["open start", "open end", "context before", "context after"],
+    )
+    async def test_key_to_series_of_a_partly_loaded_range(
+        self, async_database_instance, stored, loaded, window, expected
+    ):
+        """Records outside the loaded range count, in the window and as its context."""
+        base = to_datetime("2024-01-01T00:00:00Z")
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        for hour in stored:
+            await sequence.db_insert_record(
+                SampleDataRecord(date_time=base.add(hours=hour), temperature=hour)
+            )
+        await sequence.db_save_records()
+        await _reset_sequence_state(sequence)
+        if loaded:
+            await sequence._db_ensure_loaded(
+                *(DatabaseTimestamp.from_datetime(base.add(hours=hour)) for hour in loaded)
+            )
+
+        start, end = (None if hour is None else base.add(hours=hour) for hour in window)
+        series = await sequence.key_to_series("temperature", start_datetime=start, end_datetime=end)
+
+        assert series.tolist() == pytest.approx(expected)
+
     async def test_load_records_with_range(self, async_database_instance):
         sequence = SampleDataSequence()
         await _reset_sequence_state(sequence)
