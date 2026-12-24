@@ -411,7 +411,7 @@ class PredictionImportProvider(
     """
 
     async def _drop_superseded_values(
-        self, key: str, start_datetimes: list[DateTime], interval: Duration
+        self, key: str, start_datetimes: list[DateTime], interval_seconds: list[float]
     ) -> None:
         """Remove the stored values of an earlier import within the imported intervals.
 
@@ -420,19 +420,17 @@ class PredictionImportProvider(
 
         Args:
             key: Key of the imported values.
-            start_datetimes: Interval starts of the imported values.
-            interval: Length of each interval.
+            start_datetimes: Interval starts of the imported values, ascending.
+            interval_seconds: Length of each of these intervals [s].
         """
         if not start_datetimes:
             return
-        first, end = start_datetimes[0], start_datetimes[-1].add(seconds=interval.total_seconds())
+        first, end = start_datetimes[0], start_datetimes[-1].add(seconds=interval_seconds[-1])
         stored = await self.key_to_raw_series(key, first, end)
         starts = np.array([start.timestamp() for start in start_datetimes])
         for stamp in stored.index:
-            offset = (
-                stamp.timestamp() - starts[np.searchsorted(starts, stamp.timestamp(), "right") - 1]
-            )
-            if 0 < offset < interval.total_seconds():
+            position = np.searchsorted(starts, stamp.timestamp(), "right") - 1
+            if 0 < stamp.timestamp() - starts[position] < interval_seconds[position]:
                 date_time = to_datetime(stamp, in_timezone="UTC")
                 await self.key_delete_by_datetime(key, date_time, date_time.add(seconds=1))
 

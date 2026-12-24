@@ -73,6 +73,7 @@ from akkudoktoreos.core.types import (
     FillMethod,
     ResampleMethod,
 )
+from akkudoktoreos.optimization.forecast import MAX_VALIDITY_SECONDS, validity_seconds
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
     Duration,
@@ -2013,7 +2014,7 @@ class DataImportMixin(StartMixin):
         )
 
     async def _drop_superseded_values(
-        self, key: str, start_datetimes: list[DateTime], interval: Duration
+        self, key: str, start_datetimes: list[DateTime], interval_seconds: list[float]
     ) -> None:
         """Remove stored values that imported interval values replace.
 
@@ -2022,9 +2023,30 @@ class DataImportMixin(StartMixin):
 
         Args:
             key: Key of the imported values.
-            start_datetimes: Interval starts of the imported values.
-            interval: Length of each interval.
+            start_datetimes: Interval starts of the imported values, ascending.
+            interval_seconds: Length of each of these intervals [s].
         """
+
+    @staticmethod
+    def _index_interval_seconds(index_datetimes: list[DateTime]) -> list[float]:
+        """Return how long the value at each timestamp of a datetime index is valid.
+
+        Uses the rule that also applies when a forecast is read: at most until the next timestamp
+        and at most one hour, and a gap in the time grid belongs to no value.
+
+        Args:
+            index_datetimes: Timestamps of the index in any order.
+
+        Returns:
+            list[float]: Validity [s] for each timestamp. 0 if the index has only one timestamp,
+                because its time grid is unknown.
+        """
+        index_stamps = [index_datetime.timestamp() for index_datetime in index_datetimes]
+        stamps = np.unique(index_stamps)
+        if len(stamps) < 2:
+            return [0.0] * len(index_stamps)
+        validity = validity_seconds(stamps, stamps)
+        return validity[np.searchsorted(stamps, index_stamps)].tolist()
 
     async def _import_from_dict(
         self,
@@ -2127,7 +2149,9 @@ class DataImportMixin(StartMixin):
                     if value is not None and not pd.isna(value):
                         updates.append((DatabaseTimestamp.to_datetime(value_db_datetime), value))
                 await self._drop_superseded_values(
-                    key, [value_datetime for value_datetime, _ in updates], interval
+                    key,
+                    [value_datetime for value_datetime, _ in updates],
+                    [interval.total_seconds()] * len(updates),
                 )
                 for value_datetime, value in updates:
                     await self._update_value(value_datetime, key, value)  # type: ignore
@@ -2168,18 +2192,17 @@ class DataImportMixin(StartMixin):
             raise ValueError("Input must be a pandas DataFrame")
 
         # Handle datetime index
+        index_datetimes: Optional[list[DateTime]] = None
         if isinstance(df.index, pd.DatetimeIndex):
             try:
                 index_datetimes = [
                     to_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
                 ]
-                has_datetime_index = True
             except (ValueError, TypeError) as e:
                 raise ValueError(f"Invalid datetime index in DataFrame: {e}")
         else:
             if start_datetime is None:
                 start_datetime = self.ems_start_datetime
-            has_datetime_index = False
 
         # Filter columns based on key_prefix and record_keys_writable
         valid_columns = [
@@ -2200,35 +2223,46 @@ class DataImportMixin(StartMixin):
         # For DataFrame, length validation is implicit since all columns have same length
         values_count = len(df)
 
-        # Generate value_datetime_mapping once if not using datetime index
-        if not has_datetime_index:
-            # Create values datetime list
+        if index_datetimes is not None:
+            value_datetimes = index_datetimes
+            interval_seconds = self._index_interval_seconds(index_datetimes)
+        else:
+            # Generate the datetimes of the values
             if start_datetime is None:
                 raise ValueError("Timezone-aware datetime required")
+            if interval is None:
+                interval = to_duration("1 hour")
             start_timestamp = DatabaseTimestamp.from_datetime(start_datetime)
-            value_db_datetimes = list(
-                self.db_generate_timestamps(start_timestamp, values_count, interval)  # type: ignore[attr-defined]
-            )
+            value_datetimes = [
+                DatabaseTimestamp.to_datetime(value_db_datetime)
+                for value_db_datetime in self.db_generate_timestamps(  # type: ignore[attr-defined]
+                    start_timestamp, values_count, interval
+                )
+            ]
+            interval_seconds = [min(interval.total_seconds(), MAX_VALIDITY_SECONDS)] * values_count
 
         # Process each valid column
         for column in valid_columns:
             try:
                 values = df[column].tolist()
-
-                if has_datetime_index:
-                    # Use the DataFrame's datetime index
-                    for dt, value in zip(index_datetimes, values):
-                        if value is not None and not pd.isna(value):
-                            await self._update_value(dt, column, value)  # type: ignore
-                else:
-                    # Use the pre-generated datetime index
-                    for value_index in range(values_count):
-                        value = values[value_index]
-                        value_datetime = DatabaseTimestamp.to_datetime(
-                            value_db_datetimes[value_index]
+                updates = sorted(
+                    (
+                        (value_datetime, seconds, value)
+                        for value_datetime, seconds, value in zip(
+                            value_datetimes, interval_seconds, values
                         )
-                        if value is not None and not pd.isna(value):
-                            await self._update_value(value_datetime, column, value)  # type: ignore
+                        if value is not None and not pd.isna(value)
+                    ),
+                    key=lambda update: update[0],
+                )
+                # Values of an earlier import on another time grid would stay between the new ones.
+                await self._drop_superseded_values(
+                    column,
+                    [value_datetime for value_datetime, _, _ in updates],
+                    [seconds for _, seconds, _ in updates],
+                )
+                for value_datetime, _, value in updates:
+                    await self._update_value(value_datetime, column, value)  # type: ignore
 
             except Exception as e:
                 raise ValueError(f"Error processing column '{column}': {e}")

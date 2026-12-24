@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import numpy.testing as npt
+import pandas as pd
 import pytest
 
 from akkudoktoreos.core.coreabc import get_ems
@@ -70,6 +71,7 @@ def test_invalid_provider(provider, config_eos):
 # ------------------------------------------------
 # Import
 # ------------------------------------------------
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -164,3 +166,46 @@ class TestImportOnAnotherTimeGrid:
         series = await provider.key_to_raw_series(self.KEY)
         assert series.to_list() == [500.0, 4.0, 5.0, 6.0, 7.0]
         assert len(await provider.key_to_raw_series("pvforecast_dc_power")) == 8
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("datetime_index", [True, False])
+    async def test_dataframe_on_another_time_grid(self, provider, datetime_index):
+        """A dataframe replaces quarter-hour values with hourly ones, as the dict import does."""
+        start = to_datetime("2026-12-21 10:00:00")
+
+        async def import_frame(values, minutes):
+            frame = pd.DataFrame({self.KEY: values})
+            if datetime_index:
+                frame.index = pd.date_range(
+                    start.isoformat(), periods=len(values), freq=f"{minutes}min"
+                )
+                await provider.import_from_dataframe(frame)
+            else:
+                await provider.import_from_dataframe(
+                    frame, start_datetime=start, interval=to_duration(f"{minutes} minutes")
+                )
+
+        await import_frame([5000.0] * 8, 15)
+        await import_frame([0.0, 0.0], 60)
+        series = await provider.key_to_raw_series(self.KEY)
+        assert series.to_list() == [0.0, 0.0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "minutes, kept",
+        [
+            ([0], range(15, 420, 15)),  # one timestamp has no known interval
+            ([60, 0, 30], range(90, 420, 15)),  # unsorted
+            ([0, 360], [*range(60, 360, 15)]),  # a gap belongs to no value
+            ([-17, 0, 60, 120, 180, 240, 300, 360], []),  # another first step
+        ],
+    )
+    async def test_dataframe_replaces_only_its_intervals(self, provider, minutes, kept):
+        """Values outside the intervals of the datetime index stay, at most one hour each."""
+        start = to_datetime("2026-12-21 10:00:00")
+        for value, offsets in ((5000.0, range(0, 420, 15)), (0.0, minutes)):
+            index = pd.DatetimeIndex([start.add(minutes=offset) for offset in offsets])
+            await provider.import_from_dataframe(pd.DataFrame({self.KEY: value}, index=index))
+        series = await provider.key_to_raw_series(self.KEY)
+        expected = {offset: 0.0 for offset in minutes} | {offset: 5000.0 for offset in kept}
+        assert series.to_list() == [expected[offset] for offset in sorted(expected)]
