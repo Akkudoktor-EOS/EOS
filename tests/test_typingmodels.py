@@ -158,7 +158,8 @@ def test_energy_management_initializes_its_start_datetime_once(
     config_eos: ConfigEOS,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    clock = MagicMock(return_value=to_datetime("2024-01-01T12:34:56+01:00"))
+    now = to_datetime("2024-01-01T12:34:56+01:00", in_timezone="Europe/Berlin")
+    clock = MagicMock(return_value=now)
 
     def fixed_datetime(*args, **kwargs):
         return to_datetime(*args, **kwargs) if args or kwargs else clock()
