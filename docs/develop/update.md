@@ -60,10 +60,11 @@ docker inspect --format '{{json .Mounts}}' akkudoktoreos
 A long random name means that the container was started without `-v`. The next container would not use
 this volume and start without configuration and measurements. Copy the data to the volume `eos-data`
 once, before `docker rm`. Stop the container first: EOS saves its state at the stop, and a copy of a
-database in use can be inconsistent.
+database in use can be inconsistent. `-t 60` gives EOS the time for it; without it Docker ends a
+container that was started without `--stop-timeout` after 10 seconds.
 
 ```bash
-docker stop akkudoktoreos
+docker stop -t 60 akkudoktoreos
 docker run --rm --volumes-from akkudoktoreos -v eos-data:/new --user root \
   akkudoktor/eos:latest cp -a /data/. /new/
 ```
@@ -72,11 +73,12 @@ Then replace the container:
 
 ```bash
 docker pull akkudoktor/eos:latest
-docker stop akkudoktoreos
+docker stop -t 60 akkudoktoreos
 docker rm akkudoktoreos
 ```
 
-Start the container again using your normal `docker run` command with `-v eos-data:/data`.
+Start the container again using your normal `docker run` command with the same volume or directory
+for `/data` as before. If you copied the data, use `-v eos-data:/data`.
 
 ## Updating Docker Compose Installation (M4)
 

@@ -169,20 +169,25 @@ At a shutdown the server takes these steps, one after the other:
    jobs to finish.
 3. `save_eos_state()` saves the configuration, the measurements, the predictions and the cache. It
    waits up to 5 seconds each for the measurements and for the predictions, as a prediction update
-   can lock the predictions for minutes.
+   can lock the predictions for minutes. After that EOS goes on. A measurement file that is not
+   completely written until the process ends keeps its previous content.
 4. EOSdash is stopped, which takes up to 5 seconds.
 
-Together this stays below the 60 seconds that `docker-compose.yaml` and the Home Assistant add-on
-grant for the stop.
+Together these waits stay below the 60 seconds that `docker-compose.yaml` and the Home Assistant
+add-on grant for the stop. Work of the server itself is not limited, e.g. converting a very long
+history of measurements to JSON when no database is used. As the main process of a container (PID 1)
+EOS then ends without waiting for its worker threads, e.g. for a slow download.
 
-`POST /v1/admin/server/restart` saves the state, answers the request and then restarts EOS in one of
-two ways:
+`POST /v1/admin/server/restart` saves the state and restarts EOS in the background in one of two
+ways:
 
-- **A new process** takes over. It starts beside the current one and waits until that one has
-  released the port. Requests fail between the release and the end of its start.
+- **A new process** takes over. It starts beside the current one, before the request is answered, and
+  waits until that one has released the port. Requests fail between the release and the end of its
+  start.
 - **The same process** goes on if EOS is the main process of a container (PID 1), because the
   container would end with it. EOS first takes all steps of the shutdown and then replaces itself by
-  a new EOS. It is not available from the first step until the new EOS has started.
+  a new EOS. It is not available from the first step until the new EOS has started. A stop of the
+  container or `POST /v1/admin/server/shutdown` meanwhile cancels the restart.
 
 A container with an init process (`docker run --init`, `init: true` in Compose) ends at a restart:
 there EOS is not PID 1. It needs a restart policy to start again.

@@ -454,7 +454,7 @@ docker rm -f akkudoktoreos
 
 ```bash
 docker pull akkudoktor/eos:latest
-docker stop akkudoktoreos
+docker stop -t 60 akkudoktoreos
 docker rm akkudoktoreos
 # Then run the container again with the run command, with the same volume
 ```

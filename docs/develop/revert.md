@@ -113,7 +113,7 @@ measurements here. Save them first as described in
 [Updating Docker Installation (M3)](update-page).
 
 ```bash
-docker stop akkudoktoreos
+docker stop -t 60 akkudoktoreos
 docker rm akkudoktoreos
 ```
 

@@ -12,10 +12,12 @@ import sys
 import traceback
 from contextlib import asynccontextmanager
 from enum import Enum
+from types import FrameType
 from typing import (
     Annotated,
     Any,
     AsyncGenerator,
+    Callable,
     Dict,
     List,
     Optional,
@@ -180,8 +182,8 @@ SAVE_TIMEOUT_SECONDS = 5  # Save of the measurements, then again of the predicti
 async def save_eos_state() -> None:
     """Attempt to save EOS state before shutdown or restart.
 
-    Includes configuration changes the periodic autosave has not saved yet. A part that cannot be
-    saved in time is logged and does not prevent the others. The measurements come before the
+    Includes configuration changes the periodic autosave has not saved yet. A part that fails or
+    takes too long is logged and does not prevent the others. The measurements come before the
     predictions: EOS cannot get them again.
     """
     try:
@@ -190,10 +192,19 @@ async def save_eos_state() -> None:
         # The remaining state must be saved nevertheless.
         logger.exception("Cannot save the configuration")
     for name, save in (("measurements", save_measurements), ("predictions", save_predictions)):
+        task = asyncio.create_task(save())
+        # Not wait_for(): it would wait for the end of a cancelled save, and the save of the
+        # measurement file ends only when its thread has written.
+        done, _ = await asyncio.wait({task}, timeout=SAVE_TIMEOUT_SECONDS)
+        if not done:
+            task.cancel()
+            logger.error(
+                f"The save of the {name} did not end within {SAVE_TIMEOUT_SECONDS} s, "
+                "EOS goes on without waiting for it"
+            )
+            continue
         try:
-            await asyncio.wait_for(save(), timeout=SAVE_TIMEOUT_SECONDS)
-        except TimeoutError:
-            logger.error(f"Could not save EOS {name} within {SAVE_TIMEOUT_SECONDS} s")
+            await task
         except Exception:
             logger.exception(f"Could not save EOS {name} before shutdown or restart")
     try:
@@ -220,7 +231,11 @@ def terminate_eos() -> None:
     if os.name == "nt":
         signal.raise_signal(signal.SIGINT)
     else:
+        global _restart_environment
+        environment = _restart_environment
         os.kill(pid, signal.SIGTERM)  # type: ignore[attr-defined,unused-ignore]
+        # Only a signal from outside cancels the restart, see cancel_restart_on_stop().
+        _restart_environment = environment
 
     logger.info(f"🚀 EOS terminated, PID {pid}")
 
@@ -311,6 +326,43 @@ def restart_in_place() -> None:
     logger.info("🚀 EOS restarts in the same process")
     logger.complete()  # The new program does not write what is still in the queue
     os.execve(sys.executable, [sys.executable] + sys.argv, _restart_environment)  # noqa: S606
+
+
+def cancel_restart_on_stop() -> None:
+    """Let a stop signal that arrives after the request of a restart in place stop EOS.
+
+    The signal still reaches the handler of Uvicorn.
+    """
+    for stop_signal in (signal.SIGINT, signal.SIGTERM):
+        uvicorn_handler = signal.getsignal(stop_signal)
+        if not callable(uvicorn_handler):
+            continue
+
+        def stop(
+            signum: int, frame: Optional[FrameType], handler: Callable[..., Any] = uvicorn_handler
+        ) -> None:
+            global _restart_environment
+            _restart_environment = None
+            handler(signum, frame)
+
+        signal.signal(stop_signal, stop)
+
+
+def end_main_process_on_stop() -> None:
+    """End the main process of a container (PID 1) when Uvicorn has shut down after a SIGTERM.
+
+    Uvicorn then restores the former handler and raises the signal again to end the process. Linux
+    ignores a signal without a handler for PID 1. EOS would wait for its worker threads, e.g. for
+    a slow download, until the container is killed. The state is already saved at this point.
+    """
+    if os.getpid() != 1:
+        return
+
+    def end(signum: int, frame: Optional[FrameType]) -> None:
+        logger.complete()  # Write what is still in the queue
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, end)
 
 
 def start_server_shutdown() -> None:
@@ -637,19 +689,24 @@ async def fastapi_admin_server_restart_post() -> dict:
     """
     global _restart_environment
 
-    await save_eos_state()
-
-    # Start a new EOS (Uvicorn) process
-    logger.info("🔄 Restarting EOS...")
-
     # Force a new process group to make the new process easily distinguishable from the current one
     # Set environment before any subprocess run, to keep custom config dir
     env = os.environ.copy()
     env["EOS_DIR"] = str(get_config().general.data_folder_path)
     env["EOS_CONFIG_DIR"] = str(get_config().general.config_folder_path)
 
-    if os.getpid() == 1:
+    is_main_process = os.getpid() == 1
+    if is_main_process:
+        # Before the save, so a stop during the save cancels the restart, too.
         _restart_environment = env
+        cancel_restart_on_stop()
+
+    await save_eos_state()
+
+    # Start a new EOS (Uvicorn) process
+    logger.info("🔄 Restarting EOS...")
+
+    if is_main_process:
         start_server_shutdown()
         return {
             "message": "Restarting EOS...",
@@ -699,7 +756,10 @@ async def fastapi_admin_server_restart_post() -> dict:
 @app.post("/v1/admin/server/shutdown", tags=["admin"])
 async def fastapi_admin_server_shutdown_post() -> dict:
     """Shutdown the server."""
+    global _restart_environment
+
     logger.info("🔄 Stopping EOS...")
+    _restart_environment = None  # The stop replaces a restart that is not finished
 
     # Gracefully shut down this process.
     start_server_shutdown()
@@ -3207,6 +3267,8 @@ def run_eos() -> None:
         logger.info(
             f"EOSdash will be available at {config_eos.server.eosdash_host}:{config_eos.server.eosdash_port}"
         )
+
+    end_main_process_on_stop()
 
     try:
         # Let uvicorn run the fastAPI app

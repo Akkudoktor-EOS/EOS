@@ -8,7 +8,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +19,7 @@ import lmdb
 import psutil
 import pytest
 import requests
+import uvicorn
 import yaml
 from conftest import cleanup_eos_eosdash, is_owned_pid
 from loguru import logger
@@ -373,7 +374,7 @@ class TestSaveEOSState:
 
         measurement.save.assert_awaited_once()
         cache_save.assert_called_once()
-        assert "Could not save EOS predictions within" in caplog.text
+        assert "The save of the predictions did not end within" in caplog.text
 
     @pytest.mark.asyncio
     async def test_the_periodic_save_of_the_measurements_is_a_job_of_its_own(
@@ -480,7 +481,9 @@ class TestShutdownTask:
         assert ("Could not save EOS cache" in caplog.text) == cache_fails
 
     @pytest.mark.asyncio
-    async def test_a_failed_save_does_not_prevent_the_rest(self, monkeypatch, caplog):
+    async def test_a_failed_save_does_not_prevent_the_rest(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """Each part is saved on its own, and the process still ends."""
         from akkudoktoreos.server import eos
 
@@ -513,8 +516,74 @@ class TestShutdownTask:
         assert calls == ["measurements", "predictions", "cache", "terminate"]
         assert "Could not save EOS measurements" in caplog.text
 
+    @pytest.fixture
+    def main_process(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        """EOS is the main process of a container (PID 1). The signal handlers are restored."""
+        from akkudoktoreos.server import eos
+
+        monkeypatch.setattr(eos.os, "getpid", lambda: 1)
+        # Never send a signal to the real process 1.
+        monkeypatch.setattr(eos.os, "kill", lambda pid, sig: signal.raise_signal(sig))
+        handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        yield
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
     @pytest.mark.asyncio
-    async def test_the_main_process_of_a_container_restarts_in_place(self, monkeypatch, config_eos):
+    @pytest.mark.parametrize("stop", [None, "before", "after", "endpoint"])
+    async def test_a_stop_after_a_restart_request_stops(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        config_eos: ConfigEOS,
+        main_process: None,
+        stop: Optional[str],
+    ) -> None:
+        """The signal of the container comes before or after the one EOS sends to itself."""
+        from akkudoktoreos.server import eos
+
+        received: list[int] = []
+        restarts: list[Any] = []
+        signal.signal(signal.SIGTERM, lambda sig, frame: received.append(sig))
+        monkeypatch.setattr(eos, "_restart_environment", None)
+        monkeypatch.setattr(eos, "save_eos_state", AsyncMock())
+        monkeypatch.setattr(eos, "start_server_shutdown", Mock())
+        monkeypatch.setattr(eos.os, "execve", lambda *args: restarts.append(args))
+
+        await eos.fastapi_admin_server_restart_post()
+        if stop == "before":
+            signal.raise_signal(signal.SIGTERM)
+        elif stop == "endpoint":
+            await eos.fastapi_admin_server_shutdown_post()
+        eos.terminate_eos()
+        if stop == "after":
+            signal.raise_signal(signal.SIGTERM)
+        eos.restart_in_place()
+
+        assert len(restarts) == (stop is None)
+        assert len(received) == (2 if stop in ("before", "after") else 1)
+
+    @pytest.mark.usefixtures("main_process")
+    def test_the_main_process_ends_after_the_shutdown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Uvicorn raises the signal again at its end. Linux ignores it for PID 1 by default."""
+        from akkudoktoreos.server import eos
+
+        exits: list[int] = []
+        monkeypatch.setattr(eos.os, "_exit", exits.append)
+
+        eos.end_main_process_on_stop()
+        server = uvicorn.Server(uvicorn.Config(eos.app))
+        with server.capture_signals():
+            signal.raise_signal(signal.SIGTERM)
+            assert server.should_exit
+            assert exits == []  # Uvicorn shuts down first
+        assert exits == [0]
+
+    @pytest.mark.asyncio
+    async def test_the_main_process_of_a_container_restarts_in_place(
+        self, monkeypatch: pytest.MonkeyPatch, config_eos: ConfigEOS, main_process: None
+    ) -> None:
         """A new process would end with the container, whose main process (PID 1) is EOS."""
         from akkudoktoreos.server import eos
 
@@ -527,7 +596,6 @@ class TestShutdownTask:
         monkeypatch.setattr(eos, "save_eos_state", no_save)
         monkeypatch.setattr(eos, "start_server_shutdown", lambda: calls.append("shutdown"))
         monkeypatch.setattr(eos.subprocess, "Popen", lambda *args, **kwargs: calls.append("Popen"))
-        monkeypatch.setattr(eos.os, "getpid", lambda: 1)
         monkeypatch.setattr(eos.os, "execve", lambda *args: calls.append(args))
         monkeypatch.setattr(sys, "argv", ["eos.py", "--host", "192.0.2.1"])
 
