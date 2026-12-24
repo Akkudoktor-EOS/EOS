@@ -1800,3 +1800,32 @@ class TestMissingIrradiance:
         assert calibrated["ac_power"][future].sum() == pytest.approx(
             raw["ac_power"][future].sum(), rel=0.005
         )
+
+    @pytest.mark.asyncio
+    async def test_calibration_of_a_partly_known_day(self, pvforecast_instance):
+        """The known hours get the factors of their azimuth, not the one of the whole day."""
+        pvforecast_instance.config.pvforecast.akkudoktor = PVForecastAkkudoktorLocalCommonSettings(
+            calibration_enabled=True
+        )
+        data = synthetic_openmeteo()
+        plant = await pvforecast_instance._forecast_frame(data, calibrate=False)
+        plant["ac_power"] *= np.where(plant["solar_azimuth"] < 180.0, 1.1, 0.6)
+        await _feed_measurements(pvforecast_instance, plant, bias=1.0, key="pv_partly_known_emr")
+        complete = await pvforecast_instance._forecast_frame(data)
+
+        block = data["minutely_15"]
+        for variable in self.IRRADIANCE:
+            block[variable] = [
+                None if "2025-06-17T00:00" < stamp <= "2025-06-17T11:00" else value
+                for stamp, value in zip(block["time"], block[variable])
+            ]
+        partly_known = await pvforecast_instance._forecast_frame(data)
+
+        afternoon = slice("2025-06-17T11:00", "2025-06-17T23:45")
+        assert partly_known["ac_power"][afternoon].sum() == pytest.approx(
+            complete["ac_power"][afternoon].sum(), rel=0.05
+        )
+        # The other days keep their calibrated total.
+        assert partly_known["ac_power"]["2025-06-18"].sum() == pytest.approx(
+            complete["ac_power"]["2025-06-18"].sum()
+        )

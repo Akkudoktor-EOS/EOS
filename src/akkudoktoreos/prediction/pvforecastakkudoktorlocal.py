@@ -1098,7 +1098,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             "ac_power": total_ac,
             "solar_elevation": solpos["apparent_elevation"].to_numpy(),
             "solar_azimuth": solpos["azimuth"].to_numpy(),
-            # The power of these rows is too low; calibration and snow feedback skip them.
+            # The power of these rows is too low: neither the calibration nor the snow
+            # feedback may learn from it or preserve it as the energy of a day.
             "irradiance_unknown": irradiance_unknown,
         }
         if settings.snow_enabled:
@@ -1722,9 +1723,14 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
         # Preserve the independently fitted kWh correction for every forecast day.
         # Azimuth factors may redistribute energy within a day, but cannot change its
-        # calibrated total (apart from the physical inverter cap applied below).
+        # calibrated total (apart from the physical inverter cap applied below). The total
+        # of a day with unknown irradiance is not known: its other rows keep the factors
+        # of their azimuth.
         if global_factor is not None and len(frame) > 0:
             ac_power = frame["ac_power"].to_numpy(dtype=float)
+            irradiance_unknown = np.zeros(len(frame), dtype=bool)
+            if "irradiance_unknown" in frame.columns:
+                irradiance_unknown = frame["irradiance_unknown"].to_numpy(dtype=bool)
             group_indices: Iterable[np.ndarray]
             if isinstance(frame.index, pd.DatetimeIndex):
                 day_index = frame.index
@@ -1737,6 +1743,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             else:
                 group_indices = (np.arange(len(frame)),)
             for indices in group_indices:
+                if irradiance_unknown[indices].any():
+                    continue
                 model_energy = float(ac_power[indices].sum())
                 shaped_energy = float(np.dot(ac_power[indices], scale[indices]))
                 if model_energy > 0.0 and shaped_energy > 0.0:

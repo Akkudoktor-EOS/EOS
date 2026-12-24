@@ -1033,6 +1033,8 @@ intervals a meter does not fully cover (a reset, or a gap longer than
 in the measurement documentation) are skipped.
 Intervals for which Open-Meteo lacks irradiance data are skipped too, here and in the
 snow feedback below. Gaps of up to an hour are interpolated and stay in use.
+On a forecast day with such a longer gap, the known hours are corrected with the factors of their
+azimuth only, because the energy of the whole day is not known.
 Probable outage or curtailment days are excluded by default. Without sufficient
 usable measurements the uncalibrated physical model is used.
 
