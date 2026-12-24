@@ -1,1 +1,2 @@
-**PV planes without `peakpower`.** They count as 5 kW, not as 5000 kW.
+**Peak power in the configuration.** `pvforecast.planes_peakpower` reports 5 kW instead of
+5000 kW for a plane without `peakpower`.

@@ -119,8 +119,9 @@ async def pvforecast_instance(config_eos):
     get_ems().set_start_datetime(START)
     await provider.delete_by_datetime()
     await get_measurement().delete_by_datetime()
-    # Warn-once state lives on the shared singleton; start each test fresh.
+    # Warn-once state lives on the shared singletons; start each test fresh.
     get_measurement()._reported_warnings.clear()
+    provider._irradiance_gap_reported = None
     yield provider
     await provider.delete_by_datetime()
     await get_measurement().delete_by_datetime()
@@ -1694,10 +1695,13 @@ class TestMissingIrradiance:
     IRRADIANCE = ("shortwave_radiation", "diffuse_radiation", "direct_normal_irradiance")
 
     @classmethod
-    def _response(cls, missing_from: str, missing_until: str) -> dict:
-        """Return a response with null in the period, for interval ends."""
+    def _response(cls, missing_from: str = "", missing_until: str = "") -> dict:
+        """Return three days from the run start on, with null in the period, for interval ends."""
         data = synthetic_openmeteo()
-        block = data["minutely_15"]
+        first = data["minutely_15"]["time"].index("2025-06-15T00:00")
+        days = slice(first, first + 3 * 96)
+        block = {key: values[days] for key, values in data["minutely_15"].items()}
+        data["minutely_15"] = block
         for variable in cls.IRRADIANCE:
             block[variable] = [
                 None if missing_from < stamp <= missing_until else value
@@ -1713,16 +1717,26 @@ class TestMissingIrradiance:
 
     @pytest.mark.asyncio
     async def test_keeps_the_former_forecast(self, pvforecast_instance, caplog):
-        before = await self._update(pvforecast_instance, synthetic_openmeteo())
-        after = await self._update(
-            pvforecast_instance, self._response("2025-06-16T00:00", "2025-06-30T00:00")
-        )
+        def reported_levels() -> set[str]:
+            message = "keep the value of the previous forecast, 0 stay without a value"
+            return {record.levelname for record in caplog.records if message in record.getMessage()}
+
+        gap = self._response("2025-06-16T00:00", "2025-06-30T00:00")
+        before = await self._update(pvforecast_instance, self._response())
+        after = await self._update(pvforecast_instance, gap)
         assert before.max() > 5000
         pd.testing.assert_series_equal(before, after)
-        assert "no irradiance" in caplog.text
+        assert reported_levels() == {"WARNING"}
+
+        # The next runs do not repeat the warning, also when the time has moved into the gap.
+        caplog.clear()
+        get_ems().set_start_datetime(START.add(hours=36))
+        await self._update(pvforecast_instance, gap)
+        assert reported_levels() == {"DEBUG"}
 
     @pytest.mark.asyncio
-    async def test_is_missing_without_a_former_forecast(self, pvforecast_instance):
+    async def test_is_missing_without_a_former_forecast(self, pvforecast_instance, caplog):
+        pvforecast_instance.config.prediction.hours = 48
         series = await self._update(
             pvforecast_instance, self._response("2025-06-16T00:00", "2025-06-30T00:00")
         )
@@ -1731,10 +1745,13 @@ class TestMissingIrradiance:
         # The night is 0 W, the day before is known.
         assert series[pd.Timestamp("2025-06-16T23:00Z")] == 0.0
         assert series[pd.Timestamp("2025-06-15T11:00Z")] > 5000
+        # Nobody plans with the third day of the response.
+        missing = 48 * 4 - len(series.loc["2025-06-15":"2025-06-16"])
+        assert f"0 keep the value of the previous forecast, {missing} stay without" in caplog.text
 
     @pytest.mark.asyncio
     async def test_a_short_gap_is_interpolated(self, pvforecast_instance):
-        full = await self._update(pvforecast_instance, synthetic_openmeteo())
+        full = await self._update(pvforecast_instance, self._response())
         await pvforecast_instance.delete_by_datetime()
         series = await self._update(
             pvforecast_instance, self._response("2025-06-16T11:00", "2025-06-16T12:00")

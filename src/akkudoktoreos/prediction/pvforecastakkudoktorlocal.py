@@ -600,6 +600,9 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
     _stale_calibration_reported_end: Optional[DateTime] = PrivateAttr(default=None)
     # Last PV reading the snow feedback last warned about as stale (warned once).
     _stale_snow_reported_end: Optional[DateTime] = PrivateAttr(default=None)
+    # Irradiance gap last warned about (warned once): the last row before it, and whether some
+    # of its intervals have no value.
+    _irradiance_gap_reported: Optional[tuple[pd.Timestamp, bool]] = PrivateAttr(default=None)
 
     @classmethod
     def provider_id(cls) -> str:
@@ -2095,6 +2098,35 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         for date_time, data in values:
             await self.update_value(date_time, data)
 
+    def _report_irradiance_gap(self, unknown: pd.Series, missing: pd.Series) -> None:
+        """Log the intervals of the prediction horizon without irradiance, a warning once per gap.
+
+        Args:
+            unknown: Whether the irradiance of the row is unknown.
+            missing: Whether the row has no value, also none of the previous forecast.
+        """
+        start = self.ems_start_datetime
+        end = self.end_datetime or start  # None without prediction.hours
+        rows = unknown.index
+        gap = rows[unknown & (rows >= _utc_timestamp(start)) & (rows < _utc_timestamp(end))]
+        if gap.empty:
+            return
+        without_value = int(missing[gap].sum())
+        message = (
+            f"Open-Meteo has no irradiance for {len(gap)} daytime interval(s) of the local "
+            f"pvforecast from {to_datetime(gap[0], in_timezone=self.config.general.timezone)} on: "
+            f"{len(gap) - without_value} keep the value of the previous forecast, "
+            f"{without_value} stay without a value."
+        )
+        # The last known row before the gap stays the same while the run start moves into the gap.
+        known_until = rows[~unknown & (rows < gap[0])].max()
+        state = (known_until, without_value > 0)
+        if state == self._irradiance_gap_reported:
+            logger.debug(message)
+        else:
+            self._irradiance_gap_reported = state
+            logger.warning(message)
+
     async def _update_local_data(self, force_update: Optional[bool] = False) -> None:
         """Compute the PV forecast and store it as PVForecastDataRecord entries."""
         if not self.config.pvforecast.planes:
@@ -2136,15 +2168,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                     continue
                 held.index = pd.DatetimeIndex(held.index).tz_convert("UTC")
                 frame[key] = frame[key].fillna(held[~held.index.duplicated()].astype(float))
-            upcoming = unknown[unknown & (unknown.index >= _utc_timestamp(self.ems_start_datetime))]
-            if len(upcoming) > 0:
-                logger.warning(
-                    "Open-Meteo has no irradiance for {} daytime interval(s) from {} on; the "
-                    "local pvforecast keeps the values of the previous forecast there.",
-                    len(upcoming),
-                    to_datetime(upcoming.index[0], in_timezone=self.config.general.timezone),
-                )
-            frame = frame.dropna()
+        self._report_irradiance_gap(unknown, missing=frame.isna().any(axis=1))
+        frame = frame.dropna()
 
         await self._replace_forecast(
             [

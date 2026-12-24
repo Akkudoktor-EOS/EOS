@@ -162,13 +162,13 @@ class WeatherOpenMeteo(WeatherProvider):
             "timezone": self.config.general.timezone,
         }
 
-        # Open-Meteo answers whole local days: count the days the horizon touches. The response
-        # is reused for REQUEST_CACHE_TTL, also by a run whose horizon ends on the next day.
+        # Open-Meteo answers whole local days: count the days the horizon touches. It has
+        # prediction.hours full hours, also over a clock change. The response is reused for
+        # REQUEST_CACHE_TTL, also by a run whose horizon ends on the next day.
         timezone = self.config.general.timezone
         start_dt = to_datetime(self.ems_start_datetime, in_timezone=timezone)
-        end_dt = to_datetime(self.end_datetime, in_timezone=timezone) + to_duration(
-            REQUEST_CACHE_TTL
-        )
+        horizon_end = start_dt.add(hours=self.config.prediction.hours or 0)
+        end_dt = horizon_end + to_duration(REQUEST_CACHE_TTL)
         days_diff = (end_dt.date() - start_dt.date()).days + 1  # +1 for inclusive range
 
         # Open-Meteo has a maximum of 16 days

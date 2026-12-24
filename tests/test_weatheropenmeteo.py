@@ -550,8 +550,9 @@ class TestRequestedDays:
         [
             ("2026-06-10T10:00:00+02:00", 48, 3),
             ("2026-06-10T23:00:00+02:00", 36, 3),
-            # The horizon of 48 h over the start of the summer time is 47 h long.
+            # Over the start of the summer time, 48 h end an hour later on the clock.
             ("2026-03-28T14:00:00+01:00", 48, 3),
+            ("2026-03-27T22:45:00+01:00", 48, 4),
             # A run after midnight still uses the response of up to an hour ago.
             ("2026-06-10T23:30:00+02:00", 48, 4),
         ],

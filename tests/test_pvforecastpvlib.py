@@ -2,17 +2,26 @@
 """Tests for PVForecastPVLib prediction provider."""
 
 import bz2
+import json
 import os
 import pickle
+import re
 import threading
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
+import pytest_asyncio
 
 from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems, get_prediction
+from akkudoktoreos.optimization.request.grid import (
+    build_time_grid,
+    read_series,
+    slice_forecasts,
+)
 from akkudoktoreos.prediction.prediction import Prediction
 from akkudoktoreos.prediction.pvforecastpvlib import (
     PVForecastPVLib,
@@ -25,6 +34,7 @@ from akkudoktoreos.prediction.pvforecastpvlib import (
     _load_cec_database,
     _update_cec_database,
 )
+from akkudoktoreos.prediction.weatherbrightsky import WheaterDataBrightSkyMapping
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 DIR_TESTDATA = Path(__file__).parent / "testdata" / "pvforecastpvlib"
@@ -1926,6 +1936,76 @@ class TestWeatherEnd:
         assert levels() == {"DEBUG"}
         assert threading.get_ident() not in threads
         await provider.delete_by_datetime()
+
+    @pytest_asyncio.fixture
+    async def brightsky_prediction(self, start, config_eos):
+        """Prediction with BrightSky and 15-minute slots, without records of other tests."""
+        config_eos.merge_settings_from_dict(
+            {
+                "prediction": {"hours": 24},
+                "weather": {"provider": "BrightSky"},
+                "optimization": {"interval_sec": 900},
+            }
+        )
+        CacheFileStore().clear(clear_all=True)
+        prediction = get_prediction()
+        providers = [prediction.provider_by_id(name) for name in ("BrightSky", "PVForecastPVLib")]
+        for provider in providers:
+            await provider.delete_by_datetime()
+        yield prediction
+        for provider in providers:
+            await provider.delete_by_datetime()
+
+    @staticmethod
+    def _brightsky_answer(url, **_kwargs):
+        """Answer with hourly values from ``date`` up to and including ``last_date``."""
+        first, last = (
+            pd.Timestamp(moment).tz_convert("UTC") for moment in re.findall(r"date=([^&]+)", url)
+        )
+        values = {key: 10.0 for key, *_ in WheaterDataBrightSkyMapping}
+        weather = [
+            values | {"timestamp": hour.isoformat()}
+            for hour in pd.date_range(first.ceil("h"), last, freq="h")
+        ]
+        return Mock(content=json.dumps({"weather": weather}))
+
+    @pytest.mark.parametrize(
+        "day",
+        [
+            "2026-06-10",
+            "2026-03-28",  # spring DST change inside the horizon
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_cached_answer_covers_the_horizon_of_a_later_run(
+        self, brightsky_prediction, day
+    ):
+        """BrightSky answers up to the requested hour, and the answer is reused for an hour."""
+
+        async def run_at(clock):
+            moment = to_datetime(f"{day} {clock}", in_timezone=self.TIMEZONE)
+            with patch("pendulum.now", lambda tz=None: moment.in_timezone(tz or self.TIMEZONE)):
+                start = get_ems().set_start_datetime(moment)
+                await brightsky_prediction.update_data()
+            grid = build_time_grid(
+                interval_seconds=900,
+                horizon_hours=24,
+                tail_horizon_hours=0,
+                prediction_hours=24,
+                start=start,
+                observation=moment,
+            )
+            pv = await read_series(brightsky_prediction, grid, "pvforecast_ac_power", energy=True)
+            ones = np.ones(len(pv))
+            slice_forecasts(grid, pv, ones, ones, ones)  # raises if a slot has no PV forecast
+
+        with (
+            patch("requests.get", side_effect=self._brightsky_answer) as request,
+            patch.object(PVForecastPVLib, "_calculate_pvlib_power", side_effect=self._calculate),
+        ):
+            await run_at("10:59")
+            await run_at("11:45")
+        assert request.call_count == 1  # the second run used the cached answer
 
     @pytest.mark.asyncio
     async def test_weather_data_that_ended_before_are_an_error(self, start):
