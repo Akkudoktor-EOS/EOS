@@ -43,7 +43,7 @@ help:
 	@echo "  test-ci       - Run tests as CI does (server tests, other tests in parallel, docs, Docker)."
 	@echo "                  No user config file allowed."
 	@echo "  test-browser  - Run the EOSdash browser tests in headless Chromium (installs Chromium)."
-	@echo "  test-profile  - Run single test optimization with profiling."
+	@echo "  test-profile  - Run tests of the optimization with profiling."
 	@echo "  dist          - Create distribution (in dist/)."
 	@echo "  clean         - Remove generated documentation, distribution and virtual environment."
 	@echo "  prepare-version - Prepare a version defined in setup.py."
@@ -169,10 +169,10 @@ test-finalize:
 	@echo "Running all tests..."
 	$(PYTEST) --finalize
 
-# Target to run tests including the single test optimization with profiling.
+# Target to run tests of the optimization with profiling.
 test-profile:
-	@echo "Running single test optimization with profiling..."
-	$(PYTHON) tests/single_test_optimization.py --profile
+	@echo "Running tests of the optimization with profiling..."
+	$(PYTHON) -m cProfile -s tottime -m pytest -q tests/test_optimizationcompatibility.py
 
 # Target to format code.
 format:

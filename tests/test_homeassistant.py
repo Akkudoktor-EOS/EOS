@@ -1,5 +1,5 @@
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Callable, Optional, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
@@ -44,6 +44,16 @@ class TestHomeAssistantAddon:
         # Additional validation
         assert isinstance(cfg["arch"], list), "arch must be a list"
         assert len(cfg["arch"]) > 0, "arch list cannot be empty"
+
+        # The Supervisor matches the end of the host path, e.g. .../addons/data/<slug>/cache.
+        # EOS can create only the cache again. The output can hold the only PV learning archive.
+        data = PurePosixPath("/data/addons/data/a0d7b954_eos")
+        excluded = {
+            folder
+            for folder in ("cache", "config", "db", "output")
+            if any((data / folder).match(pattern) for pattern in cfg["backup_exclude"])
+        }
+        assert excluded == {"cache"}
 
         print("✓ config.yaml valid:")
         print(f"  Name: {cfg['name']}")
