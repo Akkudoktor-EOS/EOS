@@ -241,6 +241,7 @@ class TestConfigMatchesSearch:
 class TestConfigurationPage:
     """The Config page that the route ``GET /eosdash/configuration`` of the EOSdash app answers."""
 
+    ROUTE = "/eosdash/configuration"
     UPDATE_DATA: dict[str, str] = {
         "action": "update",
         "key": "general.latitude",
@@ -320,6 +321,23 @@ class TestConfigurationPage:
         page = config_page(client, search)
         assert page.search_text == search
         assert 'id="general-latitude-update-form"' in page.html
+
+    def test_every_action_of_the_page_sends_the_search_box(self, client: TestClient) -> None:
+        """Each action that sends a change to the configuration route also sends the search box.
+
+        So the page keeps the search text when a person changes a value or clicks
+        **Configuration (read-only)**. htmx finds the box through the ``id`` that the
+        ``hx-include`` of the action names.
+        """
+        page = BeautifulSoup(config_page(client).html, "html.parser")
+        box = page.select_one("input[name='search']")
+        assert box is not None
+        actions = page.select(f"[hx-put='{self.ROUTE}'], [hx-post='{self.ROUTE}']")
+        assert actions
+        for action in actions:
+            include = action.get("hx-include")
+            assert isinstance(include, str)
+            assert page.select_one(include) is box
 
     def test_get_with_update_data_does_not_update_eos(self, client: TestClient) -> None:
         """A GET request with the data of an update does not send the update to EOS."""

@@ -14,6 +14,7 @@ What only needs a form and htmx intercepts the requests and starts no server.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Iterator, Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -33,8 +34,8 @@ pytestmark = pytest.mark.browser
 KNOWN_CONSOLE_NOISE = (
     # Tailwind is loaded from its CDN.
     "cdn.tailwindcss.com should not be used in production",
-    # The menu tabs include the search box of the Config page in their requests;
-    # on the other pages htmx reports that it is missing.
+    # The configuration cards include the search box of the Config page in their requests.
+    # The setup wizard shows the cards without that box, so htmx reports that it is missing.
     'The selector "#config-search" on hx-include returned no matches',
 )
 
@@ -45,6 +46,17 @@ PAGE_TIMEOUT_MS = 30000
 
 # Element the menu tabs swap their content into.
 PAGE_CONTENT_SELECTOR = "#page-content"
+# The search box of the Config page.
+SEARCH_BOX = "input[name='search']"
+# The name of the element that has the focus.
+FOCUSED_NAME = "() => document.activeElement?.getAttribute('name')"
+# htmx triggers ``htmx:afterSettle`` on the target of a swap when it processed the new content.
+ARM_SETTLE = """() => {
+    window.eosdashSettled = false
+    document.querySelector('#page-content').addEventListener(
+        'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+}"""
+SETTLED = "() => window.eosdashSettled === true"
 
 
 class DashPage:
@@ -123,6 +135,19 @@ class DashPage:
                 # Nothing was swapped in; the caller's content check reports it.
                 pass
         return response.status
+
+    def swap(self, action: Callable[[], object]) -> None:
+        """Run an action that makes htmx swap the page content. Return when htmx processed it.
+
+        htmx attaches its behavior to the new content some time after the swap. An input or a
+        submit that comes before that reaches the browser and not htmx.
+
+        Args:
+            action: The action, for example typing into the search box.
+        """
+        self.page.evaluate(ARM_SETTLE)
+        action()
+        self.page.wait_for_function(SETTLED)
 
 
 def wait_for_eosdash(base_url: str) -> None:
@@ -330,6 +355,75 @@ class TestEOSdashInBrowser:
         response = requests.get(f"{servers['server']}/v1/config/pvforecast/provider", timeout=10)
         response.raise_for_status()
         assert response.json() is None
+        assert dash.errors == []
+
+    def test_config_search_keeps_the_focus(self, dash: DashPage) -> None:
+        """A person types a search in parts. The focus stays in the search box after each part.
+
+        htmx swaps the whole page content after each search. It gives the focus back to
+        the new search box through its ``id``. Without the ``id`` the keys after the first
+        part go nowhere. The case needs more than one second. The search waits 250 ms
+        after the last key, and each swap needs an answer of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        assert dash.page.evaluate(FOCUSED_NAME) == "search"
+        dash.swap(lambda: dash.page.keyboard.type(".lat"))
+        assert dash.page.evaluate(FOCUSED_NAME) == "search"
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.lat"
+        assert dash.page.locator("#page-content summary").count() < all_cards
+        assert dash.errors == []
+
+    def test_config_update_keeps_the_search(self, dash: DashPage) -> None:
+        """A person changes a value while a search is active. The page keeps the search.
+
+        The request of the card carries the search text, so the answer shows only the
+        matching cards again and the search box keeps the text. The case needs about one
+        second. The search waits 250 ms after the last key, and each swap needs an answer
+        of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.latitude"))
+        cards = dash.page.locator("#page-content summary").count()
+        assert cards < all_cards
+        value_input = "#general-latitude-update-form input[type='text']"
+        dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
+        dash.page.fill(value_input, "48.137")
+        with dash.page.expect_response(
+            lambda response: (
+                urlsplit(response.url).path == "/eosdash/configuration"
+                and response.request.method == "PUT"
+            )
+        ) as response_info:
+            dash.swap(lambda: dash.page.press(value_input, "Enter"))
+        assert response_info.value.ok
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
+        assert dash.page.locator("#page-content summary").count() == cards
+        assert dash.errors == []
+
+    def test_menu_tabs_send_no_search(self, dash: DashPage) -> None:
+        """The menu tabs send no search text, and htmx reports no missing search box.
+
+        The tabs are on every page. A search that is active on the Config page must not
+        reach the other pages. The case needs a few seconds, because it loads every tab.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.lat"))
+        sent: list[Request] = []
+        messages: list[str] = []
+        dash.page.on("request", sent.append)
+        dash.page.on("console", lambda message: messages.append(message.text))
+        for path in dash.tab_paths():
+            dash.open_tab(path)
+        assert sent
+        assert all("search" not in parse_qs(urlsplit(request.url).query) for request in sent)
+        assert all("search" not in parse_qs(request.post_data or "") for request in sent)
+        assert [text for text in messages if "config-search" in text] == []
         assert dash.errors == []
 
 
