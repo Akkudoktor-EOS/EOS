@@ -17,7 +17,12 @@ from akkudoktoreos.devices.settings.batteryresolution import BatteryOperatingPoi
 from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.devices.settings.inverterresolution import InverterOperatingPoint
 from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
-from akkudoktoreos.optimization.kernel import Plan, PlanningProblem, simulate
+from akkudoktoreos.optimization.kernel import (
+    GridConnection,
+    Plan,
+    PlanningProblem,
+    simulate,
+)
 
 
 def problem_for(inverter: InverterParams, slots: int = 1) -> PlanningProblem:
@@ -290,4 +295,64 @@ class TestInverterStandby:
         result = simulate(problem, plan)
         assert result.grid_import_wh == pytest.approx([1003, 3, 8])
         assert result.losses_wh == pytest.approx([3, 3, 8])
+        assert result.energy_balance_residual_wh == pytest.approx(np.zeros(3), abs=1e-8)
+
+    @pytest.mark.parametrize("limit_w", [1000.0, 10.0])
+    def test_standby_takes_its_part_of_the_import_limit(self, limit_w: float) -> None:
+        """A held battery shaves the load, then charges, up to the limit minus the standby."""
+        battery = StorageParams(
+            capacity_wh=10000,
+            initial_soc_pct=50,
+            max_charge_power_w=4000,
+            max_discharge_power_w=4000,
+            peak_shaving=True,
+            charge_power_step_w=50,
+        )
+        idle = InverterParams(5000, battery_index=None, standby_power_w=20)
+        problem = replace(
+            problem_for(idle, 2),
+            batteries=(battery,),
+            inverters=(InverterParams(5000, battery_index=0, standby_power_w=13), idle),
+            load_wh=np.array([500.0, 0.0]),
+            grid=GridConnection(import_limit_w=limit_w),
+        )
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[:] = 0
+        plan.battery_grid_charge[0, 1] = 1.0
+        result = simulate(problem, plan)
+        # The standby alone may exceed the limit; the battery does not give more than the load.
+        first = max(limit_w * 0.25, 5.0)
+        assert result.grid_import_wh[0] == pytest.approx(first)
+        assert result.battery_discharge_ac_wh[0, 0] == pytest.approx(505.0 - first)
+        if limit_w == 1000.0:
+            assert result.grid_import_wh[1] == pytest.approx(250.0)
+            assert result.total_import_excess_wh == 0.0
+        assert result.energy_balance_residual_wh == pytest.approx(np.zeros(2), abs=1e-8)
+
+    @pytest.mark.parametrize("count", [1, 2])
+    def test_held_batteries_shave_what_their_own_standby_adds(self, count: int) -> None:
+        """Load above, just below and well below the limit of 4 kW; idle inverters draw 13 W.
+
+        A battery that discharges ends the standby of its inverter, the second one stays idle.
+        """
+        battery = StorageParams(capacity_wh=10000, initial_soc_pct=50, peak_shaving=True)
+        problem = replace(
+            problem_for(InverterParams(5000, battery_index=None), 3),
+            slot_duration_h=1.0,
+            batteries=(battery,) * count,
+            inverters=tuple(
+                InverterParams(5000, battery_index=index, standby_power_w=13)
+                for index in range(count)
+            ),
+            load_wh=np.array([5000.0, 3995.0, 3900.0]),
+            grid=GridConnection(import_limit_w=4000.0),
+        )
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[:] = 0
+        result = simulate(problem, plan)
+        idle_wh = 13.0 * (count - 1)
+        assert result.total_import_excess_wh == 0.0
+        assert result.grid_import_wh == pytest.approx([4000.0, 3987.0 + idle_wh, 3913.0 + idle_wh])
+        assert result.battery_discharge_ac_wh[0] == pytest.approx([1000.0 + idle_wh, 8.0, 0.0])
+        assert np.all(result.battery_discharge_ac_wh[1:] == 0.0)
         assert result.energy_balance_residual_wh == pytest.approx(np.zeros(3), abs=1e-8)

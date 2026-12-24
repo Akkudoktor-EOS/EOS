@@ -19,13 +19,20 @@ from akkudoktoreos.devices.heatpump import (
 )
 from akkudoktoreos.devices.models import thermal as thm
 from akkudoktoreos.devices.models.inverter import InverterParams
+from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.optimization.kernel import (
     Plan,
     PlanningProblem,
     simulate,
     simulate_batch,
 )
-from akkudoktoreos.optimization.objective import Objective, ObjectiveSettings
+from akkudoktoreos.optimization.objective import (
+    Objective,
+    ObjectiveSettings,
+    TerminalValueSettings,
+    expected_electric_w,
+)
+from akkudoktoreos.optimization.search import DeviceSearch, SearchSettings
 from akkudoktoreos.optimization.search.checks import check_plan, repair_plan
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.thermal.planninginput import build_thermal_device, steady_reference
@@ -810,3 +817,48 @@ class TestTemperaturesWithoutRating:
         profile = get_heat_pump_preset("aira_12")
         with pytest.raises(ValueError, match="slot 0 .11.0 C outdoor.*-7 to 7 C .* at 35 C"):
             device("direct", profile, outdoor=np.full(4, 11.0), delivery_temperature_c=35.0)
+
+
+class TestExpectedElectricPower:
+    """The heat pump goes on after the horizon; the energy left in the battery supplies it."""
+
+    def test_the_expected_heat_sets_the_power(self) -> None:
+        unit = device("direct", OPERATING_PROFILE, outdoor=np.zeros(SLOTS))
+        held = expected_electric_w(replace(unit, expected_heat_w=3000.0))
+        idle = expected_electric_w(replace(unit, expected_heat_w=-1.0))
+        assert idle == pytest.approx(float(np.mean(unit.arrays()[thm.D_FIXED_W])))
+        assert held - idle == pytest.approx(1000.0 + unit.running_auxiliary_power_w)
+
+    def test_without_a_slot_to_run_only_the_fixed_power_remains(self) -> None:
+        unit = device("direct", OPERATING_PROFILE)
+        barred = replace(unit, blocked=np.ones(SLOTS, dtype=bool))
+        fixed_w = float(np.mean(unit.arrays()[thm.D_FIXED_W]))
+        assert expected_electric_w(barred) == pytest.approx(fixed_w)
+
+    def test_the_plan_keeps_energy_for_the_heat_pump(self) -> None:
+        """The last four hours are cheap, the time after them is not."""
+        unit = device("direct")
+        price = np.full(SLOTS, 3.5e-4)
+        price[-16:] = 1.5e-4
+        base = np.full(SLOTS, 25.0)
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(SLOTS),
+            load_wh=base,
+            import_price_per_wh=price,
+            feed_in_tariff_per_wh=np.zeros(SLOTS),
+            batteries=(StorageParams(capacity_wh=10000, initial_soc_pct=20, min_soc_pct=5),),
+            inverters=(InverterParams(8000.0, 0),),
+            tail_pv_wh=np.zeros(SLOTS),
+            tail_load_wh=base,
+            tail_import_price_per_wh=np.full(SLOTS, 3.5e-4),
+            tail_feed_in_tariff_per_wh=np.zeros(SLOTS),
+        )
+        final_soc_wh = []
+        for thermal in ((), (unit,)):
+            task = replace(problem, thermal=thermal)
+            terminal = TerminalValueSettings(mode="AUTO", lookahead=True, window_slots=SLOTS)
+            objective = Objective(task, ObjectiveSettings(terminal_value=terminal))
+            plan = DeviceSearch(task, objective, settings=SearchSettings()).solve().plan
+            final_soc_wh.append(float(simulate(task, plan).final_soc_wh[0]))
+        assert final_soc_wh[1] > final_soc_wh[0] + 2000.0
