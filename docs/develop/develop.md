@@ -657,6 +657,11 @@ The documentation test builds with up to four parallel jobs (`sphinx-build -j`),
 `make docs` and `make read-docs`, which run this test. A parallel build can link a cross-reference
 with an ambiguous name to another object of the same name than a build with one process.
 
+The generated pages of the EOS API take nearly all of the build time. With `EOS_DOCS_API=0` in the
+environment the build leaves them out. The job `docs-test` of a pull request does so, unless the
+pull request changes how these pages are generated. On `main` it builds every page. The published
+documentation comes from Read the Docs, always with these pages.
+
 CI runs every test exactly once, spread over several jobs:
 
 - `test-shard`: the tests that do not start a server, in four shards of about equal runtime, each

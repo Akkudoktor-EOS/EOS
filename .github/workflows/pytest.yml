@@ -263,12 +263,14 @@ jobs:
           test "${{ needs.docker-test.result }}" = "success"
 
   docs-test:
-    # Full Sphinx HTML build (tests marked 'docs'), split off the test job.
+    # Sphinx HTML build (tests marked 'docs'), split off the test job. On main it builds every page.
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -283,6 +285,16 @@ jobs:
       - name: Sync environment with uv
         run: |
           uv sync --extra dev
+
+      - name: Leave out the API pages
+        # The generated pages of the EOS API take nearly all of the build. A pull request leaves
+        # them out, unless it changes how they are generated. tests/test_docstringrst.py checks the
+        # docstrings in every pull request.
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- docs/conf.py docs/_ext docs/_templates docs/akkudoktoreos/api.rst tests/test_docsphinx.py pyproject.toml uv.lock; then
+            echo "EOS_DOCS_API=0" >> "$GITHUB_ENV"
+          fi
 
       - name: Run Sphinx build test
         run: |
