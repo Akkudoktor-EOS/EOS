@@ -513,7 +513,7 @@ class TestCacheFileStore:
         assert cache_file_store.get("file2") is cache_file2
 
         # Clear cache files that are older than tomorrow
-        cache_file_store.clear(before_datetime=datetime.now() + timedelta(days=1))
+        cache_file_store.clear(before_datetime=to_datetime().add(days=1))
 
         # Ensure the store is empty
         assert cache_file_store.get("file1") is None

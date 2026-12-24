@@ -151,7 +151,7 @@ class TestPredictionProvider:
     @pytest.fixture
     def sample_start_datetime(self):
         """Fixture for a sample start datetime."""
-        return to_datetime(datetime(2024, 11, 1, 12, 0))
+        return to_datetime(datetime(2024, 11, 1, 12, 0), in_timezone="UTC")
 
     def create_test_record(self, date, value):
         """Helper function to create a test PredictionRecord."""
