@@ -1,5 +1,7 @@
 """Problem responses keep server diagnostics private and preserve public errors."""
 
+from uuid import uuid4
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -102,8 +104,8 @@ class TestValidationErrorSchema:
         register_problem_handlers(app)
 
         @app.get("/validate")
-        def validate(value: int) -> dict[str, int]:
-            return {"value": value}
+        def validate(value: int) -> None:
+            raise EOSProblem(status=422, title="Failed", detail="Planning", report_id=uuid4())
 
         for _ in range(2):  # the second call returns the stored schema
             schema = app.openapi()
@@ -114,6 +116,10 @@ class TestValidationErrorSchema:
                 }
             }
             assert list(schema["components"]["schemas"]) == ["ProblemDetails"]
+
+        with TestClient(app) as client:
+            body = client.get("/validate?value=1").json()
+        assert body.keys() == schema["components"]["schemas"]["ProblemDetails"]["properties"].keys()
 
 
 class TestProblemHandlers:

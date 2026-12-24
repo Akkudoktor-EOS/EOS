@@ -46,9 +46,14 @@ class TestHomeAssistantAddon:
         assert len(cfg["arch"]) > 0, "arch list cannot be empty"
 
         # The Supervisor matches the end of the host path, e.g. .../addons/data/<slug>/cache.
-        for folder in ("cache", "output"):
-            path = PurePosixPath(f"/data/addons/data/a0d7b954_eos/{folder}")
-            assert any(path.match(pattern) for pattern in cfg["backup_exclude"])
+        # EOS can create only the cache again. The output can hold the only PV learning archive.
+        data = PurePosixPath("/data/addons/data/a0d7b954_eos")
+        excluded = {
+            folder
+            for folder in ("cache", "config", "db", "output")
+            if any((data / folder).match(pattern) for pattern in cfg["backup_exclude"])
+        }
+        assert excluded == {"cache"}
 
         print("✓ config.yaml valid:")
         print(f"  Name: {cfg['name']}")

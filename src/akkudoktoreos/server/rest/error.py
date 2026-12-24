@@ -1,4 +1,5 @@
 import html
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Optional, cast
 from uuid import UUID
@@ -96,18 +97,29 @@ async def unexpected_exception_handler(request: Request, exc: Exception) -> JSON
     )
 
 
+def validation_detail(errors: Iterable[Mapping[str, Any]]) -> str:
+    """Name each rejected field with its message, one per line.
+
+    The ``input`` of an error is left out, it may be a credential. The message of an own validator
+    can still hold the value: a validator of a secret field must not name it.
+
+    Args:
+        errors: The errors of a ``RequestValidationError`` or of a Pydantic ``ValidationError``.
+
+    Returns:
+        The text for the ``detail`` of the error response.
+    """
+    return "\n".join(f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in errors)
+
+
 async def validation_handler(request: Request, exc: Exception) -> JSONResponse:
     # Starlette dispatches this handler by the registered exception class.
     exc = cast(RequestValidationError, exc)
-    # Name the fields without the input, which may be a credential.
-    detail = "\n".join(
-        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}" for error in exc.errors()
-    )
     return _problem_response(
         request=request,
         status=422,
         title="Validation Error",
-        detail=detail,
+        detail=validation_detail(exc.errors()),
         type="/problems/validation",
     )
 
@@ -120,6 +132,9 @@ class ProblemDetails(BaseModel):
     status: int = Field(examples=[422])
     detail: str = Field(examples=["query.value: Field required"])
     instance: str = Field(examples=["/v1/measurement/value"])
+    report_id: Optional[UUID] = Field(
+        default=None, description="Report of a failed energy management run, if EOS saved one."
+    )
 
 
 def _describe_validation_errors(app: FastAPI) -> None:

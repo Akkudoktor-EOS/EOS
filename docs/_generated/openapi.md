@@ -446,6 +446,9 @@ Restart the server.
 
 Restart EOS properly by starting a new instance before exiting the old one. As the main process
 of a container (PID 1) EOS restarts in the same process instead, so the container goes on.
+
+A container with an init process (`docker run --init`, `init: true` in Compose) ends at a
+restart: there EOS is not the main process. It needs a restart policy to start again.
 """
 ```
 <!-- pyml enable line-length -->

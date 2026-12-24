@@ -27,7 +27,8 @@ schedules and supervises all periodic and asynchronous work.
   | `supervise_eosdash` | `supervise_eosdash` | `server/eosdash_supervise_interval_sec` | Monitors and restarts the EOSdash UI process if needed. |
   | `autosave_config` | `autosave_config` | `general/config_save_interval_sec` | Saves the current configuration to disk automatically. |
   | `cache_clear` | `cache_clear` | `cache/cleanup_interval` | Removes expired entries from the cache. |
-  | `save_eos_database` | `save_eos_database` | `database/autosave_interval_sec` | Persists in‑memory measurement and prediction data to the database. |
+  | `save_measurements` | `save_measurements` | `database/autosave_interval_sec` | Persists in‑memory measurement data to the database. |
+  | `save_predictions` | `save_predictions` | `database/autosave_interval_sec` | Persists in‑memory prediction data to the database. Waits while a prediction update runs. |
   | `compact_eos_database` | `compact_eos_database` | `database/compaction_interval_sec` | Compacts and vacuums the database to reclaim space and improve performance. |
   | `manage_energy` | `ems_manage_energy` | `ems/interval` | Core energy management loop: triggers predictions, optimisation, and device control. |
 
@@ -43,7 +44,8 @@ schedules and supervises all periodic and asynchronous work.
   - `POST /v1/prediction/update` – updates all prediction providers asynchronously.
   - `POST /v1/prediction/update/{provider_id}` – updates a single prediction provider.
   - `POST /optimize` – runs an hourly OHMRAKEL42 optimization (deprecated).
-  - `POST /v1/admin/server/restart` – spawns a new process and schedules a shutdown task.
+  - `POST /v1/admin/server/restart` – saves the state and restarts EOS in the background, see
+    [](#async-shutdown-restart).
 
 ## Timing of an energy management run
 
@@ -121,14 +123,17 @@ sequenceDiagram
     end
 
     loop every DatabaseRecords autosave interval
-        Retention->>Prediction: save
-        Prediction->>DatabaseRecords: db_save_records
-        DatabaseRecords-->>Prediction: done
-        Prediction-->>Retention: done
-        Retention->>Measurement: save
-        Measurement->>DatabaseRecords: db_save_records
-        DatabaseRecords-->>Measurement: done
-        Measurement-->>Retention: done
+        par measurements
+            Retention->>Measurement: save
+            Measurement->>DatabaseRecords: db_save_records
+            DatabaseRecords-->>Measurement: done
+            Measurement-->>Retention: done
+        and predictions
+            Retention->>Prediction: save
+            Prediction->>DatabaseRecords: db_save_records
+            DatabaseRecords-->>Prediction: done
+            Prediction-->>Retention: done
+        end
     end
 
     loop every DatabaseRecords compaction interval
@@ -152,9 +157,35 @@ sequenceDiagram
     FastAPI-->>Client: 200 OK
 ```
 
-For server shutdown or restart, the Retention Manager’s task is cancelled, and the server waits
-for in‑flight jobs to finish (shutdown timeout = 10 seconds). The state is saved via
-`save_eos_state()`.
+(async-shutdown-restart)=
+
+## Shutdown and restart
+
+At a shutdown the server takes these steps, one after the other:
+
+1. It accepts no new requests and waits up to 30 seconds for the running ones. Requests that take
+   longer are cancelled.
+2. The Retention Manager’s task is cancelled, and the server waits up to 10 seconds for in‑flight
+   jobs to finish.
+3. `save_eos_state()` saves the configuration, the measurements, the predictions and the cache. It
+   waits up to 5 seconds each for the measurements and for the predictions, as a prediction update
+   can lock the predictions for minutes.
+4. EOSdash is stopped, which takes up to 5 seconds.
+
+Together this stays below the 60 seconds that `docker-compose.yaml` and the Home Assistant add-on
+grant for the stop.
+
+`POST /v1/admin/server/restart` saves the state, answers the request and then restarts EOS in one of
+two ways:
+
+- **A new process** takes over. It starts beside the current one and waits until that one has
+  released the port. Requests fail between the release and the end of its start.
+- **The same process** goes on if EOS is the main process of a container (PID 1), because the
+  container would end with it. EOS first takes all steps of the shutdown and then replaces itself by
+  a new EOS. It is not available from the first step until the new EOS has started.
+
+A container with an init process (`docker run --init`, `init: true` in Compose) ends at a restart:
+there EOS is not PID 1. It needs a restart policy to start again.
 
 ## Asynchronous vs. Synchronous
 
@@ -187,9 +218,8 @@ for in‑flight jobs to finish (shutdown timeout = 10 seconds). The state is sav
 
 Beyond the Retention Manager, the server uses:
 
-- **Asynchronous shutdown/restart** – When a restart is requested, a new process is spawned, and the
-  current process schedules a delayed termination (`server_shutdown_task`). This ensures zero
-  downtime if the new process starts before the old one exits.
+- **Asynchronous shutdown/restart** – The current process schedules its delayed termination
+  (`server_shutdown_task`), so it can still answer the request, see [](#async-shutdown-restart).
 - **Concurrent request handling** – Multiple clients can call prediction update endpoints
   simultaneously; the `EMS.run()` method serialises them internally, preventing race conditions.
 - **Non‑blocking logging** – Log entries are written asynchronously (via loguru’s async sinks when

@@ -59,9 +59,11 @@ docker inspect --format '{{json .Mounts}}' akkudoktoreos
 
 A long random name means that the container was started without `-v`. The next container would not use
 this volume and start without configuration and measurements. Copy the data to the volume `eos-data`
-once, after `docker stop` and before `docker rm`:
+once, before `docker rm`. Stop the container first: EOS saves its state at the stop, and a copy of a
+database in use can be inconsistent.
 
 ```bash
+docker stop akkudoktoreos
 docker run --rm --volumes-from akkudoktoreos -v eos-data:/new --user root \
   akkudoktor/eos:latest cp -a /data/. /new/
 ```

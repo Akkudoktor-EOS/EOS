@@ -1231,7 +1231,7 @@
           "admin"
         ],
         "summary": "Fastapi Admin Server Restart Post",
-        "description": "Restart the server.\n\nRestart EOS properly by starting a new instance before exiting the old one. As the main process\nof a container (PID 1) EOS restarts in the same process instead, so the container goes on.",
+        "description": "Restart the server.\n\nRestart EOS properly by starting a new instance before exiting the old one. As the main process\nof a container (PID 1) EOS restarts in the same process instead, so the container goes on.\n\nA container with an init process (`docker run --init`, `init: true` in Compose) ends at a\nrestart: there EOS is not the main process. It needs a restart policy to start again.",
         "operationId": "fastapi_admin_server_restart_post_v1_admin_server_restart_post",
         "responses": {
           "200": {
@@ -20276,6 +20276,20 @@
             ],
             "title": "Instance",
             "type": "string"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Report of a failed energy management run, if EOS saved one.",
+            "title": "Report Id"
           }
         },
         "required": [

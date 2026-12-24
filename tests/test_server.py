@@ -13,19 +13,23 @@ from http import HTTPStatus
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional, Union
+from unittest.mock import AsyncMock, Mock
 
 import lmdb
 import psutil
 import pytest
 import requests
+import yaml
 from conftest import cleanup_eos_eosdash, is_owned_pid
 from loguru import logger
 from pydantic import ValidationError
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.core.dataabc import DataContainer
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.server import server as server_module
+from akkudoktoreos.server.retentionmanager import RetentionManager
 from akkudoktoreos.server.server import (
     ServerCommonSettings,
     fix_data_directories_permissions,
@@ -320,7 +324,92 @@ class TestSaveEOSState:
 
         await eos.save_eos_state()
 
-        assert calls == ["prediction", "measurement", *(["flush"] if database_open else []), "cache"]
+        flush = ["flush"] if database_open else []
+        assert calls == ["measurement", *flush, "prediction", *flush, "cache"]
+
+    @pytest.fixture
+    def measurement(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        """Measurements that only count their saves."""
+        from akkudoktoreos.server import eos
+
+        measurement = SimpleNamespace(save=AsyncMock())
+        monkeypatch.setattr(eos, "get_measurement", lambda: measurement)
+        return measurement
+
+    @pytest.fixture
+    def update_lock(self, monkeypatch: pytest.MonkeyPatch) -> asyncio.Lock:
+        """The lock an update of the predictions holds while the providers download their data."""
+        from akkudoktoreos.server import eos
+
+        class Predictions(DataContainer):
+            """Has no providers, and a lock of its own."""
+
+        predictions = Predictions()
+        monkeypatch.setattr(eos, "get_prediction", lambda: predictions)
+        return predictions._container_lock
+
+    @pytest.mark.asyncio
+    async def test_a_stop_does_not_wait_for_a_prediction_update(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        measurement: SimpleNamespace,
+        update_lock: asyncio.Lock,
+    ) -> None:
+        """A provider can take longer than the container has for its stop; the rest is saved."""
+        from akkudoktoreos.server import eos
+        from akkudoktoreos.server.rest.starteosdash import EOSDASH_STOP_TIMEOUT
+
+        addon = yaml.safe_load((Path(__file__).parents[1] / "config.yaml").read_text("utf-8"))
+        waits = eos.GRACEFUL_SHUTDOWN_SECONDS + eos.JOBS_SHUTDOWN_SECONDS
+        assert waits + 2 * eos.SAVE_TIMEOUT_SECONDS + EOSDASH_STOP_TIMEOUT < addon["timeout"]
+
+        cache_save = Mock()
+        monkeypatch.setattr(eos, "cache_save", cache_save)
+        monkeypatch.setattr(eos, "SAVE_TIMEOUT_SECONDS", 0.05)
+
+        async with update_lock:
+            await asyncio.wait_for(eos.save_eos_state(), timeout=1)
+
+        measurement.save.assert_awaited_once()
+        cache_save.assert_called_once()
+        assert "Could not save EOS predictions within" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_the_periodic_save_of_the_measurements_is_a_job_of_its_own(
+        self,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        measurement: SimpleNamespace,
+        update_lock: asyncio.Lock,
+    ) -> None:
+        """It ends during a prediction update: the manager starts no job again that still waits."""
+        from akkudoktoreos.server import eos
+
+        class JobsRegistered(Exception):
+            """Ends the startup after the part under test."""
+
+        jobs: list[Callable] = []
+
+        def run(manager: RetentionManager, **kwargs: Any) -> None:
+            for job in manager._jobs.values():
+                if job.interval_attr == "database/autosave_interval_sec":
+                    jobs.append(job.func)
+            raise JobsRegistered
+
+        monkeypatch.setattr(RetentionManager, "run", run)
+        monkeypatch.setattr(eos, "load_eos_state", AsyncMock())
+        monkeypatch.setattr(eos, "set_cache_folder", Mock())
+        with pytest.raises(JobsRegistered):
+            async with eos.lifespan(eos.app):
+                pass
+
+        async with update_lock:
+            tasks = [asyncio.create_task(job()) for job in jobs]
+            done, _ = await asyncio.wait(tasks, timeout=1, return_when=asyncio.FIRST_COMPLETED)
+            assert len(done) == 1
+            measurement.save.assert_awaited_once()
+        await asyncio.gather(*tasks)
 
 
 class TestShutdownTask:
@@ -377,15 +466,17 @@ class TestShutdownTask:
         await eos.server_shutdown_task()
 
         assert calls == [
-            "prediction",
             "measurement",
+            "flush",
+            "prediction",
             "flush",
             "cache",
             "sleep 5",
             "stop eosdash",
             "terminate",
         ]
-        assert ("Could not save EOS database state" in caplog.text) == flush_fails
+        assert ("Could not save EOS measurements" in caplog.text) == flush_fails
+        assert ("Could not save EOS predictions" in caplog.text) == flush_fails
         assert ("Could not save EOS cache" in caplog.text) == cache_fails
 
     @pytest.mark.asyncio
@@ -419,8 +510,8 @@ class TestShutdownTask:
         with pytest.raises(RuntimeError, match="EOSdash"):
             await eos.server_shutdown_task()
 
-        assert calls == ["predictions", "measurements", "cache", "terminate"]
-        assert "Cannot save the predictions" in caplog.text
+        assert calls == ["measurements", "predictions", "cache", "terminate"]
+        assert "Could not save EOS measurements" in caplog.text
 
     @pytest.mark.asyncio
     async def test_the_main_process_of_a_container_restarts_in_place(self, monkeypatch, config_eos):

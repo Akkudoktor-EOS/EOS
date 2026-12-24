@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from typing import Any, Callable, Iterator, NoReturn, Optional
 from unittest.mock import Mock
 
-import pandas as pd
 import pytest
 import requests
 from fastapi.testclient import TestClient
@@ -229,26 +228,40 @@ class TestNaiveTimes:
         assert self.instants(read) == {"01 06:00": 1}
 
     def test_the_answer_with_a_long_history_does_not_block_the_server(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The answer holds all values of the key: it is created beside the event loop."""
+        """The answer holds all values of the keys: it is created beside the event loop."""
         in_event_loop: list[bool] = []
-        from_series = PydanticDateTimeSeries.from_series
 
-        def recorded(series: pd.Series) -> PydanticDateTimeSeries:
-            try:
-                asyncio.get_running_loop()
-                in_event_loop.append(True)
-            except RuntimeError:
-                in_event_loop.append(False)
-            return from_series(series)
+        def record(model: type, name: str) -> None:
+            create = getattr(model, name)
 
-        monkeypatch.setattr(PydanticDateTimeSeries, "from_series", recorded)
+            def recorded(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    asyncio.get_running_loop()
+                    in_event_loop.append(True)
+                except RuntimeError:
+                    in_event_loop.append(False)
+                return create(*args, **kwargs)
+
+            monkeypatch.setattr(model, name, recorded)
+
+        record(PydanticDateTimeSeries, "from_series")
+        record(PydanticDateTimeDataFrame, "from_dataframe")
         params: dict[str, Any] = {"datetime": "2026-07-01T08:00", "key": KEY, "value": 5}
+        config_eos.merge_settings_from_dict({"load": {"provider": "LoadImport"}})
+        forecast = {"data": {"2026-07-01T08:00:00": {"loadforecast_power_w": 1.0}}}
+        assert client.put("/v1/prediction/import/LoadImport", json=forecast).status_code == 200
 
         assert client.put("/v1/measurement/value", params=params).status_code == 200
         assert client.get("/v1/measurement/series", params={"key": KEY}).status_code == 200
-        assert in_event_loop == [False, False]
+        params = {
+            "keys": "loadforecast_power_w",
+            "start_datetime": "2026-07-01T08:00",
+            "end_datetime": "2026-07-01T09:00",
+        }
+        assert client.get("/v1/prediction/dataframe", params=params).status_code == 200
+        assert in_event_loop == [False, False, False]
 
     @pytest.mark.parametrize(
         "body",

@@ -115,6 +115,7 @@ from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
     register_problem_handlers,
+    validation_detail,
 )
 from akkudoktoreos.server.rest.homeassistant import router as homeassistant_router
 from akkudoktoreos.server.rest.legacyload import legacy_load_forecast
@@ -169,31 +170,32 @@ from akkudoktoreos.utils.datetimeutil import (
 # ----------------------
 
 
-# Longest wait for running requests at a stop. docker-compose.yaml and config.yaml grant 60 s for
-# the whole stop, so this leaves time to end the background jobs and to save the state.
-GRACEFUL_SHUTDOWN_SECONDS = 30
+# Longest waits of a stop, one after the other. Together with the stop of EOSdash
+# (EOSDASH_STOP_TIMEOUT) they stay below the 60 s that docker-compose.yaml and config.yaml grant.
+GRACEFUL_SHUTDOWN_SECONDS = 30  # Running requests
+JOBS_SHUTDOWN_SECONDS = 10  # Background jobs
+SAVE_TIMEOUT_SECONDS = 5  # Save of the measurements, then again of the predictions
 
 
 async def save_eos_state() -> None:
     """Attempt to save EOS state before shutdown or restart.
 
     Includes configuration changes the periodic autosave has not saved yet. A part that cannot be
-    saved is logged and does not prevent the others.
+    saved in time is logged and does not prevent the others. The measurements come before the
+    predictions: EOS cannot get them again.
     """
     try:
         autosave_config()
     except Exception:
         # The remaining state must be saved nevertheless.
         logger.exception("Cannot save the configuration")
-    for name, storage in (("predictions", get_prediction()), ("measurements", get_measurement())):
+    for name, save in (("measurements", save_measurements), ("predictions", save_predictions)):
         try:
-            await storage.save()
+            await asyncio.wait_for(save(), timeout=SAVE_TIMEOUT_SECONDS)
+        except TimeoutError:
+            logger.error(f"Could not save EOS {name} within {SAVE_TIMEOUT_SECONDS} s")
         except Exception:
-            logger.exception(f"Cannot save the {name}")
-    try:
-        await flush_eos_database()
-    except Exception:
-        logger.exception("Could not save EOS database state before shutdown or restart")
+            logger.exception(f"Could not save EOS {name} before shutdown or restart")
     try:
         cache_save()  # keep last
     except Exception:
@@ -230,10 +232,19 @@ async def flush_eos_database() -> None:
         await database.flush()
 
 
-async def save_eos_database() -> None:
-    """Save prediction and measurement records, then flush the active database."""
-    await get_prediction().save()
+async def save_measurements() -> None:
+    """Save the measurements, then flush the active database."""
     await get_measurement().save()
+    await flush_eos_database()
+
+
+async def save_predictions() -> None:
+    """Save the predictions, then flush the active database.
+
+    An update locks the predictions until all providers have downloaded their data. That can take
+    minutes, and this function waits for it.
+    """
+    await get_prediction().save()
     await flush_eos_database()
 
 
@@ -345,7 +356,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Prepare the Manager and all task that are handled by the manager
     manager = RetentionManager(
         config_getter=get_config().get_nested_value,
-        shutdown_timeout=10,
+        shutdown_timeout=JOBS_SHUTDOWN_SECONDS,
     )
     manager.register(
         name="supervise_eosdash",
@@ -359,8 +370,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         interval_attr="general/config_save_interval_sec",
     )
     manager.register("cache_clear", cache_clear, interval_attr="cache/cleanup_interval")
+    # Two jobs: the manager does not start a job again that still waits for a prediction update.
     manager.register(
-        "save_eos_database", save_eos_database, interval_attr="database/autosave_interval_sec"
+        "save_measurements", save_measurements, interval_attr="database/autosave_interval_sec"
+    )
+    manager.register(
+        "save_predictions", save_predictions, interval_attr="database/autosave_interval_sec"
     )
     manager.register(
         "compact_eos_database",
@@ -616,6 +631,9 @@ async def fastapi_admin_server_restart_post() -> dict:
 
     Restart EOS properly by starting a new instance before exiting the old one. As the main process
     of a container (PID 1) EOS restarts in the same process instead, so the container goes on.
+
+    A container with an init process (`docker run --init`, `init: true` in Compose) ends at a
+    restart: there EOS is not the main process. It needs a restart policy to start again.
     """
     global _restart_environment
 
@@ -801,13 +819,10 @@ def _config_path_detail(path: str, message: str) -> str:
 
 
 def _config_update_error(exc: Exception, path: str = "") -> EOSProblem:
-    """Report validation failures without including rejected configuration input."""
+    """Report a rejected change of the configuration, see ``validation_detail`` for the text."""
     validation = exc if isinstance(exc, ValidationError) else exc.__cause__
     if isinstance(validation, ValidationError):
-        detail = "\n".join(
-            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
-            for error in validation.errors(include_input=False, include_context=False)
-        )
+        detail = validation_detail(validation.errors(include_input=False, include_context=False))
     else:
         detail = str(exc)
     return EOSProblem(
@@ -1927,7 +1942,9 @@ async def fastapi_prediction_dataframe_get(
             detail=f"Error on prediction dataframe: {e}",
         ) from e
 
-    return PydanticDateTimeDataFrame.from_dataframe(prediction_df, tz=_location_timezone())
+    return await asyncio.to_thread(
+        PydanticDateTimeDataFrame.from_dataframe, prediction_df, tz=_location_timezone()
+    )
 
 
 @app.get("/v1/prediction/list", tags=["prediction"])
