@@ -12,6 +12,100 @@ to troubleshoot problems.
 - You can also save logs to a file for later review.
 - Log files are rotated automatically to avoid becoming too large.
 
+## Reviewing a failed energy-management run
+
+When a run creates a report, look for `EMS diagnostic report` in the log.
+The next value is the report ID. The API returns the same ID as `report_id` in the
+error response (HTTP 422, 500 or 503). EOS normally records input rejections in the log
+only, including `ValueError` raised while building the planning task from configuration,
+measurements and forecasts. Scheduled optimization runs also create a report when unusable
+forecasts prevent planning over the control horizon. A gap limited to the optional forecast
+tail can shorten the tail while the run continues.
+
+Failures after the task is built, in the solver or while building the response, create a
+report unless EOS rejects the input, for example unknown `changed_devices` or a non-finite
+objective. Standalone prediction update failures and errors that let the run continue
+leave only log entries.
+
+Open `ems-reports/<report_id>.json` under the EOS output directory, or use
+`GET /v1/energy-management/reports/{report_id}` on your EOS server. Anyone with API access
+and the ID can read the report. Add `?download=true` to save a copy. The API returns
+404 for an unavailable report and 500 for storage errors such as denied read access.
+
+The report contains the report ID, UTC timestamp, EOS and Python versions, operating
+system and release, the failed operation and stage, the exception type, and selected
+run events. Optimization reports also include the algorithm and the configured planning
+horizon and interval at the time of failure.
+
+`traceback` lists the raised exception first, followed by its explicit causes or
+unsuppressed exception contexts. Each entry records the exception type and the file,
+line number and function for each frame. File paths are relative to the EOS package,
+site-packages or the Python standard library. Frames outside those roots retain only
+their line number and function. Exception messages, raw log lines, source lines and
+local variables are excluded. Reports contain no runtime forecast values or provider payloads.
+
+For a scheduled run rejected on forecasts, `forecast_coverage` gives the `requested_slots`
+and the number of valid slots for `pv`, `load`, `import_price` and `feed_in_tariff` in each
+window (`control` and `tail`). For example, `"requested_slots": 4, "pv": 3` in `control`
+means one of the four required PV slots was unusable. The counts include valid slots
+after a gap and reflect the feed-in tariff fallback when it applies. A count of zero
+with a positive request means that series had no usable slots in the window. A window
+with zero requested slots requires no coverage. Only the first in a series of consecutive
+scheduled rejections for the same affected control-horizon forecasts writes a report.
+
+`config` is a snapshot of the effective EOS settings at failure. EOS masks passwords,
+tokens and API keys with the same redaction used by the configuration API. The masked
+fields are `adapter.homeassistant.token`, `adapter.mqtt.password`,
+`elecprice.tibber.access_token`, `load.vrm.token`, `pvforecast.homeassistant.token`,
+`pvforecast.vrm.token`, and `api_key` under `pvforecast.forecastsolar`,
+`pvforecast.pvnode` and `pvforecast.solcast`.
+
+The snapshot omits the following settings.
+
+- `general.latitude`, `general.longitude`, `general.timezone_override`,
+  `general.data_folder_path`, `general.data_output_subpath`, `general.home_assistant_addon`
+  and `cache.subpath`.
+- `ems.notify_url` and the `server` fields `host`, `port`, `eosdash_host`,
+  `eosdash_port`, `eosdash_public_url`, `mdns_host` and `run_as_user`.
+- Under `adapter.homeassistant`, `base_url`, `config_entity_ids`, `load_emr_entity_ids`,
+  `grid_export_emr_entity_ids`, `grid_import_emr_entity_ids`, `pv_production_emr_entity_ids`,
+  `device_measurement_entity_ids`, `device_instruction_entity_ids` and `solution_entity_ids`.
+  Under `adapter.mqtt`, `host`, `port`, `username`, `base_topic` and `discovery_prefix`.
+  Under `adapter.nodered`, `host` and `port`.
+- `elecprice.energycharts.bidding_zone`, `elecprice.smard.region`, `elecprice.tibber.home_id`,
+  `feedintariff.energycharts.bidding_zone`, `feedintariff.dvhubonline.base_url` and
+  `feedintariff.dvhubonline.zone`.
+- `load.vrm.site_id`, `pvforecast.vrm.site_id`, `pvforecast.pvnode.site_id`,
+  `pvforecast.solcast.site_id`, `pvforecast.homeassistant.base_url`,
+  `pvforecast.homeassistant.entity_id` and each `pvforecast.planes` entry's `name` and
+  `userhorizon`.
+- `presence.absences` (reported absence times, areas and labels).
+- `eosdash.plan.alias` and `eosdash.plan.device_alias`.
+- `import_file_path` and `import_json` under `elecfee.elecfeeimport`, `elecprice.elecpriceimport`,
+  `feedintariff.feedintariffimport`, `load.loadimport`, `pvforecast.pvforecastimport` and
+  `weather.weatherimport`.
+- For each `devices.heat_sources` entry's `heat_pump.custom_profile`, the
+  `provenance.source`, `provenance.source_sha256`, `provenance.assumptions` and
+  each `operating_points` entry's `source`.
+- `capacity_estimate` for each entry in `devices.batteries` and `devices.electric_vehicles`.
+- `locale` in schedule windows for fixed electricity fees, prices and feed-in tariffs,
+  reserve schedules for batteries and electric vehicles, and shared and per-cycle
+  home appliance schedules.
+
+Absolute scheduling times are reported in UTC. This applies to
+`min_soc_deadline_datetime` and `charge_start_datetime` in batteries and electric
+vehicles, and `earliest_start_datetime` and `deadline_datetime` in home appliances.
+
+The snapshot excludes all computed settings, including `general.timezone`,
+`general.data_output_path`, `general.config_folder_path`, `general.config_file_path`,
+`logging.file_path` and computed Home Assistant entity mappings. Device IDs and
+EOS measurement keys remain visible so maintainers can follow configuration references.
+The snapshot also retains the stationary battery's `reserve_mode` (`window` or
+`load_margin`) to show how the reserve was planned.
+
+EOS keeps the ten newest reports locally and never uploads them. **Read the entire
+file before deciding whether to share it.**
+
 ## Controlling Log Details
 
 ### 1. Command-Line Option

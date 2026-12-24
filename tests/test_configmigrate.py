@@ -443,6 +443,29 @@ class TestDeviceMigration:
         assert any("Migrated mapped" in message for message in messages)
         assert "key-12345" not in "".join(messages)
 
+    def test_migration_warns_of_rejected_values(self, caplog):
+        """A setting that is lost is named, without its value. Unknown keys are no loss."""
+        migrate_config_data({"prediction": {"hours": -12345}, "former_section": {"key": 1}})
+
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert any("'prediction/hours'" in message for message in warnings)
+        assert not any("former_section" in m or "12345" in m for m in warnings)
+
+    @pytest.mark.parametrize(
+        "rates, expected",
+        [([0.0, 0.375, 1.0], [0.0, 0.375, 1.0]), ([0, 37.5, 100], [0.0, 0.375, 1.0])],
+    )
+    def test_migration_of_charge_rates(self, rates, expected):
+        """The defaults of 0.1.0 were fractions, values of users are percentages."""
+        config = migrate_config_data(
+            {"optimization": {"ev_available_charge_rates_percent": rates}}
+        )
+        vehicles = config.devices.electric_vehicles
+        assert vehicles is not None
+        charge_rates = vehicles["ev0"].charge_rates
+        assert charge_rates is not None
+        assert list(charge_rates) == expected
+
     def test_migration_logs_dropped_efficiencies(self):
         """Efficiencies are no setting anymore; dropping them is logged as error."""
         from loguru import logger

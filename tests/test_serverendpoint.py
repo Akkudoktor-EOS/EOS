@@ -1013,25 +1013,60 @@ class TestPredictionDataframeEndpoint:
 
 
 class TestConfigGetKey:
-    """GET /v1/config/{path} answers 404 for a key that does not exist, and 200 for a value."""
+    """GET /v1/config/{path} answers 404 or 400 for a wrong path, and 200 for a value.
+
+    The detail of an error names the path first. An empty path gives the message alone.
+    """
 
     @pytest.mark.parametrize(
-        "path",
+        "path, status, detail",
         [
-            "no_such_key",
-            "general/no_such_key",
-            "pvforecast/no_such_provider/token",
-            pytest.param("", id="empty-path"),
+            pytest.param(
+                "no_such_key",
+                404,
+                "no_such_key: \"Key 'no_such_key' not found in model.\"",
+                id="unknown-key",
+            ),
+            pytest.param(
+                "general/no_such_key",
+                404,
+                "general/no_such_key: \"Key 'no_such_key' not found in model.\"",
+                id="unknown-key-of-a-group",
+            ),
+            pytest.param(
+                "pvforecast/no_such_provider/token",
+                404,
+                "pvforecast/no_such_provider/token: \"Key 'no_such_provider' not found in model.\"",
+                id="unknown-provider-of-a-secret",
+            ),
+            pytest.param("", 404, "\"Key '' not found in model.\"", id="empty-path"),
+            pytest.param(
+                "measurement/load_emr_keys/abc",
+                400,
+                "measurement/load_emr_keys/abc: Invalid list index at "
+                "'measurement/load_emr_keys/abc': abc; "
+                "invalid literal for int() with base 10: 'abc'",
+                id="list-index-that-is-no-number",
+            ),
+            pytest.param(
+                "measurement/load_emr_keys/99",
+                400,
+                "measurement/load_emr_keys/99: Invalid list index at "
+                "'measurement/load_emr_keys/99': 99; list index out of range",
+                id="list-index-out-of-range",
+            ),
         ],
     )
-    def test_unknown_key_is_a_problem_detail_404(self, client: TestClient, path: str) -> None:
+    def test_wrong_path_is_a_problem_detail(
+        self, client: TestClient, path: str, status: int, detail: str
+    ) -> None:
         response = client.get(f"/v1/config/{path}")
 
-        assert response.status_code == 404
+        assert response.status_code == status
         problem = response.json()
         assert problem["title"] == "Error on config value retrieval"
-        assert problem["status"] == 404
-        assert f"'{path}'" in problem["detail"]
+        assert problem["status"] == status
+        assert problem["detail"] == detail
         assert problem["instance"] == f"/v1/config/{path}"
 
     def test_key_answers_its_value(self, client: TestClient) -> None:
@@ -1168,26 +1203,59 @@ class TestClientErrorsWithoutTraceback:
         assert "Traceback" in caplog.text
 
     @pytest.mark.parametrize(
-        "path, value",
+        "path, value, detail",
         [
-            pytest.param("no_such_key", 1, id="TypeError"),
-            pytest.param("general/latitude/extra", 1, id="KeyError"),
-            pytest.param("measurement/load_emr_keys/abc", 1, id="IndexError"),
-            pytest.param("general/latitude", "abc", id="ValueError"),
             pytest.param(
-                "pvforecast/no_such_provider/token", "***", id="KeyError of a masked secret"
+                "no_such_key",
+                1,
+                "no_such_key: Field 'no_such_key' does not exist in model 'ConfigEOS'.",
+                id="TypeError",
             ),
+            pytest.param(
+                "general/latitude/extra",
+                1,
+                "general/latitude/extra: \"Key 'extra' not found in model.\"",
+                id="KeyError",
+            ),
+            pytest.param(
+                "measurement/load_emr_keys/abc",
+                1,
+                "measurement/load_emr_keys/abc: Invalid list index 'abc' at "
+                "'measurement/load_emr_keys/abc': invalid literal for int() with base 10: 'abc'",
+                id="IndexError",
+            ),
+            pytest.param(
+                "general/latitude",
+                "abc",
+                "general/latitude: latitude: Input should be a valid number, "
+                "unable to parse string as a number",
+                id="ValueError",
+            ),
+            pytest.param(
+                "pvforecast/no_such_provider/token",
+                "***",
+                "pvforecast/no_such_provider/token: \"Key 'no_such_provider' not found in model.\"",
+                id="KeyError of a masked secret",
+            ),
+            pytest.param("", 1, "Field '' does not exist in model 'ConfigEOS'.", id="empty-path"),
         ],
     )
     def test_rejected_setting_is_a_client_error(
-        self, client: TestClient, caplog: pytest.LogCaptureFixture, path: str, value: object
+        self,
+        client: TestClient,
+        caplog: pytest.LogCaptureFixture,
+        path: str,
+        value: object,
+        detail: str,
     ) -> None:
         caplog.clear()
 
         response = client.put(f"/v1/config/{path}", json=value)
 
         assert response.status_code == 400
-        assert response.json()["title"] == "Error on update of configuration"
+        problem = response.json()
+        assert problem["title"] == "Error on update of configuration"
+        assert problem["detail"] == detail
         assert "Traceback" not in caplog.text
 
     @pytest.mark.parametrize(
@@ -1427,3 +1495,31 @@ class TestMeasurementKeysOfThermalPlanning:
         keys = thermal_client.get("/v1/measurement/keys").json()
 
         assert keys.count("living_room_temp_c") == 1
+
+
+@pytest.mark.parametrize(
+    "url", ["/v1/prediction/import/LoadImport?force_enable=true", "/v1/measurement/data"]
+)
+def test_an_import_without_a_known_key_answers_400(client: TestClient, url: str) -> None:
+    body = {"start_datetime": "2026-07-01 00:00:00", "loadforecast_power": [1.0, 2.0]}
+    response = client.put(url, json=body)
+    assert response.status_code == 400
+    assert "loadforecast_power" in response.json()["detail"]
+    assert "Allowed keys" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "body, detail",
+    [
+        ({"data": {"2026-07-01T08:00:00": {"unknown_key": 1.0}}}, "unknown_key"),
+        ({"interval": "7 minutes", "loadforecast_power_w": [1.0]}, "does not fit into hour"),
+        ({"interval": "often", "loadforecast_power_w": [1.0]}, "often"),
+        ({"loadforecast_power_w": ["much"]}, "loadforecast_power_w"),
+    ],
+)
+def test_invalid_prediction_import_answers_400(
+    client: TestClient, body: dict[str, Any], detail: str
+) -> None:
+    response = client.put("/v1/prediction/import/LoadImport?force_enable=true", json=body)
+    assert (response.status_code, response.json()["title"]) == (400, "Prediction import failed")
+    assert detail in response.json()["detail"]
