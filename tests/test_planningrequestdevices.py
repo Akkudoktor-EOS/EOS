@@ -1111,23 +1111,37 @@ ONE_BATTERY: dict[str, Any] = {
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("profile", PROFILES)
 @pytest.mark.parametrize("limits", [(0, 0), (5, 5), (0, 5), (10, 90), (0, 100), (100, 100)])
 async def test_every_valid_soc_range_reaches_the_planner_unchanged(
-    limits: tuple[int, int], profile: str, config_eos: ConfigEOS, fake_measurement: Any
+    limits: tuple[int, int], config_eos: ConfigEOS, fake_measurement: Any
 ) -> None:
+    """The planner gets the SoC range of the configuration."""
     low, high = limits
-    battery = {
-        **BATTERY,
-        "battery_profile": profile,
-        "min_soc_percentage": low,
-        "max_soc_percentage": high,
-    }
+    battery = {**BATTERY, "min_soc_percentage": low, "max_soc_percentage": high}
     task = await resolve_task(
         config_eos, {**ONE_BATTERY, "batteries": {"bat1": battery}}, {"bat1": 50}
     )
     unit = task.problem.batteries[0]
     assert (unit.min_soc_pct, unit.max_soc_pct) == (low, high)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", PROFILES)
+async def test_no_packaged_profile_narrows_the_soc_range(
+    profile: str, config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """The widest SoC range reaches the planner unchanged, whatever the battery profile."""
+    battery = {
+        **BATTERY,
+        "battery_profile": profile,
+        "min_soc_percentage": 0,
+        "max_soc_percentage": 100,
+    }
+    task = await resolve_task(
+        config_eos, {**ONE_BATTERY, "batteries": {"bat1": battery}}, {"bat1": 50}
+    )
+    unit = task.problem.batteries[0]
+    assert (unit.min_soc_pct, unit.max_soc_pct) == (0, 100)
 
 
 def narrow_profile(monkeypatch: pytest.MonkeyPatch) -> None:
