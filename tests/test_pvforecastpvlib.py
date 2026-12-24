@@ -8,6 +8,7 @@ import os
 import pickle
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
@@ -26,13 +27,18 @@ from akkudoktoreos.optimization.request.grid import (
 )
 from akkudoktoreos.prediction.prediction import Prediction
 from akkudoktoreos.prediction.pvforecastpvlib import (
+    _CEC_SOURCE_PATH,
     PVForecastPVLib,
     PVForecastPVLibCommonSettings,
     _cec_cache,
+    _cec_checked,
+    _cec_database_current,
+    _cec_fingerprint_path,
     _cec_inverters,
     _cec_inverters_path,
     _cec_modules,
     _cec_modules_path,
+    _cec_sources_fingerprint,
     _load_cec_database,
     _update_cec_database,
 )
@@ -72,8 +78,10 @@ def cache_store():
 def clear_database_cache():
     """Clear global CEC cache before every test."""
     _cec_cache.clear()
+    _cec_checked.clear()
     yield
     _cec_cache.clear()
+    _cec_checked.clear()
 
 
 @pytest.fixture
@@ -449,6 +457,7 @@ class TestCECDatabase:
         path = tmp_path / "damaged.pbz2"
         content = bz2.compress(pickle.dumps(pd.DataFrame({"A": range(1000)})))
         path.write_bytes(content[: len(content) // 2])
+        _cec_fingerprint_path(path).write_text(_cec_sources_fingerprint())
         monkeypatch.setattr(
             "akkudoktoreos.prediction.pvforecastpvlib._update_cec_database",
             lambda: path.write_bytes(content),
@@ -2057,3 +2066,154 @@ class TestWeatherEnd:
             pytest.raises(ValueError, match="end at"),
         ):
             await provider.update_data()
+
+
+# ---------------------------------------------------------------------------
+# Rebuild of the databases
+# ---------------------------------------------------------------------------
+
+
+class TestDatabaseRebuild:
+    """The databases are built again if they were built from other sources."""
+
+    @staticmethod
+    def write(path: Path, value: int, fingerprint: str | None = None) -> None:
+        """Write a database, with the fingerprint of its sources if there is one."""
+        path.write_bytes(bz2.compress(pickle.dumps(pd.DataFrame({"A": [value]}))))
+        if fingerprint is not None:
+            _cec_fingerprint_path(path).write_text(fingerprint)
+
+    @pytest.fixture
+    def path(self, tmp_path) -> Path:
+        return tmp_path / "cec_modules.pbz2"
+
+    @pytest.fixture
+    def build(self, monkeypatch, path) -> MagicMock:
+        """Replace the build: writes a database with the value 2 and the current fingerprint."""
+        build = MagicMock(side_effect=lambda: self.write(path, 2, _cec_sources_fingerprint()))
+        monkeypatch.setattr(
+            "akkudoktoreos.prediction.pvforecastpvlib._update_cec_database", build
+        )
+        return build
+
+    @pytest.mark.parametrize("fingerprint", [None, "", "of other sources"])
+    def test_database_from_other_sources_is_built_again(self, path, build, fingerprint):
+        self.write(path, 1, fingerprint)
+        # Newer than every source: in a container image those have the time of the image build
+        os.utime(path, (time.time() + 1e6, time.time() + 1e6))
+
+        assert _load_cec_database(path)["A"][0] == 2
+        assert _load_cec_database(path)["A"][0] == 2
+        build.assert_called_once()
+
+    def test_database_from_the_current_sources_is_kept(self, path, build):
+        self.write(path, 1, _cec_sources_fingerprint())
+        os.utime(path, (0, 0))
+
+        assert _load_cec_database(path)["A"][0] == 1
+        build.assert_not_called()
+
+    def test_existing_database_is_used_if_the_build_fails(self, path, build):
+        self.write(path, 1)
+        build.side_effect = PermissionError("read-only")
+
+        assert _load_cec_database(path)["A"][0] == 1
+        assert _load_cec_database(path)["A"][0] == 1
+        build.assert_called_once()
+
+    def test_failed_build_without_a_database_is_an_error(self, path, build):
+        build.side_effect = PermissionError("read-only")
+
+        with pytest.raises(PermissionError):
+            _load_cec_database(path)
+
+
+# ---------------------------------------------------------------------------
+# Custom (EMHASS) database entries
+# ---------------------------------------------------------------------------
+
+
+def _new_entries(file: str, old: int) -> list[str]:
+    """Names of the entries of a CSV file, without its first ones, which EMHASS provides."""
+    from pvlib.pvsystem import retrieve_sam
+
+    names = list(retrieve_sam(path=str(_CEC_SOURCE_PATH / file)).columns)
+    assert len(names) > old
+    return names[old:]
+
+
+# The parameters of the older EMHASS modules do not reproduce their STC values
+NEW_MODULES = _new_entries("emhass_modules.csv", old=6)
+NEW_INVERTERS = _new_entries("emhass_inverters.csv", old=7)
+
+
+class TestCustomEntries:
+    """Entries added to emhass_modules.csv and emhass_inverters.csv."""
+
+    @pytest.fixture(scope="class")
+    def databases(self, tmp_path_factory):
+        """Build the databases from the source CSV files into a temporary folder."""
+        from akkudoktoreos.prediction import pvforecastpvlib
+
+        folder = tmp_path_factory.mktemp("cec")
+        with (
+            patch.object(pvforecastpvlib, "_cec_modules_path", return_value=folder / "m.pbz2"),
+            patch.object(pvforecastpvlib, "_cec_inverters_path", return_value=folder / "i.pbz2"),
+        ):
+            pvforecastpvlib._update_cec_database()
+            modules = pvforecastpvlib._load_cec_database(folder / "m.pbz2")
+            inverters = pvforecastpvlib._load_cec_database(folder / "i.pbz2")
+        return modules, inverters, folder
+
+    def test_databases_are_current_after_the_build(self, databases):
+        """The build stores the fingerprint of its sources with each database."""
+        folder = databases[2]
+        assert sorted(file.name for file in folder.iterdir()) == [
+            "i.pbz2",
+            "i.pbz2.sources",
+            "m.pbz2",
+            "m.pbz2.sources",
+        ]
+        for name in ("m.pbz2", "i.pbz2"):
+            assert _cec_database_current(folder / name)
+
+    @pytest.mark.parametrize("name", NEW_MODULES)
+    def test_module_reproduces_datasheet_values(self, databases, name):
+        """The single diode parameters give the rated power, current and voltage at STC.
+
+        Variants: one per module added to the CSV file, each has parameters of its own.
+        """
+        from pvlib import pvsystem
+
+        params = databases[0][name]
+        diode = pvsystem.calcparams_cec(
+            1000.0,
+            25.0,
+            params["alpha_sc"],
+            params["a_ref"],
+            params["I_L_ref"],
+            params["I_o_ref"],
+            params["R_sh_ref"],
+            params["R_s"],
+            params["Adjust"],
+        )
+        stc = pvsystem.singlediode(*diode)
+        assert stc["p_mp"] == pytest.approx(params["STC"], rel=0.002)
+        assert stc["i_mp"] == pytest.approx(params["I_mp_ref"], rel=0.002)
+        assert stc["v_mp"] == pytest.approx(params["V_mp_ref"], rel=0.002)
+        assert stc["i_sc"] == pytest.approx(params["I_sc_ref"], rel=0.002)
+        assert stc["v_oc"] == pytest.approx(params["V_oc_ref"], rel=0.002)
+
+    @pytest.mark.parametrize("name", NEW_INVERTERS)
+    def test_inverter_reaches_rated_power(self, databases, name):
+        """At its rated DC power an inverter delivers its rated AC power, with usual losses.
+
+        Variants: one per inverter added to the CSV file, each has parameters of its own.
+        """
+        from pvlib import inverter
+
+        params = databases[1][name]
+        p_ac = inverter.sandia(params["Vdco"], params["Pdco"], params)
+        assert p_ac == pytest.approx(params["Paco"], rel=0.001)
+        assert 0.96 < params["Paco"] / params["Pdco"] < 0.99
+        assert params["Mppt_low"] <= params["Vdco"] <= params["Mppt_high"]

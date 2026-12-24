@@ -2,9 +2,12 @@
 
 import asyncio
 import bz2
+import hashlib
 import os
 import pickle
 import threading
+from functools import cache
+from importlib.metadata import version
 from pathlib import Path
 from statistics import median_low
 from typing import ClassVar, Literal, Optional, Union
@@ -30,8 +33,22 @@ DeviceType = Literal["module", "inverter"]
 # Memory cache for CEC databases
 _cec_cache: dict[Path, tuple[int, pd.DataFrame]] = {}
 
+# Databases checked against their sources by this process
+_cec_checked: set[Path] = set()
+
 # One build writes both databases, and the forecasts are calculated in worker threads.
 _cec_lock = threading.Lock()
+
+# Folder of the CSV files the CEC databases are built from
+_CEC_SOURCE_PATH = Path(__file__).parent.parent / "data"
+
+# CSV files the CEC databases are built from
+_CEC_SOURCES = (
+    "cec_modules.csv",
+    "cec_inverters.csv",
+    "emhass_modules.csv",
+    "emhass_inverters.csv",
+)
 
 
 def _cec_modules_path() -> Path:
@@ -52,6 +69,33 @@ def _cec_inverters_path() -> Path:
         return Path("inverters_invalid_dummy_path")
 
 
+def _cec_fingerprint_path(path: Path) -> Path:
+    """Provide path to the fingerprint of the sources the database at path was built from."""
+    return path.with_name(f"{path.name}.sources")
+
+
+@cache
+def _cec_sources_fingerprint() -> str:
+    """Fingerprint of the sources of the CEC databases: the CSV files and the PVLib version.
+
+    Modification times do not tell whether the sources changed: in a container image they are the
+    ones of the image build. PVLib counts because its bundled databases are merged as well.
+    """
+    digest = hashlib.sha256(f"pvlib {version('pvlib')}".encode())
+    for name in _CEC_SOURCES:
+        digest.update(hashlib.sha256((_CEC_SOURCE_PATH / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _cec_database_current(path: Path) -> bool:
+    """Whether the database at path exists and was built from the current sources."""
+    try:
+        fingerprint = _cec_fingerprint_path(path).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return path.exists() and fingerprint == _cec_sources_fingerprint()
+
+
 def _update_cec_database() -> None:
     """Build the EOS CEC module and inverter databases.
 
@@ -67,7 +111,7 @@ def _update_cec_database() -> None:
     """
     from pvlib.pvsystem import retrieve_sam
 
-    data_path = Path(__file__).parent.parent / "data"
+    data_path = _CEC_SOURCE_PATH
 
     logger.info("Reading original outdated database bundled with PVLib")
     cec_modules_old = retrieve_sam("CECMod")
@@ -158,6 +202,8 @@ def _update_cec_database() -> None:
             os.replace(partial_path, path)
         finally:
             partial_path.unlink(missing_ok=True)
+        # Written last: without it, the database is built again
+        _cec_fingerprint_path(path).write_text(_cec_sources_fingerprint())
 
     logger.info(f"CEC databases written: {_cec_modules_path()}, {_cec_inverters_path()}")
 
@@ -171,11 +217,20 @@ def _read_cec_database(path: Path) -> pd.DataFrame:
 def _load_cec_database(path: Path) -> pd.DataFrame:
     """Load a CEC database, reloading only if the file changed.
 
-    If the database does not exist or its file is damaged, it is created.
+    If the database does not exist, its file is damaged or it was built from other source files,
+    e.g. by another version of EOS, it is created. If the build from other source files fails, the
+    existing database is used as it is.
     """
-    if not path.exists():
-        # Create databases
-        _update_cec_database()
+    if path not in _cec_checked or not path.exists():
+        if not _cec_database_current(path):
+            try:
+                _update_cec_database()
+            except Exception as e:
+                if not path.exists():
+                    raise
+                logger.warning(f"Can not update the CEC database {path}, using it as it is: {e}")
+        # Try a failed update again after the next start only, building takes a while
+        _cec_checked.add(path)
 
     mtime = path.stat().st_mtime_ns
 
