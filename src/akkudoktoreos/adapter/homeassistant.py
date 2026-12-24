@@ -816,11 +816,11 @@ class HomeAssistantAdapter(AdapterProvider):
                 if by_mqtt(solution_key):
                     continue
                 try:
-                    value = solution_values[solution_key]
+                    value = solution_values.get(solution_key)
                     await self._request(
                         self.set_entity_state,
                         entity_id,
-                        # e.g. no PV charge limit in this interval: do not keep the last one
+                        # e.g. no PV charge limit any more: do not keep the last one
                         "unknown" if value is None else value,
                     )
                 except HomeAssistantUnreachable:

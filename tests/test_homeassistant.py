@@ -882,12 +882,19 @@ class TestHomeAssistantAdapterDispatch:
         ]
 
     @pytest.mark.asyncio
-    async def test_a_missing_value_replaces_the_last_one(self, adapter):
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param({"costs_amt": None}, id="no-value-in-the-interval"),
+            pytest.param({"grid_wh": 1.0}, id="not-in-the-solution"),
+        ],
+    )
+    async def test_a_missing_value_replaces_the_last_one(self, adapter, values):
         """E.g. the PV charge limit no longer applies."""
         ad, set_state = adapter
         with patch(
             "akkudoktoreos.adapter.homeassistant.active_solution_values",
-            return_value={"costs_amt": None},
+            return_value=values,
         ):
             await ad.update_data()
         assert set_state.call_args_list[0] == call("sensor.eos_costs_amt", "unknown")
