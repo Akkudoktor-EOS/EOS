@@ -660,7 +660,12 @@ runs missed 4523 to 4525 statements out of 26154, one plain run 4522.
 `scripts/shard_test_files.py` distributes the test modules to the shards by the runtimes in
 `scripts/test_durations.json`. Outdated runtimes only cost balance; a module without an entry
 counts one second. To rebalance, download the `junit-shard-*` artifacts of a CI run and call
-`uv run python scripts/shard_test_files.py --update junit-shard-*.xml`.
+`uv run python scripts/shard_test_files.py --update junit-shard-*.xml`. Take the reports of a CI
+run: runtimes measured on another machine do not fit the CI runner. After a run in which all
+shards passed, the `test` job prints the test seconds of every shard, summed over all workers of
+pytest-xdist. It warns when the heaviest shard carries more than 1.3 times the mean and an update
+would help. A shard normally takes less time than this sum, and the report does not show a shard
+that is slow because its long tests ran one after the other in one worker.
 
 CI measures coverage with the `sys.monitoring` core of coverage.py (`COVERAGE_CORE=sysmon`).
 The report is the same as with the default tracer, but a coverage run takes about a third less
