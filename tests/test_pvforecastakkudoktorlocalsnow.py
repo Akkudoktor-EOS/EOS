@@ -573,6 +573,28 @@ async def test_meter_jump_is_ignored(snow_instance):
 
 
 @pytest.mark.asyncio
+async def test_feedback_skips_unknown_irradiance(snow_instance):
+    """A model that is too low for lack of irradiance is no evidence of clear modules."""
+    fixture = load_fixture()
+    weather = copy.deepcopy(fixture["openmeteo"])
+    hourly = weather["hourly"]
+    for position, stamp in enumerate(hourly["time"]):
+        if "2026-02-20T07:00" < stamp <= "2026-02-20T12:00":
+            hourly["shortwave_radiation"][position] = None
+    now = "2026-02-20 13:00"
+    # The feedback ignores meter jumps: the reference has no evidence from the gap.
+    jumps = {f"2026-02-20 {hour:02d}:00": 940.0 for hour in range(8, 13)}
+
+    reference = await run_at(
+        snow_instance, now, "gap_reference", fixture, override=jumps, weather=weather
+    )
+    feedback = await run_at(snow_instance, now, "gap", fixture, weather=weather)
+
+    assert reference["snow_coverage"].max() > 0.5
+    pd.testing.assert_series_equal(feedback["snow_coverage"], reference["snow_coverage"])
+
+
+@pytest.mark.asyncio
 async def test_feedback_can_be_disabled(snow_instance):
     fixture = load_fixture()
     now, end = "2026-02-20 13:00", "2026-02-20 23:00"

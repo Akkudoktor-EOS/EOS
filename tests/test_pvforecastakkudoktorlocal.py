@@ -1777,3 +1777,26 @@ class TestMissingIrradiance:
         )
         assert len(series) == len(full)
         assert series.to_numpy() == pytest.approx(full.to_numpy(), rel=0.02, abs=1)
+
+    @pytest.mark.asyncio
+    async def test_calibration_skips_unknown_irradiance(self, pvforecast_instance):
+        """One missing variable makes the model too low, which is not an error of the plant."""
+        pvforecast_instance.config.pvforecast.akkudoktor = PVForecastAkkudoktorLocalCommonSettings(
+            calibration_enabled=True, calibration_azimuth_bin_degrees=0
+        )
+        data = synthetic_openmeteo()
+        raw = await pvforecast_instance._forecast_frame(data, calibrate=False)
+        await _feed_measurements(pvforecast_instance, raw, bias=1.0, key="pv_unknown_dni_emr")
+
+        # The gap covers the first and the last hour of the hourly meter only in part.
+        block = data["minutely_15"]
+        block["direct_normal_irradiance"] = [
+            None if stamp < "2025-06-15" and "09:30" < stamp[11:] <= "14:30" else value
+            for stamp, value in zip(block["time"], block["direct_normal_irradiance"])
+        ]
+        calibrated = await pvforecast_instance._forecast_frame(data)
+
+        future = slice("2025-06-16", "2025-06-17")
+        assert calibrated["ac_power"][future].sum() == pytest.approx(
+            raw["ac_power"][future].sum(), rel=0.005
+        )

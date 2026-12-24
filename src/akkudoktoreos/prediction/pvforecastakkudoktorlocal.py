@@ -1098,6 +1098,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             "ac_power": total_ac,
             "solar_elevation": solpos["apparent_elevation"].to_numpy(),
             "solar_azimuth": solpos["azimuth"].to_numpy(),
+            # The power of these rows is too low; calibration and snow feedback skip them.
+            "irradiance_unknown": irradiance_unknown,
         }
         if settings.snow_enabled:
             # Rows where snow may lie on the modules. They carry no information about
@@ -1496,13 +1498,11 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         samples_frame = samples_frame.reindex(grid)
         modelled_kwh = samples_frame["ac_power"].to_numpy(dtype=float) / 1000.0 * interval_hours
         azimuth = samples_frame["solar_azimuth"].to_numpy(dtype=float)
-        snow_possible = np.zeros(len(samples_frame), dtype=bool)
-        if "snow_possible" in model_frame.columns:
-            # Snow on the modules is a transient loss, not a model error. The day-level
-            # outage filter catches fully covered days, but partly covered ones would
-            # still drag the factor down.
-            snow_possible = (
-                model_frame["snow_possible"]
+
+        def any_row(column: str) -> np.ndarray:
+            """Whether the flag column is set in any model row of each meter interval."""
+            return (
+                model_frame[column]
                 .astype(float)
                 .resample(f"{interval_minutes}min", origin="epoch")
                 .max()
@@ -1511,6 +1511,13 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 .to_numpy(dtype=float)
                 > 0.0
             )
+
+        snow_possible = np.zeros(len(samples_frame), dtype=bool)
+        if "snow_possible" in model_frame.columns:
+            # Snow on the modules is a transient loss, not a model error. The day-level
+            # outage filter catches fully covered days, but partly covered ones would
+            # still drag the factor down.
+            snow_possible = any_row("snow_possible")
 
         # Only fit where the model says something meaningful is being produced. Dawn and
         # dusk intervals otherwise dominate the ratio with noise.
@@ -1524,6 +1531,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             & np.isfinite(azimuth)
             & (modelled_kwh > floor_kwh)
             & (measured_kwh >= 0.0)
+            & ~any_row("irradiance_unknown")
         )
         if snow_possible.any():
             excluded = int((usable & snow_possible).sum())
@@ -1932,7 +1940,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
 
         Returns:
             (observations, interval_hours): (first_row, end_row_exclusive, kWh) per
-            complete meter interval within the lookback, and the meter interval length.
+            complete meter interval within the lookback whose irradiance is known, and the
+            meter interval length.
         """
         settings = self._settings
         if not settings.snow_feedback_enabled or not self.config.measurement.pv_production_emr_keys:
@@ -1991,6 +2000,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         ceiling_kwh = 1.1 * self._plant_peak_power_w() / 1000.0 * interval_hours
         rows_per_interval = round(interval / resolution)
         starts = row_start.tz_convert("UTC")
+        irradiance_unknown = frame["irradiance_unknown"].to_numpy(dtype=bool)
         observations: list[tuple[int, int, float]] = []
         for slot, value in enumerate(measured):
             if not np.isfinite(value) or value < 0.0 or value > ceiling_kwh:
@@ -1999,6 +2009,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             first_row = int(starts.searchsorted(slot_start, side="left"))
             end_row = int(starts.searchsorted(slot_start + interval, side="left"))
             if end_row - first_row != rows_per_interval:
+                continue
+            if irradiance_unknown[first_row:end_row].any():
                 continue
             observations.append((first_row, end_row, float(value)))
         return observations, interval_hours
