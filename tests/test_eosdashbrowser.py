@@ -8,19 +8,24 @@ JavaScript errors. This is also the place for checks of htmx page actions,
 BokehJS plots and their dark mode.
 
 Keep these tests few and coarse; test the logic of the pages in unit tests.
+What only needs a form and htmx intercepts the requests and starts no server.
 """
 
 from __future__ import annotations
 
 import time
 from typing import TYPE_CHECKING, Any, Iterator, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from fasthtml.common import to_xml
+from fasthtml.core import htmxsrc
+
+from akkudoktoreos.server.dash import components
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, ConsoleMessage, Page
+    from playwright.sync_api import Browser, ConsoleMessage, Page, Request, Route
 
 pytestmark = pytest.mark.browser
 
@@ -202,6 +207,51 @@ class TestEOSdashInBrowser:
         assert "Step 2 of" in dash.page_content()
         assert dash.errors == []
 
+    def test_setup_requires_a_provider_selection_before_sending_an_update(
+        self, dash: DashPage
+    ) -> None:
+        """Only an actual option can be submitted, including the explicit None option."""
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.page.click("#wizard-step-load")
+        dash.page.wait_for_selector("#wizard[hx-vals*='\"load\"']")
+        dash.page.click("#wizard summary:has-text('load.provider')")
+        select = dash.page.locator("#load-provider-value-select")
+        set_button = dash.page.locator("#load-provider-update-value-form button")
+        # Exercise the placeholder even when a missing provider is displayed as None.
+        select.evaluate("field => field.selectedIndex = 0")
+        assert select.input_value() == ""
+
+        select.evaluate(
+            """field => field.addEventListener('invalid', () => {
+                field.dataset.validationReported = 'true'
+            }, {once: true})"""
+        )
+        updates: list[Request] = []
+
+        def capture_update(request: Request) -> None:
+            if request.method == "PUT" and urlsplit(request.url).path == "/eosdash/configuration":
+                updates.append(request)
+
+        dash.page.on("request", capture_update)
+        set_button.click()
+        assert select.get_attribute("data-validation-reported") == "true"
+
+        select.select_option("None")
+        with dash.page.expect_response(
+            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
+            and response.request.method == "PUT"
+        ) as response_info:
+            set_button.click()
+        response = response_info.value
+        assert response.ok
+        assert len(updates) == 1
+        assert 'id="wizard"' in response.text()
+        params = parse_qs(response.request.post_data or "")
+        assert params["key"] == ["load.provider"]
+        assert params["value"] == ["None"]
+        assert params["wizard_step"] == ["load"]
+        assert dash.errors == []
+
     def test_setup_language_survives_navigation_and_config_update(self, dash: DashPage) -> None:
         """The selected language remains active for htmx navigation and updates."""
         assert dash.open_tab("/eosdash/wizard") == 200
@@ -231,20 +281,117 @@ class TestEOSdashInBrowser:
         assert "Standort" in dash.page_content()
         assert dash.errors == []
 
-    def test_setup_wizard_shows_provider_settings(self, dash: DashPage) -> None:
-        """Selecting a provider in the setup wizard shows its settings, which work in the wizard."""
+    def test_setup_wizard_shows_provider_settings(
+        self, dash: DashPage, servers: dict[str, Any]
+    ) -> None:
+        """Provider settings and the dropdown follow both wizard edits and API changes."""
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.click("#wizard-step-pv")
         dash.page.wait_for_selector("#wizard[hx-vals*='\"pv\"']")
 
         dash.page.click("#wizard summary:has-text('pvforecast.provider')")
-        dash.page.select_option("#pvforecast-provider-value-select", "PVForecastAkkudoktor")
+        provider_select = "#pvforecast-provider-value-select"
+        dash.page.select_option(provider_select, "PVForecastAkkudoktor")
         dash.page.click("#pvforecast-provider-update-value-form button")
         planes = "#wizard summary:has-text('pvforecast.planes')"
         dash.page.wait_for_selector(planes)
+        assert dash.page.locator(provider_select).input_value() == "PVForecastAkkudoktor"
 
         # The card of a list of items sends its updates to the wizard, too
         dash.page.click(f"{planes} button:has-text('Add item')")
         dash.page.wait_for_selector(f"{planes} >> text=1 item")
         assert dash.page.locator("#wizard[hx-vals*='\"pv\"']").count() == 1
+
+        response = requests.put(
+            f"{servers['server']}/v1/config/pvforecast/provider",
+            data="null",
+            headers={"Content-Type": "application/json"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        assert dash.open_tab("/eosdash/wizard") == 200
+        dash.page.click("#wizard-step-pv")
+        dash.page.wait_for_selector("#wizard[hx-vals*='\"pv\"']")
+        dropdown = dash.page.locator(provider_select)
+        assert dropdown.input_value() == "None"
+        assert dash.page.locator(planes).count() == 0
+
+        # A successful clear must still leave the explicit None option selected.
+        dropdown.evaluate("field => field.closest('details').open = true")
+        previous_dropdown = dropdown.element_handle()
+        with dash.page.expect_response(
+            lambda response: urlsplit(response.url).path == "/eosdash/configuration"
+            and response.request.method == "PUT"
+        ) as response_info:
+            dash.page.click("#pvforecast-provider-update-value-form button")
+        assert response_info.value.ok
+        dash.page.wait_for_function("previous => !previous.isConnected", arg=previous_dropdown)
+        assert dropdown.input_value() == "None"
+        response = requests.get(f"{servers['server']}/v1/config/pvforecast/provider", timeout=10)
+        response.raise_for_status()
+        assert response.json() is None
         assert dash.errors == []
+
+
+class TestConfigMapFormInBrowser:
+    """The map editor with htmx, without servers: the requests it sends are intercepted."""
+
+    URL = "http://eosdash.test/"
+
+    @pytest.mark.parametrize(
+        "available, incomplete",
+        [
+            (["K"], [("", ""), ("K", ""), ("", "V")]),
+            (None, [("", ""), ("K", ""), ("", "V"), ("  ", "V"), ("K", "  ")]),
+        ],
+        ids=["dropdowns", "text"],
+    )
+    def test_set_sends_only_complete_entries(
+        self,
+        chromium: Browser,
+        monkeypatch: pytest.MonkeyPatch,
+        available: list[str] | None,
+        incomplete: list[tuple[str, str]],
+    ) -> None:
+        """An entry without key or value is not sent, a complete one is."""
+        monkeypatch.setattr(components, "request_url_for", lambda path: self.URL + path[1:])
+        factory = components.make_config_update_map_form(available, available and ["V"])
+        html = (
+            f"<html><head>{to_xml(htmxsrc)}</head><body><div id='config-search'></div>"
+            f"<div id='page-content'></div>{to_xml(factory('a.b', '{}'))}</body></html>"
+        )
+        sent: list[str] = []
+
+        def answer(route: Route) -> None:
+            if route.request.method == "PUT":
+                sent.append(parse_qs(route.request.post_data or "")["value"][0])
+                route.fulfill(body="")
+            else:
+                route.fulfill(body=html, content_type="text/html")
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route(f"{self.URL}**", answer)
+            page.goto(self.URL)
+            button = page.get_by_role("button", name="Set")
+
+            def enter(key: str, value: str) -> None:
+                for name, text in (("a-b_set_key", key), ("a-b_set_value", value)):
+                    field = page.locator(f"[name='{name}']")
+                    if available is None:
+                        field.fill(text)
+                    elif text:
+                        field.select_option(text)
+
+            for key, value in incomplete:
+                page.reload()
+                enter(key, value)
+                button.click()
+            page.reload()
+            enter("K", "V")
+            with page.expect_request(lambda request: request.method == "PUT"):
+                button.click()
+            assert sent == ['{"K":"V"}']
+        finally:
+            context.close()

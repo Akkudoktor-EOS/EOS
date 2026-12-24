@@ -3,8 +3,9 @@ import threading
 import traceback
 import urllib.request
 from asyncio import Lock, get_running_loop
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
-from enum import StrEnum
 from typing import TYPE_CHECKING, Callable, ClassVar, Optional, Sequence
 
 from loguru import logger
@@ -18,9 +19,19 @@ from akkudoktoreos.core.coreabc import (
     PredictionMixin,
     SingletonMixin,
 )
-from akkudoktoreos.core.emplan import EnergyManagementPlan
-from akkudoktoreos.core.emsettings import EnergyManagementMode
+from akkudoktoreos.core.emplan import EnergyManagementPlan, PlanningRejection
+from akkudoktoreos.core.emsdiagnostics import (
+    DiagnosticEvent,
+    save_report,
+    set_report_id,
+)
+from akkudoktoreos.core.emsettings import (
+    EnergyManagementMode,
+)
+from akkudoktoreos.core.emsettings import EnergyManagementStage as EnergyManagementStage
 from akkudoktoreos.core.pydantic import PydanticBaseModel
+from akkudoktoreos.devices.settings.batteryresolution import BatteryResolutionError
+from akkudoktoreos.optimization.forecast import ForecastCoverageError
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.optimization.solutionmodel import Ohmrakel42Solution
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
@@ -33,23 +44,13 @@ if TYPE_CHECKING:
     from akkudoktoreos.optimization.solution import PlanningOutcome
 
 
-class EnergyManagementStage(StrEnum):
-    """Enumeration of the main stages in the energy management lifecycle."""
-
-    IDLE = "IDLE"
-    DATA_ACQUISITION = "DATA_AQUISITION"
-    FORECAST_RETRIEVAL = "FORECAST_RETRIEVAL"
-    OPTIMIZATION = "OPTIMIZATION"
-    CONTROL_DISPATCH = "CONTROL_DISPATCH"
-
-
 async def ems_manage_energy() -> None:
     """Repeating task for managing energy.
 
     This task should be executed by the server regularly
     to ensure proper energy management.
     """
-    await EnergyManagement().run()
+    await EnergyManagement().run(_periodic=True)
 
 
 class PredictionUpdateError(RuntimeError):
@@ -59,6 +60,8 @@ class PredictionUpdateError(RuntimeError):
     cause is in the log.
     """
 
+
+PLANNING_REJECTIONS = (PlanningRejection, BatteryResolutionError)
 
 NOTIFY_TIMEOUT_SECONDS = 5.0
 _notify_failing = False
@@ -113,6 +116,7 @@ class EnergyManagement(
 
     # last run datetime. Used by energy management task
     _last_run_datetime: ClassVar[Optional[DateTime]] = None
+    _reported_forecast_gap: ClassVar[tuple[str, ...] | None] = None
 
     # Current energy management stage
     _stage: ClassVar[EnergyManagementStage] = EnergyManagementStage.IDLE
@@ -269,6 +273,58 @@ class EnergyManagement(
             finally:
                 EnergyManagement._stage = EnergyManagementStage.IDLE
 
+    @asynccontextmanager
+    async def _diagnose_run(self, *, periodic: bool) -> AsyncIterator[list[DiagnosticEvent]]:
+        events: list[DiagnosticEvent] = []
+        reported_gap: tuple[str, ...] | None = None
+        try:
+            yield events
+        except (*PLANNING_REJECTIONS, PredictionUpdateError):
+            raise
+        except Exception as exc:
+            coverage_failure = None
+            if isinstance(exc, ValueError) and DiagnosticEvent.TASK_RESOLVED not in events:
+                if not periodic or not isinstance(exc, ForecastCoverageError):
+                    raise
+                coverage_failure = exc
+            try:
+                set_report_id(exc, None)
+                coverage = coverage_failure.coverage if coverage_failure else None
+                missing_series = None
+                if coverage is not None:
+                    control = coverage.control
+                    missing_series = tuple(
+                        name
+                        for name, valid_slots in (
+                            ("pv", control.pv),
+                            ("load", control.load),
+                            ("import_price", control.import_price),
+                            ("feed_in_tariff", control.feed_in_tariff),
+                        )
+                        if valid_slots < control.requested_slots
+                    )
+                if (
+                    missing_series is None
+                    or missing_series != EnergyManagement._reported_forecast_gap
+                ):
+                    identifier = save_report(
+                        exc,
+                        events,
+                        stage=self.stage(),
+                        config=self.config,
+                        forecast_coverage=coverage,
+                    )
+                    set_report_id(exc, identifier)
+                    logger.error("EMS diagnostic report {}", identifier)
+                reported_gap = missing_series
+            except Exception:
+                logger.opt(exception=True).warning("Could not save EMS diagnostic report")
+            raise
+        finally:
+            if periodic:
+                EnergyManagement._reported_forecast_gap = reported_gap
+            EnergyManagement._stage = EnergyManagementStage.IDLE
+
     async def run(
         self,
         start_datetime: Optional[DateTime] = None,
@@ -280,6 +336,8 @@ class EnergyManagement(
         force_enable: Optional[bool] = False,
         force_update: Optional[bool] = False,
         before_publish: Optional[Callable[["PlanningOutcome"], None]] = None,
+        *,
+        _periodic: bool = False,
     ) -> "Ohmrakel42Solution | PlanningOutcome | None":
         """Run the energy management.
 
@@ -311,6 +369,7 @@ class EnergyManagement(
             before_publish: Called with the outcome before it is published, e.g. to build a
                 response from it. It must only read the outcome. If it raises, nothing is
                 published or dispatched. It blocks the event loop, so it has to be short.
+            _periodic: Set by the scheduler to report failures caused by forecast gaps.
 
         Returns:
             The native optimization solution produced by this run, or None when
@@ -322,7 +381,7 @@ class EnergyManagement(
                 fails. The other providers are updated nevertheless.
         """
         prediction_requested = mode == EnergyManagementMode.PREDICTION
-        async with EnergyManagement._run_lock:
+        async with EnergyManagement._run_lock, self._diagnose_run(periodic=_periodic) as events:
             if mode is None:
                 mode = self.config.ems.mode
 
@@ -332,7 +391,11 @@ class EnergyManagement(
                 logger.info("Energy management run disabled.")
                 return None
 
-            logger.info("Starting energy management run.")
+            def log_event(message: DiagnosticEvent) -> None:
+                events.append(message)
+                logger.info(message.value)
+
+            log_event(DiagnosticEvent.RUN_STARTED)
 
             # --- Data Aquisition ---
             EnergyManagement._stage = EnergyManagementStage.DATA_ACQUISITION
@@ -355,13 +418,14 @@ class EnergyManagement(
                     f"Adapter update failed - phase {EnergyManagement._stage}:\n{e}\n{trace}"
                 )
                 logger.error(error_msg)
+                events.append(DiagnosticEvent.ACQUISITION_FAILED)
 
             # --- Prediction ---
             EnergyManagement._stage = EnergyManagementStage.FORECAST_RETRIEVAL
 
             # Update the predictions
-            logger.info("Starting energy management prediction update.")
-            prediction_failed = False
+            log_event(DiagnosticEvent.PREDICTION_STARTED)
+            prediction_error: Exception | None = None
             try:
                 await self.prediction.update_data(
                     force_enable=force_enable, force_update=force_update
@@ -372,22 +436,22 @@ class EnergyManagement(
                     f"Prediction update failed - phase {EnergyManagement._stage}:\n{e}\n{trace}"
                 )
                 logger.error(error_msg)
-                prediction_failed = True
+                events.append(DiagnosticEvent.PREDICTION_FAILED)
+                prediction_error = e
 
             if mode == EnergyManagementMode.PREDICTION:
-                EnergyManagement._stage = EnergyManagementStage.IDLE
-                if prediction_failed and prediction_requested:
+                if prediction_error is not None and prediction_requested:
                     raise PredictionUpdateError(
                         "At least one enabled prediction provider failed, see the EOS log. "
                         "The other providers were updated."
-                    )
+                    ) from prediction_error
                 logger.info("Energy management run done (predictions updated)")
                 return None
 
             # --- Optimization ---
             EnergyManagement._stage = EnergyManagementStage.OPTIMIZATION
             optimization_start = to_datetime()
-            logger.info("Starting energy management optimization.")
+            log_event(DiagnosticEvent.OPTIMIZATION_STARTED)
 
             algorithm = OHMRAKEL42_ALGORITHM_NAME
             from akkudoktoreos.optimization.planner import run_planning, warm_start_of
@@ -399,7 +463,8 @@ class EnergyManagement(
                     ohmrakel42_request if ohmrakel42_request is not None else PlanningRequest()
                 )
                 # The predictions were updated above; a failed update is tried once more.
-                task = await request.resolve(predictions_updated=not prediction_failed)
+                task = await request.resolve(predictions_updated=prediction_error is None)
+                events.append(DiagnosticEvent.TASK_RESOLVED)
                 if binary_discharge:
                     task = replace(
                         task,
@@ -417,12 +482,14 @@ class EnergyManagement(
                 outcome = await loop.run_in_executor(
                     None, lambda: run_planning(task, previous, changed, ttl_seconds)
                 )
+                # The outcome's task may be the one without heat pumps (see ``run_planning``).
+                warm_start = warm_start_of(outcome.task, outcome.plan)
                 if before_publish is not None:
                     before_publish(outcome)
             except Exception:
                 # A failed planning is loud: the cause goes to the caller, no plan is made up.
                 logger.exception(f"{algorithm}: Energy management optimization failed.")
-                EnergyManagement._stage = EnergyManagementStage.IDLE
+                events.append(DiagnosticEvent.OPTIMIZATION_FAILED)
                 raise
 
             # Publish a consistent set without yielding to another coroutine.
@@ -440,8 +507,7 @@ class EnergyManagement(
                     ttl_seconds,
                     self.config.ems.interval,
                 )
-            # The outcome's task may be the one without heat pumps (see ``run_planning``).
-            EnergyManagement._ohmrakel42_warm_start = warm_start_of(outcome.task, outcome.plan)
+            EnergyManagement._ohmrakel42_warm_start = warm_start
 
             logger.debug("{}: Energy management solution:\n{}", algorithm, outcome.solution)
 
@@ -482,11 +548,11 @@ class EnergyManagement(
                     f"Adapter update failed - phase {EnergyManagement._stage}:\n{e}\n{trace}"
                 )
                 logger.error(error_msg)
+                events.append(DiagnosticEvent.DISPATCH_FAILED)
 
             # --- Idle ---
             # Remember energy run datetime.
             EnergyManagement._last_run_datetime = to_datetime()
 
             # energy management run finished
-            EnergyManagement._stage = EnergyManagementStage.IDLE
             return outcome if include_outcome else outcome.solution
