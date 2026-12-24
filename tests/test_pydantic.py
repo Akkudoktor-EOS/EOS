@@ -557,6 +557,30 @@ class TestPydanticDateTimeDataFrame:
             result_dt = to_datetime(result.index[i])
             assert compare_datetimes(result_dt, expected_dt).equal
 
+    def test_datetime_columns_are_converted(self):
+        """Values of the named columns are read in the time zone of the data."""
+        model = PydanticDateTimeDataFrame(
+            data={"2026-07-01T00:00:00Z": {"start": "2026-07-01T10:00:00", "note": "a"}},
+            tz="Europe/Berlin",
+            datetime_columns=["start"],
+        )
+        (row,) = model.data.values()
+        assert row["start"] == to_datetime("2026-07-01T08:00:00Z")
+        assert row["note"] == "a"
+        with pytest.raises(ValidationError, match="Invalid datetime value"):
+            PydanticDateTimeDataFrame(
+                data={"2026-07-01T00:00:00Z": {"start": "soon"}}, datetime_columns=["start"]
+            )
+
+        # A missing value (NaT) is no invalid one, also not on the way through JSON.
+        df = pd.DataFrame(
+            {"start": [pd.Timestamp("2026-07-01T10:00:00Z"), pd.NaT]},
+            index=pd.date_range("2026-07-01", periods=2, tz="UTC"),
+        )
+        model = PydanticDateTimeDataFrame.from_dataframe(df)
+        restored = PydanticDateTimeDataFrame.model_validate_json(model.model_dump_json())
+        assert restored.to_dataframe()["start"].isna().tolist() == [False, True]
+
     def test_add_row(self):
         """Verify that a new row can be inserted with matching columns."""
         model = PydanticDateTimeDataFrame(

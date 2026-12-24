@@ -826,8 +826,10 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         acquire ``self._record_lock`` before calling this method.
 
         If a record with the same datetime exists, merges non-None fields from
-        the incoming record into the existing one. Otherwise inserts the record
-        and maintains chronological order.
+        the incoming record into the existing one. Fields holding a dictionary, e.g. the
+        configured field like data, are merged by key: a key with the value None clears the
+        stored value, a missing key keeps it. Otherwise inserts the record and maintains
+        chronological order.
 
         Args:
             record: The record to insert or merge. ``record.date_time`` must
@@ -849,9 +851,13 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         avail_record = await self.db_get_record(record_date_time_timestamp)
         if avail_record:
             # Merge values, only updating fields where data record has a non-None value
-            for field, val in record.model_dump(exclude_unset=True).items():
-                if field in record.record_keys_writable():
-                    setattr(avail_record, field, val)
+            for field in (record.model_fields_set | {"configured_data"}) - {"date_time"}:
+                value = getattr(record, field)
+                if value is None:
+                    continue
+                if isinstance(value, dict):
+                    value = {**(getattr(avail_record, field) or {}), **value}
+                setattr(avail_record, field, value)
             await self.db_mark_dirty_record(avail_record)
         else:
             await self.db_insert_record(record)
@@ -1335,29 +1341,52 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         # Extend window for context resampling
         query_start = start_datetime
         query_end = end_datetime
+        # The window and its context are read on their own. The records between them hold no value
+        # for this key, and reading a long history blocks the server for seconds.
+        ranges = [(start_datetime, end_datetime)]
+
+        # Records of other keys are no context, they hold no value for this key. The search may pass
+        # the whole history, so `getattr` is only for fields: for a configured key that a record
+        # lacks, it collects all configured keys.
+        record_class = self.record_class()
+        is_field = key in record_class.model_fields or key in record_class.model_computed_fields
+
+        def has_value(record: DataRecord) -> bool:
+            if not dropna:
+                return True
+            value = getattr(record, key) if is_field else record.configured_data.get(key)
+            return value is not None and not pd.isna(value)
 
         if boundary == "context":
             # include one timestamp before and after for proper resampling
             if query_start is not None:
                 # We have a start datetime - look for previous entry
                 start_timestamp = DatabaseTimestamp.from_datetime(query_start)
-                query_start_timestamp = await self.db_previous_timestamp(start_timestamp)
+                query_start_timestamp = await self.db_previous_timestamp(start_timestamp, has_value)
                 if query_start_timestamp:
                     query_start = DatabaseTimestamp.to_datetime(query_start_timestamp)
+                    ranges.insert(0, (query_start, query_start.add(seconds=1)))
             if end_datetime is not None:
                 # We have a end datetime - look for next entry
                 end_timestamp = DatabaseTimestamp.from_datetime(end_datetime)
-                query_end_timestamp = await self.db_next_timestamp(end_timestamp)
-                if query_end_timestamp is None:
-                    # Ensure at least end_datetime is included (excluded by definition)
-                    query_end = end_datetime.add(seconds=1)
-                else:
-                    query_end = DatabaseTimestamp.to_datetime(query_end_timestamp).add(seconds=1)
+                query_end_timestamp = await self.db_next_timestamp(end_timestamp, has_value)
+                # Ensure at least end_datetime is included (excluded by definition)
+                query_end = end_datetime.add(seconds=1)
+                ranges[-1] = (start_datetime, query_end)
+                if query_end_timestamp is not None:
+                    next_datetime = DatabaseTimestamp.to_datetime(query_end_timestamp)
+                    query_end = next_datetime.add(seconds=1)
+                    ranges.append((next_datetime, query_end))
 
         # Load raw series
-        series = await self.key_to_raw_series(
-            key=key, start_datetime=query_start, end_datetime=query_end, dropna=dropna
-        )
+        series = pd.concat(
+            [
+                await self.key_to_raw_series(
+                    key=key, start_datetime=start, end_datetime=end, dropna=dropna
+                )
+                for start, end in ranges
+            ]
+        ).infer_objects()
 
         # Determine the resampling start to be used to calculate resample origin
         if start_datetime is not None:
@@ -1455,12 +1484,19 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
                 ).mean()
 
             elif resample_method == "interval_mean":
-                # Treat each value as valid until the next timestamp.
-                expanded = numeric_series.resample("1s").ffill()
-                resampled = expanded.resample(
-                    resample_freq,
-                    origin=resample_origin,
-                ).mean()
+                # Treat each value as valid until the next timestamp, the last one for a second.
+                # Split the values at the interval bounds and weight them by their duration.
+                bounds = numeric_series.resample(resample_freq, origin=resample_origin).size().index
+                held = numeric_series.groupby(level=0).last()
+                held = held.reindex(
+                    held.index.union(bounds[bounds > held.index[0]]), method="ffill"
+                )
+                seconds = held.index.to_series().diff().shift(-1).dt.total_seconds().fillna(1.0)
+                valid_seconds = seconds.where(held.notna())
+                weighted = pd.DataFrame({"value": held * valid_seconds, "seconds": valid_seconds})
+                sums = weighted.resample(resample_freq, origin=resample_origin).sum(min_count=1)
+                resampled = sums["value"] / sums["seconds"]
+                resampled.name = numeric_series.name
 
             else:
                 raise ValueError(f"Unsupported resample method: {resample_method}")
