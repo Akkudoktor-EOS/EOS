@@ -209,10 +209,10 @@ def shave_peak(
 ) -> tuple[float, float]:
     """Discharge the held batteries that shave peaks to cover the import above the limit.
 
-    Without a limit ``import_cap`` is NaN, and every comparison with it is false. ``floor_wh``
-    is the discharge floor per storage in this slot. ``count_standby``: the standby of the idle
-    inverters is added to the import later (no PV), so it takes its part of the limit. A battery
-    that discharges ends the standby of its own inverter.
+    Only for a grid with an import limit. ``floor_wh`` is the discharge floor per storage in this
+    slot. ``count_standby``: the standby of the idle inverters is added to the import later (no
+    PV), so it takes its part of the limit. A battery that discharges ends the standby of its own
+    inverter.
 
     Returns:
         ``(import_wh, losses_wh)``: the import that is left and the losses.
@@ -522,28 +522,29 @@ def run_plan(
         # it stays an excess with its penalty.
         import_cap = import_limit_w * slot_h * scale
         limited = not math.isnan(import_cap)
-        remaining_load, losses = shave_peak(
-            s_fields,
-            s_tables,
-            soc,
-            discharged_raw,
-            discharged_dc,
-            discharged_ac,
-            i_fields,
-            curve_x,
-            curve_y,
-            plan_discharge_limit,
-            grid_factor,
-            spare,
-            slot,
-            remaining_load,
-            import_cap,
-            limited and generation == 0.0,
-            slot_h,
-            scale,
-            floor_wh,
-        )
-        losses_inverter += losses
+        if limited:
+            remaining_load, losses = shave_peak(
+                s_fields,
+                s_tables,
+                soc,
+                discharged_raw,
+                discharged_dc,
+                discharged_ac,
+                i_fields,
+                curve_x,
+                curve_y,
+                plan_discharge_limit,
+                grid_factor,
+                spare,
+                slot,
+                remaining_load,
+                import_cap,
+                generation == 0.0,
+                slot_h,
+                scale,
+                floor_wh,
+            )
+            losses_inverter += losses
         grid_import = remaining_load
 
         if pv_surplus != 0.0:
