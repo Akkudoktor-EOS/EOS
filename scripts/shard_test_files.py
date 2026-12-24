@@ -16,6 +16,15 @@ all shards: the file is rewritten from them, and a module that is in none of the
 one second again::
 
     python scripts/shard_test_files.py --update junit-shard-*.xml
+
+After a run in which all shards passed, CI reports how well the stored runtimes still
+balance the shards and warns when an update would help::
+
+    python scripts/shard_test_files.py 4 --check junit-shard-*.xml
+
+The report gives the seconds of the tests of each shard, summed over all workers of
+pytest-xdist. A shard normally takes less time than this sum, and how long it takes also
+depends on how the tests fall to the workers.
 """
 
 import argparse
@@ -28,6 +37,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DURATIONS_FILE = Path(__file__).resolve().with_name("test_durations.json")
 DEFAULT_DURATION = 1.0
+# --check warns if the heaviest shard carries this many times the mean test seconds ...
+BALANCE_WARNING_RATIO = 1.3
+# ... and an update of the stored runtimes would lower that ratio by at least this much.
+BALANCE_WARNING_GAIN = 0.1
 
 _JUNIT_MODULE = re.compile(r"^tests\.(test_[a-z0-9]+)")
 
@@ -109,8 +122,48 @@ def durations_from_junit(reports: list[Path]) -> dict[str, float]:
     return {module: round(value, 2) for module, value in sorted(seconds.items())}
 
 
+def shard_loads(shards: list[list[str]], measured: dict[str, float]) -> list[float]:
+    """Sum the measured runtimes of the modules of each shard.
+
+    Args:
+        shards: The module paths of each shard, as returned by ``split``.
+        measured: The measured runtime in seconds by module path. A module without an entry
+            adds nothing.
+
+    Returns:
+        The measured seconds per shard.
+    """
+    return [sum(measured.get(module, 0.0) for module in shard) for shard in shards]
+
+
+def imbalance(loads: list[float]) -> float:
+    """Relate the load of the heaviest shard to the mean load of all shards.
+
+    Args:
+        loads: The seconds per shard, at least one.
+
+    Returns:
+        The ratio, 1.0 for evenly loaded shards and for shards without any load.
+    """
+    mean = sum(loads) / len(loads)
+    return max(loads) / mean if mean > 0 else 1.0
+
+
+def _format_loads(loads: list[float]) -> str:
+    """Format the loads of the shards for the report of ``--check``.
+
+    Args:
+        loads: The seconds per shard.
+
+    Returns:
+        The loads in whole seconds and the imbalance.
+    """
+    seconds = ", ".join(f"{load:.0f} s" for load in loads)
+    return f"{seconds} (heaviest: {imbalance(loads):.2f} times the mean)"
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Print the modules of one shard, or update the stored runtimes.
+    """Print the modules of one shard, or update or check the stored runtimes.
 
     Args:
         argv: The command line arguments; ``sys.argv[1:]`` if omitted.
@@ -123,12 +176,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("shards", nargs="?", type=int, help="number of shards")
     parser.add_argument("index", nargs="?", type=int, help="shard to print, counted from 0")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--update",
         nargs="+",
         type=Path,
         metavar="JUNIT_XML",
         help="rewrite the stored runtimes from these junit reports",
+    )
+    mode.add_argument(
+        "--check",
+        nargs="+",
+        type=Path,
+        metavar="JUNIT_XML",
+        help="report how the stored runtimes balance the shards by these junit reports",
     )
     args = parser.parse_args(argv)
 
@@ -140,6 +201,38 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(durations, fd, indent=1)
             fd.write("\n")
         print(f"Wrote the runtimes of {len(durations)} modules to {DURATIONS_FILE}.")
+        return 0
+
+    if args.check:
+        if args.shards is None or args.shards < 1:
+            parser.error("give a positive number of shards with --check")
+        if args.index is not None:
+            parser.error("--check takes the number of shards, not a shard index")
+        measured = durations_from_junit(args.check)
+        if not measured:
+            parser.error("the junit reports contain no test of a tests/test_*.py module")
+        modules = list_test_modules()
+        stored_shards = split(modules, load_durations(), args.shards)
+        for index, shard in enumerate(stored_shards):
+            # A shard without any measured module would count as idle and raise a false warning.
+            if shard and not any(module in measured for module in shard):
+                parser.error(
+                    f"the junit reports contain no test of shard {index}; "
+                    "pass the reports of all shards"
+                )
+        stored_loads = shard_loads(stored_shards, measured)
+        updated_loads = shard_loads(split(modules, measured, args.shards), measured)
+        print(f"Test seconds per shard, summed over all workers: {_format_loads(stored_loads)}")
+        print(f"After an update of the runtimes: {_format_loads(updated_loads)}")
+        gain = imbalance(stored_loads) - imbalance(updated_loads)
+        if imbalance(stored_loads) > BALANCE_WARNING_RATIO and gain >= BALANCE_WARNING_GAIN:
+            # A workflow command: GitHub shows it as a warning of the run.
+            print(
+                "::warning title=Test shards out of balance::The heaviest test shard carries "
+                f"{imbalance(stored_loads):.2f} times the mean test seconds of all shards. Update "
+                f"{DURATIONS_FILE.name} with 'scripts/shard_test_files.py --update', see "
+                "docs/develop/develop.md."
+            )
         return 0
 
     if args.shards is None or args.index is None:

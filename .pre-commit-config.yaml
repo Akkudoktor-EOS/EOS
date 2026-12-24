@@ -41,6 +41,13 @@ repos:
       language: system
       types: [python]
       pass_filenames: true
+    # Validate the names and the content of the changelog fragments
+    - id: eos-changelog-fragments
+      name: EOS changelog fragments
+      entry: uv run --locked --exact --extra dev python scripts/changelog_collect.py --check
+      language: system
+      files: ^changelog\.d/
+      pass_filenames: false
 
   # --- Static type checking ---
   - repo: local

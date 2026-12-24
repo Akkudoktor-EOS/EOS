@@ -16,9 +16,16 @@ on:
   # GITHUB_TOKEN does not trigger the push event above.
   workflow_dispatch:
 
-# A new commit in a pull request ends the run of the one before. Runs on main always finish.
+# A new commit in a pull request ends the run of the one before. A run on main that has
+# started always finishes. While it runs, only the newest waiting run for the same ref is
+# kept, so merges that follow each other closely share a run. A release tag is a ref of its own.
+# "Newest" means the run that started to wait last. That is not always the run of the newest
+# commit: GitHub does not guarantee the order of runs that start seconds apart, and a re-run
+# of an older run on main takes the place of a waiting run too. The image of main then comes
+# from the older commit. To publish the image of the newest commit, start a new run:
+# gh workflow run docker-build.yml --ref main
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

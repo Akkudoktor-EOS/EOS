@@ -1155,23 +1155,24 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         )
         end_timestamp = DatabaseTimestamp.from_datetime(end_datetime) if end_datetime else None
 
-        # Create two lists to hold date_time and corresponding values
-        filtered_records = []
+        # Create two lists to hold date_time and corresponding values, resolving each key once.
+        dates: list[DateTime] = []
+        values: list[Optional[float]] = []
+        missing = object()
         async for record in self.db_iterate_records(start_timestamp, end_timestamp):
-            if (
-                record.date_time is None
-                or not hasattr(record, key)  # key is not in record
-                or (dropna and pd.isna(getattr(record, key, None)))
+            record_date_time = record.date_time
+            if record_date_time is None:
+                continue
+            record_date_time_timestamp = DatabaseTimestamp.from_datetime(record_date_time)
+            if (start_timestamp is not None and record_date_time_timestamp < start_timestamp) or (
+                end_timestamp is not None and record_date_time_timestamp >= end_timestamp
             ):
                 continue
-            record_date_time_timestamp = DatabaseTimestamp.from_datetime(record.date_time)
-            if (start_timestamp is None or record_date_time_timestamp >= start_timestamp) and (
-                end_timestamp is None or record_date_time_timestamp < end_timestamp
-            ):
-                filtered_records.append(record)
-        # The filter above already excludes records without timestamps.
-        dates = cast(list[DateTime], [record.date_time for record in filtered_records])
-        values = [getattr(record, key, None) for record in filtered_records]
+            value = getattr(record, key, missing)
+            if value is missing or (dropna and pd.isna(value)):
+                continue
+            dates.append(record_date_time)
+            values.append(cast(Optional[float], value))
 
         return dates, values
 

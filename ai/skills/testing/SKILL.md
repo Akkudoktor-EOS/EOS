@@ -46,9 +46,15 @@ function does not oblige you to reduce or to justify the variants it already has
 - **At most eight variants per test function.** Choose the boundaries: below, at and above a limit,
   empty, invalid. Every variant has to be able to fail alone. No full cartesian product of
   independent axes: vary one axis and keep the others fixed. If a function needs more than eight
-  variants, say why in its docstring. An existing function that has more than eight without such a
-  reason gets no further variant: write the new case as a function of its own and leave the
-  existing variants as they are.
+  variants, e.g. one per provider, say why in its docstring in a line `Variants: <reason>`. The
+  parameters of a fixture and of the class count as variants too. An existing function that has
+  more than eight without such a reason gets no further variant: write the new case as a function
+  of its own and leave the existing variants as they are. CI checks both with
+  `scripts/check_test_budget.py`. The existing functions are listed in `scripts/test_budget.json`.
+  The list only gets shorter: do not add an entry or raise a number there (for the exception of a
+  revert see "Keep Tests Fast" in `docs/develop/develop.md`). If you rename or move a listed test,
+  rename its entry. If you shorten or remove one, run the check with `--update` and commit the
+  list.
 - **Below one second per case.** No real-time sleeps or wait loops, use synthetic timestamps. For
   the search and the trained forecasts, use the shortest horizon, the fewest devices and the
   smallest training set that still show the behavior. Share an expensive result that the tests only

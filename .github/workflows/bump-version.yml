@@ -11,9 +11,14 @@ permissions:
   pull-requests: write   # Required to create a pull request
   actions: write   # Required to start the Docker image build for the release tag
 
+# One run at a time, and every push to main gets its run: the run of the release commit tags
+# the release. Without 'queue: max' GitHub keeps only one waiting run and cancels it when the
+# next push arrives. If that was the run of the release commit, the run of the next push tags
+# its own commit as the release.
 concurrency:
   group: bump-version-main
   cancel-in-progress: false
+  queue: max
 
 jobs:
   bump-version:

@@ -308,10 +308,11 @@ class MeasurementDataRecord(DataRecord):
     @classmethod
     def configured_data_keys(cls) -> Optional[list[str]]:
         """Return the keys for the configured field like data."""
-        keys = cls.config.measurement.keys
+        keys = list(cls.config.measurement.keys)
         # Add measurment keys that are needed/ handled by the resource/ device simulations.
-        if cls.config.devices.measurement_keys:
-            keys.extend(cls.config.devices.measurement_keys)
+        device_keys = cls.config.devices.measurement_keys
+        if device_keys:
+            keys.extend(device_keys)
         # The zones of the thermal planning read their sensors from the measurements too.
         if cls.config.thermal is not None:
             keys.extend(cls.config.thermal.measurement_keys)
