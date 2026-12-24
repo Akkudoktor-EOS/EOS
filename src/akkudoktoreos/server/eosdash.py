@@ -3,8 +3,10 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from uuid import UUID
 
 import psutil
+import requests
 import uvicorn
 from fasthtml.common import (
     Base,
@@ -447,6 +449,28 @@ def get_eosdash_admin(request: Request):  # type: ignore
         Admin: The Admin page component.
     """
     return Admin(*eos_server())
+
+
+@app.get("/eosdash/admin/reports/{report_id}")
+def get_eosdash_report(report_id: str, download: bool = False) -> Response:
+    """Serve the selected report through the dashboard's configured EOS connection."""
+    try:
+        identifier = UUID(report_id)
+    except ValueError:
+        return Response(tr("Report unavailable."), status_code=404)
+    host, port = eos_server()
+    url = f"http://{host}:{port}/v1/energy-management/reports/{identifier}"
+    try:
+        report = requests.get(url, params={"download": "true"} if download else {}, timeout=10)
+        if report.status_code == 404:
+            return Response(tr("Report unavailable."), status_code=404)
+        report.raise_for_status()
+    except requests.RequestException:
+        return Response(tr("Could not load diagnostic reports."), status_code=502)
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        headers["Content-Disposition"] = report.headers["Content-Disposition"]
+    return Response(report.content, media_type="application/json", headers=headers)
 
 
 @app.post("/eosdash/admin")

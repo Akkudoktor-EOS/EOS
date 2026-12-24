@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 from loguru import logger
-from pydantic import ConfigDict, JsonValue
+from pydantic import ConfigDict, JsonValue, ValidationError
 from pydantic.main import IncEx
 
 from akkudoktoreos.config.configabc import OHMRAKEL42_ALGORITHM_NAME
@@ -163,13 +163,18 @@ class DiagnosticTraceback(PydanticBaseModel):
     frames: list[DiagnosticFrame]
 
 
-class DiagnosticReport(PydanticBaseModel):
+class ReportSummary(PydanticBaseModel):
+    """Public metadata of a retained EMS report."""
+
+    report_id: UUID
+    timestamp: DateTime
+
+
+class DiagnosticReport(ReportSummary):
     """Fields permitted in a local EMS failure report."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, use_enum_values=False)
 
-    report_id: UUID
-    timestamp: DateTime
     eos: str
     python: str
     os: str
@@ -250,6 +255,39 @@ def load_report(output: Path | None, report_id: UUID) -> bytes:
     return path.read_bytes()
 
 
+def _report_file_id(entry: Path) -> UUID | None:
+    if entry.suffix != ".json":
+        return None
+    try:
+        identifier = UUID(entry.stem)
+    except ValueError:
+        return None
+    return identifier if str(identifier) == entry.stem else None
+
+
+def list_reports(output: Path | None) -> list[ReportSummary]:
+    """List available reports by failure time, newest first."""
+    try:
+        entries = list(report_directory(output).iterdir())
+    except FileNotFoundError:
+        return []
+
+    reports = []
+    for entry in entries:
+        identifier = _report_file_id(entry)
+        if identifier is None:
+            continue
+        try:
+            summary = ReportSummary.model_validate_json(load_report(output, identifier))
+        except (FileNotFoundError, ValidationError):
+            # Rotation or a damaged report should not hide the others.
+            continue
+        if summary.report_id == identifier:
+            summary.timestamp = to_datetime(summary.timestamp, in_timezone="UTC")
+            reports.append(summary)
+    return sorted(reports, key=lambda report: report.timestamp, reverse=True)
+
+
 def _save(output: Path | None, report: DiagnosticReport) -> None:
     directory = report_directory(output)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -266,13 +304,9 @@ def _save(output: Path | None, report: DiagnosticReport) -> None:
     try:
         reports = []
         for entry in directory.glob("*.json"):
-            if entry == path:
+            if entry == path or _report_file_id(entry) is None:
                 continue
-            try:
-                identifier = UUID(entry.stem)
-            except ValueError:
-                continue
-            if str(identifier) == entry.stem and not entry.is_symlink() and entry.is_file():
+            if not entry.is_symlink() and entry.is_file():
                 reports.append(entry)
         reports.sort(key=lambda p: p.stat().st_mtime_ns, reverse=True)
         for old in reports[REPORT_LIMIT - 1 :]:

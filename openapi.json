@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612212384451488"
+    "version": "v0.4.2.dev2612241356654526"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -3725,6 +3725,32 @@
                   },
                   "type": "array",
                   "title": "Response Fastapi Energy Management Thermal Plan Get V1 Energy Management Thermal Plan Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/energy-management/reports": {
+      "get": {
+        "tags": [
+          "energy-management"
+        ],
+        "summary": "Fastapi Energy Management Reports Get",
+        "description": "List retained EMS failure reports by UTC timestamp, newest first.",
+        "operationId": "fastapi_energy_management_reports_get_v1_energy_management_reports_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReportSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Fastapi Energy Management Reports Get V1 Energy Management Reports Get"
                 }
               }
             }
@@ -20448,6 +20474,27 @@
         ],
         "title": "PydanticDateTimeSeries",
         "description": "Pydantic model for validating pandas Series with datetime index in JSON format.\n\nThis model handles Series data serialized with orient='index', where the keys are\ndatetime strings and values are the series values. Provides validation and\nconversion between JSON and pandas Series with datetime index.\n\nAttributes:\n    data (Dict[str, Any]): Dictionary mapping datetime strings to values.\n    dtype (str): The data type of the series values.\n    tz (str | None): Timezone name if the datetime index is timezone-aware."
+      },
+      "ReportSummary": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "timestamp"
+        ],
+        "title": "ReportSummary",
+        "description": "Public metadata of a retained EMS report."
       },
       "SampleQuality": {
         "properties": {

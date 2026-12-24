@@ -66,7 +66,12 @@ from akkudoktoreos.core.coreabc import (
 from akkudoktoreos.core.dataabc import DataImportMixin
 from akkudoktoreos.core.emplan import EnergyManagementPlan, ResourceStatus
 from akkudoktoreos.core.ems import PredictionUpdateError, ems_manage_energy
-from akkudoktoreos.core.emsdiagnostics import load_report, report_id_of
+from akkudoktoreos.core.emsdiagnostics import (
+    ReportSummary,
+    list_reports,
+    load_report,
+    report_id_of,
+)
 from akkudoktoreos.core.emsettings import EnergyManagementMode
 from akkudoktoreos.core.logging import (
     effective_console_level,
@@ -2543,6 +2548,13 @@ def fastapi_energy_management_thermal_plan_get() -> list[ThermalPlan]:
             ),
         )
     return get_ems().thermal_plans()
+
+
+@app.get("/v1/energy-management/reports", tags=["energy-management"])
+def fastapi_energy_management_reports_get(response: Response) -> list[ReportSummary]:
+    """List retained EMS failure reports by UTC timestamp, newest first."""
+    response.headers["Cache-Control"] = "no-store"
+    return list_reports(get_config().general.data_output_path)
 
 
 @app.get("/v1/energy-management/reports/{report_id}", tags=["energy-management"])

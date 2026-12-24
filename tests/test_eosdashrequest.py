@@ -31,6 +31,40 @@ def client(dash: Any) -> TestClient:
 
 
 class TestIngress:
+    def test_review_and_download_report(
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from akkudoktoreos.server import eos
+
+        output = config_eos.general.data_output_path
+        assert output is not None
+        identifier = "b3758592-d92e-4565-8360-57a6b3018330"
+        path = output / "ems-reports" / f"{identifier}.json"
+        path.parent.mkdir(parents=True)
+        content = json.dumps({"report_id": identifier, "timestamp": "2026-12-24T12:00:00Z"})
+        path.write_text(content)
+        api = TestClient(eos.app)
+
+        def get(url: str, *, timeout: int, **kwargs: Any) -> Any:
+            return api.get(url, **kwargs)
+
+        monkeypatch.setattr(admin.requests, "get", get)
+        page = client.get("/eosdash/admin", headers={"X-Ingress-Path": INGRESS})
+        links = BeautifulSoup(page.text, "html.parser").select(f'a[href*="{identifier}"]')
+        url = f"/eosdash/admin/reports/{identifier}"
+        assert [link["href"] for link in links] == [INGRESS + url, INGRESS + url + "?download=true"]
+        review = client.get(url)
+        assert review.text == content
+        assert "content-disposition" not in review.headers
+        download = client.get(url + "?download=true")
+        assert download.content == review.content
+        assert (
+            download.headers["content-disposition"] == f'attachment; filename="{identifier}.json"'
+        )
+        assert download.headers["cache-control"] == "no-store"
+        path.unlink()
+        assert client.get(url).status_code == 404
+
     def test_path_is_kept_per_request(
         self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:

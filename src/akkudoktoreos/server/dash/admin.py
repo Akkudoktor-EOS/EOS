@@ -9,7 +9,7 @@ import re
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import Select
+from fasthtml.common import A, Select
 from loguru import logger
 from monsterui.franken import (  # Select, TODO: Select from FrankenUI does not work - using Select from FastHTML instead
     H3,
@@ -649,6 +649,35 @@ def AdminDatabase(
     )
 
 
+def AdminReports(server: str, timezone: str) -> tuple[str, Card]:
+    """Show retained EMS reports without loading their contents."""
+    title = tr("EMS diagnostic reports")
+    try:
+        response = requests.get(f"{server}/v1/energy-management/reports", timeout=10)
+        response.raise_for_status()
+        reports = response.json()
+    except requests.RequestException:
+        return title, Card(Error(tr("Could not load diagnostic reports.")))
+    if not reports:
+        return title, Card(P(tr("No diagnostic reports available.")))
+
+    rows = []
+    for report in reports:
+        identifier = report["report_id"]
+        url = request_url_for(f"admin/reports/{identifier}")
+        timestamp = to_datetime(report["timestamp"], in_timezone=timezone, as_string=True)
+        rows.append(
+            Div(
+                P(timestamp),
+                P(identifier, cls="font-mono text-sm break-all"),
+                A(tr("View"), href=url, target="_blank", cls="uk-link"),
+                A(tr("Download"), href=f"{url}?download=true", cls="uk-link"),
+                cls="flex flex-wrap items-center gap-3",
+            )
+        )
+    return title, Card(*rows, P(tr("Review the entire report before sharing it.")))
+
+
 def Admin(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> Div:
     """Generates the administrative dashboard layout.
 
@@ -698,6 +727,7 @@ def Admin(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None)
         AdminCache(eos_host, eos_port, data, config),
         AdminConfig(eos_host, eos_port, data, config, config_backup),
         AdminDatabase(eos_host, eos_port, data, config),
+        AdminReports(server, config["general"].get("timezone") or "UTC"),
     ]:
         if category != last_category:
             rows.append(H3(category))
