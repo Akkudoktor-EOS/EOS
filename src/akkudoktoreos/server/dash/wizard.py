@@ -908,9 +908,10 @@ def set_peakpower_from_modules(eos_host: str, eos_port: Union[str, int], data: d
     error = config_update_latest[PV_PLANES]["error"]
     if error:
         return Error(str(error))
-    return Success(
-        tr("Set {key} to {value} kW.", key=f"{PV_PLANES}.{index}.peakpower", value=peakpower)
-    )
+    key = f"{PV_PLANES}.{index}.peakpower"
+    # The card of the value would still show the error of an earlier change
+    config_update_latest.pop(key, None)
+    return Success(tr("Set {key} to {value} kW.", key=key, value=peakpower))
 
 
 def location_search(
