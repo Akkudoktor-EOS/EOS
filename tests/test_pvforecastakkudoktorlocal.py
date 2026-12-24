@@ -119,8 +119,9 @@ async def pvforecast_instance(config_eos):
     get_ems().set_start_datetime(START)
     await provider.delete_by_datetime()
     await get_measurement().delete_by_datetime()
-    # Warn-once state lives on the shared singleton; start each test fresh.
+    # Warn-once state lives on the shared singletons; start each test fresh.
     get_measurement()._reported_warnings.clear()
+    provider._irradiance_gap_reported = None
     yield provider
     await provider.delete_by_datetime()
     await get_measurement().delete_by_datetime()
@@ -1686,3 +1687,93 @@ class TestSharedMeterGrids:
             await pv._forecast_frame(synthetic_openmeteo())
         both.assert_not_awaited()
         assert one.await_count == reads
+
+
+class TestMissingIrradiance:
+    """Open-Meteo answers null where the weather model has no irradiance."""
+
+    IRRADIANCE = ("shortwave_radiation", "diffuse_radiation", "direct_normal_irradiance")
+
+    @classmethod
+    def _response(cls, missing_from: str = "", missing_until: str = "") -> dict:
+        """Return three days from the run start on, with null in the period, for interval ends."""
+        data = synthetic_openmeteo()
+        first = data["minutely_15"]["time"].index("2025-06-15T00:00")
+        days = slice(first, first + 3 * 96)
+        block = {key: values[days] for key, values in data["minutely_15"].items()}
+        data["minutely_15"] = block
+        for variable in cls.IRRADIANCE:
+            block[variable] = [
+                None if missing_from < stamp <= missing_until else value
+                for stamp, value in zip(block["time"], block[variable])
+            ]
+        return data
+
+    @staticmethod
+    async def _update(provider: PVForecastAkkudoktorLocal, data: dict) -> pd.Series:
+        with patch.object(PVForecastAkkudoktorLocal, "_request_local_forecast", return_value=data):
+            await provider._update_data()
+        return await provider.key_to_raw_series("pvforecast_ac_power")
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_former_forecast(self, pvforecast_instance, caplog):
+        def reported_levels() -> set[str]:
+            message = "keep the value of the previous forecast, 0 stay without a value"
+            return {record.levelname for record in caplog.records if message in record.getMessage()}
+
+        gap = self._response("2025-06-16T00:00", "2025-06-30T00:00")
+        before = await self._update(pvforecast_instance, self._response())
+        after = await self._update(pvforecast_instance, gap)
+        assert before.max() > 5000
+        pd.testing.assert_series_equal(before, after)
+        assert reported_levels() == {"WARNING"}
+
+        # The next runs do not repeat the warning, also when the time has moved into the gap.
+        caplog.clear()
+        get_ems().set_start_datetime(START.add(hours=36))
+        await self._update(pvforecast_instance, gap)
+        assert reported_levels() == {"DEBUG"}
+
+    @pytest.mark.asyncio
+    async def test_is_missing_without_a_former_forecast(self, pvforecast_instance, caplog):
+        pvforecast_instance.config.prediction.hours = 48
+        series = await self._update(
+            pvforecast_instance, self._response("2025-06-16T00:00", "2025-06-30T00:00")
+        )
+        day = series[(series.index >= "2025-06-16T06:00Z") & (series.index < "2025-06-16T18:00Z")]
+        assert day.empty
+        # The night is 0 W, the day before is known.
+        assert series[pd.Timestamp("2025-06-16T23:00Z")] == 0.0
+        assert series[pd.Timestamp("2025-06-15T11:00Z")] > 5000
+        # Nobody plans with the third day of the response.
+        missing = 48 * 4 - len(series.loc["2025-06-15":"2025-06-16"])
+        assert f"0 keep the value of the previous forecast, {missing} stay without" in caplog.text
+
+    @pytest.mark.parametrize(
+        "start, hours_until_gap, reported",
+        [
+            ("2026-03-28T10:45:00+01:00", 23, True),  # last hour of the horizon, in spring
+            ("2026-10-24T10:45:00+02:00", 24, False),  # first hour behind it, in autumn
+        ],
+    )
+    def test_the_reported_horizon_has_full_hours_over_a_clock_change(
+        self, pvforecast_instance, caplog, start, hours_until_gap, reported
+    ):
+        pvforecast_instance.config.prediction.hours = 24
+        begin = to_datetime(start, in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(begin, 900)
+        rows = pd.date_range(_utc_timestamp(begin), periods=26 * 4, freq="15min")
+        gap = rows[hours_until_gap * 4 : (hours_until_gap + 1) * 4]
+        unknown = pd.Series(rows.isin(gap), index=rows)
+        pvforecast_instance._report_irradiance_gap(unknown, missing=unknown)
+        assert ("4 stay without a value" in caplog.text) is reported
+
+    @pytest.mark.asyncio
+    async def test_a_short_gap_is_interpolated(self, pvforecast_instance):
+        full = await self._update(pvforecast_instance, self._response())
+        await pvforecast_instance.delete_by_datetime()
+        series = await self._update(
+            pvforecast_instance, self._response("2025-06-16T11:00", "2025-06-16T12:00")
+        )
+        assert len(series) == len(full)
+        assert series.to_numpy() == pytest.approx(full.to_numpy(), rel=0.02, abs=1)

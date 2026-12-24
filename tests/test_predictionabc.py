@@ -567,10 +567,17 @@ def _cached_requests() -> list[tuple[str, ast.FunctionDef, list[str], dict]]:
     return found
 
 
-# Inherited properties that read the configuration.
+# Inherited properties and methods that read the configuration.
 _INHERITED_CONFIG_READS = {
-    "end_datetime": "prediction/hours",
-    "keep_datetime": "prediction/historic_hours",
+    "end_datetime": {"prediction/hours"},
+    "keep_datetime": {"prediction/historic_hours"},
+    # PVForecastAkkudoktorLocal, also used by the adaptive provider
+    "_fetch_open_meteo": {
+        "general/latitude",
+        "general/longitude",
+        "prediction/hours",
+        "prediction/historic_hours",
+    },
 }
 
 
@@ -597,7 +604,7 @@ def _config_reads(method: ast.FunctionDef, methods: dict, seen: set) -> set[str]
             continue
         if isinstance(node.value, ast.Name) and node.value.id == "self":
             if node.attr in _INHERITED_CONFIG_READS:
-                reads.add(_INHERITED_CONFIG_READS[node.attr])
+                reads |= _INHERITED_CONFIG_READS[node.attr]
             if node.attr in methods and node.attr not in seen:
                 seen.add(node.attr)
                 reads |= _config_reads(methods[node.attr], methods, seen)

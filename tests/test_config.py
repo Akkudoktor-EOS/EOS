@@ -1334,7 +1334,7 @@ class TestMeaningfulEmptySettings:
     }
     NULLS = {
         "database": {"autosave_interval_sec": None, "compaction_interval_sec": None},
-        "measurement": {"emr_max_gap_seconds": None},
+        "measurement": {"emr_max_gap_seconds": None, "historic_hours": None},
         "thermal": {"electric_power_block_seconds": None},
     }
 
@@ -1348,6 +1348,7 @@ class TestMeaningfulEmptySettings:
         assert config.database.autosave_interval_sec is None
         assert config.database.compaction_interval_sec is None
         assert config.measurement.emr_max_gap_seconds is None
+        assert config.measurement.historic_hours is None
         assert config.thermal.electric_power_block_seconds is None
 
     def test_saved_and_loaded(self, config_eos_file: ConfigEOS) -> None:
@@ -1373,10 +1374,18 @@ class TestMeaningfulEmptySettings:
 
         self.check(config_eos_file)
 
-    def test_other_nulls_are_not_saved(self, config_eos_file: ConfigEOS) -> None:
+    def test_other_nulls_are_not_saved(
+        self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Only the null of `measurement.historic_hours` means something. The variable makes the
+        # saved file keep its own value.
+        monkeypatch.setenv("EOS_PREDICTION__HISTORIC_HOURS", "72")
+        write_config_file(config_eos_file, {"prediction": {"historic_hours": None, "hours": 30}})
         config_eos_file.set_nested_value("general/latitude", None)
 
-        assert "latitude" not in json.loads(config_eos_file.to_config_json())["general"]
+        saved = json.loads(config_eos_file.to_config_json())
+        assert "latitude" not in saved["general"]
+        assert saved["prediction"] == {"hours": 30}
 
 
 class TestSaveFailure:

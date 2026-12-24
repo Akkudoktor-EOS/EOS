@@ -27,6 +27,7 @@ class AdaptivePVModel:
     interval_minutes: int = 15
     allow_partial_days: bool = False
     min_partial_day_samples: int = 8
+    outage_threshold: float = 0.55
     gain: float = field(default=1.0, init=False)
     shape: np.ndarray = field(default_factory=lambda: np.ones(12), init=False)
     trained_days: int = field(default=0, init=False)
@@ -40,6 +41,11 @@ class AdaptivePVModel:
         With allow_partial_days, the caller must first censor every interval
         without positive unrestricted-operation evidence. Suitable days then
         require min_partial_day_samples daylight pairs rather than night data.
+
+        Days that deliver less than ``outage_threshold`` of the healthy ratio of measured to
+        modelled energy are left out: an outage of the plant or its sensor is no property of
+        the plant. The upper quartile of the days stands for healthy, so a lasting change is
+        learned once it covers most of the days. A threshold of 0 keeps all days.
         """
         self.gain, self.shape, self.trained_days = 1.0, np.ones(12), 0
         cutoff = _aware(cutoff)
@@ -92,6 +98,12 @@ class AdaptivePVModel:
                 (daylight.reindex(days.index, fill_value=0) >= self.min_partial_day_samples)
                 & (days.raw > 200)
             ]
+        # A day with little energy is no evidence of an outage, and it hardly counts anyway.
+        telling = days[days["raw"] >= 0.2 * days["raw"].max()]
+        if self.outage_threshold > 0 and len(telling) >= self.min_days:
+            ratio = telling["actual"] / telling["raw"]
+            outage = ratio < self.outage_threshold * ratio.quantile(0.75)
+            days = days.drop(index=telling.index[outage])
         self.trained_days = len(days)
         if self.trained_days < self.min_days:
             return self

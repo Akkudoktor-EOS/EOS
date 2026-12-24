@@ -73,7 +73,8 @@ async def test_update_data_normalises_to_period_start_and_converts_kw(pvforecast
 
 
 def test_request_forecast_uses_site_and_bearer(pvforecast_instance):
-    with patch("requests.get", return_value=_http([])) as mock_get:
+    forecasts = [{"pv_estimate": 1.2, "period_end": "2025-01-01T12:30:00Z", "period": "PT30M"}]
+    with patch("requests.get", return_value=_http(forecasts)) as mock_get:
         pvforecast_instance._request_forecast(force_update=True)
         url = mock_get.call_args[0][0]
         assert url.endswith("/rooftop_sites/site-abc/forecasts")
@@ -116,3 +117,13 @@ class TestRequestCache:
 
         assert len(pvforecast_instance.records) == 1
         assert mock_get.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_an_answer_without_values_is_an_error_and_not_cached(self, pvforecast_instance):
+        CacheFileStore().clear(clear_all=True)
+        pvforecast_instance._db_reset_state()
+        with patch("requests.get", return_value=_http([])) as mock_get:
+            for _ in range(2):
+                with pytest.raises(ValueError, match="no PV forecast values"):
+                    await pvforecast_instance._update_data()
+        assert mock_get.call_count == 2

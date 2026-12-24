@@ -94,7 +94,8 @@ def test_plane_url_converts_azimuth(config_eos):
     pv = PVForecastForecastSolar(
         config=config_eos.load, start_datetime=pendulum.datetime(2025, 1, 1, tz="UTC")
     )
-    with patch("requests.get", return_value=_http({})) as mock_get:
+    watts = {"2025-01-01 12:00:00": 1000.0, "2025-01-01 13:00:00": 1000.0}
+    with patch("requests.get", return_value=_http(watts)) as mock_get:
         # force_update is consumed by the cache_in_file decorator at runtime
         # (same call convention as pvforecastakkudoktor.py).
         pv._request_forecast(force_update=True)  # type: ignore
@@ -297,8 +298,8 @@ def test_planes_are_integrated_before_summing(config_eos):
         assert value == pytest.approx(expected[stamp] + other[stamp])
     # An absent plane may not silently produce the other plane's forecast.
     with patch("requests.get", side_effect=[_http(first), _http({})]):
-        body = pv._request_forecast(force_update=True)  # type: ignore[call-arg]
-    assert all(math.isnan(value) for value in body["watts"].values())
+        with pytest.raises(ValueError, match="no PV forecast values"):
+            pv._request_forecast(force_update=True)  # type: ignore[call-arg]
 
 
 class TestApiKeyStaysSecret:

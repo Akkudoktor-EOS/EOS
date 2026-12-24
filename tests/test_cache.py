@@ -10,6 +10,7 @@ import textwrap
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from time import sleep
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import cachebox
@@ -20,6 +21,7 @@ from akkudoktoreos.core.cache import (
     CacheFileRecord,
     CacheFileStore,
     _get_func_code_hash,
+    cache_clear,
     cache_energy_management,
     cache_in_file,
 )
@@ -438,6 +440,33 @@ class TestCacheFileStore:
         # Ensure the store is empty
         assert cache_file_store.get("file1") is None
         assert cache_file_store.get("file2") is None
+
+    def test_delete_cache_file_by_date(self, cache_file_store):
+        """The date a file was created with also deletes it."""
+        day = to_datetime().add(days=3)
+        cache_file_store.create("file", until_date=day)
+        cache_file_store.delete("file", until_date=day)
+        assert cache_file_store.get("file", until_date=day) is None
+
+    def test_lookup_does_not_read_other_files(self, cache_file_store):
+        """Searching a key does not read the content of all valid cache files."""
+
+        class Unread(io.BytesIO):
+            def read(self, *args: Any) -> bytes:
+                raise AssertionError("Another cache file is read")
+
+        cache_file_store.set("other", Unread(b"data"), with_ttl="1 hour")
+        assert cache_file_store.get("missing", ttl_duration="1 hour") is None
+
+    def test_cache_clear_saves_the_store(self, cache_file_store):
+        """After a hard stop EOS still knows its cache files, so it can remove them."""
+        path = Path(cache_file_store.create("file").name)
+        cache_clear()
+        cache_file_store._store.clear()  # as after the stop
+
+        cache_file_store.load_store()
+        cache_file_store.clear(clear_all=True)
+        assert not path.exists()
 
     def test_clear_all_cache_files(self, cache_file_store):
         """Test clearing all cache files from the store."""

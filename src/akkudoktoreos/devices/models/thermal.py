@@ -110,6 +110,8 @@ class ThermalParams:
             temperature); the end value of the stored heat is measured against it.
         reference_heat_w: Heat that holds the reference state [W]; the end value is only active
             where this is positive (a heating load exists).
+        expected_heat_w: Heat expected after the horizon [W]: holds the mean target room
+            temperature of the last 24 hours at their mean outdoor temperature.
         under_weight: ``(slots, 3)`` weight of a Kelvin hour below the comfort minimum per tier of
             the shortfall (``UNDER_TIER_WIDTHS_K``) and slot, relative to the comfort price: the
             presence probability of the slot times the tier price over the comfort price.
@@ -144,6 +146,7 @@ class ThermalParams:
     startup_warmup_s: float = 0.0
     max_electric_power_w: float = math.inf
     reference_heat_w: float = 0.0
+    expected_heat_w: float = 0.0
     under_weight: Optional[np.ndarray] = None
     name: str = "heat_pump"
     defrost_rate_per_hour: Optional[np.ndarray] = None

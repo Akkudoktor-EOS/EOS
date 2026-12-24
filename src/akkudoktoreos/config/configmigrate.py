@@ -936,14 +936,15 @@ _SWITCHED_OFF_BY_NULL = (
     "database/compaction_interval_sec",
     "measurement/emr_max_gap_seconds",
     "thermal/electric_power_block_seconds",
+    "measurement/historic_hours",
 )
-_MEANINGFUL_NULLS = frozenset(path.rsplit("/", 1)[-1] for path in _SWITCHED_OFF_BY_NULL)
 
 
-def _is_meaningful(key: str, value: Any) -> bool:
-    """Return whether an empty value of a setting differs from a missing one."""
+def _is_meaningful(path: str, value: Any) -> bool:
+    """Return whether an empty value of the setting at a path differs from a missing one."""
     if value is None:
-        return key in _MEANINGFUL_NULLS
+        return path in _SWITCHED_OFF_BY_NULL
+    key = path.rsplit("/", 1)[-1]
     if value == []:
         return key in _MEANINGFUL_EMPTY_LISTS
     if value == {}:
@@ -979,13 +980,21 @@ def settings_file_data(settings: "SettingsEOSDefaults") -> dict[str, Any]:
     return data
 
 
-def remove_empty(obj: Any) -> Any:
-    """Prune empty settings except those where empty differs from missing."""
+def remove_empty(obj: Any, path: str = "") -> Any:
+    """Prune empty settings except those where empty differs from missing.
+
+    Args:
+        obj (Any): The settings, or the part of them at `path`.
+        path (str): Path of the part, e.g. "measurement/". Empty for all settings.
+
+    Returns:
+        Any: The settings without the empty ones.
+    """
     if isinstance(obj, dict):
-        cleaned = {k: remove_empty(v) for k, v in obj.items()}
-        return {k: v for k, v in cleaned.items() if _is_meaningful(k, v)}
+        cleaned = {k: remove_empty(v, f"{path}{k}/") for k, v in obj.items()}
+        return {k: v for k, v in cleaned.items() if _is_meaningful(f"{path}{k}", v)}
     elif isinstance(obj, list):
-        cleaned_list = [remove_empty(v) for v in obj]
+        cleaned_list = [remove_empty(v, path) for v in obj]
         # Remove empty elements
         return [v for v in cleaned_list if v not in (None, {}, [])]
     else:

@@ -17,7 +17,10 @@ from akkudoktoreos.core import ems
 from akkudoktoreos.core.cache import CacheFileStore
 from akkudoktoreos.core.coreabc import get_ems, get_prediction
 from akkudoktoreos.core.ems import EnergyManagement, EnergyManagementStage
-from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
+from akkudoktoreos.core.pydantic import (
+    PydanticDateTimeDataFrame,
+    PydanticDateTimeSeries,
+)
 from akkudoktoreos.measurement.measurement import Measurement
 from akkudoktoreos.prediction.elecfeefixed import ElecFeeFixed
 from akkudoktoreos.prediction.elecpriceakkudoktor import (
@@ -223,6 +226,42 @@ class TestNaiveTimes:
 
         read = client.get("/v1/measurement/series", params={"key": KEY})
         assert self.instants(read) == {"01 06:00": 1}
+
+    def test_the_answer_with_a_long_history_does_not_block_the_server(
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The answer holds all values of the keys: it is created beside the event loop."""
+        in_event_loop: list[bool] = []
+
+        def record(model: type, name: str) -> None:
+            create = getattr(model, name)
+
+            def recorded(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    asyncio.get_running_loop()
+                    in_event_loop.append(True)
+                except RuntimeError:
+                    in_event_loop.append(False)
+                return create(*args, **kwargs)
+
+            monkeypatch.setattr(model, name, recorded)
+
+        record(PydanticDateTimeSeries, "from_series")
+        record(PydanticDateTimeDataFrame, "from_dataframe")
+        params: dict[str, Any] = {"datetime": "2026-07-01T08:00", "key": KEY, "value": 5}
+        config_eos.merge_settings_from_dict({"load": {"provider": "LoadImport"}})
+        forecast = {"data": {"2026-07-01T08:00:00": {"loadforecast_power_w": 1.0}}}
+        assert client.put("/v1/prediction/import/LoadImport", json=forecast).status_code == 200
+
+        assert client.put("/v1/measurement/value", params=params).status_code == 200
+        assert client.get("/v1/measurement/series", params={"key": KEY}).status_code == 200
+        params = {
+            "keys": "loadforecast_power_w",
+            "start_datetime": "2026-07-01T08:00",
+            "end_datetime": "2026-07-01T09:00",
+        }
+        assert client.get("/v1/prediction/dataframe", params=params).status_code == 200
+        assert in_event_loop == [False, False, False]
 
     @pytest.mark.parametrize(
         "body",

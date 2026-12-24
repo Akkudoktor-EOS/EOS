@@ -4,7 +4,7 @@ import asyncio
 import http.client
 import threading
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
 import pandas as pd
@@ -22,6 +22,8 @@ from akkudoktoreos.core.coreabc import get_measurement
 from akkudoktoreos.core.dataabc import DataSequence
 from akkudoktoreos.core.emplan import FRBCInstruction
 from akkudoktoreos.core.ems import EnergyManagementStage
+from akkudoktoreos.measurement.measurement import Measurement
+from akkudoktoreos.server import eos
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 
@@ -686,3 +688,39 @@ class TestMeasurementFileSave:
             await first
         assert await second
         assert overlaps == [1, 1]
+
+    @pytest.mark.asyncio
+    async def test_a_stop_does_not_wait_for_a_slow_disk(
+        self,
+        measurement: Measurement,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """EOS goes on after the time limit; the previous file stays intact meanwhile."""
+        release_write = threading.Event()
+        write = measurement_module._write_replacing
+        cache_save = Mock()
+
+        def blocking_write(*args: Any) -> None:
+            release_write.wait(timeout=5)
+            write(*args)
+
+        monkeypatch.setattr(measurement_module, "_write_replacing", blocking_write)
+        monkeypatch.setattr(eos, "get_prediction", lambda: SimpleNamespace(save=AsyncMock()))
+        monkeypatch.setattr(eos, "cache_save", cache_save)
+        monkeypatch.setattr(eos, "SAVE_TIMEOUT_SECONDS", 0.05)
+        path = measurement._measurement_file_path()
+        assert path is not None
+        path.write_text("previous", encoding="utf-8")
+        await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 123.5)
+
+        try:
+            await asyncio.wait_for(asyncio.shield(eos.save_eos_state()), timeout=0.5)
+            cache_save.assert_called_once()
+            assert path.read_text(encoding="utf-8") == "previous"
+        finally:
+            release_write.set()
+        async with measurement._file_save_lock:  # held until the file is written
+            assert "123.5" in path.read_text(encoding="utf-8")
+        assert "The save of the measurements did not end within" in caplog.text
+        assert "Could not save" not in caplog.text
