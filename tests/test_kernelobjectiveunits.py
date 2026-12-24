@@ -193,6 +193,30 @@ def test_one_battery_keeps_the_end_energy_of_the_combined_battery_to_the_last_bi
         assert objective.terminal_credit_many(final[None, :])[0] == old * price
 
 
+class TestCombineBatteries:
+    def test_inverter_values_do_not_depend_on_the_battery_order(self) -> None:
+        """Standby powers add up, the reference load is weighted by inverter power."""
+        units = (
+            InverterParams(
+                max_power_w=3000.0,
+                dc_to_ac_efficiency_reference_load_fraction=0.04,
+                standby_power_w=13.0,
+            ),
+            InverterParams(
+                max_power_w=1000.0,
+                dc_to_ac_efficiency_reference_load_fraction=0.08,
+                standby_power_w=5.0,
+            ),
+        )
+        for first, second in (units, units[::-1]):
+            _, unit = combine_batteries(
+                (battery(10000.0, 60.0), battery(10000.0, 60.0)),
+                (replace(first, battery_index=0), replace(second, battery_index=1)),
+            )
+            assert unit.standby_power_w == pytest.approx(18.0)
+            assert unit.dc_to_ac_efficiency_reference_load_fraction == pytest.approx(0.05)
+
+
 @pytest.mark.parametrize(
     ("pv_wh", "grid_limit_w", "rated_bound_wh", "delivered_wh"),
     [(0.0, None, 490.0, 490.0), (0.0, 300.0, 300.0, 300.0), (600.0, 300.0, 300.0, 0.0)],

@@ -202,7 +202,8 @@ def combine_batteries(
 
     One battery is returned unchanged. Several are summed: capacities, powers and SoC limits
     in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies
-    by power). Efficiency curves, SoC power limits and charge levels are kept only if all
+    and the reference load fraction of the DC to AC curve by power). Inverter standby powers
+    are summed. Efficiency curves, SoC power limits and charge levels are kept only if all
     batteries agree on them, SoC power limits summed; otherwise constants are used. The combined
     battery shaves peaks only if all do.
 
@@ -295,5 +296,12 @@ def combine_batteries(
             None if any(limit is None for limit in ac_limits) else float(sum(ac_limits))  # type: ignore[arg-type]
         ),
         ac_charge_limits_total_charge=any(u.ac_charge_limits_total_charge for u in units),
+        dc_to_ac_efficiency_reference_load_fraction=float(
+            sum(
+                w * u.dc_to_ac_efficiency_reference_load_fraction
+                for w, u in zip(power_weights, units)
+            )
+        ),
+        standby_power_w=sum(u.standby_power_w for u in units),
     )
     return combined, inverter
