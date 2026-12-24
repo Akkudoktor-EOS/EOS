@@ -4,6 +4,7 @@ For the full list of built-in configuration values, see the documentation:
 https://www.sphinx-doc.org/en/master/usage/configuration.html
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -46,6 +47,10 @@ extensions = [
 templates_path = ["_templates"]
 # docs/agents/ holds instructions for coding agents, not user documentation.
 exclude_patterns = ["agents/**"]
+# The pages of the EOS API are generated for every module, class and function and take nearly all
+# of the build time. EOS_DOCS_API=0 leaves them out.
+if os.environ.get("EOS_DOCS_API") == "0":
+    exclude_patterns += ["akkudoktoreos/api.rst", "akkudoktoreos/_autosummary/**"]
 
 source_suffix = {
     ".rst": "restructuredtext",
