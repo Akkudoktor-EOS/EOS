@@ -498,6 +498,15 @@ class EnergyManagement(
             EnergyManagement._optimization_solution = outcome.optimization_solution
             EnergyManagement._plan = outcome.energy_management_plan
             EnergyManagement._thermal_plans = list(outcome.thermal_plans)
+            if outcome.thermal_plans and ttl_seconds <= self.config.ems.interval:
+                # The next run starts at the earliest one interval after the end of this one.
+                logger.warning(
+                    "The thermal plan is valid for {} s, but the next run starts after {:g} s at "
+                    "the earliest. Set thermal.plan_ttl_seconds higher than ems.interval plus the "
+                    "duration of two runs.",
+                    ttl_seconds,
+                    self.config.ems.interval,
+                )
             EnergyManagement._ohmrakel42_warm_start = warm_start
 
             logger.debug("{}: Energy management solution:\n{}", algorithm, outcome.solution)

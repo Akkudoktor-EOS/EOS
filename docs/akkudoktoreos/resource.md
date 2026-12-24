@@ -93,7 +93,10 @@ operated in three discrete operation modes with fill rate based control (FRBC):
 | **FORCED_CHARGE**        | Charge.                                                               |
 
 The **operation mode factor** (0.0–1.0) specifies the normalized power rate relative to the
-battery's nominal maximum charge or discharge power. A value of 1.0 corresponds to full-rate
+highest charge or discharge power EOS plans the battery with. With a measured battery temperature
+this is the limit of the profile at that temperature, which can be well below the nominal power. The
+native solution (`GET /v1/energy-management/optimization/solution/OHMRAKEL42`) names it per device in
+`storage_limits` (`max_charge_power_w`, `max_discharge_power_w`). A value of 1.0 corresponds to full-rate
 charging or discharging, while 0.0 indicates no power transfer. Intermediate values scale the power
 proportionally.
 
@@ -207,16 +210,17 @@ no new command and do not withdraw the last one. Check the age of a result and d
 old plan as a fresh one:
 
 - `generated_at` of the plan and of the solutions is the time of the run that made them.
-- `valid_until` of the plan can be `null`: the instructions for batteries, electric vehicles and
-  home appliances have no duration, so the last one has no end. Do not rely on `valid_until`
-  alone.
+- `valid_until` of the plan is the end of its control horizon. The instructions for batteries,
+  electric vehicles and home appliances have no duration of their own: let the last one expire at
+  this time. It can lie many hours ahead, so do not rely on `valid_until` alone.
 - `last_run_datetime` under `energy-management` in `GET /v1/health` is the time of the last
   successful optimization. A failed run does not change it. It is `null` from the start of EOS
   until the first successful run, also after a restart. A client that reads it as a time must
   accept `null`.
 
 A profile that inhibits charging at the measured battery temperature is not a configuration
-error; the optimization reports it as error.
+error: OHMRAKEL42 plans on with a charging power of 0 W. Only the answers in the format of the
+former optimizer GENETIC cannot express this and report an error.
 
 :::{admonition} Note
 :class: note
@@ -224,13 +228,13 @@ Configurations of earlier versions are migrated automatically. `capacity_wh` bec
 `profile_adjustment/nominal_capacity_wh` and `max_charge_power_w` becomes the installation limit
 `profile_adjustment/max_charge_power_w`. A battery that relied on the former defaults gets them
 written into its profile adjustment (8000 Wh, 5000 W), so its capacity and charge limit do not
-change. The former fields `charging_efficiency` and `discharging_efficiency` are computed from the
-profile now and are dropped. The periodic full charge settings `full_charge_interval_days` and
-`full_charge_detect_percentage` move into the profile adjustment, `cell_chemistry` is dropped (the
-profile has the `chemistry`). Home Assistant `config_entity_ids` that point at moved fields are
-rewritten to the new paths. An entity on the former `max_charge_power_w` sets both
-`profile_adjustment/max_charge_power_w` and `profile_adjustment/max_discharge_power_w`, unless the
-discharge limit has its own entity.
+change. The former fields `charging_efficiency` and `discharging_efficiency` become
+`profile_adjustment/charge_efficiency` and `profile_adjustment/discharge_efficiency`. The periodic
+full charge settings `full_charge_interval_days` and `full_charge_detect_percentage` move into the
+profile adjustment, `cell_chemistry` is dropped (the profile has the `chemistry`). Home Assistant
+`config_entity_ids` that point at moved fields are rewritten to the new paths. An entity on the
+former `max_charge_power_w` sets both `profile_adjustment/max_charge_power_w` and
+`profile_adjustment/max_discharge_power_w`, unless the discharge limit has its own entity.
 :::
 
 #### Battery Profiles
@@ -293,7 +297,7 @@ The operation mode the battery is currently operated.
   "active_operation_mode_id": "GRID_SUPPORT_IMPORT",
   "operation_mode_factor": "0.375",
   "previous_operation_mode_id": "SELF_CONSUMPTION",
-  "transistion_timestamp": "20250725T12:00:12"
+  "transition_timestamp": "20250725T12:00:12"
 }
 ```
 
@@ -326,9 +330,9 @@ The current power that the battery is charged or discharged with \[W\].
       "value": "905.5"
     },
     {
-      "commodity_quantity": "ELECTRIC.POWER.L2",
+      "commodity_quantity": "ELECTRIC.POWER.L3",
       "value": "1100.7"
-    },
+    }
   ]
 }
 ```

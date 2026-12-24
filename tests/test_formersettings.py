@@ -649,6 +649,7 @@ class TestClients:
         assert client.get(f"{path}/penalties/ev_soc_miss").json() == 7.5
         older = "/v1/config/optimization/genetic0/penalties/ev_soc_miss"
         assert client.put(older, json=8.0).status_code == 200
+        assert client.put(older, json=-8.0).status_code == 400
         assert client.get(older).json() == 8.0
         assert client.get("/v1/config/optimization/algorithms").json() == ["OHMRAKEL42"]
         assert config.optimization.horizon_hours == 30
