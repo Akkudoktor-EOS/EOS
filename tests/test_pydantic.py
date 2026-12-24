@@ -574,7 +574,7 @@ class TestPydanticDateTimeDataFrame:
 
         # A missing value (NaT) is no invalid one, also not on the way through JSON.
         df = pd.DataFrame(
-            {"start": pd.to_datetime(["2026-07-01T10:00:00Z", None])},
+            {"start": [pd.Timestamp("2026-07-01T10:00:00Z"), pd.NaT]},
             index=pd.date_range("2026-07-01", periods=2, tz="UTC"),
         )
         model = PydanticDateTimeDataFrame.from_dataframe(df)
