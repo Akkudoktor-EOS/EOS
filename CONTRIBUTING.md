@@ -133,6 +133,12 @@ enforce the [`Conventional Commits`](https://www.conventionalcommits.org) commit
 You may use [`commitizen`](https://commitizen-tools.github.io/commitizen) also to create a
 commit message and commit your change.
 
+### Changelog
+
+If users notice your change, describe it in a new file `changelog.d/<name>.<category>.md`, a
+changelog fragment. Do not edit `CHANGELOG.md`; the fragments are moved there when a release is
+prepared. See `changelog.d/README.md` for the categories and an example.
+
 ### AI-assisted contributions
 
 You may use coding agents, but you are the author of what you propose and must review the complete

@@ -13,15 +13,18 @@ on:
 #                (scripts/shard_test_files.py), each on all cores with pytest-xdist
 #   test-server  the tests that start an EOS or EOSdash server on the fixed ports
 #                (marker 'eos_server'), one after the other
-#   test-count   checks that these parts add up to the tests of one plain run
+#   test-count   checks that these parts add up to the tests of one plain run, and the limit
+#                for the variants of a test function (scripts/check_test_budget.py)
 #   test         prints the coverage report of all parts and fails if one of the jobs above,
 #                'docs-test' or 'docker-test' failed. It is the required check, and on main
 #                the single test job ran the docs and Docker tests as well.
 # The Sphinx build ('docs') and the Docker checks ('docker') have their own jobs below.
 
-# A new commit in a pull request ends the run of the one before. Runs on main always finish.
+# A new commit in a pull request ends the run of the one before. A run on main that has
+# started always finishes. While it runs, only the newest waiting run for the same ref is
+# kept, so merges that follow each other closely share a run. A release tag is a ref of its own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -37,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         # The number of shards also appears in the calls of scripts/shard_test_files.py
-        # in this job and in test-count.
+        # in this job, in test-count and in test.
         shard: [0, 1, 2, 3]
     env:
       COVERAGE_FILE: covdata.shard${{ matrix.shard }}
@@ -137,11 +140,15 @@ jobs:
     # shards must add up to the tests of one plain run. The marker of the server tests is
     # derived from the xprocess fixture; if that stopped working, they would run inside
     # the shards, so one of them is checked by name.
+    # The job also checks the test budget: the variants of a test function are limited.
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          # The commit before is the base of the balance of the test functions.
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -180,6 +187,12 @@ jobs:
           test "$sum" -eq "$total"
           uv run pytest --collect-only -q --finalize -m "eos_server" tests/test_server.py | grep -q "TestServer::test_server_setup_for_class"
 
+      - name: Check the test budget
+        # A test function has at most eight variants, see ai/skills/testing/SKILL.md. HEAD^1 is
+        # the tip of the base branch in a pull request and the commit before on main.
+        run: |
+          uv run python scripts/check_test_budget.py --base HEAD^1
+
   test:
     # The result of all test jobs under the name of the former single test job. The
     # coverage report is printed even if a job failed; the last step then fails this job.
@@ -217,6 +230,24 @@ jobs:
           uv run coverage combine covdata/covdata.*
           uv run coverage report -m
 
+      - name: Download junit reports
+        if: needs.test-shard.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: junit-shard-*
+          path: junit
+          merge-multiple: true
+
+      - name: Report the balance of the test shards
+        # A report only, after a run in which all shards passed: it warns when
+        # scripts/test_durations.json is out of date and the tests of one shard take far
+        # more seconds in total than the tests of the others.
+        if: needs.test-shard.result == 'success'
+        continue-on-error: true
+        run: |
+          uv run python scripts/shard_test_files.py 4 --check junit/junit-shard-*.xml
+
       - name: Check the test jobs
         if: always()
         run: |
@@ -232,12 +263,14 @@ jobs:
           test "${{ needs.docker-test.result }}" = "success"
 
   docs-test:
-    # Full Sphinx HTML build (tests marked 'docs'), split off the test job.
+    # Sphinx HTML build (tests marked 'docs'), split off the test job. On main it builds every page.
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -252,6 +285,16 @@ jobs:
       - name: Sync environment with uv
         run: |
           uv sync --extra dev
+
+      - name: Leave out the API pages
+        # The generated pages of the EOS API take nearly all of the build. A pull request leaves
+        # them out, unless it changes how they are generated. tests/test_docstringrst.py checks the
+        # docstrings in every pull request.
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- docs/conf.py docs/_ext docs/_templates docs/akkudoktoreos/api.rst tests/test_docsphinx.py pyproject.toml uv.lock; then
+            echo "EOS_DOCS_API=0" >> "$GITHUB_ENV"
+          fi
 
       - name: Run Sphinx build test
         run: |
