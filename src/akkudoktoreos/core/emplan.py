@@ -20,6 +20,11 @@ from pydantic import Field, computed_field, field_validator, model_validator
 from akkudoktoreos.core.pydantic import PydanticBaseModel
 from akkudoktoreos.utils.datetimeutil import DateTime, Duration, to_datetime
 
+
+class PlanningRejection(ValueError):
+    """Expected rejection of a planning request or its requested output format."""
+
+
 # S2 Basic Data Types
 # - Array -> list
 # - Boolean -> bool

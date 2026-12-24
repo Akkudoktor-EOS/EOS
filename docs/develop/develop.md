@@ -600,11 +600,14 @@ Ensure your changes do not break existing functionality:
 
 ### Keep Tests Fast
 
-Keep each test case well under a second:
+Keep the test suite small and each test case fast. The rules for the tests you add or change are in
+`ai/skills/testing/SKILL.md`, section "Size and runtime of the suite", with the limits for the
+variants of a test function and the runtime of a case. In short:
 
-- Do not wait in real time (no `sleep` or wait loops); use synthetic timestamps instead.
+- Look for an existing test and extend it before writing a new one. One fault needs one test.
 - Do not `parametrize` the full cartesian product of independent axes.
-- Extend an existing parametrized test before writing a new one.
+- Do not wait in real time (no `sleep` or wait loops); use synthetic timestamps instead.
+- Remove the tests of behavior that a change replaces, and name them in the pull request.
 
 The CI logs of the `test-shard` and `test-server` jobs list their 25 slowest tests
 (`--durations=25`). The Sphinx documentation build and the Docker checks run in their own CI

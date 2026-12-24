@@ -50,6 +50,7 @@ from akkudoktoreos.core.emplan import (
     DDBCInstruction,
     EnergyManagementPlan,
     FRBCInstruction,
+    PlanningRejection,
 )
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
 from akkudoktoreos.devices.appliancescheduling import START_GRACE_SECONDS
@@ -417,7 +418,7 @@ def check_output_names(task: PlanningTask) -> None:
         for device, name in names:
             if name in owners:
                 ids = " and ".join(repr(d) for d in (owners[name], device) if d)
-                raise ValueError(
+                raise PlanningRejection(
                     f"The results of the device {ids} would overwrite others: the name {name!r} "
                     "is not unique. Change a device id."
                 )

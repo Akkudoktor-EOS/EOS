@@ -124,7 +124,7 @@ EOS searches for the configuration file in the following order:
 
 1. The directory specified by the `EOS_CONFIG_DIR` environment variable
 2. The directory specified by the `EOS_DIR` environment variable
-3. A platform-specific default directory for EOS
+3. A platform-specific default directory for EOS, which EOS creates if necessary
 4. The current working directory
 
 The first configuration file available in these directories is loaded. If no configuration file is
@@ -137,17 +137,20 @@ A configuration file of an older EOS version is migrated to the current version.
 kept as a backup next to it (`EOS.config.<timestamp>`). If the migration fails, the file is left
 as it is.
 
-If the configuration file cannot be loaded, e.g. because of a JSON syntax error or a failed
-migration, EOS logs an error and runs with the default configuration. It then does not save the
-configuration automatically, so the defaults never replace the file. Fix the file and reload it
-with `POST /v1/config/reset` or a restart of EOS. `PUT /v1/config/file` saves the current
-configuration anyway; it keeps a copy of the file that could not be loaded as
-`EOS.config.unreadable.<timestamp>`.
+If the configuration file cannot be loaded at the start, e.g. because of a JSON syntax error, an
+invalid value or a failed migration, EOS logs an error and runs with the default configuration. It
+then does not save the configuration automatically, so the defaults never replace the file. Fix the
+file and reload it with `POST /v1/config/reset` or a restart of EOS.
+
+After a syntax error, `PUT /v1/config/file` saves the current configuration anyway; it keeps a copy
+of the file that could not be loaded as `EOS.config.unreadable.<timestamp>`. After an invalid value
+or a failed migration, EOS neither plans nor saves until the file is corrected.
 
 Use the following endpoints to interact with the configuration file:
 
 - `PUT /v1/config/file`: Save the current configuration to the configuration file.
-- `PUT /v1/config/reset`: Reload the configuration file, all unsaved runtime configuration is reset.
+- `POST /v1/config/reset`: Reload the configuration file, all unsaved runtime configuration is
+  reset. If the file holds an invalid value, the answer names it and nothing changes.
 
 ### Default Values
 
