@@ -17,7 +17,7 @@ are intentionally not persisted in this configuration model.
 | pattern_polish_seconds | `EOS_THERMAL__PATTERN_POLISH_SECONDS` | `float` | `rw` | `0.0` | Not used yet: the setting has no effect. Seconds of the joint stage spent on exact local improvement of the heat-source on/off pattern (short pauses/bursts); 0 disables it (previous behaviour). |
 | plan_ttl_seconds | `EOS_THERMAL__PLAN_TTL_SECONDS` | `int` | `rw` | `1800` | Validity of the thermal plan from the start of a run in seconds. Must be longer than 'ems.interval' plus the duration of two runs, as the next plan is there at the end of the next run; otherwise there is no valid thermal plan for a part of the time. |
 | planning_time_limit_seconds | `EOS_THERMAL__PLANNING_TIME_LIMIT_SECONDS` | `float` | `rw` | `60.0` | Not used yet: the setting has no effect. Cooperative total optimization budget, including all thermal planning stages; not a hard process timeout or the native-data resolver duration. |
-| presence_max_age_seconds | `EOS_THERMAL__PRESENCE_MAX_AGE_SECONDS` | `int` | `rw` | `600` | Maximum age of valid presence data [s]. The planning uses the lower of this value and presence.sample_max_age_seconds. |
+| presence_max_age_seconds | `EOS_THERMAL__PRESENCE_MAX_AGE_SECONDS` | `int` | `rw` | `90` | Maximum age of valid presence data [s]. The planning uses the lower of this value and presence.sample_max_age_seconds. |
 | solver_process_grace_seconds | `EOS_THERMAL__SOLVER_PROCESS_GRACE_SECONDS` | `float` | `rw` | `5.0` | Not used yet: the setting has no effect. Startup/transport allowance beyond the cooperative planning budget; then kill worker. |
 | solver_process_memory_limit_mb | `EOS_THERMAL__SOLVER_PROCESS_MEMORY_LIMIT_MB` | `int` | `rw` | `1024` | Not used yet: the setting has no effect. Isolated solver memory limit; Linux address-space cap plus sampled process-tree RSS. |
 | tracking | `EOS_THERMAL__TRACKING` | `ThermalTrackingSettings` | `rw` | `required` | Not used yet: the setting has no effect. Separate disabled-by-default room-target pilot; never executes the full plan. |
@@ -61,7 +61,7 @@ are intentionally not persisted in this configuration model.
            "plan_ttl_seconds": 1800,
            "absence_delay_seconds": 1800,
            "measurement_max_age_seconds": 600,
-           "presence_max_age_seconds": 600
+           "presence_max_age_seconds": 90
        }
    }
 ```

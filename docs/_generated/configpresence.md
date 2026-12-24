@@ -19,7 +19,7 @@
 | occupancy_hold_seconds | `EOS_PRESENCE__OCCUPANCY_HOLD_SECONDS` | `int` | `rw` | `600` | A detection counts as presence for this long (a radar reports flashes of seconds); 0 holds it only until the next sample. |
 | provider | `EOS_PRESENCE__PROVIDER` | `Optional[Literal['PresenceHistory']]` | `rw` | `None` | None |
 | recency_half_life_days | `EOS_PRESENCE__RECENCY_HALF_LIFE_DAYS` | `float` | `rw` | `21` | None |
-| sample_max_age_seconds | `EOS_PRESENCE__SAMPLE_MAX_AGE_SECONDS` | `int` | `rw` | `600` | Maximum age of a presence reading [s]. A reading also counts this long in the history, and a longer gap interrupts an absence. Set it to more than the time between two readings: an adapter reads once per energy management run (ems.interval). |
+| sample_max_age_seconds | `EOS_PRESENCE__SAMPLE_MAX_AGE_SECONDS` | `int` | `rw` | `90` | Maximum age of a presence reading [s]. A reading also counts this long in the history, and a longer gap interrupts an absence. An adapter reads once per energy management run (ems.interval): with the default EOS then recognizes no absence. To lower the heating during an absence, set it and thermal.presence_max_age_seconds to more than the time between two readings, with a sensor that stays on for longer than that. |
 | zones | `EOS_PRESENCE__ZONES` | `dict[str, akkudoktoreos.prediction.presence.PresenceZoneSettings]` | `rw` | `required` | None |
 :::
 <!-- pyml enable line-length -->
@@ -37,7 +37,7 @@
            "history_days": 56,
            "minimum_support_days": 7,
            "allow_provisional_setback": false,
-           "sample_max_age_seconds": 600,
+           "sample_max_age_seconds": 90,
            "occupancy_hold_seconds": 600,
            "absence_delay_seconds": 1800,
            "local_correction_seconds": 3600,

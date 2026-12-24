@@ -128,13 +128,15 @@ class PresenceCommonSettings(SettingsBaseModel):
     )
     allow_provisional_setback: bool = False
     sample_max_age_seconds: int = Field(
-        default=600,
+        default=90,
         gt=0,
         le=3600,
         strict=True,
         description="Maximum age of a presence reading [s]. A reading also counts this long in the "
-        "history, and a longer gap interrupts an absence. Set it to more than the time between two "
-        "readings: an adapter reads once per energy management run (ems.interval).",
+        "history, and a longer gap interrupts an absence. An adapter reads once per energy "
+        "management run (ems.interval): with the default EOS then recognizes no absence. To lower "
+        "the heating during an absence, set it and thermal.presence_max_age_seconds to more than "
+        "the time between two readings, with a sensor that stays on for longer than that.",
     )
     occupancy_hold_seconds: int = Field(
         default=600,

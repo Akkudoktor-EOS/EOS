@@ -382,7 +382,7 @@
            "history_days": 56,
            "minimum_support_days": 7,
            "allow_provisional_setback": false,
-           "sample_max_age_seconds": 600,
+           "sample_max_age_seconds": 90,
            "occupancy_hold_seconds": 600,
            "absence_delay_seconds": 1800,
            "local_correction_seconds": 3600,
@@ -628,7 +628,7 @@
            "plan_ttl_seconds": 1800,
            "absence_delay_seconds": 1800,
            "measurement_max_age_seconds": 600,
-           "presence_max_age_seconds": 600
+           "presence_max_age_seconds": 90
        },
        "utils": {},
        "weather": {

@@ -426,6 +426,8 @@ class MQTTAdapter(AdapterProvider):
     """Publishes the active solution values and device instructions to an MQTT broker."""
 
     _publisher: Optional[MQTTPublisher] = PrivateAttr(default=None)
+    # Solution keys sent since the start of EOS, to send None once the solution drops one
+    _published_solution_keys: set[str] = PrivateAttr(default_factory=set)
 
     def provider_id(self) -> str:
         """Return the unique identifier for the adapter provider."""
@@ -448,9 +450,15 @@ class MQTTAdapter(AdapterProvider):
     async def _update_data(self) -> None:
         if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
             return
+        solution_values = active_solution_values(self.ems)
+        if solution_values:  # none or outdated: keep the last values
+            # e.g. no PV charge limit any more: the broker would keep the last one
+            dropped = self._published_solution_keys - solution_values.keys()
+            self._published_solution_keys |= solution_values.keys()
+            solution_values.update(dict.fromkeys(sorted(dropped)))
         entities: list[tuple[str, Any, Optional[dict[str, Any]]]] = [
             (f"eos_{key}", value, None)
-            for key, value in active_solution_values(self.ems).items()
+            for key, value in solution_values.items()
             if self._selected(key)
         ]
         entities += [

@@ -357,7 +357,7 @@ class ThermalCommonSettings(SettingsBaseModel):
         ),
     )
     presence_max_age_seconds: int = Field(
-        default=600,
+        default=90,
         gt=0,
         description=(
             "Maximum age of valid presence data [s]. The planning uses the lower of this value "

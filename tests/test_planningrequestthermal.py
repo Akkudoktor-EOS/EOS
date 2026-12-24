@@ -400,13 +400,16 @@ class TestPresenceComfortWeights:
         assert prediction["hp1_presence_comfort_weight"].tolist() == weights
 
     @pytest.mark.asyncio
-    async def test_default_ages_cover_one_reading_per_energy_management_run(
+    @pytest.mark.parametrize("max_age, weight", [(None, 1.0), (600, 0.0)])
+    async def test_readings_once_per_run_lower_the_heating_only_with_higher_ages(
         self,
         config_eos: ConfigEOS,
         thermal_world: dict[str, Any],
         monkeypatch: pytest.MonkeyPatch,
+        max_age: int | None,
+        weight: float,
     ) -> None:
-        """An adapter reads once per run, so two readings are further apart than the interval."""
+        """A sensor that only flashes is mostly read as absent, so the user has to opt in."""
         provider = _real_presence(config_eos, thermal_world, monkeypatch)
         monkeypatch.setattr(type(provider), "measurement", ThermalResolver.measurement)
         spacing = config_eos.ems.interval + 60
@@ -414,8 +417,15 @@ class TestPresenceComfortWeights:
             (NOW.subtract(seconds=spacing * index), 0.0)
             for index in reversed(range(int(8 * 86400 / spacing)))
         ]
-        task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, horizon=5, extra=THERMAL)
-        np.testing.assert_allclose(task.thermal[0].presence_comfort_weight, 0.0, atol=0.01)
+        extra = THERMAL
+        if max_age is not None:
+            extra = {
+                **THERMAL,
+                "presence": {**THERMAL["presence"], "sample_max_age_seconds": max_age},
+                "thermal": {**THERMAL["thermal"], "presence_max_age_seconds": max_age},
+            }
+        task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, horizon=5, extra=extra)
+        np.testing.assert_allclose(task.thermal[0].presence_comfort_weight, weight, atol=0.01)
 
     @pytest.mark.asyncio
     async def test_the_end_of_the_horizon_does_not_set_the_value_of_stored_energy(

@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612241983148441"
+    "version": "v0.4.2.dev2612241992510378"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -20115,8 +20115,8 @@
             "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "Sample Max Age Seconds",
-            "description": "Maximum age of a presence reading [s]. A reading also counts this long in the history, and a longer gap interrupts an absence. Set it to more than the time between two readings: an adapter reads once per energy management run (ems.interval).",
-            "default": 600
+            "description": "Maximum age of a presence reading [s]. A reading also counts this long in the history, and a longer gap interrupts an absence. An adapter reads once per energy management run (ems.interval): with the default EOS then recognizes no absence. To lower the heating during an absence, set it and thermal.presence_max_age_seconds to more than the time between two readings, with a sensor that stays on for longer than that.",
+            "default": 90
           },
           "occupancy_hold_seconds": {
             "type": "integer",
@@ -21560,7 +21560,7 @@
             "exclusiveMinimum": 0.0,
             "title": "Presence Max Age Seconds",
             "description": "Maximum age of valid presence data [s]. The planning uses the lower of this value and presence.sample_max_age_seconds.",
-            "default": 600
+            "default": 90
           }
         },
         "additionalProperties": false,

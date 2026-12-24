@@ -288,16 +288,27 @@ EOS skips the measurement and reports `battery_soc_missing` if it has no other v
 
 ### Example: Presence conversion
 
-A binary sensor cannot be read as a measurement. Convert it to `0` or `1`:
+The adapter reads the sensor once per energy management run and sees only the state of that moment.
+A motion or radar sensor that is on for seconds is therefore mostly read as `0`, and EOS would learn
+that nobody is at home. The first template sensor below keeps a detection for ten minutes
+(`delay_off`); choose more than the time between two runs. A binary sensor cannot be read as a
+measurement, so the second one converts it to `0` or `1`:
 
 <!-- pyml disable line-length -->
 ```yaml
 template:
+  - binary_sensor:
+      - name: "Living Room Presence Held"
+        unique_id: "living_room_presence_held"
+        device_class: occupancy
+        availability: "{{ states('binary_sensor.living_room_presence') in ['on', 'off'] }}"
+        state: "{{ is_state('binary_sensor.living_room_presence', 'on') }}"
+        delay_off: "00:10:00"
   - sensor:
       - name: "Living Room Presence Value"
         unique_id: "living_room_presence_value"
-        availability: "{{ states('binary_sensor.living_room_presence') in ['on', 'off'] }}"
-        state: "{{ 1 if is_state('binary_sensor.living_room_presence', 'on') else 0 }}"
+        availability: "{{ states('binary_sensor.living_room_presence_held') in ['on', 'off'] }}"
+        state: "{{ 1 if is_state('binary_sensor.living_room_presence_held', 'on') else 0 }}"
         state_class: measurement
 ```
 <!-- pyml enable line-length -->
@@ -318,22 +329,25 @@ The presence forecast learns from this sensor through a presence area, which the
   },
   "presence": {
     "provider": "PresenceHistory",
+    "sample_max_age_seconds": 600,
     "zones": {"living_room": {"measurement_key": "living_room_presence"}}
   },
   "thermal": {
+    "presence_max_age_seconds": 600,
     "zones": {"living_room": {"presence_area_id": "living_room"}}
   }
 }
 ```
 
 Once it has seven days of readings (`presence.minimum_support_days`), EOS plans less heating while
-nobody is there. By default the room can cool down to 14 °C.
+the sensor reports nobody. By default the room can cool down to 14 °C;
+`thermal.zones.<id>.absence_minimum_temperature_c` sets a higher limit.
 
-The adapter reads the sensor once per energy management run, and a reading counts for 600 seconds by
-default. If the time between two runs (`ems.interval` plus the duration of a run) is longer, raise
-both `presence.sample_max_age_seconds` (at most 3600) and `thermal.presence_max_age_seconds`. The
-lower one applies: if it is too low, EOS recognizes no absence. An update does not change a value
-you have set, so check it too.
+This needs the two maximum ages of the example. By default a reading counts for 90 seconds, less than
+the time between two runs (`ems.interval` plus the duration of a run): EOS then recognizes no absence
+and plans the full comfort. Set both to more than that time, `presence.sample_max_age_seconds` to at
+most 3600. The lower one applies. Readings stored before count as well, so first check in Home
+Assistant that the sensor stays on while somebody is there.
 
 ## 5. Further processing of EOS data in Home Assistant
 

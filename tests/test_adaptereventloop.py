@@ -546,6 +546,7 @@ class TestMQTTBroker:
         object.__setattr__(adapter, "ems", ems)
         yield adapter
         adapter._publisher = None
+        adapter._published_solution_keys = set()
         if saved is None:
             adapter.__dict__.pop("ems", None)
         else:

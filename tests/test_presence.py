@@ -357,7 +357,7 @@ def test_absence_requires_continuous_valid_delay_and_history_support():
     gap = [
         s
         for s in history
-        if not now - timedelta(minutes=25) <= s.date_time <= now - timedelta(minutes=14)
+        if not now - timedelta(minutes=25) <= s.date_time <= now - timedelta(minutes=20)
     ]
     assert predict(gap, now=now, starts=[now])[0].source == "unknown"  # the chain is broken
     assert predict(history[-40:], now=now, starts=[now])[0].require_comfort  # no history yet
