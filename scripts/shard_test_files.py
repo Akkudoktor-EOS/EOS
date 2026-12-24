@@ -48,7 +48,7 @@ _JUNIT_MODULE = re.compile(r"^tests\.(test_[a-z0-9]+)")
 def list_test_modules(repo_root: Path = REPO_ROOT) -> list[str]:
     """List the pytest modules directly in ``tests/``.
 
-    Subdirectories are not searched; there are none with test modules. The ``test-count``
+    Subdirectories are not searched; there are none with test modules. The ``test-checks``
     job of ``pytest.yml`` fails if pytest collects a test that no shard runs.
 
     Args:

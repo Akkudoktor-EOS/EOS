@@ -137,9 +137,9 @@ test:
 
 # Target to run tests as done by CI on Github (.github/workflows/pytest.yml), one part after
 # the other: the server tests (test-server), the other tests in parallel (test-shard, without
-# splitting them into shards), the Sphinx build (docs-test) and the Docker checks (docker-test).
+# splitting them into shards), the Sphinx build (test-checks) and the Docker checks (docker-test).
 # Every test runs once. The coverage report covers the first two parts, like the test job.
-# The browser tests (browser-test) have their own target test-browser.
+# The browser tests (test-checks) have their own target test-browser.
 # The parallel part starts one pytest-xdist worker per core, but at most TEST_CI_MAX_WORKERS:
 # one worker per core runs out of memory or threads on machines with many cores.
 TEST_CI_MAX_WORKERS ?= 8

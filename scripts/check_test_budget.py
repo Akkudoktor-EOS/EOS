@@ -15,7 +15,7 @@ number in ``scripts/test_budget.json``. They get no further variant. The list is
 shrink: ``--update`` only removes and lowers entries, and a pull request that adds an entry or
 raises a number by hand has to say why.
 
-Check the collected tests, as the ``test-count`` job in CI does::
+Check the collected tests, as the ``test-checks`` job in CI does::
 
     python scripts/check_test_budget.py
 

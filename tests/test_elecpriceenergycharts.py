@@ -42,6 +42,9 @@ def provider(config_eos):
     )
     provider = ElecPriceEnergyCharts()
     provider.highest_orig_datetime = None
+    # Left by another test: the pause after a failed request and the market of the stored prices.
+    provider._request_paused_until = None
+    provider._held_market = provider._requested_market = None
     assert provider.enabled()
     provider._db_reset_state()
     return provider
@@ -281,23 +284,28 @@ class TestElecPriceEnergyCharts:
         assert provider._coverage_resolution_seconds(source) == expected_seconds
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("host_timezone", ["UTC", "Europe/Berlin"])
-    @pytest.mark.parametrize("history_interval_minutes", [15, 60])
-    @pytest.mark.parametrize("recent_source_points", [None, 5])
     @pytest.mark.parametrize(
-        ("now", "last_price", "interval_minutes", "needs_update"),
+        (
+            "now",
+            "last_price",
+            "interval_minutes",
+            "needs_update",
+            "host_timezone",
+            "history_interval_minutes",
+            "recent_source_points",
+        ),
         [
-            ("2026-01-15 13:59:59", "2026-01-15 23:00", 15, True),
-            ("2026-01-15 13:59:59", "2026-01-15 23:45", 15, False),
-            ("2026-01-15 13:59:59", "2026-01-15 23:00", 60, False),
-            ("2026-01-15 14:00:00", "2026-01-16 23:00", 15, True),
-            ("2026-01-15 14:00:00", "2026-01-16 23:45", 15, False),
-            ("2026-01-15 14:00:00", "2026-01-16 23:00", 60, False),
-            ("2026-01-15 14:00:00", "2026-01-15 23:45", 15, True),
-            ("2026-03-28 14:00:00", "2026-03-29 23:45", 15, False),
-            ("2026-03-28 14:00:00", "2026-03-29 23:30", 15, True),
-            ("2026-10-24 14:00:00", "2026-10-25 23:45", 15, False),
-            ("2026-10-24 14:00:00", "2026-10-25 23:30", 15, True),
+            ("2026-01-15 13:59:59", "2026-01-15 23:00", 15, True, "UTC", 60, 5),
+            ("2026-01-15 13:59:59", "2026-01-15 23:45", 15, False, "Europe/Berlin", 60, 5),
+            ("2026-01-15 13:59:59", "2026-01-15 23:00", 60, False, "UTC", 15, 5),
+            ("2026-01-15 14:00:00", "2026-01-16 23:00", 15, True, "Europe/Berlin", 15, 5),
+            ("2026-01-15 14:00:00", "2026-01-16 23:45", 15, False, "UTC", 60, None),
+            ("2026-01-15 14:00:00", "2026-01-16 23:00", 60, False, "Europe/Berlin", 15, None),
+            ("2026-01-15 14:00:00", "2026-01-15 23:45", 15, True, "UTC", 15, None),
+            ("2026-03-28 14:00:00", "2026-03-29 23:45", 15, False, "Europe/Berlin", 60, None),
+            ("2026-03-28 14:00:00", "2026-03-29 23:30", 15, True, "UTC", 60, 5),
+            ("2026-10-24 14:00:00", "2026-10-25 23:45", 15, False, "Europe/Berlin", 60, 5),
+            ("2026-10-24 14:00:00", "2026-10-25 23:30", 15, True, "UTC", 15, 5),
         ],
     )
     async def test_update_data_refreshes_incomplete_published_intervals(
@@ -312,7 +320,13 @@ class TestElecPriceEnergyCharts:
         interval_minutes: int,
         needs_update: bool,
     ) -> None:
-        """Fetch missing source intervals without refreshing an already complete day."""
+        """Fetch missing source intervals without refreshing an already complete day.
+
+        The host zone, the older cadence and the number of recent points are spread over the
+        cases: each of their values occurs with both outcomes.
+
+        Variants: one per publication time, resolution and clock change, the expectation differs.
+        """
         set_other_timezone(host_timezone)
         provider.config.merge_settings_from_dict(
             {"general": {"latitude": 52.52, "longitude": 13.405}}

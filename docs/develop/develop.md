@@ -612,7 +612,7 @@ variants of a test function and the runtime of a case. In short:
 - Do not wait in real time (no `sleep` or wait loops); use synthetic timestamps instead.
 - Remove the tests of behavior that a change replaces, and name them in the pull request.
 
-CI checks the limit for the variants. The `test-count` job fails if a test function has more than
+CI checks the limit for the variants. The `test-checks` job fails if a test function has more than
 eight variants, its docstring does not give the reason in a line `Variants: <reason>`, and it is
 not on the list below. The variants are the tests that pytest collects for the function, so the
 parameters of a fixture and of the class count as well. A reason is that the variants follow the
@@ -642,7 +642,7 @@ With `--base origin/main` the check also prints how many test functions the comm
 add and remove. It warns if they add over 30 more than they remove.
 
 The CI logs of the `test-shard` and `test-server` jobs list their 25 slowest tests
-(`--durations=25`). The Sphinx documentation build and the Docker checks run in their own CI
+(`--durations=25`). The Sphinx documentation build and the Docker checks run in other CI
 jobs. Run them locally with `uv run pytest --finalize -m docs` and
 `uv run pytest --finalize -m docker` (the Docker checks need a running Docker engine).
 
@@ -658,7 +658,7 @@ The documentation test builds with up to four parallel jobs (`sphinx-build -j`),
 with an ambiguous name to another object of the same name than a build with one process.
 
 The generated pages of the EOS API take nearly all of the build time. With `EOS_DOCS_API=0` in the
-environment the build leaves them out. The job `docs-test` of a pull request does so, unless the
+environment the build leaves them out. The job `test-checks` of a pull request does so, unless the
 pull request changes how these pages are generated. On `main` it builds every page. The published
 documentation comes from Read the Docs, always with these pages.
 
@@ -667,17 +667,19 @@ CI runs every test exactly once, spread over several jobs:
 - `test-shard`: the tests that do not start a server, in four shards of about equal runtime, each
   with pytest-xdist on all cores of its runner.
 - `test-server`: the tests with the `eos_server` marker, one after the other.
-- `test-count`: fails if these parts do not add up to the tests of one plain run, if the
-  marker of the server tests is no longer derived from the fixture, or if a test function breaks
-  the limit for its variants (see above).
+- `test-checks`: the short checks one after the other. It fails if these parts do not add up to
+  the tests of one plain run, if the marker of the server tests is no longer derived from the
+  fixture, if a test function breaks the limit for its variants (see above), or if the browser
+  tests or the Sphinx build fail.
+- `docker-test`: the release packaging and the Docker checks.
 - `test`: prints the coverage report of all parts. It is the required check and fails if one of
-  these jobs, `docs-test` or `docker-test` failed.
+  these jobs failed.
 
-`make test-ci` runs the tests of the jobs `test-server`, `test-shard`, `docs-test` and
-`docker-test` locally, with the markers and options of these jobs and one part after the other:
-the server tests, the other tests with pytest-xdist (not split into shards), the Sphinx build and
-the Docker checks. It prints the coverage report of the first two parts and stops at the first
-part that fails. The browser tests of the `browser-test` job have their own target,
+`make test-ci` runs the tests of the jobs `test-server`, `test-shard` and `docker-test` and the
+Sphinx build of `test-checks` locally, with the markers and options of these jobs and one part
+after the other: the server tests, the other tests with pytest-xdist (not split into shards), the
+Sphinx build and the Docker checks. It prints the coverage report of the first two parts and stops
+at the first part that fails. The browser tests of `test-checks` have their own target,
 `make test-browser`.
 
 The parallel part of `make test-ci` starts one worker per core, but at most eight. Without the
