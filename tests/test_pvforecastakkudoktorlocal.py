@@ -1801,6 +1801,42 @@ class TestMissingIrradiance:
             raw["ac_power"][future].sum(), rel=0.005
         )
 
+        # The snow feedback skips the same hours.
+        pv_window = await pvforecast_instance._pv_measurement_window()
+        observations, _ = await pvforecast_instance._snow_observations(calibrated, pv_window)
+        hours = {calibrated.index[first].hour for first, _, _ in observations}
+        assert hours == set(range(24)) - set(range(9, 15))
+
+    @pytest.mark.asyncio
+    async def test_outage_of_partly_known_days_is_excluded(self, pvforecast_instance):
+        """The little energy of the known hours does not make an outage a low-yield day."""
+        pvforecast_instance.config.pvforecast.akkudoktor = PVForecastAkkudoktorLocalCommonSettings(
+            calibration_enabled=True,
+            calibration_days=7,
+            calibration_reference_days=14,
+            calibration_azimuth_bin_degrees=0,
+        )
+        data = synthetic_openmeteo()
+        await _feed_measurements_with_recent_outage(
+            pvforecast_instance,
+            await pvforecast_instance._forecast_frame(data, calibrate=False),
+            healthy_bias=0.8,
+            outage_bias=0.2,
+            outage_days=5,
+            key="pv_undetectable_outage_emr",
+        )
+        block = data["minutely_15"]
+        for variable in self.IRRADIANCE:
+            block[variable] = [
+                None if stamp > "2025-06-10" and "04:30" < stamp[11:] <= "16:00" else value
+                for stamp, value in zip(block["time"], block[variable])
+            ]
+        frame = await pvforecast_instance._forecast_frame(data, calibrate=False)
+
+        calibration = await _fit(pvforecast_instance, frame)
+        assert calibration is not None
+        assert calibration[0] == pytest.approx(0.8, abs=0.01)
+
     @pytest.mark.asyncio
     async def test_calibration_of_a_partly_known_day(self, pvforecast_instance):
         """The known hours get the factors of their azimuth, not the one of the whole day."""

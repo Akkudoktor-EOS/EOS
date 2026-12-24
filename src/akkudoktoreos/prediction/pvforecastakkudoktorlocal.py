@@ -1520,6 +1520,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             # still drag the factor down.
             snow_possible = any_row("snow_possible")
 
+        irradiance_unknown = any_row("irradiance_unknown")
+
         # Only fit where the model says something meaningful is being produced. Dawn and
         # dusk intervals otherwise dominate the ratio with noise.
         floor_kwh = max(
@@ -1532,7 +1534,7 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             & np.isfinite(azimuth)
             & (modelled_kwh > floor_kwh)
             & (measured_kwh >= 0.0)
-            & ~any_row("irradiance_unknown")
+            & ~irradiance_unknown
         )
         if snow_possible.any():
             excluded = int((usable & snow_possible).sum())
@@ -1592,9 +1594,14 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 # outliers cannot dominate it as a maximum would.
                 reference_ratio = float(reference_candidates["ratio"].quantile(0.75))
                 outage_limit = reference_ratio * settings.calibration_outage_threshold
-                outage_days = pd.DatetimeIndex(
-                    reference_candidates.index[reference_candidates["ratio"] < outage_limit]
-                )
+                # A day with unknown irradiance can have little energy in its known hours
+                # without being a low-yield day. It does not serve as a reference, but must
+                # not hide an outage either.
+                judged = daily[
+                    daily.index.isin(reference_candidates.index)
+                    | daily.index.isin(local_days[irradiance_unknown])
+                ]
+                outage_days = pd.DatetimeIndex(judged.index[judged["ratio"] < outage_limit])
 
                 # A cloudy day inside a known low-production block can accidentally
                 # resemble a healthy ratio because both numerator and denominator are
@@ -2041,6 +2048,20 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
         with np.errstate(divide="ignore", invalid="ignore"):
             scale = np.where(raw_ac > 0.0, calibrated_ac / raw_ac, 1.0)
         clear_ac = plane_ac * scale[np.newaxis, :]
+
+        irradiance_unknown = frame["irradiance_unknown"].to_numpy(dtype=bool)
+        if irradiance_unknown.any():
+            # Sunshine lets the snow slide off below 0 °C as well. Assume the mean of the
+            # known days at the same time of day instead of darkness.
+            index = pd.DatetimeIndex(frame.index)
+            poa_known = pd.DataFrame(plane_poa.T)
+            poa_known.loc[irradiance_unknown] = np.nan
+            poa_mean = poa_known.groupby(index.hour * 60 + index.minute).transform("mean")
+            plane_poa = np.where(
+                irradiance_unknown,
+                np.maximum(plane_poa, poa_mean.fillna(0.0).to_numpy(dtype=float).T),
+                plane_poa,
+            )
 
         observations, _ = await self._snow_observations(frame, pv_window, meter_grid)
         coverage, corrections = self._simulate_snow_coverage(

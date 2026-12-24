@@ -1035,7 +1035,8 @@ Intervals for which Open-Meteo lacks irradiance data are skipped too, here and i
 snow feedback below. Gaps of up to an hour are interpolated and stay in use.
 On a forecast day with such a longer gap, the known hours are corrected with the factors of their
 azimuth only, because the energy of the whole day is not known.
-Probable outage or curtailment days are excluded by default. Without sufficient
+Probable outage or curtailment days are excluded by default, also if such a gap leaves only
+a few known hours of the day. Without sufficient
 usable measurements the uncalibrated physical model is used.
 
 ##### Snow on the modules
@@ -1073,7 +1074,8 @@ of the past hours:
 
 Intervals with possible snow are excluded from the calibration fit, so snow is
 never learned as a permanent model loss. Meter jumps larger than the plant can
-produce are ignored.
+produce are ignored. For hours without irradiance data the snow model assumes the mean
+irradiance of the other days at the same time of day, or darkness if none is known.
 
 ```json
 {

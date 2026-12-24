@@ -23,6 +23,7 @@ import pytest_asyncio
 from akkudoktoreos.core.coreabc import get_ems, get_measurement
 from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
 from akkudoktoreos.prediction.pvforecastakkudoktorlocal import (
+    IRRADIANCE_VARIABLES,
     PVForecastAkkudoktorLocal,
     PVForecastAkkudoktorLocalCommonSettings,
 )
@@ -592,6 +593,30 @@ async def test_feedback_skips_unknown_irradiance(snow_instance):
 
     assert reference["snow_coverage"].max() > 0.5
     pd.testing.assert_series_equal(feedback["snow_coverage"], reference["snow_coverage"])
+
+
+@pytest.mark.asyncio
+async def test_snow_slides_during_unknown_irradiance(snow_instance):
+    """Below 0 degC the snow needs sunshine to slide; a gap in the weather data is no night."""
+    fixture = load_fixture()
+    weather = with_injected_snowfall(fixture, "2026-02-22 06:00", 3, "2026-02-24 00:00")
+    hourly = weather["hourly"]
+    hourly["temperature_2m"] = [-1.0] * len(hourly["time"])
+    gap = copy.deepcopy(weather)
+    for position, stamp in enumerate(hourly["time"]):
+        if "2026-02-22T09:00" < stamp <= "2026-02-22T15:00":
+            for variable in IRRADIANCE_VARIABLES:
+                gap["hourly"][variable][position] = None
+
+    evening = pd.Timestamp("2026-02-22 18:00", tz=TIMEZONE)
+    coverage = [
+        (await run_at(snow_instance, "2026-02-23 06:00", None, fixture, weather=data))[
+            "snow_coverage"
+        ][evening]
+        for data in (weather, gap)
+    ]
+    assert coverage[0] < 0.7
+    assert coverage[1] == pytest.approx(coverage[0], abs=0.1)
 
 
 @pytest.mark.asyncio
