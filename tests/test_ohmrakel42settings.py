@@ -114,7 +114,7 @@ def test_search_settings() -> None:
 class TestPenalties:
     """The prices of the objective are checked before a run uses them."""
 
-    @pytest.mark.parametrize("price", [-10, float("nan"), float("inf"), "-1", "abc"])
+    @pytest.mark.parametrize("price", [-10, float("nan"), float("inf"), "-1", "abc", pytest.param(10**400, id="huge")])
     def test_an_invalid_price_is_rejected(self, price: Any) -> None:
         with pytest.raises(ValidationError, match="penalties.ev_soc_miss"):
             OptimizationCommonSettings(penalties={"ev_soc_miss": price})
@@ -127,7 +127,8 @@ class TestPenalties:
         monkeypatch.setattr(optimization, "_unknown_penalties", set())
         messages: list[str] = []
         handler = logger.add(messages.append, level="WARNING", format="{message}")
-        for penalties in ({"ev_soc_mis": 5}, {"ev_soc_mis": 5, "reserve": 1}):
+        sent: list[dict[str, float | int | str]] = [{"ev_soc_mis": 5}, {"ev_soc_mis": 5, "reserve": 1}]
+        for penalties in sent:
             assert OptimizationCommonSettings(penalties=penalties).penalties == penalties
         logger.remove(handler)
         assert len(messages) == 2

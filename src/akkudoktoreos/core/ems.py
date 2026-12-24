@@ -503,7 +503,7 @@ class EnergyManagement(
                 logger.warning(
                     "The thermal plan is valid for {} s, but the next run starts after {:g} s at "
                     "the earliest. Set thermal.plan_ttl_seconds higher than ems.interval plus the "
-                    "duration of a run.",
+                    "duration of two runs.",
                     ttl_seconds,
                     self.config.ems.interval,
                 )

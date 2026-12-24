@@ -287,15 +287,17 @@ def convert_client_value(
     if not group and isinstance(value, dict):
         devices = convert_client_devices(value, current, True, direct_marketing=direct_marketing)
         return path, devices, None
-    if len(keys) == 2 and group in FORMER_FIELDS:
+    if len(keys) in (2, 3) and group in FORMER_FIELDS:
+        items = value if len(keys) == 2 else {keys[2]: value}
         devices = convert_client_devices(
-            {group: value}, current, True, direct_marketing=direct_marketing
+            {group: items}, current, True, direct_marketing=direct_marketing
         )
-        if devices[group] is value:
+        if devices[group] is items:
             return path, value, None
         grid = devices.get("grid_connection")
         limit = grid.get("import_limit_w") if isinstance(grid, dict) else None
-        return path, devices[group], limit
+        converted = devices[group] if len(keys) == 2 else devices[group][keys[2]]
+        return path, converted, limit
     if len(keys) != 4 or group not in FORMER_FIELDS:
         return path, value, None
     device_id, field = keys[2:]

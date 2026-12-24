@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612240261964965"
+    "version": "v0.4.2.dev2612240355558557"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -15976,7 +15976,7 @@
           },
           "solution": {
             "$ref": "#/components/schemas/PydanticDateTimeDataFrame",
-            "description": "Datetime data frame with time series solution data per optimization interval. The first interval holds only the energy from the start of the run on: - load_energy_wh: Load of all energy consumers in wh - grid_feedin_energy_wh: Energy fed into the grid in wh - grid_consumption_energy_wh: Energy drawn from the grid in wh - costs_amt: Costs in money amount - revenue_amt: Revenue in money amount - losses_energy_wh: Energy losses in wh - <device-id>_<mode>_op_mode: 1 if the operation mode of the device is active, else 0 - <device-id>_<mode>_op_factor: Operation mode factor of the active mode, else 0 - <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity at the start of the interval - <device-id>_energy_wh: Energy consumption (positive) of an electric vehicle or home appliance in wh - genetic_...: Controls of the first devices in the form of the former optimizer."
+            "description": "Datetime data frame with time series solution data per optimization interval. The first interval holds only the energy from the start of the run on: - load_energy_wh: Load of all energy consumers in wh - grid_feedin_energy_wh: Energy fed into the grid in wh - grid_consumption_energy_wh: Energy drawn from the grid in wh - costs_amt: Costs in money amount - revenue_amt: Revenue in money amount - losses_energy_wh: Energy losses in wh - <device-id>_<mode>_op_mode: 1 if the operation mode of the device is active, else 0 - <device-id>_<mode>_op_factor: Operation mode factor of the active mode, else 0 - <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as factor of total capacity at the start of the interval - <device-id>_pv_charge_limit_w: Limit of the PV charging power of a battery in w, only if its adapter can apply it - <device-id>_energy_wh: Energy consumption (positive) of an electric vehicle or home appliance in wh - genetic_...: Controls of the first devices in the form of the former optimizer."
           }
         },
         "type": "object",
@@ -21469,7 +21469,7 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Plan Ttl Seconds",
-            "description": "Validity of the thermal plan from the start of a run in seconds. Must be longer than 'ems.interval' plus the duration of a run; otherwise no valid thermal plan is left before the next run.",
+            "description": "Validity of the thermal plan from the start of a run in seconds. Must be longer than 'ems.interval' plus the duration of two runs, as the next plan is there at the end of the next run; otherwise there is no valid thermal plan for a part of the time.",
             "default": 1800
           },
           "absence_delay_seconds": {

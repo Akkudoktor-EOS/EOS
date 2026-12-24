@@ -401,6 +401,21 @@ class TestDefaultsAndValidation:
         settings = make_settings(min_charge_power_w=6000.0)
         assert settings.profile_adjustment.max_charge_power_w is None
 
+    @pytest.mark.parametrize("value", [-0.5, float("nan"), float("inf")])
+    def test_storage_cost_must_be_finite_and_not_negative(self, value):
+        """A negative cost would reward every use of the battery."""
+        with pytest.raises(ValidationError, match="levelized_cost_of_storage_amt_kwh"):
+            BatteriesCommonSettings(device_id="bat", levelized_cost_of_storage_amt_kwh=value)
+
+    def test_minimum_charge_power_must_be_finite(self):
+        with pytest.raises(ValidationError, match="min_charge_power_w"):
+            BatteriesCommonSettings(device_id="bat", min_charge_power_w=float("inf"))
+
+    @pytest.mark.parametrize("rates", [[float("nan"), 0.5], [[0.0, 0.5], [0.5, 1.0]], "[nan, 1]"])
+    def test_charge_rates_must_be_a_finite_list(self, rates):
+        with pytest.raises(ValidationError, match="one-dimensional list of finite values"):
+            BatteriesCommonSettings(device_id="bat", charge_rates=rates)
+
 
 class TestJsonSchema:
     """Tests for the schema of configuration fields and computed fields."""
@@ -1748,21 +1763,6 @@ class TestStoragePowerCurves:
             capacity_wh=10000, charge_limit_w=3000.0, charge_rates=[0.1], min_charge_power_w=1400.0
         )
         assert storage_params(settings).charge_rates == (0.0,)
-
-    @pytest.mark.parametrize("value", [-0.5, float("nan"), float("inf")])
-    def test_storage_cost_must_be_finite_and_not_negative(self, value):
-        """A negative cost would reward every use of the battery."""
-        with pytest.raises(ValidationError, match="levelized_cost_of_storage_amt_kwh"):
-            BatteriesCommonSettings(device_id="bat", levelized_cost_of_storage_amt_kwh=value)
-
-    def test_minimum_charge_power_must_be_finite(self):
-        with pytest.raises(ValidationError, match="min_charge_power_w"):
-            BatteriesCommonSettings(device_id="bat", min_charge_power_w=float("inf"))
-
-    @pytest.mark.parametrize("rates", [[float("nan"), 0.5], [[0.0, 0.5], [0.5, 1.0]], "[nan, 1]"])
-    def test_charge_rates_must_be_a_finite_list(self, rates):
-        with pytest.raises(ValidationError, match="one-dimensional list of finite values"):
-            BatteriesCommonSettings(device_id="bat", charge_rates=rates)
 
     def test_snapshot_without_profile_converts_without_tables(self, broken_profile_loader):
         """A snapshot resolved without profile is converted as is: no load, no abort."""

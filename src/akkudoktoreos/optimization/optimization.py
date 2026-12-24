@@ -305,8 +305,10 @@ class OptimizationCommonSettings(SettingsBaseModel):
                 continue
             try:
                 number = float(price)
-            except ValueError as exc:
-                raise ValueError(f"penalties.{name} must be a number, got {price!r}.") from exc
+            except (ValueError, OverflowError) as exc:
+                raise ValueError(
+                    f"penalties.{name} must be a finite number, got {price!r}."
+                ) from exc
             if not math.isfinite(number) or number < 0:
                 raise ValueError(f"penalties.{name} must be finite and at least 0, got {price!r}.")
             prices[name] = number if isinstance(price, str) else price
@@ -441,6 +443,8 @@ class OptimizationSolution(PydanticBaseModel):
                 "- <device-id>_<mode>_op_factor: Operation mode factor of the active mode, else 0 "
                 "- <device-id>_soc_factor: State of charge of a battery/ electric vehicle device as "
                 "factor of total capacity at the start of the interval "
+                "- <device-id>_pv_charge_limit_w: Limit of the PV charging power of a battery in w, "
+                "only if its adapter can apply it "
                 "- <device-id>_energy_wh: Energy consumption (positive) of an electric vehicle or "
                 "home appliance in wh "
                 "- genetic_...: Controls of the first devices in the form of the former optimizer."

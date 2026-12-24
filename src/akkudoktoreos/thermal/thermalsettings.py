@@ -310,8 +310,8 @@ class ThermalCommonSettings(SettingsBaseModel):
         gt=0,
         description=(
             "Validity of the thermal plan from the start of a run in seconds. Must be longer than "
-            "'ems.interval' plus the duration of a run; otherwise no valid thermal plan is left "
-            "before the next run."
+            "'ems.interval' plus the duration of two runs, as the next plan is there at the end of "
+            "the next run; otherwise there is no valid thermal plan for a part of the time."
         ),
     )
     absence_delay_seconds: int = Field(

@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import pandas as pd
 import pendulum
@@ -346,6 +346,23 @@ class TestPydanticModelNestedValueMixin:
             user_instance.set_nested_value(
                 "addresses/0/city", 1234
             )  # city should be a string, not an integer
+
+    def test_a_member_of_a_dictionary_is_accepted_like_the_whole_dictionary(self) -> None:
+        """The first type of a union or a model as member does not limit what is accepted."""
+
+        class Prices(PydanticBaseModel):
+            by_name: dict[str, Union[float, int, str]] = {}
+            by_city: dict[str, Address] = {}
+
+        by_path, whole = Prices(), Prices()
+        for field, member in (("by_name", 8), ("by_name", "7.5"), ("by_city", {"city": "Rome"})):
+            by_path.set_nested_value(f"{field}/a", member)
+            whole.set_nested_value(field, {"a": member})
+            assert by_path.model_dump() == whole.model_dump()
+        for refused in ({"city": 5}, None):
+            with pytest.raises(ValueError, match="by_city"):
+                by_path.set_nested_value("by_city/a", refused)
+        assert by_path.model_dump() == whole.model_dump()
 
     def test_set_nested_value_with_model_initialization(self):
         """Test setting a value in a model that should initialize a missing model."""
