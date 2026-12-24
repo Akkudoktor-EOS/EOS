@@ -279,11 +279,11 @@ def list_reports(output: Path | None) -> list[ReportSummary]:
             continue
         try:
             summary = ReportSummary.model_validate_json(load_report(output, identifier))
-        except (FileNotFoundError, ValidationError):
+            summary.timestamp = to_datetime(summary.timestamp, in_timezone="UTC")
+        except (FileNotFoundError, ValidationError, OverflowError):
             # Rotation or a damaged report should not hide the others.
             continue
         if summary.report_id == identifier:
-            summary.timestamp = to_datetime(summary.timestamp, in_timezone="UTC")
             reports.append(summary)
     return sorted(reports, key=lambda report: report.timestamp, reverse=True)
 

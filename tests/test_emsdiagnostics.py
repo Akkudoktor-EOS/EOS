@@ -865,7 +865,12 @@ class TestReportApi:
             path = report_dir / f"{item['report_id']}.json"
             path.write_text(json.dumps({**item, "config": PRIVATE_DETAIL}))
         (report_dir / f"{UUID(int=2)}.json").write_text("broken")
-        (report_dir / f"{UUID(int=3)}.json").symlink_to(path)
+        linked = {"report_id": str(UUID(int=3)), "timestamp": newest["timestamp"]}
+        target = report_dir.parent / "outside.json"
+        target.write_text(json.dumps(linked))
+        (report_dir / f"{linked['report_id']}.json").symlink_to(target)
+        overflow = {"report_id": str(UUID(int=4)), "timestamp": "9999-12-31T23:59:59-01:00"}
+        (report_dir / f"{overflow['report_id']}.json").write_text(json.dumps(overflow))
 
         response = sut.get(url)
 

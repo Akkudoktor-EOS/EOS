@@ -2551,10 +2551,10 @@ def fastapi_energy_management_thermal_plan_get() -> list[ThermalPlan]:
 
 
 @app.get("/v1/energy-management/reports", tags=["energy-management"])
-def fastapi_energy_management_reports_get(response: Response) -> list[ReportSummary]:
+async def fastapi_energy_management_reports_get(response: Response) -> list[ReportSummary]:
     """List retained EMS failure reports by UTC timestamp, newest first."""
     response.headers["Cache-Control"] = "no-store"
-    return list_reports(get_config().general.data_output_path)
+    return await asyncio.to_thread(list_reports, get_config().general.data_output_path)
 
 
 @app.get("/v1/energy-management/reports/{report_id}", tags=["energy-management"])
