@@ -172,7 +172,8 @@ def idle_standby_wh(
     """Return the standby demand of the inverters that are idle in a slot without PV [Wh].
 
     An inverter is idle without a battery, and while its battery neither discharged nor is to be
-    charged from the grid. ``left_out`` is an inverter that does not count, -1 for none.
+    charged from the grid. An inverter whose planned charge comes to nothing, e.g. of a full
+    battery, does not count here. ``left_out`` is an inverter that does not count, -1 for none.
     """
     standby_wh = 0.0
     for inverter in range(i_fields.shape[0]):
