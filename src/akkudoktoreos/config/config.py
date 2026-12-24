@@ -1826,15 +1826,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         for key in keys[:-1]:
             node = node.setdefault(key, {})
         node[keys[-1]] = setting
-        current_value = super().get_nested_value(path)
-        full_path = tuple(path.strip("/").split("/"))
-        groups = _replaced_groups(current_value, full_path)
-        if (
-            len(full_path) > 1
-            and isinstance(current_value, SettingsBaseModel)
-            and isinstance(super().get_nested_value("/".join(full_path[:-1])), dict)
-        ):
-            groups.add(full_path)  # A device is replaced as a whole, like in its group
+        groups = _replaced_groups(super().get_nested_value(path), tuple(path.strip("/").split("/")))
         groups.discard(_IMPORT_LIMIT)  # None does not replace the limit of an inverter
         if _INVERTERS in ConfigEOS._runtime_groups | groups and _has_import_limit(runtime_setting):
             groups.add(_IMPORT_LIMIT)  # Set with or after the inverters: replaces their former one

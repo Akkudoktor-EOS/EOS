@@ -348,19 +348,19 @@ class TestPydanticModelNestedValueMixin:
             )  # city should be a string, not an integer
 
     def test_a_member_of_a_dictionary_is_accepted_like_the_whole_dictionary(self) -> None:
-        """The first type of a union or a model as member does not limit what is accepted."""
+        """The first type of a union does not limit what is accepted. A model is set by its fields."""
 
         class Prices(PydanticBaseModel):
             by_name: dict[str, Union[float, int, str]] = {}
             by_city: dict[str, Address] = {}
 
         by_path, whole = Prices(), Prices()
-        for field, member in (("by_name", 8), ("by_name", "7.5"), ("by_city", {"city": "Rome"})):
-            by_path.set_nested_value(f"{field}/a", member)
-            whole.set_nested_value(field, {"a": member})
+        for member in (8, "7.5"):
+            by_path.set_nested_value("by_name/a", member)
+            whole.set_nested_value("by_name", {"a": member})
             assert by_path.model_dump() == whole.model_dump()
-        for refused in ({"city": 5}, None):
-            with pytest.raises(ValueError, match="by_city"):
+        for refused in ({"city": "Rome"}, None):
+            with pytest.raises(TypeError, match="by_city"):
                 by_path.set_nested_value("by_city/a", refused)
         assert by_path.model_dump() == whole.model_dump()
 

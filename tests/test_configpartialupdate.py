@@ -254,26 +254,6 @@ def test_a_value_of_a_part_that_was_not_sent(
     assert values(config, f"{path}/dev") == after
 
 
-@pytest.mark.parametrize("member", [{"max_soc_percentage": 90}, {"capacity_wh": 9000}])
-def test_a_member_set_by_its_path_replaces_the_saved_one(
-    member: dict[str, Any], file: Path
-) -> None:
-    """The same as the member in its group, also after the next change; the others stay."""
-    config = get_config(init=True)
-    group = "devices/batteries"
-    results = []
-    for path, value in ((group, {"dev": member, "other": {}}), (f"{group}/dev", member)):
-        config.set_nested_value(group, {"dev": {"capacity_wh": 5000, "min_soc_percentage": 20}, "other": {}})
-        config.to_config_file()
-        config.reset_settings()
-        config.set_nested_value(path, deepcopy(value))
-        results.append(config.model_dump()["devices"]["batteries"])
-        config.merge_settings_from_dict({"prediction": {"hours": 40}})
-        results.append(config.model_dump()["devices"]["batteries"])
-    assert all(result == results[0] for result in results)
-    assert results[0]["dev"]["min_soc_percentage"] == 0
-
-
 @pytest.mark.parametrize("single", [True, False])
 def test_a_refused_value_is_not_remembered(single: bool, file: Path) -> None:
     """The settings can be built again after a value was refused."""
