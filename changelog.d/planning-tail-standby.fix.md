@@ -1,4 +1,5 @@
 **Standby of idle inverters and the grid import limit.** A battery with
 `adapter_supports_peak_shaving` kept the import at the limit before the standby of idle inverters
 was added at night, so the plan exceeded it by a few watts and avoided this with needless
-discharging or slower charging. The standby now takes its part of the limit.
+discharging or slower charging. The standby now takes its part of the limit, also with several
+such batteries and with a load just below the limit.

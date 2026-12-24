@@ -822,17 +822,18 @@ class TestTemperaturesWithoutRating:
 class TestExpectedElectricPower:
     """The heat pump goes on after the horizon; the energy left in the battery supplies it."""
 
-    def test_the_reference_heat_sets_the_power(self) -> None:
+    def test_the_expected_heat_sets_the_power(self) -> None:
         unit = device("direct", OPERATING_PROFILE, outdoor=np.zeros(SLOTS))
-        held = expected_electric_w(replace(unit, reference_heat_w=3000.0))
-        idle = expected_electric_w(replace(unit, reference_heat_w=-1.0))
+        held = expected_electric_w(replace(unit, expected_heat_w=3000.0))
+        idle = expected_electric_w(replace(unit, expected_heat_w=-1.0))
         assert idle == pytest.approx(float(np.mean(unit.arrays()[thm.D_FIXED_W])))
         assert held - idle == pytest.approx(1000.0 + unit.running_auxiliary_power_w)
 
     def test_without_a_slot_to_run_only_the_fixed_power_remains(self) -> None:
         unit = device("direct", OPERATING_PROFILE)
         barred = replace(unit, blocked=np.ones(SLOTS, dtype=bool))
-        assert expected_electric_w(barred) == pytest.approx(float(np.mean(unit.arrays()[thm.D_FIXED_W])))
+        fixed_w = float(np.mean(unit.arrays()[thm.D_FIXED_W]))
+        assert expected_electric_w(barred) == pytest.approx(fixed_w)
 
     def test_the_plan_keeps_energy_for_the_heat_pump(self) -> None:
         """The last four hours are cheap, the time after them is not."""

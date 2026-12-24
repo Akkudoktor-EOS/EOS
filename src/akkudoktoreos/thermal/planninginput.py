@@ -151,7 +151,7 @@ def build_thermal_device(
     defrost: Optional[HeatPumpDefrostSettings] = None,
     assumed_thermal_load_fraction: float = 1.0,
     protection_min_c: npt.ArrayLike | None = DEFAULT_ABSENCE_MINIMUM_C,
-    reference_room_c: Optional[float] = None,
+    reference_room_c: Optional[npt.ArrayLike] = None,
     allow_clamped_rating: bool = False,
     max_electric_power_w: Optional[float] = None,
     under_weight: Optional[np.ndarray] = None,
@@ -188,8 +188,9 @@ def build_thermal_device(
             performance of the fixed path is evaluated (as the planning of the source did).
         protection_min_c: Protection temperature in °C, supplied as a scalar or one value per
             slot and capped at the operating band's lower bound. None disables this penalty.
-        reference_room_c: Room temperature of the reference state of the end value of the heat;
-            default the target temperature of the last band.
+        reference_room_c: Room temperature of the reference state, one value or one per slot;
+            default the target temperature of the last band. The last slot counts for the end
+            value of the heat, the mean of the last 24 hours for the heat after the horizon.
         allow_clamped_rating: Use the clamped value of a rating outside the support of the map
             instead of rejecting it.
         max_electric_power_w: Electric power the heat source may draw [W]: compressor plus
@@ -376,11 +377,17 @@ def build_thermal_device(
     # temperature of the last 24 hours.
     last = max(slots - int(round(86400.0 / slot_seconds)), 0)
     mean_outdoor = float(np.mean(outdoor[last:]))
-    reference_room = (
-        comfort_bands[-1].target_temperature_c if reference_room_c is None else reference_room_c
+    reference_room = _per_slot(
+        comfort_bands[-1].target_temperature_c if reference_room_c is None else reference_room_c,
+        slots,
+        "reference_room_c",
     )
     reference_state, reference_heat = steady_reference(
-        dyn_a[-1], dyn_b[-1], dyn_e[-1], mean_outdoor, float(reference_room)
+        dyn_a[-1], dyn_b[-1], dyn_e[-1], mean_outdoor, float(reference_room[-1])
+    )
+    # The time after the horizon has every hour of the day, not only the last one.
+    _, expected_heat = steady_reference(
+        dyn_a[-1], dyn_b[-1], dyn_e[-1], mean_outdoor, float(np.mean(reference_room[last:]))
     )
     return ThermalParams(
         name=name,
@@ -405,6 +412,7 @@ def build_thermal_device(
         capacity_wh_per_k=distribution_capacities_j_per_k(building, distribution) / 3600.0,
         reference_temperature_c=reference_state,
         reference_heat_w=reference_heat,
+        expected_heat_w=expected_heat,
         max_electric_power_w=math.inf if max_electric_power_w is None else max_electric_power_w,
         under_weight=under_weight,
         defrost_rate_per_hour=rates,

@@ -162,34 +162,25 @@ def discharge_to_ac(
 
 @njit
 def idle_standby_wh(
-    s_fields: np.ndarray,
     i_fields: np.ndarray,
     grid_factor: np.ndarray,
     discharged_raw: np.ndarray,
-    discharge_limit: np.ndarray,
     slot_h: float,
     scale: float,
-    before_shaving: bool,
+    left_out: int,
 ) -> float:
-    """Return the standby demand of the inverters that stay idle in a slot without PV [Wh].
+    """Return the standby demand of the inverters that are idle in a slot without PV [Wh].
 
-    Only what is certain counts: an inverter without a battery, and one whose battery neither
-    discharged nor is to be charged from the grid. ``discharge_limit`` is the discharge ceiling
-    per battery in this slot. ``before_shaving`` leaves out the held batteries that shave
-    peaks, as they may still discharge.
+    An inverter is idle without a battery, and while its battery neither discharged nor is to be
+    charged from the grid. ``left_out`` is an inverter that does not count, -1 for none.
     """
     standby_wh = 0.0
     for inverter in range(i_fields.shape[0]):
         battery = int(i_fields[inverter, inv.F_BATTERY])
-        if battery >= 0:
-            if grid_factor[inverter] > 0.0 or discharged_raw[battery] > 0.0:
-                continue
-            if (
-                before_shaving
-                and s_fields[battery, sto.F_PEAK_SHAVING] != 0.0
-                and discharge_limit[battery] <= 0.0
-            ):
-                continue
+        if inverter == left_out or (
+            battery >= 0 and (grid_factor[inverter] > 0.0 or discharged_raw[battery] > 0.0)
+        ):
+            continue
         standby_wh += i_fields[inverter, inv.F_STANDBY_POWER_W] * slot_h * scale
     return standby_wh
 
@@ -206,10 +197,12 @@ def shave_peak(
     curve_x: np.ndarray,
     curve_y: np.ndarray,
     plan_discharge_limit: np.ndarray,
+    grid_factor: np.ndarray,
     spare: np.ndarray,
     slot: int,
     import_wh: float,
     import_cap: float,
+    count_standby: bool,
     slot_h: float,
     scale: float,
     floor_wh: np.ndarray,
@@ -217,7 +210,9 @@ def shave_peak(
     """Discharge the held batteries that shave peaks to cover the import above the limit.
 
     Without a limit ``import_cap`` is NaN, and every comparison with it is false. ``floor_wh``
-    is the discharge floor per storage in this slot.
+    is the discharge floor per storage in this slot. ``count_standby``: the standby of the idle
+    inverters is added to the import later (no PV), so it takes its part of the limit. A battery
+    that discharges ends the standby of its own inverter.
 
     Returns:
         ``(import_wh, losses_wh)``: the import that is left and the losses.
@@ -230,10 +225,21 @@ def shave_peak(
             or s_fields[battery, sto.F_PEAK_SHAVING] == 0.0
             or plan_discharge_limit[battery, slot] > 0.0
             or spare[inverter] <= 0.0
-            or not import_wh > import_cap
         ):
             continue
-        excess = import_wh - import_cap
+        target_wh = import_cap
+        if count_standby:
+            target_wh -= idle_standby_wh(
+                i_fields, grid_factor, discharged_raw, slot_h, scale, inverter
+            )
+            if import_wh <= target_wh:  # held, it adds the standby of its own inverter
+                target_wh = import_cap - idle_standby_wh(
+                    i_fields, grid_factor, discharged_raw, slot_h, scale, -1
+                )
+            target_wh = max(target_wh, 0.0)
+        if not import_wh > target_wh:
+            continue
+        excess = import_wh - target_wh
         delivered, losses = discharge_to_ac(
             s_fields,
             s_tables,
@@ -253,7 +259,7 @@ def shave_peak(
         )
         discharged_ac[battery] += delivered
         if delivered >= excess * (1.0 - 1e-12):
-            import_wh = import_cap  # no rounding residue above the limit
+            import_wh = target_wh  # no rounding residue above the limit
         else:
             import_wh = import_wh - delivered
         spare[inverter] = max(spare[inverter] - delivered, 0.0)
@@ -516,20 +522,6 @@ def run_plan(
         # it stays an excess with its penalty.
         import_cap = import_limit_w * slot_h * scale
         limited = not math.isnan(import_cap)
-        # The standby of idle inverters is import, too (below); it takes its part of the limit.
-        shave_cap = import_cap
-        if limited and generation == 0.0:
-            shave_cap -= idle_standby_wh(
-                s_fields,
-                i_fields,
-                grid_factor,
-                discharged_raw,
-                plan_discharge_limit[:, slot],
-                slot_h,
-                scale,
-                True,
-            )
-            shave_cap = max(shave_cap, 0.0)
         remaining_load, losses = shave_peak(
             s_fields,
             s_tables,
@@ -541,10 +533,12 @@ def run_plan(
             curve_x,
             curve_y,
             plan_discharge_limit,
+            grid_factor,
             spare,
             slot,
             remaining_load,
-            shave_cap,
+            import_cap,
+            limited and generation == 0.0,
             slot_h,
             scale,
             floor_wh,
@@ -665,14 +659,7 @@ def run_plan(
         standby_import = 0.0
         if limited and generation == 0.0:
             standby_import = idle_standby_wh(
-                s_fields,
-                i_fields,
-                grid_factor,
-                discharged_raw,
-                plan_discharge_limit[:, slot],
-                slot_h,
-                scale,
-                False,
+                i_fields, grid_factor, discharged_raw, slot_h, scale, -1
             )
             standby_import = max(standby_import - feed_in, 0.0)
         for last in range(2):

@@ -447,9 +447,9 @@ def heat_value_per_wh(unit: ThermalParams, problem: PlanningProblem, scale: floa
 def expected_electric_w(unit: ThermalParams) -> float:
     """Return the electric power a thermal device is expected to draw after the horizon [W].
 
-    There is no outdoor temperature forecast for the time after the horizon. As for the end
-    value of the heat, the device is taken to hold the reference state: the reference heat at
-    the efficiency of the last 24 hours of the horizon, plus the power it draws at all times.
+    There is no outdoor temperature forecast for the time after the horizon. The device is
+    taken to deliver ``expected_heat_w`` at the efficiency of the last 24 hours of the horizon,
+    plus the power it draws at all times.
     """
     data = unit.arrays()
     hours = np.cumsum(unit.slot_hours[::-1])[::-1]
@@ -458,7 +458,7 @@ def expected_electric_w(unit: ThermalParams) -> float:
         limits = unit.heat_range_w(int(slot))
         if limits is None:
             continue
-        heat = min(max(unit.reference_heat_w, 0.0), limits[1])
+        heat = min(max(unit.expected_heat_w, 0.0), limits[1])
         # A share before of 1: the energy of single starts does not count.
         energy_wh, _ = thermal_electric_wh(data, int(slot), heat, 1.0)
         powers.append(energy_wh / unit.slot_hours[slot])

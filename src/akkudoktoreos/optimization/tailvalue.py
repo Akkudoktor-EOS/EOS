@@ -4,7 +4,8 @@ Beyond the planning horizon the forecasts continue for some hours (the tail). A 
 recursion over a grid of stored-energy states finds, per state at the end of the horizon, the
 best cash flow the battery can earn in the tail plus the continuation value after it. The
 lookahead uses the same slot kernel as the executable plan, with the inverters without a
-battery beside that of the battery. For several batteries it pools stored energy, load and PV, and caps each sale level using the physical inverter pairs.
+battery beside that of the battery. For several batteries it pools stored energy, load and PV,
+and caps each sale level using the physical inverter pairs.
 
 The curve is neither monotone nor clamped: an empty battery can earn money by charging at
 negative prices and selling later.
@@ -419,7 +420,8 @@ def build_tail_value_curve(
         inverter: Its inverter.
         slot_duration_h: Slot duration [h].
         prices_per_wh: Import prices of the tail [EUR/Wh].
-        load_wh: Base load of the tail, including expected appliance load [Wh].
+        load_wh: Base load of the tail, including the expected load of the appliances and of the
+            planned heat pumps [Wh].
         pv_wh: PV generation of the tail [Wh].
         feed_in_per_wh: Feed-in tariff of the tail [EUR/Wh].
         continuation: The curve valid after the tail (concave proxy).
