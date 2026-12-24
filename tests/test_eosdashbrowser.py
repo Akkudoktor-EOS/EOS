@@ -376,6 +376,58 @@ class TestEOSdashInBrowser:
         assert dash.page.locator("#page-content summary").count() < all_cards
         assert dash.errors == []
 
+    def test_config_search_keeps_keys_typed_during_a_search(self, dash: DashPage) -> None:
+        """A person types slowly while the answers of a search come late. Each key stays.
+
+        The test types ``lat`` with 300 ms between 2 keys. A route answers each search
+        400 ms late. So a search is on its way when the next keys come. The search swaps
+        only the cards and leaves the box in the page. So each key goes into the box, and
+        only the newest answer reaches the cards. A newer search replaces one that is on
+        its way. So the page sends the search ``lat`` before an answer for ``la`` comes.
+        The case needs about 3 seconds, because only a pause between the keys shows the
+        behavior.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        events: list[tuple[str, str]] = []
+
+        def text(url: str) -> str:
+            """The search text that a request to the configuration route carries."""
+            return parse_qs(urlsplit(url).query)["search"][0]
+
+        def is_search(url: str) -> bool:
+            """Tell whether a request is a search of the Config page."""
+            parts = urlsplit(url)
+            return parts.path == "/eosdash/configuration" and "search=" in parts.query
+
+        def record(kind: str, url: str) -> None:
+            """Put a search that the page sent or got into the list of the events."""
+            if is_search(url):
+                events.append((kind, text(url)))
+
+        def late_answer(route: Route) -> None:
+            """Answer a search 400 ms late, as a slow server does."""
+            response = route.fetch()
+            dash.page.wait_for_timeout(400)
+            route.fulfill(response=response)
+
+        dash.page.on("request", lambda request: record("request", request.url))
+        dash.page.on("response", lambda response: record("response", response.url))
+        dash.page.route(is_search, late_answer)
+        dash.page.click(SEARCH_BOX)
+        dash.page.keyboard.type("lat", delay=300)
+        dash.page.wait_for_timeout(1500)
+        assert dash.page.locator(SEARCH_BOX).input_value() == "lat"
+        response = requests.get(
+            f"{dash.base_url}/eosdash/configuration", params={"search": "lat"}, timeout=10
+        )
+        matching = response.text.count("<summary")
+        assert matching > 0
+        assert dash.page.locator("#page-content summary").count() == matching
+        # A newer search does not wait for the answer of an older one.
+        newest = events.index(("request", "lat"))
+        assert ("response", "la") not in events[:newest]
+        assert dash.errors == []
+
     def test_config_update_keeps_the_search(self, dash: DashPage) -> None:
         """A person changes a value while a search is active. The page keeps the search.
 
