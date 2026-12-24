@@ -1,14 +1,29 @@
 
 """Tests for PVForecastPVLib prediction provider."""
 
+import bz2
+import contextlib
+import json
 import os
+import pickle
+import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
+import pytest_asyncio
 
 from akkudoktoreos.core.cache import CacheFileStore
+from akkudoktoreos.core.coreabc import get_ems, get_prediction
+from akkudoktoreos.optimization.request.grid import (
+    build_time_grid,
+    read_series,
+    slice_forecasts,
+)
 from akkudoktoreos.prediction.prediction import Prediction
 from akkudoktoreos.prediction.pvforecastpvlib import (
     PVForecastPVLib,
@@ -19,8 +34,10 @@ from akkudoktoreos.prediction.pvforecastpvlib import (
     _cec_modules,
     _cec_modules_path,
     _load_cec_database,
+    _update_cec_database,
 )
-from akkudoktoreos.utils.datetimeutil import to_duration
+from akkudoktoreos.prediction.weatherbrightsky import WheaterDataBrightSkyMapping
+from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
 DIR_TESTDATA = Path(__file__).parent / "testdata" / "pvforecastpvlib"
 
@@ -426,6 +443,60 @@ class TestCECDatabase:
         assert loaded is database
 
         mock_update.assert_called_once()
+
+    def test_damaged_database_is_built_again(self, tmp_path, monkeypatch):
+        """E.g. half a file, left by an interrupted write."""
+        path = tmp_path / "damaged.pbz2"
+        content = bz2.compress(pickle.dumps(pd.DataFrame({"A": range(1000)})))
+        path.write_bytes(content[: len(content) // 2])
+        monkeypatch.setattr(
+            "akkudoktoreos.prediction.pvforecastpvlib._update_cec_database",
+            lambda: path.write_bytes(content),
+        )
+
+        assert len(_load_cec_database(path)) == 1000
+
+    def test_two_threads_share_one_build(self, tmp_path, monkeypatch):
+        module = "akkudoktoreos.prediction.pvforecastpvlib."
+        monkeypatch.setattr(module + "_load_cec_database", _load_cec_database)
+        monkeypatch.setattr(module + "_update_cec_database", _update_cec_database)
+        monkeypatch.setattr(module + "_cec_modules_path", lambda: tmp_path / "modules.pbz2")
+        monkeypatch.setattr(module + "_cec_inverters_path", lambda: tmp_path / "inverters.pbz2")
+        both_write = threading.Barrier(2)
+        replace = os.replace
+
+        def replace_together(source, target):
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both_write.wait(timeout=0.2)  # the threads meet here only without the lock
+            replace(source, target)
+
+        def retrieve_sam(*args, **kwargs):
+            return pd.DataFrame({"A": [1]})
+
+        monkeypatch.setattr("pvlib.pvsystem.retrieve_sam", retrieve_sam)
+        monkeypatch.setattr(module + "os.replace", replace_together)
+        with ThreadPoolExecutor(2) as pool:
+            results = [pool.submit(_cec_modules), pool.submit(_cec_inverters)]
+        assert [len(result.result()) for result in results] == [1, 1]
+
+    def test_an_interrupted_write_leaves_no_database(self, tmp_path, monkeypatch):
+        module = "akkudoktoreos.prediction.pvforecastpvlib."
+        folder = tmp_path / "cec"
+        folder.mkdir()
+        monkeypatch.setattr(module + "_cec_modules_path", lambda: folder / "modules.pbz2")
+        monkeypatch.setattr(module + "_cec_inverters_path", lambda: folder / "inverters.pbz2")
+        monkeypatch.setattr(
+            "pvlib.pvsystem.retrieve_sam", lambda *args, **kwargs: pd.DataFrame({"A": [1]})
+        )
+
+        def interrupted(database, file):
+            file.write(b"half")
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(module + "pickle.dump", interrupted)
+        with pytest.raises(OSError, match="No space left"):
+            _update_cec_database()
+        assert list(folder.iterdir()) == []
 
     @patch(
         "akkudoktoreos.prediction.pvforecastpvlib.pickle.load",
@@ -1144,6 +1215,10 @@ class TestProvider:
             Prediction,
             "keys_to_dataframe",
             return_value=weather,
+        ), patch.object(
+            PVForecastPVLib,
+            "_weather_end",
+            return_value=provider.ems_start_datetime.add(days=10),
         ):
 
             with patch.object(
@@ -1803,3 +1878,182 @@ class TestIntegration:
         result = provider._calculate_pvlib_power(weather)
 
         pd.testing.assert_index_equal(result.index, weather.index)
+
+
+# ---------------------------------------------------------------------------
+# End of the weather data
+# ---------------------------------------------------------------------------
+
+
+class TestWeatherEnd:
+    """Behind the last weather value there is no PV forecast."""
+
+    TIMEZONE = "Europe/Berlin"
+
+    @pytest.fixture
+    def start(self, config_eos):
+        """Hourly weather up to and including the next day 23:00, with 48 h to plan."""
+        config_eos.merge_settings_from_dict(
+            {
+                "general": {"latitude": 50.0, "longitude": 10.0, "timezone": self.TIMEZONE},
+                "prediction": {"hours": 48},
+                "weather": {"provider": "WeatherImport"},
+                "pvforecast": {
+                    "provider": "PVForecastPVLib",
+                    "planes": [{"surface_tilt": 30, "surface_azimuth": 180, "peakpower": 5.0}],
+                },
+            }
+        )
+        start = to_datetime("2026-06-10T22:00:00+02:00", in_timezone=self.TIMEZONE)
+        get_ems().set_start_datetime(start)
+        yield start
+
+    @staticmethod
+    async def _weather(start, hours):
+        weather = get_prediction().provider_by_id("WeatherImport")
+        await weather.delete_by_datetime()
+        for hour in hours:
+            await weather.update_value(
+                start.start_of("day").add(hours=hour),
+                {
+                    "weather_temp_air": 20.0,
+                    "weather_relative_humidity": 50.0,
+                    "weather_preciptable_water": 1.0,
+                    "weather_total_clouds": 0.0,
+                    "weather_wind_speed": 3.6,
+                    "weather_ghi": 0.0,
+                    "weather_dhi": 0.0,
+                    "weather_dni": 0.0,
+                },
+            )
+
+    @staticmethod
+    def _calculate(df_weather):
+        return pd.DataFrame({"pv_dc_power": 0.0, "ac_power": 0.0}, index=df_weather.index)
+
+    @pytest.mark.asyncio
+    async def test_no_forecast_behind_the_weather_data(self, start, caplog):
+        await self._weather(start, range(48))
+        weather_end = start.start_of("day").add(days=2)
+        provider = PVForecastPVLib()
+        await provider.delete_by_datetime()
+        # An older version extrapolated the night to the end of the horizon.
+        await provider.update_value(weather_end.add(hours=12), "pvforecast_ac_power", 0.0)
+        threads = []
+
+        def calculate(df_weather):
+            threads.append(threading.get_ident())
+            return self._calculate(df_weather)
+
+        def levels():
+            message = "the weather data of 'WeatherImport' end at"
+            return {record.levelname for record in caplog.records if message in record.message}
+
+        with patch.object(provider, "_calculate_pvlib_power", side_effect=calculate):
+            await provider.update_data()
+            assert "WARNING" in levels()
+            caplog.clear()
+            await provider.update_data()
+
+        series = await provider.key_to_raw_series("pvforecast_ac_power")
+        assert to_datetime(series.index[-1]) == weather_end.subtract(minutes=15)
+        # The warning is not repeated by every run.
+        assert levels() == {"DEBUG"}
+        assert threading.get_ident() not in threads
+        await provider.delete_by_datetime()
+
+    @pytest.mark.asyncio
+    async def test_a_gap_does_not_prolong_the_last_value(self, start, caplog, set_other_timezone):
+        """The end is reported in the zone of the location, not in the one of the host."""
+        set_other_timezone("America/New_York")
+        await self._weather(start, [*range(38), 43])  # until 13:00, and 19:00
+        provider = PVForecastPVLib()
+        await provider.delete_by_datetime()
+        provider._weather_end_reported = None
+        with patch.object(provider, "_calculate_pvlib_power", side_effect=self._calculate):
+            await provider.update_data()
+        series = await provider.key_to_raw_series("pvforecast_ac_power")
+        last = to_datetime(series.index[-1])
+        await provider.delete_by_datetime()
+        assert last == to_datetime("2026-06-11T19:45:00+02:00")
+        assert "end at 2026-06-11 20:00:00+02:00, before" in caplog.text
+
+    @pytest_asyncio.fixture
+    async def brightsky_prediction(self, start, config_eos):
+        """Prediction with BrightSky and 15-minute slots, without records of other tests."""
+        config_eos.merge_settings_from_dict(
+            {
+                "prediction": {"hours": 24},
+                "weather": {"provider": "BrightSky"},
+                "optimization": {"interval_sec": 900},
+            }
+        )
+        CacheFileStore().clear(clear_all=True)
+        prediction = get_prediction()
+        providers = [prediction.provider_by_id(name) for name in ("BrightSky", "PVForecastPVLib")]
+        for provider in providers:
+            await provider.delete_by_datetime()
+        yield prediction
+        for provider in providers:
+            await provider.delete_by_datetime()
+
+    @staticmethod
+    def _brightsky_answer(url, **_kwargs):
+        """Answer with hourly values from ``date`` up to and including ``last_date``."""
+        first, last = (
+            pd.Timestamp(moment).tz_convert("UTC") for moment in re.findall(r"date=([^&]+)", url)
+        )
+        values = {key: 10.0 for key, *_ in WheaterDataBrightSkyMapping}
+        weather = [
+            values | {"timestamp": hour.isoformat()}
+            for hour in pd.date_range(first.ceil("h"), last, freq="h")
+        ]
+        return Mock(content=json.dumps({"weather": weather}))
+
+    @pytest.mark.parametrize(
+        "day",
+        [
+            "2026-06-10",
+            "2026-03-28",  # spring DST change inside the horizon
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_cached_answer_covers_the_horizon_of_a_later_run(
+        self, brightsky_prediction, day
+    ):
+        """BrightSky answers up to the requested hour, and the answer is reused for an hour."""
+
+        async def run_at(clock):
+            moment = to_datetime(f"{day} {clock}", in_timezone=self.TIMEZONE)
+            with patch("pendulum.now", lambda tz=None: moment.in_timezone(tz or self.TIMEZONE)):
+                start = get_ems().set_start_datetime(moment)
+                await brightsky_prediction.update_data()
+            grid = build_time_grid(
+                interval_seconds=900,
+                horizon_hours=24,
+                tail_horizon_hours=0,
+                prediction_hours=24,
+                start=start,
+                observation=moment,
+            )
+            pv = await read_series(brightsky_prediction, grid, "pvforecast_ac_power", energy=True)
+            ones = np.ones(len(pv))
+            slice_forecasts(grid, pv, ones, ones, ones)  # raises if a slot has no PV forecast
+
+        with (
+            patch("requests.get", side_effect=self._brightsky_answer) as request,
+            patch.object(PVForecastPVLib, "_calculate_pvlib_power", side_effect=self._calculate),
+        ):
+            await run_at("10:59")
+            await run_at("11:45")
+        assert request.call_count == 1  # the second run used the cached answer
+
+    @pytest.mark.asyncio
+    async def test_weather_data_that_ended_before_are_an_error(self, start):
+        await self._weather(start.subtract(days=3), range(24))
+        provider = PVForecastPVLib()
+        with (
+            patch.object(provider, "_calculate_pvlib_power", side_effect=self._calculate),
+            pytest.raises(ValueError, match="end at"),
+        ):
+            await provider.update_data()

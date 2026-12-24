@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 from loguru import logger
 
-from akkudoktoreos.prediction.predictionabc import cache_request
+from akkudoktoreos.prediction.predictionabc import REQUEST_CACHE_TTL, cache_request
 from akkudoktoreos.prediction.weatherabc import WeatherDataRecord, WeatherProvider
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
@@ -94,7 +94,11 @@ class WeatherBrightSky(WeatherProvider):
         """
         source = "https://api.brightsky.dev"
         date = to_datetime(self.ems_start_datetime, as_string=True)
-        last_date = to_datetime(self.end_datetime, as_string=True)
+        # The horizon has prediction.hours full hours, also over a clock change (end_datetime is
+        # an hour short when the clocks go forward). The response is reused for REQUEST_CACHE_TTL,
+        # also by a run whose horizon ends later.
+        horizon_end = self.ems_start_datetime.add(hours=self.config.prediction.hours or 0)
+        last_date = to_datetime(horizon_end + to_duration(REQUEST_CACHE_TTL), as_string=True)
         response = requests.get(
             f"{source}/weather?lat={self.config.general.latitude}&lon={self.config.general.longitude}&date={date}&last_date={last_date}&tz={self.config.general.timezone}",
             timeout=10,

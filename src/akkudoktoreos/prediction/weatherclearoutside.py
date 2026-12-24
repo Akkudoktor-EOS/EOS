@@ -203,10 +203,8 @@ class WeatherClearOutside(WeatherProvider):
             logger.error(error_msg)
             raise ValueError(error_msg)
 
-        # Delete all records that will be newly added
-        await self.delete_by_datetime(start_datetime=forecast_start_datetime)
-
         # Collect weather data, loop over all days
+        weather_records: list[WeatherDataRecord] = []
         for day, p_day in enumerate(p_days):
             # Within day_x paragraph find the details labels
             p_detail_labels = p_day.find_all(class_="fc_detail_label")
@@ -344,4 +342,9 @@ class WeatherClearOutside(WeatherProvider):
                         if corr_factor:
                             record_value = record_value * corr_factor
                         setattr(weather_record, key, record_value)
-                await self.insert_by_datetime(weather_record)
+                weather_records.append(weather_record)
+
+        # The page is complete: replace the stored forecast. Before, an error keeps it.
+        await self.delete_by_datetime(start_datetime=forecast_start_datetime)
+        for weather_record in weather_records:
+            await self.insert_by_datetime(weather_record)
