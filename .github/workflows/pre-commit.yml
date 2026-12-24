@@ -8,9 +8,11 @@ on:
   push:
     branches: [main]
 
-# A new commit in a pull request ends the run of the one before. Runs on main always finish.
+# A new commit in a pull request ends the run of the one before. A run on main that has
+# started always finishes. While it runs, only the newest waiting run for the same ref is
+# kept, so merges that follow each other closely share a run. A release tag is a ref of its own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
