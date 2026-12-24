@@ -1138,7 +1138,7 @@ def fastapi_config_get_key(
             title="Error on config value retrieval",
             detail=_config_path_detail(path, str(e)),
         ) from e
-    except (AttributeError, IndexError) as e:
+    except (AttributeError, IndexError, ValueError) as e:
         raise EOSProblem(
             status=400,
             title="Error on config value retrieval",
