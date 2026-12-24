@@ -57,6 +57,23 @@ class TestConfigSecretResponses:
         config_eos.merge_settings_from_dict({"pvforecast": {"homeassistant": {"token": HA_TOKEN}}})
         return TestClient(app), config_eos
 
+    def test_reset_and_revert_report_client_errors(
+        self, settings: tuple[TestClient, ConfigEOS], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An invalid value of a configuration source is named, and nothing changes."""
+        client, config = settings
+        response = client.put(f"{CONFIG}/revert", params={"backup_id": "unknown"})
+        assert (response.status_code, response.json()["title"]) == (
+            404,
+            "Configuration backup not found",
+        )
+
+        monkeypatch.setenv("EOS_PREDICTION__HOURS", "abc")
+        response = client.post(f"{CONFIG}/reset")
+        assert response.status_code == 400
+        assert "prediction.hours" in response.json()["detail"]
+        assert config.pvforecast.homeassistant.token == HA_TOKEN
+
     def test_read_and_save_responses(self, settings: tuple[TestClient, ConfigEOS]) -> None:
         http, config = settings
         for response in (
@@ -78,6 +95,22 @@ class TestConfigSecretResponses:
         saved = config.general.config_file_path.read_text(encoding="utf-8")
         assert HA_TOKEN in saved
         assert TIBBER_TOKEN not in saved
+
+    @pytest.mark.parametrize("path", ["pvforecast/planes/x", "adapter/mqtt/device_ids/x"])
+    def test_invalid_list_index_names_only_the_path(
+        self, settings: tuple[TestClient, ConfigEOS], path: str
+    ) -> None:
+        http, config = settings
+        config.merge_settings_from_dict(
+            {
+                "pvforecast": {"solcast": {"api_key": HA_TOKEN}},
+                "adapter": {"mqtt": {"password": HA_TOKEN}},
+            }
+        )
+        response = http.put(f"{CONFIG}/{path}", json="value")
+        assert response.status_code == 400
+        assert "Invalid list index 'x'" in response.text
+        assert HA_TOKEN not in response.text
 
     def test_reset_and_revert_mask_effective_settings(
         self, settings: tuple[TestClient, ConfigEOS]

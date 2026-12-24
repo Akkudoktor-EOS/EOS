@@ -1131,3 +1131,28 @@ class TestLoadCorrection:
             forecast.loc[rows, "load_mw"].to_numpy(),
             50000.0 + core.LOAD_ERROR_WEIGHT[3] * core.LOAD_ERROR_LIMIT_MW,
         )
+
+
+def test_a_month_is_available_once_all_its_models_are_trained(monkeypatch) -> None:
+    """A forecast during the training keeps using the previous month."""
+    month = dt.date(2026, 12, 1)
+    stage_a = core.StageA()
+    available = []
+
+    class Model:
+        def fit(self, _x: Any, _y: Any) -> "Model":
+            available.append(stage_a.has_month(month))
+            return self
+
+    monkeypatch.setattr(core, "_gbm", Model)
+    index = pd.date_range("2026-07-01", "2026-12-10", freq="1h", tz="UTC")
+    inputs = core.Inputs(
+        price=pd.Series(1.0, index),
+        meas=pd.DataFrame(1.0, index, list(core.STAGE_A_TARGETS)),
+        weather={
+            lead: pd.DataFrame(1.0, index, core.weather_columns()) for lead in core.WEATHER_LEADS
+        },
+    )
+    stage_a.train_month(inputs, month)
+    assert available and not any(available)
+    assert stage_a.has_month(month)

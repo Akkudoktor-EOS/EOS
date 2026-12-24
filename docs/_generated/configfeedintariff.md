@@ -141,7 +141,7 @@
        "feedintariff": {
            "feedintariffimport": {
                "import_file_path": null,
-               "import_json": "{\"fead_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
+               "import_json": "{\"feed_in_tariff_wh\": [0.000078, 0.000078, 0.000023]}"
            }
        }
    }
@@ -174,8 +174,8 @@
                    "windows": [
                        {
                            "start_time": "00:00:00.000000",
-                           "duration": "8 hours",
-                           "end_time": null,
+                           "duration": "PT0S",
+                           "end_time": "08:00:00.000000",
                            "day_of_week": null,
                            "date": null,
                            "month": null,
@@ -184,8 +184,8 @@
                        },
                        {
                            "start_time": "08:00:00.000000",
-                           "duration": "16 hours",
-                           "end_time": null,
+                           "duration": "PT0S",
+                           "end_time": "00:00:00.000000",
                            "day_of_week": null,
                            "date": null,
                            "month": null,
