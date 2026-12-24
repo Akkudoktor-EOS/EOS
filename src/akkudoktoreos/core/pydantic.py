@@ -1182,12 +1182,18 @@ class PydanticDateTimeDataFrame(PydanticBaseModel):
 
     @model_validator(mode="after")
     def convert_datetime_columns(self) -> "PydanticDateTimeDataFrame":
-        """Convert the values of ``datetime_columns``, once all fields are validated."""
+        """Convert the values of ``datetime_columns``, once all fields are validated.
+
+        A missing value becomes None, also the NaT of pandas: in JSON it would be the text "NaT",
+        which cannot be read again.
+        """
         in_timezone = self.tz or naive_input_timezone.get()
         try:
             for row in self.data.values():
-                for column in self.datetime_columns:
-                    if row.get(column) is not None:
+                for column in row.keys() & self.datetime_columns:
+                    if pd.isna(row[column]):
+                        row[column] = None
+                    else:
                         row[column] = to_datetime(row[column], in_timezone=in_timezone)
         except (ValueError, TypeError) as e:
             raise ValueError(f"Invalid datetime value in column: {e}")

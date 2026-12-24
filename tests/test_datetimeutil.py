@@ -1430,11 +1430,6 @@ class TestToDuration:
             ("1 hour 30 min", pendulum.duration(minutes=90)),
             ("900.0 seconds", pendulum.duration(minutes=15)),
             ("1.5 days", to_duration(36 * 3600)),
-            ("1 Hour", pendulum.duration(hours=1)),
-            ("900", pendulum.duration(minutes=15)),
-            ("0.5", pendulum.duration(seconds=0.5)),
-            ("PT15M", pendulum.duration(minutes=15)),
-            ("00:15", pendulum.duration(minutes=15)),
 
             # Integer / Float
             (3600, pendulum.duration(seconds=3600)),
@@ -1524,9 +1519,6 @@ class TestToDuration:
             "1.2.3 days",
             "1hr.30min",
             "1. hour 30 min",
-            "1,5 hours",  # was 5 hours
-            "-1 hour",  # was 1 hour
-            "2024-01-01 05:00",  # a date is no duration
             (1, 2, 3),             # wrong tuple size
             {"a": 1},              # unsupported type
             None,
@@ -1535,6 +1527,27 @@ class TestToDuration:
     def test_invalid_inputs_raise(self, input_value):
         with pytest.raises(ValueError):
             to_duration(input_value)
+
+    @pytest.mark.parametrize(
+        "text, seconds",
+        [
+            ("1 Hour", 3600),
+            ("900", 900),  # was 0
+            ("0.5", 0.5),
+            ("PT15M", 900),
+            ("00:15", 900),
+            ("1,5 hours", None),  # was 5 hours
+            ("-1 hour", None),  # was 1 hour
+            ("2024-01-01 05:00", None),  # was 5 hours
+        ],
+    )
+    def test_text_is_read_as_meant_or_refused(self, text: str, seconds: float | None):
+        """A text that names no duration (None) is an error, not another duration."""
+        if seconds is None:
+            with pytest.raises(ValueError, match="Invalid time string format"):
+                to_duration(text)
+        else:
+            assert to_duration(text).total_seconds() == seconds
 
     # ------------------------------------------------------------------
     # Invalid as_string values

@@ -1340,10 +1340,21 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         # Extend window for context resampling
         query_start = start_datetime
         query_end = end_datetime
+        # The window and its context are read on their own. The records between them hold no value
+        # for this key, and reading a long history blocks the server for seconds.
+        ranges = [(start_datetime, end_datetime)]
 
-        # Records of other keys are no context, they hold no value for this key.
+        # Records of other keys are no context, they hold no value for this key. The search may pass
+        # the whole history, so `getattr` is only for fields: for a configured key that a record
+        # lacks, it collects all configured keys.
+        record_class = self.record_class()
+        is_field = key in record_class.model_fields or key in record_class.model_computed_fields
+
         def has_value(record: DataRecord) -> bool:
-            return not dropna or not pd.isna(getattr(record, key, None))
+            if not dropna:
+                return True
+            value = getattr(record, key) if is_field else record.configured_data.get(key)
+            return value is not None and not pd.isna(value)
 
         if boundary == "context":
             # include one timestamp before and after for proper resampling
@@ -1353,20 +1364,28 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
                 query_start_timestamp = await self.db_previous_timestamp(start_timestamp, has_value)
                 if query_start_timestamp:
                     query_start = DatabaseTimestamp.to_datetime(query_start_timestamp)
+                    ranges.insert(0, (query_start, query_start.add(seconds=1)))
             if end_datetime is not None:
                 # We have a end datetime - look for next entry
                 end_timestamp = DatabaseTimestamp.from_datetime(end_datetime)
                 query_end_timestamp = await self.db_next_timestamp(end_timestamp, has_value)
-                if query_end_timestamp is None:
-                    # Ensure at least end_datetime is included (excluded by definition)
-                    query_end = end_datetime.add(seconds=1)
-                else:
-                    query_end = DatabaseTimestamp.to_datetime(query_end_timestamp).add(seconds=1)
+                # Ensure at least end_datetime is included (excluded by definition)
+                query_end = end_datetime.add(seconds=1)
+                ranges[-1] = (start_datetime, query_end)
+                if query_end_timestamp is not None:
+                    next_datetime = DatabaseTimestamp.to_datetime(query_end_timestamp)
+                    query_end = next_datetime.add(seconds=1)
+                    ranges.append((next_datetime, query_end))
 
         # Load raw series
-        series = await self.key_to_raw_series(
-            key=key, start_datetime=query_start, end_datetime=query_end, dropna=dropna
-        )
+        series = pd.concat(
+            [
+                await self.key_to_raw_series(
+                    key=key, start_datetime=start, end_datetime=end, dropna=dropna
+                )
+                for start, end in ranges
+            ]
+        ).infer_objects()
 
         # Determine the resampling start to be used to calculate resample origin
         if start_datetime is not None:

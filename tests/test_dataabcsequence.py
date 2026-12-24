@@ -2,14 +2,14 @@ import asyncio
 import json
 from datetime import datetime, timezone
 from typing import Any, ClassVar, List, Optional, Union
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pandas as pd
 import pendulum
 import pytest
 import pytest_asyncio
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, computed_field
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import get_ems
@@ -43,11 +43,17 @@ class DerivedRecord(DataRecord):
     """Date Record derived from base class DataRecord.
 
     The derived data record got the
-    - `data_value` field and the
+    - `data_value` field, the
+    - `data_value_k` field computed from it and the
     - `dish_washer_emr`, `solar_power`, `temp` configurable field like data.
     """
 
     data_value: Optional[float] = Field(default=None, description="Data Value")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def data_value_k(self) -> Optional[float]:
+        return None if self.data_value is None else self.data_value / 1000
 
     @classmethod
     def configured_data_keys(cls) -> Optional[list[str]]:
@@ -89,25 +95,55 @@ class DerivedSequence2(DataSequence[DerivedRecord]):
 @pytest.mark.asyncio
 class TestDataSequence:
     @pytest.mark.parametrize(
-        "fill_method, expected", [(None, [70, 80, 90]), ("ffill", [50, 50, 90])]
+        "key, fill_method, expected",
+        [
+            ("solar_power", None, [70, 80, 90]),
+            ("solar_power", "ffill", [50, 50, 90]),
+            ("data_value_k", None, [0.07, 0.08, 0.09]),
+        ],
     )
     async def test_key_to_series_context_skips_other_keys(
-        self, sequence: DerivedSequence, fill_method: Optional[FillMethod], expected: list[float]
+        self,
+        sequence: DerivedSequence,
+        key: str,
+        fill_method: Optional[FillMethod],
+        expected: list[float],
     ) -> None:
         """Values before and after the window count, also behind records of another key."""
         start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
-        await sequence.update_value(start.add(hours=10), "solar_power", 50.0)
-        await sequence.update_value(start.add(hours=14), "solar_power", 90.0)
+        for hours, value in ((10, 50.0), (14, 90.0)):
+            await sequence.update_value(
+                start.add(hours=hours), {"solar_power": value, "data_value": value}
+            )
         await sequence.update_value(start.add(hours=11, minutes=59), "temp", 1.0)
 
         series = await sequence.key_to_series(
-            "solar_power",
+            key,
             start_datetime=start.add(hours=12),
             end_datetime=start.add(hours=15),
             fill_method=fill_method,
         )
 
         assert series.tolist() == pytest.approx(expected)
+
+    async def test_key_to_series_passes_a_long_history_quickly(
+        self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Records between the window and its context are not read; that blocks the server."""
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        await sequence.update_value(start, "solar_power", 50.0)
+        await sequence.update_value(start.add(hours=4), "solar_power", 90.0)
+        for minute in (*range(1, 51), *range(181, 231)):
+            await sequence.update_value(start.add(minutes=minute), "temp", 1.0)
+        key_lists = Mock(return_value=["solar_power", "temp"])
+        monkeypatch.setattr(DerivedRecord, "configured_data_keys", key_lists)
+
+        series = await sequence.key_to_series(
+            "solar_power", start_datetime=start.add(hours=1), end_datetime=start.add(hours=3)
+        )
+
+        assert series.tolist() == pytest.approx([60, 70])
+        assert key_lists.call_count < 10, "The keys are collected for each of the 100 records"
 
     async def test_insert_by_datetime_merges_by_key(self, sequence: DerivedSequence) -> None:
         """A second record of the same time adds its values and keeps the ones it lacks."""
