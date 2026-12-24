@@ -13,12 +13,12 @@ on:
 #                (scripts/shard_test_files.py), each on all cores with pytest-xdist
 #   test-server  the tests that start an EOS or EOSdash server on the fixed ports
 #                (marker 'eos_server'), one after the other
-#   test-count   checks that these parts add up to the tests of one plain run, and the limit
-#                for the variants of a test function (scripts/check_test_budget.py)
-#   test         prints the coverage report of all parts and fails if one of the jobs above,
-#                'docs-test' or 'docker-test' failed. It is the required check, and on main
-#                the single test job ran the docs and Docker tests as well.
-# The Sphinx build ('docs') and the Docker checks ('docker') have their own jobs below.
+#   test-checks  checks that these parts add up to the tests of one plain run, and the limit
+#                for the variants of a test function (scripts/check_test_budget.py), and runs
+#                the browser tests ('browser') and the Sphinx build ('docs')
+#   docker-test  the release packaging and the Docker checks ('docker')
+#   test         prints the coverage report of all parts and fails if one of the jobs above
+#                failed. It is the required check.
 
 # A new commit in a pull request ends the run of the one before. A run on main that has
 # started always finishes. While it runs, only the newest waiting run for the same ref is
@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         # The number of shards also appears in the calls of scripts/shard_test_files.py
-        # in this job, in test-count and in test.
+        # in this job, in test-checks and in test.
         shard: [0, 1, 2, 3]
     env:
       COVERAGE_FILE: covdata.shard${{ matrix.shard }}
@@ -135,19 +135,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
-  test-count:
-    # No test may get lost between the parts: the server tests and the tests of the four
-    # shards must add up to the tests of one plain run. The marker of the server tests is
-    # derived from the xprocess fixture; if that stopped working, they would run inside
-    # the shards, so one of them is checked by name.
-    # The job also checks the test budget: the variants of a test function are limited.
+  test-checks:
+    # The short checks share a runner, because the number of jobs that run at the same time is
+    # limited: the count of the tests, the test budget, EOSdash in headless Chromium (tests
+    # marked 'browser', enabled by --browser-test) and the Sphinx HTML build (tests marked
+    # 'docs'). Each check also runs if one before it failed. The build comes last: on main it
+    # builds every page, which takes several minutes.
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
-          # The commit before is the base of the balance of the test functions.
+          # The commit before is the base of the balance of the test functions, and of the
+          # comparison that decides about the API pages.
           fetch-depth: 2
 
       - name: Set up Python
@@ -162,9 +163,13 @@ jobs:
 
       - name: Sync environment with uv
         run: |
-          uv sync --extra dev
+          uv sync --locked --extra dev
 
       - name: Count the collected tests
+        # No test may get lost between the parts: the server tests and the tests of the four
+        # shards must add up to the tests of one plain run. The marker of the server tests is
+        # derived from the xprocess fixture; if that stopped working, they would run inside
+        # the shards, so one of them is checked by name.
         run: |
           count() {
             # A collection error must fail the job, not just skew the numbers.
@@ -188,15 +193,41 @@ jobs:
           uv run pytest --collect-only -q --finalize -m "eos_server" tests/test_server.py | grep -q "TestServer::test_server_setup_for_class"
 
       - name: Check the test budget
+        if: ${{ !cancelled() }}
         # A test function has at most eight variants, see ai/skills/testing/SKILL.md. HEAD^1 is
         # the tip of the base branch in a pull request and the commit before on main.
         run: |
           uv run python scripts/check_test_budget.py --base HEAD^1
 
+      - name: Install Chromium with its system libraries
+        if: ${{ !cancelled() }}
+        run: |
+          uv run playwright install --with-deps chromium
+
+      - name: Run browser tests
+        if: ${{ !cancelled() }}
+        run: |
+          uv run pytest --browser-test -m browser -vs
+
+      - name: Leave out the API pages
+        # The generated pages of the EOS API take nearly all of the build. A pull request leaves
+        # them out, unless it changes how they are generated. tests/test_docstringrst.py checks the
+        # docstrings in every pull request.
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- docs/conf.py docs/_ext docs/_templates docs/akkudoktoreos/api.rst tests/test_docsphinx.py pyproject.toml uv.lock; then
+            echo "EOS_DOCS_API=0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run Sphinx build test
+        if: ${{ !cancelled() }}
+        run: |
+          uv run pytest --finalize --check-config-side-effect -m docs -vs
+
   test:
     # The result of all test jobs under the name of the former single test job. The
     # coverage report is printed even if a job failed; the last step then fails this job.
-    needs: [test-shard, test-server, test-count, docs-test, docker-test]
+    needs: [test-shard, test-server, test-checks, docker-test]
     if: always()
     runs-on: ubuntu-latest
 
@@ -253,52 +284,12 @@ jobs:
         run: |
           echo "test-shard: ${{ needs.test-shard.result }}"
           echo "test-server: ${{ needs.test-server.result }}"
-          echo "test-count: ${{ needs.test-count.result }}"
-          echo "docs-test: ${{ needs.docs-test.result }}"
+          echo "test-checks: ${{ needs.test-checks.result }}"
           echo "docker-test: ${{ needs.docker-test.result }}"
           test "${{ needs.test-shard.result }}" = "success"
           test "${{ needs.test-server.result }}" = "success"
-          test "${{ needs.test-count.result }}" = "success"
-          test "${{ needs.docs-test.result }}" = "success"
+          test "${{ needs.test-checks.result }}" = "success"
           test "${{ needs.docker-test.result }}" = "success"
-
-  docs-test:
-    # Sphinx HTML build (tests marked 'docs'), split off the test job. On main it builds every page.
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.13.15"
-
-      - name: Install uv
-        run: |
-          python -m pip install --upgrade pip
-          pip install uv
-
-      - name: Sync environment with uv
-        run: |
-          uv sync --extra dev
-
-      - name: Leave out the API pages
-        # The generated pages of the EOS API take nearly all of the build. A pull request leaves
-        # them out, unless it changes how they are generated. tests/test_docstringrst.py checks the
-        # docstrings in every pull request.
-        if: github.event_name == 'pull_request'
-        run: |
-          if git diff --quiet HEAD^1 HEAD -- docs/conf.py docs/_ext docs/_templates docs/akkudoktoreos/api.rst tests/test_docsphinx.py pyproject.toml uv.lock; then
-            echo "EOS_DOCS_API=0" >> "$GITHUB_ENV"
-          fi
-
-      - name: Run Sphinx build test
-        run: |
-          uv run pytest --finalize --check-config-side-effect -m docs -vs
 
   docker-test:
     # Release packaging, Docker image and Home Assistant add-on builder checks.
@@ -328,33 +319,3 @@ jobs:
       - name: Run Docker tests
         run: |
           uv run pytest --finalize --check-config-side-effect -m docker -vs
-
-  browser-test:
-    # EOSdash in headless Chromium (tests marked 'browser', enabled by --browser-test).
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.13.15"
-
-      - name: Install uv
-        run: |
-          python -m pip install --upgrade pip
-          pip install uv
-
-      - name: Sync environment with uv
-        run: |
-          uv sync --locked --extra dev
-
-      - name: Install Chromium with its system libraries
-        run: |
-          uv run playwright install --with-deps chromium
-
-      - name: Run browser tests
-        run: |
-          uv run pytest --browser-test -m browser -vs
