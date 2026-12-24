@@ -1811,17 +1811,34 @@ class TestProfileCheck:
         settings = make_settings(capacity_wh=10000, charge_limit_w=2000.0)
         assert settings.check_profile() == ([], [])
 
-    def test_minimum_charge_power_above_the_profile_is_a_warning(self):
-        # The plain profile allows 0.5 C of 10 kWh = 5 kW charging: no charge level is left.
-        settings = make_settings(capacity_wh=10000, min_charge_power_w=6000.0)
-        assert storage_params(settings).charge_rates == (0.0,)
+    @pytest.mark.parametrize(
+        "charge_crate, least_w, others, highest_w",
+        [
+            # 0.5 C of 10 kWh = 5 kW charging
+            (0.5, 6000.0, {}, 5000.0),
+            (0.5, 5000.0, {}, None),  # the highest level is the minimum itself
+            (0.5, 3000.0, {"charge_rates": [0.25, 0.5]}, 2500.0),
+            (0.5, 980.0, {"charge_rates": [0.35], "charge_limit_w": 2800.0}, None),  # 979.99...
+            (0.5, 3000.0, {"charge_rates": [0.0]}, None),  # no level to lose
+            # 0.3 C at the reference point of 50 % SoC, but 5 kW up to 20 %
+            ([[0.5] * 4 + [0.3] * 6] * 10, 4000.0, {}, None),
+        ],
+    )
+    def test_minimum_charge_power_above_every_charge_level_is_a_warning(
+        self, charge_crate, least_w, others, highest_w, make_profiled_settings
+    ):
+        settings = make_profiled_settings(
+            make_profile(charge_crate), capacity_wh=10000, min_charge_power_w=least_w, **others
+        )
+        planned = max(storage_params(settings).charge_rates)
+        assert planned == (max(settings.charge_rates) if highest_w is None else 0.0)
         errors, warnings = settings.check_profile()
         assert errors == []
-        assert len(warnings) == 1
-        assert "'min_charge_power_w' 6000.0 W" in warnings[0]
-        # The highest level may be the minimum itself.
-        settings = make_settings(capacity_wh=10000, min_charge_power_w=5000.0)
-        assert settings.check_profile() == ([], [])
+        if highest_w is None:
+            assert warnings == []
+        else:
+            assert len(warnings) == 1
+            assert f"'min_charge_power_w' {least_w} W is above the {highest_w} W" in warnings[0]
 
     def test_no_charging_at_the_reference_point_is_an_error(self, make_profiled_settings):
         """A profile that cannot charge at the reference temperature is a configuration error."""

@@ -29,6 +29,7 @@ DEFAULT_PENALTIES: dict[str, float | int | str] = {
     "battery_full_charge_miss": 10,
     "battery_reserve_miss": 10,
 }
+_unknown_penalties: set[str] = set()
 
 
 class TerminalValueMode(StrEnum):
@@ -288,16 +289,18 @@ class OptimizationCommonSettings(SettingsBaseModel):
         """Require finite prices of at least 0; a negative one would reward missing the target.
 
         A number given as text is converted. A name the optimizer does not know, for example one
-        of an earlier version, stays without effect and is logged.
+        of an earlier version, stays without effect and is logged once.
         """
         prices: dict[str, Union[float, int, str]] = {}
         for name, price in value.items():
             if name not in DEFAULT_PENALTIES:
-                logger.warning(
-                    "optimization.penalties: '{}' is unknown and has no effect. Known are: {}.",
-                    name,
-                    ", ".join(DEFAULT_PENALTIES),
-                )
+                if name not in _unknown_penalties:
+                    _unknown_penalties.add(name)
+                    logger.warning(
+                        "optimization.penalties: '{}' is unknown and has no effect. Known are: {}.",
+                        name,
+                        ", ".join(DEFAULT_PENALTIES),
+                    )
                 prices[name] = price
                 continue
             try:

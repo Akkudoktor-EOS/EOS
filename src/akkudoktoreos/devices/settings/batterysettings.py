@@ -910,7 +910,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         Resolves the battery at the reference operating point. Also checks
         that every power limit of the profile adjustment lowers the profile
         limit; a higher one has no effect. A minimum charging power above the
-        resulting limit leaves no charge level.
+        highest charge level leaves none to plan with.
 
         Returns:
             ``(errors, warnings)``: messages naming the battery. No errors means
@@ -950,12 +950,15 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     f"above the {peak_w} W of battery profile '{self.battery_profile}' and "
                     "has no effect; the profile value applies."
                 )
+        # Power and tolerance as in to_storage_params(), which drops the levels below the minimum.
+        power_w = self._storage_power_parameters(reference, profile)["max_charge_power_w"]
+        highest_w = max(self.charge_rates or [1.0]) * power_w
         least_w = self.min_charge_power_w
-        if least_w is not None and least_w > reference.max_charge_power_w:
+        if least_w is not None and 0.0 < highest_w < least_w - 1e-6:
             warnings.append(
                 f"Battery '{self.device_id}': 'min_charge_power_w' {least_w} W is above the "
-                f"{reference.max_charge_power_w} W the battery can charge with; it is never "
-                "charged at a planned level, e.g. from the grid."
+                f"{highest_w:.1f} W of its highest charge level; it is never charged at a planned "
+                "level, e.g. from the grid."
             )
         return [], warnings
 

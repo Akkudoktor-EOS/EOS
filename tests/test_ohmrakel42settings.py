@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from loguru import logger
 from pydantic import ValidationError
 
 from akkudoktoreos.config.config import ConfigEOS
@@ -18,6 +19,7 @@ from akkudoktoreos.devices.settings.homeappliancesettings import (
     HomeApplianceCommonSettings,
 )
 from akkudoktoreos.devices.settings.invertersettings import InverterCommonSettings
+from akkudoktoreos.optimization import optimization
 from akkudoktoreos.optimization.optimization import (
     OptimizationCommonSettings,
 )
@@ -121,10 +123,16 @@ class TestPenalties:
         settings = OptimizationCommonSettings(penalties={"ev_soc_miss": "7.5", "ac_charge_break_even": 0})
         assert settings.penalties == {"ev_soc_miss": 7.5, "ac_charge_break_even": 0}
 
-    def test_an_unknown_name_is_kept_and_logged(self, caplog: pytest.LogCaptureFixture) -> None:
-        settings = OptimizationCommonSettings(penalties={"ev_soc_mis": 5})
-        assert settings.penalties == {"ev_soc_mis": 5}
-        assert "'ev_soc_mis' is unknown" in caplog.text
+    def test_an_unknown_name_is_kept_and_logged_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(optimization, "_unknown_penalties", set())
+        messages: list[str] = []
+        handler = logger.add(messages.append, level="WARNING", format="{message}")
+        for penalties in ({"ev_soc_mis": 5}, {"ev_soc_mis": 5, "reserve": 1}):
+            assert OptimizationCommonSettings(penalties=penalties).penalties == penalties
+        logger.remove(handler)
+        assert len(messages) == 2
+        assert "'ev_soc_mis' is unknown" in messages[0]
+        assert "'reserve' is unknown" in messages[1]
 
 
 def test_the_settings_load_from_a_configuration(config_eos: ConfigEOS) -> None:
