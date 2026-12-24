@@ -519,6 +519,82 @@ class TestStalePage:
                 assert (f"shown: {json.dumps(value)}" in str(button["hx-vals"])) == sent
 
 
+class TestPeakpowerHelper:
+    """The wizard sets the peak power of the plane its form shows, or of none."""
+
+    @pytest.fixture(autouse=True)
+    def provider(self, eos: TestClient, dashboard: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        put_elsewhere(eos, "pvforecast/provider", "PVForecastAkkudoktor")
+        # The wizard and the configuration module share the remembered results
+        monkeypatch.setattr(
+            wizard, "config_update_latest", configuration.config_update_latest
+        )
+
+    @staticmethod
+    def form(plane: int) -> dict[str, str]:
+        """Render the PV step and fill in its form for a plane: 3 modules of 500 Wp."""
+        page = BeautifulSoup(
+            to_xml(wizard.Wizard("localhost", 8503, {"wizard_step": "pv"})), "html.parser"
+        )
+        button = page.select_one("#wizard-peakpower-set")
+        assert button is not None
+        form = button.find_parent("form")
+        assert form is not None
+        assert form.select_one(f"option[value='{plane}']") is not None
+        hidden = {str(i["name"]): str(i["value"]) for i in form.select("input[type=hidden]")}
+        return {
+            **hidden,
+            "wizard_step": "pv",
+            "plane": str(plane),
+            "modules": "3",
+            "module_power": "500",
+        }
+
+    def test_the_plane_shown_is_changed(self, eos, dashboard) -> None:
+        html = to_xml(wizard.Wizard("localhost", 8503, self.form(1)))
+
+        assert planes(eos) == [PLANE_A, {**PLANE_B, "peakpower": 1.5}]
+        assert "Set pvforecast.planes.1.peakpower to 1.5 kW." in html
+
+    def test_a_plane_added_elsewhere_is_kept(self, eos, dashboard) -> None:
+        data = self.form(1)
+        put_elsewhere(eos, "pvforecast/planes", [PLANE_A, PLANE_B, PLANE_C])
+
+        wizard.Wizard("localhost", 8503, data)
+
+        assert planes(eos) == [PLANE_A, {**PLANE_B, "peakpower": 1.5}, PLANE_C]
+
+    @pytest.mark.parametrize(
+        ("plane", "elsewhere"),
+        [
+            pytest.param(1, [PLANE_A], id="deleted"),
+            pytest.param(0, [PLANE_B], id="shifted"),
+        ],
+    )
+    def test_a_deleted_or_shifted_plane_changes_nothing(
+        self, eos, dashboard, plane: int, elsewhere: list[dict[str, Any]]
+    ) -> None:
+        data = self.form(plane)
+        put_elsewhere(eos, "pvforecast/planes", elsewhere)
+
+        html = to_xml(wizard.Wizard("localhost", 8503, data))
+
+        assert planes(eos) == elsewhere
+        assert dashboard.sent == []
+        assert "The list was changed meanwhile, nothing was changed." in html
+        assert "Set pvforecast.planes" not in html
+
+    def test_a_value_eos_refuses_is_an_error(self, eos, dashboard, monkeypatch) -> None:
+        data = self.form(0)
+        monkeypatch.setattr(wizard, "peakpower_from_modules", lambda modules, power: "none")
+
+        html = to_xml(wizard.Wizard("localhost", 8503, data))
+
+        assert planes(eos) == [PLANE_A, PLANE_B]
+        assert "Can not set pvforecast.planes" in html
+        assert "Set pvforecast.planes" not in html
+
+
 class TestEntryNames:
     @pytest.mark.parametrize("name", ["Akku 2.0", "a/b"])
     def test_a_name_that_can_not_be_edited_is_refused(
