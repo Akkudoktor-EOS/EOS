@@ -1107,3 +1107,21 @@ class TestSourceDoesNotAnswer:
         with pytest.raises(requests.exceptions.ReadTimeout):
             await requested(timeout)
         provider._request_paused_until = None
+
+
+@pytest.mark.asyncio
+async def test_update_after_an_outage_fetches_the_missed_days(provider):
+    """The days between the newest published price and now are asked for again."""
+    start = to_datetime("2024-12-10 00:00:00")
+    get_ems().set_start_datetime(start)
+    last_original = start.subtract(days=3)
+    history = pd.date_range(start=start.subtract(days=35), end=last_original, freq="1h")
+    await provider.key_from_series("elecprice_marketprice_raw_wh", pd.Series(0.0001, index=history))
+    provider.highest_orig_datetime = last_original
+
+    with patch.object(
+        provider, "_request_forecast", side_effect=requests.exceptions.ReadTimeout("boom")
+    ) as request:
+        await provider._update_data(force_update=False)
+
+    assert request.call_args.kwargs["start_date"] == last_original.format("YYYY-MM-DD")
