@@ -665,7 +665,10 @@ def AdminReports(server: str, timezone: str) -> tuple[str, Card]:
     for report in reports:
         identifier = report["report_id"]
         url = request_url_for(f"admin/reports/{identifier}")
-        timestamp = to_datetime(report["timestamp"], in_timezone=timezone, as_string=True)
+        try:
+            timestamp = to_datetime(report["timestamp"], in_timezone=timezone, as_string=True)
+        except OverflowError:
+            timestamp = report["timestamp"]
         rows.append(
             Div(
                 P(timestamp),
