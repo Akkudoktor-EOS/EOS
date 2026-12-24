@@ -669,7 +669,7 @@ class TestMeasurement:
 
     async def test_load_total_kwh_no_data(self, measurement_eos):
         """Test total load calculation with no data."""
-        measurement_eos.records = []
+        measurement_eos._db_reset_state()
         start_datetime = to_datetime("2023-01-01T00:00:00")
         end_datetime = to_datetime("2023-01-01T03:00:00")
         interval = duration(hours=1)
