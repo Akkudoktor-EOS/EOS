@@ -191,6 +191,31 @@ class TestMeasurementDataRecord:
         for key in record.config.measurement.keys:
             assert key in keys
 
+    def test_configured_data_keys_reads_devices_once_and_does_not_mutate(self, record):
+        """`configured_data_keys()` must read `devices.measurement_keys` once without mutating."""
+        from unittest.mock import PropertyMock, patch
+
+        shared_keys = ["dish_washer_mr"]
+        with (
+            patch.object(
+                type(record.config.measurement),
+                "keys",
+                new_callable=PropertyMock,
+                return_value=shared_keys,
+            ),
+            patch.object(
+                type(record.config.devices),
+                "measurement_keys",
+                new_callable=PropertyMock,
+                return_value=["device_key_1", "dish_washer_mr"],
+            ) as device_keys_mock,
+        ):
+            result = MeasurementDataRecord.configured_data_keys()
+
+        assert device_keys_mock.call_count == 1
+        assert shared_keys == ["dish_washer_mr"]
+        assert result == ["dish_washer_mr", "device_key_1"]
+
 
 @pytest.mark.asyncio
 class TestMeasurement:

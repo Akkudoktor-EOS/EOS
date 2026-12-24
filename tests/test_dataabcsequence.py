@@ -1128,6 +1128,52 @@ class TestDataSequence:
         assert len(values_keep) == 3
         assert pd.isna(values_keep[1])
 
+    @pytest.mark.parametrize("dropna", [True, False])
+    async def test_key_to_lists_resolves_attribute_once_per_in_range_record(self, sequence, dropna):
+        """`key_to_lists` must resolve each key once per in-range record and skip out-of-range."""
+        from unittest.mock import patch
+
+        t_before = to_datetime("2023-11-04T00:00:00Z", in_timezone="UTC")
+        t_start = to_datetime("2023-11-05T00:00:00Z", in_timezone="UTC")
+        t_unset = to_datetime("2023-11-06T00:00:00Z", in_timezone="UTC")
+        t_none = to_datetime("2023-11-07T00:00:00Z", in_timezone="UTC")
+        t_nan = to_datetime("2023-11-08T00:00:00Z", in_timezone="UTC")
+        t_end = to_datetime("2023-11-09T00:00:00Z", in_timezone="UTC")
+
+        await sequence.insert_by_datetime(DerivedRecord(date_time=t_before))
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=t_start, configured_data={"temp": 21.5})
+        )
+        await sequence.insert_by_datetime(DerivedRecord(date_time=t_unset))
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=t_none, configured_data={"temp": None})
+        )
+        await sequence.insert_by_datetime(
+            DerivedRecord(date_time=t_nan, configured_data={"temp": float("nan")})
+        )
+        await sequence.insert_by_datetime(DerivedRecord(date_time=t_end))
+
+        with patch.object(
+            DerivedRecord,
+            "configured_data_keys",
+            wraps=DerivedRecord.configured_data_keys,
+        ) as spy:
+            dates, values = await sequence.key_to_lists(
+                "temp", start_datetime=t_start, end_datetime=t_end, dropna=dropna
+            )
+
+        # 1 call from _validate_key + 1 call for the single in-range unset record (t_unset).
+        assert spy.call_count == 2
+        if dropna:
+            assert dates == [t_start]
+            assert values == [21.5]
+        else:
+            assert dates == [t_start, t_unset, t_none, t_nan]
+            assert values[0] == 21.5
+            assert values[1] is None
+            assert values[2] is None
+            assert pd.isna(values[3])
+
     async def test_raw_none_record_keeps_forecast_gap_and_true_interval_length(self, sequence):
         from akkudoktoreos.optimization.forecast import bounded_forecast_array
 
