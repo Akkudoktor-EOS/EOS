@@ -42,26 +42,7 @@ env:
 #  - conditionally don't push on pr
 #  - on pr just use amd64 platform
 jobs:
-  # Build platform matrix excludes. if-conditional with matrix on job level is not
-  # supported, see https://github.com/actions/runner/issues/1985
-  platform-excludes:
-    permissions: {}
-    runs-on: ubuntu-latest
-    outputs:
-      excludes: ${{ steps.excludes.outputs.matrix }}
-    steps:
-      - id: excludes
-        run: |
-          if ${{ github.event_name == 'pull_request' }}; then
-            echo 'matrix=[
-              {"platform": "linux/arm64"}
-            ]' | tr -d '[:space:]' >> $GITHUB_OUTPUT
-          else
-            echo 'matrix=[]' >> $GITHUB_OUTPUT
-          fi
-
   build:
-    needs: platform-excludes
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -71,10 +52,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform:
-          - linux/amd64
-          - linux/arm64
-        exclude: ${{ fromJSON(needs.platform-excludes.outputs.excludes) }}
+        # A pull request only builds for amd64.
+        platform: ${{ fromJSON(github.event_name == 'pull_request' && '["linux/amd64"]' || '["linux/amd64", "linux/arm64"]') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
