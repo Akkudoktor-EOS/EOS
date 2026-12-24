@@ -612,6 +612,35 @@ variants of a test function and the runtime of a case. In short:
 - Do not wait in real time (no `sleep` or wait loops); use synthetic timestamps instead.
 - Remove the tests of behavior that a change replaces, and name them in the pull request.
 
+CI checks the limit for the variants. The `test-count` job fails if a test function has more than
+eight variants, its docstring does not give the reason in a line `Variants: <reason>`, and it is
+not on the list below. The variants are the tests that pytest collects for the function, so the
+parameters of a fixture and of the class count as well. A reason is that the variants follow the
+code under test, e.g. one per provider, not that independent values are combined. The check only
+looks for the text; whether the reason holds is a question for the review.
+
+The test functions that had more variants when the check was introduced are listed with their
+number in `scripts/test_budget.json`. They get no further variant. The list only gets shorter: do
+not add an entry or raise a number. The check does not compare the list with the one before, so a
+pull request that has to do it, e.g. a revert, says why. Run the check with:
+
+```bash
+uv run python scripts/check_test_budget.py
+```
+
+It collects all tests and does not run them. An entry of the list that is no longer needed or too
+high fails the check as well: after you removed variants from a listed test, gave it a reason in
+its docstring or removed the test, run the check with `--update` and commit the list. After you
+renamed or moved a listed test, rename its entry in the list by hand.
+
+The check needs every test. It stops if pytest skips a module at import, e.g. with
+`pytest.importorskip`, or deselects tests through its configuration: skip such tests with a
+`skipif` marker instead. It does not notice a file that the configuration of pytest ignores, or a
+test that a hook drops without reporting it.
+
+With `--base origin/main` the check also prints how many test functions the commits of the branch
+add and remove. It warns if they add over 30 more than they remove.
+
 The CI logs of the `test-shard` and `test-server` jobs list their 25 slowest tests
 (`--durations=25`). The Sphinx documentation build and the Docker checks run in their own CI
 jobs. Run them locally with `uv run pytest --finalize -m docs` and
@@ -633,8 +662,9 @@ CI runs every test exactly once, spread over several jobs:
 - `test-shard`: the tests that do not start a server, in four shards of about equal runtime, each
   with pytest-xdist on all cores of its runner.
 - `test-server`: the tests with the `eos_server` marker, one after the other.
-- `test-count`: fails if these parts do not add up to the tests of one plain run, or if the
-  marker of the server tests is no longer derived from the fixture.
+- `test-count`: fails if these parts do not add up to the tests of one plain run, if the
+  marker of the server tests is no longer derived from the fixture, or if a test function breaks
+  the limit for its variants (see above).
 - `test`: prints the coverage report of all parts. It is the required check and fails if one of
   these jobs, `docs-test` or `docker-test` failed.
 
