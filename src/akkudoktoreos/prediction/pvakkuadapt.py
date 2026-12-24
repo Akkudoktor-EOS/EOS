@@ -1214,7 +1214,7 @@ class PVForecastAdaptiveAkkudoktor(
         observed: pd.DataFrame,
         signature: str,
         issue: pd.Timestamp,
-        weather_digest: Any,
+        weather_digest: str,
     ) -> tuple[list[tuple[DateTime, dict[str, Any]]], list[Any], list[Any], dict[str, Any]]:
         """Calculate the corrected forecast; changes no records.
 

@@ -100,23 +100,25 @@ async def test_update_data_of_disabled_provider(pvforecast_instance, config_eos,
     assert mock_req.called is force_enable
 
 
-@pytest.mark.asyncio
-async def test_update_data_skips_on_empty_forecast(pvforecast_instance):
-    with patch.object(pvforecast_instance, "_request_forecast", return_value={"values": []}), \
-         patch.object(PVForecastPVNode, "update_value") as mock_update:
-        await pvforecast_instance._update_data()
-        mock_update.assert_not_called()
+class TestAnswerWithoutValues:
+    """An answer without values stores and caches nothing."""
 
+    @pytest.mark.asyncio
+    async def test_update_data_skips_on_empty_forecast(self, pvforecast_instance):
+        with patch.object(pvforecast_instance, "_request_forecast", return_value={"values": []}), \
+             patch.object(PVForecastPVNode, "update_value") as mock_update:
+            await pvforecast_instance._update_data()
+            mock_update.assert_not_called()
 
-@pytest.mark.asyncio
-async def test_an_answer_without_values_is_an_error_and_not_cached(pvforecast_instance):
-    CacheFileStore().clear(clear_all=True)
-    fake = Mock(json=lambda: {"message": "changed"})
-    with patch("requests.get", return_value=fake) as mock_get:
-        for _ in range(2):
-            with pytest.raises(ValueError, match="no PV forecast values"):
-                await pvforecast_instance._update_data()
-    assert mock_get.call_count == 2
+    @pytest.mark.asyncio
+    async def test_an_answer_without_values_is_an_error_and_not_cached(self, pvforecast_instance):
+        CacheFileStore().clear(clear_all=True)
+        fake = Mock(json=lambda: {"message": "changed"})
+        with patch("requests.get", return_value=fake) as mock_get:
+            for _ in range(2):
+                with pytest.raises(ValueError, match="no PV forecast values"):
+                    await pvforecast_instance._update_data()
+        assert mock_get.call_count == 2
 
 
 def test_request_forecast_uses_saved_site_get(pvforecast_instance):

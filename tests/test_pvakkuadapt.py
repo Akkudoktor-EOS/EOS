@@ -654,26 +654,59 @@ def test_day_ahead_metrics_count_dst_intervals_and_never_zero_fill(tmp_path):
     assert store.daily_metrics("a", start, end, "Europe/Berlin")[0]["actual_kwh"] is None
 
 
-def test_censored_calibration_uses_only_authorized_partial_days():
-    from akkudoktoreos.prediction.pvakkuadaptmodel import AdaptivePVModel
+class TestAdaptivePVModel:
+    """The daily fit of the adaptive model."""
 
-    index = pd.DatetimeIndex(
-        [
-            t
-            for d in pd.date_range("2026-09-01T10:00Z", periods=5, freq="D")
-            for t in pd.date_range(d, periods=8, freq="15min")
-        ]
-    )
-    history = pd.DataFrame(
-        dict(raw_power=1000.0, measured_power=600.0, available_at=index + pd.Timedelta(minutes=20)),
-        index=index,
-    )
-    cutoff = pd.Timestamp("2026-09-07T00:00Z")
-    model = AdaptivePVModel(min_days=5).fit(history, cutoff)
-    assert model.trained_days == 0
-    partial = AdaptivePVModel(min_days=5, allow_partial_days=True).fit(history, cutoff)
-    assert partial.trained_days == 5
-    assert partial.gain == pytest.approx(0.6)
+    def test_censored_calibration_uses_only_authorized_partial_days(self):
+        from akkudoktoreos.prediction.pvakkuadaptmodel import AdaptivePVModel
+
+        index = pd.DatetimeIndex(
+            [
+                t
+                for d in pd.date_range("2026-09-01T10:00Z", periods=5, freq="D")
+                for t in pd.date_range(d, periods=8, freq="15min")
+            ]
+        )
+        history = pd.DataFrame(
+            dict(raw_power=1000.0, measured_power=600.0, available_at=index + pd.Timedelta(minutes=20)),
+            index=index,
+        )
+        cutoff = pd.Timestamp("2026-09-07T00:00Z")
+        model = AdaptivePVModel(min_days=5).fit(history, cutoff)
+        assert model.trained_days == 0
+        partial = AdaptivePVModel(min_days=5, allow_partial_days=True).fit(history, cutoff)
+        assert partial.trained_days == 5
+        assert partial.gain == pytest.approx(0.6)
+
+    def test_an_outage_is_not_learned_as_a_weak_plant(self):
+        from akkudoktoreos.prediction.pvakkuadaptmodel import AdaptivePVModel
+
+        cutoff = pd.Timestamp("2026-06-22T00:20", tz="Europe/Berlin")
+        today = cutoff.normalize()
+        index = pd.date_range(today - pd.Timedelta(days=21), today, freq="15min", inclusive="left")
+        hour = index.hour + index.minute / 60
+        raw = pd.Series(np.maximum(0, np.sin((hour - 6) / 14 * np.pi)) * 5000 * (hour > 6), index=index)
+        measured = 0.8 * raw
+
+        def fit(measured_power, **settings):
+            history = pd.DataFrame(
+                dict(
+                    raw_power=raw,
+                    measured_power=measured_power,
+                    available_at=index + pd.Timedelta(minutes=16),
+                )
+            )
+            return AdaptivePVModel(learning_days=21, half_life_days=14, **settings).fit(history, cutoff)
+
+        outage = measured.where(index < today - pd.Timedelta(days=5), 0.0)
+        model = fit(outage)
+        assert model.gain == pytest.approx(0.8)
+        assert model.shape.max() == pytest.approx(0.8, rel=0.01)
+        assert model.trained_days == fit(measured).trained_days - 5
+        assert fit(outage, outage_threshold=0.0).gain < 0.6
+        # A lasting change is learned once it covers most of the days.
+        weak = measured.where(index < today - pd.Timedelta(days=17), 0.3 * raw)
+        assert fit(weak).gain == pytest.approx(0.3, rel=0.2)
 
 
 @pytest.mark.parametrize("backend", ["SQLite", "LMDB"])
@@ -872,37 +905,6 @@ async def test_forced_update_of_the_disabled_provider_is_not_skipped(provider, c
     await provider.update_data()
     with pytest.raises(ValueError, match="distinct measurement keys"):
         await provider.update_data(force_enable=True)
-
-
-def test_an_outage_is_not_learned_as_a_weak_plant():
-    from akkudoktoreos.prediction.pvakkuadaptmodel import AdaptivePVModel
-
-    cutoff = pd.Timestamp("2026-06-22T00:20", tz="Europe/Berlin")
-    today = cutoff.normalize()
-    index = pd.date_range(today - pd.Timedelta(days=21), today, freq="15min", inclusive="left")
-    hour = index.hour + index.minute / 60
-    raw = pd.Series(np.maximum(0, np.sin((hour - 6) / 14 * np.pi)) * 5000 * (hour > 6), index=index)
-    measured = 0.8 * raw
-
-    def fit(measured_power, **settings):
-        history = pd.DataFrame(
-            dict(
-                raw_power=raw,
-                measured_power=measured_power,
-                available_at=index + pd.Timedelta(minutes=16),
-            )
-        )
-        return AdaptivePVModel(learning_days=21, half_life_days=14, **settings).fit(history, cutoff)
-
-    outage = measured.where(index < today - pd.Timedelta(days=5), 0.0)
-    model = fit(outage)
-    assert model.gain == pytest.approx(0.8)
-    assert model.shape.max() == pytest.approx(0.8, rel=0.01)
-    assert model.trained_days == fit(measured).trained_days - 5
-    assert fit(outage, outage_threshold=0.0).gain < 0.6
-    # A lasting change is learned once it covers most of the days.
-    weak = measured.where(index < today - pd.Timedelta(days=17), 0.3 * raw)
-    assert fit(weak).gain == pytest.approx(0.3, rel=0.2)
 
 
 class TestAdaptiveRequestCache:

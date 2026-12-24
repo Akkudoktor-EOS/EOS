@@ -2106,7 +2106,8 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             missing: Whether the row has no value, also none of the previous forecast.
         """
         start = self.ems_start_datetime
-        end = self.end_datetime or start  # None without prediction.hours
+        # Full hours like the planning; end_datetime is shifted by an hour over a clock change.
+        end = start.add(hours=self.config.prediction.hours or 0)
         rows = unknown.index
         gap = rows[unknown & (rows >= _utc_timestamp(start)) & (rows < _utc_timestamp(end))]
         if gap.empty:

@@ -237,23 +237,47 @@ async def test_update_data_fractional_timezone_offsets(
     assert compare_datetimes(provider.records[0].date_time, expected_first).same_instant
 
 
-@pytest.mark.asyncio
-@patch("requests.get")
-async def test_update_data_missing_timezone_header(
-    mock_get, provider, cache_store, sample_clearout_1_html
-):
-    """Missing timezone header still raises the ClearOutside schema error."""
-    html = sample_clearout_1_html.replace("Timezone: UTC+2.00", "", 1)
-    assert "Timezone:" not in html
+class TestSchemaChange:
+    """A page with an unknown structure is an error."""
 
-    mock_response = Mock()
-    mock_response.status_code = 200
-    mock_response.content = html
-    mock_get.return_value = mock_response
+    @pytest.mark.asyncio
+    @patch("requests.get")
+    async def test_update_data_missing_timezone_header(
+        self, mock_get, provider, cache_store, sample_clearout_1_html
+    ):
+        """Missing timezone header still raises the ClearOutside schema error."""
+        html = sample_clearout_1_html.replace("Timezone: UTC+2.00", "", 1)
+        assert "Timezone:" not in html
 
-    cache_store.clear(clear_all=True)
-    with pytest.raises(ValueError, match="Could not extract forecast timezone"):
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.content = html
+        mock_get.return_value = mock_response
+
+        cache_store.clear(clear_all=True)
+        with pytest.raises(ValueError, match="Could not extract forecast timezone"):
+            await provider.update_data(force_update=True)
+
+    @pytest.mark.asyncio
+    @patch("requests.get")
+    async def test_an_incomplete_page_keeps_the_forecast(
+        self, mock_get, provider, cache_store, sample_clearout_1_html
+    ):
+        """A page with an unknown structure is an error, the stored forecast stays."""
+        cache_store.clear(clear_all=True)
+        get_ems().set_start_datetime(to_datetime("2024-10-26 00:00:00", in_timezone="Europe/Berlin"))
+        mock_get.return_value = Mock(status_code=200, content=sample_clearout_1_html)
         await provider.update_data(force_update=True)
+        held = len(provider)
+        assert held == 165
+
+        start = sample_clearout_1_html.index("<li", sample_clearout_1_html.rindex("fc_detail_label"))
+        end = sample_clearout_1_html.index("</li>", start) + len("</li>")
+        incomplete = sample_clearout_1_html[:start] + sample_clearout_1_html[end:]
+        mock_get.return_value = Mock(status_code=200, content=incomplete)
+        with pytest.raises(ValueError, match="Clearoutside schema change"):
+            await provider.update_data(force_update=True)
+        assert len(provider) == held
 
 
 @pytest.mark.asyncio
@@ -651,25 +675,3 @@ def test_clearoutsides_development_scraper(provider, sample_clearout_1_html):
         1.9381315133101413,
         2.026228400278784,
     ]
-
-
-@pytest.mark.asyncio
-@patch("requests.get")
-async def test_an_incomplete_page_keeps_the_forecast(
-    mock_get, provider, cache_store, sample_clearout_1_html
-):
-    """A page with an unknown structure is an error, the stored forecast stays."""
-    cache_store.clear(clear_all=True)
-    get_ems().set_start_datetime(to_datetime("2024-10-26 00:00:00", in_timezone="Europe/Berlin"))
-    mock_get.return_value = Mock(status_code=200, content=sample_clearout_1_html)
-    await provider.update_data(force_update=True)
-    held = len(provider)
-    assert held == 165
-
-    start = sample_clearout_1_html.index("<li", sample_clearout_1_html.rindex("fc_detail_label"))
-    end = sample_clearout_1_html.index("</li>", start) + len("</li>")
-    incomplete = sample_clearout_1_html[:start] + sample_clearout_1_html[end:]
-    mock_get.return_value = Mock(status_code=200, content=incomplete)
-    with pytest.raises(ValueError, match="Clearoutside schema change"):
-        await provider.update_data(force_update=True)
-    assert len(provider) == held

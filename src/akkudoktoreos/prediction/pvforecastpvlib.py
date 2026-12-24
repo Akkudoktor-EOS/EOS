@@ -4,7 +4,9 @@ import asyncio
 import bz2
 import os
 import pickle
+import threading
 from pathlib import Path
+from statistics import median_low
 from typing import ClassVar, Literal, Optional, Union
 
 import numpy as np
@@ -27,6 +29,9 @@ DeviceType = Literal["module", "inverter"]
 
 # Memory cache for CEC databases
 _cec_cache: dict[Path, tuple[int, pd.DataFrame]] = {}
+
+# One build writes both databases, and the forecasts are calculated in worker threads.
+_cec_lock = threading.Lock()
 
 
 def _cec_modules_path() -> Path:
@@ -194,12 +199,14 @@ def _load_cec_database(path: Path) -> pd.DataFrame:
 
 def _cec_modules() -> pd.DataFrame:
     """Provide CEC modules database."""
-    return _load_cec_database(_cec_modules_path())
+    with _cec_lock:
+        return _load_cec_database(_cec_modules_path())
 
 
 def _cec_inverters() -> pd.DataFrame:
     """Provide CEC inverters database."""
-    return _load_cec_database(_cec_inverters_path())
+    with _cec_lock:
+        return _load_cec_database(_cec_inverters_path())
 
 
 class PVForecastPVLibCommonSettings(SettingsBaseModel):
@@ -509,9 +516,11 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
             )
             if series.empty:
                 return start_datetime
-            stamps = sorted(series.index)[-2:]
-            step = stamps[-1] - stamps[0] if len(stamps) > 1 else to_duration("1 hour")
-            ends.append(to_datetime(stamps[-1] + step))
+            stamps = pd.DatetimeIndex(series.index).tz_convert("UTC").sort_values()
+            # The usual distance of the values: there may be a gap before the last one.
+            steps = stamps[1:] - stamps[:-1]
+            step = median_low(steps) if len(steps) else pd.Timedelta(hours=1)
+            ends.append(to_datetime(stamps[-1] + step, in_timezone=self.config.general.timezone))
         return min(ends)
 
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
@@ -592,7 +601,10 @@ class PVForecastPVLib(PredictionMixin, PVForecastProvider):
                     f"{weather_end}, before the end of the prediction at {end_datetime}. There is "
                     "no PV forecast from then on."
                 )
-                if self._weather_end_reported == weather_end:
+                if (
+                    self._weather_end_reported is not None
+                    and compare_datetimes(self._weather_end_reported, weather_end).equal
+                ):
                     logger.debug(message)
                 else:
                     self._weather_end_reported = weather_end

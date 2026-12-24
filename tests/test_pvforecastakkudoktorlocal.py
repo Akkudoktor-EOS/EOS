@@ -1749,6 +1749,25 @@ class TestMissingIrradiance:
         missing = 48 * 4 - len(series.loc["2025-06-15":"2025-06-16"])
         assert f"0 keep the value of the previous forecast, {missing} stay without" in caplog.text
 
+    @pytest.mark.parametrize(
+        "start, hours_until_gap, reported",
+        [
+            ("2026-03-28T10:45:00+01:00", 23, True),  # last hour of the horizon, in spring
+            ("2026-10-24T10:45:00+02:00", 24, False),  # first hour behind it, in autumn
+        ],
+    )
+    def test_the_reported_horizon_has_full_hours_over_a_clock_change(
+        self, pvforecast_instance, caplog, start, hours_until_gap, reported
+    ):
+        pvforecast_instance.config.prediction.hours = 24
+        begin = to_datetime(start, in_timezone="Europe/Berlin")
+        get_ems().set_start_datetime(begin, 900)
+        rows = pd.date_range(_utc_timestamp(begin), periods=26 * 4, freq="15min")
+        gap = rows[hours_until_gap * 4 : (hours_until_gap + 1) * 4]
+        unknown = pd.Series(rows.isin(gap), index=rows)
+        pvforecast_instance._report_irradiance_gap(unknown, missing=unknown)
+        assert ("4 stay without a value" in caplog.text) is reported
+
     @pytest.mark.asyncio
     async def test_a_short_gap_is_interpolated(self, pvforecast_instance):
         full = await self._update(pvforecast_instance, self._response())

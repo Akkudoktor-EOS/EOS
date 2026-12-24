@@ -2,11 +2,13 @@
 """Tests for PVForecastPVLib prediction provider."""
 
 import bz2
+import contextlib
 import json
 import os
 import pickle
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -28,7 +30,9 @@ from akkudoktoreos.prediction.pvforecastpvlib import (
     PVForecastPVLibCommonSettings,
     _cec_cache,
     _cec_inverters,
+    _cec_inverters,
     _cec_inverters_path,
+    _cec_modules,
     _cec_modules,
     _cec_modules_path,
     _load_cec_database,
@@ -453,6 +457,29 @@ class TestCECDatabase:
         )
 
         assert len(_load_cec_database(path)) == 1000
+
+    def test_two_threads_share_one_build(self, tmp_path, monkeypatch):
+        module = "akkudoktoreos.prediction.pvforecastpvlib."
+        monkeypatch.setattr(module + "_load_cec_database", _load_cec_database)
+        monkeypatch.setattr(module + "_update_cec_database", _update_cec_database)
+        monkeypatch.setattr(module + "_cec_modules_path", lambda: tmp_path / "modules.pbz2")
+        monkeypatch.setattr(module + "_cec_inverters_path", lambda: tmp_path / "inverters.pbz2")
+        both_write = threading.Barrier(2)
+        replace = os.replace
+
+        def replace_together(source, target):
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both_write.wait(timeout=0.2)  # the threads meet here only without the lock
+            replace(source, target)
+
+        def retrieve_sam(*args, **kwargs):
+            return pd.DataFrame({"A": [1]})
+
+        monkeypatch.setattr("pvlib.pvsystem.retrieve_sam", retrieve_sam)
+        monkeypatch.setattr(module + "os.replace", replace_together)
+        with ThreadPoolExecutor(2) as pool:
+            results = [pool.submit(_cec_modules), pool.submit(_cec_inverters)]
+        assert [len(result.result()) for result in results] == [1, 1]
 
     def test_an_interrupted_write_leaves_no_database(self, tmp_path, monkeypatch):
         module = "akkudoktoreos.prediction.pvforecastpvlib."
@@ -1887,7 +1914,7 @@ class TestWeatherEnd:
     async def _weather(start, hours):
         weather = get_prediction().provider_by_id("WeatherImport")
         await weather.delete_by_datetime()
-        for hour in range(hours):
+        for hour in hours:
             await weather.update_value(
                 start.start_of("day").add(hours=hour),
                 {
@@ -1908,7 +1935,7 @@ class TestWeatherEnd:
 
     @pytest.mark.asyncio
     async def test_no_forecast_behind_the_weather_data(self, start, caplog):
-        await self._weather(start, 48)
+        await self._weather(start, range(48))
         weather_end = start.start_of("day").add(days=2)
         provider = PVForecastPVLib()
         await provider.delete_by_datetime()
@@ -1936,6 +1963,22 @@ class TestWeatherEnd:
         assert levels() == {"DEBUG"}
         assert threading.get_ident() not in threads
         await provider.delete_by_datetime()
+
+    @pytest.mark.asyncio
+    async def test_a_gap_does_not_prolong_the_last_value(self, start, caplog, set_other_timezone):
+        """The end is reported in the zone of the location, not in the one of the host."""
+        set_other_timezone("America/New_York")
+        await self._weather(start, [*range(38), 43])  # until 13:00, and 19:00
+        provider = PVForecastPVLib()
+        await provider.delete_by_datetime()
+        provider._weather_end_reported = None
+        with patch.object(provider, "_calculate_pvlib_power", side_effect=self._calculate):
+            await provider.update_data()
+        series = await provider.key_to_raw_series("pvforecast_ac_power")
+        last = to_datetime(series.index[-1])
+        await provider.delete_by_datetime()
+        assert last == to_datetime("2026-06-11T19:45:00+02:00")
+        assert "end at 2026-06-11 20:00:00+02:00, before" in caplog.text
 
     @pytest_asyncio.fixture
     async def brightsky_prediction(self, start, config_eos):
@@ -2009,7 +2052,7 @@ class TestWeatherEnd:
 
     @pytest.mark.asyncio
     async def test_weather_data_that_ended_before_are_an_error(self, start):
-        await self._weather(start.subtract(days=3), 24)
+        await self._weather(start.subtract(days=3), range(24))
         provider = PVForecastPVLib()
         with (
             patch.object(provider, "_calculate_pvlib_power", side_effect=self._calculate),
