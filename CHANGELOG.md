@@ -40,6 +40,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Forecasts and measurements
 
+- **Forecasts with a changed time grid.** The planning took the smallest distance between any two
+  stored values of a forecast, up to 48 hours back, as the validity of every value. A single
+  closer pair made a complete hourly forecast look full of gaps, and every run failed with
+  "Missing or invalid ... within the control horizon": for example after an import changed from
+  15 minutes to one hour, or when another value of the same provider came every 15 minutes. The
+  validity is now determined from the values around it; real gaps still stop the run.
+- **Imported forecasts without `start_datetime` on a 15-minute grid.** Such an import starts at the
+  current run, so each quarter of an hour left the values of the previous import between the new
+  ones, and the run failed with missing values. An import now replaces the stored values within the
+  intervals it provides.
 - **Local PV forecast around UTC midnight.** With `pvforecast.akkudoktor.forecast_days` left empty,
   the local Akkudoktor PV forecast requests enough days to cover `prediction.hours` also with a
   response fetched shortly before UTC midnight and reused from the cache for up to an hour. Before,
@@ -92,6 +102,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GET /v1/config/{path}` answers 404 with the problem `Error on config value retrieval` when the
   path names no setting, for example `no_such_key`. Before, the route answered 400. An index of a
   list with a value, but out of bounds or not a number, still answers 400.
+- The `detail` of a 404 or 400 answer of `GET /v1/config/{path}` names the path first, as the
+  `detail` of `PUT /v1/config/{path}` does. For example, with one PV plane,
+  `GET /v1/config/pvforecast/planes/5` answers `pvforecast/planes/5: Invalid list index at
+  'pvforecast/planes/5': 5; list index out of range`. An empty path gives the message alone, as
+  with PUT. Before, the path stood in single quotes after the message, and the detail ended with
+  a comma.
 
 ### Docker
 
@@ -105,6 +121,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixes
 
+- **Heat pump without an operating point for the outdoor temperature.** With a profile that has
+  operating points, such as the preset `panasonic_vz12ske`, EOS planned no heat at all in slots
+  whose temperature the profile does not cover, without naming the cause. The heat pump is now left
+  out of the plan with the warning `thermal_not_planned`, as with a performance map. The warning
+  names the slot, its temperatures and what the profile covers.
+- **Map settings in EOSdash.** **Set** no longer saves an entry without key or value, for
+  example in `adapter.homeassistant.device_measurement_entity_ids`. The browser asks for the
+  missing field.
 - **Location search in Home Assistant.** Searching for a town or postal code through
   Ingress keeps the setup assistant on the Location step and shows the Open-Meteo results.
   Previously the search could return to the Start step.
@@ -117,23 +141,72 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   configuration or the database, ran for the first time only once the host had been up longer
   than its interval. It now runs at the start. From
   [#1658](https://github.com/Akkudoktor-EOS/EOS/pull/1658).
+- **Invalid value in the configuration file.** EOS no longer stops at the start. As with a syntax
+  error, it names the setting in the log, runs with the default configuration and keeps the file. It
+  does not plan until the file is corrected.
+  `POST /v1/config/reset` and `PUT /v1/config/revert` answer 400 with the setting instead of 500,
+  and 404 for an unknown backup.
+- **Migration.** The default charge rates of a 0.1.0 configuration stay as they are instead of being
+  divided by 100. Settings the new version refuses are named as warnings in the log.
+- **Host names** in `server.host`, `server.eosdash_host` and `adapter.nodered.host` are no longer
+  resolved when the configuration is checked, so an outage of the name service neither stops the
+  start nor blocks other changes.
+- **Logging.** A log level set with `PUT /v1/config`, a reset or a revert takes effect at once.
+  `EOS_LOGGING__LEVEL` is no longer written to the configuration file. A failed migration no longer
+  shows variable values, e.g. a token, in the log.
+- **Command line and environment.** `--log-level` works as documented, `EOS_SERVER__RELOAD` has an
+  effect, and EOS warns about unknown options such as `--eosdash-host`.
+- **First start.** Without `EOS_DIR` and `EOS_CONFIG_DIR`, the new configuration file goes to the
+  documented user directory instead of the working directory. An existing file is still found.
+- **Automatic save.** A setting changed back after an explicit save is saved again.
+- **Refused configuration changes.** A change that `PUT /v1/config` refused because of a wrong
+  reference between devices, such as an unknown thermal zone, stayed in use and was saved, and EOS
+  did not start again. A refused change now leaves the configuration as it was.
+- **Error of a wrong list index.** The answer to a configuration path with an invalid list index
+  names only the path. It repeated the surrounding settings, including masked credentials.
+- **Configuration changes in the Docker Compose setup.** The container has a read-only file system,
+  and EOS needed a temporary directory outside of `/data` to save the configuration, so changes
+  were lost at the next restart. EOS now saves without one, and `docker-compose.yaml` provides
+  `/tmp` in memory.
+- **Configuration changes right before a stop.** EOS now also saves the configuration when it stops
+  or restarts. Changes since the last automatic save, up to 60 seconds by default, were lost.
 
-- **PV forecast without weather data.** `PVForecastPVLib` ends its forecast with the weather data
-  and warns. `PVForecastAkkudoktorLocal` keeps the former forecast where Open-Meteo has no
-  irradiance, and interpolates gaps of up to an hour. Before, both planned such times with 0 W or
-  with the last weather value.
-- **Forecasts without values are errors.** PVNode, Solcast and Forecast.Solar report an answer
-  without values and request again with the next update. Before, the empty answer was kept in the
-  cache for up to its whole validity. A ClearOutside page that cannot be read no longer deletes
-  the stored weather forecast.
-- **Days of the Open-Meteo weather forecast.** `OpenMeteo` requests all local days of the horizon,
-  also over a clock change and for a horizon that starts late in the day.
-- **Adaptive PV forecast.** A change of its settings requests a new forecast at once. Days with an
-  outage no longer lower the learned yield (`pvforecast.adaptive.calibration_outage_threshold`).
-- **REST API during the PV and presence forecasts.** `PVForecastPVLib`, the adaptive PV forecast
-  and the presence forecast no longer block other requests while they calculate.
-- **CEC database of `PVForecastPVLib`.** A file damaged by an interrupted write is built again.
-- **PV planes without `peakpower`.** They count as 5 kW, not as 5000 kW.
+- **Feed-in tariff during an outage of the source.** `FeedInTariffAkkudoktor` and
+  `FeedInTariffTibber` extrapolate up to the end of the forecast horizon however old the last
+  known price is. Before, the planning failed with "Missing or invalid feed-in tariff within the
+  control horizon" after about a day without an answer.
+- **Fixed prices on the days of the clock change.** The examples for fixed prices and fees, and
+  the settings migrated from an older version, define their windows by `end_time`. With `duration`
+  the price was 0 for an hour on the day the clocks go back. `ElecPriceFixed` now warns about
+  slots without a window. If your windows have a `duration`, replace it by an `end_time`.
+- **Price source that does not answer.** `ElecPriceEnergyCharts`, `ElecPriceSMARD`,
+  `ElecPriceResidualLoad` and `FeedInTariffEnergyCharts` wait 15 minutes after a timeout before
+  they request again, and plan with the prices they have. Before, every run waited for minutes.
+- **REST API during the price extrapolation.** The Akkudoktor and Tibber price providers no longer
+  block other requests while they extrapolate, nor does `ElecPriceResidualLoad` on its first run.
+- **Residual-load model during the monthly training.** The model of the previous month stays in use
+  until the new one is complete.
+- **Electricity prices with gaps from Energy-Charts.** Slots without a published price are left
+  out, so one day without prices no longer stops the whole update and the planning. Seen for the
+  bidding zone `HR`
+  ([#1829](https://github.com/Akkudoktor-EOS/EOS/issues/1829)).
+
+- **Imported times without an offset.** Times in the import files and in `import_json` of the
+  import providers are local times of the location, as with the import endpoints. Before, they
+  were local times of the host, usually UTC in a container.
+- **Import without a known key.** Imported predictions and measurements of which no key is known are
+  an error that names the allowed keys; the endpoints answer 400. Before, they were ignored without
+  a message, as was the example for `feedintariff.feedintariffimport.import_json`, which had a
+  misspelled key.
+- **EOSdash, configuration.** Single values and JSON texts are saved only if they still have the value
+  the page shows, so a page that is out of date no longer changes another plane or removes a new
+  battery. The name of a device can no longer inject a script. New entries with a dot or a slash in the
+  name are refused, because EOSdash cannot edit their fields.
+- **EOSdash without EOS.** Plan, prediction and configuration show a message instead of nothing while
+  EOS does not answer, also if it is unknown whether a change was saved.
+- **EOSdash, plan.** The table shows the times of the location like the chart, not of the host.
+- **EOSdash, profiles and import.** "Save as" no longer replaces an existing profile. The import of a
+  configuration file tells that it keeps settings that are not in the file and has no passwords.
 
 ## 0.4.2
 
