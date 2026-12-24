@@ -61,6 +61,7 @@ from akkudoktoreos.server.dash.carditems import (
     required_field_inputs,
 )
 from akkudoktoreos.server.dash.components import (
+    HTMX_INCLUDE,
     ConfigButton,
     ConfigCard,
     JsonView,
@@ -154,6 +155,7 @@ def _add_control(
             hx_put=request_url_for("/eosdash/configuration"),
             hx_target="#page-content",
             hx_swap="innerHTML",
+            hx_include=HTMX_INCLUDE,
             hx_vals=(
                 f'js:{{ action: "add_entry", key: {json.dumps(config_name)}, '
                 f"entry_key: {key_expr}, entry: {build_entry_expr} }}"
@@ -192,6 +194,7 @@ def _delete_control(config_name: str, key: str) -> Details:
                 hx_put=request_url_for("/eosdash/configuration"),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
+                hx_include=HTMX_INCLUDE,
                 hx_vals=(
                     f'js:{{ action: "delete_entry", key: {json.dumps(config_name)}, '
                     f"entry_key: {entry_key_json} }}"
@@ -351,6 +354,7 @@ def _outer_card(
                         hx_put=request_url_for("/eosdash/configuration"),
                         hx_target="#page-content",
                         hx_swap="innerHTML",
+                        hx_include=HTMX_INCLUDE,
                     ),
                 ),
             )

@@ -888,6 +888,9 @@ def Configuration(
         Input(
             placeholder=tr("Search configuration… (name, description, type)"),
             name="search",
+            # htmx gives the focus back to the box after a swap through its id. The forms
+            # of the page include the box by it.
+            id="config-search",
             value=search_text,
             hx_get=request_url_for("/eosdash/configuration"),
             hx_push_url="true",
