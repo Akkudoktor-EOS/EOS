@@ -665,6 +665,10 @@ class TestBlockingRequests:
 
     @pytest.mark.parametrize("function", _async_functions())
     def test_update_does_not_call_the_request_directly(self, function):
+        """No ``_update_data`` calls a ``_request_*`` method itself.
+
+        Variants: one per ``_update_data`` of the prediction package.
+        """
         direct = [
             node.func.attr
             for node in ast.walk(function)
