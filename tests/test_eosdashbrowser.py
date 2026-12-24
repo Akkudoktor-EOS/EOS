@@ -37,6 +37,10 @@ KNOWN_CONSOLE_NOISE = (
     # The configuration cards include the search box of the Config page in their requests.
     # The setup wizard shows the cards without that box, so htmx reports that it is missing.
     'The selector "#config-search" on hx-include returned no matches',
+    # htmx writes an error for each request that it aborts. The search box aborts a search
+    # that a newer search replaces, see ``hx-sync`` on the box.
+    "htmx:afterRequest",
+    "htmx:sendAbort",
 )
 
 # Time to wait for EOSdash (started by EOS after EOS is up) [s].
@@ -360,10 +364,10 @@ class TestEOSdashInBrowser:
     def test_config_search_keeps_the_focus(self, dash: DashPage) -> None:
         """A person types a search in parts. The focus stays in the search box after each part.
 
-        htmx swaps the whole page content after each search. It gives the focus back to
-        the new search box through its ``id``. Without the ``id`` the keys after the first
-        part go nowhere. The case needs more than one second. The search waits 250 ms
-        after the last key, and each swap needs an answer of EOSdash.
+        A search swaps only the cards of the page and leaves the box in the page. So the
+        focus stays, and the keys of the next part go into the box. The case needs more
+        than one second. The search waits 250 ms after the last key, and each swap needs
+        an answer of EOSdash.
         """
         assert dash.open_tab("/eosdash/configuration") == 200
         all_cards = dash.page.locator("#page-content summary").count()
