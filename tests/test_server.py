@@ -518,12 +518,17 @@ class TestShutdownTask:
 
     @pytest.fixture
     def main_process(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-        """EOS is the main process of a container (PID 1). The signal handlers are restored."""
+        """EOS is the main process of a Linux container (PID 1). The signal handlers are restored."""
         from akkudoktoreos.server import eos
 
-        monkeypatch.setattr(eos.os, "getpid", lambda: 1)
-        # Never send a signal to the real process 1.
-        monkeypatch.setattr(eos.os, "kill", lambda pid, sig: signal.raise_signal(sig))
+        # Only for EOS: psutil also reads the PID, and Windows has no process 1.
+        container_os = {
+            "name": "posix",
+            "getpid": lambda: 1,
+            # Never send a signal to the real process 1.
+            "kill": lambda pid, sig: signal.raise_signal(sig),
+        }
+        monkeypatch.setattr(eos, "os", SimpleNamespace(**{**vars(os), **container_os}))
         handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
         yield
         for sig, handler in handlers.items():
