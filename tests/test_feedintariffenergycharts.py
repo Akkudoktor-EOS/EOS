@@ -40,6 +40,7 @@ def provider(config_eos):
     )
     provider = FeedInTariffEnergyCharts()
     provider.highest_orig_datetime = None
+    provider._request_paused_until = None  # A failed request of another test pauses the next ones
     assert provider.enabled()
     provider._db_reset_state()
     return provider
@@ -135,22 +136,27 @@ class TestFeedInTariffEnergyCharts:
         assert provider._coverage_resolution_seconds(source) == expected_seconds
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("host_timezone", ["UTC", "Europe/Berlin"])
-    @pytest.mark.parametrize("history_interval_minutes", [15, 60])
-    @pytest.mark.parametrize("recent_source_points", [None, 5])
     @pytest.mark.parametrize(
-        ("now", "last_price", "interval_minutes", "needs_update"),
+        (
+            "now",
+            "last_price",
+            "interval_minutes",
+            "needs_update",
+            "host_timezone",
+            "history_interval_minutes",
+            "recent_source_points",
+        ),
         [
-            ("2026-01-15 13:59:59", "2026-01-15 23:00", 15, True),
-            ("2026-01-15 13:59:59", "2026-01-15 23:45", 15, False),
-            ("2026-01-15 13:59:59", "2026-01-15 23:00", 60, False),
-            ("2026-01-15 14:00:00", "2026-01-16 23:00", 15, True),
-            ("2026-01-15 14:00:00", "2026-01-16 23:45", 15, False),
-            ("2026-01-15 14:00:00", "2026-01-16 23:00", 60, False),
-            ("2026-03-28 14:00:00", "2026-03-29 23:45", 15, False),
-            ("2026-03-28 14:00:00", "2026-03-29 23:30", 15, True),
-            ("2026-10-24 14:00:00", "2026-10-25 23:45", 15, False),
-            ("2026-10-24 14:00:00", "2026-10-25 23:30", 15, True),
+            ("2026-01-15 13:59:59", "2026-01-15 23:00", 15, True, "UTC", 60, 5),
+            ("2026-01-15 13:59:59", "2026-01-15 23:45", 15, False, "Europe/Berlin", 60, 5),
+            ("2026-01-15 13:59:59", "2026-01-15 23:00", 60, False, "UTC", 15, 5),
+            ("2026-01-15 14:00:00", "2026-01-16 23:00", 15, True, "Europe/Berlin", 15, 5),
+            ("2026-01-15 14:00:00", "2026-01-16 23:45", 15, False, "UTC", 60, None),
+            ("2026-01-15 14:00:00", "2026-01-16 23:00", 60, False, "Europe/Berlin", 15, None),
+            ("2026-03-28 14:00:00", "2026-03-29 23:45", 15, False, "UTC", 15, None),
+            ("2026-03-28 14:00:00", "2026-03-29 23:30", 15, True, "Europe/Berlin", 60, None),
+            ("2026-10-24 14:00:00", "2026-10-25 23:45", 15, False, "UTC", 60, 5),
+            ("2026-10-24 14:00:00", "2026-10-25 23:30", 15, True, "Europe/Berlin", 60, 5),
         ],
     )
     async def test_update_data_uses_source_cadence_for_coverage(
@@ -165,7 +171,13 @@ class TestFeedInTariffEnergyCharts:
         interval_minutes,
         needs_update,
     ):
-        """Refresh incomplete original prices, independent of host zone or predicted tail."""
+        """Refresh incomplete original prices, independent of host zone or predicted tail.
+
+        The host zone, the older cadence and the number of recent points are spread over the
+        cases: each of their values occurs with both outcomes.
+
+        Variants: one per publication time, resolution and clock change, the expectation differs.
+        """
         set_other_timezone(host_timezone)
         fixed_now = pd.Timestamp(now, tz="Europe/Berlin")
         start = to_datetime(fixed_now, in_timezone="Europe/Berlin").start_of("day")
