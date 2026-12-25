@@ -79,6 +79,7 @@ from akkudoktoreos.utils.datetimeutil import (
     compare_datetimes,
     to_datetime,
     to_duration,
+    to_wall_datetime,
 )
 
 # ==================== Base Class ====================
@@ -2166,7 +2167,8 @@ class DataImportMixin(StartMixin):
 
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
-                or sequential values.
+                or sequential values. An index without a time zone holds local times of the
+                location.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.
@@ -2185,7 +2187,7 @@ class DataImportMixin(StartMixin):
         if isinstance(df.index, pd.DatetimeIndex):
             try:
                 index_datetimes = [
-                    to_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
+                    to_wall_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
                 ]
             except (ValueError, TypeError) as e:
                 raise ValueError(f"Invalid datetime index in DataFrame: {e}")
@@ -2446,7 +2448,8 @@ class DataImportMixin(StartMixin):
 
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
-                or sequential values.
+                or sequential values. An index without a time zone holds local times of the
+                location.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.

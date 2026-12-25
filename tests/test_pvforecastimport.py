@@ -233,3 +233,13 @@ class TestImportOnAnotherTimeGrid:
         series = await provider.key_to_raw_series(self.KEY)
         expected = {offset: 0.0 for offset in minutes} | {offset: 5000.0 for offset in kept}
         assert series.to_list() == [expected[offset] for offset in sorted(expected)]
+
+    @pytest.mark.asyncio
+    async def test_dataframe_index_without_timezone(self, provider, config_eos):
+        """An index without a time zone holds local times of the location, not UTC."""
+        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        index = pd.DatetimeIndex(["2026-01-01 12:00", "2026-07-01 12:00"])
+        await provider.import_from_dataframe(pd.DataFrame({self.KEY: [1.0, 2.0]}, index=index))
+        series = await provider.key_to_raw_series(self.KEY)
+        expected = pd.DatetimeIndex(["2026-01-01T11:00:00Z", "2026-07-01T10:00:00Z"])
+        assert series.index.tolist() == expected.tolist()
