@@ -201,11 +201,18 @@ def combine_batteries(
     """Combine house batteries and their inverters into one battery and one inverter.
 
     One battery is returned unchanged. Several are summed: capacities, powers and SoC limits
-    in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies
-    and the reference load fraction of the DC to AC curve by power). Inverter standby powers
-    are summed. Efficiency curves, SoC power limits and charge levels are kept only if all
-    batteries agree on them, SoC power limits summed; otherwise constants are used. The combined
-    battery shaves peaks only if all do.
+    in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies,
+    standby power and the reference load fraction of the DC to AC curve by power). Efficiency
+    curves, SoC power limits and charge levels are kept only if all batteries agree on them, SoC
+    power limits summed; otherwise constants are used. The combined battery shaves peaks only if
+    all do.
+
+    The standby power is a mean because any discharge ends the standby of the one combined
+    inverter, while a real discharge ends only that of the inverters at work. A sum would credit
+    stored energy with the standby of idle inverters too. With equal inverters the mean makes the
+    value curve too high by a constant, and additional energy counts slightly too little while
+    several batteries discharge at once. If the standby powers differ, the mean only approximates
+    that of the inverter at work.
 
     Raises:
         ValueError: Without a battery.
@@ -302,6 +309,6 @@ def combine_batteries(
                 for w, u in zip(power_weights, units)
             )
         ),
-        standby_power_w=sum(u.standby_power_w for u in units),
+        standby_power_w=float(sum(w * u.standby_power_w for w, u in zip(power_weights, units))),
     )
     return combined, inverter

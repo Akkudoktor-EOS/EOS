@@ -195,7 +195,7 @@ def test_one_battery_keeps_the_end_energy_of_the_combined_battery_to_the_last_bi
 
 class TestCombineBatteries:
     def test_inverter_values_do_not_depend_on_the_battery_order(self) -> None:
-        """Standby powers add up, the reference load is weighted by inverter power."""
+        """Standby power and reference load fraction are weighted by inverter power."""
         units = (
             InverterParams(
                 max_power_w=3000.0,
@@ -213,7 +213,7 @@ class TestCombineBatteries:
                 (battery(10000.0, 60.0), battery(10000.0, 60.0)),
                 (replace(first, battery_index=0), replace(second, battery_index=1)),
             )
-            assert unit.standby_power_w == pytest.approx(18.0)
+            assert unit.standby_power_w == pytest.approx(11.0)
             assert unit.dc_to_ac_efficiency_reference_load_fraction == pytest.approx(0.05)
 
 
