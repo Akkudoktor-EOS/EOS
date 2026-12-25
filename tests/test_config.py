@@ -847,6 +847,38 @@ class TestConfigEOS:
         assert config_eos_file.ems.mode == "DISABLED"
         assert config_eos_file.elecprice.provider is None
 
+    @pytest.mark.parametrize(
+        "section, name, value",
+        [
+            ("ems", "interval", 1),
+            ("feedintariff", "feedintarifffixed", {"feed_in_tariff_kwh": "x"}),  # Former setting
+        ],
+    )
+    def test_revert_settings_rejects_an_invalid_value(self, config_eos_file, section, name, value):
+        """The error names the setting, and the settings stay in use."""
+        config_eos_file.set_nested_value("general/latitude", 48.1)
+        backup = {"general": {"version": __version__, "latitude": 50.0}, section: {name: value}}
+        self.write_backup(config_eos_file, backup)
+
+        with pytest.raises(ValueError, match=f"{section}.{name}"):
+            config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.general.latitude == 48.1
+
+    def test_revert_settings_with_values_only_valid_together(self, config_eos_file):
+        """A value that needs one that follows in the backup is not invalid."""
+        household = {
+            "topology": "separate_ac",
+            "inputs": [{"key": "grid", "role": "grid", "branch": "main"}],
+        }
+        measurement = {"household": household, "grid_import_emr_keys": ["grid"]}
+        backup = {"measurement": measurement, "unknown": {"key": 1}}
+        self.write_backup(config_eos_file, backup)
+
+        config_eos_file.revert_settings("backup")
+
+        assert config_eos_file.measurement.household.topology == "separate_ac"
+
     @pytest.mark.parametrize("edited_by_hand", [False, True])
     def test_revert_settings_after_a_change_of_the_file(self, config_eos_file, edited_by_hand):
         """The file counts as it is now, not as it was when it was loaded."""
@@ -1496,6 +1528,13 @@ class TestUnreadableConfigFile:
         config.merge_settings_from_dict({"general": {"longitude": 11.5}})
         config.autosave()
         assert config.general.longitude == 11.5
+        assert uncreated_config.read_bytes() == content
+
+        with pytest.raises(ValidationError, match="general.latitude"):
+            config.reset_settings()  # An explicit reload must not pass for a success
+        assert config.general.longitude == 11.5
+        assert ConfigEOS.planning_block() is not None
+        config.autosave()
         assert uncreated_config.read_bytes() == content
 
         uncreated_config.write_bytes(content.replace(b"95.0", b"48.1"))

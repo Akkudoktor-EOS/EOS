@@ -744,7 +744,9 @@ def _site_settings(
 
 
 def migrate_config_data(
-    config_data: Dict[str, Any], overrides: Optional[List[Dict[str, Any]]] = None
+    config_data: Dict[str, Any],
+    overrides: Optional[List[Dict[str, Any]]] = None,
+    reject_invalid: bool = False,
 ) -> "SettingsEOSDefaults":
     """Migrate configuration data to the current version settings.
 
@@ -756,15 +758,23 @@ def migrate_config_data(
         overrides: Settings that override the data when it is loaded (environment, dotenv),
             highest priority first; they may name another site. None if the data overrides the
             environment, as a backup does: the environment then only supplies a missing site.
+        reject_invalid: Raise an error for an invalid value of a setting. By default, the value is
+            left out with a warning. Keys that are no settings are always left out.
 
     Returns:
         SettingsEOSDefaults: The migrated settings.
+
+    Raises:
+        ValueError: If a value is not valid and `reject_invalid` is set. The devices and the
+            planning settings are always checked.
     """
     with validating_with(_site_settings(config_data, overrides)):
-        return _migrate_config_data(config_data)
+        return _migrate_config_data(config_data, reject_invalid)
 
 
-def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
+def _migrate_config_data(
+    config_data: Dict[str, Any], reject_invalid: bool = False
+) -> "SettingsEOSDefaults":
     """Migrate configuration data within the context of its site, see ``migrate_config_data``."""
     global migrated_source_paths, mapped_count, auto_count, skipped_paths
 
@@ -884,6 +894,9 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
             if old_path in (f"devices/{group}" for group in _DEVICE_KEY_PREFIXES):
                 # Never lose the limits of the devices: no migration at all.
                 raise
+            if reject_invalid:
+                # Without the reason: it may hold the value, which may be a credential.
+                raise ValueError(f"{old_path.replace('/', '.')}: The value is not valid.") from None
             logger.opt(exception=True).warning(
                 f"Failed mapped migration '{old_path}' -> '{new_path}': {e}"
             )
@@ -892,6 +905,10 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     auto_count += _migrate_matching_fields(
         config_data, new_config, migrated_source_paths, skipped_paths
     )
+    rejected_paths = [path for path in skipped_paths if _is_setting(new_config, path)]
+    if reject_invalid and rejected_paths:
+        new_config = _with_rejected_values(new_config, config_data, rejected_paths)
+        rejected_paths = []
     SettingsEOSDefaults.model_validate(new_config)
 
     # 3) Ensure version
@@ -907,11 +924,7 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
     )
     if skipped_paths:
         logger.debug(f"Skipped paths: {', '.join(skipped_paths)}")
-    for path in skipped_paths:
-        try:
-            new_config._validate_path_structure(path)
-        except Exception:  # noqa: S112
-            continue  # No setting of this version: nothing is lost
+    for path in rejected_paths:
         # Without the value: it may be a credential.
         logger.warning(
             f"The value of '{path}' in the configuration file is not valid any more and was left "
@@ -920,6 +933,49 @@ def _migrate_config_data(config_data: Dict[str, Any]) -> "SettingsEOSDefaults":
 
     logger.success(f"Configuration successfully migrated to version {__version__}.")
     return new_config
+
+
+def _is_setting(settings: "SettingsEOSDefaults", path: str) -> bool:
+    """Return whether a path is a setting of this version. Otherwise, nothing is lost with it."""
+    try:
+        settings._validate_path_structure(path)
+    except Exception:
+        return False
+    return True
+
+
+def _with_rejected_values(
+    settings: "SettingsEOSDefaults", config_data: Dict[str, Any], paths: List[str]
+) -> "SettingsEOSDefaults":
+    """Return migrated settings with the values that could not be set one by one.
+
+    Some values are only valid together, e.g. a switch and what it needs. All of them are therefore
+    validated at once.
+
+    Args:
+        settings: The migrated settings without the values.
+        config_data: The data they were migrated from.
+        paths: The paths of the values.
+
+    Returns:
+        SettingsEOSDefaults: The settings with the values.
+
+    Raises:
+        ValidationError: If the settings are not valid with the values.
+    """
+    data = settings.model_dump(exclude_defaults=True, exclude_computed_fields=True)
+    for path in paths:
+        value = _get_json_nested_value(config_data, path)
+        if value is None:
+            continue  # Not set, the default applies
+        *parents, key = path.split("/")
+        section = data
+        for parent in parents:
+            if not isinstance(section.get(parent), dict):
+                section[parent] = {}
+            section = section[parent]
+        section[key] = value
+    return type(settings).model_validate(data)
 
 
 # Settings that mean something else when they are empty than when they are missing.

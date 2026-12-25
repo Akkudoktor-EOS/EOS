@@ -143,7 +143,12 @@ args, args_unknown = parser.parse_known_args()
 # -----------------------------
 
 # Set EOS config to actual environment variable & config file content
-config_eos.reset_settings()
+try:
+    config_eos.reset_settings()
+except ValueError:
+    # get_config() reported the invalid value. EOSdash runs with the default configuration like
+    # EOS, so that the user can see and correct it.
+    logger.warning("The configuration file holds an invalid value and is not in use.")
 
 # Setup parameters from args, config_eos and default
 # Remember parameters in config
