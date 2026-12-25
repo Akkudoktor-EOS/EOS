@@ -642,6 +642,13 @@ class TestFeedInTariffMirrorsExchangePrice:
         assert len(mirrored) == len(expected)
         np.testing.assert_allclose(mirrored.to_numpy(), expected.to_numpy())
 
+        # A run without changes rewrites the recent slots only.
+        with patch.object(
+            FeedInTariffEnergyCharts, "key_from_series", wraps=mirror_provider.key_from_series
+        ) as written:
+            assert await mirror_provider._mirror_elecprice_raw()
+        assert written.call_args_list[0].args[-1].index.min() == pd.Timestamp(start.subtract(hours=48))
+
     @pytest.mark.asyncio
     async def test_no_mirror_without_direct_marketing(self, mirror_provider):
         get_ems().set_start_datetime(to_datetime("2026-11-23 00:00:00", in_timezone="Europe/Berlin"))

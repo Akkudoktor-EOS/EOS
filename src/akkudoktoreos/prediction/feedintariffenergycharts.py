@@ -5,6 +5,7 @@ from asyncio import to_thread
 from datetime import datetime
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 import requests
 from loguru import logger
@@ -28,6 +29,7 @@ MIRRORED_ELECPRICE_PROVIDERS = (
     "ElecPriceSMARD",
     "ElecPriceResidualLoad",
 )
+MIRROR_HISTORY_HOURS = 48
 # SMARD series of the German/Luxembourg day-ahead price.
 SMARD_DAY_AHEAD_FILTER_ID = 4169
 
@@ -284,6 +286,18 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
                 end,
             )
             return False
+        # Rewriting all 35 days on every run is slow. Older slots than the recent ones are only
+        # written when they differ, e.g. after an outage of the price source.
+        try:
+            held = await self.key_to_raw_series(
+                key="feed_in_tariff_raw_wh", start_datetime=start, end_datetime=end
+            )
+        except KeyError:
+            held = pd.Series(dtype=float)
+        recent = pd.Timestamp(self.ems_start_datetime) - pd.Timedelta(hours=MIRROR_HISTORY_HOURS)
+        old = held.reindex(raw.index).to_numpy(dtype=float)
+        changed = raw.index[~np.isclose(raw.to_numpy(dtype=float), old, rtol=1e-9, atol=1e-12)]
+        raw = raw[raw.index >= min([recent, *changed[:1]])]
         await self.key_from_series("feed_in_tariff_raw_wh", raw)
         await self._store_gross_series(
             start_datetime=to_datetime(raw.index.min()),
