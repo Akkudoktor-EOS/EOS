@@ -42,6 +42,7 @@ from akkudoktoreos.devices.models.inverter import (
 from akkudoktoreos.devices.models.jit import njit
 from akkudoktoreos.devices.models.storage import StorageParams
 from akkudoktoreos.devices.models.thermal import (
+    D_FIXED_W,
     ThermalParams,
     base_electric_w,
     thermal_electric_wh,
@@ -444,6 +445,25 @@ def heat_value_per_wh(unit: ThermalParams, problem: PlanningProblem, scale: floa
     return max(float(scale * np.mean(prices) / np.mean(cops)), 0.0)
 
 
+def expected_slot_electric_w(unit: ThermalParams) -> np.ndarray:
+    """Return the electric power a thermal device is expected to draw in every slot [W].
+
+    The device is taken to deliver ``expected_heat_w``, at most the highest heat of the slot, plus
+    the power it draws at all times. Where it must not run, only the latter remains.
+    """
+    data = unit.arrays()
+    powers = np.array(data[D_FIXED_W], dtype=float)
+    for slot in range(unit.slots):
+        limits = unit.heat_range_w(slot)
+        if limits is None:
+            continue
+        heat = min(max(unit.expected_heat_w, 0.0), limits[1])
+        # A share before of 1: the energy of single starts does not count.
+        energy_wh, _ = thermal_electric_wh(data, slot, heat, 1.0)
+        powers[slot] = energy_wh / unit.slot_hours[slot]
+    return powers
+
+
 def expected_electric_w(unit: ThermalParams) -> float:
     """Return the electric power a thermal device is expected to draw after the horizon [W].
 
@@ -451,17 +471,13 @@ def expected_electric_w(unit: ThermalParams) -> float:
     taken to deliver ``expected_heat_w`` at the efficiency of the last 24 hours of the horizon,
     plus the power it draws at all times.
     """
-    data = unit.arrays()
     hours = np.cumsum(unit.slot_hours[::-1])[::-1]
-    powers = []
-    for slot in np.flatnonzero(hours <= 24.0 + 1e-9):
-        limits = unit.heat_range_w(int(slot))
-        if limits is None:
-            continue
-        heat = min(max(unit.expected_heat_w, 0.0), limits[1])
-        # A share before of 1: the energy of single starts does not count.
-        energy_wh, _ = thermal_electric_wh(data, int(slot), heat, 1.0)
-        powers.append(energy_wh / unit.slot_hours[slot])
+    slot_powers = expected_slot_electric_w(unit)
+    powers = [
+        slot_powers[slot]
+        for slot in np.flatnonzero(hours <= 24.0 + 1e-9)
+        if unit.heat_range_w(int(slot)) is not None
+    ]
     if not powers:
         return float(np.mean(unit.fixed_power_w)) if unit.fixed_power_w is not None else 0.0
     return float(np.mean(powers))
@@ -970,8 +986,12 @@ class Objective:
         )
         self._break_even_best = np.zeros(problem.slots)
         if batteries and not tail_in_use:
+            # The load forecast does not hold the planned heat pumps; a grid charge can supply them.
+            load_wh = problem.load_wh.copy()
+            for device in problem.thermal:
+                load_wh += expected_slot_electric_w(device) * device.slot_hours
             self._break_even_best = best_uncovered_prices(
-                problem.import_price_per_wh, problem.load_wh, free_ac_wh
+                problem.import_price_per_wh, load_wh, free_ac_wh
             )
         else:
             columns[:, B_BREAK_EVEN_ACTIVE] = 0.0

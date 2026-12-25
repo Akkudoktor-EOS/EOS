@@ -862,3 +862,26 @@ class TestExpectedElectricPower:
             plan = DeviceSearch(task, objective, settings=SearchSettings()).solve().plan
             final_soc_wh.append(float(simulate(task, plan).final_soc_wh[0]))
         assert final_soc_wh[1] > final_soc_wh[0] + 2000.0
+
+    @pytest.mark.parametrize("barred", [False, True])
+    def test_the_break_even_price_counts_the_heat_pump(self, barred: bool) -> None:
+        """Without a forecast tail; the battery covers the base load, but not the heat pump."""
+        unit = device("direct")
+        if barred:
+            unit = replace(unit, blocked=np.ones(SLOTS, dtype=bool))
+        price = np.full(SLOTS, 4e-4)
+        price[:16] = 1.5e-4
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(SLOTS),
+            load_wh=np.full(SLOTS, 25.0),
+            import_price_per_wh=price,
+            feed_in_tariff_per_wh=np.zeros(SLOTS),
+            batteries=(StorageParams(capacity_wh=10000, initial_soc_pct=45, min_soc_pct=5),),
+            inverters=(InverterParams(8000.0, 0),),
+            thermal=(unit,),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=False, window_slots=SLOTS)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
+        plan = DeviceSearch(problem, objective, settings=SearchSettings()).solve().plan
+        assert (float(plan.battery_grid_charge.sum()) > 0.0) is not barred
