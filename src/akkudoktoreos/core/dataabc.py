@@ -13,7 +13,7 @@ import difflib
 import json
 import traceback
 from abc import abstractmethod
-from collections.abc import KeysView, MutableMapping
+from collections.abc import KeysView, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from itertools import chain
 from pathlib import Path
@@ -2012,20 +2012,6 @@ class DataImportMixin(StartMixin):
             f"Allowed keys: {', '.join(allowed)}."
         )
 
-    async def _drop_superseded_values(
-        self, key: str, start_datetimes: list[DateTime], interval: Duration
-    ) -> None:
-        """Remove stored values that imported interval values replace.
-
-        Called before the values of ``key`` are stored. Does nothing by default, as imported
-        data such as meter readings add to the stored values.
-
-        Args:
-            key: Key of the imported values.
-            start_datetimes: Interval starts of the imported values.
-            interval: Length of each interval.
-        """
-
     async def _drop_covered_values(
         self, key: str, start_datetimes: list[DateTime], interval: Duration
     ) -> None:
@@ -2038,6 +2024,54 @@ class DataImportMixin(StartMixin):
             start_datetimes: Timestamps of the imported values, ascending.
             interval: Longest time a value covers.
         """
+
+    async def _store_import_values(
+        self,
+        value_datetimes: list[DateTime],
+        import_values: Mapping[str, Sequence[Any] | np.ndarray],
+        interval: Duration,
+    ) -> None:
+        """Store imported values. None and NaN keep the stored value.
+
+        All values are checked first, so a rejected import leaves the stored values as they are.
+
+        Args:
+            value_datetimes: Timestamps of the values, the same for all keys.
+            import_values: The values of each key.
+            interval: Longest time a value covers.
+
+        Raises:
+            ValueError: If a value is not valid for its key.
+        """
+        # Not keyed by the datetime: local datetimes of the hour that daylight saving time repeats
+        # compare equal.
+        updates: dict[str, list[tuple[DateTime, Any]]] = {}
+        for key, values in import_values.items():
+            try:
+                updates[key] = [
+                    (value_datetime, value)
+                    for value_datetime, value in zip(value_datetimes, values)
+                    if value is not None and not pd.isna(value)
+                ]
+                for value_datetime, value in updates[key]:
+                    self.record_class()(  # type: ignore[attr-defined]
+                        date_time=value_datetime, **{key: value}
+                    )
+            except Exception as e:
+                raise ValueError(f"Error processing values for key '{key}': {e}") from e
+
+        for key, key_updates in updates.items():
+            try:
+                # Values of an earlier import on another time grid would stay between the new ones.
+                start_datetimes = sorted(
+                    (value_datetime for value_datetime, _ in key_updates),
+                    key=lambda dt: dt.timestamp(),
+                )
+                await self._drop_covered_values(key, start_datetimes, interval)
+                for value_datetime, value in key_updates:
+                    await self._update_value(value_datetime, key, value)  # type: ignore
+            except Exception as e:
+                raise ValueError(f"Error processing values for key '{key}': {e}") from e
 
     async def _import_from_dict(
         self,
@@ -2064,8 +2098,8 @@ class DataImportMixin(StartMixin):
             interval (Duration, optional): The fixed time interval if not in dict.
 
         Raises:
-            ValueError: If value lists have different lengths, if datetime conversion fails or if
-                none of the keys can be imported.
+            ValueError: If value lists have different lengths, if datetime conversion fails, if a value
+                is not valid for its key or if none of the keys can be imported.
         """
         # Handle datetime and interval from dict or parameters
         if "start_datetime" in import_data:
@@ -2125,28 +2159,15 @@ class DataImportMixin(StartMixin):
 
         values_count = value_lengths[0]
 
-        # Process each valid key
-        start_timestamp = DatabaseTimestamp.from_datetime(start_datetime)
-        for key in valid_keys:
-            try:
-                values = import_data[key]
-
-                # Update values, skipping any None/NaN
-                updates = []
-                for value_index, value_db_datetime in enumerate(
-                    self.db_generate_timestamps(start_timestamp, values_count, interval)  # type: ignore[attr-defined]
-                ):
-                    value = values[value_index]
-                    if value is not None and not pd.isna(value):
-                        updates.append((DatabaseTimestamp.to_datetime(value_db_datetime), value))
-                await self._drop_superseded_values(
-                    key, [value_datetime for value_datetime, _ in updates], interval
-                )
-                for value_datetime, value in updates:
-                    await self._update_value(value_datetime, key, value)  # type: ignore
-
-            except (IndexError, TypeError) as e:
-                raise ValueError(f"Error processing values for key '{key}': {e}")
+        value_datetimes = [
+            DatabaseTimestamp.to_datetime(value_db_datetime)
+            for value_db_datetime in self.db_generate_timestamps(  # type: ignore[attr-defined]
+                DatabaseTimestamp.from_datetime(start_datetime), values_count, interval
+            )
+        ]
+        await self._store_import_values(
+            value_datetimes, {key: import_data[key] for key in valid_keys}, interval
+        )
 
     async def _import_from_dataframe(
         self,
@@ -2229,35 +2250,9 @@ class DataImportMixin(StartMixin):
                 )
             ]
 
-        # Check all values first, so a rejected import leaves the stored values as they are.
-        # Not keyed by the datetime: local datetimes of the hour that daylight saving time repeats
-        # compare equal.
-        updates: dict[str, list[tuple[DateTime, Any]]] = {}
-        for column in valid_columns:
-            try:
-                updates[column] = [
-                    (value_datetime, value)
-                    for value_datetime, value in zip(value_datetimes, df[column].tolist())
-                    if value is not None and not pd.isna(value)
-                ]
-                for value_datetime, value in updates[column]:
-                    self.record_class()(  # type: ignore[attr-defined]
-                        date_time=value_datetime, **{column: value}
-                    )
-            except Exception as e:
-                raise ValueError(f"Error processing column '{column}': {e}")
-
-        for column, values in updates.items():
-            try:
-                # Values of an earlier import on another time grid would stay between the new ones.
-                start_datetimes = sorted(
-                    (value_datetime for value_datetime, _ in values), key=lambda dt: dt.timestamp()
-                )
-                await self._drop_covered_values(column, start_datetimes, interval)
-                for value_datetime, value in values:
-                    await self._update_value(value_datetime, column, value)  # type: ignore
-            except Exception as e:
-                raise ValueError(f"Error processing column '{column}': {e}")
+        await self._store_import_values(
+            value_datetimes, {column: df[column].tolist() for column in valid_columns}, interval
+        )
 
     async def _import_from_json(
         self,

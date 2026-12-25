@@ -164,23 +164,31 @@ class TestImportOnAnotherTimeGrid:
         )
         await provider.import_from_dict({"start_datetime": start, self.KEY: [500.0, None]})
         series = await provider.key_to_raw_series(self.KEY)
-        assert series.to_list() == [500.0, 4.0, 5.0, 6.0, 7.0]
+        assert series.to_list() == [500.0, *(float(i) for i in range(1, 8))]
         assert len(await provider.key_to_raw_series("pvforecast_dc_power")) == 8
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("datetime_index", [True, False])
-    @pytest.mark.parametrize("hours, expected", [(1, 3750.0), (2, 3750.0), (4, 0.0)])
-    async def test_dataframe_on_another_time_grid(
-        self, provider, config_eos, datetime_index, hours, expected
+    @pytest.mark.parametrize("source", ["dataframe with datetime index", "dataframe", "dict"])
+    @pytest.mark.parametrize("hours, expected", [(3, 3750.0), (4, 0.0)])
+    async def test_import_on_another_time_grid(
+        self, provider, config_eos, source, hours, expected
     ):
         """Hourly values replace quarter-hour ones only if the reader takes them as hourly."""
         # Daylight saving time ends after the first hour and repeats it.
         config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
         start = to_datetime("2026-10-25T00:00:00Z", in_timezone="Europe/Berlin")
 
-        async def import_frame(values, minutes):
+        async def import_values(values, minutes):
             frame = pd.DataFrame({self.KEY: values})
-            if datetime_index:
+            if source == "dict":
+                await provider.import_from_dict(
+                    {
+                        "start_datetime": start,
+                        "interval": f"{minutes} minutes",
+                        self.KEY: values,
+                    }
+                )
+            elif source == "dataframe with datetime index":
                 frame.index = pd.date_range(
                     start.isoformat(), periods=len(values), freq=f"{minutes}min"
                 )
@@ -190,8 +198,8 @@ class TestImportOnAnotherTimeGrid:
                     frame, start_datetime=start, interval=to_duration(f"{minutes} minutes")
                 )
 
-        await import_frame([5000.0] * 24, 15)
-        await import_frame([0.0] * hours, 60)
+        await import_values([5000.0] * 24, 15)
+        await import_values([0.0] * hours, 60)
         values = await bounded_forecast_array(
             provider,
             key=self.KEY,
@@ -202,8 +210,8 @@ class TestImportOnAnotherTimeGrid:
         assert values.tolist() == [expected] * hours + [5000.0] * (6 - hours)
 
     @pytest.mark.asyncio
-    async def test_rejected_dataframe_keeps_stored_values(self, provider):
-        """A value that is not numeric rejects the import before any column is changed."""
+    async def test_rejected_import_keeps_stored_values(self, provider):
+        """A value that is not numeric rejects the import before any key is changed."""
         index = pd.date_range("2026-12-21T10:00:00Z", periods=24, freq="15min")
         old = pd.DataFrame({self.KEY: 5000.0, "pvforecast_dc_power": 5000.0}, index=index)
         await provider.import_from_dataframe(old)
@@ -211,6 +219,10 @@ class TestImportOnAnotherTimeGrid:
         new.iloc[-1, 1] = "abc"
         with pytest.raises(ValueError, match="pvforecast_dc_power"):
             await provider.import_from_dataframe(new)
+        with pytest.raises(ValueError, match="pvforecast_dc_power"):
+            await provider.import_from_dict(
+                {"start_datetime": index[0], **new.to_dict(orient="list")}
+            )
         for key in old.columns:
             assert (await provider.key_to_raw_series(key)).to_list() == [5000.0] * 24
 
