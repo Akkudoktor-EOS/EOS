@@ -2144,7 +2144,7 @@ def _new_entries(file: str, old: int) -> list[str]:
 
 # The parameters of the older EMHASS modules do not reproduce their STC values
 NEW_MODULES = _new_entries("emhass_modules.csv", old=6)
-NEW_INVERTERS = _new_entries("emhass_inverters.csv", old=7)
+INVERTERS = _new_entries("emhass_inverters.csv", old=0)
 
 
 class TestCustomEntries:
@@ -2211,11 +2211,11 @@ class TestCustomEntries:
         gamma = (at(65.0)["p_mp"] / stc["p_mp"] - 1) / 40 * 100
         assert gamma == pytest.approx(params["gamma_pmp"], abs=0.002)
 
-    @pytest.mark.parametrize("name", NEW_INVERTERS)
-    def test_inverter_reaches_rated_power(self, databases, name):
-        """At its rated DC power an inverter delivers its rated AC power, with usual losses.
+    @pytest.mark.parametrize("name", INVERTERS)
+    def test_inverter_efficiency_is_plausible(self, databases, name):
+        """An inverter delivers its rated AC power at its rated DC power, with usual losses at any load.
 
-        Variants: one per inverter added to the CSV file, each has parameters of its own.
+        Variants: one per inverter of the CSV file, each has parameters of its own.
         """
         from pvlib import inverter
 
@@ -2223,4 +2223,7 @@ class TestCustomEntries:
         p_ac = inverter.sandia(params["Vdco"], params["Pdco"], params)
         assert p_ac == pytest.approx(params["Paco"], rel=0.001)
         assert 0.96 < params["Paco"] / params["Pdco"] < 0.99
+        half_load = params["Pdco"] / 2
+        p_ac = inverter.sandia(params["Vdco"], half_load, params)
+        assert 0.95 < p_ac / half_load < params["Paco"] / params["Pdco"]
         assert params["Mppt_low"] <= params["Vdco"] <= params["Mppt_high"]
