@@ -1817,6 +1817,13 @@ class TestMissingIrradiance:
             calibration_azimuth_bin_degrees=0,
         )
         data = synthetic_openmeteo()
+        block = data["minutely_15"]
+        # Half the sunshine of the other days is far from a low-yield day.
+        for variable in self.IRRADIANCE:
+            block[variable] = [
+                value / 2 if stamp > "2025-06-10" else value
+                for stamp, value in zip(block["time"], block[variable])
+            ]
         await _feed_measurements_with_recent_outage(
             pvforecast_instance,
             await pvforecast_instance._forecast_frame(data, calibrate=False),
@@ -1825,7 +1832,6 @@ class TestMissingIrradiance:
             outage_days=5,
             key="pv_undetectable_outage_emr",
         )
-        block = data["minutely_15"]
         for variable in self.IRRADIANCE:
             block[variable] = [
                 None if stamp > "2025-06-10" and "04:30" < stamp[11:] <= "16:00" else value
@@ -1923,6 +1929,38 @@ class TestMissingIrradiance:
         assert "days [2025-06-11, 2025-06-12, 2025-06-13, 2025-06-14]" in caplog.text
         assert forecast["ac_power"]["2025-06-17"].sum() == pytest.approx(
             plant["ac_power"]["2025-06-17"].sum(), rel=0.01
+        )
+
+    @pytest.mark.asyncio
+    async def test_low_yield_days_with_a_gap_are_no_outage(self, pvforecast_instance, caplog):
+        """Overcast days carry too little evidence, and must not remove the days between them."""
+        pvforecast_instance.config.pvforecast.akkudoktor = PVForecastAkkudoktorLocalCommonSettings(
+            calibration_enabled=True, calibration_days=7
+        )
+        overcast_days = ("10", "12", "14")
+        data = synthetic_openmeteo()
+        block = data["minutely_15"]
+        overcast = [stamp[8:10] in overcast_days for stamp in block["time"]]
+        diffuse = [0.08 * value for value in block["shortwave_radiation"]]
+        for variable, dim in (
+            ("diffuse_radiation", diffuse),
+            ("direct_normal_irradiance", [0.0] * len(diffuse)),
+            ("shortwave_radiation", diffuse),
+        ):
+            block[variable] = np.where(overcast, dim, block[variable]).tolist()
+        plant = await pvforecast_instance._forecast_frame(data, calibrate=False)
+        # A lower level since June 8, and the weather model is too bright on overcast days.
+        day = plant.index.day
+        plant["ac_power"] *= np.select([np.isin(day, [10, 12, 14]), day < 8], [0.4, 1.0], 0.75)
+        await _feed_measurements(pvforecast_instance, plant, bias=1.0, key="pv_overcast_gap_emr")
+        with caplog.at_level("INFO"):
+            forecast = await pvforecast_instance._forecast_frame(
+                self._with_gap(data, overcast_days, "04:30", "06:30")
+            )
+
+        assert "excluded probable outage" not in caplog.text
+        assert forecast["ac_power"]["2025-06-17"].sum() == pytest.approx(
+            plant["ac_power"]["2025-06-17"].sum(), rel=0.05
         )
 
     @pytest.mark.asyncio

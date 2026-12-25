@@ -1606,15 +1606,24 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 & samples["slot"].isin(usual.index)
             ].copy()
             if not known.empty:
+                known["usual_kwh"] = known["slot"].map(usual["modelled_kwh"])
                 known["expected_kwh"] = known["modelled_kwh"] * known["slot"].map(
                     usual["measured_kwh"] / usual["modelled_kwh"]
                 )
-                known = known.groupby("local_day")[["measured_kwh", "expected_kwh"]].sum()
+                known = known.groupby("local_day")[
+                    ["modelled_kwh", "measured_kwh", "usual_kwh", "expected_kwh"]
+                ].sum()
                 known = known[known["expected_kwh"] > 0.0]
                 usual_ratio = usual["measured_kwh"].sum() / usual["modelled_kwh"].sum()
                 daily.loc[known.index, "ratio"] = (
                     usual_ratio * known["measured_kwh"] / known["expected_kwh"]
                 )
+                # Little energy also compared with the same hours: a low-yield day.
+                whole_day_kwh = (
+                    known["modelled_kwh"] / known["usual_kwh"] * usual["modelled_kwh"].sum()
+                )
+                low_yield_days = known.index[whole_day_kwh < minimum_day_kwh]
+                is_judged &= is_candidate | ~daily.index.isin(low_yield_days)
             reference_candidates = daily[is_candidate]
 
             outage_days = pd.DatetimeIndex([])
