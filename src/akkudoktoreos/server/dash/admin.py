@@ -652,7 +652,15 @@ def AdminDatabase(
 
 
 def AdminReports(server: str, timezone: str) -> tuple[str, Card]:
-    """Show retained EMS reports without loading their contents."""
+    """Show retained EMS report summaries and links to view or download them.
+
+    Args:
+        server: Base URL of the EOS server.
+        timezone: Time zone used to display failure times.
+
+    Returns:
+        The section title and a card with report links, an empty state, or an error.
+    """
     title = tr("EMS diagnostic reports")
     try:
         response = requests.get(f"{server}/v1/energy-management/reports", timeout=10)

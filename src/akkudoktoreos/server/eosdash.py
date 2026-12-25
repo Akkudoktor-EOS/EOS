@@ -453,7 +453,15 @@ def get_eosdash_admin(request: Request):  # type: ignore
 
 @app.get("/eosdash/admin/reports/{report_id}")
 def get_eosdash_report(report_id: str, download: bool = False) -> Response:
-    """Serve the selected report through the dashboard's configured EOS connection."""
+    """Serve the selected report through the dashboard's configured EOS connection.
+
+    Args:
+        report_id: UUID of the requested report as a string.
+        download: Serve the report as an attachment when true.
+
+    Returns:
+        The JSON report, a 404 if unavailable, or a 502 if EOS cannot serve it.
+    """
     try:
         identifier = UUID(report_id)
     except ValueError:

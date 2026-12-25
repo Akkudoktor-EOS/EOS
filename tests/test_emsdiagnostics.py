@@ -950,12 +950,25 @@ class TestReportApi:
 
     def test_reports_permission_failure(self, sut: TestClient, report_dir: Path) -> None:
         report_dir.mkdir(parents=True)
-        (report_dir / f"{REPORT_ID}.json").write_text("{}")
+        unreadable = report_dir / f"{REPORT_ID}.json"
+        unreadable.write_text(
+            json.dumps({"report_id": str(REPORT_ID), "timestamp": "2026-12-24T12:00:00Z"})
+        )
+        readable = {"report_id": str(UUID(int=1)), "timestamp": "2026-12-23T12:00:00Z"}
+        (report_dir / f"{readable['report_id']}.json").write_text(json.dumps(readable))
+        read_bytes = Path.read_bytes
 
-        with patch.object(Path, "read_bytes", side_effect=PermissionError(PRIVATE_DETAIL)):
-            assert sut.get("/v1/energy-management/reports").status_code == 500
+        def deny_unreadable(path: Path) -> bytes:
+            if path == unreadable:
+                raise PermissionError(PRIVATE_DETAIL)
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", deny_unreadable):
+            listing = sut.get("/v1/energy-management/reports")
             response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
 
+        assert listing.status_code == 200
+        assert listing.json() == [readable]
         assert response.status_code == 500
         assert response.json()["title"] == "Internal Server Error"
         assert PRIVATE_DETAIL not in response.text

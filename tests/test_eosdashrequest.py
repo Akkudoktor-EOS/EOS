@@ -67,20 +67,6 @@ class TestIngress:
         path.unlink()
         assert client.get(url).status_code == 404
 
-    def test_report_download_with_incomplete_or_failed_response(self, client: TestClient) -> None:
-        identifier = "b3758592-d92e-4565-8360-57a6b3018330"
-        url = f"/eosdash/admin/reports/{identifier}?download=true"
-        with patch.object(requests, "get") as get:
-            get.return_value.headers = {}
-            get.return_value.content = b"{}"
-            response = client.get(url)
-            assert (
-                response.headers["content-disposition"]
-                == f'attachment; filename="{identifier}.json"'
-            )
-            get.side_effect = requests.Timeout()
-            assert client.get(url).status_code == 502
-
     def test_path_is_kept_per_request(
         self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -95,6 +81,22 @@ class TestIngress:
         assert "hassio_ingress" not in link()
         assert "evil" not in link(**{"X-Ingress-Path": "//evil.example/"})
         assert context.request_url_for("footer") == "/eosdash/footer"
+
+
+class TestReportDownload:
+    def test_report_download_with_incomplete_or_failed_response(self, client: TestClient) -> None:
+        identifier = "b3758592-d92e-4565-8360-57a6b3018330"
+        url = f"/eosdash/admin/reports/{identifier}?download=true"
+        with patch.object(requests, "get") as get:
+            get.return_value.headers = {}
+            get.return_value.content = b"{}"
+            response = client.get(url)
+            assert (
+                response.headers["content-disposition"]
+                == f'attachment; filename="{identifier}.json"'
+            )
+            get.side_effect = requests.Timeout()
+            assert client.get(url).status_code == 502
 
 
 class TestGetRequests:

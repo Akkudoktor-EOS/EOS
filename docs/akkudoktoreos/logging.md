@@ -40,6 +40,8 @@ Open `ems-reports/<report_id>.json` under the EOS output directory, or use
 `GET /v1/energy-management/reports/{report_id}` on your EOS server. Anyone with API access
 and the ID can read the report. Add `?download=true` to save a copy. The API returns
 404 for an unavailable report and 500 for storage errors such as denied read access.
+The report list skips unreadable files and logs a warning with each affected report ID.
+It returns 500 if EOS cannot list the report directory or the directory is a symbolic link.
 
 The report contains the report ID, UTC timestamp, EOS and Python versions, operating
 system and release, the failed operation and stage, the exception type, and selected

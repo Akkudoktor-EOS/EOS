@@ -285,7 +285,17 @@ def _report_file_id(entry: Path) -> UUID | None:
 
 
 def list_reports(output: Path | None) -> list[ReportSummary]:
-    """List available reports by failure time, newest first."""
+    """List available reports by failure time, newest first.
+
+    Args:
+        output: The EOS output directory.
+
+    Returns:
+        Summaries of readable, valid reports, or an empty list if the report directory is missing.
+
+    Raises:
+        OSError: If the report directory is a symbolic link or cannot be listed.
+    """
     try:
         entries = list(report_directory(output).iterdir())
     except FileNotFoundError:
@@ -300,6 +310,9 @@ def list_reports(output: Path | None) -> list[ReportSummary]:
             summary = ReportSummary.model_validate_json(load_report(output, identifier))
         except (FileNotFoundError, ValidationError, OverflowError):
             # Rotation or a damaged report should not hide the others.
+            continue
+        except OSError:
+            logger.warning("Could not read EMS diagnostic report {}", identifier)
             continue
         if summary.report_id == identifier:
             reports.append(summary)
