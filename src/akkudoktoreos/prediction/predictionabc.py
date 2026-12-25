@@ -428,9 +428,13 @@ class PredictionImportProvider(
         """
         if not start_datetimes:
             return
+        # The first read without bounds may load a window around the current time only from the
+        # database. After a read of the imported range it loads everything.
+        await self.key_to_raw_series(key, start_datetimes[0], start_datetimes[-1].add(hours=1))
         series = await self.key_to_raw_series(key, dropna=False)
         record_stamps = pd.to_datetime(series.index, utc=True).as_unit("ns").asi8 / 1e9
-        stored = record_stamps[np.isfinite(pd.to_numeric(series, errors="coerce").to_numpy(float))]
+        # Like the reader, but also text such as the type of precipitation.
+        stored = record_stamps[(series.notna() & ~series.isin([np.inf, -np.inf])).to_numpy(bool)]
         starts = np.array([start.timestamp() for start in start_datetimes])
         record_stamps = np.union1d(record_stamps, starts)
 
