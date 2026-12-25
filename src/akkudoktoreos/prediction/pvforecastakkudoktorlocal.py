@@ -1582,9 +1582,40 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
             # Low-yield weather days do not carry enough evidence to call an outage.
             # Half an equivalent full-load hour scales naturally with plant size.
             minimum_day_kwh = max(0.5 * self._installed_ac_capacity_w() / 1000.0, 1.0)
-            reference_candidates = daily[
-                (daily["modelled_kwh"] >= minimum_day_kwh) & np.isfinite(daily["ratio"])
+            is_candidate = (daily["modelled_kwh"] >= minimum_day_kwh) & np.isfinite(daily["ratio"])
+            is_gap_day = daily.index.isin(local_days[irradiance_unknown])
+            # A day with unknown irradiance can have little energy in its known hours
+            # without being a low-yield day. It must not hide an outage.
+            is_judged = is_candidate | is_gap_day
+
+            # The known hours can be the shaded or the unshaded ones, whose ratio is no
+            # measure for a whole day. Convert it with the same hours of the complete
+            # healthy days, as far as there are any.
+            complete = daily.loc[is_candidate & ~is_gap_day, "ratio"]
+            complete = complete[
+                complete >= complete.quantile(0.75) * settings.calibration_outage_threshold
             ]
+            samples["slot"] = np.flatnonzero(usable) % (24 * 60 // interval_minutes)
+            usual = (
+                samples[samples["local_day"].isin(complete.index)]
+                .groupby("slot")[["modelled_kwh", "measured_kwh"]]
+                .sum()
+            )
+            known = samples[
+                samples["local_day"].isin(daily.index[is_gap_day])
+                & samples["slot"].isin(usual.index)
+            ].copy()
+            if not known.empty:
+                known["expected_kwh"] = known["modelled_kwh"] * known["slot"].map(
+                    usual["measured_kwh"] / usual["modelled_kwh"]
+                )
+                known = known.groupby("local_day")[["measured_kwh", "expected_kwh"]].sum()
+                known = known[known["expected_kwh"] > 0.0]
+                usual_ratio = usual["measured_kwh"].sum() / usual["modelled_kwh"].sum()
+                daily.loc[known.index, "ratio"] = (
+                    usual_ratio * known["measured_kwh"] / known["expected_kwh"]
+                )
+            reference_candidates = daily[is_candidate]
 
             outage_days = pd.DatetimeIndex([])
             reference_ratio = float("nan")
@@ -1594,34 +1625,9 @@ class PVForecastAkkudoktorLocal(PVForecastProvider[PVForecastDataRecordT]):
                 # outliers cannot dominate it as a maximum would.
                 reference_ratio = float(reference_candidates["ratio"].quantile(0.75))
                 outage_limit = reference_ratio * settings.calibration_outage_threshold
-                # A day with unknown irradiance can have little energy in its known hours
-                # without being a low-yield day. It must not hide an outage.
-                gap_days = local_days[irradiance_unknown]
-                judged = daily.loc[
-                    daily.index.isin(reference_candidates.index) | daily.index.isin(gap_days),
-                    "ratio",
-                ].copy()
-                # The known hours can be the shaded ones, for which the ratio of whole days
-                # is no measure: compare them with the same hours of the complete healthy
-                # days, as far as there are any.
-                complete_days = reference_candidates.index[
-                    (reference_candidates["ratio"] >= outage_limit)
-                    & ~reference_candidates.index.isin(gap_days)
-                ]
-                samples["slot"] = np.flatnonzero(usable) % (24 * 60 // interval_minutes)
-                complete = samples[samples["local_day"].isin(complete_days)]
-                slot_energy = complete.groupby("slot")[["modelled_kwh", "measured_kwh"]].sum()
-                slot_ratio = slot_energy["measured_kwh"] / slot_energy["modelled_kwh"]
-                samples["expected_kwh"] = samples["modelled_kwh"] * samples["slot"].map(slot_ratio)
-                comparable = samples[
-                    samples["local_day"].isin(gap_days) & samples["expected_kwh"].notna()
-                ]
-                known = comparable.groupby("local_day")[["measured_kwh", "expected_kwh"]].sum()
-                known = known[known["expected_kwh"] > 0.0]
-                judged.loc[known.index] = (
-                    reference_ratio * known["measured_kwh"] / known["expected_kwh"]
+                outage_days = pd.DatetimeIndex(
+                    daily.index[is_judged & (daily["ratio"] < outage_limit)]
                 )
-                outage_days = pd.DatetimeIndex(judged.index[judged < outage_limit])
 
                 # A cloudy day inside a known low-production block can accidentally
                 # resemble a healthy ratio because both numerator and denominator are

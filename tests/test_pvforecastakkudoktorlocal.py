@@ -1872,6 +1872,59 @@ class TestMissingIrradiance:
             plant["ac_power"][day].sum(), rel=0.07
         )
 
+    @classmethod
+    def _with_gap(cls, data: dict, days: tuple[str, ...], start: str, end: str) -> dict:
+        """Return the response with null in the period of the June days, for interval ends."""
+        block = dict(data["minutely_15"])
+        for variable in cls.IRRADIANCE:
+            block[variable] = [
+                None if stamp[8:10] in days and start < stamp[11:] <= end else value
+                for stamp, value in zip(block["time"], block[variable])
+            ]
+        return {**data, "minutely_15": block}
+
+    @pytest.mark.asyncio
+    async def test_unshaded_known_hours_hide_no_healthy_day(self, pvforecast_instance, caplog):
+        """The high ratio of unshaded known hours is no reference for the complete days."""
+        pvforecast_instance.config.pvforecast.akkudoktor = PVForecastAkkudoktorLocalCommonSettings(
+            calibration_enabled=True
+        )
+        data = synthetic_openmeteo()
+        plant = await pvforecast_instance._forecast_frame(data, calibrate=False)
+        plant["ac_power"] *= np.where(plant.index.hour < 10, 1.0, 0.2)
+        await _feed_measurements(pvforecast_instance, plant, bias=1.0, key="pv_unshaded_known_emr")
+        data = self._with_gap(data, ("10", "11", "12", "13", "14"), "10:00", "23:45")
+        with caplog.at_level("INFO"):
+            await pvforecast_instance._forecast_frame(data)
+
+        assert "PVForecastAkkudoktorLocal calibration over" in caplog.text
+        assert "excluded probable outage" not in caplog.text
+
+    @pytest.mark.parametrize("gap", [False, True], ids=["complete", "gap"])
+    @pytest.mark.asyncio
+    async def test_gap_does_not_admit_a_partial_outage(self, pvforecast_instance, caplog, gap):
+        """A weather gap does not change which days are an outage."""
+        pvforecast_instance.config.pvforecast.akkudoktor = PVForecastAkkudoktorLocalCommonSettings(
+            calibration_enabled=True, calibration_days=7
+        )
+        data = synthetic_openmeteo()
+        plant = await pvforecast_instance._forecast_frame(data, calibrate=False)
+        # The plant's level fell on June 6, the outage is from June 11 to June 14.
+        day = plant.index.day
+        plant["ac_power"] *= np.select([day < 6, (day >= 11) & (day < 15)], [1.0, 0.5], 0.7)
+        await _feed_measurements(
+            pvforecast_instance, plant, bias=1.0, key=f"pv_partial_outage_{gap}_emr"
+        )
+        if gap:
+            data = self._with_gap(data, ("11", "12", "13", "14"), "10:00", "12:00")
+        with caplog.at_level("INFO"):
+            forecast = await pvforecast_instance._forecast_frame(data)
+
+        assert "days [2025-06-11, 2025-06-12, 2025-06-13, 2025-06-14]" in caplog.text
+        assert forecast["ac_power"]["2025-06-17"].sum() == pytest.approx(
+            plant["ac_power"]["2025-06-17"].sum(), rel=0.01
+        )
+
     @pytest.mark.asyncio
     async def test_calibration_of_a_partly_known_day(self, pvforecast_instance):
         """The known hours get the factors of their azimuth, not the one of the whole day."""
