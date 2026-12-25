@@ -1986,6 +1986,38 @@ class DataImportMixin(StartMixin):
         return get_config().general.timezone or "UTC"
 
     @classmethod
+    def _localize_import_index(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """Read the index of a dataframe without a time zone as local times of the location.
+
+        Of a local time that the end of daylight saving time repeats, the last entry is the second
+        occurrence, earlier ones are the first. A single entry is the second one, as in
+        `to_wall_datetime`.
+
+        Args:
+            df: Dataframe with a datetime index without a time zone.
+
+        Returns:
+            pd.DataFrame: The dataframe with an aware index, without the rows whose local time the
+                start of daylight saving time skips.
+        """
+        local_index = pd.DatetimeIndex(df.index)
+        index = local_index.tz_localize(
+            cls._import_timezone(),
+            ambiguous=local_index.duplicated(keep="last"),
+            nonexistent="NaT",
+        )
+        skipped = np.asarray(index.isna()) & np.asarray(local_index.notna())
+        if skipped.any():
+            logger.warning(
+                "Ignoring {} imported rows from {} on: these local times do not exist in {}. "
+                "Times in UTC need an index with a time zone.",
+                int(skipped.sum()),
+                local_index[skipped][0],
+                cls._import_timezone(),
+            )
+        return df.set_axis(index, axis="index")[~skipped]
+
+    @classmethod
     @contextmanager
     def _naive_times_of_location(cls) -> Iterator[None]:
         """Validate times without an offset as local times of the location."""
@@ -2071,7 +2103,7 @@ class DataImportMixin(StartMixin):
         # Handle datetime and interval from dict or parameters
         if "start_datetime" in import_data:
             try:
-                start_datetime = to_datetime(
+                start_datetime = to_wall_datetime(
                     import_data["start_datetime"], in_timezone=self._import_timezone()
                 )
             except (ValueError, TypeError) as e:
@@ -2168,7 +2200,8 @@ class DataImportMixin(StartMixin):
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
                 or sequential values. An index without a time zone holds local times of the
-                location.
+                location. The hour that the end of daylight saving time repeats may occur twice.
+                Times that the start of daylight saving time skips are ignored with a warning.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.
@@ -2186,8 +2219,10 @@ class DataImportMixin(StartMixin):
         index_datetimes: Optional[list[DateTime]] = None
         if isinstance(df.index, pd.DatetimeIndex):
             try:
+                if df.index.tz is None:
+                    df = self._localize_import_index(df)
                 index_datetimes = [
-                    to_wall_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
+                    to_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
                 ]
             except (ValueError, TypeError) as e:
                 raise ValueError(f"Invalid datetime index in DataFrame: {e}")
@@ -2449,7 +2484,8 @@ class DataImportMixin(StartMixin):
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
                 or sequential values. An index without a time zone holds local times of the
-                location.
+                location. The hour that the end of daylight saving time repeats may occur twice.
+                Times that the start of daylight saving time skips are ignored with a warning.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.
