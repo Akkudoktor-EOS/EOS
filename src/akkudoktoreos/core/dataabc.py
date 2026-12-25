@@ -2035,7 +2035,7 @@ class DataImportMixin(StartMixin):
 
         Args:
             key: Key of the imported values.
-            start_datetimes: Timestamps of the imported values, ascending and unique.
+            start_datetimes: Timestamps of the imported values, ascending.
             interval: Longest time a value covers.
         """
 
@@ -2230,15 +2230,17 @@ class DataImportMixin(StartMixin):
             ]
 
         # Check all values first, so a rejected import leaves the stored values as they are.
-        updates: dict[str, dict[DateTime, Any]] = {}
+        # Not keyed by the datetime: local datetimes of the hour that daylight saving time repeats
+        # compare equal.
+        updates: dict[str, list[tuple[DateTime, Any]]] = {}
         for column in valid_columns:
             try:
-                updates[column] = {
-                    value_datetime: value
+                updates[column] = [
+                    (value_datetime, value)
                     for value_datetime, value in zip(value_datetimes, df[column].tolist())
                     if value is not None and not pd.isna(value)
-                }
-                for value_datetime, value in updates[column].items():
+                ]
+                for value_datetime, value in updates[column]:
                     self.record_class()(  # type: ignore[attr-defined]
                         date_time=value_datetime, **{column: value}
                     )
@@ -2248,8 +2250,11 @@ class DataImportMixin(StartMixin):
         for column, values in updates.items():
             try:
                 # Values of an earlier import on another time grid would stay between the new ones.
-                await self._drop_covered_values(column, sorted(values), interval)
-                for value_datetime, value in values.items():
+                start_datetimes = sorted(
+                    (value_datetime for value_datetime, _ in values), key=lambda dt: dt.timestamp()
+                )
+                await self._drop_covered_values(column, start_datetimes, interval)
+                for value_datetime, value in values:
                     await self._update_value(value_datetime, column, value)  # type: ignore
             except Exception as e:
                 raise ValueError(f"Error processing column '{column}': {e}")

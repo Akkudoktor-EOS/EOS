@@ -170,9 +170,13 @@ class TestImportOnAnotherTimeGrid:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("datetime_index", [True, False])
     @pytest.mark.parametrize("hours, expected", [(1, 3750.0), (2, 3750.0), (4, 0.0)])
-    async def test_dataframe_on_another_time_grid(self, provider, datetime_index, hours, expected):
+    async def test_dataframe_on_another_time_grid(
+        self, provider, config_eos, datetime_index, hours, expected
+    ):
         """Hourly values replace quarter-hour ones only if the reader takes them as hourly."""
-        start = to_datetime("2026-12-21 10:00:00")
+        # Daylight saving time ends after the first hour and repeats it.
+        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        start = to_datetime("2026-10-25T00:00:00Z", in_timezone="Europe/Berlin")
 
         async def import_frame(values, minutes):
             frame = pd.DataFrame({self.KEY: values})

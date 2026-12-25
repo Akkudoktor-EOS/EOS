@@ -449,7 +449,7 @@ class PredictionImportProvider(
 
         Args:
             key: Key of the imported values.
-            start_datetimes: Timestamps of the imported values, ascending and unique.
+            start_datetimes: Timestamps of the imported values, ascending.
             interval: Longest time a value covers.
         """
         if not start_datetimes:
