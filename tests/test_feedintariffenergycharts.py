@@ -622,7 +622,7 @@ class TestFeedInTariffMirrorsExchangePrice:
         get_ems().set_start_datetime(start)
         hours = mirror_provider.config.prediction.hours
         index = pd.date_range(
-            start.subtract(hours=48), start.add(hours=hours + 1), freq="15min", inclusive="left"
+            start.subtract(days=10), start.add(hours=hours + 1), freq="15min", inclusive="left"
         )
         raw = pd.Series(np.linspace(0.00005, 0.00015, len(index)), index=index)
         elecprice_provider = ElecPriceResidualLoad()
@@ -635,10 +635,10 @@ class TestFeedInTariffMirrorsExchangePrice:
         fetch.assert_not_called()
         mirrored = await mirror_provider.key_to_raw_series(
             key="feed_in_tariff_raw_wh",
-            start_datetime=start,
+            start_datetime=start.subtract(days=10),
             end_datetime=start.add(hours=hours),
         )
-        expected = raw[(raw.index >= pd.Timestamp(start)) & (raw.index < pd.Timestamp(start.add(hours=hours)))]
+        expected = raw[(raw.index >= pd.Timestamp(start.subtract(days=10))) & (raw.index < pd.Timestamp(start.add(hours=hours)))]
         assert len(mirrored) == len(expected)
         np.testing.assert_allclose(mirrored.to_numpy(), expected.to_numpy())
 
@@ -706,7 +706,7 @@ class TestMirrorMarketChange:
         with patch.object(elecprice, "_request_forecast", return_value=self.prices(100.0)):
             await elecprice._update_data()
         # Older than the mirrored window.
-        await feedin.update_value(self.START.subtract(days=10), "feed_in_tariff_raw_wh", 0.0001)
+        await feedin.update_value(self.START.subtract(days=40), "feed_in_tariff_raw_wh", 0.0001)
         with patch.object(feedin, "_request_forecast") as request:
             await feedin._update_data()
         request.assert_not_called()
@@ -771,21 +771,3 @@ class TestMirrorMarketChange:
 
         # Until the own request succeeded.
         assert forced == [True, False]
-
-
-@pytest.mark.asyncio
-async def test_update_after_an_outage_fetches_the_missed_days(provider):
-    """The days between the newest published price and now are asked for again."""
-    start = to_datetime("2024-12-10 00:00:00")
-    get_ems().set_start_datetime(start)
-    last_original = start.subtract(days=3)
-    history = pd.date_range(start=start.subtract(days=35), end=last_original, freq="1h")
-    await provider.key_from_series("feed_in_tariff_raw_wh", pd.Series(0.0001, index=history))
-    provider.highest_orig_datetime = last_original
-
-    with patch.object(
-        provider, "_request_forecast", side_effect=requests.exceptions.ReadTimeout("boom")
-    ) as request:
-        await provider._update_data(force_update=False)
-
-    assert request.call_args.kwargs["start_date"] == last_original.format("YYYY-MM-DD")

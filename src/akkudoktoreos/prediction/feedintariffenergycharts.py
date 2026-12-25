@@ -28,7 +28,6 @@ MIRRORED_ELECPRICE_PROVIDERS = (
     "ElecPriceSMARD",
     "ElecPriceResidualLoad",
 )
-MIRROR_HISTORY_HOURS = 48
 # SMARD series of the German/Luxembourg day-ahead price.
 SMARD_DAY_AHEAD_FILTER_ID = 4169
 
@@ -265,7 +264,7 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
                 elec_zone,
             )
             return False
-        start = self.ems_start_datetime - to_duration(f"{MIRROR_HISTORY_HOURS} hours")
+        start = self.ems_start_datetime - to_duration(f"{self.historic_hours_min()} hours")
         end = self.ems_start_datetime + to_duration(f"{self.config.prediction.hours} hours")
         try:
             raw = await self.prediction.key_to_raw_series(
