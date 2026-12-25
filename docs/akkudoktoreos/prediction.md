@@ -1036,7 +1036,8 @@ snow feedback below. Gaps of up to an hour are interpolated and stay in use.
 On a forecast day with such a longer gap, the known hours are corrected with the factors of their
 azimuth only, because the energy of the whole day is not known.
 Probable outage or curtailment days are excluded by default, also if such a gap leaves only
-a few known hours of the day. Without sufficient
+a few known hours of the day. The known hours are compared with the same hours of the complete
+healthy days. Without sufficient
 usable measurements the uncalibrated physical model is used.
 
 ##### Snow on the modules

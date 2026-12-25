@@ -1837,6 +1837,41 @@ class TestMissingIrradiance:
         assert calibration is not None
         assert calibration[0] == pytest.approx(0.8, abs=0.01)
 
+    @pytest.mark.parametrize(
+        "gap_days",
+        [("08", "10", "12", "14"), ("10", "11", "12", "13", "14")],
+        ids=["every_other_day", "consecutive_days"],
+    )
+    @pytest.mark.asyncio
+    async def test_shaded_known_hours_are_no_outage(self, pvforecast_instance, caplog, gap_days):
+        """Known hours are compared with the same hours of other days, not with whole days."""
+        pvforecast_instance.config.pvforecast.akkudoktor = PVForecastAkkudoktorLocalCommonSettings(
+            calibration_enabled=True, calibration_days=7
+        )
+        data = synthetic_openmeteo()
+        plant = await pvforecast_instance._forecast_frame(data, calibrate=False)
+        # Shaded from 15:00 on, and a lower level of the whole plant since June 8.
+        plant["ac_power"] *= np.where(plant.index.hour < 15, 1.0, 0.3)
+        plant["ac_power"] *= np.where(plant.index < pd.Timestamp("2025-06-08", tz="UTC"), 1.0, 0.8)
+        await _feed_measurements(
+            pvforecast_instance, plant, bias=1.0, key=f"pv_shaded_known_{len(gap_days)}_emr"
+        )
+        block = data["minutely_15"]
+        for variable in self.IRRADIANCE:
+            block[variable] = [
+                None if stamp[8:10] in gap_days and "00:00" < stamp[11:] <= "16:00" else value
+                for stamp, value in zip(block["time"], block[variable])
+            ]
+        with caplog.at_level("INFO"):
+            forecast = await pvforecast_instance._forecast_frame(data)
+
+        assert "PVForecastAkkudoktorLocal calibration over" in caplog.text
+        assert "excluded probable outage" not in caplog.text
+        day = "2025-06-17"
+        assert forecast["ac_power"][day].sum() == pytest.approx(
+            plant["ac_power"][day].sum(), rel=0.07
+        )
+
     @pytest.mark.asyncio
     async def test_calibration_of_a_partly_known_day(self, pvforecast_instance):
         """The known hours get the factors of their azimuth, not the one of the whole day."""
