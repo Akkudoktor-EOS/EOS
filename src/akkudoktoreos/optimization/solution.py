@@ -734,9 +734,13 @@ def planned_import_w(
         plan: The plan.
         simulation: The simulation of the plan.
     """
+    if problem.load_margin_wh.size:
+        problem = replace(
+            problem, load_wh=problem.load_wh - problem.load_margin_wh, load_margin_wh=np.zeros(0)
+        )
+        simulation = simulate(problem, plan, slot_soc_wh=simulation.soc_wh)
     hours = problem.slot_duration_h * slot_scale(problem)
     mean_w = np.asarray(simulation.grid_import_wh, dtype=float) / hours
-    margin_w = problem.load_margin_wh / hours if problem.load_margin_wh.size else 0.0
     extra_w = np.zeros(problem.slots)
     batteries = len(problem.batteries)
     for index, vehicle in enumerate(problem.vehicles):
@@ -754,12 +758,8 @@ def planned_import_w(
     surplus_wh = np.asarray(simulation.grid_export_wh, dtype=float) + np.sum(
         np.asarray(simulation.battery_pv_charge_wh, dtype=float), axis=0
     )
-    net_w = mean_w - surplus_wh / hours - margin_w
-    return np.where(
-        extra_w != 0.0,
-        np.maximum(net_w + extra_w, 0.0),
-        np.maximum(mean_w - margin_w, 0.0),
-    )
+    net_w = mean_w - surplus_wh / hours
+    return np.where(extra_w != 0.0, np.maximum(net_w + extra_w, 0.0), mean_w)
 
 
 def battery_import_thresholds(

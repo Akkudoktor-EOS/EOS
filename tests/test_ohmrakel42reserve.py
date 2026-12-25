@@ -1411,6 +1411,14 @@ class TestPlannedImportPower:
         rest_wh = float(simulation.grid_import_wh[0]) - energy_wh
         assert energy_wh == pytest.approx(1500.0)
         assert rest_wh == pytest.approx(200.0 * fraction, rel=0.1)
+        # A load margin changes nothing in the corrected slot.
+        margin = np.full(problem.slots, 1000.0 * fraction)
+        padded = dataclasses.replace(
+            problem, load_wh=problem.load_wh + margin, load_margin_wh=margin
+        )
+        assert planned_import_w(padded, plan, simulate(padded, plan))[0] == pytest.approx(
+            planned_import_w(problem, plan, simulation)[0]
+        )
         expected_w = rest_wh / fraction + energy_wh
         assert float(planned_import_w(problem, plan, simulation)[0]) == pytest.approx(expected_w)
         threshold = _instructed(task, energy_management_plan_of(task, plan, simulation))[0][2]
@@ -1441,6 +1449,23 @@ class TestPlannedImportPower:
         expected_w = np.maximum(simulation.grid_import_wh - margin, 0.0) / hours
         assert np.any(expected_w > 0.0)
         assert planned_import_w(problem, plan, simulation) == pytest.approx(expected_w)
+
+    def test_a_load_margin_is_removed_before_the_import_limit(self) -> None:
+        """A margin that the import limit cuts off is not subtracted a second time."""
+        problem = _problem(
+            1,
+            (40.0,),
+            load_wh=1500.0,
+            load_margin_wh=np.array([1000.0]),
+            grid=GridConnection(import_limit_w=1200.0),
+            battery={"initial_soc_pct": 60.0, "peak_shaving": True},
+        )
+        plan = repair_plan(problem, Plan.idle(problem))
+        plan.battery_discharge_limit[0] = 0.0
+        plan.battery_pv_charge[0] = 0.0
+        simulation = simulate(problem, plan)
+
+        assert planned_import_w(problem, plan, simulation) == pytest.approx([500.0])
 
     @pytest.mark.asyncio
     async def test_a_vehicle_charging_from_pv_surplus_adds_no_import(
