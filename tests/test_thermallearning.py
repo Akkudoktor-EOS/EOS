@@ -13,6 +13,7 @@ from conftest import learning_model as model
 from conftest import learning_observer as observer
 from conftest import learning_sample as sample
 
+from akkudoktoreos.core.emsettings import EnergyManagementCommonSettings
 from akkudoktoreos.thermal.thermallearning import (
     DEFAULT_MIN_MODEL_INPUT_W,
     annual_heat_loss_prior,
@@ -26,6 +27,7 @@ from akkudoktoreos.thermal.thermalmodels import (
     ThermalBuildingRC2Parameters,
     ThermalRC2Parameters,
 )
+from akkudoktoreos.thermal.thermalsettings import ThermalCommonSettings
 
 
 def test_annual_prior_is_duration_weighted_space_heat_in_watts_per_kelvin():
@@ -177,6 +179,19 @@ def test_mass_observer_is_causal_and_does_not_claim_mass_measurement():
         rows.append(sample(key, NOW + timedelta(seconds=1), value))
     poisoned, _ = observer(room=room, outdoor=outside, power=power)
     assert poisoned == expected
+
+
+def test_default_age_covers_readings_of_one_per_energy_management_run():
+    """An adapter reads once per run, which starts the interval after the end of the last one."""
+    spacing = EnergyManagementCommonSettings().interval + 60
+    room = [
+        sample("room", NOW - timedelta(seconds=spacing * k), 20.0) for k in reversed(range(41))
+    ]
+    max_age = ThermalCommonSettings().measurement_max_age_seconds
+    _, quality = observer(room=room, max_age_seconds=max_age)
+    assert quality["room_history_coverage"] == 1.0
+    with pytest.raises(ValueError, match="thermal.measurement_max_age_seconds"):
+        observer(room=room, max_age_seconds=180)
 
 
 def test_state_projection_uses_observed_power_change_before_plan_start():

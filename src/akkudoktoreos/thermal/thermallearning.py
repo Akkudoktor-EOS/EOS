@@ -257,7 +257,11 @@ def estimate_thermal_state(
     if long_gap_open or source.date_time.timestamp() - segment_start < minimum_history_hours * 3600:
         raise ValueError("Insufficient contiguous room history after last long gap")
     if not count or covered / count < 0.9:
-        raise ValueError("Room-history coverage below ninety percent")
+        raise ValueError(
+            "Room-history coverage below ninety percent: each reading counts for "
+            f"{max_age_seconds:g} s (thermal.measurement_max_age_seconds), which has to be more "
+            "than the time between two readings"
+        )
     if source.value is None or outside.value is None or electric.value is None:
         raise ValueError("Missing state inputs")
     if smoothed_room is not None:

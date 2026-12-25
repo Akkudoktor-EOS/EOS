@@ -552,6 +552,17 @@ class TestHomeAssistantMeasurementEntities:
         )
         assert sensor["state_class"] == "measurement"
 
+    def test_documented_operation_mode_template_accepts_text(self) -> None:
+        """Home Assistant rejects a text state of a sensor with a state class or a unit."""
+        root = Path(__file__).resolve().parents[1]
+        guide = root / "docs/akkudoktoreos/adapter/adapterhomeassistant.md"
+        section = guide.read_text(encoding="utf-8").split("##### Example: UI-usable", 1)[1]
+        block = section.split("```yaml", 1)[1].split("```", 1)[0]
+        sensor = yaml.safe_load(block)["template"][0]["sensor"][0]
+
+        assert sensor["name"] == "Battery1 Operation Mode"
+        assert not {"state_class", "unit_of_measurement"} & set(sensor)
+
     def _adapter(
         self, group: str, state: str, unit: Optional[str] = None
     ) -> _HomeAssistantAdapterHarness:
@@ -597,6 +608,10 @@ class TestHomeAssistantMeasurementEntities:
 
         adapter.measurement.update_value.assert_awaited_once()
         assert adapter.measurement.update_value.await_args.args[2] == 12.5
+        # Also a meter is stamped with its reading time, not with the start of the slot.
+        assert adapter.measurement.update_value.await_args.args[0] is (
+            adapter.ems.observation_datetime
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -875,6 +890,24 @@ class TestHomeAssistantAdapterDispatch:
             call("sensor.eos_costs_amt", 0.5),
             call("sensor.eos_battery1", "self_consumption", {"operation_mode_factor": 1.0}),
         ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param({"costs_amt": None}, id="no-value-in-the-interval"),
+            pytest.param({"grid_wh": 1.0}, id="not-in-the-solution"),
+        ],
+    )
+    async def test_a_missing_value_replaces_the_last_one(self, adapter, values):
+        """E.g. the PV charge limit no longer applies."""
+        ad, set_state = adapter
+        with patch(
+            "akkudoktoreos.adapter.homeassistant.active_solution_values",
+            return_value=values,
+        ):
+            await ad.update_data()
+        assert set_state.call_args_list[0] == call("sensor.eos_costs_amt", "unknown")
 
     @pytest.mark.asyncio
     async def test_no_current_solution_keeps_last_values(self, adapter):

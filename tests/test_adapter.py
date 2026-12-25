@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TypeAlias
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -56,6 +57,21 @@ class TestAdapter:
         assert isinstance(adapter.providers[0], HomeAssistantAdapter)
         assert isinstance(adapter.providers[1], NodeREDAdapter)
         assert isinstance(adapter.providers[2], MQTTAdapter)
+
+    @pytest.mark.asyncio
+    async def test_a_failing_adapter_does_not_stop_the_others(self, adapter: AdapterFixture) -> None:
+        """The Home Assistant adapter leaves entities to MQTT, which runs after Node-RED."""
+        with (
+            patch.object(HomeAssistantAdapter, "update_data", AsyncMock()) as homeassistant,
+            patch.object(
+                NodeREDAdapter, "update_data", AsyncMock(side_effect=RuntimeError("refused"))
+            ),
+            patch.object(MQTTAdapter, "update_data", AsyncMock()) as mqtt,
+        ):
+            with pytest.raises(RuntimeError, match="Adapter NodeRED fails on update:\nrefused"):
+                await adapter.update_data()
+        homeassistant.assert_awaited_once()
+        mqtt.assert_awaited_once()
 
     # ----- AdapterCommonSettings -----
 

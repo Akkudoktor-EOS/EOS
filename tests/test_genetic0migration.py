@@ -143,7 +143,7 @@ class TestGenetic0:
             data["algorithm"] = algorithm
         optimization = migrate_config_data(former(data)).optimization
         assert optimization.horizon_hours == 36
-        assert optimization.measurement_max_age_seconds == 300
+        assert optimization.measurement_max_age_seconds == 900
 
     @pytest.mark.parametrize("hour", [10, 23])
     @pytest.mark.parametrize("cost", [0.0, 0.1])
@@ -200,7 +200,7 @@ class TestGenetic0:
             # so in 0.4.0rc3, but are in c563043a.
             ("GENETIC0", [(45, 0.63), (5, 0.2)], 20.0),
             ("GENETIC0", [(40, 0.63), (5, None)], 63.0),
-            ("GENETIC", [(10, 0.63)], None),
+            ("GENETIC", [(20, 0.63)], None),
             ("GENETIC", [(4, 0.63)], 63.0),
         ],
     )
@@ -321,7 +321,7 @@ class TestDirectMarketing:
 class TestUnsavedGenetic0:
     """The SoC age is not saved if only the environment selects GENETIC0.
 
-    A value of the user is kept, also if it is the default of 300 s.
+    A value of the user is kept, also if it is the default of 900 s.
     """
 
     NAME = "measurement_max_age_seconds"
@@ -343,17 +343,17 @@ class TestUnsavedGenetic0:
     @pytest.mark.parametrize(
         "in_file, single, merged, variable, saved, with_variable, without",
         [
-            ({"horizon_hours": 6}, None, None, None, None, 86400, 300),
-            ({NAME: 300}, None, None, None, 300, 300, 300),
+            ({"horizon_hours": 6}, None, None, None, None, 86400, 900),
+            ({NAME: 900}, None, None, None, 900, 900, 900),
             ({NAME: 120}, None, None, None, 120, 120, 120),
             ({NAME: 86400}, None, None, None, 86400, 86400, 86400),
-            ({}, 300, None, None, 300, 300, 300),
-            ({}, None, 300, None, 300, 300, 300),
+            ({}, 900, None, None, 900, 900, 900),
+            ({}, None, 900, None, 900, 900, 900),
             ({}, None, 86400, None, 86400, 86400, 86400),
-            ({NAME: 120}, 300, None, None, 300, 300, 300),
-            ({}, None, None, "300", None, 300, 300),
-            ({NAME: 120}, None, None, "300", 120, 300, 120),
-            ({"algorithm": "GENETIC"}, None, None, None, None, 86400, 300),
+            ({NAME: 120}, 900, None, None, 900, 900, 900),
+            ({}, None, None, "900", None, 900, 900),
+            ({NAME: 120}, None, None, "900", 120, 900, 120),
+            ({"algorithm": "GENETIC"}, None, None, None, None, 86400, 900),
             # Here, the file selects GENETIC0
             ({"algorithm": "GENETIC0"}, None, None, None, 86400, 86400, 86400),
         ],
@@ -391,7 +391,7 @@ class TestUnsavedGenetic0:
         config = self.start(uncreated_config, monkeypatch)
         assert config.optimization.measurement_max_age_seconds == without
 
-    @pytest.mark.parametrize("age", [120, 300, 86400])
+    @pytest.mark.parametrize("age", [120, 900, 86400])
     def test_a_value_of_the_initialization_is_saved(
         self, age: int, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

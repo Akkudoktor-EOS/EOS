@@ -436,15 +436,16 @@ class HomeAssistantAdapter(AdapterProvider):
         """
         if not entity_ids:
             return
+        # A meter reading is a momentary value: energy is interpolated between readings, so
+        # one stamped with the start of its slot would move the energy to an earlier time.
+        measured_at = self.ems.observation_datetime
         for entity_id in entity_ids:
             try:
                 measurement_value = await self._request(
                     self._read_measurement_value, entity_id, "kWh"
                 )
                 if measurement_value is not None:
-                    await self.measurement.update_value(
-                        self.ems_start_datetime, entity_id, measurement_value
-                    )
+                    await self.measurement.update_value(measured_at, entity_id, measurement_value)
             except HomeAssistantUnreachable:
                 raise
             except Exception as e:
@@ -723,7 +724,6 @@ class HomeAssistantAdapter(AdapterProvider):
         self._register_meter_keys()
         # Device states (e.g. SoC) are read now: stamp them with the unrounded run
         # time, not the slot start, so freshness checks see their real age (#1447).
-        # Meter readings stay on the slot start: energy is aggregated per slot.
         measured_at = self.ems.observation_datetime
         # Sync configuration
         entity_ids = self.config.adapter.homeassistant.config_entity_ids
@@ -816,8 +816,12 @@ class HomeAssistantAdapter(AdapterProvider):
                 if by_mqtt(solution_key):
                     continue
                 try:
+                    value = solution_values.get(solution_key)
                     await self._request(
-                        self.set_entity_state, entity_id, solution_values[solution_key]
+                        self.set_entity_state,
+                        entity_id,
+                        # e.g. no PV charge limit any more: do not keep the last one
+                        "unknown" if value is None else value,
                     )
                 except HomeAssistantUnreachable:
                     raise

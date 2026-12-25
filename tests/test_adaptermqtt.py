@@ -412,11 +412,13 @@ def adapter(config_eos):
     config_eos.set_nested_value("adapter/provider", ["MQTT"])
     ad = MQTTAdapter()
     ad._publisher = None  # the provider is a singleton
+    ad._published_solution_keys = set()
     ems = MagicMock()
     ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
     object.__setattr__(ad, "ems", ems)
     yield ad
     ad._publisher = None
+    ad._published_solution_keys = set()
 
 
 class TestMQTTAdapter:
@@ -444,6 +446,21 @@ class TestMQTTAdapter:
 
     def test_provider_id(self, adapter):
         assert adapter.provider_id() == "MQTT"
+
+    @pytest.mark.asyncio
+    async def test_a_key_the_solution_drops_becomes_unknown(self, adapter, publisher):
+        """The broker retains the last value, e.g. a PV charge limit that no longer applies."""
+        module = "akkudoktoreos.adapter.mqtt.active_solution_values"
+        limit = {"costs_amt": 0.5, "battery1_pv_charge_limit_w": 800.0}
+        sent = []
+        for values in (limit, {"costs_amt": 0.4}, {}, limit):
+            publisher.publish_entity.reset_mock()
+            with patch(module, return_value=dict(values)):
+                await adapter.update_data()
+            states = {c.args[0]: c.args[1] for c in publisher.publish_entity.call_args_list}
+            sent.append(states.get("eos_battery1_pv_charge_limit_w", "not sent"))
+        # Without a solution the last values stay.
+        assert sent == [800.0, None, "not sent", 800.0]
 
     @pytest.mark.asyncio
     async def test_publishes_everything_by_default(self, adapter, publisher):
