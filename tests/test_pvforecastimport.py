@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import numpy.testing as npt
+import pandas as pd
 import pytest
 
 from akkudoktoreos.core.coreabc import get_ems
@@ -70,6 +71,7 @@ def test_invalid_provider(provider, config_eos):
 # ------------------------------------------------
 # Import
 # ------------------------------------------------
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -164,3 +166,70 @@ class TestImportOnAnotherTimeGrid:
         series = await provider.key_to_raw_series(self.KEY)
         assert series.to_list() == [500.0, 4.0, 5.0, 6.0, 7.0]
         assert len(await provider.key_to_raw_series("pvforecast_dc_power")) == 8
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("datetime_index", [True, False])
+    @pytest.mark.parametrize("hours, expected", [(1, 3750.0), (2, 3750.0), (4, 0.0)])
+    async def test_dataframe_on_another_time_grid(
+        self, provider, config_eos, datetime_index, hours, expected
+    ):
+        """Hourly values replace quarter-hour ones only if the reader takes them as hourly."""
+        # Daylight saving time ends after the first hour and repeats it.
+        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        start = to_datetime("2026-10-25T00:00:00Z", in_timezone="Europe/Berlin")
+
+        async def import_frame(values, minutes):
+            frame = pd.DataFrame({self.KEY: values})
+            if datetime_index:
+                frame.index = pd.date_range(
+                    start.isoformat(), periods=len(values), freq=f"{minutes}min"
+                )
+                await provider.import_from_dataframe(frame)
+            else:
+                await provider.import_from_dataframe(
+                    frame, start_datetime=start, interval=to_duration(f"{minutes} minutes")
+                )
+
+        await import_frame([5000.0] * 24, 15)
+        await import_frame([0.0] * hours, 60)
+        values = await bounded_forecast_array(
+            provider,
+            key=self.KEY,
+            start_datetime=start,
+            end_datetime=start.add(hours=6),
+            interval=to_duration("1 hour"),
+        )
+        assert values.tolist() == [expected] * hours + [5000.0] * (6 - hours)
+
+    @pytest.mark.asyncio
+    async def test_rejected_dataframe_keeps_stored_values(self, provider):
+        """A value that is not numeric rejects the import before any column is changed."""
+        index = pd.date_range("2026-12-21T10:00:00Z", periods=24, freq="15min")
+        old = pd.DataFrame({self.KEY: 5000.0, "pvforecast_dc_power": 5000.0}, index=index)
+        await provider.import_from_dataframe(old)
+        new = old[::4].astype(object) * 0
+        new.iloc[-1, 1] = "abc"
+        with pytest.raises(ValueError, match="pvforecast_dc_power"):
+            await provider.import_from_dataframe(new)
+        for key in old.columns:
+            assert (await provider.key_to_raw_series(key)).to_list() == [5000.0] * 24
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "minutes, kept",
+        [
+            ([0], range(15, 420, 15)),  # one timestamp has no known interval
+            ([60, 0, 120, 90, 30], range(150, 420, 15)),  # unsorted
+            ([0, 360], [*range(15, 360, 15), *range(375, 420, 15)]),  # a gap belongs to no value
+            ([-17, 0, 60, 120, 180, 240, 300, 360], []),  # another first step
+        ],
+    )
+    async def test_dataframe_replaces_only_its_intervals(self, provider, minutes, kept):
+        """Values outside the intervals of the datetime index stay, at most one hour each."""
+        start = to_datetime("2026-12-21 10:00:00")
+        for value, offsets in ((5000.0, range(0, 420, 15)), (0.0, minutes)):
+            index = pd.DatetimeIndex([start.add(minutes=offset) for offset in offsets])
+            await provider.import_from_dataframe(pd.DataFrame({self.KEY: value}, index=index))
+        series = await provider.key_to_raw_series(self.KEY)
+        expected = {offset: 0.0 for offset in minutes} | {offset: 5000.0 for offset in kept}
+        assert series.to_list() == [expected[offset] for offset in sorted(expected)]
