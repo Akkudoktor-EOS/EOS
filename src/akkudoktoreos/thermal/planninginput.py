@@ -389,6 +389,19 @@ def build_thermal_device(
     _, expected_heat = steady_reference(
         dyn_a[-1], dyn_b[-1], dyn_e[-1], mean_outdoor, float(np.mean(reference_room[last:]))
     )
+    # Within the horizon the days can differ: the 24 hours around each slot, moved into the
+    # horizon at its ends. A horizon of up to 24 hours is one window, the one above.
+    window = slots - last
+    expected_slot_heat = np.zeros(slots)
+    for slot in range(slots):
+        start = min(max(slot - window // 2, 0), last)
+        _, expected_slot_heat[slot] = steady_reference(
+            dyn_a[-1],
+            dyn_b[-1],
+            dyn_e[-1],
+            float(np.mean(outdoor[start : start + window])),
+            float(np.mean(reference_room[start : start + window])),
+        )
     return ThermalParams(
         name=name,
         initial_temperature_c=initial,
@@ -413,6 +426,7 @@ def build_thermal_device(
         reference_temperature_c=reference_state,
         reference_heat_w=reference_heat,
         expected_heat_w=expected_heat,
+        expected_slot_heat_w=expected_slot_heat,
         max_electric_power_w=math.inf if max_electric_power_w is None else max_electric_power_w,
         under_weight=under_weight,
         defrost_rate_per_hour=rates,

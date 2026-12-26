@@ -862,3 +862,57 @@ class TestExpectedElectricPower:
             plan = DeviceSearch(task, objective, settings=SearchSettings()).solve().plan
             final_soc_wh.append(float(simulate(task, plan).final_soc_wh[0]))
         assert final_soc_wh[1] > final_soc_wh[0] + 2000.0
+
+    @pytest.mark.parametrize("barred", [False, True])
+    def test_the_break_even_price_counts_the_heat_pump(self, barred: bool) -> None:
+        """Without a forecast tail; the battery covers the base load, but not the heat pump."""
+        unit = device("direct")
+        if barred:
+            unit = replace(unit, blocked=np.ones(SLOTS, dtype=bool))
+        price = np.full(SLOTS, 4e-4)
+        price[:16] = 1.5e-4
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(SLOTS),
+            load_wh=np.full(SLOTS, 25.0),
+            import_price_per_wh=price,
+            feed_in_tariff_per_wh=np.zeros(SLOTS),
+            batteries=(StorageParams(capacity_wh=10000, initial_soc_pct=45, min_soc_pct=5),),
+            inverters=(InverterParams(8000.0, 0),),
+            thermal=(unit,),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=False, window_slots=SLOTS)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
+        plan = DeviceSearch(problem, objective, settings=SearchSettings()).solve().plan
+        assert (float(plan.battery_grid_charge.sum()) > 0.0) is not barred
+
+    def test_the_break_even_price_counts_a_cold_day_before_a_mild_one(self) -> None:
+        """The battery covers the heat pump of the mild second day, but not of the cold first."""
+        day = 96
+        slots = 2 * day
+        outdoor = np.r_[np.full(day, -5.0), np.full(day, 16.0)]
+        unit = device("direct", outdoor=outdoor)
+        assert unit.expected_slot_heat_w is not None
+        assert unit.expected_slot_heat_w[0] > 4.0 * unit.expected_heat_w
+        assert unit.expected_slot_heat_w[-1] == pytest.approx(unit.expected_heat_w)
+        price = np.full(slots, 4e-4)
+        price[:16] = 1.5e-4
+        problem = PlanningProblem(
+            slot_duration_h=0.25,
+            pv_wh=np.zeros(slots),
+            load_wh=np.full(slots, 25.0),
+            import_price_per_wh=price,
+            feed_in_tariff_per_wh=np.zeros(slots),
+            batteries=(StorageParams(capacity_wh=20000, initial_soc_pct=65, min_soc_pct=5),),
+            inverters=(InverterParams(8000.0, 0),),
+            thermal=(unit,),
+        )
+        terminal = TerminalValueSettings(mode="AUTO", lookahead=False, window_slots=day)
+        objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
+        plan = DeviceSearch(problem, objective, settings=SearchSettings()).solve().plan
+        assert float(plan.battery_grid_charge[:16].sum()) > 0.0
+
+    def test_the_expected_heat_is_the_same_in_every_slot_of_a_short_horizon(self) -> None:
+        """A horizon of up to 24 hours is one window, so its slots keep the value of the last 24 hours."""
+        unit = device("direct")
+        np.testing.assert_array_equal(unit.expected_slot_heat_w, unit.expected_heat_w)
