@@ -2,6 +2,7 @@
 
 import json
 from typing import Any
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -243,6 +244,8 @@ class TestPlan:
             (start.add(hours=1), "IDLE"),
             (to_datetime("2000-01-01", in_timezone="UTC"), "OFF"),
             (start, "FORCED_CHARGE"),
+            (start.add(hours=2), "SELF_CONSUMPTION"),
+            (start.add(hours=3), "NON_EXPORT"),
         )
         schedule.generated_at = start.subtract(hours=1)
         plan.plan_settings().device_alias["battery1"] = "Home battery"
@@ -267,32 +270,44 @@ class TestPlan:
             < summary.index("10:00")
         )
         assert "Off" not in summary
+        assert "Self consumption" in summary and "Non export" not in summary
         assert TestPlanChartCard.bars(plots[0])
         assert plots[0].x_range.start == plots[1].x_range.start
         assert plots[0].x_range.end == plots[1].x_range.end
-        assert "Energy Management Plan (3)" in page
+        assert "Energy Management Plan (5)" in page
 
         schedule.clear()
         page = to_xml(plan.Plan("localhost", 8503))
         assert "No upcoming actions scheduled." in page
         assert "Can not create plan chart" not in page
 
+    def test_missing_plan(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(eosstatus, "eos_config", None)
+        monkeypatch.setattr(eosstatus, "eos_solution", None)
+        start = to_datetime("2026-01-01", in_timezone="UTC")
+        solution = make_solution(start, {"grid_energy_wh": [1.0] * 2})
+        missing = requests.Response()
+        missing.status_code = 404
+        responses = [Mock(json=lambda: {}), Mock(json=lambda: jsonable_encoder(solution)), missing]
+        monkeypatch.setattr(plan.requests, "get", Mock(side_effect=responses))
 
-def test_the_plan_page_does_not_print_its_request(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The page logs with the logger, not on standard output."""
+        assert "No plan available." in to_xml(plan.Plan("localhost", 8503))
 
-    def unreachable(*args: Any, **kwargs: Any) -> None:
-        raise requests.exceptions.ConnectionError("EOS not reachable")
+    def test_the_plan_page_does_not_print_its_request(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The page logs with the logger, not on standard output."""
 
-    monkeypatch.setattr(eosstatus, "eos_config", None)
-    monkeypatch.setattr(plan.requests, "get", unreachable)
+        def unreachable(*args: Any, **kwargs: Any) -> None:
+            raise requests.exceptions.ConnectionError("EOS not reachable")
 
-    page = to_xml(plan.Plan("localhost", 8503, {"dark": "true"}))
+        monkeypatch.setattr(eosstatus, "eos_config", None)
+        monkeypatch.setattr(plan.requests, "get", unreachable)
 
-    # An answer with an error status would not be shown by htmx.
-    assert "Can not retrieve configuration" in page
-    assert "EOS not reachable" in page
+        page = to_xml(plan.Plan("localhost", 8503, {"dark": "true"}))
 
-    assert capsys.readouterr().out == ""
+        # An answer with an error status would not be shown by htmx.
+        assert "Can not retrieve configuration" in page
+        assert "EOS not reachable" in page
+
+        assert capsys.readouterr().out == ""

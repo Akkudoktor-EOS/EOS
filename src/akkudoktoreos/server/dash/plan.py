@@ -1978,7 +1978,12 @@ def PlanSchedule(plan: EnergyManagementPlan, config: SettingsEOS) -> Div:
         mode = str(getattr(instruction, "operation_mode_id", None) or instruction.type)
         label = plan_mode_label(mode)
         if label == mode:
-            label = tr(mode.replace("_", " ").capitalize())
+            label = {
+                "PEBCInstruction": tr("Set power limits"),
+                "PPBCScheduleInstruction": tr("Schedule power sequence"),
+                "PPBCStartInterruptionInstruction": tr("Pause power sequence"),
+                "PPBCEndInterruptionInstruction": tr("Resume power sequence"),
+            }.get(mode, tr(mode.replace("_", " ").capitalize()))
         actions.append(
             Li(
                 P(when, cls="font-semibold tabular-nums whitespace-nowrap"),
