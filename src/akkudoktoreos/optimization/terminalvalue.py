@@ -201,10 +201,18 @@ def combine_batteries(
     """Combine house batteries and their inverters into one battery and one inverter.
 
     One battery is returned unchanged. Several are summed: capacities, powers and SoC limits
-    in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies
-    by power). Efficiency curves, SoC power limits and charge levels are kept only if all
-    batteries agree on them, SoC power limits summed; otherwise constants are used. The combined
-    battery shaves peaks only if all do.
+    in energy; efficiencies and storage cost are weighted by capacity (inverter efficiencies,
+    standby power and the reference load fraction of the DC to AC curve by power). Efficiency
+    curves, SoC power limits and charge levels are kept only if all batteries agree on them, SoC
+    power limits summed; otherwise constants are used. The combined battery shaves peaks only if
+    all do.
+
+    The standby power is a mean because any discharge ends the standby of the one combined
+    inverter, while a real discharge ends only that of the inverters at work. A sum would credit
+    stored energy with the standby of idle inverters too. With equal inverters the mean makes the
+    value curve too high by a constant, and additional energy counts slightly too little while
+    several batteries discharge at once. If the standby powers differ, the mean only approximates
+    that of the inverter at work.
 
     Raises:
         ValueError: Without a battery.
@@ -295,5 +303,12 @@ def combine_batteries(
             None if any(limit is None for limit in ac_limits) else float(sum(ac_limits))  # type: ignore[arg-type]
         ),
         ac_charge_limits_total_charge=any(u.ac_charge_limits_total_charge for u in units),
+        dc_to_ac_efficiency_reference_load_fraction=float(
+            sum(
+                w * u.dc_to_ac_efficiency_reference_load_fraction
+                for w, u in zip(power_weights, units)
+            )
+        ),
+        standby_power_w=float(sum(w * u.standby_power_w for w, u in zip(power_weights, units))),
     )
     return combined, inverter

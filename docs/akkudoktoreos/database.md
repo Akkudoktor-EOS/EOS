@@ -430,8 +430,10 @@ _db_deleted_timestamps: set[DatabaseTimestamp]  # Pending deletes
 Optional gzip compression reduces storage footprint:
 
 ```python
-# Serialize
-data = pickle.dumps(record.model_dump())
+# Serialize, the time in UTC
+record_data = record.model_dump()
+record_data["date_time"] = record.date_time.in_timezone("UTC")
+data = pickle.dumps(record_data)
 if compression_level > 0:
     data = gzip.compress(data, compresslevel=compression_level)
 

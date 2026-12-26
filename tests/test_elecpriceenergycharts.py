@@ -1107,3 +1107,51 @@ class TestSourceDoesNotAnswer:
         with pytest.raises(requests.exceptions.ReadTimeout):
             await requested(timeout)
         provider._request_paused_until = None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "provider_class, key",
+        [
+            (ElecPriceEnergyCharts, "elecprice_marketprice_raw_wh"),
+            (FeedInTariffEnergyCharts, "feed_in_tariff_raw_wh"),
+        ],
+    )
+    async def test_update_after_an_outage_replaces_the_missed_days(
+        self, config_eos, provider_class, key
+    ):
+        start = to_datetime("2024-12-10 00:00:00")
+        get_ems().set_start_datetime(start)
+        provider = provider_class()
+        provider._db_reset_state()
+        provider._held_market = provider._requested_market = None
+        provider._request_paused_until = None
+        last_original = start.subtract(days=3)
+        # The missed days hold extrapolated values.
+        history = pd.date_range(start=start.subtract(days=35), end=start, freq="1h")
+        await provider.key_from_series(key, pd.Series(0.0001, index=history))
+        provider.highest_orig_datetime = last_original
+
+        def published(start_date, **kwargs):
+            first = int(to_datetime(start_date).timestamp())
+            unix_seconds = list(range(first, int(start.add(days=1).timestamp()), 3600))
+            return EnergyChartsElecPrice(
+                license_info="",
+                unix_seconds=unix_seconds,
+                price=[200.0] * len(unix_seconds),
+                unit="EUR/MWh",
+                deprecated=False,
+            )
+
+        with (
+            patch.object(provider, "_request_forecast", side_effect=published) as request,
+            patch.object(
+                provider_class, "_predict_ets", side_effect=lambda h, **kw: np.zeros(kw["hours"])
+            ),
+        ):
+            await provider._update_data(force_update=False)
+
+        assert request.call_args.kwargs["start_date"] == last_original.format("YYYY-MM-DD")
+        missed = await provider.key_to_raw_series(
+            key=key, start_datetime=last_original.add(hours=1), end_datetime=start
+        )
+        assert missed.to_numpy() == pytest.approx(200.0 / 1_000_000)

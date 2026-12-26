@@ -87,6 +87,12 @@ A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html)
 [pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
 The column name of the data must be the same as the names of the `prediction key`s.
 
+Each value is valid until the next stored value, but at most for one hour. A step that is longer
+than the ones before counts as a gap until at least four steps of that length follow each other.
+An import removes the stored values that its values cover by this rule. The others stay: one to
+three hourly values, for example, replace only the quarter-hour values at the full hour. An
+import with a value of the wrong type is rejected and changes nothing.
+
 #### 3. DateTimeSeries
 
 A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) series with a
