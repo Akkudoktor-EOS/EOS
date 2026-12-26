@@ -1,4 +1,5 @@
 from typing import Any, Optional, Union
+from unittest.mock import Mock
 
 import pandas as pd
 import pendulum
@@ -797,6 +798,30 @@ class TestPydanticDateTimeSeries:
 
         assert model.tz == "Europe/Berlin"
         assert list(model.data) == ["2026-09-16T10:00:00+02:00", "2026-09-16T11:00:00+02:00"]
+
+    @pytest.mark.parametrize(
+        "start, freq, index_tz, tz",
+        [
+            ("2026-10-25T00:00Z", "30min", "Europe/Berlin", None),
+            ("2026-03-29T00:00Z", "30min", "UTC", "Europe/Berlin"),
+            ("2026-04-04T14:00Z", "15min", "Australia/Lord_Howe", None),
+            ("2026-09-16T08:00:00.25Z", "333ms", "Asia/Kolkata", "UTC"),
+            ("2026-09-16T08:00Z", "h", "UTC", "Etc/UTC"),
+            ("1880-01-01T00:00Z", "h", "Europe/Berlin", None),  # offset +00:53:28
+        ],
+    )
+    def test_from_series_converts_the_index_at_once(self, monkeypatch, start, freq, index_tz, tz):
+        """Not one timestamp after the other, with the same keys, which can be read again."""
+        index = pd.date_range(start, periods=8, freq=freq).tz_convert(index_tz)
+        expected = [to_datetime(dt, as_string=True, in_timezone=tz or index_tz) for dt in index]
+        convert = Mock(wraps=to_datetime)
+        monkeypatch.setattr("akkudoktoreos.core.pydantic.to_datetime", convert)
+
+        model = PydanticDateTimeSeries.from_series(pd.Series(range(8), index=index), tz=tz)
+
+        assert convert.call_count == 1
+        assert model.data == dict(zip(expected, range(8), strict=True))
+        assert list(model.to_series().index) == list(index)
 
     @pytest.mark.parametrize("host_timezone", HOST_TIMEZONES)
     def test_index_follows_requested_tz(self, set_other_timezone, host_timezone):

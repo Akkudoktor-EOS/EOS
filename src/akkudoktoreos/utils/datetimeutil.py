@@ -854,9 +854,10 @@ def to_time(
 
 # ISO 8601 date-times that name one instant: an explicit "Z" or UTC offset, e.g.
 # "2024-10-13T15:30:00Z", "2024-10-13T15:30:00.250+02:00", or the basic form
-# "20241013T153000Z" of database timestamps.
+# "20241013T153000Z" of database timestamps. Offsets before standard time have seconds, e.g.
+# "1880-01-01T00:53:28+00:53:28" in Berlin.
 _ISO_INSTANT_EXTENDED = re.compile(
-    r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})",
+    r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2}(?::[0-5]\d)?)",
     re.ASCII,
 )
 _ISO_INSTANT_BASIC = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)", re.ASCII)
@@ -888,10 +889,10 @@ def _parse_iso_instant(value: str) -> Optional[pendulum.DateTime]:
     if offset == "Z":
         tzinfo = UTC
     else:
-        offset_minutes = int(offset[1:3]) * 60 + int(offset[4:6])
-        if offset_minutes >= 24 * 60:
+        offset_seconds = int(offset[1:3]) * 3600 + int(offset[4:6]) * 60 + int(offset[7:9] or 0)
+        if offset_seconds >= 24 * 3600:
             return None
-        tzinfo = pendulum.FixedTimezone((-1 if offset[0] == "-" else 1) * offset_minutes * 60)
+        tzinfo = pendulum.FixedTimezone((-1 if offset[0] == "-" else 1) * offset_seconds)
     try:
         # pendulum.datetime() is the factory pendulum.parse() uses, so the result also
         # keeps the fold attribute that the generic path returns.
@@ -1100,8 +1101,15 @@ def to_datetime(
 
     # Represent in target timezone
     dt_in_tz = dt.in_timezone(timezone)
+    # Passed as arguments: nearly every conversion gets here, and the text is only built if the
+    # level is active.
     logger.trace(
-        f"\nTimezone adapted to: {timezone}\nfrom: {dt} tz={dt.timezone}\nto:   {dt_in_tz} tz={dt_in_tz.tz}"
+        "\nTimezone adapted to: {}\nfrom: {} tz={}\nto:   {} tz={}",
+        timezone,
+        dt,
+        dt.timezone,
+        dt_in_tz,
+        dt_in_tz.tz,
     )
     dt = dt_in_tz
 

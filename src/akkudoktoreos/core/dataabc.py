@@ -1160,14 +1160,10 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         dates: list[DateTime] = []
         values: list[Optional[float]] = []
         missing = object()
+        # Yields only records in the range.
         async for record in self.db_iterate_records(start_timestamp, end_timestamp):
             record_date_time = record.date_time
             if record_date_time is None:
-                continue
-            record_date_time_timestamp = DatabaseTimestamp.from_datetime(record_date_time)
-            if (start_timestamp is not None and record_date_time_timestamp < start_timestamp) or (
-                end_timestamp is not None and record_date_time_timestamp >= end_timestamp
-            ):
                 continue
             value = getattr(record, key, missing)
             if value is missing or (dropna and pd.isna(value)):
