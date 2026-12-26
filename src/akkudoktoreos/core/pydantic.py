@@ -1240,7 +1240,7 @@ class PydanticDateTimeDataFrame(PydanticBaseModel):
             return v
 
         # Allowed exact dtypes
-        valid_base_dtypes = {"int64", "float64", "bool", "object", "string"}
+        valid_base_dtypes = {"int64", "float64", "bool", "object", "string", "str"}
 
         def is_valid_dtype(dtype: str) -> bool:
             # Allow timezone-aware or naive datetime64 - pandas 3.0 also has us

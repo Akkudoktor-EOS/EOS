@@ -240,8 +240,8 @@ class TestDataSequence:
     @pytest.mark.parametrize(
         ("sequence_class", "key", "expected"),
         [
-            (WeatherSequence, "weather_frost_chance", ["10"]),
-            (DerivedSequence, "dish_washer_emr", [15.0]),
+            (WeatherSequence, "weather_frost_chance", ["10", None]),
+            (DerivedSequence, "dish_washer_emr", [15.0, None]),
         ],
     )
     async def test_key_to_array_of_numbers_as_text(
@@ -254,7 +254,10 @@ class TestDataSequence:
             await sequence.update_value(start.add(minutes=minutes), key, value)
 
         array = await sequence.key_to_array(
-            key, start_datetime=start, end_datetime=start.add(hours=1)
+            key,
+            start_datetime=start,
+            end_datetime=start.add(hours=2),
+            fill_method="none",  # type: ignore[arg-type]
         )
 
         assert array.tolist() == expected

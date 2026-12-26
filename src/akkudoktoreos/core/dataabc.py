@@ -1630,11 +1630,7 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         array = series.to_numpy()
 
         # Convert NaN to None if necessary
-        if (
-            isinstance(array, np.ndarray)
-            and np.issubdtype(array.dtype.type, np.floating)
-            and pd.isna(array).any()
-        ):
+        if pd.isna(array).any():
             array = array.astype(object)
             array[pd.isna(array)] = None
 

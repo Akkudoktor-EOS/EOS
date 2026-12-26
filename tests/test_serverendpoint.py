@@ -1050,6 +1050,26 @@ class TestPredictionDataframeEndpoint:
         assert exc_info.value.status == 404
         assert exc_info.value.detail == "Key 'no_such_key' is not available."
 
+    @pytest.mark.parametrize("value", ["rain", "10"])
+    def test_text_can_be_imported_again(
+        self, client: TestClient, config_eos: ConfigEOS, value: str
+    ) -> None:
+        config_eos.merge_settings_from_dict({"weather": {"provider": "WeatherImport"}})
+        url = "/v1/prediction/import/WeatherImport"
+        body = {"data": {"2026-07-01T08:00:00Z": {"weather_precip_type": value}}}
+        assert client.put(url, json=body).status_code == 200
+
+        params = {
+            "keys": "weather_precip_type",
+            "start_datetime": "2026-07-01T08:00:00Z",
+            "end_datetime": "2026-07-01T09:00:00Z",
+        }
+        response = client.get("/v1/prediction/dataframe", params=params)
+
+        assert response.status_code == 200, response.text
+        assert list(response.json()["data"].values()) == [{"weather_precip_type": value}]
+        assert client.put(url, json=response.json()).status_code == 200
+
 
 class TestConfigGetKey:
     """GET /v1/config/{path} answers 404 or 400 for a wrong path, and 200 for a value.
