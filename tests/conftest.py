@@ -1,10 +1,9 @@
 
-import bz2
+import functools
 import hashlib
 import json
 import logging
 import os
-import pickle
 import subprocess
 import sys
 import tempfile
@@ -373,71 +372,71 @@ def cfg_non_existent(request):
 
 
 @pytest.fixture(scope="session")
-def cec_databases_data() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Load CEC test databases once per test session."""
-    DIR_TESTDATA = Path(__file__).parent / "testdata" / "pvforecastpvlib"
-    FILE_TESTDATA_CEC_INVERTERS_PBZ2 = DIR_TESTDATA / "cec_inverters.pbz2"
-    FILE_TESTDATA_CEC_MODULES_PBZ2 = DIR_TESTDATA / "cec_modules.pbz2"
+def cec_databases_build(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[], tuple[pd.DataFrame, pd.DataFrame]]:
+    """Provide a function that returns the CEC module and inverter databases of EOS.
 
-    with bz2.BZ2File(FILE_TESTDATA_CEC_MODULES_PBZ2, "rb") as f:
-        modules: pd.DataFrame = pickle.load(f)
-    with bz2.BZ2File(FILE_TESTDATA_CEC_INVERTERS_PBZ2, "rb") as f:
-        inverters: pd.DataFrame = pickle.load(f)
+    The first call builds them from the CSV files in about 2 s, later calls return the same ones.
+    Most tests need no database and do not have to wait for the build.
+    """
+    from akkudoktoreos.prediction import pvforecastpvlib
 
-    return modules, inverters
+    # The fixture cec_databases replaces this function during the tests
+    update_cec_database = pvforecastpvlib._update_cec_database
+
+    @functools.cache
+    def build() -> tuple[pd.DataFrame, pd.DataFrame]:
+        folder = tmp_path_factory.mktemp("cec")
+        modules_path = folder / "cec_modules.pbz2"
+        inverters_path = folder / "cec_inverters.pbz2"
+        with (
+            patch.object(pvforecastpvlib, "_cec_modules_path", return_value=modules_path),
+            patch.object(pvforecastpvlib, "_cec_inverters_path", return_value=inverters_path),
+        ):
+            update_cec_database()
+        return (
+            pvforecastpvlib._read_cec_database(modules_path),
+            pvforecastpvlib._read_cec_database(inverters_path),
+        )
+
+    return build
 
 
 @pytest.fixture(autouse=True)
-def cec_databases(monkeypatch, cec_databases_data) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Short-circuit CEC database access for every test (per-test patch, session-cached data).
-
-    Config requests the database in PVForecastPVLibCommonSettings by a computed_field.
+def cec_databases(
+    monkeypatch: pytest.MonkeyPatch,
+    cec_databases_build: Callable[[], tuple[pd.DataFrame, pd.DataFrame]],
+) -> None:
+    """Let every test share the CEC databases, built when the first test asks for them.
 
     To undo this fixture in a specific class do:
         @pytest.fixture(autouse=True)
         def cec_databases(self):
             yield None
     """
-    modules, inverters = cec_databases_data
 
     def fake_update_cec_database() -> None:
-        #print(f"_update_cec_database faked")
         pass
 
     def fake_load_cec_database(path: Path) -> pd.DataFrame:
-        #print(f"_loadcec_database faked")
         if "inverter" in path.name:
-            return inverters
+            return fake_cec_inverters()
         if "module" in path.name:
-            return modules
+            return fake_cec_modules()
         raise ValueError(f"Unexpected CEC database path in test: {path}")
 
-    def fake_cec_inverters() -> pd.DataFrame:
-        #print(f"_cec_inverters faked")
-        return inverters
-
     def fake_cec_modules() -> pd.DataFrame:
-        #print(f"_cec_modules faked")
-        return modules
+        return cec_databases_build()[0]
 
-    monkeypatch.setattr(
-        "akkudoktoreos.prediction.pvforecastpvlib._update_cec_database",
-        fake_update_cec_database,
-    )
-    monkeypatch.setattr(
-        "akkudoktoreos.prediction.pvforecastpvlib._load_cec_database",
-        fake_load_cec_database,
-    )
-    monkeypatch.setattr(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_inverters",
-        fake_cec_inverters,
-    )
-    monkeypatch.setattr(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_modules",
-        fake_cec_modules,
-    )
+    def fake_cec_inverters() -> pd.DataFrame:
+        return cec_databases_build()[1]
 
-    return modules, inverters
+    module = "akkudoktoreos.prediction.pvforecastpvlib."
+    monkeypatch.setattr(module + "_update_cec_database", fake_update_cec_database)
+    monkeypatch.setattr(module + "_load_cec_database", fake_load_cec_database)
+    monkeypatch.setattr(module + "_cec_modules", fake_cec_modules)
+    monkeypatch.setattr(module + "_cec_inverters", fake_cec_inverters)
 
 
 @pytest.fixture
