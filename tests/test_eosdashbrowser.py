@@ -61,6 +61,13 @@ ARM_SETTLE = """() => {
         'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
 }"""
 SETTLED = "() => window.eosdashSettled === true"
+# htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
+ARM_RESTORE = """() => {
+    window.eosdashRestored = false
+    document.body.addEventListener(
+        'htmx:historyRestore', () => { window.eosdashRestored = true }, { once: true })
+}"""
+RESTORED = "() => window.eosdashRestored === true"
 
 
 class DashPage:
@@ -152,6 +159,16 @@ class DashPage:
         self.page.evaluate(ARM_SETTLE)
         action()
         self.page.wait_for_function(SETTLED)
+
+    def go_back(self) -> None:
+        """Go one page back. Return when htmx put the page of the history into the document.
+
+        htmx swaps that page into the body and not into the page content. So ``swap()``
+        does not see it.
+        """
+        self.page.evaluate(ARM_RESTORE)
+        self.page.go_back()
+        self.page.wait_for_function(RESTORED)
 
 
 def wait_for_eosdash(base_url: str) -> None:
@@ -362,22 +379,28 @@ class TestEOSdashInBrowser:
         assert dash.errors == []
 
     def test_config_search_keeps_the_focus(self, dash: DashPage) -> None:
-        """A person types a search in parts. The focus stays in the search box after each part.
+        """A person types a search in parts. The focus stays, and **Back** brings a part back.
 
         A search swaps only the cards of the page and leaves the box in the page. So the
-        focus stays, and the keys of the next part go into the box. The case needs more
-        than one second. The search waits 250 ms after the last key, and each swap needs
-        an answer of EOSdash.
+        focus stays, and the keys of the next part go into the box. The history of the
+        browser keeps the text of each answered search. So **Back** brings the part before
+        back with its text and its cards. The case needs more than one second. The search
+        waits 250 ms after the last key, and each swap needs an answer of EOSdash.
         """
         assert dash.open_tab("/eosdash/configuration") == 200
         all_cards = dash.page.locator("#page-content summary").count()
         dash.page.click(SEARCH_BOX)
         dash.swap(lambda: dash.page.keyboard.type("general"))
         assert dash.page.evaluate(FOCUSED_NAME) == "search"
+        general_cards = dash.page.locator("#page-content summary").count()
+        assert general_cards < all_cards
         dash.swap(lambda: dash.page.keyboard.type(".lat"))
         assert dash.page.evaluate(FOCUSED_NAME) == "search"
         assert dash.page.locator(SEARCH_BOX).input_value() == "general.lat"
-        assert dash.page.locator("#page-content summary").count() < all_cards
+        assert dash.page.locator("#page-content summary").count() < general_cards
+        dash.go_back()
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        assert dash.page.locator("#page-content summary").count() == general_cards
         assert dash.errors == []
 
     def test_config_search_keeps_keys_typed_during_a_search(self, dash: DashPage) -> None:
