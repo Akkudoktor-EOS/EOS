@@ -20,8 +20,9 @@ from bokeh.models import (
 )
 from bokeh.models.renderers import GlyphRenderer
 from bokeh.plotting import figure
+from fasthtml.common import H2
 from fasthtml.common import Button as FhButton
-from fasthtml.common import Form, Input, Script, Style
+from fasthtml.common import Form, Input, Li, Ol, Script, Style
 from loguru import logger
 from monsterui.franken import (
     Card,
@@ -685,10 +686,6 @@ def column_label(col: str, device_ids: list[str]) -> str:
             break
     return col
 
-
-# Approximate pixel sizes to decide whether a bar label fits into its bar
-PLAN_CHART_WIDTH_PX = 1000
-PLAN_LABEL_CHAR_PX = 6.5
 
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
@@ -1664,7 +1661,6 @@ def PlanChartCard(
             label = f"{label} ({resource_id})"
         resource_labels[resource_id] = label
 
-    total_ms = (plan_end - plan_start).total_seconds() * 1000
     bars: dict[str, list] = {
         k: []
         for k in (
@@ -1674,6 +1670,7 @@ def PlanChartCard(
             "period",
             "mode",
             "mode_label",
+            "label",
             "text",
             "color",
             "factor",
@@ -1693,16 +1690,14 @@ def PlanChartCard(
             label = mode_label if mode_label != mode else mode.lower()
             if factor is not None and 0.0 < factor < 1.0:
                 label += f" {factor * 100:.0f}%"
-            # Only print the label if it fits into the bar
-            bar_px = (end - start).total_seconds() * 1000 / total_ms * PLAN_CHART_WIDTH_PX
-            text = label if bar_px > len(label) * PLAN_LABEL_CHAR_PX + 12 else ""
             bars["resource"].append(resource_labels[resource_id])
             bars["start"].append(start)
             bars["end"].append(end)
             bars["period"].append(f"{time_axis.label(start)} - {time_axis.label(end)}")
             bars["mode"].append(mode)
             bars["mode_label"].append(mode_label)
-            bars["text"].append(text)
+            bars["label"].append(label)
+            bars["text"].append("")
             bars["color"].append(theme_color(plan_color(mode), dark))
             bars["factor"].append("" if factor is None else f"{factor:.2f}")
     source = ColumnDataSource(pd.DataFrame(bars))
@@ -1775,6 +1770,40 @@ def PlanChartCard(
     plot.yaxis.major_label_text_font_size = "14px"
     legend.background_fill_color = background
     legend.label_text_color = "white" if dark else "black"
+
+    fit_labels = CustomJS(
+        args={
+            "plot": plot,
+            "source": source,
+            "legend": legend,
+            "axis": plot.xaxis[0],
+            "height": plot.height,
+            "font": f"{CHART_FONT_SIZE} {CHART_FONT}",
+        },
+        code="""
+            const width = plot.inner_width;
+            if (!width) return;
+            const ctx = document.createElement("canvas").getContext("2d");
+            ctx.font = font;
+            const {start, end, label, mode_label} = source.data;
+            const scale = width / (plot.x_range.end - plot.x_range.start);
+            source.data.text = label.map((text, i) =>
+                (end[i] - start[i]) * scale >= ctx.measureText(text).width + 16 ? text : "");
+            source.change.emit();
+            if (cb_obj !== plot || !legend.items.length) return;
+            axis.ticker.desired_num_ticks = Math.max(2, Math.min(6, Math.floor(width / 70)));
+            const longest = Math.max(...Array.from(new Set(mode_label), text => ctx.measureText(text).width));
+            const available = width - 2 * (legend.margin + legend.padding);
+            const column = longest + legend.glyph_width + legend.label_standoff + legend.spacing;
+            const cols = Math.max(1, Math.floor(available / column));
+            legend.ncols = Math.min(cols, legend.items.length);
+            const rows = Math.ceil(legend.items.length / cols);
+            plot.height = height + (rows - 1) * (legend.glyph_height + legend.spacing + 6);
+        """,
+    )
+    plot.js_on_change("inner_width", fit_labels)
+    plot.x_range.js_on_change("start", fit_labels)
+    plot.x_range.js_on_change("end", fit_labels)
 
     return Div(Bokeh(plot), cls="w-full")
 
@@ -1959,6 +1988,61 @@ def InstructionCard(
     )
 
 
+def PlanSchedule(plan: EnergyManagementPlan, config: SettingsEOS) -> Div:
+    """Show all device actions at the next three scheduled times in location time."""
+    zone = config_timezone(config)
+    generated = to_datetime(plan.generated_at, in_timezone=zone, as_string="DD.MM.YYYY HH:mm")
+    now = to_datetime(in_timezone=zone)
+    # Match the timeline: the last instruction for a device at a given instant wins.
+    upcoming: dict[float, dict[str, EnergyManagementInstruction]] = {}
+    for instruction in plan.instructions:
+        if instruction.id is None or compare_datetimes(instruction.execution_time, now).lt:
+            continue
+        devices = upcoming.setdefault(instruction.execution_time.timestamp(), {})
+        devices[instruction.resource_id] = instruction
+
+    def device_action(instruction: EnergyManagementInstruction) -> Div:
+        mode = str(getattr(instruction, "operation_mode_id", None) or instruction.type)
+        label = plan_mode_label(mode)
+        if label == mode:
+            label = {
+                "PEBCInstruction": tr("Set power limits"),
+                "PPBCScheduleInstruction": tr("Schedule power sequence"),
+                "PPBCStartInterruptionInstruction": tr("Pause power sequence"),
+                "PPBCEndInterruptionInstruction": tr("Resume power sequence"),
+            }.get(mode, tr(mode.replace("_", " ").capitalize()))
+        return Div(
+            P(device_alias(instruction.resource_id), cls="font-medium"),
+            P(label),
+            cls="sm:grid sm:grid-cols-[minmax(0,16rem)_1fr] sm:gap-4",
+        )
+
+    actions = []
+    for instant in sorted(upcoming)[:3]:
+        when = to_datetime(instant, in_timezone=zone, as_string="DD.MM. HH:mm")
+        actions.append(
+            Li(
+                P(when, cls="font-semibold tabular-nums whitespace-nowrap"),
+                Div(
+                    *(device_action(item) for item in upcoming[instant].values()),
+                    cls="min-w-0 space-y-2 [overflow-wrap:anywhere]",
+                ),
+                cls="grid grid-cols-[auto_1fr] gap-4 py-2",
+            )
+        )
+    return Div(
+        Div(
+            H2(tr("Next scheduled actions"), cls="text-lg font-semibold"),
+            P(tr("Plan generated at {time}", time=generated), cls="text-sm text-muted-foreground"),
+            cls="flex flex-wrap items-baseline gap-x-6",
+        ),
+        Ol(*actions, cls="divide-y divide-border")
+        if actions
+        else P(tr("No upcoming actions scheduled.")),
+        cls="space-y-2",
+    )
+
+
 def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> Div:
     """Generates the plan dashboard layout.
 
@@ -2029,6 +2113,8 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             result.raise_for_status()
             solution_json = result.json()
         except requests.exceptions.HTTPError as e:
+            if result.status_code == 404:
+                return Div(tr("No plan available."))
             detail = result.json()["detail"]
             warning_msg = tr(
                 "Can not retrieve optimization solution from {server}: {error},\n{detail}",
@@ -2054,6 +2140,8 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             result.raise_for_status()
             plan_json = result.json()
         except requests.exceptions.HTTPError as e:
+            if result.status_code == 404:
+                return Div(tr("No plan available."))
             detail = result.json()["detail"]
             warning_msg = tr(
                 "Can not retrieve plan from {server}: {error},\n{detail}",
@@ -2094,18 +2182,18 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
         if option in PLAN_OPTIONS:
             plan_settings_put(server, option, bool(data.get(option, False)))
 
-    rows = [
-        SolutionCard(eosstatus.eos_solution, eosstatus.eos_config, data=data),
-    ]
-    try:
-        rows.append(
-            PlanChartCard(
-                eosstatus.eos_plan, eosstatus.eos_solution, eosstatus.eos_config, data=data
+    rows = [PlanSchedule(eosstatus.eos_plan, eosstatus.eos_config)]
+    if any(i.id is not None for i in eosstatus.eos_plan.instructions):
+        try:
+            rows.append(
+                PlanChartCard(
+                    eosstatus.eos_plan, eosstatus.eos_solution, eosstatus.eos_config, data=data
+                )
             )
-        )
-    except Exception as e:
-        logger.warning(tr("Can not create plan chart: {e}", e=e))
-        rows.append(Error(tr("Can not create plan chart: {e}", e=e)))
+        except Exception as e:
+            logger.warning(tr("Can not create plan chart: {e}", e=e))
+            rows.append(Error(tr("Can not create plan chart: {e}", e=e)))
+    rows.append(SolutionCard(eosstatus.eos_solution, eosstatus.eos_config, data=data))
     if keep_open_state:
         table_open = PLAN_TABLE_ID in plan_open_sections
     else:
