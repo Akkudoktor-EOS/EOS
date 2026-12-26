@@ -63,7 +63,8 @@ def test_no_result_is_published_after_a_failed_migration(
     inverter = {"device_id": "inverter1", "max_grid_import_power_w": 0}
     content = json.dumps({"devices": {"inverters": {"inverter1": inverter}}})
     config_file.write_text(content, encoding="utf-8")
-    config_eos.reset_settings()
+    monkeypatch.delattr(config_eos, "_initialized")
+    config_eos._setup()  # Like a start of EOS: a reset is refused and keeps the settings
     configure(config_eos, SIMPLE_DEVICES)
     assert config_eos.devices.batteries
 

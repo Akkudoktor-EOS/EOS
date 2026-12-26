@@ -848,24 +848,41 @@ class TestConfigEOS:
         assert config_eos_file.elecprice.provider is None
 
     @pytest.mark.parametrize(
-        "section, name, value",
+        "section, name, value, error",
         [
-            ("ems", "interval", 1),
-            ("feedintariff", "feedintarifffixed", {"feed_in_tariff_kwh": "x"}),  # Former setting
+            ("ems", "interval", 1, "ems.interval"),
+            ("optimization", "horizon_hours", -5, "optimization.horizon_hours: Input should be"),
+            # Former settings
+            (
+                "feedintariff",
+                "feedintarifffixed",
+                {"feed_in_tariff_kwh": "x"},
+                "feedintariff.feedintarifffixed.feed_in_tariff_kwh: The value is not valid.",
+            ),
+            (
+                "load",
+                "provider_settings",
+                {"LoadImport": {"import_file_path": "/x/y.json"}},
+                "load.provider_settings.LoadImport.import_file_path: Value error, .* is not a file",
+            ),
         ],
     )
-    def test_revert_settings_rejects_an_invalid_value(self, config_eos_file, section, name, value):
-        """The error names the setting, and the settings stay in use."""
+    def test_revert_settings_rejects_an_invalid_value(
+        self, config_eos_file: ConfigEOS, section: str, name: str, value: Any, error: str
+    ) -> None:
+        """The error names the setting and the reason, and the settings stay in use."""
         config_eos_file.set_nested_value("general/latitude", 48.1)
         backup = {"general": {"version": __version__, "latitude": 50.0}, section: {name: value}}
         self.write_backup(config_eos_file, backup)
 
-        with pytest.raises(ValueError, match=f"{section}.{name}"):
+        with pytest.raises(ValueError, match=error):
             config_eos_file.revert_settings("backup")
 
         assert config_eos_file.general.latitude == 48.1
 
-    def test_revert_settings_with_values_only_valid_together(self, config_eos_file):
+    def test_revert_settings_with_values_only_valid_together(
+        self, config_eos_file: ConfigEOS
+    ) -> None:
         """A value that needs one that follows in the backup is not invalid."""
         household = {
             "topology": "separate_ac",
@@ -877,7 +894,9 @@ class TestConfigEOS:
 
         config_eos_file.revert_settings("backup")
 
-        assert config_eos_file.measurement.household.topology == "separate_ac"
+        household_in_use = config_eos_file.measurement.household
+        assert household_in_use is not None
+        assert household_in_use.topology == "separate_ac"
 
     @pytest.mark.parametrize("edited_by_hand", [False, True])
     def test_revert_settings_after_a_change_of_the_file(self, config_eos_file, edited_by_hand):

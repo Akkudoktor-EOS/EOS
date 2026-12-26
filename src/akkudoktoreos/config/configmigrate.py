@@ -14,6 +14,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    Iterator,
     List,
     Optional,
     Set,
@@ -25,6 +26,7 @@ from typing import (
 )
 
 from loguru import logger
+from pydantic import ValidationError
 
 from akkudoktoreos.config.configabc import validating_with
 from akkudoktoreos.core.pydantic import BaseModel
@@ -58,9 +60,52 @@ _DEVICE_KEY_PREFIXES = {
 }
 
 
+class MigrationError(ValueError):
+    """The content of a configuration file can be read, but not be migrated."""
+
+
 # -----------------------------
 # Migration helpers
 # -----------------------------
+
+
+def _validation_errors(error: Exception, section: str = "") -> List[Tuple[str, str]]:
+    """Return the setting and the message of each validation error.
+
+    Without the values: one may be a credential.
+
+    Args:
+        error: The error of a validation or of `set_nested_value`.
+        section: The '/'-separated path of the validated model.
+
+    Returns:
+        List[Tuple[str, str]]: The errors, empty if the error does not come from a validation.
+    """
+    validation = error if isinstance(error, ValidationError) else error.__cause__
+    if not isinstance(validation, ValidationError):
+        return []
+    return [
+        (".".join(map(str, (*filter(None, section.split("/")), *detail["loc"]))), detail["msg"])
+        for detail in validation.errors(include_input=False, include_context=False)
+    ]
+
+
+@contextlib.contextmanager
+def _validating_section(section: str) -> Iterator[None]:
+    """Name the settings with their section in the errors of a validation.
+
+    Args:
+        section: The '/'-separated path of the validated model.
+
+    Raises:
+        ValueError: If the validation fails.
+    """
+    try:
+        yield
+    except Exception as e:
+        if not (errors := _validation_errors(e, section)):
+            raise
+        raise ValueError("\n".join(f"{name}: {message}" for name, message in errors)) from None
 
 
 def _device_key(item: Dict[str, Any], prefix: str, index: int) -> Any:
@@ -818,14 +863,16 @@ def _migrate_config_data(
                 "of the vehicle. Set optimization.horizon_hours to change the planning horizon."
             )
         # Validate the migrated settings together, including the entire penalties map.
-        planning = OptimizationCommonSettings.model_validate(optimization)
+        with _validating_section("optimization"):
+            planning = OptimizationCommonSettings.model_validate(optimization)
         new_config.set_nested_value("optimization", planning)
         migrated_source_paths.add("optimization")
         mapped_count += 1
     if isinstance(pv_settings, dict) and "akkudoktor" in pv_settings:
-        local_settings = PVForecastAkkudoktorLocalCommonSettings.model_validate(
-            pv_settings["akkudoktor"]
-        )
+        with _validating_section("pvforecast/akkudoktor"):
+            local_settings = PVForecastAkkudoktorLocalCommonSettings.model_validate(
+                pv_settings["akkudoktor"]
+            )
         new_config.set_nested_value("pvforecast/akkudoktor", local_settings)
         migrated_source_paths.add("pvforecast/akkudoktor")
         mapped_count += 1
@@ -835,7 +882,8 @@ def _migrate_config_data(
     for path in ("measurement/channels", "presence/zones", "thermal/zones", "devices/heat_sources"):
         value = _get_json_nested_value(config_data, path)
         if value is not None:
-            new_config.set_nested_value(path, value)
+            with _validating_section(path.split("/")[0]):
+                new_config.set_nested_value(path, value)
             migrated_source_paths.add(path)
             mapped_count += 1
 
@@ -893,10 +941,13 @@ def _migrate_config_data(
         except Exception as e:
             if old_path in (f"devices/{group}" for group in _DEVICE_KEY_PREFIXES):
                 # Never lose the limits of the devices: no migration at all.
-                raise
+                with _validating_section("devices"):
+                    raise
             if reject_invalid:
-                # Without the reason: it may hold the value, which may be a credential.
-                raise ValueError(f"{old_path.replace('/', '.')}: The value is not valid.") from None
+                # The message of another error may hold the value, which may be a credential.
+                messages = [message for _, message in _validation_errors(e)]
+                reason = "; ".join(messages) or "The value is not valid."
+                raise ValueError(f"{old_path.replace('/', '.')}: {reason}") from None
             logger.opt(exception=True).warning(
                 f"Failed mapped migration '{old_path}' -> '{new_path}': {e}"
             )
@@ -1159,14 +1210,17 @@ def migrate_file_data(
         overrides: Settings that override the file, see ``migrate_config_data``.
 
     Raises:
-        Exception: If the content can not be migrated.
+        MigrationError: If the content can not be migrated.
     """
     from akkudoktoreos.config.config import SettingsEOSDefaults
 
-    new_config = migrate_config_data(
-        _strip_computed_fields(config_data, SettingsEOSDefaults), overrides or []
-    )
-    return remove_empty(settings_file_data(new_config))
+    try:
+        new_config = migrate_config_data(
+            _strip_computed_fields(config_data, SettingsEOSDefaults), overrides or []
+        )
+        return remove_empty(settings_file_data(new_config))
+    except Exception as e:
+        raise MigrationError(f"The configuration file could not be migrated: {e}") from e
 
 
 def migrate_config_file(

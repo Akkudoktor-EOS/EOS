@@ -56,6 +56,7 @@ from akkudoktoreos.config.configabc import (
     validating_with,
 )
 from akkudoktoreos.config.configmigrate import (
+    MigrationError,
     migrate_config_data,
     migrate_config_file,
     migrate_file_data,
@@ -1022,6 +1023,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     _config_file_load_error: ClassVar[Optional[str]] = None
     # Why the settings of the configuration file are left out, see _build_settings().
     _rejected_file_error: ClassVar[Optional[str]] = None
+    # Whether a failed migration of the configuration file is an error, see _build_settings().
+    _require_valid_file: ClassVar[bool] = False
     # Why EOS must not plan, see planning_block().
     _planning_block: ClassVar[Optional[str]] = None
     _config_autosave: ClassVar[str] = ""
@@ -1319,6 +1322,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     settings = migrate_file_data(config_data, overrides)
                     cls._planning_block = None  # Only the migrated file could not be written
             except Exception as ex:
+                if cls._require_valid_file and isinstance(ex, MigrationError):
+                    raise
                 cls._config_file_load_error = str(ex)
             if cls._config_file_load_error is not None:
                 fallback = "its migrated settings" if settings else "default config"
@@ -1504,7 +1509,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             # The previous settings stay in use, and so does what saving them depends on.
             for name, value in previous_state.items():
                 object.__setattr__(self, name, value)
-            ConfigEOS._planning_block = planning_block or ConfigEOS._planning_block
+            ConfigEOS._planning_block = planning_block
             ConfigEOS._config_file_load_error = load_error or ConfigEOS._config_file_load_error
             ConfigEOS._source_settings = source_settings
             raise
@@ -1551,10 +1556,16 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         Raises:
             ValidationError: If the settings are not valid.
+            MigrationError: If `require_valid_file` is set and the file can not be migrated.
         """
         fall_back = not require_valid_file and (
-            not hasattr(self, "_initialized") or ConfigEOS._config_file_load_error is not None
+            not hasattr(self, "_initialized")
+            or (
+                ConfigEOS._config_file_load_error is not None
+                and not ConfigEOS._source_settings.get("file")
+            )
         )
+        ConfigEOS._require_valid_file = require_valid_file
         try:
             SettingsEOSDefaults.__init__(self, *args, **kwargs)
         except ValidationError as error:
@@ -1571,6 +1582,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 raise error
             finally:
                 ConfigEOS._rejected_file_error = None
+        finally:
+            ConfigEOS._require_valid_file = False
 
     def _settings_for_log(self) -> str:
         """Return the settings as JSON, without the values of credentials."""
@@ -1922,8 +1935,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         This functions basically deletes the settings provided before.
 
         Raises:
-            ValidationError: If the environment/config file holds an invalid value. The settings
-                stay as they are.
+            ValueError: If the environment/config file holds an invalid value, also if a config file
+                of an older version can not be migrated because of it. The settings stay as they
+                are.
         """
         self._replace_runtime_settings({}, require_valid_file=True)
 
@@ -1952,6 +1966,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             ConfigEOS._runtime_groups = previous_groups
             raise
 
+    @_one_at_a_time
     def revert_settings(self, backup_id: str) -> None:
         """Revert application settings to a stored backup.
 
