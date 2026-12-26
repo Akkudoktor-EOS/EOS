@@ -35,12 +35,10 @@ from akkudoktoreos.server.dash.translation import translate as tr
 # ---------------------------------------------------------------------------
 # HTMX CONTEXT
 # ---------------------------------------------------------------------------
-# All HTMX requests MUST include these elements to preserve UI state.
-#
-# Currently includes:
-# - #config-search → keeps search/filter state across interactions
-#
-# If you add more global UI state (e.g. filters, toggles), include them here.
+# The forms of the Config page and of its configuration cards send these elements
+# with each request. Then the page keeps their values when htmx swaps the content.
+# The menu tabs and the footer do not include these elements. On the Config page they
+# would send its search text to every page and to the footer, which need none of it.
 # ---------------------------------------------------------------------------
 
 HTMX_STATE_ELEMENTS = [
@@ -1350,7 +1348,6 @@ def DashboardFooter(*c: Any, path: str) -> Card:
         hx_trigger="every 5s",
         hx_target="#footer-content",
         hx_swap="innerHTML",
-        hx_include=HTMX_INCLUDE,
     )
 
 
@@ -1391,7 +1388,6 @@ def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
                 hx_target="#page-content",
                 hx_swap="innerHTML",
                 hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
-                hx_include=HTMX_INCLUDE,
             ),
         )
         for menu, path in dashboard_items.items()

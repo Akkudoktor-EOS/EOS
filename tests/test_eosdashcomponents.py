@@ -6,11 +6,13 @@ from collections.abc import Callable
 import pytest
 from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
-from monsterui.franken import Grid
+from monsterui.franken import Card, Grid
 
 from akkudoktoreos.server.dash.components import (
     STATUS_TONES,
     ConfigCard,
+    DashboardFooter,
+    DashboardTabs,
     Error,
     Info,
     Success,
@@ -111,6 +113,22 @@ class TestTimeWindowLanguage:
         finally:
             LANGUAGE.reset(token)
         assert f"08:00  ·  +1 hour  {word} 09:00" in html
+
+
+class TestDashboardTabsAndFooter:
+    """The menu tabs and the footer are on every page. They send no value of the Config page."""
+
+    @pytest.mark.parametrize(
+        "component",
+        [
+            pytest.param(lambda: DashboardTabs({"Config": "/eosdash/configuration"}), id="tabs"),
+            pytest.param(lambda: DashboardFooter("EOS", path="/eosdash/footer"), id="footer"),
+        ],
+    )
+    def test_includes_no_search_box(self, component: Callable[[], Card]) -> None:
+        page = BeautifulSoup(to_xml(component()), "html.parser")
+        includes = [element["hx-include"] for element in page.select("[hx-include]")]
+        assert all("config-search" not in include for include in includes)
 
 
 class TestStatusMessages:
