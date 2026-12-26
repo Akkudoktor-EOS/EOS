@@ -45,11 +45,6 @@ from akkudoktoreos.prediction.pvforecastpvlib import (
 from akkudoktoreos.prediction.weatherbrightsky import WheaterDataBrightSkyMapping
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
-DIR_TESTDATA = Path(__file__).parent / "testdata" / "pvforecastpvlib"
-
-FILE_TESTDATA_CEC_INVERTERS_PBZ2 = DIR_TESTDATA / "cec_inverters.pbz2"
-FILE_TESTDATA_CEC_MODULES_PBZ2 = DIR_TESTDATA / "cec_modules.pbz2"
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -197,17 +192,8 @@ def sample_settings_1plane(config_eos):
 class TestLoadUpdateCECDatabase:
     """Test for CEC databases."""
 
-    @patch(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_inverters_path",
-    )
-    def test_load_cec_inverters_database(
-        self,
-        mock_cec_inverters_path,
-        config_eos,
-    ):
+    def test_load_cec_inverters_database(self, config_eos):
         """Test generated inverter database looks sane."""
-
-        mock_cec_inverters_path.return_value = FILE_TESTDATA_CEC_INVERTERS_PBZ2
 
         inverters = _cec_inverters()
 
@@ -234,17 +220,8 @@ class TestLoadUpdateCECDatabase:
         assert inverter["Mppt_low"] < inverter["Mppt_high"]
 
 
-    @patch(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_modules_path",
-    )
-    def test_load_cec_modules_database(
-        self,
-        mock_cec_modules_path,
-        config_eos,
-    ):
+    def test_load_cec_modules_database(self, config_eos):
         """Test generated module database looks sane."""
-
-        mock_cec_modules_path.return_value = FILE_TESTDATA_CEC_MODULES_PBZ2
 
         modules = _cec_modules()
 
