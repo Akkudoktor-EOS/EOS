@@ -1627,6 +1627,16 @@ class TestToDatetime:
         assert (start.date(), start.hour) == (day, 0)
         assert (end.date(), end.hour) == (day, 23)
 
+    def test_the_log_text_is_only_built_on_demand(self) -> None:
+        """Building it takes longer than the conversion, and trace logging is usually off."""
+        with patch("akkudoktoreos.utils.datetimeutil.logger.trace") as trace:
+            to_datetime("2026-10-05T00:00:00Z", in_timezone="Europe/Berlin")
+
+        trace.assert_called_once()
+        message, *values = trace.call_args.args
+        assert "2026" not in message
+        assert "2026-10-05 02:00:00+02:00" in message.format(*values)
+
 
 class TestToTimezone:
     def test_to_timezone_string(self):

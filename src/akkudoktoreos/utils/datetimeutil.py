@@ -1100,8 +1100,15 @@ def to_datetime(
 
     # Represent in target timezone
     dt_in_tz = dt.in_timezone(timezone)
+    # Passed as arguments: nearly every conversion gets here, and the text is only built if the
+    # level is active.
     logger.trace(
-        f"\nTimezone adapted to: {timezone}\nfrom: {dt} tz={dt.timezone}\nto:   {dt_in_tz} tz={dt_in_tz.tz}"
+        "\nTimezone adapted to: {}\nfrom: {} tz={}\nto:   {} tz={}",
+        timezone,
+        dt,
+        dt.timezone,
+        dt_in_tz,
+        dt_in_tz.tz,
     )
     dt = dt_in_tz
 
