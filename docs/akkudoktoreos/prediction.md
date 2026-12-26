@@ -76,9 +76,14 @@ A `start_datetime` without an offset is a local time of the configured location
 management run. If `interval` is not provided EOS defaults to one hour. Data without any known
 prediction key of the provider are rejected.
 
-Each value is valid for its whole interval. An import replaces the stored values of the same key
-within the intervals it provides, also those of an earlier import on another time grid. A `null`
-keeps the stored values of its interval.
+Each value is valid until the next stored value, but at most for one hour. A step that is longer
+than the ones before counts as a gap until at least four steps of that length follow each other.
+An import removes the stored values of the same key that its values cover by this rule, but none
+outside the intervals it provides. Values it does not cover stay: one to three hourly values, e.g.,
+replace only the quarter-hour values at the full hour. The import removes all stored values within
+its intervals if the gaps in the forecast do not add up to more time then, e.g. hourly values from a
+quarter past when it provides hourly values from the full hour. A `null` keeps the stored values of
+its interval. An import with a value of the wrong type is rejected and changes nothing.
 
 #### 2. DateTimeDataFrame
 
@@ -87,11 +92,7 @@ A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html)
 [pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
 The column name of the data must be the same as the names of the `prediction key`s.
 
-Each value is valid until the next stored value, but at most for one hour. A step that is longer
-than the ones before counts as a gap until at least four steps of that length follow each other.
-An import removes the stored values that its values cover by this rule. The others stay: one to
-three hourly values, for example, replace only the quarter-hour values at the full hour. An
-import with a value of the wrong type is rejected and changes nothing.
+The values replace stored ones by the same rule as those of DateTimeData.
 
 #### 3. DateTimeSeries
 
