@@ -23,6 +23,7 @@ from akkudoktoreos.core.dataabc import (
 )
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
 from akkudoktoreos.core.types import FillMethod
+from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
 # Derived classes for testing
@@ -72,6 +73,10 @@ class DerivedSequence(DataSequence[DerivedRecord]):
 
     def db_namespace(self) -> str:
         return "DerivedSequence"
+
+
+class WeatherSequence(DataSequence[WeatherDataRecord]):
+    """Sequence of records with text fields."""
 
 
 class DerivedSequence2(DataSequence[DerivedRecord]):
@@ -231,6 +236,28 @@ class TestDataSequence:
         )
 
         assert array.tolist() == ["rain", "rain", "snow"]
+
+    @pytest.mark.parametrize(
+        ("sequence_class", "key", "expected"),
+        [
+            (WeatherSequence, "weather_frost_chance", ["10"]),
+            (DerivedSequence, "dish_washer_emr", [15.0]),
+        ],
+    )
+    async def test_key_to_array_of_numbers_as_text(
+        self, sequence_class: type[DataSequence], key: str, expected: list
+    ) -> None:
+        """Numbers as text stay text in a text field, all other keys are resampled as numbers."""
+        sequence = sequence_class()
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        for minutes, value in ((0, "10"), (30, "20")):
+            await sequence.update_value(start.add(minutes=minutes), key, value)
+
+        array = await sequence.key_to_array(
+            key, start_datetime=start, end_datetime=start.add(hours=1)
+        )
+
+        assert array.tolist() == expected
 
     async def test_delete_key_only_dirties_changed_records(
         self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
