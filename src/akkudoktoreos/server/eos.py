@@ -804,6 +804,31 @@ def fastapi_health_get():  # type: ignore
     )
 
 
+def _series_response(series: pd.Series) -> Response:
+    """Render a time series as the JSON answer of an endpoint.
+
+    The answer is the one FastAPI builds from a `PydanticDateTimeSeries`. FastAPI would validate the
+    model again before, which converts every timestamp once more. The endpoints declare the model
+    as ``response_model`` for the API schema.
+
+    Args:
+        series: The time series with datetime index.
+
+    Returns:
+        The JSON answer.
+
+    Raises:
+        RuntimeError: If a value cannot be written as JSON.
+    """
+    model = PydanticDateTimeSeries.from_series(series)
+    try:
+        content = TypeAdapter(PydanticDateTimeSeries).dump_json(model)
+    except PydanticSerializationError as e:
+        # A ValueError, which the endpoints would report as an error of the request.
+        raise RuntimeError("Cannot write the time series as JSON") from e
+    return Response(content=content, media_type="application/json")
+
+
 def _config_response() -> JSONResponse:
     """Current configuration with all secrets masked."""
     return JSONResponse(redact(jsonable_encoder(get_config())))
@@ -1272,7 +1297,7 @@ def fastapi_measurement_keys_get() -> list[str]:
     return sorted(get_measurement().record_keys)
 
 
-@app.get("/v1/measurement/series", tags=["measurement"])
+@app.get("/v1/measurement/series", tags=["measurement"], response_model=PydanticDateTimeSeries)
 async def fastapi_measurement_series_get(
     key: Annotated[str, Query(description="Measurement key.")],
     start_datetime: Annotated[
@@ -1315,7 +1340,7 @@ async def fastapi_measurement_series_get(
             description="Processing mode. 'raw' returns original measurement data without resampling or filling."
         ),
     ] = SeriesProcessing.RAW,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Get measurements for given key within given date range as series.
 
     Args:
@@ -1415,7 +1440,7 @@ async def fastapi_measurement_series_get(
                 boundary=boundary,
                 align_to_interval=align_to_interval,
             )
-        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1429,15 +1454,13 @@ async def fastapi_measurement_series_get(
             detail=str(e),
         ) from e
 
-    return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
 
-
-@app.put("/v1/measurement/value", tags=["measurement"])
+@app.put("/v1/measurement/value", tags=["measurement"], response_model=PydanticDateTimeSeries)
 async def fastapi_measurement_value_put(
     datetime: Annotated[str, Query(description="Datetime.")],
     key: Annotated[str, Query(description="Measurement key.")],
     value: Union[float | str],
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Merge the measurement of given key and value into EOS measurements at given datetime."""
     if isinstance(value, str):
         try:
@@ -1481,17 +1504,18 @@ async def fastapi_measurement_value_put(
             detail=str(e),
         ) from e
 
-    return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
+    return await asyncio.to_thread(_series_response, pdseries)
 
 
 @app.put(
     "/v1/measurement/series",
     tags=["measurement"],
+    response_model=PydanticDateTimeSeries,
     dependencies=[Depends(_naive_times_of_location)],
 )
 async def fastapi_measurement_series_put(
     key: Annotated[str, Query(description="Measurement key.")], series: PydanticDateTimeSeries
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Merge measurement given as series into given key."""
     if key not in get_measurement().record_keys:
         raise EOSProblem(
@@ -1505,7 +1529,7 @@ async def fastapi_measurement_series_put(
         await get_measurement().key_from_series(key=key, series=pdseries)
         pdseries = await get_measurement().key_to_raw_series(key=key)
         # Render the detached snapshot without blocking the server's event loop.
-        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1584,12 +1608,12 @@ async def fastapi_measurement_data_put(data: PydanticDateTimeData) -> None:
         ) from e
 
 
-@app.delete("/v1/measurement/range", tags=["measurement"])
+@app.delete("/v1/measurement/range", tags=["measurement"], response_model=PydanticDateTimeSeries)
 async def fastapi_measurement_range_delete(
     key: Annotated[str, Query(description="Measurement key.")],
     start_datetime: Annotated[Optional[str], Query(description="Start datetime.")] = None,
     end_datetime: Annotated[Optional[str], Query(description="End datetime.")] = None,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Delete measurement values for a key within a datetime range."""
     if key not in get_measurement().record_keys:
         raise EOSProblem(
@@ -1624,7 +1648,7 @@ async def fastapi_measurement_range_delete(
         )
 
         pdseries = await get_measurement().key_to_raw_series(key=key)
-        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -1665,7 +1689,7 @@ def fastapi_prediction_keys_get() -> list[str]:
     return sorted(get_prediction().record_keys)
 
 
-@app.get("/v1/prediction/series", tags=["prediction"])
+@app.get("/v1/prediction/series", tags=["prediction"], response_model=PydanticDateTimeSeries)
 async def fastapi_prediction_series_get(
     key: Annotated[str, Query(description="Prediction key.")],
     start_datetime: Annotated[
@@ -1708,7 +1732,7 @@ async def fastapi_prediction_series_get(
             description="Processing mode. 'raw' returns original measurement data without resampling or filling."
         ),
     ] = SeriesProcessing.RAW,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Get prediction for given key within given date range as series.
 
     Args:
@@ -1843,7 +1867,7 @@ async def fastapi_prediction_series_get(
                 boundary=boundary,
                 align_to_interval=align_to_interval,
             )
-        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
@@ -2331,12 +2355,12 @@ async def fastapi_prediction_update_provider(
     return Response()
 
 
-@app.delete("/v1/prediction/range", tags=["prediction"])
+@app.delete("/v1/prediction/range", tags=["prediction"], response_model=PydanticDateTimeSeries)
 async def fastapi_prediction_range_delete(
     key: Annotated[str, Query(description="Prediction key.")],
     start_datetime: Annotated[Optional[str], Query(description="Start datetime.")] = None,
     end_datetime: Annotated[Optional[str], Query(description="End datetime.")] = None,
-) -> PydanticDateTimeSeries:
+) -> Response:
     """Delete prediction values for a key within a datetime range."""
     if key not in get_prediction().record_keys:
         raise EOSProblem(
@@ -2371,7 +2395,7 @@ async def fastapi_prediction_range_delete(
         )
 
         pdseries = await get_prediction().key_to_raw_series(key=key)
-        return await asyncio.to_thread(PydanticDateTimeSeries.from_series, pdseries)
+        return await asyncio.to_thread(_series_response, pdseries)
     except KeyError as e:
         raise EOSProblem(
             status=404,
