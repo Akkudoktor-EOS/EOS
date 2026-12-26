@@ -914,6 +914,15 @@ def Configuration(
             hx_swap="outerHTML",
             hx_select="#config-sections",
             hx_sync="this:replace",
+            # htmx keeps the attribute `value` of the box for the history of the browser. The
+            # attribute does not change while a person types. htmx saves the page when the next
+            # answer comes. A write on each key would save the newer text next to the older cards.
+            # So the write follows an answer. Then Back shows the text that fits the cards.
+            **{
+                "hx-on::after-on-load": (
+                    "this.setAttribute('value', event.detail.requestConfig.parameters.search)"
+                ),
+            },
             hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
             cls="w-full border rounded px-3 py-2",
         )
