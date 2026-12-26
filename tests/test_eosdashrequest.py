@@ -343,7 +343,7 @@ class TestLanguagePreference:
         assert landing.headers["content-language"] == "de"
         assert 'id="dashboard-language"' in landing.text
         assert f'href="{ingress}/"' in landing.text
-        assert 'action="eosdash/language"' in landing.text
+        assert f'action="{ingress}/eosdash/language"' in landing.text
         assert sibling.headers["content-language"] == "en"
 
     def test_unsupported_language_does_not_set_cookie(self, client):

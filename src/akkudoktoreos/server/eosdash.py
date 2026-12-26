@@ -51,6 +51,7 @@ from akkudoktoreos.server.dash.configuration import Configuration, config_option
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
     display_parameters,
+    request_url_for,
     safe_asset_path,
 )
 from akkudoktoreos.server.dash.footer import Footer
@@ -414,7 +415,7 @@ def get_eosdash(request: Request):  # type: ignore
                     type="submit",
                     cls=f"{ButtonT.secondary} uk-button-small rounded-md",
                 ),
-                action="eosdash/language",
+                action=request_url_for("/eosdash/language"),
                 method="post",
                 cls="flex items-center justify-end gap-2",
             ),
