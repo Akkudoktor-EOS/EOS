@@ -421,6 +421,11 @@ class PredictionImportProvider(
         few hourly values between quarter-hour ones, for example, are valid for a quarter of an
         hour only. Stored values that are valid beyond that stay, otherwise the forecast had a gap.
 
+        Values that stay can also shorten the validity of the imported ones, for example hourly
+        values from a quarter past between those at the full hour. All stored values within the
+        imported intervals are removed if the gaps do not add up to more time then. That counts from
+        now on, or from the first imported value on if that is earlier.
+
         Args:
             key: Key of the imported values.
             start_datetimes: Timestamps of the imported values, ascending.
@@ -441,7 +446,8 @@ class PredictionImportProvider(
         # Imported value before each stored one. -1 is none, its offset is not in the interval.
         position = np.searchsorted(starts, stored, "right") - 1
         offset = np.where(position < 0, np.inf, stored - starts[position])
-        dropped = (offset > 0) & (offset < interval.total_seconds())
+        inside = (offset > 0) & (offset < interval.total_seconds())
+        dropped = inside
 
         # End of each stored value if nothing is removed, relative to that imported value.
         stamps = np.union1d(stored, starts)
@@ -457,6 +463,20 @@ class PredictionImportProvider(
                 break
             # A value that stays shortens the validity of the imported one before it.
             dropped = covered
+
+        # A gap between now and the first imported value is in the forecast, too. The past does not
+        # count: fewer gaps there do not make up for one ahead.
+        counted_from = min(starts[0], to_datetime().timestamp())
+
+        def covered_seconds(removed: np.ndarray) -> float:
+            stamps = np.union1d(stored[~removed], starts)
+            validity = validity_seconds(stamps, record_stamps)
+            validity[:-1] = np.minimum(validity[:-1], np.diff(stamps))
+            return float(np.clip(stamps + validity - counted_from, 0, validity).sum())
+
+        # The imported values win a tie. The tolerance is the same as above.
+        if covered_seconds(inside) >= covered_seconds(dropped) - 1e-3:
+            dropped = inside
         for stamp in stored[dropped]:
             date_time = to_datetime(float(stamp), in_timezone="UTC")
             await self.key_delete_by_datetime(key, date_time, date_time.add(seconds=1))

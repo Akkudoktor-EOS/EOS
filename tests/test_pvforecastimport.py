@@ -168,17 +168,47 @@ class TestImportOnAnotherTimeGrid:
         assert len(await provider.key_to_raw_series("pvforecast_dc_power")) == 8
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["dataframe with datetime index", "dataframe", "dict"])
-    @pytest.mark.parametrize("hours, expected", [(3, 3750.0), (4, 0.0)])
+    async def test_import_of_later_values_leaves_no_gap_before_them(self, provider):
+        """An import that starts after the current time leaves no gap before its first value."""
+        start = get_ems().set_start_datetime(interval_seconds=900)
+        for minutes, power in ((-70, [5000.0] * 14), (45, [0.0])):
+            await provider.import_from_dict(
+                {"start_datetime": start.add(minutes=minutes), self.KEY: power}
+            )
+        values = await bounded_forecast_array(
+            provider,
+            key=self.KEY,
+            start_datetime=start,
+            end_datetime=start.add(hours=1),
+            interval=to_duration(900),
+        )
+        np.testing.assert_allclose(values, [5000.0] * 3 + [0.0])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "source, stored_grid, hours, expected",
+        [
+            ("dataframe with datetime index", (0, 15), 3, [3750.0] * 3 + [5000.0] * 3),
+            ("dataframe with datetime index", (0, 15), 4, [0.0] * 4 + [5000.0] * 2),
+            ("dataframe", (0, 15), 4, [0.0] * 4 + [5000.0] * 2),
+            ("dict", (0, 15), 3, [3750.0] * 3 + [5000.0] * 3),
+            ("dict", (0, 15), 4, [0.0] * 4 + [5000.0] * 2),
+            # Hourly values from a quarter past. The last one replaced leaves a gap of 15 minutes,
+            # a single one is not worth it, also if there are fewer gaps before the import then.
+            ("dataframe", (-45, 60), 4, [0.0] * 4 + [np.nan, 5000.0]),
+            ("dict", (-165, 60), 2, [0.0] * 2 + [np.nan] + [5000.0] * 3),
+            ("dataframe", (-165, 60), 1, [3750.0] + [5000.0] * 5),
+        ],
+    )
     async def test_import_on_another_time_grid(
-        self, provider, config_eos, source, hours, expected
+        self, provider, config_eos, source, stored_grid, hours, expected
     ):
-        """Hourly values replace quarter-hour ones only if the reader takes them as hourly."""
+        """Hourly values replace stored ones on another time grid without additional gaps."""
         # Daylight saving time ends after the first hour and repeats it.
         config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
         start = to_datetime("2026-10-25T00:00:00Z", in_timezone="Europe/Berlin")
 
-        async def import_values(values, minutes):
+        async def import_values(start, values, minutes):
             frame = pd.DataFrame({self.KEY: values})
             if source == "dict":
                 await provider.import_from_dict(
@@ -198,8 +228,9 @@ class TestImportOnAnotherTimeGrid:
                     frame, start_datetime=start, interval=to_duration(f"{minutes} minutes")
                 )
 
-        await import_values([5000.0] * 24, 15)
-        await import_values([0.0] * hours, 60)
+        offset, minutes = stored_grid
+        await import_values(start.add(minutes=offset), [5000.0] * 24, minutes)
+        await import_values(start, [0.0] * hours, 60)
         values = await bounded_forecast_array(
             provider,
             key=self.KEY,
@@ -207,7 +238,7 @@ class TestImportOnAnotherTimeGrid:
             end_datetime=start.add(hours=6),
             interval=to_duration("1 hour"),
         )
-        assert values.tolist() == [expected] * hours + [5000.0] * (6 - hours)
+        npt.assert_array_equal(values, expected)
 
     @pytest.mark.asyncio
     async def test_rejected_import_keeps_stored_values(self, provider):

@@ -80,8 +80,10 @@ Each value is valid until the next stored value, but at most for one hour. A ste
 than the ones before counts as a gap until at least four steps of that length follow each other.
 An import removes the stored values of the same key that its values cover by this rule, but none
 outside the intervals it provides. Values it does not cover stay: one to three hourly values, e.g.,
-replace only the quarter-hour values at the full hour. A `null` keeps the stored values of its
-interval. An import with a value of the wrong type is rejected and changes nothing.
+replace only the quarter-hour values at the full hour. The import removes all stored values within
+its intervals if the gaps in the forecast do not add up to more time then, e.g. hourly values from a
+quarter past when it provides hourly values from the full hour. A `null` keeps the stored values of
+its interval. An import with a value of the wrong type is rejected and changes nothing.
 
 #### 2. DateTimeDataFrame
 
