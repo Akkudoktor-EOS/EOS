@@ -1610,6 +1610,82 @@ class TestUnreadableConfigFile:
         assert saved["general"]["longitude"] == 11.5
 
 
+class TestEditedConfigFile:
+    """The automatic save does not replace a configuration file that was edited since it was read."""
+
+    @pytest.fixture
+    def running_config(
+        self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[ConfigEOS, Path]:
+        """Start from a configuration file and change a setting, which is not saved yet."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        uncreated_config.write_bytes(self.content(latitude=50.0))
+        # Forget the last automatic save and the last warning of another test.
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+        monkeypatch.setattr(ConfigEOS, "_config_not_saved", None)
+        config = get_config(init=True)
+        config.set_nested_value("general/longitude", 11.5)
+        return config, uncreated_config
+
+    @staticmethod
+    def content(latitude: float, **sections: Any) -> bytes:
+        """Return the content of a configuration file."""
+        general = {"version": __version__, "latitude": latitude}
+        return json.dumps({"general": general, **sections}).encode()
+
+    def test_autosave_keeps_file_of_refused_reset(
+        self, running_config: tuple[ConfigEOS, Path], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config, config_file = running_config
+        edited = self.content(latitude=41.0, prediction={"hours": -5})
+        config_file.write_bytes(edited)
+        with pytest.raises(ValidationError, match="prediction.hours"):
+            config.reset_settings()
+
+        config.autosave()
+        assert "was changed since EOS last read or saved it" in caplog.text
+        caplog.clear()
+        config.autosave()
+
+        assert config_file.read_bytes() == edited
+        assert "was changed" not in caplog.text  # Not again at every interval
+        config_file.write_bytes(self.content(latitude=42.0))
+        config.autosave()
+        assert "was changed" in caplog.text  # Another edit
+
+    def test_autosave_resumes_when_edited_file_is_loaded(
+        self, running_config: tuple[ConfigEOS, Path]
+    ) -> None:
+        config, config_file = running_config
+        edited = self.content(latitude=41.0)
+        config_file.write_bytes(edited)
+        # Tries the settings with the edited file, but does not load it.
+        config.set_nested_value("devices/batteries", {"battery": {}})
+        config.autosave()
+        assert config_file.read_bytes() == edited
+
+        config.merge_settings_from_dict({"prediction": {"hours": 30}})
+        config.autosave()
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["general"]["latitude"] == 41.0
+        assert saved["general"]["longitude"] == 11.5
+        assert saved["prediction"]["hours"] == 30
+
+        config.set_nested_value("prediction/hours", 36)
+        config.autosave()  # The own save is no edit
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["prediction"]["hours"] == 36
+
+        saved["prediction"]["hours"] = 24
+        config_file.write_text(json.dumps(saved), encoding="utf-8")
+        config.reset_settings()
+        config.set_nested_value("prediction/hours", 36)
+        config.autosave()  # Saved before the edit, but the file holds the edit now
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["prediction"]["hours"] == 36
+
+
 class TestConfigFileSources:
     """The configuration file holds its own content and the changes made at runtime.
 
