@@ -2101,7 +2101,8 @@ class DatabaseRecordProtocolMixin(
         timestamps are snapped to interval boundaries without changing values.
 
         Args:
-            age_threshold: Records older than (newest - age_threshold) are compacted.
+            age_threshold: Records older than (newest - age_threshold) are compacted. ``newest``
+                is the newest record, or now if that record is in the future.
             target_interval: Target resolution after compaction.
 
         Returns:
@@ -2119,7 +2120,8 @@ class DatabaseRecordProtocolMixin(
         if db_max is None or isinstance(db_max, _DatabaseTimestampUnbound):
             return 0
 
-        newest_dt = DatabaseTimestamp.to_datetime(db_max)
+        # The newest record of a forecast is ahead. Values that are still ahead must not count as old.
+        newest_dt = min(DatabaseTimestamp.to_datetime(db_max), to_datetime(in_timezone="UTC"))
         raw_cutoff_dt = newest_dt - age_threshold
 
         # Snap new_cutoff DOWN to the nearest interval boundary.
