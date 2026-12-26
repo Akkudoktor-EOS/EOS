@@ -290,12 +290,16 @@ class TestDataImportProvider:
         with pytest.raises(ValueError):
             await provider.import_from_dict(data)
 
-    async def test_import_from_dataframe_with_datetime_index(self, provider):
-        index = pd.date_range("2024-01-01", periods=3, freq="h")
-        df = pd.DataFrame({"solar_power": [1, 2, 3]}, index=index)
+    async def test_import_from_dataframe_with_datetime_index(self, provider, config_eos):
+        """The hour that the end of daylight saving time repeats keeps both values."""
+        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        index = pd.date_range("2026-10-25 01:00", periods=4, freq="h", tz="Europe/Berlin")
+        df = pd.DataFrame({"solar_power": [1.0, 2.0, 3.0, 4.0]}, index=index)
         await provider.import_from_dataframe(df)
-        assert len(provider._updates) == 3
-        assert provider._updates[0][1][1] == 1
+        assert len(provider._updates) == 4
+        series = await provider.key_to_raw_series("solar_power")
+        assert series.to_list() == [1.0, 2.0, 3.0, 4.0]
+        assert list(series.index) == list(index)
 
     async def test_import_from_dataframe_without_datetime_index(self, provider):
         df = pd.DataFrame({"solar_power": [5, 6, 7]})

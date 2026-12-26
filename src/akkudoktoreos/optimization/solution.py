@@ -726,11 +726,19 @@ def planned_import_w(
     charge, curtailed PV surplus): the reserve is then kept from the planned load, and covers
     less of what is unplanned in that slot.
 
+    A reserve planned as a margin on the load (``PlanningProblem.load_margin_wh``) is not
+    consumption to expect and is left out.
+
     Args:
         problem: The planning problem.
         plan: The plan.
         simulation: The simulation of the plan.
     """
+    if problem.load_margin_wh.size:
+        problem = replace(
+            problem, load_wh=problem.load_wh - problem.load_margin_wh, load_margin_wh=np.zeros(0)
+        )
+        simulation = simulate(problem, plan, slot_soc_wh=simulation.soc_wh)
     hours = problem.slot_duration_h * slot_scale(problem)
     mean_w = np.asarray(simulation.grid_import_wh, dtype=float) / hours
     extra_w = np.zeros(problem.slots)

@@ -364,6 +364,10 @@ class ElecPriceEnergyCharts(ElecPriceProvider):
             needs_update = False
 
         if needs_update:
+            if self.highest_orig_datetime:
+                # An outage leaves days after the newest published price. Ask from there, so the
+                # prices replace what was extrapolated for them.
+                start_datetime = min(start_datetime, to_datetime(self.highest_orig_datetime))
             logger.info(
                 "Update ElecPriceEnergyCharts is needed, last in history: {}, "
                 "force_update={}, start_datetime={}",

@@ -18,7 +18,7 @@ MAX_VALIDITY_SECONDS = 3600.0
 GRID_CHANGE_DISTANCES = 4
 
 
-def _validity_seconds(stamps: np.ndarray, record_stamps: np.ndarray) -> np.ndarray:
+def validity_seconds(stamps: np.ndarray, record_stamps: np.ndarray) -> np.ndarray:
     """Return how long each stored value is valid, at most until the next one.
 
     A series can change its time grid, for example when an import switches from 15 minutes to
@@ -118,7 +118,7 @@ async def bounded_forecast_array(
         return result
     record_stamps = pd.to_datetime(series.index, utc=True).as_unit("ns").asi8 / 1e9
     stamps, values = record_stamps[finite], values[finite]
-    validity = _validity_seconds(stamps, record_stamps)
+    validity = validity_seconds(stamps, record_stamps)
     for slot in range(len(result)):
         left = start + slot * seconds
         right = left + seconds
