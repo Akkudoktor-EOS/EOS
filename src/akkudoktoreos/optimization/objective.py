@@ -445,11 +445,11 @@ def heat_value_per_wh(unit: ThermalParams, problem: PlanningProblem, scale: floa
     return max(float(scale * np.mean(prices) / np.mean(cops)), 0.0)
 
 
-def expected_slot_electric_w(unit: ThermalParams) -> np.ndarray:
+def expected_slot_electric_w(unit: ThermalParams, heat_w: np.ndarray) -> np.ndarray:
     """Return the electric power a thermal device is expected to draw in every slot [W].
 
-    The device is taken to deliver ``expected_heat_w``, at most the highest heat of the slot, plus
-    the power it draws at all times. Where it must not run, only the latter remains.
+    The device is taken to deliver ``heat_w`` (one value per slot), at most the highest heat of the
+    slot, plus the power it draws at all times. Where it must not run, only the latter remains.
     """
     data = unit.arrays()
     powers = np.array(data[D_FIXED_W], dtype=float)
@@ -457,7 +457,7 @@ def expected_slot_electric_w(unit: ThermalParams) -> np.ndarray:
         limits = unit.heat_range_w(slot)
         if limits is None:
             continue
-        heat = min(max(unit.expected_heat_w, 0.0), limits[1])
+        heat = min(max(float(heat_w[slot]), 0.0), limits[1])
         # A share before of 1: the energy of single starts does not count.
         energy_wh, _ = thermal_electric_wh(data, slot, heat, 1.0)
         powers[slot] = energy_wh / unit.slot_hours[slot]
@@ -472,7 +472,7 @@ def expected_electric_w(unit: ThermalParams) -> float:
     plus the power it draws at all times.
     """
     hours = np.cumsum(unit.slot_hours[::-1])[::-1]
-    slot_powers = expected_slot_electric_w(unit)
+    slot_powers = expected_slot_electric_w(unit, np.full(unit.slots, unit.expected_heat_w))
     powers = [
         slot_powers[slot]
         for slot in np.flatnonzero(hours <= 24.0 + 1e-9)
@@ -989,7 +989,10 @@ class Objective:
             # The load forecast does not hold the planned heat pumps; a grid charge can supply them.
             load_wh = problem.load_wh.copy()
             for device in problem.thermal:
-                load_wh += expected_slot_electric_w(device) * device.slot_hours
+                heat_w = device.expected_slot_heat_w
+                if heat_w is None:
+                    heat_w = np.full(device.slots, device.expected_heat_w)
+                load_wh += expected_slot_electric_w(device, heat_w) * device.slot_hours
             self._break_even_best = best_uncovered_prices(
                 problem.import_price_per_wh, load_wh, free_ac_wh
             )
