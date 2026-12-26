@@ -1524,6 +1524,10 @@ async def fastapi_measurement_series_put(
             detail=f"Key '{key}' not found in measurements",
         )
 
+    if any(isinstance(value, str) for value in series.data.values()):
+        # As "float64", one text would reject the whole series.
+        series = series.model_copy(update={"dtype": "object"})
+
     try:
         pdseries = await asyncio.to_thread(series.to_series)
         await get_measurement().key_from_series(key=key, series=pdseries)

@@ -227,6 +227,35 @@ class TestNaiveTimes:
         read = client.get("/v1/measurement/series", params={"key": KEY})
         assert self.instants(read) == {"01 06:00": 1}
 
+    @pytest.mark.parametrize("path", ["series", "dataframe", "data"])
+    def test_measurement_text_does_not_lose_other_values(
+        self, client: TestClient, path: str
+    ) -> None:
+        """Numbers as text are converted, other text is skipped and keeps the stored value."""
+
+        def put_values(values: list[Any]) -> int:
+            times = [f"2026-07-01T{hour:02}:00:00" for hour in range(8, 8 + len(values))]
+            bodies: dict[str, dict[str, Any]] = {
+                "series": {"data": dict(zip(times, values))},
+                "dataframe": {"data": {time: {KEY: v} for time, v in zip(times, values)}},
+                "data": {"start_datetime": times[0], KEY: values},
+            }
+            params = {"key": KEY} if path == "series" else {}
+            response = client.put(f"/v1/measurement/{path}", params=params, json=bodies[path])
+            return response.status_code
+
+        self.put(client, "2026-07-01T09:00:00", 5)
+        expected = {"01 06:00": 10, "01 07:00": 5, "01 08:00": 12}
+
+        assert put_values(["10", "unavailable", 12.0]) == 200
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+
+        # Nothing usable: an error, the stored values stay
+        assert put_values(["unavailable", "nan"]) == 400
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+
     def test_the_answer_with_a_long_history_does_not_block_the_server(
         self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
     ) -> None:
