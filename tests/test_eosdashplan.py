@@ -12,7 +12,11 @@ from fastapi.encoders import jsonable_encoder
 from fasthtml.common import to_xml
 
 from akkudoktoreos.config.config import SettingsEOS
-from akkudoktoreos.core.emplan import EnergyManagementPlan, FRBCInstruction
+from akkudoktoreos.core.emplan import (
+    EnergyManagementPlan,
+    FRBCInstruction,
+    PPBCStartInterruptionInstruction,
+)
 from akkudoktoreos.core.pydantic import PydanticDateTimeDataFrame
 from akkudoktoreos.optimization.optimization import OptimizationSolution
 from akkudoktoreos.server.dash import eosstatus, plan
@@ -244,8 +248,16 @@ class TestPlan:
             (start.add(hours=1), "IDLE"),
             (to_datetime("2000-01-01", in_timezone="UTC"), "OFF"),
             (start, "FORCED_CHARGE"),
-            (start.add(hours=2), "SELF_CONSUMPTION"),
             (start.add(hours=3), "NON_EXPORT"),
+        )
+        schedule.instructions.append(
+            PPBCStartInterruptionInstruction(
+                id="washer@1",
+                execution_time=start.add(hours=2),
+                power_profile_id="wash",
+                sequence_container_id="cycle",
+                power_sequence_id="spin",
+            )
         )
         schedule.generated_at = start.subtract(hours=1)
         plan.plan_settings().device_alias["battery1"] = "Home battery"
@@ -270,7 +282,7 @@ class TestPlan:
             < summary.index("10:00")
         )
         assert "Off" not in summary
-        assert "Self consumption" in summary and "Non export" not in summary
+        assert "Pause power sequence" in summary and "Non export" not in summary
         assert TestPlanChartCard.bars(plots[0])
         assert plots[0].x_range.start == plots[1].x_range.start
         assert plots[0].x_range.end == plots[1].x_range.end
