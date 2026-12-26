@@ -234,6 +234,50 @@ class TestInstructionCard:
         assert "17:00:00" not in card
 
 
+class TestPlan:
+    def test_schedule_before_charts(
+        self, plots: list[Any], config: SettingsEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        start = to_datetime("2099-01-01T08:00:00Z", in_timezone="UTC")
+        schedule = make_plan(
+            (start.add(hours=1), "IDLE"),
+            (to_datetime("2000-01-01", in_timezone="UTC"), "OFF"),
+            (start, "FORCED_CHARGE"),
+        )
+        schedule.generated_at = start.subtract(hours=1)
+        plan.plan_settings().device_alias["battery1"] = "Home battery"
+        monkeypatch.setattr(
+            eosstatus,
+            "eos_health",
+            {"energy-management": {"last_run_datetime": schedule.generated_at}},
+        )
+        monkeypatch.setattr(eosstatus, "eos_plan", schedule)
+        monkeypatch.setattr(
+            eosstatus, "eos_solution", make_solution(start, {"grid_energy_wh": [1.0] * 3})
+        )
+
+        page = to_xml(plan.Plan("localhost", 8503))
+        summary = page.split("</ol>")[0]
+        assert "Next scheduled actions" in summary
+        assert "Plan generated at 01.01.2099 08:00" in summary
+        assert (
+            summary.index("09:00")
+            < summary.index("Home battery")
+            < summary.index("Forced charge")
+            < summary.index("10:00")
+        )
+        assert "Off" not in summary
+        assert TestPlanChartCard.bars(plots[0])
+        assert plots[0].x_range.start == plots[1].x_range.start
+        assert plots[0].x_range.end == plots[1].x_range.end
+        assert "Energy Management Plan (3)" in page
+
+        schedule.clear()
+        page = to_xml(plan.Plan("localhost", 8503))
+        assert "No upcoming actions scheduled." in page
+        assert "Can not create plan chart" not in page
+
+
 def test_the_plan_page_does_not_print_its_request(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -20,8 +20,9 @@ from bokeh.models import (
 )
 from bokeh.models.renderers import GlyphRenderer
 from bokeh.plotting import figure
+from fasthtml.common import H2
 from fasthtml.common import Button as FhButton
-from fasthtml.common import Form, Input, Script, Style
+from fasthtml.common import Form, Input, Li, Ol, Script, Style
 from loguru import logger
 from monsterui.franken import (
     Card,
@@ -1959,6 +1960,49 @@ def InstructionCard(
     )
 
 
+def PlanSchedule(plan: EnergyManagementPlan, config: SettingsEOS) -> Div:
+    """Show the next three scheduled device actions in location time."""
+    zone = config_timezone(config)
+    generated = to_datetime(plan.generated_at, in_timezone=zone, as_string="DD.MM.YYYY HH:mm")
+    now = to_datetime(in_timezone=zone)
+    # Match the timeline: the last instruction for a device at a given instant wins.
+    upcoming = {
+        (instruction.execution_time.timestamp(), instruction.resource_id): instruction
+        for instruction in plan.instructions
+        if instruction.id is not None and not compare_datetimes(instruction.execution_time, now).lt
+    }
+    actions = []
+    for key in sorted(upcoming, key=lambda key: key[0])[:3]:
+        instruction = upcoming[key]
+        when = to_datetime(instruction.execution_time, in_timezone=zone, as_string="DD.MM. HH:mm")
+        mode = str(getattr(instruction, "operation_mode_id", None) or instruction.type)
+        label = plan_mode_label(mode)
+        if label == mode:
+            label = tr(mode.replace("_", " ").capitalize())
+        actions.append(
+            Li(
+                P(when, cls="font-semibold tabular-nums whitespace-nowrap"),
+                Div(
+                    P(device_alias(instruction.resource_id), cls="font-medium"),
+                    P(label),
+                    cls="min-w-0 [overflow-wrap:anywhere] sm:grid sm:grid-cols-[minmax(0,16rem)_1fr] sm:gap-4",
+                ),
+                cls="grid grid-cols-[auto_1fr] gap-4 py-2",
+            )
+        )
+    return Div(
+        Div(
+            H2(tr("Next scheduled actions"), cls="text-lg font-semibold"),
+            P(tr("Plan generated at {time}", time=generated), cls="text-sm text-muted-foreground"),
+            cls="flex flex-wrap items-baseline gap-x-6",
+        ),
+        Ol(*actions, cls="divide-y divide-border")
+        if actions
+        else P(tr("No upcoming actions scheduled.")),
+        cls="space-y-2",
+    )
+
+
 def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> Div:
     """Generates the plan dashboard layout.
 
@@ -2029,6 +2073,8 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             result.raise_for_status()
             solution_json = result.json()
         except requests.exceptions.HTTPError as e:
+            if result.status_code == 404:
+                return Div(tr("No plan available."))
             detail = result.json()["detail"]
             warning_msg = tr(
                 "Can not retrieve optimization solution from {server}: {error},\n{detail}",
@@ -2054,6 +2100,8 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
             result.raise_for_status()
             plan_json = result.json()
         except requests.exceptions.HTTPError as e:
+            if result.status_code == 404:
+                return Div(tr("No plan available."))
             detail = result.json()["detail"]
             warning_msg = tr(
                 "Can not retrieve plan from {server}: {error},\n{detail}",
@@ -2094,18 +2142,18 @@ def Plan(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) 
         if option in PLAN_OPTIONS:
             plan_settings_put(server, option, bool(data.get(option, False)))
 
-    rows = [
-        SolutionCard(eosstatus.eos_solution, eosstatus.eos_config, data=data),
-    ]
-    try:
-        rows.append(
-            PlanChartCard(
-                eosstatus.eos_plan, eosstatus.eos_solution, eosstatus.eos_config, data=data
+    rows = [PlanSchedule(eosstatus.eos_plan, eosstatus.eos_config)]
+    if any(i.id is not None for i in eosstatus.eos_plan.instructions):
+        try:
+            rows.append(
+                PlanChartCard(
+                    eosstatus.eos_plan, eosstatus.eos_solution, eosstatus.eos_config, data=data
+                )
             )
-        )
-    except Exception as e:
-        logger.warning(tr("Can not create plan chart: {e}", e=e))
-        rows.append(Error(tr("Can not create plan chart: {e}", e=e)))
+        except Exception as e:
+            logger.warning(tr("Can not create plan chart: {e}", e=e))
+            rows.append(Error(tr("Can not create plan chart: {e}", e=e)))
+    rows.append(SolutionCard(eosstatus.eos_solution, eosstatus.eos_config, data=data))
     if keep_open_state:
         table_open = PLAN_TABLE_ID in plan_open_sections
     else:
