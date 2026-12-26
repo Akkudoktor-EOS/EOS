@@ -1005,8 +1005,9 @@ def test_to_datetime_iso_instant_matches_generic_parser(value: str, in_timezone:
         "2024-02-30T12:00:00+01:00",
         "20241327T000000Z",
         "2024-01-01T00:00:00+24:00",
+        "2024-01-01T00:00:00+01:00:60",
     ],
-    ids=["month-13", "february-30", "basic-month-13", "offset-24h"],
+    ids=["month-13", "february-30", "basic-month-13", "offset-24h", "offset-60-seconds"],
 )
 def test_to_datetime_iso_instant_out_of_range_raises(value: str) -> None:
     """An ISO 8601 instant with an out-of-range field is still rejected."""
