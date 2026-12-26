@@ -68,6 +68,14 @@ ARM_RESTORE = """() => {
         'htmx:historyRestore', () => { window.eosdashRestored = true }, { once: true })
 }"""
 RESTORED = "() => window.eosdashRestored === true"
+# htmx triggers ``htmx:afterOnLoad`` on the element of a request after it processed the answer,
+# also an answer that swaps nothing.
+ARM_ANSWER = """() => {
+    window.eosdashAnswered = false
+    document.querySelector('#page-content').addEventListener(
+        'htmx:afterOnLoad', () => { window.eosdashAnswered = true }, { once: true })
+}"""
+ANSWERED = "() => window.eosdashAnswered === true"
 
 
 class DashPage:
@@ -159,6 +167,20 @@ class DashPage:
         self.page.evaluate(ARM_SETTLE)
         action()
         self.page.wait_for_function(SETTLED)
+
+    def answer(self, action: Callable[[], object]) -> None:
+        """Run an action that makes htmx send a request. Return when htmx processed the answer.
+
+        The request must come from an element in the page content. The event ``htmx:afterOnLoad``
+        comes also for an answer that swaps nothing, for example one with the status 500. For that
+        answer ``swap()`` does not return.
+
+        Args:
+            action: The action, for example typing into the search box.
+        """
+        self.page.evaluate(ARM_ANSWER)
+        action()
+        self.page.wait_for_function(ANSWERED)
 
     def go_back(self) -> None:
         """Go one page back. Return when htmx put the page of the history into the document.
@@ -402,6 +424,45 @@ class TestEOSdashInBrowser:
         assert dash.page.locator(SEARCH_BOX).input_value() == "general"
         assert dash.page.locator("#page-content summary").count() == general_cards
         assert dash.errors == []
+
+    def test_config_search_back_brings_the_text_that_fits_the_cards(self, dash: DashPage) -> None:
+        """A search fails between 2 searches. **Back** brings the text that fits the cards.
+
+        htmx triggers ``htmx:afterOnLoad`` also for an answer with the status 500. That answer
+        swaps nothing. Before a swap, htmx saves the page for the history of the browser. So the
+        text of that search must stay out of the page. Then **Back** brings the text of the search
+        before, with its cards. The case needs more than one second. Each search waits 250 ms after
+        the last key. Each swap needs an answer of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        general_cards = dash.page.locator("#page-content summary").count()
+
+        def is_failed_search(url: str) -> bool:
+            """Tell whether a request is the search ``general.lat``."""
+            parts = urlsplit(url)
+            searches = parse_qs(parts.query).get("search", [])
+            return parts.path == "/eosdash/configuration" and searches == ["general.lat"]
+
+        def fail(route: Route) -> None:
+            """Answer the search with the status 500."""
+            route.fulfill(status=500, body="Internal Server Error")
+
+        dash.page.route(is_failed_search, fail)
+        dash.answer(lambda: dash.page.keyboard.type(".lat"))
+        # The failed answer swaps nothing, so the cards of the search before stay.
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        dash.swap(lambda: dash.page.keyboard.type("itude"))
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
+        assert dash.page.locator("#page-content summary").count() < general_cards
+        dash.go_back()
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        # The browser and htmx write one console error each for the answer with the status 500.
+        assert len(dash.errors) == 2
+        assert any("status of 500" in error for error in dash.errors)
+        assert any("Response Status Error Code 500" in error for error in dash.errors)
 
     def test_config_search_keeps_keys_typed_during_a_search(self, dash: DashPage) -> None:
         """A person types slowly while the answers of a search come late. Each key stays.
