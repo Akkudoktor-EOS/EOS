@@ -137,14 +137,7 @@ class TestPlanChartCard:
         assert self.bars(plots[0]) == [("IDLE", 4, "20.10. 01:00 - 20.10. 05:00")]
         assert plots[0].x_range.start == pd.Timestamp("2026-10-20T01:00:00")
         assert isinstance(plots[0].xaxis[0].formatter, DatetimeTickFormatter)
-
-    def test_only_the_bars_have_a_tooltip(self, plots: list[Any], config: SettingsEOS) -> None:
-        """The label on a bar does not show the tooltip of the bar a second time."""
-        start = to_datetime("2026-10-20T01:00:00+02:00", in_timezone=BERLIN)
-        solution = make_solution(start, {"grid_energy_wh": [1.0] * 4})
-
-        plan.PlanChartCard(make_plan((start, "IDLE")), solution, config, None)
-
+        # The label on a bar does not show the tooltip of the bar a second time
         hover = plots[0].select_one(HoverTool)
         assert [type(renderer.glyph) for renderer in hover.renderers] == [HBar]
 
