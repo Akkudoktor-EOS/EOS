@@ -208,6 +208,21 @@ class TestAssets:
         assert response.status_code == 200
         assert response.content.startswith(b"\x89PNG")
 
+    @pytest.mark.parametrize("ingress", ["", INGRESS])
+    def test_bokehjs_is_a_file_that_browsers_keep(self, client: TestClient, ingress: str) -> None:
+        """The page links BokehJS instead of containing it, also below the Ingress path."""
+        page = client.get("/", headers={"X-Ingress-Path": ingress} if ingress else {})
+        assert len(page.content) < 100_000
+        assert page.headers["content-encoding"] == "gzip"
+        scripts = BeautifulSoup(page.text, "html.parser").select('script[src*="bokeh"]')
+        assert len(scripts) == 1
+        url = str(scripts[0]["src"])
+        assert url.startswith(f"{ingress}/eosdash/bokeh/")
+        response = client.get(url.removeprefix(ingress))
+        assert response.status_code == 200
+        assert "immutable" in response.headers["cache-control"]
+        assert client.get("/eosdash/bokeh/bokeh-0.0.0.min.js").status_code == 404
+
     @pytest.mark.parametrize(
         "path, status", [("missing.png", 404), ("%2e%2e/plan.py", 403), ("%2Fetc/hosts", 403)]
     )
