@@ -1986,12 +1986,38 @@ class DataImportMixin(StartMixin):
         return get_config().general.timezone or "UTC"
 
     @classmethod
+    def _is_first_occurrence(cls, local_index: pd.DatetimeIndex) -> np.ndarray:
+        """Tell the two occurrences of the hour apart that the end of daylight saving time repeats.
+
+        Within the hour, the second occurrence starts where the times step back. If they do not
+        step back exactly once, the last entry of a local time is the second occurrence and
+        earlier ones are the first. A single entry is then the second one, as in
+        `to_wall_datetime`. An index with mostly descending times is read from its end.
+
+        Args:
+            local_index: Local times of the location without a time zone.
+
+        Returns:
+            np.ndarray: True for each time of the first occurrence. Only valid within the hour.
+        """
+        if np.sign(np.diff(local_index.asi8)).sum() < 0:
+            return cls._is_first_occurrence(local_index[::-1])[::-1]
+        is_first = local_index.duplicated(keep="last")
+        localized = local_index.tz_localize(
+            cls._import_timezone(), ambiguous="NaT", nonexistent="shift_forward"
+        )
+        repeated = np.asarray(localized.isna()) & np.asarray(local_index.notna())
+        times = pd.Series(local_index[repeated])
+        days = times.dt.normalize()
+        steps_back = times.groupby(days).diff() < pd.Timedelta(0)
+        steps_back_once = steps_back.groupby(days).transform("sum") == 1
+        before_step = steps_back.groupby(days).cumsum() == 0
+        is_first[repeated] = np.where(steps_back_once, before_step, is_first[repeated])
+        return is_first
+
+    @classmethod
     def _localize_import_index(cls, df: pd.DataFrame) -> pd.DataFrame:
         """Read the index of a dataframe without a time zone as local times of the location.
-
-        Of a local time that the end of daylight saving time repeats, the last entry is the second
-        occurrence, earlier ones are the first. A single entry is the second one, as in
-        `to_wall_datetime`.
 
         Args:
             df: Dataframe with a datetime index without a time zone.
@@ -2003,7 +2029,7 @@ class DataImportMixin(StartMixin):
         local_index = pd.DatetimeIndex(df.index)
         index = local_index.tz_localize(
             cls._import_timezone(),
-            ambiguous=local_index.duplicated(keep="last"),
+            ambiguous=cls._is_first_occurrence(local_index),
             nonexistent="NaT",
         )
         skipped = np.asarray(index.isna()) & np.asarray(local_index.notna())
