@@ -1027,7 +1027,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     _require_valid_file: ClassVar[bool] = False
     # Why EOS must not plan, see planning_block().
     _planning_block: ClassVar[Optional[str]] = None
+    # Content of the configuration file as EOS last read or saved it, None if its settings are not
+    # in use. The automatic save does not replace a file with another content.
+    _config_file_content: ClassVar[Optional[bytes]] = None
     _config_autosave: ClassVar[str] = ""
+    # The configuration the automatic save last left out, and the edited file it kept instead.
+    _config_not_saved: ClassVar[Optional[tuple[str, bytes]]] = None
     # Settings provided at runtime, e.g. by the REST interface. Highest priority after CLI.
     _runtime_settings: ClassVar[dict[str, Any]] = {}
     # Paths of the groups, e.g. of devices, that were replaced at runtime. The runtime settings
@@ -1283,6 +1288,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             Ensures the config file exists and creates a backup if necessary.
             """
+            cls._config_file_content = None
             cls._config_file_load_error = None
             if not cls._init_config_eos.get("with_file_settings", True):
                 cls._planning_block = None
@@ -1306,6 +1312,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 overrides = [lazy_env_settings(), lazy_dotenv_settings()]
                 backup_file = config_file.with_suffix(f".{to_datetime(as_string='YYYYMMDDHHmmss')}")
                 if migrate_config_file(config_file, backup_file, overrides):
+                    # Read before the settings: an edit in between is then not taken as loaded.
+                    cls._config_file_content = config_file.read_bytes()
                     # If the config file does have the correct version add it as settings source
                     settings = pydantic_settings.JsonConfigSettingsSource(
                         settings_cls, json_file=config_file
@@ -1493,6 +1501,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         # (Re-)load settings - call base class init
         planning_block = ConfigEOS._planning_block
+        file_content = ConfigEOS._config_file_content
         load_error = ConfigEOS._config_file_load_error
         source_settings = ConfigEOS._source_settings
         tracked_values = self._tracked_values()
@@ -1510,11 +1519,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             for name, value in previous_state.items():
                 object.__setattr__(self, name, value)
             ConfigEOS._planning_block = planning_block
+            ConfigEOS._config_file_content = file_content
             ConfigEOS._config_file_load_error = load_error or ConfigEOS._config_file_load_error
             ConfigEOS._source_settings = source_settings
             raise
         # Lets to_config_json() tell which values changed after the setup
         ConfigEOS._built_settings_data = self._settings_data()
+        if ConfigEOS._config_file_content != file_content:
+            ConfigEOS._config_autosave = ""  # The file does not hold the last save any more
 
         self._initialized = True
         # Lazy: rendering the configuration evaluates all computed fields, e.g.
@@ -1913,6 +1925,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             "_runtime_groups",
             "_source_settings",
             "_planning_block",
+            "_config_file_content",
             "_config_file_load_error",
             "_config_file_path",
         )
@@ -2390,6 +2403,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         write_config_file(config_file_path, config_json)
         ConfigEOS._config_file_load_error = None
         ConfigEOS._config_autosave = config_json
+        ConfigEOS._config_file_content = config_json.encode("utf-8")
         logger.info(f"Saved configuration to '{config_file_path}'.")
 
     @_one_at_a_time
@@ -2398,7 +2412,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         Tries to avoid save operation if there are no changes between last and actual save.
         A configuration file that could not be loaded is never saved automatically: the current
-        configuration fell back to the defaults and would replace the content of the file.
+        configuration fell back to the defaults and would replace the content of the file. Nor is a
+        file that was edited since EOS last read or saved it: the edit would be lost.
+
+        Raises:
+            ValueError: See `to_config_file`.
+            OSError: If the configuration file can not be read, so an edit may be in it.
         """
         if self.general.config_save_mode != ConfigSaveMode.AUTOMATIC:
             return
@@ -2406,8 +2425,25 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             return
 
         config_str = self.to_config_json()
-        if config_str != ConfigEOS._config_autosave:
-            self.to_config_file()
+        if config_str == ConfigEOS._config_autosave:
+            return
+        config_file_path = self.general.config_file_path
+        if (
+            ConfigEOS._config_file_content is not None
+            and config_file_path is not None
+            and config_file_path.exists()
+            and (content := config_file_path.read_bytes()) != ConfigEOS._config_file_content
+        ):
+            if ConfigEOS._config_not_saved != (config_str, content):  # Not at every interval
+                ConfigEOS._config_not_saved = (config_str, content)
+                logger.warning(
+                    f"The configuration file '{config_file_path}' was changed since EOS last read "
+                    "or saved it. The current configuration is not saved automatically, so the "
+                    "file is kept. Reload the file (POST /v1/config/reset or restart EOS), or "
+                    "replace it by the current configuration (PUT /v1/config/file)."
+                )
+            return
+        self.to_config_file()
 
     def update(self) -> None:
         """Updates all configuration fields.
