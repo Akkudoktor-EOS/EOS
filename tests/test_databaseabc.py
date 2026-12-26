@@ -840,6 +840,11 @@ class TestCompactTierWorker:
         assert deleted > 0
         assert after < before
 
+        # The age counts from the newest record (3 hours ago), not from now
+        newest = base.add(minutes=6 * 60 - 1)
+        recent = [r for r in seq.records if r.date_time and r.date_time >= newest.subtract(hours=2)]
+        assert len(recent) == 2 * 60 + 1
+
     @pytest.mark.asyncio
     async def test_records_within_threshold_preserved(self):
         """Records newer than age_threshold must remain untouched, also those ahead of now."""

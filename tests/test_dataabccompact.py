@@ -576,7 +576,7 @@ class TestDataSequenceCompact:
 
         await seq.db_compact()
 
-        # _db_compact_tier floors new_cutoff from db_max, not from wall-clock now.
+        # _db_compact_tier floors new_cutoff from db_max, or from now if db_max is in the future.
         # Compute the same floored cutoffs that the implementation used.
         _, db_max_ts = await seq.db_timestamp_range()
         # DatabaseTimestamp already imported at top of file
@@ -694,7 +694,7 @@ class TestDataSequenceCompactIntegrity:
         await seq.db_compact()
 
         # _db_compact_tier floors new_cutoff from db_max (the newest record),
-        # not from wall-clock now.  Derive the same floored cutoff here.
+        # or from now if db_max is in the future.  Derive the same floored cutoff here.
         _, db_max_ts = await seq.db_timestamp_range()
         # DatabaseTimestamp already imported at top of file
         db_max_epoch = int(DatabaseTimestamp.to_datetime(db_max_ts).timestamp())
@@ -952,7 +952,7 @@ class TestDataSequenceSparseGuard:
         """Build a sequence guaranteed to enter the sparse-snapping path.
 
         Key insight: _db_compact_tier measures age_threshold from db_max (the
-        newest record in the database), not from wall-clock now.  We therefore
+        newest record in the database), or from now if db_max is in the future.  We therefore
         insert a "newest anchor" record 1 second before now so that
         db_max ≈ now, making cutoff = db_max - age_threshold ≈ now - age_minutes.
 
