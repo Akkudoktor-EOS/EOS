@@ -79,6 +79,7 @@ from akkudoktoreos.utils.datetimeutil import (
     compare_datetimes,
     to_datetime,
     to_duration,
+    to_wall_datetime,
 )
 
 # ==================== Base Class ====================
@@ -1985,6 +1986,64 @@ class DataImportMixin(StartMixin):
         return get_config().general.timezone or "UTC"
 
     @classmethod
+    def _is_first_occurrence(cls, local_index: pd.DatetimeIndex) -> np.ndarray:
+        """Tell the two occurrences of the hour apart that the end of daylight saving time repeats.
+
+        Within the hour, the second occurrence starts where the times step back. If they do not
+        step back exactly once, the last entry of a local time is the second occurrence and
+        earlier ones are the first. A single entry is then the second one, as in
+        `to_wall_datetime`. An index with mostly descending times is read from its end.
+
+        Args:
+            local_index: Local times of the location without a time zone.
+
+        Returns:
+            np.ndarray: True for each time of the first occurrence. Only valid within the hour.
+        """
+        if np.sign(np.diff(local_index.asi8)).sum() < 0:
+            return cls._is_first_occurrence(local_index[::-1])[::-1]
+        is_first = local_index.duplicated(keep="last")
+        localized = local_index.tz_localize(
+            cls._import_timezone(), ambiguous="NaT", nonexistent="shift_forward"
+        )
+        repeated = np.asarray(localized.isna()) & np.asarray(local_index.notna())
+        times = pd.Series(local_index[repeated])
+        days = times.dt.normalize()
+        steps_back = times.groupby(days).diff() < pd.Timedelta(0)
+        steps_back_once = steps_back.groupby(days).transform("sum") == 1
+        before_step = steps_back.groupby(days).cumsum() == 0
+        is_first[repeated] = np.where(steps_back_once, before_step, is_first[repeated])
+        return is_first
+
+    @classmethod
+    def _localize_import_index(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """Read the index of a dataframe without a time zone as local times of the location.
+
+        Args:
+            df: Dataframe with a datetime index without a time zone.
+
+        Returns:
+            pd.DataFrame: The dataframe with an aware index, without the rows whose local time the
+                start of daylight saving time skips.
+        """
+        local_index = pd.DatetimeIndex(df.index)
+        index = local_index.tz_localize(
+            cls._import_timezone(),
+            ambiguous=cls._is_first_occurrence(local_index),
+            nonexistent="NaT",
+        )
+        skipped = np.asarray(index.isna()) & np.asarray(local_index.notna())
+        if skipped.any():
+            logger.warning(
+                "Ignoring {} imported rows from {} on: these local times do not exist in {}. "
+                "Times in UTC need an index with a time zone.",
+                int(skipped.sum()),
+                local_index[skipped][0],
+                cls._import_timezone(),
+            )
+        return df.set_axis(index, axis="index")[~skipped]
+
+    @classmethod
     @contextmanager
     def _naive_times_of_location(cls) -> Iterator[None]:
         """Validate times without an offset as local times of the location."""
@@ -2070,7 +2129,7 @@ class DataImportMixin(StartMixin):
         # Handle datetime and interval from dict or parameters
         if "start_datetime" in import_data:
             try:
-                start_datetime = to_datetime(
+                start_datetime = to_wall_datetime(
                     import_data["start_datetime"], in_timezone=self._import_timezone()
                 )
             except (ValueError, TypeError) as e:
@@ -2166,7 +2225,9 @@ class DataImportMixin(StartMixin):
 
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
-                or sequential values.
+                or sequential values. An index without a time zone holds local times of the
+                location. The hour that the end of daylight saving time repeats may occur twice.
+                Times that the start of daylight saving time skips are ignored with a warning.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.
@@ -2184,6 +2245,8 @@ class DataImportMixin(StartMixin):
         index_datetimes: Optional[list[DateTime]] = None
         if isinstance(df.index, pd.DatetimeIndex):
             try:
+                if df.index.tz is None:
+                    df = self._localize_import_index(df)
                 index_datetimes = [
                     to_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
                 ]
@@ -2446,7 +2509,9 @@ class DataImportMixin(StartMixin):
 
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
-                or sequential values.
+                or sequential values. An index without a time zone holds local times of the
+                location. The hour that the end of daylight saving time repeats may occur twice.
+                Times that the start of daylight saving time skips are ignored with a warning.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.

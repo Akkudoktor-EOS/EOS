@@ -233,3 +233,59 @@ class TestImportOnAnotherTimeGrid:
         series = await provider.key_to_raw_series(self.KEY)
         expected = {offset: 0.0 for offset in minutes} | {offset: 5000.0 for offset in kept}
         assert series.to_list() == [expected[offset] for offset in sorted(expected)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "local_times, expected",
+        [
+            (["2026-01-01 12:00", "2026-07-01 12:00"], {"01-01T11:00": 0, "07-01T10:00": 1}),
+            # The end of daylight saving time repeats 02:00.
+            (
+                ["2026-10-25 01:00", "2026-10-25 02:00", "2026-10-25 02:00", "2026-10-25 03:00"],
+                {"10-24T23:00": 0, "10-25T00:00": 1, "10-25T01:00": 2, "10-25T02:00": 3},
+            ),
+            (["2026-10-25 02:00", "2026-10-25 03:00"], {"10-25T01:00": 0, "10-25T02:00": 1}),
+            # The clock goes back where the times do, also if they do not occur twice.
+            (
+                ["2026-10-25 02:00", "2026-10-25 02:30", "2026-10-25 02:00"],
+                {"10-25T00:00": 0, "10-25T00:30": 1, "10-25T01:00": 2},
+            ),
+            (
+                ["2026-10-25 02:05", "2026-10-25 02:35", "2026-10-25 02:10", "2026-10-25 02:40"],
+                {"10-25T00:05": 0, "10-25T00:35": 1, "10-25T01:10": 2, "10-25T01:40": 3},
+            ),
+            # Newest first.
+            (
+                ["2026-10-25 03:00", "2026-10-25 02:10", "2026-10-25 02:35", "2026-10-25 02:05"],
+                {"10-25T00:05": 3, "10-25T00:35": 2, "10-25T01:10": 1, "10-25T02:00": 0},
+            ),
+            # A step back outside of the repeated hour.
+            (
+                ["2026-10-25 02:00", "2026-10-25 02:00", "2026-10-25 03:00", "2026-10-25 01:00"],
+                {"10-24T23:00": 3, "10-25T00:00": 0, "10-25T01:00": 1, "10-25T02:00": 2},
+            ),
+            # The start of daylight saving time skips 02:00 to 03:00. Not in ascending order.
+            (
+                ["2026-03-29 03:00", "2026-03-29 01:45", "2026-03-29 02:00", "2026-03-29 02:15"],
+                {"03-29T00:45": 1, "03-29T01:00": 0},
+            ),
+        ],
+    )
+    async def test_dataframe_index_without_timezone(
+        self, provider, config_eos, local_times, expected
+    ):
+        """An index without a time zone holds local times of the location, not UTC."""
+        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        frame = pd.DataFrame({self.KEY: range(len(local_times))}, index=pd.to_datetime(local_times))
+        await provider.import_from_dataframe(frame)
+        series = await provider.key_to_raw_series(self.KEY)
+        assert {f"{time:%m-%dT%H:%M}": value for time, value in series.items()} == expected
+
+    @pytest.mark.asyncio
+    async def test_dict_start_without_timezone(self, provider, config_eos):
+        """A start as datetime object without a time zone is local time, as a string is."""
+        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        start = pd.Timestamp("2026-01-01 12:00")
+        await provider.import_from_dict({"start_datetime": start, self.KEY: [1.0]})
+        series = await provider.key_to_raw_series(self.KEY)
+        assert series.index.tolist() == [pd.Timestamp("2026-01-01T11:00:00Z")]
