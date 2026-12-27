@@ -112,6 +112,9 @@ class ThermalParams:
             where this is positive (a heating load exists).
         expected_heat_w: Heat expected after the horizon [W]: holds the mean target room
             temperature of the last 24 hours at their mean outdoor temperature.
+        expected_slot_heat_w: Heat expected in each slot of the horizon [W]: holds the mean target
+            room temperature of the 24 hours around the slot at their mean outdoor temperature.
+            None = ``expected_heat_w`` in every slot.
         under_weight: ``(slots, 3)`` weight of a Kelvin hour below the comfort minimum per tier of
             the shortfall (``UNDER_TIER_WIDTHS_K``) and slot, relative to the comfort price: the
             presence probability of the slot times the tier price over the comfort price.
@@ -147,6 +150,7 @@ class ThermalParams:
     max_electric_power_w: float = math.inf
     reference_heat_w: float = 0.0
     expected_heat_w: float = 0.0
+    expected_slot_heat_w: Optional[np.ndarray] = None
     under_weight: Optional[np.ndarray] = None
     name: str = "heat_pump"
     defrost_rate_per_hour: Optional[np.ndarray] = None
@@ -187,6 +191,8 @@ class ThermalParams:
         as_float("capacity_wh_per_k", (states,))
         as_float("reference_temperature_c", (states,))
         as_float("under_weight", (slots, 3), 1.0)
+        if self.expected_slot_heat_w is not None:
+            as_float("expected_slot_heat_w", (slots,))
         if self.operating_heat_w.ndim != 2 or self.operating_heat_w.shape[0] != slots:
             raise ValueError("operating_heat_w must have shape (slots, points).")
         points = self.operating_heat_w.shape[1]
