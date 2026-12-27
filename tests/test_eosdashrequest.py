@@ -86,7 +86,7 @@ class TestIngress:
     @pytest.mark.parametrize("kept", [False, True])
     def test_pages_below_prefix(self, client: TestClient, prefix: str, kept: bool) -> None:
         """The proxy may strip or keep the prefix, also if the own routes start with it."""
-        for path in ("/", "/eosdash/about"):
+        for path in ("/", "/favicon.ico", "/eosdash/about"):
             response = client.get(
                 (prefix if kept else "") + path, headers={"X-Forwarded-Prefix": prefix}
             )
