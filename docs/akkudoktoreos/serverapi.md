@@ -30,6 +30,26 @@ URL. Without an explicit public URL, scheme handling follows the ASGI server's
 trusted-proxy configuration; EOS cannot infer an external dashboard route from
 forwarding headers.
 
+### Link from EOSdash to EOS
+
+The footer of EOSdash shows the address of EOS and links to its API documentation. By default it
+uses `server.host`, or the host name of the dashboard if `server.host` is a wildcard address such
+as `0.0.0.0`, together with `server.port` and `http`. If browsers reach EOS by another host name,
+scheme or port, set `server.eos_public_url` to that address, for example with Docker Compose:
+
+```yaml
+environment:
+  - EOS_SERVER__EOS_PUBLIC_URL=https://eos.example.com
+  - EOS_SERVER__EOSDASH_PUBLIC_URL=https://dash.example.com
+```
+
+A path prefix is allowed, too. The API documentation then loads `/openapi.json` without the prefix,
+so the proxy has to route that path to EOS as well.
+
+EOSdash itself still reaches EOS by `server.host` and `server.port`. With a path prefix or Home
+Assistant Ingress, the footer shows the link only if `server.eos_public_url` is set. Restart EOSdash
+after a change of the setting.
+
 ### Path prefix of requests to EOSdash
 
 If your reverse proxy strips a path prefix before forwarding requests to EOSdash,

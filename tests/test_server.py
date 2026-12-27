@@ -1429,3 +1429,8 @@ class TestEosdashRedirect:
     def test_invalid_public_url_rejected(self, config_eos, value):
         with pytest.raises(ValueError):
             config_eos.server.eosdash_public_url = value
+
+    def test_invalid_eos_public_url_rejected(self, config_eos):
+        """Both public URLs share the validation, the error names the setting."""
+        with pytest.raises(ValueError, match="eos_public_url must be"):
+            config_eos.server.eos_public_url = "eos.example.com"
