@@ -22,7 +22,8 @@ The measurement data must be or is provided in one of the following formats:
 
 ### 1. DateTimeData
 
-A dictionary with the following structure:
+A dictionary with the following structure. `interval` must be positive, in whole
+seconds, and divide an hour evenly, e.g. `15 minutes` or `20 seconds`, but not `22.5 seconds`:
 
 ```json
 {
@@ -62,6 +63,16 @@ Creates a dictionary like this:
   "tz": "Europe/Berlin"
 }
 ```
+
+### Text values
+
+Send the values as numbers. `PUT /v1/measurement/series`, `/dataframe` and `/data` convert numbers as
+text, e.g. `"10"`. They skip other text, e.g. `"unavailable"`: the other values of the request are
+stored and an already stored value stays. The log warns once per key until a request without such text
+arrives. A request with text and no usable value at all is answered with 400.
+
+The `dtype` of `/series` and the `dtypes` of `/dataframe` do not change the values: `bool`, for example,
+would turn every reading into `true`. An unsupported type in `dtypes` is answered with 422.
 
 ### Time zone
 

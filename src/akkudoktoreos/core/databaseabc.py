@@ -1762,19 +1762,23 @@ class DatabaseRecordProtocolMixin(
         )
 
         # Use bisect to find the first record at or after start_timestamp.
-        # _db_sorted_timestamps and self.records are always kept in parallel
+        # _db_sorted_timestamps and self.records are kept in parallel
         # (same insertion index), so bisect_left gives the correct slice start.
         start_idx = 0
         if start_timestamp and not isinstance(start_timestamp, _DatabaseTimestampUnbound):
             start_idx = bisect.bisect_left(self._db_sorted_timestamps, start_timestamp)
 
-        for record in self.records[start_idx:]:
-            # Indexed records were validated on insertion or loading.
-            # We validate againg to be safe for future refactoring/ changes.
-            record_date_time_timestamp = DatabaseTimestamp.from_datetime(
-                self._db_require_date_time(record)
-            )
+        # Inserting and loading validate the time stamps, and they cannot be changed by key.
+        # Only records that were assigned directly are not indexed.
+        records = self.records[start_idx:]
+        timestamps = self._db_sorted_timestamps[start_idx:]
+        if len(timestamps) != len(records):
+            timestamps = [
+                DatabaseTimestamp.from_datetime(self._db_require_date_time(record))
+                for record in records
+            ]
 
+        for record_date_time_timestamp, record in zip(timestamps, records):
             if start_timestamp and record_date_time_timestamp < start_timestamp:
                 continue
 

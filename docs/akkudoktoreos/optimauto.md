@@ -707,8 +707,7 @@ curl -X PUT "http://127.0.0.1:8503/v1/measurement/data" \
   }'
 ```
 
-Send the values as numbers, not as text: this endpoint does not check them. It also ignores a key that
-is not configured, as long as another key of the request is.
+The endpoint ignores a key that is not configured, as long as another key of the request is.
 
 ### Example: Supplying Load Data
 

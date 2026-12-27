@@ -1156,17 +1156,19 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         )
         end_timestamp = DatabaseTimestamp.from_datetime(end_datetime) if end_datetime else None
 
-        # Create two lists to hold date_time and corresponding values, resolving each key once.
+        # Create two lists to hold date_time and corresponding values, resolving the key once.
         dates: list[DateTime] = []
         values: list[Optional[float]] = []
-        missing = object()
+        # `getattr` is only for fields: if a record lacks the key, it collects all configured keys.
+        record_class = self.record_class()
+        is_field = key in record_class.model_fields or key in record_class.model_computed_fields
         # Yields only records in the range.
         async for record in self.db_iterate_records(start_timestamp, end_timestamp):
             record_date_time = record.date_time
             if record_date_time is None:
                 continue
-            value = getattr(record, key, missing)
-            if value is missing or (dropna and pd.isna(value)):
+            value = getattr(record, key) if is_field else record.configured_data.get(key)
+            if dropna and pd.isna(value):
                 continue
             dates.append(record_date_time)
             values.append(cast(Optional[float], value))
@@ -2096,6 +2098,8 @@ class DataImportMixin(StartMixin):
         Raises:
             ValueError: If value lists have different lengths, if datetime conversion fails, if a value
                 is not valid for its key or if none of the keys can be imported.
+            NotImplementedError: If the interval is not a positive number of whole seconds that
+                divides an hour evenly.
         """
         # Handle datetime and interval from dict or parameters
         if "start_datetime" in import_data:
@@ -2117,9 +2121,9 @@ class DataImportMixin(StartMixin):
 
         if interval is None:
             interval = to_duration("1 hour")
-        interval_steps_per_hour = int(3600 / interval.total_seconds())
-        if interval.total_seconds() * interval_steps_per_hour != 3600:
-            error_msg = f"Interval {interval} does not fit into hour."
+        seconds = interval.total_seconds()
+        if seconds < 1 or seconds % 1 or 3600 % seconds:
+            error_msg = f"Interval {seconds:g} seconds does not fit into hour in whole seconds."
             logger.error(error_msg)
             raise NotImplementedError(error_msg)
 
