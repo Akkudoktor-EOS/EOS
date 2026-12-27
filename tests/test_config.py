@@ -1884,6 +1884,16 @@ class TestEditedConfigFile:
         assert config_file.read_bytes() == TestUnreadableConfigFile.UNREADABLE
         assert "is not saved automatically" in caplog.text
 
+    def test_save_replaces_a_file_without_read_permission(
+        self, running_config: tuple[ConfigEOS, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config, config_file = running_config
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "read_bytes", Mock(side_effect=PermissionError("no access")))
+            config.to_config_file()
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["general"]["longitude"] == 11.5
+
 
 class TestConfigFileSources:
     """The configuration file holds its own content and the changes made at runtime.

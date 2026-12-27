@@ -2473,7 +2473,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         EOS has not tried to load such a file yet, so there is no load error.
         """
-        content = config_file.read_bytes()
+        try:
+            content = config_file.read_bytes()
+        except OSError:
+            return False  # It can not be copied either, and an explicit save may still replace it
         if content == ConfigEOS._config_file_content:
             return False
         try:
