@@ -80,6 +80,12 @@ A time without a UTC offset, in the data as well as in the query parameters, is 
 configured location (`general.latitude`, `general.longitude`). The time zone of the computer or the
 container that runs EOS does not matter. Add the offset to be independent of the location.
 
+### Unknown keys
+
+If only some of the keys in `DateTimeData` or `DateTimeDataFrame` are configured, EOS stores their values and
+ignores the others. The log warns once per unknown key until EOS restarts. A request without any configured
+key is answered with 400.
+
 ## Load Measurement
 
 The EOS measurement store provides for storing energy meter readings of loads.

@@ -619,6 +619,39 @@ class TestMeasurement:
             measurement_eos.report_conversion_failure("consumer", "consumer: conversion failed")
             assert levels() == {"ERROR"}
 
+    @pytest.mark.parametrize("as_dataframe", [False, True])
+    async def test_import_warns_once_about_an_unknown_key(
+        self, measurement_eos, caplog, as_dataframe
+    ):
+        """The values of the valid key are stored, each unknown key is a warning once."""
+        measurement_eos.config.merge_settings_from_dict(
+            {
+                "measurement": {"load_emr_keys": ["load0_mr"]},
+                "devices": {"batteries": {"bat": {}}},
+            }
+        )
+        stamp = to_datetime("2023-01-02T00:00:00")
+
+        async def reported(*keys: str) -> list[str]:
+            caplog.clear()
+            data = {"load0_mr": [500.0], **{key: [1.0] for key in keys}}
+            if as_dataframe:
+                await measurement_eos.import_from_dataframe(pd.DataFrame(data, index=[stamp]))
+            else:
+                await measurement_eos.import_from_dict({"start_datetime": stamp, **data})
+            messages = [r.getMessage() for r in caplog.records]
+            # The sensors of the devices are allowed keys, too.
+            return [
+                key
+                for key in keys
+                if any(f"'{key}' ignored" in m and "'bat-soc-factor'" in m for m in messages)
+            ]
+
+        with caplog.at_level("WARNING"):
+            assert await reported("typo") == ["typo"]
+            assert await reported("typo", "other") == ["other"]
+        assert await measurement_eos.key_to_value("load0_mr", stamp) == 500.0
+
     async def test_keys_valid_datetimes(self, measurement_eos):
         """Stamps of valid readings in [start, end): invalid quality does not count."""
         stamp = to_datetime("2023-01-01T02:00:00")

@@ -2010,6 +2010,15 @@ class DataImportMixin(StartMixin):
             f"Allowed keys: {', '.join(allowed)}."
         )
 
+    def _report_ignored_import_keys(self, keys: list[str]) -> None:
+        """Report keys that are not imported next to valid ones.
+
+        Does nothing by default: the data can hold keys of other providers.
+
+        Args:
+            keys: Ignored keys of the data.
+        """
+
     async def _drop_covered_values(
         self, key: str, start_datetimes: list[DateTime], interval: Duration
     ) -> None:
@@ -2168,6 +2177,9 @@ class DataImportMixin(StartMixin):
         await self._store_import_values(
             value_datetimes, {key: import_data[key] for key in valid_keys}, interval
         )
+        self._report_ignored_import_keys(
+            [key for key in import_data if key not in (*valid_keys, "start_datetime", "interval")]
+        )
 
     async def _import_from_dataframe(
         self,
@@ -2252,6 +2264,9 @@ class DataImportMixin(StartMixin):
 
         await self._store_import_values(
             value_datetimes, {column: df[column].tolist() for column in valid_columns}, interval
+        )
+        self._report_ignored_import_keys(
+            [str(col) for col in df.columns if col not in (*valid_columns, "date_time")]
         )
 
     async def _import_from_json(
