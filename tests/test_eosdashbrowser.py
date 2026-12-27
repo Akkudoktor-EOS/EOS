@@ -195,6 +195,8 @@ def servers(server_setup_for_class: dict[str, Any]) -> dict[str, Any]:
 class TestEOSdashInBrowser:
     """EOSdash pages rendered in headless Chromium."""
 
+    eos_env = {"EOS_CONFIG_EXPORT_SECRETS": "true"}  # For the backup of the configuration
+
     @pytest.fixture
     def dash(
         self, chromium: Browser, servers: dict[str, Any], request: pytest.FixtureRequest

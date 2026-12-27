@@ -176,6 +176,7 @@ class TestConfigFile:
     def client(self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         for name in ("EOS_CONFIG_EXPORT_SECRETS", "HASSIO_TOKEN", "SUPERVISOR_TOKEN"):
             monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", "true")
         monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", TIBBER_TOKEN)
         config_eos.reset_settings()
         config_eos.merge_settings_from_dict(
@@ -209,7 +210,9 @@ class TestConfigFile:
     @pytest.mark.parametrize(
         ("addon", "switch", "status", "detail"),
         [
-            (False, "False", 403, "EOS_CONFIG_EXPORT_SECRETS"),
+            (False, "", 403, "EOS_CONFIG_EXPORT_SECRETS=true"),
+            (False, "off", 403, "EOS_CONFIG_EXPORT_SECRETS=true"),
+            (False, "True", 200, ""),
             (True, "", 403, "backup of Home Assistant"),
             (True, "true", 200, ""),
         ],
@@ -223,7 +226,7 @@ class TestConfigFile:
         status: int,
         detail: str,
     ) -> None:
-        """The add-on refuses the full backup by default. The masked export is always there."""
+        """The full backup is off by default. The masked export is always there."""
         monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", switch)
         if addon:
             monkeypatch.setenv("SUPERVISOR_TOKEN", "example")

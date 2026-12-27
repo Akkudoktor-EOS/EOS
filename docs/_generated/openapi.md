@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612270229502436`
+**Version**: `v0.4.2.dev2612271381379706`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -614,9 +614,8 @@ Fastapi Config Export Secrets Get
 """
 Download a full backup of the current configuration, with readable passwords and tokens.
 
-Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403 if
-the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``false``, and in the Home Assistant
-add-on unless the variable is ``true``.
+Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403
+unless the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``true``.
 
 Returns:
     configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.

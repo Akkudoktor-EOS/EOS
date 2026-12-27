@@ -31,12 +31,13 @@ from monsterui.franken import (  # Select, TODO: Select from FrankenUI does not 
 )
 from pydantic import TypeAdapter, ValidationError
 
+from akkudoktoreos.config.configabc import is_home_assistant_addon
 from akkudoktoreos.core.emsdiagnostics import ReportSummary
 from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
 from akkudoktoreos.server.dash.configuration import get_nested_value
 from akkudoktoreos.server.dash.context import export_import_directory, request_url_for
 from akkudoktoreos.server.dash.translation import translate as tr
-from akkudoktoreos.server.rest.secrets import export_secrets_enabled
+from akkudoktoreos.server.rest.secrets import EXPORT_SECRETS_ENV, export_secrets_enabled
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 # Tag in the name of an exported configuration file, it must not lead to another directory
@@ -167,6 +168,16 @@ def ConfigFileCards(restore_status: Any) -> list[Card]:
                 href=request_url_for("admin/config/export?secrets=true"),
                 onclick=f"return confirm({json.dumps(warning)})",
                 cls=link_cls,
+            )
+        )
+    elif not is_home_assistant_addon():
+        full_backup_help.append(
+            P(
+                tr(
+                    "A full backup with your passwords and tokens is off by default. "
+                    "{variable}=true in the environment of EOS switches it on.",
+                    variable=EXPORT_SECRETS_ENV,
+                )
             )
         )
     return [

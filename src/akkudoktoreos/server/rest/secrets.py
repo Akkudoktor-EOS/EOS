@@ -6,10 +6,9 @@ authentication, so it must not hand them out: every configuration response is
 redacted, and a masked value that comes back (EOSdash export/import, a client that
 writes back what it read) leaves the stored secret unchanged.
 
-The only exception is the full backup, ``GET /v1/config/export/secrets``. It is off in the Home
-Assistant add-on, where a backup of Home Assistant holds the configuration. The environment
-variable ``EOS_CONFIG_EXPORT_SECRETS`` switches it on or off. It is no configuration setting: a
-client could change it.
+The only exception is the full backup, ``GET /v1/config/export/secrets``. It is off unless the
+environment variable ``EOS_CONFIG_EXPORT_SECRETS`` switches it on. That is no configuration setting:
+a client could change it.
 
 Secrets are set through environment variables, the configuration file or a PUT with
 the real value.
@@ -21,11 +20,9 @@ import os
 import re
 from typing import Any
 
-from akkudoktoreos.config.configabc import is_home_assistant_addon
-
 MASK = "***"
 
-# Environment variable that switches on or off the export of the configuration with secrets
+# Environment variable that switches on the export of the configuration with secrets
 EXPORT_SECRETS_ENV = "EOS_CONFIG_EXPORT_SECRETS"
 
 _SECRET_NAMES = {
@@ -172,15 +169,6 @@ def restore_masked(
 
 
 def export_secrets_enabled() -> bool:
-    """Return whether EOS exports the configuration with secrets.
-
-    Returns:
-        What the environment variable says. Without it, or with another value than a switch, False
-        in the Home Assistant add-on and True otherwise.
-    """
+    """True if the environment switches on the export of the configuration with secrets."""
     value = os.environ.get(EXPORT_SECRETS_ENV, "").strip().lower()
-    if value in {"0", "false", "no", "off"}:
-        return False
-    if value in {"1", "true", "yes", "on"}:
-        return True
-    return not is_home_assistant_addon()
+    return value in {"1", "true", "yes", "on"}

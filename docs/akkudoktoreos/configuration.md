@@ -49,7 +49,7 @@ EOSdash downloads the configuration to your computer and restores it from there 
 | EOSdash | Endpoint | Purpose |
 |---|---|---|
 | Share configuration | `GET /v1/config/export` | To ask for help: passwords, tokens and `ems.notify_url` are masked |
-| Full backup | `GET /v1/config/export/secrets` | Readable passwords and tokens, to move to a new system |
+| Full backup (off by default) | `GET /v1/config/export/secrets` | Readable passwords, to move to a new system |
 | Restore from upload | `PUT /v1/config/restore` | Replace the configuration by a file |
 
 Both files have the content of the `EOS configuration file`. Values that only come from command line
@@ -65,9 +65,11 @@ version is migrated. If the file holds an invalid value, nothing changes. A mask
 its current value; without one, EOSdash names it and you have to enter it again. A file without any
 setting of EOS is refused.
 
-The Home Assistant add-on offers no full backup. Use a backup of Home Assistant instead: it holds the
-`EOS configuration file` with your passwords. You can still restore a full backup of another system
-in the add-on.
+The full backup is off unless the environment variable `EOS_CONFIG_EXPORT_SECRETS` is `true`. Without
+it, the shared configuration works as a backup, too: on the same system the current passwords stay,
+and on a new one you enter the ones that EOSdash names. The Home Assistant add-on can not set the
+variable. Use a backup of Home Assistant there: it holds the `EOS configuration file` with your
+passwords. You can still restore a full backup of another system in the add-on.
 
 EOS keeps the configuration before the restore as a backup next to the `EOS configuration file`. To
 undo the restore, revert to this backup. EOSdash names it after the restore, and the answer of the
@@ -78,9 +80,9 @@ the file does not hold.
 
 :::{admonition} Warning
 :class: warning
-The REST server has no authentication. Everyone who can reach EOS or EOSdash can download the full
-backup with your passwords. Set the environment variable `EOS_CONFIG_EXPORT_SECRETS=false` to switch
-it off.
+The REST server has no authentication. With `EOS_CONFIG_EXPORT_SECRETS=true`, everyone who can reach
+EOS or EOSdash can download your passwords. Set it only for the backup, or if nobody else can reach
+them.
 :::
 
 ## Configuration Sources and Priorities
@@ -152,9 +154,8 @@ EOS recognizes the following special environment variables (case sensitive):
 - `EOS_CONFIG_DIR`: The directory to search for an EOS configuration file.
 - `EOS_DIR`: The directory used by EOS for data, which will also be searched for an EOS
              configuration file.
-- `EOS_CONFIG_EXPORT_SECRETS`: `true` or `false` switches the full backup with readable passwords on
-             or off, see [Back Up and Restore](#back-up-and-restore). Default: off in the Home
-             Assistant add-on, otherwise on.
+- `EOS_CONFIG_EXPORT_SECRETS`: `true` switches on the full backup with readable passwords, see
+             [Back Up and Restore](#back-up-and-restore). It is off by default.
 
 ### EOS Configuration File
 
