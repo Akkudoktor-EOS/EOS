@@ -523,10 +523,23 @@ class TestMQTTAdapter:
                 [[], ["0.8"], ["None"], []],
                 id="value-delivered-by-the-reconnecting-run",
             ),
+            pytest.param(
+                [(True, "old", None)] + [(False, "old", True)] * 3,
+                [[], ["0.8"], ["None"], []],
+                id="dropped-while-the-value-is-queued",
+            ),
+            pytest.param(
+                [(True, "old", True), (False, "new", None)] + [(False, "new", True)] * 2,
+                [["0.8"], [], ["None"], []],
+                id="none-still-queued",
+            ),
         ],
     )
     async def test_only_delivered_messages_count_as_sent(self, adapter, runs, received):
-        """The broker answers after the run. Each run: battery in solution, password, accepted."""
+        """The broker answers after the run. Each run: battery in solution, password, accepted.
+
+        Accepted is None while the broker has not answered the login yet.
+        """
         settings = adapter.config.adapter.mqtt
         settings.host = "broker"
         result = []
@@ -544,7 +557,9 @@ class TestMQTTAdapter:
                 await adapter.update_data()
                 publisher = adapter._publisher
                 client = publisher._client
-                publisher._on_connect(client, None, None, MagicMock(is_failure=not accepted), None)
+                if accepted is not None:
+                    reason = MagicMock(is_failure=not accepted)
+                    publisher._on_connect(client, None, None, reason, None)
                 publisher._retry_after = 0  # back-off elapsed
                 messages = list(client._out_messages.values()) if accepted else []
                 for message in messages:
