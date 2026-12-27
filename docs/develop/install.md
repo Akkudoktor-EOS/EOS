@@ -218,6 +218,10 @@ development state. To stay on a certain release, pull its version tag. Release t
 docker pull akkudoktor/eos:<version>
 ```
 
+% Remove when the first stable release after 0.4.2 is prepared (also in getting_started.md
+% and update.md).
+(docker-latest-note)=
+
 :::{admonition} Note
 :class: note
 `latest` follows the stable releases from the first stable release after 0.4.2 on. Until then it is

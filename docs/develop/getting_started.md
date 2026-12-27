@@ -61,6 +61,10 @@ For a complete reference of all available configuration options, see the [config
 
 ## Quick Start Example
 
+% Remove when the first stable release after 0.4.2 is prepared (see install.md).
+Until the first stable release after 0.4.2, use `0.4.2` instead of `latest`, see the
+[note in the install guide](#docker-latest-note).
+
 ```bash
 # Pull the latest docker image
 docker pull akkudoktor/eos:latest
