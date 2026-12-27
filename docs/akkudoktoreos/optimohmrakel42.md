@@ -193,7 +193,16 @@ scope label `OHMRAKEL42`.
 
 All configured batteries, vehicles and inverters take part; an inverter belongs to its battery by
 `battery_id`, an inverter without `battery_id` serves PV only. Every battery needs exactly one
-inverter. The state of charge comes from the request or from a fresh measurement
+inverter. If several inverters share a battery, combine them into one:
+
+- Add up their `effective_nominal_power_w`, `effective_max_power_w` and `effective_max_ac_charge_power_w`.
+  `GET /v1/config/devices/inverters` returns these values.
+- Set the sums as `nominal_power_w`, `max_power_w` and `max_ac_charge_power_w` in `profile_adjustment`.
+- Use the profile `generic-hybrid`. The AC charge limit of a model profile is that of a single device.
+
+The plan then treats them as one device and does not say how to split the power between them.
+
+The state of charge comes from the request or from a fresh measurement
 (`optimization.measurement_max_age_seconds`, 900 s by default, so that a single energy management
 run without a reading still uses the last one); without either, a storage starts at **0 %**
 and a warning is logged and reported (`battery_soc_missing`, `vehicle_soc_missing`).

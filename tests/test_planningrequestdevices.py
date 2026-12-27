@@ -191,7 +191,7 @@ def configuration_error(name: str) -> Any:
             **devices["inverters"],
             "inv4": {"battery_id": "bat1", "profile_adjustment": {"nominal_power_w": 2000}},
         }
-        return devices, SOC, "more than one inverter"
+        return devices, SOC, "more than one inverter. Combine them into one"
     if name == "no_inverter":
         devices["batteries"] = {}
         devices["electric_vehicles"] = {}
