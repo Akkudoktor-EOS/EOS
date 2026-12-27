@@ -49,6 +49,18 @@ maintainable code, testability, and type safety.
   virtual environment outside the workspace (`UV_PROJECT_ENVIRONMENT`), see
   `ai/skills/python-environment/SKILL.md`.
 
+## Protect existing behavior
+
+- Before changing code, find its callers and the features that share its state
+  (configuration, stored data, REST API, adapters, EOSdash). List the affected
+  ones in the task plan, if there is one.
+- Check that they still work as on the base branch, also on error paths and
+  after a restart. If no test covers an affected behavior, run it on both
+  branches and compare. Add a test if a later change could break it unnoticed.
+- Name every intended change of existing behavior in the pull request under
+  **Breaking:**. Anything else that worked before and fails now is a bug of the
+  change: fix it before the pull request.
+
 ## Skills
 
 Detailed rules live in `ai/skills/`. Load the relevant skill for the task:
@@ -164,6 +176,7 @@ Before considering a change complete:
 - [ ] The filename linter passes.
 - [ ] Tests have been added or updated as appropriate.
 - [ ] Relevant pytest tests pass.
+- [ ] Affected existing behavior checked against the base branch.
 - [ ] Ruff checks pass.
 - [ ] Mypy checks pass where applicable.
 - [ ] Configuration and documentation updated when necessary.
