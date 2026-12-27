@@ -4,5 +4,6 @@ it from an uploaded file. A restore replaces the whole configuration and keeps t
 backup. The new endpoints are
 `GET /v1/config/export`, `GET /v1/config/export/secrets` and `PUT /v1/config/restore`. Everyone who
 can reach EOS can download the full backup: `EOS_CONFIG_EXPORT_SECRETS=false` in the environment
-switches it off. "Import from file" is now called "Merge settings from file" and no longer offers
+switches it off. The Home Assistant add-on does not offer it, use a backup of Home Assistant there.
+"Import from file" is now called "Merge settings from file" and no longer offers
 `measurement.json`.

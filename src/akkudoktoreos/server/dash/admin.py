@@ -118,7 +118,16 @@ def ConfigFileCards(restore_status: Any) -> list[Card]:
             cls=link_cls,
         )
     ]
+    full_backup_help = []
     if export_secrets_enabled():
+        full_backup_help.append(
+            P(
+                tr(
+                    "The full backup contains the passwords and tokens, for a restore on a new "
+                    "system."
+                )
+            )
+        )
         warning = tr(
             "The full backup contains your passwords and tokens in readable form. Keep the file "
             "safe and do not share it. Download it?"
@@ -142,12 +151,11 @@ def ConfigFileCards(restore_status: Any) -> list[Card]:
                     tr(
                         "Download the configuration to your computer. In the shared configuration "
                         "passwords and tokens are masked. It still contains your location, "
-                        "addresses, user names and entity IDs: read it before you publish it. The "
-                        "full backup contains the passwords and tokens, for a restore on a new "
-                        "system. Values that only come from environment variables "
-                        "are in neither of them."
+                        "addresses, user names and entity IDs: read it before you publish it. "
+                        "Values that only come from environment variables are not included."
                     )
                 ),
+                *full_backup_help,
             ),
         ),
         Card(

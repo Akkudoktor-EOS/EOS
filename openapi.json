@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612270245206859"
+    "version": "v0.4.2.dev2612270271543522"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1415,7 +1415,7 @@
           "config"
         ],
         "summary": "Fastapi Config Export Secrets Get",
-        "description": "Download a full backup of the current configuration, with readable passwords and tokens.\n\nLike ``GET /v1/config/export``, but the secrets are not masked. The answer is 403 if the\nenvironment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``false``.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "description": "Download a full backup of the current configuration, with readable passwords and tokens.\n\nLike ``GET /v1/config/export``, but the secrets are not masked. The answer is 403 if\nthe environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``false``, and in the Home Assistant\nadd-on unless the variable is ``true``.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
         "operationId": "fastapi_config_export_secrets_get_v1_config_export_secrets_get",
         "responses": {
           "200": {

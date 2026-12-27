@@ -174,7 +174,8 @@ class TestConfigFile:
 
     @pytest.fixture
     def client(self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-        monkeypatch.delenv("EOS_CONFIG_EXPORT_SECRETS", raising=False)
+        for name in ("EOS_CONFIG_EXPORT_SECRETS", "HASSIO_TOKEN", "SUPERVISOR_TOKEN"):
+            monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", TIBBER_TOKEN)
         config_eos.reset_settings()
         config_eos.merge_settings_from_dict(
@@ -205,13 +206,31 @@ class TestConfigFile:
         assert name in response.headers["Content-Disposition"]
         assert response.headers["Cache-Control"] == "no-store"
 
-    def test_export_of_secrets_switched_off(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("addon", "switch", "status", "detail"),
+        [
+            (False, "False", 403, "EOS_CONFIG_EXPORT_SECRETS"),
+            (True, "", 403, "backup of Home Assistant"),
+            (True, "true", 200, ""),
+        ],
+    )
+    def test_export_of_secrets_switch(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        addon: bool,
+        switch: str,
+        status: int,
+        detail: str,
     ) -> None:
-        monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", "False")
+        """The add-on refuses the full backup by default. The masked export is always there."""
+        monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", switch)
+        if addon:
+            monkeypatch.setenv("SUPERVISOR_TOKEN", "example")
         response = client.get(f"{CONFIG}/export/secrets")
-        assert response.status_code == 403
-        assert self.MQTT_PASSWORD not in response.text
+        assert response.status_code == status
+        assert (self.MQTT_PASSWORD in response.text) == (status == 200)
+        assert detail in response.text
         assert client.get(f"{CONFIG}/export").status_code == 200
 
     @pytest.mark.parametrize("path", ["export", "export/secrets"])

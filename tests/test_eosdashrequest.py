@@ -303,6 +303,7 @@ class TestConfigFile:
         assert "eos_config_1.json" in html
         assert "measurement.json" not in html
         assert ("secrets=true" in html) == (enabled == "true")
+        assert ("full backup" in html.lower().split("restore from upload")[0]) == (enabled == "true")
 
     @pytest.mark.parametrize(
         "query, status, path",

@@ -65,6 +65,10 @@ version is migrated. If the file holds an invalid value, nothing changes. A mask
 its current value; without one, EOSdash names it and you have to enter it again. A file without any
 setting of EOS is refused.
 
+The Home Assistant add-on offers no full backup. Use a backup of Home Assistant instead: it holds the
+`EOS configuration file` with your passwords. You can still restore a full backup of another system
+in the add-on.
+
 EOS keeps the configuration before the restore as a backup next to the `EOS configuration file`. To
 undo the restore, revert to this backup.
 
@@ -75,8 +79,7 @@ the file does not hold.
 :class: warning
 The REST server has no authentication. Everyone who can reach EOS or EOSdash can download the full
 backup with your passwords. Set the environment variable `EOS_CONFIG_EXPORT_SECRETS=false` to switch
-it off. The Home Assistant add-on can not set it. There, remove the host port of the EOS REST server
-in the network settings of the add-on if nothing else needs it.
+it off.
 :::
 
 ## Configuration Sources and Priorities
@@ -148,8 +151,9 @@ EOS recognizes the following special environment variables (case sensitive):
 - `EOS_CONFIG_DIR`: The directory to search for an EOS configuration file.
 - `EOS_DIR`: The directory used by EOS for data, which will also be searched for an EOS
              configuration file.
-- `EOS_CONFIG_EXPORT_SECRETS`: `false` switches off the full backup with readable passwords, see
-             [Back Up and Restore](#back-up-and-restore).
+- `EOS_CONFIG_EXPORT_SECRETS`: `true` or `false` switches the full backup with readable passwords on
+             or off, see [Back Up and Restore](#back-up-and-restore). Default: off in the Home
+             Assistant add-on, otherwise on.
 
 ### EOS Configuration File
 

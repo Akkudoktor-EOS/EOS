@@ -1028,8 +1028,9 @@ def fastapi_config_export_get() -> Response:
 def fastapi_config_export_secrets_get() -> Response:
     """Download a full backup of the current configuration, with readable passwords and tokens.
 
-    Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403 if the
-    environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``false``.
+    Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403 if
+    the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``false``, and in the Home Assistant
+    add-on unless the variable is ``true``.
 
     Returns:
         configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
@@ -1038,7 +1039,12 @@ def fastapi_config_export_secrets_get() -> Response:
         raise EOSProblem(
             status=403,
             title="Export of secrets switched off",
-            detail=f"The environment variable {EXPORT_SECRETS_ENV} switches it off.",
+            detail=(
+                "It is off in the Home Assistant add-on. Use a backup of Home Assistant instead: "
+                "it holds the configuration with its secrets."
+                if is_home_assistant_addon()
+                else f"The environment variable {EXPORT_SECRETS_ENV} switches it off."
+            ),
         )
     return _config_export_response(with_secrets=True)
 
