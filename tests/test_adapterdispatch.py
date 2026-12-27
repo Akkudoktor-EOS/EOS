@@ -47,7 +47,7 @@ class TestActiveSolutionValues:
         values = active_solution_values(ems)
         assert values["costs_amt"] is None
         json.dumps(values, allow_nan=False)
-        assert to_datetime(values["date_time"]).minute == 0
+        assert to_datetime(values["date_time"], in_timezone="UTC").minute == 0
 
     def test_outdated_solution(self):
         assert active_solution_values(_ems(valid_until=to_datetime().subtract(minutes=1))) == {}
