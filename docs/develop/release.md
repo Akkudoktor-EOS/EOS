@@ -151,27 +151,32 @@ See `CHANGELOG.md` for full details.
 The CI runs `.github/workflows/bump-version.yml` for the release commit.
 
 The workflow tags the release commit `vX.Y.Z` and starts `.github/workflows/docker-build.yml` for
-the tag. That run pushes the Docker images with the tags `X.Y.Z` and `X.Y` to Docker Hub
-(`akkudoktor/eos`) and GHCR (`ghcr.io/akkudoktor-eos/eos`). Check that both tags exist after the run.
+the tag. That run pushes the Docker images with the tags `X.Y.Z`, `X.Y` and `latest` to Docker Hub
+(`akkudoktor/eos`) and GHCR (`ghcr.io/akkudoktor-eos/eos`). Check the three tags after the run.
 If they are missing, rerun the `Bump Version` workflow run of the release commit, or start the build
 for the tag by hand: `gh workflow run docker-build.yml --ref vX.Y.Z`.
 
 The CI does not create the GitHub Release; a maintainer publishes it in step 7.
 
 For a candidate tagged `vX.Y.ZrcN`, the Docker build publishes only the exact `X.Y.ZrcN`
-image tag on each registry. Test installations can pin that tag. The normal build for a push
-to `main` still updates `latest`.
+image tag on each registry. Test installations can pin that tag. A push to `main` updates only
+the tag `main`.
+
+Every build of a stable release tag sets `latest`, also the build of an older release. After one,
+start the build of the newest release again.
 
 ### 5️⃣ CI: Open Pull Request for Development Version Marker
 
 After tagging the release, the CI automatically opens a Pull Request to bump
-the version to the next development version marker `.dev`.
+the version to the next development version: `X.Y.Z+1.dev` after the release `X.Y.Z`, and
+`X.Y.ZrcN+1.dev` after the candidate `X.Y.ZrcN`. The number has to be increased because `X.Y.Z.dev`
+sorts before `X.Y.Z`. The next release may still get another number, e.g. `X.Y+1.0`.
 See `.github/workflows/bump-version.yml` for details.
 
 **PR Title:**
 
 ```text
-chore: bump dev version to vX.Y+1.0.dev
+chore: bump dev version to X.Y.Z+1.dev
 ```
 
 ### 6️⃣ Maintainer: Review and Merge the Development Version PR
@@ -179,13 +184,13 @@ chore: bump dev version to vX.Y+1.0.dev
 **Review Checklist:**
 
 - ✅ Only `src/akkudoktoreos/core/version.py` is modified
-- ✅ Version has `.dev` suffix
+- ✅ Version is higher than the release and has the `.dev` suffix
 - ✅ No unrelated changes are included
 
 **Merge Strategy:**
 
 - Prefer **Merge Commit** (or **Squash Merge**, per project preference)
-- Use commit message: `chore: bump dev version to vX.Y+1.0.dev`
+- Use commit message: `chore: bump dev version to X.Y.Z+1.dev`
 
 ### 7️⃣ Maintainer: Publish the GitHub Release
 

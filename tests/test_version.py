@@ -538,8 +538,18 @@ class TestUpdateVersionMain:
 
 
 # --- 3️⃣ Test bump_dev_version.py ---
-def test_bump_dev_version_appends_dev(tmp_path):
-    version_file = write_file(tmp_path / "version.py", 'VERSION_BASE = "0.2.0"\n')
+@pytest.mark.parametrize(
+    "released, expected",
+    [
+        ("0.2.0", "0.2.1.dev"),
+        ("0.4.9", "0.4.10.dev"),
+        ("0.4.0rc7", "0.4.0rc8.dev"),
+        ("0.2.1.dev", "0.2.1.dev"),
+    ],
+)
+def test_bump_dev_version(tmp_path: Path, released: str, expected: str) -> None:
+    """The development version carries the number of the next version."""
+    version_file = write_file(tmp_path / "version.py", f'VERSION_BASE = "{released}"\n')
 
     result = subprocess.run(
         [sys.executable, str(BUMP_DEV_SCRIPT), str(version_file.resolve())],
@@ -548,7 +558,7 @@ def test_bump_dev_version_appends_dev(tmp_path):
         check=True
     )
     new_version = result.stdout.strip()
-    assert new_version == "0.2.0.dev"
+    assert new_version == expected
 
     content = version_file.read_text()
     assert f'VERSION_BASE = "{new_version}"' in content
@@ -572,6 +582,8 @@ def test_workflow_git(tmp_path):
     new_version = "0.2.0"
 
     # --- Step 2: Update files ---
+    # VERSION_BASE is set by hand, see docs/develop/release.md.
+    write_file(version_file, f'VERSION_BASE = "{new_version}"\n')
     subprocess.run(
         [sys.executable, str(UPDATE_SCRIPT), new_version, str(config_file.resolve()), str(version_file.resolve())],
         cwd=tmp_path,
@@ -599,7 +611,6 @@ def test_workflow_git(tmp_path):
         check=True
     )
     dev_version = result.stdout.strip()
-    assert dev_version.endswith(".dev")
-    assert dev_version.count(".dev") == 1
+    assert dev_version == "0.2.1.dev"
     content = version_file.read_text()
     assert f'VERSION_BASE = "{dev_version}"' in content

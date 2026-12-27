@@ -210,8 +210,9 @@ This method is recommended for easy deployment and containerized environments.
 docker pull akkudoktor/eos:latest
 ```
 
-`latest` follows the `main` branch, so it is the current development state. For a release,
-pull its version tag. Release tags have no leading `v`, e.g. `0.4.1`:
+`latest` is the newest stable release. `main` follows the `main` branch, so it is the current
+development state. To stay on a certain release, pull its version tag. Release tags have no leading
+`v`, e.g. `0.4.1`:
 
 ```bash
 docker pull akkudoktor/eos:<version>
