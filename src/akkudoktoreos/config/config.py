@@ -1046,9 +1046,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     # Content of the configuration file as EOS last read or saved it, None if its settings are not
     # in use. The automatic save does not replace a file with another content.
     _config_file_content: ClassVar[Optional[bytes]] = None
-    # Content of the minimum configuration file EOS created since the last load or save. It is no
-    # edit of the user, also if the settings were only tried, see _settings_error().
-    _config_file_created: ClassVar[Optional[bytes]] = None
     _config_autosave: ClassVar[str] = ""
     # The configuration the automatic save last left out, and the edited file it kept instead.
     _config_not_saved: ClassVar[Optional[tuple[str, bytes]]] = None
@@ -1236,8 +1233,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     logger.info(info_msg)
                     config_file_path = temp_dir / config_file_path.name
                     config_file_path.write_text(config_minimum_content, encoding="utf-8")
-
-                cls._config_file_created = config_minimum_content.encode("utf-8")
 
             # Remember for other lazy settings and computed_field
             cls._config_file_path = config_file_path
@@ -1571,7 +1566,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             ConfigEOS._source_settings = source_settings
             raise
         ConfigEOS._config_file_in_use = ConfigEOS._file_settings_loaded
-        ConfigEOS._config_file_created = None
         ConfigEOS._config_not_saved = None
         # Lets to_config_json() tell which values changed after the setup
         ConfigEOS._built_settings_data = self._settings_data()
@@ -2472,7 +2466,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         ConfigEOS._config_file_in_use = True
         ConfigEOS._config_autosave = config_json
         ConfigEOS._config_file_content = config_json.encode("utf-8")
-        ConfigEOS._config_file_created = None
         ConfigEOS._config_not_saved = None
         logger.info(f"Saved configuration to '{config_file_path}'.")
 
@@ -2492,6 +2485,22 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             return not isinstance(json.loads(content.decode("utf-8")), dict)
         except ValueError:
             return True
+
+    @staticmethod
+    def _is_new_minimum_file(config_file: Optional[Path]) -> bool:
+        """Whether the minimum file was created since EOS last read or saved the file.
+
+        EOS and EOSdash create it if the file is missing. It holds no settings, so it is no edit.
+        """
+        if config_file is None or ConfigEOS._config_file_content is None:
+            return False
+        try:
+            data = _file_data(config_file.read_bytes())
+        except OSError:
+            return False
+        return data == {"general": {"version": __version__}} and data != _file_data(
+            ConfigEOS._config_file_content
+        )
 
     @_one_at_a_time
     def autosave(self) -> None:
@@ -2513,15 +2522,16 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             return  # EOS runs without the file, which was logged
 
         config_str = self.to_config_json()
-        if config_str == ConfigEOS._config_autosave:
-            return
         config_file_path = self.general.config_file_path
+        is_new_minimum = self._is_new_minimum_file(config_file_path)
+        if config_str == ConfigEOS._config_autosave and not is_new_minimum:
+            return
         if (
-            ConfigEOS._config_file_content is not None
+            not is_new_minimum
+            and ConfigEOS._config_file_content is not None
             and config_file_path is not None
             and config_file_path.exists()
-            and (content := config_file_path.read_bytes())
-            not in (ConfigEOS._config_file_content, ConfigEOS._config_file_created)
+            and (content := config_file_path.read_bytes()) != ConfigEOS._config_file_content
             # The same data is no edit, e.g. an editor added a line break at the end.
             and (
                 (data := _file_data(content)) is None
