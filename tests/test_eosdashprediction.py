@@ -57,7 +57,7 @@ def test_prediction_preserves_series_and_local_times_without_pandas_deprecations
     grid = Mock(return_value="prediction grid")
     monkeypatch.setattr(prediction, "Grid", grid)
 
-    assert prediction._details("http://localhost:8503", dark) == "prediction grid"
+    assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", dark))
 
     expected = pd.DataFrame(
         {
@@ -137,7 +137,13 @@ class TestAvailablePredictionSeries:
         monkeypatch.setattr(prediction, "P", self.message)
 
     def test_loadimport_only_needs_weather_details(self) -> None:
-        assert prediction._details("http://localhost:8503", False) == "prediction grid"
+        details = to_xml(prediction._details("http://localhost:8503", False))
+        assert "prediction grid" in details
+        assert (
+            "PVForecastImport" in details
+            and "LoadImport" in details
+            and "ElecPriceImport" in details
+        )
         assert self.requested == PREDICTION_KEYS[:-3]
         plots = self.grid.call_args.args
         assert len(plots) == 2
@@ -147,7 +153,7 @@ class TestAvailablePredictionSeries:
     def test_akkudoktor_statistics_are_preserved(self, provider):
         self.config["load"]["provider"] = provider
         self.available = PREDICTION_KEYS
-        assert prediction._details("http://localhost:8503", False) == "prediction grid"
+        assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
         load = self.grid.call_args.args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == [
             "loadforecast_power_w",
@@ -164,7 +170,7 @@ class TestAvailablePredictionSeries:
     )
     def test_optional_statistics_can_be_available_independently(self, optional_key):
         self.available = [*PREDICTION_KEYS[:-2], optional_key]
-        assert prediction._details("http://localhost:8503", False) == "prediction grid"
+        assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
         load = self.grid.call_args.args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == [
             "loadforecast_power_w",
@@ -178,7 +184,7 @@ class TestAvailablePredictionSeries:
             "weather_ghi": 404,
             "loadakkudoktor_std_power_w": 404,
         }
-        assert prediction._details("http://localhost:8503", False) == "prediction grid"
+        assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
         assert self.requested == PREDICTION_KEYS
         plots = self.grid.call_args.args
         assert len(plots) == 2
@@ -188,19 +194,19 @@ class TestAvailablePredictionSeries:
     @pytest.mark.parametrize("status", [400, 500])
     def test_other_http_errors_remain_visible(self, status):
         self.failures = {"weather_temp_air": status}
-        assert prediction._details("http://localhost:8503", False) == "prediction error"
+        assert "prediction error" in to_xml(prediction._details("http://localhost:8503", False))
         assert "Cannot retrieve weather_temp_air" in self.error.call_args.args[0]
         self.grid.assert_not_called()
 
     def test_key_discovery_errors_remain_visible(self):
         self.keys_status = 500
-        assert prediction._details("http://localhost:8503", False) == "prediction error"
+        assert "prediction error" in to_xml(prediction._details("http://localhost:8503", False))
         assert "Cannot list keys" in self.error.call_args.args[0]
         assert self.requested == []
 
     def test_unavailable_charts_are_skipped(self):
         self.available = ["loadforecast_power_w", "loadakkudoktor_mean_power_w"]
-        assert prediction._details("http://localhost:8503", False) == "prediction grid"
+        assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
         assert len(self.grid.call_args.args) == 1
         assert self.grid.call_args.args[0].title.text == "Load Prediction (LoadImport)"
 
@@ -215,7 +221,7 @@ class TestAvailablePredictionSeries:
             self.null_keys = {"loadforecast_power_w"}
         else:
             self.failures = {"loadforecast_power_w": 404}
-        assert prediction._details("http://localhost:8503", False) == "prediction message"
+        assert "prediction message" in to_xml(prediction._details("http://localhost:8503", False))
         self.message.assert_called_once_with("No prediction data available.", cls="text-center")
         self.grid.assert_not_called()
         self.error.assert_not_called()
@@ -223,13 +229,41 @@ class TestAvailablePredictionSeries:
     def test_empty_statistics_do_not_create_an_invalid_axis(self):
         self.available = PREDICTION_KEYS
         self.null_keys = set(PREDICTION_KEYS[-2:])
-        assert prediction._details("http://localhost:8503", False) == "prediction grid"
+        assert "prediction grid" in to_xml(prediction._details("http://localhost:8503", False))
         load = self.grid.call_args.args[-1]
         assert [renderer.glyph.y for renderer in load.renderers] == ["loadforecast_power_w"]
         assert "stddev" not in load.extra_y_ranges
 
 
 class TestPrediction:
+    @pytest.mark.parametrize("missing", [False, True])
+    def test_mixed_intervals_within_a_day(self, missing: bool) -> None:
+        day = to_datetime("2026-10-24", in_timezone="Europe/Berlin")
+        start = day.int_timestamp * 1000
+        quarter = 900_000
+        quarters = [*range(48), *range(48, 96, 4)]
+        if missing:
+            quarters.remove(20)
+        overview = {
+            "timezone": "Europe/Berlin",
+            "today": start,
+            "generated_at": start + 57 * quarter,
+            "load": {
+                "forecast": [[start + q * quarter, 400] for q in quarters],
+                "daily": [{"day": start, "forecast_kwh": 9.6, "complete": True}],
+            },
+            "price": {
+                "price": [[start + q * quarter, 10] for q in [*range(-14, 2, 4), *range(2, 96)]]
+            },
+        }
+        panel = BeautifulSoup(to_xml(prediction._day(overview, day, False)), "html.parser")
+        if missing:
+            assert "Incomplete (23.75/24 h)" in panel.text
+        else:
+            assert "9.60 kWh" in panel.text and "partial" not in panel.text
+            assert "Incomplete" not in panel.text
+        assert panel.select("[data-reading]")[2].text == "400 W"
+
     @pytest.mark.parametrize(("date", "hours"), [("2026-03-29", 23), ("2026-10-25", 25)])
     def test_local_days_and_coverage(
         self, monkeypatch: pytest.MonkeyPatch, date: str, hours: int
@@ -256,7 +290,7 @@ class TestPrediction:
         def get(url: str, **kwargs: object) -> Mock:
             if url.endswith("/overview"):
                 return Mock(json=lambda: overview)
-            return Mock(json=lambda: [])
+            return Mock(json=lambda: {} if url.endswith("/config") else [])
 
         monkeypatch.setattr(prediction.requests, "get", get)
         render = Mock(wraps=prediction.components)
@@ -310,7 +344,7 @@ class TestPrediction:
         }
 
         def get(url: str, **kwargs: object) -> Mock:
-            return Mock(json=lambda: overview if url.endswith("/overview") else [])
+            return Mock(json=lambda: overview if url.endswith("/overview") else {})
 
         monkeypatch.setattr(prediction.requests, "get", get)
         page = BeautifulSoup(to_xml(prediction.Prediction("localhost", 8503)), "html.parser")

@@ -4,6 +4,7 @@ from bisect import bisect_right
 from itertools import pairwise
 from typing import Optional, Union
 
+import numpy as np
 import pandas as pd
 import requests
 from babel.numbers import format_decimal
@@ -26,6 +27,7 @@ from fasthtml.common import Style
 from monsterui.franken import FT, Details, Div, Grid, NotStr, P, Strong, Summary
 
 from akkudoktoreos.core.pydantic import PydanticDateTimeSeries
+from akkudoktoreos.optimization.forecast import validity_seconds
 from akkudoktoreos.server.dash.bokeh import (
     Bokeh,
     bokey_apply_theme_to_plot,
@@ -65,16 +67,19 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
     ):
         series = overview.get(key) or {}
         points = series.get("price" if key == "price" else "forecast", [])
-        samples = {t: v for t, v in points if start <= t < end}
-        times = list(samples)
-        values = list(samples.values())
-        # The overview omits missing samples. A gap must not extend the preceding price.
-        step = min([3_600_000, *(b - a for a, b in pairwise(times))])
-        # Sparse days can hide gaps at regular multiples of a finer cadence.
-        # A complete local day may legitimately have a different resolution.
-        if times and len(times) * step < end - start:
-            step = min([step, *(b[0] - a[0] for a, b in pairwise(points))])
-        stops = [min(t + step, end) for t in times]
+        times = []
+        values = []
+        stops = []
+        if points:
+            # Infer grid changes across midnight before selecting the local day.
+            stamps = np.array([t for t, _ in points]) / 1000
+            for (t, value), seconds in zip(points, validity_seconds(stamps, stamps)):
+                stop = t + round(float(seconds) * 1000)
+                if t < end and stop > start:
+                    times.append(max(t, start))
+                    values.append(value)
+                    stops.append(min(stop, end))
+        widths = [b - a for a, b in zip(times, stops)]
         boundaries.update(times)
         boundaries.update(stops)
         gaps = [(a, b) for a, b in zip([start, *stops], [*times, end]) if a < b]
@@ -106,8 +111,11 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
             status = tr("No data")
         elif not complete:
             status = tr("Incomplete")
-            if gaps:
-                status += f" ({len(times)}/{(end - start) // step})"
+            if gaps and len(set(widths)) == 1 and (end - start) % widths[0] == 0:
+                status += f" ({len(times)}/{(end - start) // widths[0]})"
+            elif gaps:
+                hours = format_decimal(sum(widths) / 3_600_000, "#,##0.##", locale=LANGUAGE.get())
+                status += f" ({hours}/{(end - start) // 3_600_000} h)"
         headings.append(
             Div(
                 Strong(f"{title} [{unit}]"),
@@ -137,7 +145,7 @@ def _day(overview: dict, day: DateTime, dark: bool) -> FT:
         plot.vbar(
             x=[(a + b) / 2 for a, b in zip(times, stops)],
             top=values,
-            width=step * 0.94,
+            width=[width * 0.94 for width in widths],
             color=color,
         )
         for left, right in gaps:
@@ -478,6 +486,19 @@ def _details(server: str, dark: bool) -> FT:
         )
     config = result.json()
 
+    providers = [
+        Div(f"{title}: {provider}", cls="text-sm break-words")
+        for key, title in (
+            ("pvforecast", tr("PV power")),
+            ("load", tr("Household consumption")),
+            ("elecprice", tr("Grid purchase price")),
+        )
+        if (provider := config.get(key, {}).get("provider"))
+    ]
+    return Div(*providers, _detail_charts(server, config, dark))
+
+
+def _detail_charts(server: str, config: dict, dark: bool) -> FT:
     prediction_requests = [
         ("weather_relative_humidity", "mean", "linear"),
         ("weather_temp_air", "mean", "linear"),
