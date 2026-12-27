@@ -67,6 +67,9 @@ text, e.g. `"10"`. They skip other text, e.g. `"unavailable"`: the other values 
 stored and an already stored value stays. The log warns once per key until a request without such text
 arrives. A request with text and no usable value at all is answered with 400.
 
+The `dtype` of `/series` and the `dtypes` of `/dataframe` do not change the values: `bool`, for example,
+would turn every reading into `true`. An unsupported type in `dtypes` is answered with 422.
+
 ### Time zone
 
 A time without a UTC offset, in the data as well as in the query parameters, is local time at the
