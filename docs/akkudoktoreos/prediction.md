@@ -74,8 +74,8 @@ A dictionary with the following structure:
 A `start_datetime` without an offset is a local time of the configured location
 (`general.timezone`). If `start_datetime` is not provided EOS defaults to the `start_datetime` of the current energy
 management run. If `interval` is not provided EOS defaults to one hour. `interval` must be
-positive and divide an hour evenly, e.g. `15 minutes`. Data without any known prediction key of the
-provider are rejected.
+positive, in whole seconds, and divide an hour evenly, e.g. `15 minutes` or `20 seconds`, but not
+`22.5 seconds`. Data without any known prediction key of the provider are rejected.
 
 Each value is valid until the next stored value, but at most for one hour. A step that is longer
 than the ones before counts as a gap until at least four steps of that length follow each other.

@@ -22,8 +22,8 @@ The measurement data must be or is provided in one of the following formats:
 
 ### 1. DateTimeData
 
-A dictionary with the following structure. `interval` must be positive and divide an
-hour evenly, e.g. `15 minutes`:
+A dictionary with the following structure. `interval` must be positive, in whole
+seconds, and divide an hour evenly, e.g. `15 minutes` or `20 seconds`, but not `22.5 seconds`:
 
 ```json
 {
