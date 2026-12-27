@@ -1159,6 +1159,7 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         # Create two lists to hold date_time and corresponding values, resolving the key once.
         dates: list[DateTime] = []
         values: list[Optional[float]] = []
+        # `getattr` is only for fields: if a record lacks the key, it collects all configured keys.
         record_class = self.record_class()
         is_field = key in record_class.model_fields or key in record_class.model_computed_fields
         # Yields only records in the range.
