@@ -451,11 +451,12 @@ class MQTTAdapter(AdapterProvider):
         if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
             return
         solution_values = active_solution_values(self.ems)
+        current: set[str] = set()
         dropped: set[str] = set()
         if solution_values:  # none or outdated: keep the last values
             # e.g. no PV charge limit any more: the broker would keep the last one
+            current = {key for key in solution_values if self._selected(key)}
             dropped = self._published_solution_keys - solution_values.keys()
-            self._published_solution_keys |= solution_values.keys()
             solution_values.update(dict.fromkeys(sorted(dropped)))
         entities: list[tuple[str, Any, Optional[dict[str, Any]]]] = [
             (f"eos_{key}", value, None)
@@ -470,8 +471,10 @@ class MQTTAdapter(AdapterProvider):
         await asyncio.to_thread(self._publish, self.config.adapter.mqtt, entities)
         if self._publisher is not None and not self._publisher.failing:
             # Only once: the discovery message would bring back an entity the user removed.
-            # While the broker is unreachable, nothing was sent: try again at the next run.
+            # While the broker is unreachable, nothing was sent: try again at the next run, and
+            # do not count new keys as sent, or None would create an entity for them.
             self._published_solution_keys -= {key for key in dropped if self._selected(key)}
+            self._published_solution_keys |= current
 
     def _publish(
         self,

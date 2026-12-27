@@ -438,6 +438,8 @@ class TestMQTTAdapter:
                 },
             ),
         ):
+            adapter._publisher = get.return_value  # as _get_publisher does
+            adapter._publisher.failing = False
             yield get.return_value
 
     @staticmethod
@@ -480,6 +482,26 @@ class TestMQTTAdapter:
                 states = {c.args[0]: c.args[1] for c in client.publish.call_args_list}
                 sent.append(states.get("eos/eos_battery2_soc_factor/state"))
         assert sent == (["0.8", None, "None", None] if offline else ["0.8", "None", None, None])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("offline", [False, True], ids=["filtered", "offline"])
+    async def test_a_dropped_key_that_was_never_sent_stays_unsent(self, adapter, offline):
+        """Its discovery message would create an entity, e.g. for a removed battery."""
+        module = "akkudoktoreos.adapter.mqtt.active_solution_values"
+        adapter._publisher = MQTTPublisher(adapter.config.adapter.mqtt)
+        adapter._publisher._client = client = MagicMock()
+        adapter._publisher._offline = offline
+        adapter.config.adapter.mqtt.solution_keys = None if offline else ["costs_amt"]
+        with patch("akkudoktoreos.adapter.mqtt.active_instruction_states", return_value={}):
+            with patch(module, return_value={"costs_amt": 0.5, "battery2_soc_factor": 0.8}):
+                await adapter.update_data()
+            adapter._publisher._offline = False
+            adapter.config.adapter.mqtt.solution_keys = None
+            with patch(module, return_value={"costs_amt": 0.4}):
+                await adapter.update_data()
+        topics = [c.args[0] for c in client.publish.call_args_list]
+        assert "eos/eos_costs_amt/state" in topics
+        assert not [topic for topic in topics if "battery2" in topic]
 
     @pytest.mark.asyncio
     async def test_publishes_everything_by_default(self, adapter, publisher):
