@@ -426,7 +426,7 @@ class MQTTAdapter(AdapterProvider):
     """Publishes the active solution values and device instructions to an MQTT broker."""
 
     _publisher: Optional[MQTTPublisher] = PrivateAttr(default=None)
-    # Solution keys sent since the start of EOS, to send None once the solution drops one
+    # Solution keys sent since the start of EOS, to send None once when the solution drops one
     _published_solution_keys: set[str] = PrivateAttr(default_factory=set)
 
     def provider_id(self) -> str:
@@ -451,6 +451,7 @@ class MQTTAdapter(AdapterProvider):
         if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
             return
         solution_values = active_solution_values(self.ems)
+        dropped: set[str] = set()
         if solution_values:  # none or outdated: keep the last values
             # e.g. no PV charge limit any more: the broker would keep the last one
             dropped = self._published_solution_keys - solution_values.keys()
@@ -467,6 +468,10 @@ class MQTTAdapter(AdapterProvider):
             if self._selected(device_id, device=True)
         ]
         await asyncio.to_thread(self._publish, self.config.adapter.mqtt, entities)
+        if self._publisher is not None and not self._publisher.failing:
+            # Only once: the discovery message would bring back an entity the user removed.
+            # While the broker is unreachable, nothing was sent: try again at the next run.
+            self._published_solution_keys -= {key for key in dropped if self._selected(key)}
 
     def _publish(
         self,

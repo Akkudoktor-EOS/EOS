@@ -463,6 +463,25 @@ class TestMQTTAdapter:
         assert sent == [800.0, None, "not sent", 800.0]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("offline", [False, True], ids=["online", "offline-when-dropped"])
+    async def test_a_dropped_key_is_sent_once(self, adapter, offline):
+        """Sent with every run, it would bring back an entity the user removed as documented."""
+        module = "akkudoktoreos.adapter.mqtt.active_solution_values"
+        adapter._publisher = MQTTPublisher(adapter.config.adapter.mqtt)
+        adapter._publisher._client = client = MagicMock()
+        sent = []
+        values = [{"costs_amt": 0.5, "battery2_soc_factor": 0.8}] + [{"costs_amt": 0.4}] * 3
+        with patch("akkudoktoreos.adapter.mqtt.active_instruction_states", return_value={}):
+            for run, solution in enumerate(values):
+                adapter._publisher._offline = offline and run == 1
+                client.reset_mock()
+                with patch(module, return_value=dict(solution)):
+                    await adapter.update_data()
+                states = {c.args[0]: c.args[1] for c in client.publish.call_args_list}
+                sent.append(states.get("eos/eos_battery2_soc_factor/state"))
+        assert sent == (["0.8", None, "None", None] if offline else ["0.8", "None", None, None])
+
+    @pytest.mark.asyncio
     async def test_publishes_everything_by_default(self, adapter, publisher):
         await adapter.update_data()
         assert self._object_ids(publisher) == [

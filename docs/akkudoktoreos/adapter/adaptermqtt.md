@@ -130,8 +130,10 @@ again) when the plan has not changed.
 `eos/status` is not used as availability of the entities: a restart of EOS does not make the
 entities unavailable. The last plan stays valid until it is replaced or outdated.
 
-The discovery configuration is sent with every run. When a key or device is no longer published,
-its retained messages stay on the broker and the entity keeps its last value in Home Assistant.
+The discovery configuration is sent with every run. When the solution no longer contains a key,
+e.g. of a removed device or a PV charge limit that no longer applies, its state is sent once as
+`None`, unless EOS was restarted in between. The retained messages of a key or device that is no
+longer published stay on the broker, and the entity keeps this last state in Home Assistant.
 Remove it by clearing its discovery topic, e.g.
 `mosquitto_pub -r -n -t homeassistant/sensor/<node_id>/<object_id>/config`.
 
