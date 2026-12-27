@@ -515,12 +515,14 @@ class MQTTAdapter(AdapterProvider):
         ]
 
     def _keys_on_broker(self, publisher: MQTTPublisher) -> set[str]:
-        """Return the solution keys with a value on the broker, once it got all queued messages.
+        """Return the solution keys with a value on the broker and no message still queued.
 
         The broker answers after the run that sent a message, so its deliveries are taken over
-        here, at the next run. A lost message changes nothing: a lost None is sent again. With
-        another broker or other topics nothing was sent there yet. After a change of the login
-        only, the broker still has the values.
+        here, at the next run. A lost message changes nothing: a lost None is sent again. A key
+        with a queued message waits for a later run: until the broker accepts the login, paho
+        can send a None ahead of an older value, which would then stay. With another broker or
+        other topics nothing was sent there yet. After a change of the login only, the broker
+        still has the values.
 
         Args:
             publisher: The publisher of this run.
@@ -536,21 +538,12 @@ class MQTTAdapter(AdapterProvider):
             delivered = publisher.delivered(message)
             if delivered is None:
                 queued.append((key, in_solution, message))
+            elif delivered and in_solution:
+                self._published_solution_keys.add(key)
             elif delivered:
-                self._mark(self._published_solution_keys, key, in_solution)
+                self._published_solution_keys.discard(key)
         self._unconfirmed = queued
-        keys = set(self._published_solution_keys)
-        for key, in_solution, _ in queued:
-            self._mark(keys, key, in_solution)
-        return keys
-
-    @staticmethod
-    def _mark(keys: set[str], key: str, in_solution: bool) -> None:
-        """Add a key whose value was sent, remove one for which None was sent."""
-        if in_solution:
-            keys.add(key)
-        else:
-            keys.discard(key)
+        return self._published_solution_keys - {key for key, _, _ in queued}
 
     def _publish(
         self,
