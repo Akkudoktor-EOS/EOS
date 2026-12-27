@@ -640,6 +640,25 @@ class TestRemovedMembers:
         config.merge_settings_from_dict({"prediction": {"hours": 41}})
         assert config.thermal.zones == {}
 
+    def test_a_member_in_use_is_not_removed_while_the_file_is_unreadable(
+        self, file: Path
+    ) -> None:
+        """Every later update would be refused otherwise, also after the file is corrected."""
+        config = get_config(init=True)
+        source = {"dev": {**SOURCE, "device_id": "dev"}}
+        config.merge_settings_from_dict({**THERMAL, "devices": {"heat_sources": source}})
+        zones = list(config.thermal.zones)
+        valid = file.read_text()
+        file.write_text(valid + ",")
+        with pytest.raises(ValueError, match="unknown thermal zones"):
+            config.set_nested_value("thermal/zones", {})
+        assert list(config.thermal.zones) == zones
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        file.write_text(valid)
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert list(config.thermal.zones) == zones
+
     def test_a_member_in_use_by_a_hidden_setting_is_not_removed(
         self, file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

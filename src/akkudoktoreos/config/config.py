@@ -1953,6 +1953,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         ConfigEOS._runtime_settings = runtime
         ConfigEOS._runtime_groups = groups
         ConfigEOS._source_settings = dict(ConfigEOS._source_settings)
+        # An unreadable file would hide the errors of the runtime settings, so leave it out.
+        ConfigEOS._config_file_in_use = False
         try:
             SettingsEOSDefaults.__init__(object.__new__(cls))  # Not the singleton
         except ValueError as ex:
