@@ -1894,6 +1894,34 @@ class TestEditedConfigFile:
         saved = json.loads(config_file.read_text(encoding="utf-8"))
         assert saved["general"]["longitude"] == 11.5
 
+    def test_autosave_replaces_the_file_eos_created(
+        self, running_config: tuple[ConfigEOS, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A minimum file that EOS created, or a part of its own save, is no edit."""
+        config, config_file = running_config
+        config.autosave()
+        config_file.unlink()
+        write_text = Path.write_text
+
+        def disk_full(path: Path, data: str, **kwargs: Any) -> int:
+            write_text(path, data[:20], **kwargs)
+            raise OSError("No space left on device")
+
+        config.set_nested_value("prediction/hours", 36)
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "write_text", disk_full)
+            with pytest.raises(OSError, match="No space"):
+                config.autosave()
+        assert not config_file.exists()
+
+        # Tries the settings, which creates the minimum file.
+        config.set_nested_value("devices/batteries", {"battery": {}})
+        assert config_file.exists()
+        config.autosave()
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["general"]["longitude"] == 11.5
+        assert saved["prediction"]["hours"] == 36
+
 
 class TestConfigFileSources:
     """The configuration file holds its own content and the changes made at runtime.
