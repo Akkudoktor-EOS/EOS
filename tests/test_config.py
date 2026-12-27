@@ -1682,6 +1682,25 @@ class TestUnreadableConfigFile:
         running_config.autosave()
         assert uncreated_config.read_bytes() == self.UNREADABLE
 
+    def test_backup_refused_in_the_setup_keeps_the_file_in_use(
+        self,
+        running_config: ConfigEOS,
+        uncreated_config: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        general = {"version": __version__, "latitude": 47.0}
+        uncreated_config.with_suffix(".good").write_text(json.dumps({"general": general}))
+        uncreated_config.write_bytes(self.UNREADABLE)
+        with monkeypatch.context() as patched:
+            patched.setenv("EOS_PREDICTION__HOURS", "-5")
+            with pytest.raises(ValidationError, match="prediction.hours"):
+                running_config.revert_settings("good")
+        assert running_config.general.latitude == 48.1
+
+        with pytest.raises(ValueError, match="could not be loaded"):
+            running_config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert running_config.general.latitude == 48.1
+
     def test_invalid_value_after_a_syntax_error_keeps_running_configuration(
         self, running_config: ConfigEOS, uncreated_config: Path
     ) -> None:
