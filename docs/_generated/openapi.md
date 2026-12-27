@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612271381379706`
+**Version**: `v0.4.2.dev2612271352526521`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -629,6 +629,43 @@ Returns:
 
 ---
 
+## POST /v1/config/export/secrets
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_export_secrets_post_v1_config_export_secrets_post), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_export_secrets_post_v1_config_export_secrets_post)
+<!-- pyml enable line-length -->
+
+Fastapi Config Export Secrets Post
+
+<!-- pyml disable line-length -->
+```python
+"""
+Download a full backup of the current configuration, encrypted with a password.
+
+Like ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not
+the endpoint: who requests the backup chooses the password. The answer is therefore 403 under the
+same condition.
+
+Returns:
+    backup: The encrypted configuration, for ``PUT /v1/config/restore``.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Request Body**:
+
+- `application/json`: {
+  "$ref": "#/components/schemas/ConfigEncryptRequest"
+}
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
+
+---
+
 ## PUT /v1/config/file
 
 <!-- pyml disable line-length -->
@@ -728,7 +765,9 @@ Values that only come from the environment stay. A file of an older EOS version 
 masked password or token keeps its current value. The configuration before is kept as a backup
 for ``PUT /v1/config/revert``.
 
-The answer is 400 if the file holds no setting of EOS or holds an invalid value. The
+For an encrypted backup, add its password to the content of the file as the field ``password``.
+
+The answer is 400 if the password is missing or wrong, if the file holds no setting of EOS or holds an invalid value. The
 configuration then stays as it is.
 
 Returns:

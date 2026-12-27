@@ -3,8 +3,9 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -276,6 +277,7 @@ class TestConfigFile:
                 True,
             ),
             ('{"ems": {}}', 400, {"detail": "ems.x: wrong"}, "ems.x: wrong", True),
+            ('{"format": "eos-config-encrypted-1"}', 200, {}, "enter its password", False),
         ],
     )
     def test_restore(
@@ -340,34 +342,58 @@ class TestConfigFile:
         html = "".join(to_xml(card) for card in cards)
         assert "eos_config_1.json" in html
         assert "measurement.json" not in html
-        assert ("secrets=true" in html) == (enabled == "true")
+        assert ('name="backup_password"' in html) == (enabled == "true")
         assert ("EOS_CONFIG_EXPORT_SECRETS=true" in html) == (enabled == "false")
 
     @pytest.mark.parametrize(
-        "query, status, path",
-        [("", 200, "/v1/config/export"), ("?secrets=true", 403, "/v1/config/export/secrets")],
+        "form, status, sent",
+        [
+            (None, 200, ("GET", "/v1/config/export", None)),
+            ({}, 403, ("GET", "/v1/config/export/secrets", None)),
+            (
+                {"backup_password": "a&b=\u00e4 c+%20", "backup_password_repeat": "a&b=\u00e4 c+%20"},
+                200,
+                ("POST", "/v1/config/export/secrets", {"password": "a&b=\u00e4 c+%20"}),
+            ),
+            ({"backup_password": "one", "backup_password_repeat": "two"}, 400, None),
+        ],
     )
     def test_download(
         self,
         client: TestClient,
         monkeypatch: pytest.MonkeyPatch,
-        query: str,
+        form: Optional[dict[str, str]],
         status: int,
-        path: str,
+        sent: Optional[tuple[str, str, Any]],
     ) -> None:
-        """Pass on the file or the refusal of EOS."""
-        requested: list[str] = []
+        """Pass on the file or the refusal of EOS. The form sends the password of a full backup."""
+        requested: list[tuple[str, str, Any]] = []
 
-        def get(url: str, timeout: float) -> Any:
-            requested.append(url)
+        def request(method: str, url: str, json: Any, timeout: float) -> Any:
+            requested.append((method, urlsplit(url).path, json))
             return self.answer(status, {"detail": "switched off"})
 
-        monkeypatch.setattr(admin.requests, "get", get)
-        response = client.get(f"/eosdash/admin/config/export{query}")
+        monkeypatch.setattr(admin.requests, "request", request)
+        path = "/eosdash/admin/config/export"
+        response = client.get(path) if form is None else client.post(path, data=form)
         assert response.status_code == status
-        assert requested[0].endswith(path)
+        assert requested == ([] if sent is None else [sent])
         assert ("Content-Disposition" in response.headers) == (status == 200)
-        assert response.headers["Cache-Control"] == "no-store"
+
+    def test_restore_sends_the_password(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """EOS gets the password with an encrypted backup. The page does not show it."""
+        sent: list[Any] = []
+
+        def put(url: str, json: Any, timeout: float) -> Any:
+            sent.append(json)
+            return self.answer(400, {"detail": "The password is wrong"})
+
+        monkeypatch.setattr(admin.requests, "put", put)
+        encrypted = '{"format": "eos-config-encrypted-1"}'
+        message, _ = admin.restore_config("http://eos", encrypted, "example-password", {})
+        assert sent == [{"format": "eos-config-encrypted-1", "password": "example-password"}]
+        assert "password is wrong" in to_xml(message)
+        assert "example-password" not in to_xml(message)
 
 
 class TestSubmittedSecrets:

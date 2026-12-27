@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612271381379706"
+    "version": "v0.4.2.dev2612271352526521"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1429,6 +1429,39 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Secrets Post",
+        "description": "Download a full backup of the current configuration, encrypted with a password.\n\nLike ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not\nthe endpoint: who requests the backup chooses the password. The answer is therefore 403 under the\nsame condition.\n\nReturns:\n    backup: The encrypted configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_secrets_post_v1_config_export_secrets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigEncryptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/config/restore": {
@@ -1437,7 +1470,7 @@
           "config"
         ],
         "summary": "Fastapi Config Restore Put",
-        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``.\n\nThe answer is 400 if the file holds no setting of EOS or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The values that have to be entered again, and the backup.",
+        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``.\n\nFor an encrypted backup, add its password to the content of the file as the field ``password``.\n\nThe answer is 400 if the password is missing or wrong, if the file holds no setting of EOS or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The values that have to be entered again, and the backup.",
         "operationId": "fastapi_config_restore_put_v1_config_restore_put",
         "requestBody": {
           "content": {
@@ -6672,6 +6705,27 @@
         "type": "object",
         "title": "ConfigEOS",
         "description": "Singleton configuration handler for the EOS application.\n\nConfigEOS extends `SettingsEOS` with support for  default configuration paths and automatic\ninitialization.\n\n`ConfigEOS` ensures that only one instance of the class is created throughout the application,\nallowing consistent access to EOS configuration settings. This singleton instance loads\nconfiguration data from a predefined set of directories or creates a default configuration if\nnone is found.\n\nInitialization Process:\n  - Upon instantiation, the singleton instance attempts to load a configuration file in this order:\n    1. The directory specified by the `EOS_CONFIG_DIR` environment variable\n    2. The directory specified by the `EOS_DIR` environment variable.\n    3. A platform specific default directory for EOS.\n    4. The current working directory.\n  - The first available configuration file found in these directories is loaded.\n  - If no configuration file is found, a default configuration file is created in the platform\n    specific default directory, and default settings are loaded into it.\n\nAttributes from the loaded configuration are accessible directly as instance attributes of\n`ConfigEOS`, providing a centralized, shared configuration object for EOS.\n\nSingleton Behavior:\n  - This class uses the `SingletonMixin` to ensure that all requests for `ConfigEOS` return\n    the same instance, which contains the most up-to-date configuration. Modifying the configuration\n    in one part of the application reflects across all references to this class.\n\nRaises:\n    FileNotFoundError: If no configuration file is found, and creating a default configuration fails.\n\nExample:\n    To initialize and access configuration attributes (only one instance is created):\n    .. code-block:: python\n\n        config_eos = ConfigEOS()  # Always returns the same instance\n            print(config_eos.prediction.hours)  # Access a setting from the loaded configuration"
+      },
+      "ConfigEncryptRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "format": "password",
+            "title": "Password",
+            "description": "Password to encrypt the backup with. EOS does not keep it: without it, the backup can not be restored.",
+            "writeOnly": true,
+            "examples": [
+              "correct horse battery staple"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "ConfigEncryptRequest",
+        "description": "Password for an encrypted backup of the configuration."
       },
       "ConfigInverterParameters": {
         "properties": {

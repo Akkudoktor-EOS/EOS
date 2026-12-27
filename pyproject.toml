@@ -48,6 +48,7 @@ dependencies = [
     "lmdb==3.0.0",
     "zeroconf==0.154.1",
     "paho-mqtt==2.2.0",
+    "cryptography==51.0.1",
 ]
 
 [project.optional-dependencies]

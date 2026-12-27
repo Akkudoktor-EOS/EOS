@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from akkudoktoreos.config import configencrypt
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.eos import app
 from akkudoktoreos.server.rest.secrets import (
@@ -177,6 +178,7 @@ class TestConfigFile:
         for name in ("EOS_CONFIG_EXPORT_SECRETS", "HASSIO_TOKEN", "SUPERVISOR_TOKEN"):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", "true")
+        monkeypatch.setattr(configencrypt, "_SCRYPT_N", 2**4)  # Fast, only for the tests
         monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", TIBBER_TOKEN)
         config_eos.reset_settings()
         config_eos.merge_settings_from_dict(
@@ -234,6 +236,8 @@ class TestConfigFile:
         assert response.status_code == status
         assert (self.MQTT_PASSWORD in response.text) == (status == 200)
         assert detail in response.text
+        encrypted = client.post(f"{CONFIG}/export/secrets", json={"password": "example-password"})
+        assert encrypted.status_code == status
         assert client.get(f"{CONFIG}/export").status_code == 200
 
     @pytest.mark.parametrize("path", ["export", "export/secrets"])
@@ -280,6 +284,41 @@ class TestConfigFile:
 
         assert client.put(f"{CONFIG}/restore", json=full).json()["missing_secrets"] == []
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    def test_encrypted_backup(self, client: TestClient, config_eos: ConfigEOS) -> None:
+        """Only the password opens the backup. No answer shows it."""
+        password = "example-p\u00e4ssword"
+        response = client.post(f"{CONFIG}/export/secrets", json={"password": password})
+        assert response.status_code == 200
+        assert "encrypted" in response.headers["Content-Disposition"]
+        assert self.MQTT_PASSWORD not in response.text
+        backup = response.json()
+        config_eos.reset_settings()
+
+        damaged = {**backup, "data": backup["data"][:-8] + "AAAAAAA="}
+        for content, detail in (
+            (backup, "password is missing"),
+            ({**backup, "password": "wrong-password"}, "password is wrong"),
+            ({**damaged, "password": password}, "damaged"),
+            ({**backup, "password": password, "salt": None}, "damaged"),
+            ({**backup, "password": password, "format": "eos-config-encrypted-9"}, "newer"),
+        ):
+            response = client.put(f"{CONFIG}/restore", json=content)
+            assert response.status_code == 400
+            assert detail in response.json()["detail"]
+            assert password not in response.text
+        assert not config_eos.adapter.mqtt.password
+
+        # The same letter in the other encoding of Unicode
+        typed = password.replace("\u00e4", "a\u0308")
+        response = client.put(f"{CONFIG}/restore", json={**backup, "password": typed})
+        assert response.status_code == 200, response.text
+        assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    def test_short_password_is_refused(self, client: TestClient) -> None:
+        response = client.post(f"{CONFIG}/export/secrets", json={"password": "short-1"})
+        assert response.status_code == 422
+        assert "short-1" not in response.text
 
     def test_restore_of_an_older_version(self, client: TestClient, config_eos: ConfigEOS) -> None:
         """The file needs no version, and a setting that has another name now is one, too."""

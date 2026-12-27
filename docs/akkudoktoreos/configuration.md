@@ -50,6 +50,7 @@ EOSdash downloads the configuration to your computer and restores it from there 
 |---|---|---|
 | Share configuration | `GET /v1/config/export` | To ask for help: passwords, tokens and `ems.notify_url` are masked |
 | Full backup (off by default) | `GET /v1/config/export/secrets` | Readable passwords, to move to a new system |
+| Full backup with a password (off by default) | `POST /v1/config/export/secrets` | The same, encrypted |
 | Restore from upload | `PUT /v1/config/restore` | Replace the configuration by a file |
 
 Both files have the content of the `EOS configuration file`. Values that only come from command line
@@ -64,6 +65,20 @@ devices it does not hold are removed. Values from environment variables stay. A 
 version is migrated. If the file holds an invalid value, nothing changes. A masked password keeps
 its current value; without one, EOSdash names it and you have to enter it again. A file without any
 setting of EOS is refused.
+
+Enter a password for the full backup to encrypt the file, e.g. to keep it in a cloud folder. EOS does
+not keep the password: without it, you can not restore the backup. To restore it with the REST server,
+add the password to the content of the file:
+
+```bash
+curl -X POST http://<host>:8503/v1/config/export/secrets \
+  -H 'Content-Type: application/json' \
+  -d '{"password": "<password>"}' -o backup.json
+
+jq '.password = "<password>"' backup.json | \
+  curl -X PUT http://<host>:8503/v1/config/restore \
+  -H 'Content-Type: application/json' -d @-
+```
 
 The full backup is off unless the environment variable `EOS_CONFIG_EXPORT_SECRETS` is `true`. Without
 it, the shared configuration works as a backup, too: on the same system the current passwords stay,
@@ -81,8 +96,9 @@ the file does not hold.
 :::{admonition} Warning
 :class: warning
 The REST server has no authentication. With `EOS_CONFIG_EXPORT_SECRETS=true`, everyone who can reach
-EOS or EOSdash can download your passwords. Set it only for the backup, or if nobody else can reach
-them.
+EOS or EOSdash can download your passwords. An encrypted backup does not prevent that: who requests it
+chooses its password. Without HTTPS, the passwords are also sent
+unencrypted over the network. Set the variable only for the backup, or if nobody else can reach EOS.
 :::
 
 ## Configuration Sources and Priorities

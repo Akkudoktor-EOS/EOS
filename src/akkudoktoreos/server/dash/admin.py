@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import A
+from fasthtml.common import A, Button, Form
 from fasthtml.common import Input as FileInput
 from fasthtml.common import Select, Textarea
 from loguru import logger
@@ -32,6 +32,7 @@ from monsterui.franken import (  # Select, TODO: Select from FrankenUI does not 
 from pydantic import TypeAdapter, ValidationError
 
 from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.configencrypt import PASSWORD_MIN_LENGTH, is_encrypted
 from akkudoktoreos.core.emsdiagnostics import ReportSummary
 from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
 from akkudoktoreos.server.dash.configuration import get_nested_value
@@ -70,13 +71,14 @@ def backup_label(backup: dict[str, Any]) -> str:
 
 
 def restore_config(
-    server: str, content: str, backups: Optional[dict[str, dict[str, Any]]]
+    server: str, content: str, password: str, backups: Optional[dict[str, dict[str, Any]]]
 ) -> tuple[Div, Optional[dict[str, dict[str, Any]]]]:
     """Replace the configuration of EOS by the content of a file.
 
     Args:
         server: Base URL of the EOS server.
         content: The text of the file.
+        password: The password of an encrypted backup.
         backups: The backups of the configuration by their ID, as loaded before.
 
     Returns:
@@ -95,6 +97,12 @@ def restore_config(
         return failed(tr("Can not restore the configuration: The file is no valid JSON: {e}", e=e))
     if not isinstance(settings, dict):
         return failed(tr("Can not restore the configuration: The file is no EOS configuration"))
+    if is_encrypted(settings):
+        if not password:
+            return failed(
+                tr("Can not restore the configuration: The backup is encrypted, enter its password")
+            )
+        settings["password"] = password
     try:
         result = requests.put(f"{server}/v1/config/restore", json=settings, timeout=10)
         answer = result.json()
@@ -131,6 +139,49 @@ def restore_config(
     return Success(message), current
 
 
+INPUT_CLS = "border rounded px-3 py-2"
+
+
+def FullBackupForm() -> Form:
+    """Create the form to download the full backup, encrypted if a password is entered.
+
+    The browser downloads the answer itself, so the form does not use htmx.
+    """
+    warning = tr(
+        "Without a password, the full backup contains your passwords and tokens in readable form. "
+        "Keep the file safe and do not share it. Download it?"
+    )
+    mismatch = tr("The passwords are not the same.")
+    return Form(
+        Button(tr("Full backup"), type="submit", cls=f"px-4 py-2 rounded {ButtonT.primary}"),
+        *(
+            FileInput(
+                type="password",
+                name=name,
+                minlength=str(PASSWORD_MIN_LENGTH),
+                autocomplete="new-password",
+                placeholder=label,
+                aria_label=label,
+                cls=INPUT_CLS,
+            )
+            for name, label in (
+                ("backup_password", tr("Password (optional)")),
+                ("backup_password_repeat", tr("Repeat the password")),
+            )
+        ),
+        method="post",
+        action=request_url_for("admin/config/export"),
+        # FastHTML can drop multipart fields when Ingress forwards a request without a length.
+        enctype="application/x-www-form-urlencoded",
+        onsubmit=(
+            "if (this.backup_password.value !== this.backup_password_repeat.value) "
+            f"{{ alert({json.dumps(mismatch)}); return false; }} "
+            f"return this.backup_password.value !== '' || confirm({json.dumps(warning)});"
+        ),
+        cls="flex flex-wrap items-center gap-2",
+    )
+
+
 def ConfigFileCards(restore_status: Any) -> list[Card]:
     """Create the cards to download the configuration and to restore it from a file.
 
@@ -154,22 +205,12 @@ def ConfigFileCards(restore_status: Any) -> list[Card]:
             P(
                 tr(
                     "The full backup contains the passwords and tokens, for a restore on a new "
-                    "system."
+                    "system. Enter a password to encrypt it. Keep the password: without it, the "
+                    "backup can not be restored."
                 )
             )
         )
-        warning = tr(
-            "The full backup contains your passwords and tokens in readable form. Keep the file "
-            "safe and do not share it. Download it?"
-        )
-        downloads.append(
-            A(
-                tr("Full backup"),
-                href=request_url_for("admin/config/export?secrets=true"),
-                onclick=f"return confirm({json.dumps(warning)})",
-                cls=link_cls,
-            )
-        )
+        downloads.append(FullBackupForm())
     elif not is_home_assistant_addon():
         full_backup_help.append(
             P(
@@ -213,7 +254,7 @@ def ConfigFileCards(restore_status: Any) -> list[Card]:
                                     "Replace the whole configuration by the uploaded file? "
                                     "Devices and settings that are not in the file are removed."
                                 ),
-                                hx_vals='js:{ "category": "configuration", "action": "restore_from_upload", "restore_content": document.getElementById("restore_file_content").value }',
+                                hx_vals='js:{ "category": "configuration", "action": "restore_from_upload", "restore_content": document.getElementById("restore_file_content").value, "restore_password": document.getElementById("restore_password").value }',
                             ),
                             FileInput(
                                 type="file",
@@ -223,6 +264,14 @@ def ConfigFileCards(restore_status: Any) -> list[Card]:
                                 onchange=READ_RESTORE_FILE,
                             ),
                             Textarea(id="restore_file_content", hidden=True),
+                            FileInput(
+                                type="password",
+                                id="restore_password",
+                                autocomplete="off",
+                                placeholder=tr("Password, if encrypted"),
+                                aria_label=tr("Password, if encrypted"),
+                                cls=INPUT_CLS,
+                            ),
                         ),
                         restore_status,
                     ),
@@ -609,7 +658,10 @@ def AdminConfig(
                 )
         elif data["action"] == "restore_from_upload":
             restore_status, config_backup = restore_config(
-                server, data.get("restore_content") or "", config_backup
+                server,
+                data.get("restore_content") or "",
+                data.get("restore_password") or "",
+                config_backup,
             )
 
     # Update for display, in case we added a new file before

@@ -522,7 +522,7 @@ class TestEOSdashInBrowser:
         dash.open_tab("/eosdash/admin")
         page.once("dialog", lambda dialog: dialog.accept())
         with page.expect_download() as download:
-            page.click("a[href$='export?secrets=true']")
+            page.click("button:has-text('Full backup')")
         file = tmp_path / download.value.suggested_filename
         download.value.save_as(file)
         assert "with-passwords" in file.name
@@ -541,6 +541,21 @@ class TestEOSdashInBrowser:
 
         # The selected backup is the one the restore made
         dash.swap(lambda: page.click("button:has-text('Revert to backup')"))
+        assert requests.get(hours, timeout=10).json() == 32
+
+        # With a password, the backup is encrypted and there is no warning
+        for name in ("backup_password", "backup_password_repeat"):
+            page.fill(f"input[name='{name}']", "example password")
+        with page.expect_download() as download:
+            page.click("button:has-text('Full backup')")
+        download.value.save_as(file)
+        assert "encrypted" in download.value.suggested_filename
+        requests.put(hours, json=33, timeout=10).raise_for_status()
+        page.set_input_files("#restore_file", file)
+        page.wait_for_function("document.getElementById('restore_file_content').value !== ''")
+        page.fill("#restore_password", "example password")
+        page.once("dialog", lambda dialog: dialog.accept())
+        dash.swap(lambda: page.click("button:has-text('Restore from upload')"))
         assert requests.get(hours, timeout=10).json() == 32
         assert dash.errors == []
 
