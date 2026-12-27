@@ -241,6 +241,10 @@ def configuration_change() -> Iterator[None]:
         yield
 
 
+# What EOS and EOSdash write if the configuration file is missing.
+MINIMUM_CONFIG_CONTENT = '{ "general": { "version": "' + __version__ + '" } }'
+
+
 def _file_data(content: Optional[bytes]) -> Any:
     """Return the data a configuration file holds, None if it can not be read."""
     try:
@@ -1209,7 +1213,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             config_file_path, exists = cls._get_config_file_path()
             if not exists:
                 # Create minimum config file
-                config_minimum_content = '{ "general": { "version": "' + __version__ + '" } }'
                 if config_file_path.is_relative_to(ConfigEOS.package_root_path):
                     # Never write into package directory
                     error_msg = (
@@ -1221,7 +1224,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     raise RuntimeError(error_msg)
                 try:
                     config_file_path.parent.mkdir(parents=True, exist_ok=True)
-                    config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                    config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
                 except Exception as exc:
                     # Create minimum config in temporary config directory as last resort
                     error_msg = (
@@ -1232,7 +1235,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     info_msg = f"Using temporary config directory {temp_dir}"
                     logger.info(info_msg)
                     config_file_path = temp_dir / config_file_path.name
-                    config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                    config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
 
             # Remember for other lazy settings and computed_field
             cls._config_file_path = config_file_path
@@ -2296,10 +2299,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             logger.debug(debug_msg)
         if not exists:
             # Create minimum config file
-            config_minimum_content = '{ "general": { "version": "' + __version__ + '" } }'
             try:
                 config_file_path.parent.mkdir(parents=True, exist_ok=True)
-                config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
             except Exception as exc:
                 # Create minimum config in temporary config directory as last resort
                 error_msg = (
@@ -2310,7 +2312,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 info_msg = f"Using temporary config directory {temp_dir}"
                 logger.info(info_msg)
                 config_file_path = temp_dir / config_file_path.name
-                config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
 
         # Remember config_dir and config file
         GeneralSettings._config_folder_path = config_file_path.parent
@@ -2491,15 +2493,17 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         """Whether the minimum file was created since EOS last read or saved the file.
 
         EOS and EOSdash create it if the file is missing. It holds no settings, so it is no edit.
+        Only the exact text counts: a user may write the same data to go back to the defaults.
         """
         if config_file is None or ConfigEOS._config_file_content is None:
             return False
         try:
-            data = _file_data(config_file.read_bytes())
+            content = config_file.read_bytes()
         except OSError:
             return False
-        return data == {"general": {"version": __version__}} and data != _file_data(
-            ConfigEOS._config_file_content
+        return (
+            content == MINIMUM_CONFIG_CONTENT.encode("utf-8")
+            and content != ConfigEOS._config_file_content
         )
 
     @_one_at_a_time

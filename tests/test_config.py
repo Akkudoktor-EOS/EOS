@@ -12,7 +12,12 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from akkudoktoreos.config.config import ConfigEOS, GeneralSettings, SettingsEOS
+from akkudoktoreos.config.config import (
+    MINIMUM_CONFIG_CONTENT,
+    ConfigEOS,
+    GeneralSettings,
+    SettingsEOS,
+)
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.devices.devices import DevicesCommonSettings
 from akkudoktoreos.utils.datetimeutil import to_datetime
@@ -1911,7 +1916,10 @@ class TestEditedConfigFile:
         assert saved["general"]["longitude"] == 11.5
 
     def test_autosave_replaces_the_file_eos_created(
-        self, running_config: tuple[ConfigEOS, Path], monkeypatch: pytest.MonkeyPatch
+        self,
+        running_config: tuple[ConfigEOS, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A minimum file, also one of EOSdash, or a part of a failed save is no edit."""
         config, config_file = running_config
@@ -1939,10 +1947,19 @@ class TestEditedConfigFile:
         assert saved["prediction"]["hours"] == 36
 
         # Created by EOSdash, while the settings did not change since the last save.
-        minimum = json.dumps({"general": {"version": __version__}}) + "\n"
-        config_file.write_text(minimum, encoding="utf-8")
+        config_file.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
         config.autosave()
         assert json.loads(config_file.read_text(encoding="utf-8")) == saved
+
+        # Written by the user to go back to the defaults: an edit, although the data is the same.
+        edited = json.dumps({"general": {"version": __version__}}).encode()
+        config_file.write_bytes(edited)
+        config.autosave()
+        assert config_file.read_bytes() == edited
+        config.set_nested_value("prediction/hours", 30)
+        config.autosave()
+        assert config_file.read_bytes() == edited
+        assert "was changed since EOS last read or saved it" in caplog.text
 
     def test_failed_save_keeps_a_symbolic_link(
         self, running_config: tuple[ConfigEOS, Path], tmp_path: Path
