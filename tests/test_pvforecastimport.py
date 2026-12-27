@@ -254,6 +254,11 @@ class TestImportOnAnotherTimeGrid:
                 ["2026-10-25 02:05", "2026-10-25 02:35", "2026-10-25 02:10", "2026-10-25 02:40"],
                 {"10-25T00:05": 0, "10-25T00:35": 1, "10-25T01:10": 2, "10-25T01:40": 3},
             ),
+            # The same rows twice. The later rows win.
+            (
+                ["2026-10-25 02:00", "2026-10-25 02:30"] * 4,
+                {"10-25T00:00": 4, "10-25T00:30": 5, "10-25T01:00": 6, "10-25T01:30": 7},
+            ),
             # Newest first.
             (
                 ["2026-10-25 03:00", "2026-10-25 02:10", "2026-10-25 02:35", "2026-10-25 02:05"],
@@ -275,11 +280,32 @@ class TestImportOnAnotherTimeGrid:
         self, provider, config_eos, local_times, expected
     ):
         """An index without a time zone holds local times of the location, not UTC."""
-        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Europe/Berlin"}})
         frame = pd.DataFrame({self.KEY: range(len(local_times))}, index=pd.to_datetime(local_times))
         await provider.import_from_dataframe(frame)
         series = await provider.key_to_raw_series(self.KEY)
         assert {f"{time:%m-%dT%H:%M}": value for time, value in series.items()} == expected
+
+    @pytest.mark.asyncio
+    async def test_dataframe_index_at_another_location(self, provider, config_eos, caplog):
+        """The clock changes are those of the location, also of several years in one dataframe."""
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Pacific/Auckland"}})
+        times = ["02:05", "02:35", "02:10", "02:40"]
+        local_times = [f"{day} {time}" for day in ("2026-04-05", "2025-04-06") for time in times]
+        # Skipped in spring.
+        local_times.append("2026-09-27 02:00")
+        frame = pd.DataFrame({self.KEY: range(len(local_times))}, index=pd.to_datetime(local_times))
+        with caplog.at_level("WARNING"):
+            await provider.import_from_dataframe(frame)
+        series = await provider.key_to_raw_series(self.KEY)
+        expected = ["04-04T13:05", "04-04T13:35", "04-04T14:10", "04-04T14:40"]
+        expected = [f"2026-{time}" for time in expected] + [
+            f"2025-{time.replace('04-04', '04-05')}" for time in expected
+        ]
+        assert {f"{time:%Y-%m-%dT%H:%M}": value for time, value in series.items()} == {
+            time: value for value, time in enumerate(expected)
+        }
+        assert "Ignoring 1 imported rows from 2026-09-27 02:00:00 on" in caplog.text
 
     @pytest.mark.asyncio
     async def test_dataframe_index_with_missing_time(self, provider):
@@ -291,7 +317,7 @@ class TestImportOnAnotherTimeGrid:
     @pytest.mark.asyncio
     async def test_dict_start_without_timezone(self, provider, config_eos):
         """A start as datetime object without a time zone is local time, as a string is."""
-        config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Europe/Berlin"}})
         start = pd.Timestamp("2026-01-01 12:00")
         await provider.import_from_dict({"start_datetime": start, self.KEY: [1.0]})
         series = await provider.key_to_raw_series(self.KEY)
