@@ -2438,7 +2438,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if ConfigEOS._planning_block is not None:
             raise ValueError(ConfigEOS._planning_block)
         config_json = self.to_config_json()
-        if ConfigEOS._config_file_load_error is not None and config_file_path.exists():
+        if config_file_path.exists() and (
+            ConfigEOS._config_file_load_error is not None
+            or self._has_unloaded_syntax_error(config_file_path)
+        ):
             # The current configuration does not hold the content of the file - keep it.
             unreadable_file_path = config_file_path.with_name(
                 f"{config_file_path.stem}.unreadable.{to_datetime(as_string='YYYYMMDDHHmmss')}"
@@ -2455,6 +2458,20 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         ConfigEOS._config_autosave = config_json
         ConfigEOS._config_file_content = config_json.encode("utf-8")
         logger.info(f"Saved configuration to '{config_file_path}'.")
+
+    @staticmethod
+    def _has_unloaded_syntax_error(config_file: Path) -> bool:
+        """Whether the file was edited since EOS last read or saved it and is not valid JSON now.
+
+        EOS has not tried to load such a file yet, so there is no load error.
+        """
+        content = config_file.read_bytes()
+        if content == ConfigEOS._config_file_content:
+            return False
+        try:
+            return not isinstance(json.loads(content.decode("utf-8")), dict)
+        except ValueError:
+            return True
 
     @_one_at_a_time
     def autosave(self) -> None:

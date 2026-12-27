@@ -1840,6 +1840,22 @@ class TestEditedConfigFile:
         saved = json.loads(config_file.read_text(encoding="utf-8"))
         assert saved["prediction"]["hours"] == 36
 
+    def test_save_keeps_copy_of_edited_file_with_syntax_error(
+        self, running_config: tuple[ConfigEOS, Path]
+    ) -> None:
+        config, config_file = running_config
+        broken = b'{"general": {"latitude": 41.0,,}'
+        config_file.write_bytes(broken)
+
+        config.to_config_file()  # EOS did not try to load the file before
+
+        copies = list(config_file.parent.glob("*.unreadable.*"))
+        assert [copy.read_bytes() for copy in copies] == [broken]
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["general"]["longitude"] == 11.5
+        config.to_config_file()  # The own save is readable
+        assert list(config_file.parent.glob("*.unreadable.*")) == copies
+
 
 class TestConfigFileSources:
     """The configuration file holds its own content and the changes made at runtime.
