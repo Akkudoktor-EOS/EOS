@@ -83,8 +83,8 @@ container that runs EOS does not matter. Add the offset to be independent of the
 ### Unknown keys
 
 If only some of the keys in `DateTimeData` or `DateTimeDataFrame` are configured, EOS stores their values and
-ignores the others. The log warns once per unknown key until EOS restarts. A request without any configured
-key is answered with 400.
+ignores the others. The log warns once per unknown key until EOS restarts. A request with only unknown keys
+is answered with 400.
 
 ## Load Measurement
 

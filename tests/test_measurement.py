@@ -632,13 +632,17 @@ class TestMeasurement:
         )
         stamp = to_datetime("2023-01-02T00:00:00")
 
-        async def reported(*keys: str) -> list[str]:
+        async def reported(*keys: str, key_prefix: str = "") -> list[str]:
             caplog.clear()
             data = {"load0_mr": [500.0], **{key: [1.0] for key in keys}}
             if as_dataframe:
-                await measurement_eos.import_from_dataframe(pd.DataFrame(data, index=[stamp]))
+                await measurement_eos.import_from_dataframe(
+                    pd.DataFrame(data, index=[stamp]), key_prefix
+                )
             else:
-                await measurement_eos.import_from_dict({"start_datetime": stamp, **data})
+                await measurement_eos.import_from_dict(
+                    {"start_datetime": stamp, **data}, key_prefix
+                )
             messages = [r.getMessage() for r in caplog.records]
             # The sensors of the devices are allowed keys, too.
             return [
@@ -650,6 +654,8 @@ class TestMeasurement:
         with caplog.at_level("WARNING"):
             assert await reported("typo") == ["typo"]
             assert await reported("typo", "other") == ["other"]
+            # A configured key that the prefix leaves out
+            assert await reported("bat-soc-factor", key_prefix="load") == []
         assert await measurement_eos.key_to_value("load0_mr", stamp) == 500.0
 
     async def test_keys_valid_datetimes(self, measurement_eos):

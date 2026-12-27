@@ -380,10 +380,12 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
 
     def _report_ignored_import_keys(self, keys: list[str]) -> None:
         """Warn once about each key that is not configured, e.g. a misspelled one."""
-        if not keys:
+        # A key prefix leaves out configured keys, too.
+        unknown = [key for key in keys if key not in self.record_keys_writable]
+        if not unknown:
             return
         allowed = sorted(key for key in self.record_keys_writable if key != "date_time")
-        for key in keys:
+        for key in unknown:
             self._warn_once(
                 f"unknown-key:{key}",
                 f"Measurement {key!r} ignored, the key is not configured. Allowed keys: {allowed}.",
