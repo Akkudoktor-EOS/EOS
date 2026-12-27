@@ -47,5 +47,7 @@ class PathPrefixMiddleware:
         if scope["type"] == "http":
             prefix = valid_path_prefix(Headers(scope=scope).get("X-Forwarded-Prefix", ""))
             if prefix:
-                scope = {**scope, "root_path": prefix}
+                # In ASGI, the path includes the root path. The proxy has stripped it, so add it
+                # again. Otherwise a prefix such as /v1 is taken from the path of the route.
+                scope = {**scope, "root_path": prefix, "path": prefix + scope["path"]}
         await self.app(scope, receive, send)

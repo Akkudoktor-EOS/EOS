@@ -69,6 +69,9 @@ location /eos/ {
 }
 ```
 
+EOS expects the path without the prefix. Do not set the header if the proxy keeps the prefix in the
+path.
+
 The value must be an absolute path with one or more non-empty segments containing only ASCII
 letters, digits, `.`, `_`, `~` or `-`. A trailing slash is ignored. For an invalid value, including
 `/`, EOS and EOSdash generate URLs from the root. EOSdash uses a non-empty `X-Forwarded-Prefix`

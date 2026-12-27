@@ -1431,7 +1431,8 @@ class TestEosdashRedirect:
             config_eos.server.eosdash_public_url = value
 
     @pytest.mark.parametrize(
-        ("header", "prefix"), [(None, ""), ("/eos/", "/eos"), ("//evil.example", "")]
+        ("header", "prefix"),
+        [(None, ""), ("/eos/", "/eos"), ("/v1", "/v1"), ("//evil.example", "")],
     )
     def test_api_docs_use_path_prefix_of_proxy(self, client, header, prefix):
         """The API documentation, its server and the links to it keep a valid path prefix."""
@@ -1443,7 +1444,10 @@ class TestEosdashRedirect:
         assert servers == ([{"url": prefix}] if prefix else None)
         response = client.get("/site-map", headers=headers)
         assert response.headers["location"] == f"{prefix}/docs"
-        assert f'href="{prefix}/docs"' in client.get("/missing", headers=headers).text
+        assert client.get("/v1/health", headers=headers).status_code == HTTPStatus.OK
+        missing = client.get("/missing", headers=headers).text
+        assert f'href="{prefix}/docs"' in missing
+        assert f"http://localhost:8503{prefix}/missing" in missing
 
     def test_invalid_eos_public_url_rejected(self, config_eos):
         """Both public URLs share the validation, the error names the setting."""
