@@ -267,8 +267,14 @@ class TestConfigFile:
             ("", 200, {}, "No file selected", False),
             ("{", 200, {}, "no valid JSON", False),
             ("[]", 200, {}, "no EOS configuration", False),
-            ('{"ems": {}}', 200, {"missing_secrets": []}, "Restored", True),
-            ('{"ems": {}}', 200, {"missing_secrets": ["a/token"]}, "again, they", True),
+            ('{"ems": {}}', 200, {"missing_secrets": [], "backup_id": None}, "no backup", True),
+            (
+                '{"ems": {}}',
+                200,
+                {"missing_secrets": ["a/token"], "backup_id": None},
+                "file: a/token",
+                True,
+            ),
             ('{"ems": {}}', 400, {"detail": "ems.x: wrong"}, "ems.x: wrong", True),
         ],
     )
@@ -288,8 +294,40 @@ class TestConfigFile:
             return self.answer(status, answer)
 
         monkeypatch.setattr(admin.requests, "put", put)
-        assert message in to_xml(admin.restore_config("http://eos", content))
-        assert requested == ([("http://eos/v1/config/restore", {"ems": {}})] if sent else [])
+        monkeypatch.setattr(admin.requests, "get", lambda url, timeout: self.answer(200, {}))
+        data = {
+            "category": "configuration",
+            "action": "restore_from_upload",
+            "restore_content": content,
+        }
+        _, cards = admin.AdminConfig("eos", 8503, data, {}, {})
+        assert message in "".join(to_xml(card) for card in cards)
+        assert requested == ([("http://eos:8503/v1/config/restore", {"ems": {}})] if sent else [])
+
+    def test_restore_offers_the_new_backup(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The message names the backup of this restore. It is in the list, before older ones."""
+        backups = {"1": {"date_time": "2026-12-26T10:00:00+01:00", "version": "0.4.1"}}
+
+        def get(url: str, timeout: float) -> Any:
+            if url.endswith("/v1/config/backup"):
+                return self.answer(200, backups)
+            return self.answer(200, [] if url.endswith("/reports") else {"general": {}})
+
+        def put(url: str, json: Any, timeout: float) -> Any:
+            backups["2"] = {"date_time": "2026-12-27T10:00:00+01:00", "version": "0.4.2"}
+            return self.answer(200, {"missing_secrets": [], "backup_id": "2"})
+
+        monkeypatch.setattr(admin.requests, "get", get)
+        monkeypatch.setattr(admin.requests, "put", put)
+        data = {
+            "category": "configuration",
+            "action": "restore_from_upload",
+            "restore_content": '{"ems": {}}',
+        }
+        page = BeautifulSoup(to_xml(admin.Admin("eos", 8503, data)), "html.parser")
+        offered = [option.get_text(strip=True) for option in page.select("#backup_metadata option")]
+        assert offered == ["2026-12-27T10:00:00+01:00 0.4.2", "2026-12-26T10:00:00+01:00 0.4.1"]
+        assert f"revert to the backup {offered[0]}" in page.get_text()
 
     @pytest.mark.parametrize("enabled", ["true", "false"])
     def test_cards(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: str) -> None:

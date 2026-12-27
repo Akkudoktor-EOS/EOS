@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612270271543522`
+**Version**: `v0.4.2.dev2612270229502436`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -733,7 +733,7 @@ The answer is 400 if the file holds no setting of EOS or holds an invalid value.
 configuration then stays as it is.
 
 Returns:
-    result (ConfigRestoreResult): The passwords and tokens that have to be entered again.
+    result (ConfigRestoreResult): The values that have to be entered again, and the backup.
 """
 ```
 <!-- pyml enable line-length -->

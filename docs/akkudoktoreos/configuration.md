@@ -70,7 +70,8 @@ The Home Assistant add-on offers no full backup. Use a backup of Home Assistant 
 in the add-on.
 
 EOS keeps the configuration before the restore as a backup next to the `EOS configuration file`. To
-undo the restore, revert to this backup.
+undo the restore, revert to this backup. EOSdash names it after the restore, and the answer of the
+REST server holds its ID as `backup_id`.
 
 To add only some settings, use *Merge settings from file* or `PUT /v1/config`. They keep everything
 the file does not hold.

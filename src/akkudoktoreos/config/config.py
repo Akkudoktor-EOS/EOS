@@ -2032,7 +2032,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         )
 
     @_one_at_a_time
-    def restore_settings(self, data: dict[str, Any]) -> list[str]:
+    def restore_settings(self, data: dict[str, Any]) -> tuple[list[str], Optional[str]]:
         """Replace the settings by the ones of a configuration file, e.g. of another system.
 
         Works like `revert_settings`. A masked secret keeps its current value. The configuration
@@ -2042,8 +2042,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             data (dict[str, Any]): The content of the configuration file, not changed.
 
         Returns:
-            list[str]: The paths of the masked secrets without a current value, e.g.
-                ``"adapter/mqtt/password"``. They are not set afterwards.
+            tuple[list[str], Optional[str]]: The paths of the masked secrets without a current
+                value, e.g. ``"adapter/mqtt/password"``. They are not set afterwards. And the ID of
+                the backup, None if there is none.
 
         Raises:
             ValueError: If the data holds no setting of EOS or an invalid value. The settings stay
@@ -2065,7 +2066,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             if backup_file is not None:
                 backup_file.unlink(missing_ok=True)
             raise
-        return missing
+        return missing, None if backup_file is None else backup_file.suffix[1:]
 
     def _back_up_settings(self, config_file_path: Path) -> Optional[Path]:
         """Save the current configuration as a backup for `revert_settings`.
@@ -2079,6 +2080,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 `to_config_file` keeps a copy of the file.
         """
         if ConfigEOS._config_file_load_error is not None:
+            logger.warning("No backup of the configuration: its file could not be loaded.")
             return None
         time = to_datetime()
         while (

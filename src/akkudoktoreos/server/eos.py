@@ -978,6 +978,11 @@ class ConfigRestoreResult(BaseModel):
         "no current value. They have to be entered again.",
         examples=[["adapter/mqtt/password"]],
     )
+    backup_id: Optional[str] = Field(
+        description="ID of the backup of the configuration before, for `PUT /v1/config/revert`. "
+        "None if it could not be backed up.",
+        examples=["20261227100000"],
+    )
 
 
 def _config_export_response(with_secrets: bool) -> Response:
@@ -1066,12 +1071,13 @@ def fastapi_config_restore_put(
     configuration then stays as it is.
 
     Returns:
-        result (ConfigRestoreResult): The passwords and tokens that have to be entered again.
+        result (ConfigRestoreResult): The values that have to be entered again, and the backup.
     """
     try:
-        return ConfigRestoreResult(missing_secrets=get_config().restore_settings(data))
+        missing_secrets, backup_id = get_config().restore_settings(data)
     except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e) from e
+    return ConfigRestoreResult(missing_secrets=missing_secrets, backup_id=backup_id)
 
 
 @app.put("/v1/config/file", tags=["config"], response_model=ConfigEOS)

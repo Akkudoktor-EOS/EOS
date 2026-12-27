@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612270271543522"
+    "version": "v0.4.2.dev2612270229502436"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1437,7 +1437,7 @@
           "config"
         ],
         "summary": "Fastapi Config Restore Put",
-        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``.\n\nThe answer is 400 if the file holds no setting of EOS or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The passwords and tokens that have to be entered again.",
+        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``.\n\nThe answer is 400 if the file holds no setting of EOS or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The values that have to be entered again, and the backup.",
         "operationId": "fastapi_config_restore_put_v1_config_restore_put",
         "requestBody": {
           "content": {
@@ -7305,11 +7305,27 @@
                 "adapter/mqtt/password"
               ]
             ]
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Id",
+            "description": "ID of the backup of the configuration before, for `PUT /v1/config/revert`. None if it could not be backed up.",
+            "examples": [
+              "20261227100000"
+            ]
           }
         },
         "type": "object",
         "required": [
-          "missing_secrets"
+          "missing_secrets",
+          "backup_id"
         ],
         "title": "ConfigRestoreResult",
         "description": "Result of restoring the configuration from a file."

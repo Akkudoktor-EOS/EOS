@@ -247,7 +247,8 @@ class TestConfigFile:
             }
         )
         response = client.put(f"{CONFIG}/restore", json=content)
-        assert (response.status_code, response.json()) == (200, {"missing_secrets": []})
+        assert response.status_code == 200
+        assert response.json()["missing_secrets"] == []
         assert config_eos.prediction.hours == 30
         assert config_eos.prediction.historic_hours != 100
         assert not config_eos.devices.batteries
@@ -257,6 +258,7 @@ class TestConfigFile:
         assert TIBBER_TOKEN not in config_eos.to_config_json()
 
         (backup_id,) = client.get(f"{CONFIG}/backup").json()
+        assert response.json()["backup_id"] == backup_id
         assert client.put(f"{CONFIG}/revert", params={"backup_id": backup_id}).status_code == 200
         assert config_eos.prediction.hours == 40
         assert "later" in (config_eos.devices.batteries or {})
@@ -269,11 +271,11 @@ class TestConfigFile:
         config_eos.reset_settings()
 
         response = client.put(f"{CONFIG}/restore", json=masked)
-        assert response.json() == {"missing_secrets": ["adapter/mqtt/password", "ems/notify_url"]}
+        assert response.json()["missing_secrets"] == ["adapter/mqtt/password", "ems/notify_url"]
         assert not config_eos.adapter.mqtt.password
         assert config_eos.ems.notify_url is None
 
-        assert client.put(f"{CONFIG}/restore", json=full).json() == {"missing_secrets": []}
+        assert client.put(f"{CONFIG}/restore", json=full).json()["missing_secrets"] == []
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
 
     def test_restore_of_an_older_version(self, client: TestClient, config_eos: ConfigEOS) -> None:

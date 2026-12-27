@@ -63,42 +63,71 @@ def config_files() -> list[Path]:
     )
 
 
-def restore_config(server: str, content: str) -> Div:
+def backup_label(backup: dict[str, Any]) -> str:
+    """Name a backup of the configuration in the list of backups."""
+    return f"{backup['date_time']} {backup['version']}"
+
+
+def restore_config(
+    server: str, content: str, backups: Optional[dict[str, dict[str, Any]]]
+) -> tuple[Div, Optional[dict[str, dict[str, Any]]]]:
     """Replace the configuration of EOS by the content of a file.
 
     Args:
         server: Base URL of the EOS server.
         content: The text of the file.
+        backups: The backups of the configuration by their ID, as loaded before.
 
     Returns:
-        The message to show.
+        The message to show, and the backups after the restore: EOS makes one. None if they can not
+        be loaded.
     """
+
+    def failed(message: str) -> tuple[Div, Optional[dict[str, dict[str, Any]]]]:
+        return Error(message), backups
+
     if not content.strip():
-        return Error(tr("Can not restore the configuration: No file selected"))
+        return failed(tr("Can not restore the configuration: No file selected"))
     try:
         settings = json.loads(content)
     except ValueError as e:
-        return Error(tr("Can not restore the configuration: The file is no valid JSON: {e}", e=e))
+        return failed(tr("Can not restore the configuration: The file is no valid JSON: {e}", e=e))
     if not isinstance(settings, dict):
-        return Error(tr("Can not restore the configuration: The file is no EOS configuration"))
+        return failed(tr("Can not restore the configuration: The file is no EOS configuration"))
     try:
         result = requests.put(f"{server}/v1/config/restore", json=settings, timeout=10)
+        answer = result.json()
         if not result.ok:
-            return Error(
-                tr("Can not restore the configuration: {detail}", detail=result.json()["detail"])
+            return failed(
+                tr("Can not restore the configuration: {detail}", detail=answer["detail"])
             )
-        missing = result.json()["missing_secrets"]
+        missing, backup_id = answer["missing_secrets"], answer["backup_id"]
     except (requests.RequestException, KeyError) as e:
-        return Error(tr("Can not restore the configuration: {detail}", detail=e))
-    message = tr(
-        "Restored the configuration from the file. To undo it, revert to the latest backup."
-    )
+        return failed(tr("Can not restore the configuration: {detail}", detail=e))
+
+    current: Optional[dict[str, dict[str, Any]]] = None
+    try:
+        result = requests.get(f"{server}/v1/config/backup", timeout=10)
+        result.raise_for_status()
+        current = result.json()
+    except requests.RequestException as e:
+        logger.warning(f"Can not retrieve configuration backups from {server}: {e}")
+
+    message = tr("Restored the configuration from the file.") + " "
+    if backup_id is None:
+        message += tr("There is no backup of the configuration before, see the log of EOS.")
+    else:
+        backup = (current or {}).get(backup_id)
+        message += tr(
+            "To undo it, revert to the backup {backup}.",
+            backup=backup_label(backup) if backup else backup_id,
+        )
     if missing:
         message += " " + tr(
             "Enter these values again, they are masked in the file: {names}",
             names=", ".join(missing),
         )
-    return Success(message)
+    return Success(message), current
 
 
 def ConfigFileCards(restore_status: Any) -> list[Card]:
@@ -568,18 +597,18 @@ def AdminConfig(
                     )
                 )
         elif data["action"] == "restore_from_upload":
-            restore_status = restore_config(server, data.get("restore_content") or "")
+            restore_status, config_backup = restore_config(
+                server, data.get("restore_content") or "", config_backup
+            )
 
     # Update for display, in case we added a new file before
     import_from_file_names = [f.name for f in config_files()]
     if config_backup is None:
         revert_to_backup_metadata_list = ["Backup list not available"]
     else:
+        # Newest first: it is selected
         revert_to_backup_metadata_list = sorted(
-            [
-                f"{backup_meta['date_time']} {backup_meta['version']}"
-                for backup_id, backup_meta in config_backup.items()
-            ]
+            map(backup_label, config_backup.values()), reverse=True
         )
 
     return (

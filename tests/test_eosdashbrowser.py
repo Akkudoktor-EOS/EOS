@@ -536,6 +536,10 @@ class TestEOSdashInBrowser:
         dash.swap(lambda: page.click("button:has-text('Restore from upload')"))
         assert "Restored the configuration from the file." in dash.page_content()
         assert requests.get(hours, timeout=10).json() == 31
+
+        # The selected backup is the one the restore made
+        dash.swap(lambda: page.click("button:has-text('Revert to backup')"))
+        assert requests.get(hours, timeout=10).json() == 32
         assert dash.errors == []
 
 
