@@ -34,6 +34,28 @@ export_import_directory = (
 )
 
 
+def _path_below(prefix: str, path: str) -> str:
+    """Return the path of a request including the prefix, as ASGI expects it with a root path.
+
+    Most proxies strip the prefix, some keep it. With a prefix such as `/eosdash`, the start of the
+    own routes, a stripped `/eosdash/about` looks like a kept prefix. The prefix is only taken as
+    kept there if the rest is a path of EOSdash, too.
+
+    Args:
+        prefix: The path prefix without a trailing slash.
+        path: The path the proxy requested.
+
+    Returns:
+        str: The path with the prefix.
+    """
+    own_root = f"/{EOSDASH_ROOT}"
+    if path == prefix or path.startswith(f"{prefix}/"):
+        rest = path[len(prefix) :]
+        if not path.startswith(own_root) or rest == "/" or rest.startswith(own_root):
+            return path
+    return prefix + path
+
+
 class IngressMiddleware(BaseHTTPMiddleware):
     """Middleware to handle Home Assistant Ingress path prefixes.
 
@@ -92,6 +114,7 @@ class IngressMiddleware(BaseHTTPMiddleware):
         # Otherwise, root_path remains empty (normal operation)
         if ingress_path:
             request.scope["root_path"] = ingress_path
+            request.scope["path"] = _path_below(ingress_path, request.scope["path"])
 
         # The handler runs in a copy of this context
         token = _request_root_path.set(ingress_path or ROOT_PATH)

@@ -69,8 +69,8 @@ location /eos/ {
 }
 ```
 
-EOS expects the path without the prefix. Do not set the header if the proxy keeps the prefix in the
-path.
+EOS expects the path without the prefix, so the proxy has to strip it. EOSdash also accepts a path that
+still contains the prefix.
 
 The value must be an absolute path with one or more non-empty segments containing only ASCII
 letters, digits, `.`, `_`, `~` or `-`. A trailing slash is ignored. For an invalid value, including
