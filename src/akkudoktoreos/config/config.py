@@ -241,6 +241,14 @@ def configuration_change() -> Iterator[None]:
         yield
 
 
+def _file_data(content: Optional[bytes]) -> Any:
+    """Return the data a configuration file holds, None if it can not be read."""
+    try:
+        return None if content is None else json.loads(content)
+    except ValueError:
+        return None
+
+
 # Path of a setting, e.g. ("devices", "batteries")
 SettingPath = tuple[str, ...]
 _INVERTERS: SettingPath = ("devices", "inverters")
@@ -2500,6 +2508,11 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             and config_file_path is not None
             and config_file_path.exists()
             and (content := config_file_path.read_bytes()) != ConfigEOS._config_file_content
+            # The same data is no edit, e.g. an editor added a line break at the end.
+            and (
+                (data := _file_data(content)) is None
+                or data != _file_data(ConfigEOS._config_file_content)
+            )
         ):
             if ConfigEOS._config_not_saved != (config_str, content):  # Not at every interval
                 ConfigEOS._config_not_saved = (config_str, content)

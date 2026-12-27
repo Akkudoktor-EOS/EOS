@@ -1856,6 +1856,19 @@ class TestEditedConfigFile:
         config.to_config_file()  # The own save is readable
         assert list(config_file.parent.glob("*.unreadable.*")) == copies
 
+    def test_autosave_goes_on_if_the_file_holds_the_same_data(
+        self, running_config: tuple[ConfigEOS, Path]
+    ) -> None:
+        """An editor may add a line break at the end, or change the line ends."""
+        config, config_file = running_config
+        config.autosave()
+        config_file.write_bytes(config_file.read_bytes().replace(b"\n", b"\r\n") + b"\n")
+
+        config.set_nested_value("prediction/hours", 36)
+        config.autosave()
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["prediction"]["hours"] == 36
+
 
 class TestConfigFileSources:
     """The configuration file holds its own content and the changes made at runtime.
