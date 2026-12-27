@@ -55,7 +55,8 @@ from the configuration may be reloaded. To avoid these issues, use the **PUT** e
 data and rely on file/JSON imports only for initial setup.
 :::
 
-The prediction data must be provided in one of the following formats:
+The prediction data must be provided in one of the following formats. The **PUT** endpoint needs the header
+`Content-Type: application/json`.
 
 #### 1. DateTimeData
 
@@ -88,18 +89,29 @@ its interval. An import with a value of the wrong type is rejected and changes n
 
 #### 2. DateTimeDataFrame
 
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a
-`DatetimeIndex`. Use
-[pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
-The column name of the data must be the same as the names of the `prediction key`s.
+The values of one or more `prediction key`s by time:
+
+```json
+{
+  "data": {
+    "2024-01-01T00:00:00+01:00": {"<prediction key>": 1, "<prediction key>": 10},
+    "2024-01-01T01:00:00+01:00": {"<prediction key>": 2, "<prediction key>": 20}
+  }
+}
+```
+
+Every time needs the same keys. Use `null` for a missing value, it is handled as if the time were
+left out for that key.
+
+To create it from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a `DatetimeIndex`,
+name the columns like the `prediction key`s. `date_format="iso"` is required, EOS does not read times in
+milliseconds:
+
+```python
+body = '{"data": ' + df.to_json(orient="index", date_format="iso") + "}"
+```
 
 The values replace stored ones by the same rule as those of DateTimeData.
-
-#### 3. DateTimeSeries
-
-A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) series with a
-`DatetimeIndex`. Use
-[pandas.Series.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.Series.to_json.html#pandas.Series.to_json).
 
 ## Adjusted Predictions
 
