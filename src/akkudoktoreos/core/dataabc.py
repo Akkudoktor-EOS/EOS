@@ -1156,17 +1156,19 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         )
         end_timestamp = DatabaseTimestamp.from_datetime(end_datetime) if end_datetime else None
 
-        # Create two lists to hold date_time and corresponding values, resolving each key once.
+        # Create two lists to hold date_time and corresponding values, resolving the key once.
         dates: list[DateTime] = []
         values: list[Optional[float]] = []
-        missing = object()
+        # `getattr` is only for fields: if a record lacks the key, it collects all configured keys.
+        record_class = self.record_class()
+        is_field = key in record_class.model_fields or key in record_class.model_computed_fields
         # Yields only records in the range.
         async for record in self.db_iterate_records(start_timestamp, end_timestamp):
             record_date_time = record.date_time
             if record_date_time is None:
                 continue
-            value = getattr(record, key, missing)
-            if value is missing or (dropna and pd.isna(value)):
+            value = getattr(record, key) if is_field else record.configured_data.get(key)
+            if dropna and pd.isna(value):
                 continue
             dates.append(record_date_time)
             values.append(cast(Optional[float], value))

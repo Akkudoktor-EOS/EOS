@@ -584,10 +584,15 @@ class TestDatabaseRecordProtocolMixin:
         assert collected == expected_values
 
     @pytest.mark.asyncio
-    async def test_iterate_records_bounded_range(self, seq):
+    @pytest.mark.parametrize("indexed", [True, False], ids=["inserted", "assigned"])
+    async def test_iterate_records_bounded_range(self, seq: SampleSequence, indexed: bool) -> None:
         base = to_datetime()
-        for i in range(6):
-            await seq.db_insert_record(SampleRecord(date_time=base.add(hours=i), value=float(i)))
+        records = [SampleRecord(date_time=base.add(hours=i), value=float(i)) for i in range(6)]
+        if indexed:
+            for record in records:
+                await seq.db_insert_record(record)
+        else:
+            seq.records = records
 
         start_ts = DatabaseTimestamp.from_datetime(base.add(hours=2))
         end_ts = DatabaseTimestamp.from_datetime(base.add(hours=5))
