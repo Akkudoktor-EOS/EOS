@@ -1764,11 +1764,12 @@ class DatabaseRecordProtocolMixin(
         # Use bisect to find the first record at or after start_timestamp.
         # _db_sorted_timestamps and self.records are kept in parallel
         # (same insertion index), so bisect_left gives the correct slice start.
-        # Only records that were assigned directly are not indexed.
         start_idx = 0
         if start_timestamp and not isinstance(start_timestamp, _DatabaseTimestampUnbound):
             start_idx = bisect.bisect_left(self._db_sorted_timestamps, start_timestamp)
 
+        # Inserting and loading validate the time stamps, and they cannot be changed by key.
+        # Only records that were assigned directly are not indexed.
         records = self.records[start_idx:]
         timestamps = self._db_sorted_timestamps[start_idx:]
         if len(timestamps) != len(records):
