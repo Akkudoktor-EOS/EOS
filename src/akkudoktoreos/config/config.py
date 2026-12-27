@@ -1027,6 +1027,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     # that is running; _setup() takes it over only if the setup succeeds.
     _config_file_in_use: ClassVar[bool] = False
     _file_settings_loaded: ClassVar[bool] = False
+    # Whether settings are only tried, see _settings_error().
+    _is_trial: ClassVar[bool] = False
     # Why the settings of the configuration file are left out, see _build_settings().
     _rejected_file_error: ClassVar[Optional[str]] = None
     # Whether a failed migration of the configuration file is an error, see _build_settings().
@@ -1341,6 +1343,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 and cls._config_file_in_use
                 and cls._rejected_file_error is None
             ):
+                if cls._is_trial:
+                    return deepcopy(cls._source_settings.get("file", {}))  # Of the last setup
                 # The settings in use came from this file. Falling back to the defaults
                 # would silently drop them, so raise like for an invalid value and let
                 # _setup() keep the running configuration. At the start, and while EOS
@@ -1594,6 +1598,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             or (
                 ConfigEOS._config_file_load_error is not None
                 and not ConfigEOS._source_settings.get("file")
+                and not ConfigEOS._config_file_in_use  # E.g. saved since the last setup
             )
         )
         ConfigEOS._require_valid_file = require_valid_file
@@ -1947,14 +1952,15 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             "_config_file_load_error",
             "_config_file_in_use",
             "_file_settings_loaded",
+            "_is_trial",
             "_config_file_path",
         )
         state = {name: getattr(ConfigEOS, name) for name in names}
         ConfigEOS._runtime_settings = runtime
         ConfigEOS._runtime_groups = groups
         ConfigEOS._source_settings = dict(ConfigEOS._source_settings)
-        # An unreadable file would hide the errors of the runtime settings, so leave it out.
-        ConfigEOS._config_file_in_use = False
+        # If the file is unreadable now, try with its settings in use: they need the members too.
+        ConfigEOS._is_trial = True
         try:
             SettingsEOSDefaults.__init__(object.__new__(cls))  # Not the singleton
         except ValueError as ex:

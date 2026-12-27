@@ -1713,6 +1713,12 @@ class TestUnreadableConfigFile:
             config.reset_settings()
         assert config.general.latitude == 47.0
 
+        general = {"version": __version__, "latitude": 95.0}
+        unreadable_config_file.write_text(json.dumps({"general": general, "server": {"port": 1}}))
+        with pytest.raises(ValidationError, match="server.port"):
+            config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert ConfigEOS.planning_block() is None
+
     def test_invalid_value_after_a_syntax_error_keeps_running_configuration(
         self, running_config: ConfigEOS, uncreated_config: Path
     ) -> None:
