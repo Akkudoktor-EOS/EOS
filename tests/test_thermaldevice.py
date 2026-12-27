@@ -909,8 +909,10 @@ class TestExpectedElectricPower:
         )
         terminal = TerminalValueSettings(mode="AUTO", lookahead=False, window_slots=day)
         objective = Objective(problem, ObjectiveSettings(terminal_value=terminal))
-        plan = DeviceSearch(problem, objective, settings=SearchSettings()).solve().plan
-        assert float(plan.battery_grid_charge[:16].sum()) > 0.0
+        assert objective.break_even_cost_per_level(0)[0] == 0.0
+        flat = replace(problem, thermal=(replace(unit, expected_slot_heat_w=None),))
+        flat_objective = Objective(flat, ObjectiveSettings(terminal_value=terminal))
+        assert flat_objective.break_even_cost_per_level(0)[0] > 0.0
 
     def test_the_expected_heat_is_the_same_in_every_slot_of_a_short_horizon(self) -> None:
         """A horizon of up to 24 hours is one window, so its slots keep the value of the last 24 hours."""
