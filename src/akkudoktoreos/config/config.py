@@ -2496,8 +2496,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         """
         if self.general.config_save_mode != ConfigSaveMode.AUTOMATIC:
             return
-        if ConfigEOS._config_file_load_error is not None:
-            return
+        not_loaded = ConfigEOS._config_file_load_error is not None
+        if not_loaded and ConfigEOS._config_file_content is None:
+            return  # EOS runs without the file, which was logged
 
         config_str = self.to_config_json()
         if config_str == ConfigEOS._config_autosave:
@@ -2507,10 +2508,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             ConfigEOS._config_file_content is not None
             and config_file_path is not None
             and config_file_path.exists()
-            and (content := config_file_path.read_bytes()) != ConfigEOS._config_file_content
+            and (
+                (content := config_file_path.read_bytes()) != ConfigEOS._config_file_content
+                or not_loaded
+            )
             # The same data is no edit, e.g. an editor added a line break at the end.
             and (
-                (data := _file_data(content)) is None
+                not_loaded
+                or (data := _file_data(content)) is None
                 or data != _file_data(ConfigEOS._config_file_content)
             )
         ):
@@ -2522,6 +2527,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     "file is kept. Reload the file (POST /v1/config/reset or restart EOS), or "
                     "replace it by the current configuration (PUT /v1/config/file)."
                 )
+            return
+        if not_loaded:
             return
         self.to_config_file()
 

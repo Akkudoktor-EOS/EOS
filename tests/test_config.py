@@ -1869,6 +1869,21 @@ class TestEditedConfigFile:
         saved = json.loads(config_file.read_text(encoding="utf-8"))
         assert saved["prediction"]["hours"] == 36
 
+    def test_autosave_warns_after_a_refused_syntax_error(
+        self, running_config: tuple[ConfigEOS, Path], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Settings changed after the refused load are lost at a restart, so the log says so."""
+        config, config_file = running_config
+        config.autosave()
+        config_file.write_bytes(TestUnreadableConfigFile.UNREADABLE)
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.merge_settings_from_dict({"prediction": {"hours": 30}})
+
+        config.set_nested_value("prediction/hours", 36)
+        config.autosave()
+        assert config_file.read_bytes() == TestUnreadableConfigFile.UNREADABLE
+        assert "is not saved automatically" in caplog.text
+
 
 class TestConfigFileSources:
     """The configuration file holds its own content and the changes made at runtime.
