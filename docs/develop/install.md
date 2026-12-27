@@ -218,6 +218,12 @@ development state. To stay on a certain release, pull its version tag. Release t
 docker pull akkudoktor/eos:<version>
 ```
 
+:::{admonition} Note
+:class: note
+`latest` follows the stable releases from the first stable release after 0.4.2 on. Until then it is
+an old development state that gets no updates: use `0.4.2` instead.
+:::
+
 ### 2) Run the Container (M3)
 
 **Basic run:**
