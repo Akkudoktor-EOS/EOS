@@ -974,8 +974,8 @@ class ConfigRestoreResult(BaseModel):
     """Result of restoring the configuration from a file."""
 
     missing_secrets: list[str] = Field(
-        description="Paths of the passwords and tokens that were masked in the file and have no "
-        "current value. They have to be entered again.",
+        description="Paths of the passwords, tokens and URLs that were masked in the file and have "
+        "no current value. They have to be entered again.",
         examples=[["adapter/mqtt/password"]],
     )
 
@@ -995,7 +995,7 @@ def _config_export_response(with_secrets: bool) -> Response:
     content = config.to_config_json()
     if not with_secrets:
         content = json.dumps(
-            redact(json.loads(content)), indent=4, sort_keys=True, ensure_ascii=False
+            redact(json.loads(content), shared=True), indent=4, sort_keys=True, ensure_ascii=False
         )
     kind = "with-passwords_" if with_secrets else ""
     filename = f"eos_config_{kind}{to_datetime(as_string='YYYYMMDDHHmmss')}.json"
@@ -1013,8 +1013,10 @@ def _config_export_response(with_secrets: bool) -> Response:
 def fastapi_config_export_get() -> Response:
     """Download the current configuration with passwords and tokens masked as ``***``.
 
-    The file has the content of the EOS configuration file. It holds no default values, and no
-    values that only come from the environment or the command line.
+    ``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and
+    entity IDs: read it before publishing it. It has the content of the EOS configuration file,
+    without default values and without values that only come from the environment or the command
+    line.
 
     Returns:
         configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
@@ -1051,9 +1053,10 @@ def fastapi_config_restore_put(
 
     Settings the file does not hold get their default, and devices it does not hold are removed.
     Values that only come from the environment stay. A file of an older EOS version is migrated. A
-    masked password or token keeps its current value.
+    masked password or token keeps its current value. The configuration before is kept as a backup
+    for ``PUT /v1/config/revert``.
 
-    The answer is 400 if the file is no EOS configuration or holds an invalid value. The
+    The answer is 400 if the file holds no setting of EOS or holds an invalid value. The
     configuration then stays as it is.
 
     Returns:

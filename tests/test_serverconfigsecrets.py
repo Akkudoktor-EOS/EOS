@@ -170,6 +170,7 @@ class TestConfigFile:
     """Download the configuration and restore it from the file."""
 
     MQTT_PASSWORD = "example-mqtt-credential"
+    NOTIFY_URL = "https://user:example@hook.local/api/webhook/example-id?auth=example"
 
     @pytest.fixture
     def client(self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch) -> TestClient:
@@ -180,19 +181,26 @@ class TestConfigFile:
             {
                 "adapter": {"mqtt": {"password": self.MQTT_PASSWORD}},
                 "prediction": {"hours": 30},
+                "ems": {"notify_url": self.NOTIFY_URL},
             }
         )
         return TestClient(app)
 
     @pytest.mark.parametrize(
-        ("path", "password", "name"),
-        [("export", MASK, "eos_config_2"), ("export/secrets", MQTT_PASSWORD, "with-passwords")],
+        ("path", "password", "url", "name"),
+        [
+            ("export", MASK, "https://***", "eos_config_2"),
+            ("export/secrets", MQTT_PASSWORD, NOTIFY_URL, "with-passwords"),
+        ],
     )
-    def test_export(self, client: TestClient, path: str, password: str, name: str) -> None:
+    def test_export(
+        self, client: TestClient, path: str, password: str, url: str, name: str
+    ) -> None:
         """Only the full backup holds secrets, and neither holds one of the environment."""
         response = client.get(f"{CONFIG}/{path}")
         assert response.status_code == 200
         assert response.json()["adapter"]["mqtt"]["password"] == password
+        assert response.json()["ems"]["notify_url"] == url
         assert TIBBER_TOKEN not in response.text
         assert name in response.headers["Content-Disposition"]
         assert response.headers["Cache-Control"] == "no-store"
@@ -208,7 +216,10 @@ class TestConfigFile:
 
     @pytest.mark.parametrize("path", ["export", "export/secrets"])
     def test_restore_replaces(self, client: TestClient, config_eos: ConfigEOS, path: str) -> None:
-        """A later change is gone, the secrets are the former ones and keep their source."""
+        """A later change is gone, the secrets are the former ones and keep their source.
+
+        The backup made before brings the change back.
+        """
         content = client.get(f"{CONFIG}/{path}").json()
         config_eos.merge_settings_from_dict(
             {
@@ -222,8 +233,15 @@ class TestConfigFile:
         assert config_eos.prediction.historic_hours != 100
         assert not config_eos.devices.batteries
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+        assert config_eos.ems.notify_url == self.NOTIFY_URL
         assert config_eos.elecprice.tibber.access_token == TIBBER_TOKEN
         assert TIBBER_TOKEN not in config_eos.to_config_json()
+
+        (backup_id,) = client.get(f"{CONFIG}/backup").json()
+        assert client.put(f"{CONFIG}/revert", params={"backup_id": backup_id}).status_code == 200
+        assert config_eos.prediction.hours == 40
+        assert "later" in (config_eos.devices.batteries or {})
+        assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
 
     def test_restore_on_another_system(self, client: TestClient, config_eos: ConfigEOS) -> None:
         """A masked secret without a current value is named and never set to the mask."""
@@ -232,11 +250,23 @@ class TestConfigFile:
         config_eos.reset_settings()
 
         response = client.put(f"{CONFIG}/restore", json=masked)
-        assert response.json() == {"missing_secrets": ["adapter/mqtt/password"]}
+        assert response.json() == {"missing_secrets": ["adapter/mqtt/password", "ems/notify_url"]}
         assert not config_eos.adapter.mqtt.password
+        assert config_eos.ems.notify_url is None
 
         assert client.put(f"{CONFIG}/restore", json=full).json() == {"missing_secrets": []}
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    def test_restore_of_an_older_version(self, client: TestClient, config_eos: ConfigEOS) -> None:
+        """The file needs no version, and a setting that has another name now is one, too."""
+        testdata = Path(__file__).parent / "testdata"
+        former = json.loads((testdata / "eos_config_minimal_0_1_0.json").read_text("utf-8"))
+        assert "version" not in former.get("general", {})
+        renamed = {"optimization_solution_entity_ids": ["sensor.eos_solution"]}
+        for content in (former, {"adapter": {"homeassistant": renamed}}):
+            response = client.put(f"{CONFIG}/restore", json=content)
+            assert response.status_code == 200, response.text
+        assert config_eos.adapter.homeassistant.solution_entity_ids == ["sensor.eos_solution"]
 
     def test_restore_of_the_whole_configuration(
         self, client: TestClient, config_eos: ConfigEOS
@@ -252,6 +282,10 @@ class TestConfigFile:
         ("content", "status", "detail"),
         [
             ({"records": []}, 400, "not an EOS configuration"),
+            # A request of `POST /optimize`
+            ({"ems": {"pv_prognose_wh": [1]}, "pv_akku": {}}, 400, "not an EOS configuration"),
+            ({"prediction": {"hourz": 5}, "devices": {}}, 400, "not an EOS configuration"),
+            ({"general": {"version": "0.4.0"}}, 400, "not an EOS configuration"),
             ({}, 400, "not an EOS configuration"),
             (
                 {"prediction": {"hours": "abc"}, "adapter": {"mqtt": {"password": MASK}}},
@@ -271,6 +305,16 @@ class TestConfigFile:
         assert detail in response.json()["detail"]
         assert self.MQTT_PASSWORD not in response.text
         assert json.loads(config_eos.to_config_json()) == json.loads(before)
+        assert client.get(f"{CONFIG}/backup").json() == {}
+
+    def test_merge_of_the_shared_configuration(
+        self, client: TestClient, config_eos: ConfigEOS
+    ) -> None:
+        """Masked values are no new values, also if the setting accepts only a URL."""
+        shared = client.get(f"{CONFIG}/export").json()
+        assert client.put(CONFIG, json=shared).status_code == 200
+        assert config_eos.ems.notify_url == self.NOTIFY_URL
+        assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
 
     def test_masked_dsn_of_another_database(self) -> None:
         """The current password belongs to the current database only."""

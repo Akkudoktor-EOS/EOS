@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612270115280647`
+**Version**: `v0.4.2.dev2612270245206859`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -584,8 +584,10 @@ Fastapi Config Export Get
 """
 Download the current configuration with passwords and tokens masked as ``***``.
 
-The file has the content of the EOS configuration file. It holds no default values, and no
-values that only come from the environment or the command line.
+``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and
+entity IDs: read it before publishing it. It has the content of the EOS configuration file,
+without default values and without values that only come from the environment or the command
+line.
 
 Returns:
     configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
@@ -723,9 +725,10 @@ Replace the configuration by the one of an exported file.
 
 Settings the file does not hold get their default, and devices it does not hold are removed.
 Values that only come from the environment stay. A file of an older EOS version is migrated. A
-masked password or token keeps its current value.
+masked password or token keeps its current value. The configuration before is kept as a backup
+for ``PUT /v1/config/revert``.
 
-The answer is 400 if the file is no EOS configuration or holds an invalid value. The
+The answer is 400 if the file holds no setting of EOS or holds an invalid value. The
 configuration then stays as it is.
 
 Returns:

@@ -90,10 +90,12 @@ def restore_config(server: str, content: str) -> Div:
         missing = result.json()["missing_secrets"]
     except (requests.RequestException, KeyError) as e:
         return Error(tr("Can not restore the configuration: {detail}", detail=e))
-    message = tr("Restored the configuration from the file.")
+    message = tr(
+        "Restored the configuration from the file. To undo it, revert to the latest backup."
+    )
     if missing:
         message += " " + tr(
-            "Enter these passwords and tokens again, they are masked in the file: {names}",
+            "Enter these values again, they are masked in the file: {names}",
             names=", ".join(missing),
         )
     return Success(message)
@@ -139,8 +141,10 @@ def ConfigFileCards(restore_status: Any) -> list[Card]:
                 P(
                     tr(
                         "Download the configuration to your computer. In the shared configuration "
-                        "passwords and tokens are masked. The full backup contains them, for a "
-                        "restore on a new system. Values that only come from environment variables "
+                        "passwords and tokens are masked. It still contains your location, "
+                        "addresses, user names and entity IDs: read it before you publish it. The "
+                        "full backup contains the passwords and tokens, for a restore on a new "
+                        "system. Values that only come from environment variables "
                         "are in neither of them."
                     )
                 ),

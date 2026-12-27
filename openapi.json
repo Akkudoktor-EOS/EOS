@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612270115280647"
+    "version": "v0.4.2.dev2612270245206859"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1393,7 +1393,7 @@
           "config"
         ],
         "summary": "Fastapi Config Export Get",
-        "description": "Download the current configuration with passwords and tokens masked as ``***``.\n\nThe file has the content of the EOS configuration file. It holds no default values, and no\nvalues that only come from the environment or the command line.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "description": "Download the current configuration with passwords and tokens masked as ``***``.\n\n``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and\nentity IDs: read it before publishing it. It has the content of the EOS configuration file,\nwithout default values and without values that only come from the environment or the command\nline.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
         "operationId": "fastapi_config_export_get_v1_config_export_get",
         "responses": {
           "200": {
@@ -1437,7 +1437,7 @@
           "config"
         ],
         "summary": "Fastapi Config Restore Put",
-        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value.\n\nThe answer is 400 if the file is no EOS configuration or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The passwords and tokens that have to be entered again.",
+        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``.\n\nThe answer is 400 if the file holds no setting of EOS or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The passwords and tokens that have to be entered again.",
         "operationId": "fastapi_config_restore_put_v1_config_restore_put",
         "requestBody": {
           "content": {
@@ -7299,7 +7299,7 @@
             },
             "type": "array",
             "title": "Missing Secrets",
-            "description": "Paths of the passwords and tokens that were masked in the file and have no current value. They have to be entered again.",
+            "description": "Paths of the passwords, tokens and URLs that were masked in the file and have no current value. They have to be entered again.",
             "examples": [
               [
                 "adapter/mqtt/password"

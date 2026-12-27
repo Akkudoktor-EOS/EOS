@@ -416,6 +416,29 @@ def _without_groups(settings: Any, groups: set[SettingPath]) -> Any:
     return remaining
 
 
+def _holds_setting(data: dict[str, Any], migrated: "SettingsEOSDefaults") -> bool:
+    """Return whether data holds a setting of EOS, besides the version.
+
+    Args:
+        data (dict[str, Any]): The data, e.g. of a configuration file.
+        migrated (SettingsEOSDefaults): The settings migrated from the data.
+
+    Returns:
+        bool: True if the data names a setting of this version, or one of an older version that got
+            another value than the default.
+    """
+    version: set[SettingPath] = {("general", "version")}
+    named: dict[str, Any] = {}
+    _add_named_values(named, migrated, data)
+    if _without_groups(named, version):
+        return True
+    values, defaults = (
+        _without_groups(model.model_dump(mode="json", exclude_computed_fields=True), version)
+        for model in (migrated, SettingsEOSDefaults())
+    )
+    return values != defaults
+
+
 # The referring setting and what it needs, e.g. ("heat source 'hp'", "thermal zone 'living'")
 Reference = tuple[str, str]
 
@@ -2004,13 +2027,16 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         with backup_file_path.open("r", encoding="utf-8") as f:
             backup_data: dict[str, Any] = json.load(f)
-        self._restore_settings(backup_data, config_file_path)
+        self._replace_runtime_settings(
+            *self._settings_to_restore(backup_data, config_file_path, allow_defaults=True)
+        )
 
     @_one_at_a_time
     def restore_settings(self, data: dict[str, Any]) -> list[str]:
         """Replace the settings by the ones of a configuration file, e.g. of another system.
 
-        Works like `revert_settings`. A masked secret keeps its current value.
+        Works like `revert_settings`. A masked secret keeps its current value. The configuration
+        before is kept as a backup.
 
         Args:
             data (dict[str, Any]): The content of the configuration file, not changed.
@@ -2020,32 +2046,76 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 ``"adapter/mqtt/password"``. They are not set afterwards.
 
         Raises:
-            ValueError: If the data is no EOS configuration or holds an invalid value. The settings
-                stay as they are.
+            ValueError: If the data holds no setting of EOS or an invalid value. The settings stay
+                as they are.
         """
         # Imported here: the package of the REST server imports the configuration.
         from akkudoktoreos.server.rest.secrets import restore_masked
 
-        if not any(isinstance(data.get(name), dict) for name in SettingsEOSDefaults.model_fields):
-            # The migration leaves out unknown keys, only the defaults would remain.
-            raise ValueError("The data is not an EOS configuration: it holds none of its sections.")
         config_file_path = self.general.config_file_path
         if config_file_path is None:
             raise ValueError("Configuration file path unknown.")
         unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
         settings, missing = restore_masked(data, self._settings_data(), unsaved)
-        self._restore_settings(settings, config_file_path)
+        restored, groups = self._settings_to_restore(settings, config_file_path)
+        backup_file = self._back_up_settings(config_file_path)
+        try:
+            self._replace_runtime_settings(restored, groups)
+        except Exception:
+            if backup_file is not None:
+                backup_file.unlink(missing_ok=True)
+            raise
         return missing
 
-    def _restore_settings(self, backup_data: dict[str, Any], config_file_path: Path) -> None:
-        """Replace the settings by the ones of a backup, see `revert_settings`.
+    def _back_up_settings(self, config_file_path: Path) -> Optional[Path]:
+        """Save the current configuration as a backup for `revert_settings`.
+
+        Args:
+            config_file_path (Path): The configuration file in use.
+
+        Returns:
+            Optional[Path]: The backup. None if it can not be written, or if the configuration file
+                could not be loaded: the settings are not the ones of the user then, and
+                `to_config_file` keeps a copy of the file.
+        """
+        if ConfigEOS._config_file_load_error is not None:
+            return None
+        time = to_datetime()
+        while (
+            backup_file := config_file_path.with_suffix(
+                f".{to_datetime(time, as_string='YYYYMMDDHHmmss')}"
+            )
+        ).exists():
+            time = time.add(seconds=1)
+        try:
+            backup_file.touch(mode=0o600)  # It holds the secrets, like the configuration file
+            backup_file.write_text(self.to_config_json(), encoding="utf-8", newline="\n")
+            if config_file_path.exists():
+                shutil.copymode(config_file_path, backup_file)
+        except OSError as e:
+            backup_file.unlink(missing_ok=True)
+            logger.warning(f"Could not back up the configuration to '{backup_file}': {e}")
+            return None
+        logger.info(f"Backed up the configuration to '{backup_file}'.")
+        return backup_file
+
+    def _settings_to_restore(
+        self, backup_data: dict[str, Any], config_file_path: Path, allow_defaults: bool = False
+    ) -> tuple[dict[str, Any], set[SettingPath]]:
+        """Return the runtime settings that replace the current ones by a backup.
 
         Args:
             backup_data (dict[str, Any]): The content of the backup.
             config_file_path (Path): The configuration file in use.
+            allow_defaults (bool): Accept data without any setting, as the backup of a
+                configuration that has only default values.
+
+        Returns:
+            tuple[dict[str, Any], set[SettingPath]]: The settings, and the paths of the groups they
+                replace as a whole.
 
         Raises:
-            ValueError: If the backup holds an invalid value. The settings stay as they are.
+            ValueError: If the backup holds an invalid value, or no setting.
         """
         backup_settings = migrate_config_data(backup_data, reject_invalid=True)
 
@@ -2055,6 +2125,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             exclude_none=True, exclude_defaults=True, exclude_computed_fields=True
         )
         _add_named_values(settings, backup_settings, backup_data)
+        if not allow_defaults and not _holds_setting(backup_data, backup_settings):
+            # The migration left out all keys, only the defaults would remain.
+            raise ValueError("The data is not an EOS configuration: it holds no setting of EOS.")
         file_settings = self._current_file_settings(config_file_path)
         higher = [ConfigEOS._source_settings.get(name, {}) for name in ("env", "dotenv")]
         effective = file_settings
@@ -2065,7 +2138,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         groups = _add_named_values(settings, backup_settings, effective)
         if _INVERTERS in groups and _has_import_limit(settings):
             groups.add(_IMPORT_LIMIT)  # Not the one of the inverters of the config file
-        self._replace_runtime_settings(settings, groups)
+        return settings, groups
 
     @staticmethod
     def _current_file_settings(config_file: Path) -> dict[str, Any]:

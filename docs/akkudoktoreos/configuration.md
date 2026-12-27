@@ -48,17 +48,25 @@ EOSdash downloads the configuration to your computer and restores it from there 
 
 | EOSdash | Endpoint | Purpose |
 |---|---|---|
-| Share configuration | `GET /v1/config/export` | Passwords and tokens are masked as `***`, e.g. for a bug report |
+| Share configuration | `GET /v1/config/export` | To ask for help: passwords, tokens and `ems.notify_url` are masked |
 | Full backup | `GET /v1/config/export/secrets` | Readable passwords and tokens, to move to a new system |
 | Restore from upload | `PUT /v1/config/restore` | Replace the configuration by a file |
 
 Both files have the content of the `EOS configuration file`. Values that only come from command line
 arguments or environment variables are not included: a new system needs its own.
 
+The shared configuration still contains your location, addresses, user names and entity IDs. Read it
+before you publish it. For a bug report about a failed optimization, use a diagnostic report of the
+page *Admin* instead: it leaves them out.
+
 A restore replaces the whole configuration. Settings the file does not hold get their default, and
 devices it does not hold are removed. Values from environment variables stay. A file of an older EOS
 version is migrated. If the file holds an invalid value, nothing changes. A masked password keeps
-its current value; without one, EOSdash names it and you have to enter it again.
+its current value; without one, EOSdash names it and you have to enter it again. A file without any
+setting of EOS is refused.
+
+EOS keeps the configuration before the restore as a backup next to the `EOS configuration file`. To
+undo the restore, revert to this backup.
 
 To add only some settings, use *Merge settings from file* or `PUT /v1/config`. They keep everything
 the file does not hold.
@@ -67,7 +75,8 @@ the file does not hold.
 :class: warning
 The REST server has no authentication. Everyone who can reach EOS or EOSdash can download the full
 backup with your passwords. Set the environment variable `EOS_CONFIG_EXPORT_SECRETS=false` to switch
-it off.
+it off. The Home Assistant add-on can not set it. There, remove the host port of the EOS REST server
+in the network settings of the add-on if nothing else needs it.
 :::
 
 ## Configuration Sources and Priorities

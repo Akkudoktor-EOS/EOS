@@ -38,6 +38,10 @@ _SECRET_NAMES = {
     "eosdash_sesskey",
 }
 _SECRET_SUFFIXES = ("_token", "_password", "_secret", "_api_key", "_apikey", "_sesskey")
+# URLs that can hold a password or a secret ID, e.g. of a webhook. The API shows them, only the
+# configuration to share masks them. The mask is a URL, too: the settings accept nothing else.
+_SHARED_URL_NAMES = {"notify_url"}
+_MASKED_URL = re.compile(rf"(https?://){re.escape(MASK)}")
 _DSN_PASSWORDS = (
     re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@]*:)([^@]*)(?=@)"),
     re.compile(r"([?&](?:password|pwd)=)([^&#]*)", re.IGNORECASE),
@@ -55,6 +59,8 @@ def mask_value(key: str, value: Any) -> Any:
     """Mask a secret value, preserving empty values and non-password parts of DSNs."""
     if value is None or value == "":
         return value
+    if key.lower() in _SHARED_URL_NAMES and isinstance(value, str):
+        return f"{'https' if value.lower().startswith('https:') else 'http'}://{MASK}"
     if key.lower() == "dsn" and isinstance(value, str):
         for pattern in _DSN_PASSWORDS:
             value = pattern.sub(lambda match: match.group(1) + MASK, value)
@@ -62,20 +68,33 @@ def mask_value(key: str, value: Any) -> Any:
     return MASK
 
 
-def redact(obj: Any) -> Any:
-    """Copy of a JSON-like structure with every secret value masked."""
+def redact(obj: Any, shared: bool = False) -> Any:
+    """Copy of a JSON-like structure with every secret value masked.
+
+    Args:
+        obj: The structure.
+        shared: Also mask the URLs that can hold a secret, for the configuration to share.
+    """
     if isinstance(obj, dict):
         return {
             key: (
                 mask_value(key, value)
-                if is_secret_key(key) and not isinstance(value, (dict, list))
-                else redact(value)
+                if (is_secret_key(key) or (shared and key.lower() in _SHARED_URL_NAMES))
+                and not isinstance(value, (dict, list))
+                else redact(value, shared)
             )
             for key, value in obj.items()
         }
     if isinstance(obj, list):
-        return [redact(item) for item in obj]
+        return [redact(item, shared) for item in obj]
     return obj
+
+
+def _is_masked_secret(key: str, value: Any) -> bool:
+    """True for a masked value of a configuration response or of the configuration to share."""
+    if key.lower() in _SHARED_URL_NAMES:
+        return isinstance(value, str) and _MASKED_URL.fullmatch(value) is not None
+    return is_secret_key(key) and is_masked(key, value)
 
 
 def is_masked(key: str, value: Any) -> bool:
@@ -96,7 +115,7 @@ def strip_masked(obj: Any) -> Any:
     if isinstance(obj, dict):
         result = {}
         for key, value in obj.items():
-            if is_secret_key(key) and is_masked(key, value):
+            if _is_masked_secret(key, value):
                 continue
             result[key] = strip_masked(value)
         return result
@@ -129,7 +148,7 @@ def restore_masked(
     missing: list[str] = []
     for key, value in obj.items():
         key_path = f"{path}/{key}" if path else key
-        if is_secret_key(key) and is_masked(key, value):
+        if _is_masked_secret(key, value):
             secret = current.get(key)
             if not secret or mask_value(key, secret) != value:
                 missing.append(key_path)
