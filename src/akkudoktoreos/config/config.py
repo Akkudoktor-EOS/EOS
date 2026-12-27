@@ -2176,11 +2176,11 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             config_file_path (Path): The configuration file in use.
 
         Returns:
-            Optional[Path]: The backup. None if it can not be written, or if the configuration file
-                could not be loaded: the settings are not the ones of the user then, and
-                `to_config_file` keeps a copy of the file.
+            Optional[Path]: The backup. None if it can not be written, or if EOS runs without the
+                settings of the configuration file, as it could not be loaded: the settings are not
+                the ones of the user then, and `to_config_file` keeps a copy of the file.
         """
-        if ConfigEOS._config_file_load_error is not None:
+        if ConfigEOS._config_file_load_error is not None and not ConfigEOS._config_file_in_use:
             logger.warning("No backup of the configuration: its file could not be loaded.")
             return None
         time = to_datetime()
