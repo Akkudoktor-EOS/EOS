@@ -1668,6 +1668,25 @@ class TestConfigFileSources:
 
         assert "port" not in self.saved_config(config_eos_file).get("server", {})
 
+    @pytest.mark.parametrize(
+        "module, prefix",
+        [("eos", ""), ("eosdash", "eosdash_")],
+    )
+    def test_command_line_address_belongs_to_started_module(
+        self,
+        config_eos_file: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        module: str,
+        prefix: str,
+    ) -> None:
+        """The module name decides, not a directory that has "dash" in its name."""
+        path = f"/opt/eos-eosdash-speed/server/{module}.py"
+        monkeypatch.setattr("sys.argv", [path, "--host", "127.0.0.9", "--port", "9002"])
+        config_eos_file.reset_settings()
+
+        server = config_eos_file.server.model_dump(include=config_eos_file.server.model_fields_set)
+        assert server == {f"{prefix}host": "127.0.0.9", f"{prefix}port": 9002}
+
     def test_save_keeps_runtime_change_of_environment_value(
         self, config_eos_file: ConfigEOS, monkeypatch: pytest.MonkeyPatch
     ) -> None:
