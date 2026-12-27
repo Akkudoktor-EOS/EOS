@@ -1,5 +1,4 @@
 import os
-import re
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
@@ -10,6 +9,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from akkudoktoreos.server.pathprefix import valid_path_prefix
+
 # Home assistant token, if running under Home Assistant
 HASSIO_TOKEN = os.environ.get("HASSIO_TOKEN")
 
@@ -18,9 +19,6 @@ ROOT_PATH = "/"
 
 # Root path of the current request. Every visitor has an own one under Ingress.
 _request_root_path: ContextVar[str] = ContextVar("request_root_path", default=ROOT_PATH)
-
-# Ingress path accepted from the request header
-_INGRESS_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)+/?")
 
 # EOSdash path prefix
 EOSDASH_ROOT = "eosdash/"
@@ -87,18 +85,16 @@ class IngressMiddleware(BaseHTTPMiddleware):
             Home Assistant supplies the Ingress path in X-Forwarded-Prefix or,
             on older versions, X-Ingress-Path. Invalid paths are ignored.
         """
-        ingress_path = (
+        ingress_path = valid_path_prefix(
             request.headers.get("X-Forwarded-Prefix") or request.headers.get("X-Ingress-Path") or ""
         )
 
         # Otherwise, root_path remains empty (normal operation)
-        is_ingress = _INGRESS_PATH.fullmatch(ingress_path) is not None
-        if is_ingress:
-            ingress_path = ingress_path.rstrip("/")
+        if ingress_path:
             request.scope["root_path"] = ingress_path
 
         # The handler runs in a copy of this context
-        token = _request_root_path.set(ingress_path if is_ingress else ROOT_PATH)
+        token = _request_root_path.set(ingress_path or ROOT_PATH)
         try:
             return await call_next(request)
         finally:
