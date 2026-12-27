@@ -1,5 +1,6 @@
 """Compare daily forecasts on a common local time axis."""
 
+import json
 from bisect import bisect_right
 from itertools import pairwise
 from typing import Optional, Union
@@ -32,6 +33,7 @@ from akkudoktoreos.server.dash.bokeh import (
     create_figure,
 )
 from akkudoktoreos.server.dash.components import Error
+from akkudoktoreos.server.dash.context import request_url_for
 from akkudoktoreos.server.dash.translation import LANGUAGE
 from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime
@@ -451,10 +453,30 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
         *panels,
         Details(
             Summary(tr("Weather and forecast details"), cls="cursor-pointer font-semibold py-3"),
-            _details(server, dark),
+            Div(P(tr("Loading …")), id="prediction-details"),
+            # The details take longer than the rest of the page: many requests and further charts
+            hx_get=request_url_for("/eosdash/prediction/details"),
+            hx_trigger="toggle once",
+            hx_target="#prediction-details",
+            hx_swap="innerHTML",
+            hx_vals=json.dumps({"dark": str(dark).lower()}),
         ),
         cls="min-w-0",
     )
+
+
+def PredictionDetails(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = None) -> FT:
+    """Show the charts of the weather and of the load statistics.
+
+    Args:
+        eos_host: Host of the EOS server.
+        eos_port: Port of the EOS server.
+        data: Display parameters, ``dark`` is "true" for the dark mode.
+
+    Returns:
+        The charts, or a message if there is nothing to show.
+    """
+    return _details(f"http://{eos_host}:{eos_port}", bool(data and data.get("dark") == "true"))
 
 
 def _details(server: str, dark: bool) -> FT:

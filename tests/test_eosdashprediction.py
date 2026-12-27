@@ -254,15 +254,18 @@ class TestPrediction:
         }
 
         def get(url: str, **kwargs: object) -> Mock:
-            if url.endswith("/overview"):
-                return Mock(json=lambda: overview)
-            return Mock(json=lambda: [])
+            # The page must not wait for the details, which it loads when they are opened
+            assert url.endswith("/overview")
+            return Mock(json=lambda: overview)
 
         monkeypatch.setattr(prediction.requests, "get", get)
         render = Mock(wraps=prediction.components)
         monkeypatch.setattr(prediction, "components", render)
         page = to_xml(prediction.Prediction("localhost", 8503))
-        assert "Today" in page and "Tomorrow" in page and "<details" in page
+        assert "Today" in page and "Tomorrow" in page
+        details = BeautifulSoup(page, "html.parser").select_one("details[hx-get]")
+        assert details is not None
+        assert details["hx-get"] == "/eosdash/prediction/details"
         assert "23.45 kWh" in page and "0.00 kWh (partial)" in page
         today = render.call_args_list[0].args[0]
         assert today[0].x_range.start == start and today[0].x_range.end == tomorrow
