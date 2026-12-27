@@ -77,6 +77,7 @@ class _Adapter:
         self.get_entity_state_and_unit = lambda entity_id: (get_entity_state(entity_id), None)
         self.update_datetime = None
         self._legacy_device_measurement_key_warning_emitted = False
+        self._known_solution_keys: set[str] = set()
 
 
 def _configure(config_eos, **homeassistant):

@@ -863,6 +863,7 @@ class TestHomeAssistantAdapterDispatch:
         config_eos.adapter.homeassistant.solution_entity_ids = ["sensor.eos_costs_amt"]
         config_eos.adapter.homeassistant.device_instruction_entity_ids = ["sensor.eos_battery1"]
         ad = HomeAssistantAdapter()
+        ad._known_solution_keys = set()  # the provider is a singleton
         ems = MagicMock()
         ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
         object.__setattr__(ad, "ems", ems)
@@ -908,6 +909,29 @@ class TestHomeAssistantAdapterDispatch:
         ):
             await ad.update_data()
         assert set_state.call_args_list[0] == call("sensor.eos_costs_amt", "unknown")
+
+    @pytest.mark.asyncio
+    async def test_a_name_no_solution_contained_is_warned_about_once(
+        self, adapter, config_eos, monkeypatch
+    ):
+        """A typing error looks like a value that does not apply, a dropped value is no error."""
+        ad, set_state = adapter
+        config_eos.adapter.homeassistant.solution_entity_ids = [
+            "sensor.eos_cost_amt",
+            "sensor.eos_costs_amt",
+        ]
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        for values in ({"costs_amt": 0.5}, {"grid_wh": 1.0}, {"grid_wh": 1.0}):
+            with patch(
+                "akkudoktoreos.adapter.homeassistant.active_solution_values",
+                return_value=values,
+            ):
+                await ad.update_data()
+        assert set_state.call_args_list.count(call("sensor.eos_cost_amt", "unknown")) == 3
+        assert set_state.call_args_list.count(call("sensor.eos_costs_amt", "unknown")) == 2
+        mock_logger.warning.assert_called_once()
+        assert "sensor.eos_cost_amt" in mock_logger.warning.call_args.args
 
     @pytest.mark.asyncio
     async def test_no_current_solution_keeps_last_values(self, adapter):

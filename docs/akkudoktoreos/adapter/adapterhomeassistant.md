@@ -166,7 +166,9 @@ EOS can publish solution-level details to dedicated Home Assistant entities for:
 * Visualisation and dashboards
 * Gaining deeper insight into optimisation decisions
 
-EOS updates these entities **after each energy management run**.
+EOS updates these entities **after each energy management run**. An entity becomes `unknown` if the
+solution has no value for it, e.g. a PV charge limit that does not apply. If no solution since the
+start of EOS contained the value, EOS also logs one warning: check the name of the entity.
 
 ## 3. Data read by EOS from Home Assistant
 

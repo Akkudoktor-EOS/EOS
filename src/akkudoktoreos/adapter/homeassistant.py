@@ -306,6 +306,8 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
 
 class HomeAssistantAdapter(AdapterProvider):
     _legacy_device_measurement_key_warning_emitted: bool = PrivateAttr(default=False)
+    # Solution keys a solution contained since the start of EOS, or that were warned about
+    _known_solution_keys: set[str] = PrivateAttr(default_factory=set)
     # (monotonic expiry, entity IDs) of the last request for the entity IDs.
     _entity_ids_cache: Optional[_EntityIdsCache] = PrivateAttr(default=None)
     _entity_ids_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
@@ -811,10 +813,20 @@ class HomeAssistantAdapter(AdapterProvider):
 
         solution_values = active_solution_values(self.ems)
         if solution_values:  # none or outdated: keep the last values
+            self._known_solution_keys |= solution_values.keys()
             for entity_id in self.config.adapter.homeassistant.solution_entity_ids or []:
                 solution_key = entity_id[len(HOMEASSISTANT_ENTITY_ID_PREFIX) :]
                 if by_mqtt(solution_key):
                     continue
+                if solution_key not in self._known_solution_keys:
+                    self._known_solution_keys.add(solution_key)  # warn once
+                    logger.warning(
+                        "The solution has no value '{}' for the entity '{}', which is set to "
+                        "unknown. Check the name in adapter.homeassistant.solution_entity_ids, "
+                        "unless the value exists only at times, e.g. a PV charge limit.",
+                        solution_key,
+                        entity_id,
+                    )
                 try:
                     value = solution_values.get(solution_key)
                     await self._request(
