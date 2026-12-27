@@ -43,14 +43,7 @@ _SECRET_SUFFIXES = ("_token", "_password", "_secret", "_api_key", "_apikey", "_s
 # configuration to share masks them: the user, the password and the query, or all but the scheme. The
 # mask is a URL, too: some settings accept nothing else.
 _SECRET_URL_NAMES = {"notify_url"}
-_URL = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
-# Up to the last @: a password can hold one, or a / or ? that is not encoded.
-_URL_USER = re.compile(r"^([a-z][a-z0-9+.-]*://)?.*@", re.IGNORECASE | re.DOTALL)
-_URL_QUERY = re.compile(r"[?#].*$", re.DOTALL)
-_MASKED_URL = re.compile(
-    rf"([a-z][a-z0-9+.-]*://)?({re.escape(MASK)}(@.*)?|.*\?{re.escape(MASK)})",
-    re.IGNORECASE | re.DOTALL,
-)
+_URL_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]{0,30}")
 _DSN_PASSWORDS = (
     re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@]*:)([^@]*)(?=@)"),
     re.compile(r"([?&](?:password|pwd)=)([^&#]*)", re.IGNORECASE),
@@ -64,12 +57,20 @@ def is_secret_key(name: str) -> bool:
     return lowered in _SECRET_NAMES or lowered.endswith(_SECRET_SUFFIXES)
 
 
+def _split_url(value: str) -> tuple[str, str]:
+    """Split a URL after ``://``. The first part is empty if there is no scheme."""
+    scheme, separator, rest = value.partition("://")
+    if separator and _URL_SCHEME.fullmatch(scheme):
+        return scheme + separator, rest
+    return "", value
+
+
 def _is_url(key: str, value: Any) -> bool:
     """True for the value of a setting that is a URL, but no secret as a whole."""
     return (
         isinstance(value, str)
         and not is_secret_key(key)
-        and (key.lower().endswith("url") or _URL.match(value) is not None)
+        and (key.lower().endswith("url") or _split_url(value)[0] != "")
     )
 
 
@@ -83,8 +84,12 @@ def mask_value(key: str, value: Any) -> Any:
     if _is_url(key, value):
         if key.lower() in _SECRET_URL_NAMES:
             return f"{'https' if value.lower().startswith('https:') else 'http'}://{MASK}"
-        value = _URL_USER.sub(lambda match: f"{match.group(1) or ''}{MASK}@", value)
-        return _URL_QUERY.sub(f"?{MASK}", value)
+        scheme, rest = _split_url(value)
+        # The last @: a password can hold one, or a / or ? that is not encoded.
+        _, separator, host = rest.rpartition("@")
+        address = re.split(r"[?#]", host, maxsplit=1)[0]
+        query = "" if address == host else f"?{MASK}"
+        return f"{scheme}{MASK + separator if separator else ''}{address}{query}"
     if key.lower() == "dsn" and isinstance(value, str):
         for pattern in _DSN_PASSWORDS:
             value = pattern.sub(lambda match: match.group(1) + MASK, value)
@@ -117,7 +122,8 @@ def redact(obj: Any, shared: bool = False) -> Any:
 def _is_masked_secret(key: str, value: Any) -> bool:
     """True for a masked value of a configuration response or of the configuration to share."""
     if _is_url(key, value):
-        return _MASKED_URL.fullmatch(value) is not None
+        rest = _split_url(value)[1]
+        return rest == MASK or rest.startswith(f"{MASK}@") or rest.endswith(f"?{MASK}")
     return is_secret_key(key) and is_masked(key, value)
 
 

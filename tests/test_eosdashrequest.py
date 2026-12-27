@@ -272,14 +272,14 @@ class TestConfigFile:
             ("", 200, {}, "No file selected", False),
             ("{", 200, {}, "no valid JSON", False),
             ("[]", 200, {}, "no EOS configuration", False),
-            ('{"ems": {}}', 200, {}, "no backup", True),
             ('{"ems": {}}', 200, {"unknown_settings": ["a/b", "c"]}, "left them out: a/b, c", True),
             ('{"ems": {}}', 200, {"saved": False}, "is not saved", True),
             (
                 '{"ems": {}}',
                 200,
                 {"missing_secrets": ["a/token"]},
-                "file: a/token",
+                "There is no backup of the configuration before, see the log of EOS. Enter these "
+                "values again, they are masked in the file: a/token",
                 True,
             ),
             ('{"ems": {}}', 400, {"detail": "ems.x: wrong"}, "ems.x: wrong", True),
