@@ -452,7 +452,7 @@ class RestoreResult(NamedTuple):
         missing_secrets (list[str]): The paths of the masked secrets without a current value, e.g.
             ``"adapter/mqtt/password"``. They are not set.
         unknown_settings (list[str]): The paths that are no settings of this version. They are left
-            out.
+            out. Not those within a device, see `unknown_settings`.
         backup_id (Optional[str]): The ID of the backup of the configuration before, None if there
             is none.
         saved (bool): False if the configuration file does not get the restored configuration
@@ -2091,6 +2091,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             if backup_file is not None:
                 backup_file.unlink(missing_ok=True)
             raise
+        # The setup has loaded the file again: it may be broken only since then.
+        load_error = load_error or ConfigEOS._config_file_load_error
         return RestoreResult(
             missing_secrets=missing,
             unknown_settings=unknown,

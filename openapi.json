@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612271492896449"
+    "version": "v0.4.2.dev2612271401455273"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -7366,7 +7366,7 @@
             },
             "type": "array",
             "title": "Unknown Settings",
-            "description": "Paths in the file that are no settings of this version of EOS. They were left out.",
+            "description": "Paths in the file that are no settings of this version of EOS. They were left out. Unknown settings within a device are left out, too, but not named.",
             "examples": [
               [
                 "prediction/hourz"

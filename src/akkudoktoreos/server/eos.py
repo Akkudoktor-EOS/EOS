@@ -986,7 +986,7 @@ class ConfigRestoreResult(BaseModel):
     )
     unknown_settings: list[str] = Field(
         description="Paths in the file that are no settings of this version of EOS. They were left "
-        "out.",
+        "out. Unknown settings within a device are left out, too, but not named.",
         examples=[["prediction/hourz"]],
     )
     backup_id: Optional[str] = Field(

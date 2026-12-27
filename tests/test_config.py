@@ -1627,6 +1627,18 @@ class TestUnreadableConfigFile:
         copies = list(unreadable_config_file.parent.glob("EOS.config.unreadable.*"))
         assert [copy.read_bytes() for copy in copies] == [content]
 
+    def test_restore_over_file_that_broke_later(self, unreadable_config_file: Path) -> None:
+        from akkudoktoreos.core.coreabc import get_config
+
+        unreadable_config_file.write_bytes(self._file(server={"port": 9999}))
+        config = get_config(init=True)
+        unreadable_config_file.write_bytes(self.UNREADABLE)
+
+        assert config.restore_settings({"general": {"latitude": 48.1}}).saved
+
+        config.reset_settings()
+        assert config.general.latitude == 48.1
+
     def test_restore_that_can_not_be_saved(
         self, unreadable_config_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

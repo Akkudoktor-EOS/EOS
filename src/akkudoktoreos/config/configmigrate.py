@@ -999,7 +999,8 @@ def unknown_settings(config_data: Dict[str, Any]) -> List[str]:
     """Return what the migration of configuration data leaves out, as it is no setting.
 
     Settings of a former version that were removed on purpose are not included, nor are computed
-    values.
+    values. Neither are the ones within a device: the migration converts a device as a whole, and
+    many of its former settings have another name now.
 
     Args:
         config_data: The configuration data.
