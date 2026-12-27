@@ -1019,13 +1019,13 @@ class PydanticDateTimeData(RootModel):
         if not all(isinstance(k, str) for k in value.keys()):
             raise ValueError("All keys in the dictionary must be strings.")
 
-        # Validate that no lists contain only None values
-        for v in value.values():
-            if isinstance(v, list) and all(item is None for item in v):
-                raise ValueError("Lists cannot contain only None values.")
+        # A list with only None must not cost the values of the other lists.
+        lists = [v for v in value.values() if isinstance(v, list)]
+        if lists and all(item is None for v in lists for item in v):
+            raise ValueError("Lists cannot contain only None values.")
 
         # Validate that all lists have consistent lengths (if they are lists)
-        list_lengths = [len(v) for v in value.values() if isinstance(v, list)]
+        list_lengths = [len(v) for v in lists]
         if len(set(list_lengths)) > 1:
             raise ValueError("All lists in the dictionary must have the same length.")
 
