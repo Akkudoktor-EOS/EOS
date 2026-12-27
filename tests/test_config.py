@@ -1701,6 +1701,18 @@ class TestUnreadableConfigFile:
             running_config.merge_settings_from_dict({"general": {"longitude": 11.5}})
         assert running_config.general.latitude == 48.1
 
+    def test_a_saved_configuration_is_in_use(self, unreadable_config_file: Path) -> None:
+        """EOS started without the file, but an explicit save replaced it."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        config = get_config(init=True)
+        config.merge_settings_from_dict({"general": {"latitude": 47.0}})
+        config.to_config_file()
+        unreadable_config_file.write_bytes(self.UNREADABLE)
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.reset_settings()
+        assert config.general.latitude == 47.0
+
     def test_invalid_value_after_a_syntax_error_keeps_running_configuration(
         self, running_config: ConfigEOS, uncreated_config: Path
     ) -> None:
