@@ -1548,6 +1548,21 @@ def test_an_import_without_a_known_key_answers_400(client: TestClient, url: str)
 
 
 @pytest.mark.parametrize(
+    "url, key, interval",
+    [
+        ("/v1/prediction/import/LoadImport?force_enable=true", "loadforecast_power_w", "0 minutes"),
+        ("/v1/measurement/data", KEY, "50 minutes"),
+    ],
+)
+def test_an_import_with_an_unsuitable_interval_answers_400(
+    client: TestClient, url: str, key: str, interval: str
+) -> None:
+    response = client.put(url, json={"interval": interval, key: [1.0]})
+    assert response.status_code == 400
+    assert "does not fit into hour" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
     "body, detail",
     [
         ({"data": {"2026-07-01T08:00:00": {"unknown_key": 1.0}}}, "unknown_key"),

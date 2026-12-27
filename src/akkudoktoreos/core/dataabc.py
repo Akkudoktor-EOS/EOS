@@ -2096,6 +2096,7 @@ class DataImportMixin(StartMixin):
         Raises:
             ValueError: If value lists have different lengths, if datetime conversion fails, if a value
                 is not valid for its key or if none of the keys can be imported.
+            NotImplementedError: If the interval does not divide an hour evenly.
         """
         # Handle datetime and interval from dict or parameters
         if "start_datetime" in import_data:
@@ -2117,8 +2118,8 @@ class DataImportMixin(StartMixin):
 
         if interval is None:
             interval = to_duration("1 hour")
-        interval_steps_per_hour = int(3600 / interval.total_seconds())
-        if interval.total_seconds() * interval_steps_per_hour != 3600:
+        seconds = interval.total_seconds()
+        if seconds == 0 or seconds * int(3600 / seconds) != 3600:
             error_msg = f"Interval {interval} does not fit into hour."
             logger.error(error_msg)
             raise NotImplementedError(error_msg)
