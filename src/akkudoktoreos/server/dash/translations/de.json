@@ -146,6 +146,7 @@
   "partial": "Teilwert",
   "No data": "Keine Daten",
   "Loading …": "Wird geladen …",
+  "Could not load the details. Close and open this section to try again.": "Die Details konnten nicht geladen werden. Zum erneuten Versuch den Abschnitt schließen und öffnen.",
   "Weather and forecast details": "Wetter, Einstrahlung und Prognosedetails",
   "Market Price": "Marktpreis",
   "No prediction data available.": "Keine Prognosedaten verfügbar.",

@@ -451,17 +451,34 @@ def Prediction(eos_host: str, eos_port: Union[str, int], data: Optional[dict] = 
             cls="flex flex-wrap items-center gap-x-4 mb-2",
         ),
         *panels,
-        Details(
-            Summary(tr("Weather and forecast details"), cls="cursor-pointer font-semibold py-3"),
-            Div(P(tr("Loading …")), id="prediction-details"),
-            # The details take longer than the rest of the page: many requests and further charts
-            hx_get=request_url_for("/eosdash/prediction/details"),
-            hx_trigger="toggle once",
-            hx_target="#prediction-details",
-            hx_swap="innerHTML",
-            hx_vals=json.dumps({"dark": str(dark).lower()}),
-        ),
+        _details_section(dark),
         cls="min-w-0",
+    )
+
+
+def _details_section(dark: bool) -> FT:
+    """Create the closed section that loads the details when a person opens it.
+
+    The details take longer than the rest of the page: many requests and further charts. After a
+    failure the section loads them again at the next opening, until it has a chart.
+    """
+    show_text = "document.getElementById('prediction-details').textContent = this.dataset."
+    return Details(
+        Summary(tr("Weather and forecast details"), cls="cursor-pointer font-semibold py-3"),
+        Div(id="prediction-details"),
+        data_loading=tr("Loading …"),
+        data_failed=tr("Could not load the details. Close and open this section to try again."),
+        hx_get=request_url_for("/eosdash/prediction/details"),
+        hx_trigger="toggle[this.open && !this.querySelector('[data-root-id]')]",
+        hx_sync="this:drop",
+        hx_target="#prediction-details",
+        hx_swap="innerHTML",
+        hx_vals=json.dumps({"dark": str(dark).lower()}),
+        **{
+            "hx-on::before-request": f"{show_text}loading",
+            "hx-on::response-error": f"{show_text}failed",
+            "hx-on::send-error": f"{show_text}failed",
+        },
     )
 
 

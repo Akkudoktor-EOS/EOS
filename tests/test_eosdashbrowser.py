@@ -22,7 +22,7 @@ import requests
 from fasthtml.common import to_xml
 from fasthtml.core import htmxsrc
 
-from akkudoktoreos.server.dash import components
+from akkudoktoreos.server.dash import components, prediction
 
 if TYPE_CHECKING:
     from playwright.sync_api import Browser, ConsoleMessage, Page, Request, Route
@@ -393,5 +393,59 @@ class TestConfigMapFormInBrowser:
             with page.expect_request(lambda request: request.method == "PUT"):
                 button.click()
             assert sent == ['{"K":"V"}']
+        finally:
+            context.close()
+
+
+class TestPredictionDetailsInBrowser:
+    """The details of the Prediction page with htmx, without servers."""
+
+    URL = "http://eosdash.test/"
+
+    def test_details_load_again_until_there_is_a_chart(
+        self, chromium: Browser, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed request shows a message, and the next opening tries again."""
+        monkeypatch.setattr(prediction, "request_url_for", lambda path: self.URL + path[1:])
+        html = (
+            f"<html><head>{to_xml(htmxsrc)}</head>"
+            f"<body>{to_xml(prediction._details_section(False))}</body></html>"
+        )
+        failed = "Could not load the details"
+        # HTTP status (None: no connection), body and the text that the section shows then
+        answers = [
+            (502, "", failed),
+            (None, "", failed),
+            (200, "<p>EOS does not answer</p>", "EOS does not answer"),
+            (200, "<div data-root-id='p1'>Chart</div>", "Chart"),
+        ]
+        sent: list[str] = []
+
+        def answer(route: Route) -> None:
+            if not route.request.url.startswith(f"{self.URL}eosdash/"):
+                route.fulfill(body=html, content_type="text/html")
+                return
+            status, body, _ = answers[len(sent)]
+            sent.append(route.request.url)
+            if status is None:
+                route.abort()
+            else:
+                route.fulfill(status=status, body=body, content_type="text/html")
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route(f"{self.URL}**", answer)
+            page.goto(self.URL)
+            assert sent == []
+            for count, (_, _, text) in enumerate(answers, start=1):
+                page.locator("summary").click()
+                page.locator("#prediction-details", has_text=text).wait_for()
+                assert len(sent) == count
+                page.locator("summary").click()
+            page.locator("summary").click()
+            page.locator("#prediction-details", has_text="Chart").wait_for()
+            page.wait_for_timeout(300)
+            assert len(sent) == len(answers)
         finally:
             context.close()
