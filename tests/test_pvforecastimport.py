@@ -254,11 +254,6 @@ class TestImportOnAnotherTimeGrid:
                 ["2026-10-25 02:05", "2026-10-25 02:35", "2026-10-25 02:10", "2026-10-25 02:40"],
                 {"10-25T00:05": 0, "10-25T00:35": 1, "10-25T01:10": 2, "10-25T01:40": 3},
             ),
-            # The same rows twice. The later rows win.
-            (
-                ["2026-10-25 02:00", "2026-10-25 02:30"] * 4,
-                {"10-25T00:00": 4, "10-25T00:30": 5, "10-25T01:00": 6, "10-25T01:30": 7},
-            ),
             # Newest first.
             (
                 ["2026-10-25 03:00", "2026-10-25 02:10", "2026-10-25 02:35", "2026-10-25 02:05"],
@@ -306,6 +301,21 @@ class TestImportOnAnotherTimeGrid:
             time: value for value, time in enumerate(expected)
         }
         assert "Ignoring 1 imported rows from 2026-09-27 02:00:00 on" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_dataframe_index_with_the_same_rows_twice(self, provider, config_eos):
+        """The later rows win, also in the hour that is repeated in autumn."""
+        config_eos.merge_settings_from_dict({"general": {"timezone_override": "Europe/Berlin"}})
+        local_times = pd.to_datetime(["2026-10-25 02:00", "2026-10-25 02:30"] * 4)
+        frame = pd.DataFrame({self.KEY: range(len(local_times))}, index=local_times)
+        await provider.import_from_dataframe(frame)
+        series = await provider.key_to_raw_series(self.KEY)
+        assert {f"{time:%H:%M}": value for time, value in series.items()} == {
+            "00:00": 4,
+            "00:30": 5,
+            "01:00": 6,
+            "01:30": 7,
+        }
 
     @pytest.mark.asyncio
     async def test_dataframe_index_with_missing_time(self, provider):
