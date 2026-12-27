@@ -2004,6 +2004,49 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         with backup_file_path.open("r", encoding="utf-8") as f:
             backup_data: dict[str, Any] = json.load(f)
+        self._restore_settings(backup_data, config_file_path)
+
+    @_one_at_a_time
+    def restore_settings(self, data: dict[str, Any]) -> list[str]:
+        """Replace the settings by the ones of a configuration file, e.g. of another system.
+
+        Works like `revert_settings`. A masked secret keeps its current value.
+
+        Args:
+            data (dict[str, Any]): The content of the configuration file, not changed.
+
+        Returns:
+            list[str]: The paths of the masked secrets without a current value, e.g.
+                ``"adapter/mqtt/password"``. They are not set afterwards.
+
+        Raises:
+            ValueError: If the data is no EOS configuration or holds an invalid value. The settings
+                stay as they are.
+        """
+        # Imported here: the package of the REST server imports the configuration.
+        from akkudoktoreos.server.rest.secrets import restore_masked
+
+        if not any(isinstance(data.get(name), dict) for name in SettingsEOSDefaults.model_fields):
+            # The migration leaves out unknown keys, only the defaults would remain.
+            raise ValueError("The data is not an EOS configuration: it holds none of its sections.")
+        config_file_path = self.general.config_file_path
+        if config_file_path is None:
+            raise ValueError("Configuration file path unknown.")
+        unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
+        settings, missing = restore_masked(data, self._settings_data(), unsaved)
+        self._restore_settings(settings, config_file_path)
+        return missing
+
+    def _restore_settings(self, backup_data: dict[str, Any], config_file_path: Path) -> None:
+        """Replace the settings by the ones of a backup, see `revert_settings`.
+
+        Args:
+            backup_data (dict[str, Any]): The content of the backup.
+            config_file_path (Path): The configuration file in use.
+
+        Raises:
+            ValueError: If the backup holds an invalid value. The settings stay as they are.
+        """
         backup_settings = migrate_config_data(backup_data, reject_invalid=True)
 
         # Backup settings are runtime settings - they supersede environment and config file. So

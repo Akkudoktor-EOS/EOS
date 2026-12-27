@@ -41,7 +41,7 @@ from fastapi.responses import (
     Response,
 )
 from loguru import logger
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError
 
 from akkudoktoreos.config.config import (
@@ -149,6 +149,8 @@ from akkudoktoreos.server.rest.presence import router as presence_router
 from akkudoktoreos.server.rest.profile import router as profile_router
 from akkudoktoreos.server.rest.pvakkuadaptrest import router as pvadaptive_router
 from akkudoktoreos.server.rest.secrets import (
+    EXPORT_SECRETS_ENV,
+    export_secrets_enabled,
     is_masked,
     is_secret_key,
     mask_value,
@@ -966,6 +968,101 @@ def fastapi_config_revert_put(
     except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e) from e
     return _config_response()
+
+
+class ConfigRestoreResult(BaseModel):
+    """Result of restoring the configuration from a file."""
+
+    missing_secrets: list[str] = Field(
+        description="Paths of the passwords and tokens that were masked in the file and have no "
+        "current value. They have to be entered again.",
+        examples=[["adapter/mqtt/password"]],
+    )
+
+
+def _config_export_response(with_secrets: bool) -> Response:
+    """The content of the configuration file for the current configuration, as a download.
+
+    Args:
+        with_secrets: Include the secrets instead of masking them.
+
+    Raises:
+        EOSProblem: 409 if the configuration can not be saved either.
+    """
+    config = get_config()
+    if (reason := config.planning_block()) is not None:
+        raise EOSProblem(status=409, title="Configuration not exported", detail=reason)
+    content = config.to_config_json()
+    if not with_secrets:
+        content = json.dumps(
+            redact(json.loads(content)), indent=4, sort_keys=True, ensure_ascii=False
+        )
+    kind = "with-passwords_" if with_secrets else ""
+    filename = f"eos_config_{kind}{to_datetime(as_string='YYYYMMDDHHmmss')}.json"
+    return Response(
+        content,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/v1/config/export", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_get() -> Response:
+    """Download the current configuration with passwords and tokens masked as ``***``.
+
+    The file has the content of the EOS configuration file. It holds no default values, and no
+    values that only come from the environment or the command line.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=False)
+
+
+@app.get("/v1/config/export/secrets", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_secrets_get() -> Response:
+    """Download a full backup of the current configuration, with readable passwords and tokens.
+
+    Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403 if the
+    environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``false``.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    if not export_secrets_enabled():
+        raise EOSProblem(
+            status=403,
+            title="Export of secrets switched off",
+            detail=f"The environment variable {EXPORT_SECRETS_ENV} switches it off.",
+        )
+    return _config_export_response(with_secrets=True)
+
+
+@app.put("/v1/config/restore", tags=["config"], response_model=ConfigRestoreResult)
+def fastapi_config_restore_put(
+    data: Annotated[
+        dict[str, Any], Body(description="Content of an exported configuration or its file.")
+    ],
+) -> ConfigRestoreResult:
+    """Replace the configuration by the one of an exported file.
+
+    Settings the file does not hold get their default, and devices it does not hold are removed.
+    Values that only come from the environment stay. A file of an older EOS version is migrated. A
+    masked password or token keeps its current value.
+
+    The answer is 400 if the file is no EOS configuration or holds an invalid value. The
+    configuration then stays as it is.
+
+    Returns:
+        result (ConfigRestoreResult): The passwords and tokens that have to be entered again.
+    """
+    try:
+        return ConfigRestoreResult(missing_secrets=get_config().restore_settings(data))
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
 
 
 @app.put("/v1/config/file", tags=["config"], response_model=ConfigEOS)

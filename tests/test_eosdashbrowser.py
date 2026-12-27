@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -503,6 +504,38 @@ class TestEOSdashInBrowser:
         assert all("search" not in parse_qs(urlsplit(request.url).query) for request in sent)
         assert all("search" not in parse_qs(request.post_data or "") for request in sent)
         assert [text for text in messages if "config-search" in text] == []
+        assert dash.errors == []
+
+    def test_configuration_is_restored_from_a_download(
+        self, dash: DashPage, servers: dict[str, Any], tmp_path: Path
+    ) -> None:
+        """The browser reads the selected file, asks, and EOS replaces its configuration.
+
+        The case needs a few seconds, because it loads the page and restores in a real server.
+        """
+        page = dash.page
+        hours = f"{servers['server']}/v1/config/prediction/hours"
+        requests.put(hours, json=31, timeout=10).raise_for_status()
+        dash.open()
+        dash.open_tab("/eosdash/admin")
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_download() as download:
+            page.click("a[href$='export?secrets=true']")
+        file = tmp_path / download.value.suggested_filename
+        download.value.save_as(file)
+        assert "with-passwords" in file.name
+
+        requests.put(hours, json=32, timeout=10).raise_for_status()
+        page.set_input_files("#restore_file", file)
+        page.wait_for_function("document.getElementById('restore_file_content').value !== ''")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.click("button:has-text('Restore from upload')")
+        assert requests.get(hours, timeout=10).json() == 32
+
+        page.once("dialog", lambda dialog: dialog.accept())
+        dash.swap(lambda: page.click("button:has-text('Restore from upload')"))
+        assert "Restored the configuration from the file." in dash.page_content()
+        assert requests.get(hours, timeout=10).json() == 31
         assert dash.errors == []
 
 

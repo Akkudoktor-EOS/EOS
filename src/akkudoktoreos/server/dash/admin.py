@@ -6,13 +6,17 @@ for the EOS dashboard.
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Optional, Union
 
 import requests
-from fasthtml.common import A, Select
+from fasthtml.common import A
+from fasthtml.common import Input as FileInput
+from fasthtml.common import Select, Textarea
 from loguru import logger
 from monsterui.franken import (  # Select, TODO: Select from FrankenUI does not work - using Select from FastHTML instead
     H3,
+    ButtonT,
     Card,
     Details,
     Div,
@@ -32,10 +36,156 @@ from akkudoktoreos.server.dash.components import ConfigButton, Error, Success
 from akkudoktoreos.server.dash.configuration import get_nested_value
 from akkudoktoreos.server.dash.context import export_import_directory, request_url_for
 from akkudoktoreos.server.dash.translation import translate as tr
+from akkudoktoreos.server.rest.secrets import export_secrets_enabled
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 # Tag in the name of an exported configuration file, it must not lead to another directory
 EXPORT_FILE_TAG = re.compile(r"[\w .-]+")
+
+# File of the measurements. In a container it is in the directory of the exported files.
+MEASUREMENT_FILE_NAME = "measurement.json"
+
+# The browser reads the selected file and sends its text as a normal form field: FastHTML can drop
+# multipart fields when Ingress forwards a request without a length.
+READ_RESTORE_FILE = (
+    "const text = document.getElementById('restore_file_content'); const file = this.files[0]; "
+    "text.value = ''; "
+    "if (file) file.text().then(content => { if (this.files[0] === file) text.value = content; });"
+)
+
+
+def config_files() -> list[Path]:
+    """List the files in the directory of the exported files that can be a configuration."""
+    return sorted(
+        file
+        for file in export_import_directory.glob("*.json")
+        if file.name != MEASUREMENT_FILE_NAME
+    )
+
+
+def restore_config(server: str, content: str) -> Div:
+    """Replace the configuration of EOS by the content of a file.
+
+    Args:
+        server: Base URL of the EOS server.
+        content: The text of the file.
+
+    Returns:
+        The message to show.
+    """
+    if not content.strip():
+        return Error(tr("Can not restore the configuration: No file selected"))
+    try:
+        settings = json.loads(content)
+    except ValueError as e:
+        return Error(tr("Can not restore the configuration: The file is no valid JSON: {e}", e=e))
+    if not isinstance(settings, dict):
+        return Error(tr("Can not restore the configuration: The file is no EOS configuration"))
+    try:
+        result = requests.put(f"{server}/v1/config/restore", json=settings, timeout=10)
+        if not result.ok:
+            return Error(
+                tr("Can not restore the configuration: {detail}", detail=result.json()["detail"])
+            )
+        missing = result.json()["missing_secrets"]
+    except (requests.RequestException, KeyError) as e:
+        return Error(tr("Can not restore the configuration: {detail}", detail=e))
+    message = tr("Restored the configuration from the file.")
+    if missing:
+        message += " " + tr(
+            "Enter these passwords and tokens again, they are masked in the file: {names}",
+            names=", ".join(missing),
+        )
+    return Success(message)
+
+
+def ConfigFileCards(restore_status: Any) -> list[Card]:
+    """Create the cards to download the configuration and to restore it from a file.
+
+    Args:
+        restore_status: The message about a restore, or a placeholder without one.
+
+    Returns:
+        The cards.
+    """
+    link_cls = f"px-4 py-2 rounded {ButtonT.primary}"
+    downloads = [
+        A(
+            tr("Share configuration"),
+            href=request_url_for("admin/config/export"),
+            cls=link_cls,
+        )
+    ]
+    if export_secrets_enabled():
+        warning = tr(
+            "The full backup contains your passwords and tokens in readable form. Keep the file "
+            "safe and do not share it. Download it?"
+        )
+        downloads.append(
+            A(
+                tr("Full backup"),
+                href=request_url_for("admin/config/export?secrets=true"),
+                onclick=f"return confirm({json.dumps(warning)})",
+                cls=link_cls,
+            )
+        )
+    return [
+        Card(
+            Details(
+                Summary(
+                    DivHStacked(UkIcon(icon="download"), *downloads),
+                    cls="list-none",
+                ),
+                P(
+                    tr(
+                        "Download the configuration to your computer. In the shared configuration "
+                        "passwords and tokens are masked. The full backup contains them, for a "
+                        "restore on a new system. Values that only come from environment variables "
+                        "are in neither of them."
+                    )
+                ),
+            ),
+        ),
+        Card(
+            Details(
+                Summary(
+                    Grid(
+                        DivHStacked(
+                            UkIcon(icon="upload"),
+                            ConfigButton(
+                                tr("Restore from upload"),
+                                hx_post=request_url_for("/eosdash/admin"),
+                                hx_target="#page-content",
+                                hx_swap="innerHTML",
+                                hx_confirm=tr(
+                                    "Replace the whole configuration by the uploaded file? "
+                                    "Devices and settings that are not in the file are removed."
+                                ),
+                                hx_vals='js:{ "category": "configuration", "action": "restore_from_upload", "restore_content": document.getElementById("restore_file_content").value }',
+                            ),
+                            FileInput(
+                                type="file",
+                                id="restore_file",
+                                accept=".json,application/json",
+                                aria_label=tr("Select file"),
+                                onchange=READ_RESTORE_FILE,
+                            ),
+                            Textarea(id="restore_file_content", hidden=True),
+                        ),
+                        restore_status,
+                    ),
+                    cls="list-none",
+                ),
+                P(
+                    tr(
+                        "Replace the configuration by a file from your computer: a shared "
+                        "configuration, a full backup or an EOS.config.json. Masked passwords and "
+                        "tokens keep their current value."
+                    )
+                ),
+            ),
+        ),
+    ]
 
 
 def AdminCache(
@@ -207,6 +357,8 @@ def AdminConfig(
     export_to_file_status = (None,)
     # import config file
     import_from_file_status = (None,)
+    # restore config from an uploaded file
+    restore_status = (None,)
 
     if data and data.get("category", None) == category:
         # This data is for us
@@ -351,11 +503,8 @@ def AdminConfig(
                 )
         elif data["action"] == "import_from_file":
             import_file_name = data.get("import_file_name", None)
-            import_from_file_pathes = list(
-                export_import_directory.glob("*.json")
-            )  # expand generator object
             import_file_path = None
-            for f in import_from_file_pathes:
+            for f in config_files():
                 if f.name == import_file_name:
                     import_file_path = f
             if import_file_path:
@@ -406,9 +555,11 @@ def AdminConfig(
                         eosdash_hostname=eosdash_hostname,
                     )
                 )
+        elif data["action"] == "restore_from_upload":
+            restore_status = restore_config(server, data.get("restore_content") or "")
 
     # Update for display, in case we added a new file before
-    import_from_file_names = sorted([f.name for f in list(export_import_directory.glob("*.json"))])
+    import_from_file_names = [f.name for f in config_files()]
     if config_backup is None:
         revert_to_backup_metadata_list = ["Backup list not available"]
     else:
@@ -530,7 +681,7 @@ def AdminConfig(
                             DivHStacked(
                                 UkIcon(icon="play"),
                                 ConfigButton(
-                                    tr("Import from file"),
+                                    tr("Merge settings from file"),
                                     hx_post=request_url_for("/eosdash/admin"),
                                     hx_target="#page-content",
                                     hx_swap="innerHTML",
@@ -550,12 +701,13 @@ def AdminConfig(
                     ),
                     P(
                         tr(
-                            "Import configuration from config file on '{eosdash_hostname}'.",
+                            "Merge the settings of a config file on '{eosdash_hostname}' into the configuration. Settings that are not in the file stay as they are.",
                             eosdash_hostname=eosdash_hostname,
                         )
                     ),
                 ),
             ),
+            *ConfigFileCards(restore_status),
         ],
     )
 

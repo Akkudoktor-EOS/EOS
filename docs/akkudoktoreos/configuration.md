@@ -41,6 +41,35 @@ configuration migration does not add them either.
 Use endpoint `POST /v1/config/reset` to reset the configuration to the values in the
 `EOS configuration file`.
 
+### Back Up and Restore
+
+EOSdash downloads the configuration to your computer and restores it from there on the page
+*Admin*, section *configuration*. The REST server has an endpoint for each step:
+
+| EOSdash | Endpoint | Purpose |
+|---|---|---|
+| Share configuration | `GET /v1/config/export` | Passwords and tokens are masked as `***`, e.g. for a bug report |
+| Full backup | `GET /v1/config/export/secrets` | Readable passwords and tokens, to move to a new system |
+| Restore from upload | `PUT /v1/config/restore` | Replace the configuration by a file |
+
+Both files have the content of the `EOS configuration file`. Values that only come from command line
+arguments or environment variables are not included: a new system needs its own.
+
+A restore replaces the whole configuration. Settings the file does not hold get their default, and
+devices it does not hold are removed. Values from environment variables stay. A file of an older EOS
+version is migrated. If the file holds an invalid value, nothing changes. A masked password keeps
+its current value; without one, EOSdash names it and you have to enter it again.
+
+To add only some settings, use *Merge settings from file* or `PUT /v1/config`. They keep everything
+the file does not hold.
+
+:::{admonition} Warning
+:class: warning
+The REST server has no authentication. Everyone who can reach EOS or EOSdash can download the full
+backup with your passwords. Set the environment variable `EOS_CONFIG_EXPORT_SECRETS=false` to switch
+it off.
+:::
+
 ## Configuration Sources and Priorities
 
 The configuration sources and their priorities are as follows:
@@ -110,6 +139,8 @@ EOS recognizes the following special environment variables (case sensitive):
 - `EOS_CONFIG_DIR`: The directory to search for an EOS configuration file.
 - `EOS_DIR`: The directory used by EOS for data, which will also be searched for an EOS
              configuration file.
+- `EOS_CONFIG_EXPORT_SECRETS`: `false` switches off the full backup with readable passwords, see
+             [Back Up and Restore](#back-up-and-restore).
 
 ### EOS Configuration File
 

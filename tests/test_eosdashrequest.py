@@ -250,6 +250,87 @@ class TestConfigExport:
         assert target.read_text() == "{}"
 
 
+class TestConfigFile:
+    """Download the configuration and restore it from an uploaded file."""
+
+    @staticmethod
+    def answer(status: int, content: Any) -> Any:
+        response = admin.requests.Response()
+        response.status_code = status
+        response._content = json.dumps(content).encode()
+        response.headers["Content-Disposition"] = 'attachment; filename="x.json"'
+        return response
+
+    @pytest.mark.parametrize(
+        "content, status, answer, message, sent",
+        [
+            ("", 200, {}, "No file selected", False),
+            ("{", 200, {}, "no valid JSON", False),
+            ("[]", 200, {}, "no EOS configuration", False),
+            ('{"ems": {}}', 200, {"missing_secrets": []}, "Restored", True),
+            ('{"ems": {}}', 200, {"missing_secrets": ["a/token"]}, "again, they", True),
+            ('{"ems": {}}', 400, {"detail": "ems.x: wrong"}, "ems.x: wrong", True),
+        ],
+    )
+    def test_restore(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        content: str,
+        status: int,
+        answer: dict[str, Any],
+        message: str,
+        sent: bool,
+    ) -> None:
+        requested: list[tuple[str, Any]] = []
+
+        def put(url: str, json: Any, timeout: float) -> Any:
+            requested.append((url, json))
+            return self.answer(status, answer)
+
+        monkeypatch.setattr(admin.requests, "put", put)
+        assert message in to_xml(admin.restore_config("http://eos", content))
+        assert requested == ([("http://eos/v1/config/restore", {"ems": {}})] if sent else [])
+
+    @pytest.mark.parametrize("enabled", ["true", "false"])
+    def test_cards(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: str) -> None:
+        """Offer the full backup unless it is switched off, and no file with measurements."""
+        for name in ("measurement.json", "eos_config_1.json"):
+            (tmp_path / name).write_text("{}")
+        monkeypatch.setattr(admin, "export_import_directory", tmp_path)
+        monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", enabled)
+        _, cards = admin.AdminConfig("localhost", 8503, None, {}, {})
+        html = "".join(to_xml(card) for card in cards)
+        assert "eos_config_1.json" in html
+        assert "measurement.json" not in html
+        assert ("secrets=true" in html) == (enabled == "true")
+
+    @pytest.mark.parametrize(
+        "query, status, path",
+        [("", 200, "/v1/config/export"), ("?secrets=true", 403, "/v1/config/export/secrets")],
+    )
+    def test_download(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        query: str,
+        status: int,
+        path: str,
+    ) -> None:
+        """Pass on the file or the refusal of EOS."""
+        requested: list[str] = []
+
+        def get(url: str, timeout: float) -> Any:
+            requested.append(url)
+            return self.answer(status, {"detail": "switched off"})
+
+        monkeypatch.setattr(admin.requests, "get", get)
+        response = client.get(f"/eosdash/admin/config/export{query}")
+        assert response.status_code == status
+        assert requested[0].endswith(path)
+        assert ("Content-Disposition" in response.headers) == (status == 200)
+        assert response.headers["Cache-Control"] == "no-store"
+
+
 class TestSubmittedSecrets:
     """All visitors share the remembered updates, so there must not be a secret in them."""
 

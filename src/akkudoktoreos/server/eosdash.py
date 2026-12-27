@@ -488,6 +488,38 @@ def get_eosdash_report(report_id: str, download: bool = False) -> Response:
     return Response(report.content, media_type="application/json", headers=headers)
 
 
+@app.get("/eosdash/admin/config/export")
+def get_eosdash_config_export(secrets: bool = False) -> Response:
+    """Serve the configuration of EOS as a download.
+
+    Args:
+        secrets: Include readable passwords and tokens.
+
+    Returns:
+        The configuration file, the refusal of EOS, or a 502 if EOS does not answer.
+    """
+    host, port = eos_server()
+    url = f"http://{host}:{port}/v1/config/export{'/secrets' if secrets else ''}"
+    headers = {"Cache-Control": "no-store"}
+    try:
+        export = requests.get(url, timeout=10)
+        if not export.ok:
+            return Response(
+                export.json()["detail"],
+                status_code=export.status_code,
+                media_type="text/plain",
+                headers=headers,
+            )
+    except (requests.RequestException, KeyError):
+        return Response(
+            tr("Could not load the configuration."), status_code=502, media_type="text/plain"
+        )
+    headers["Content-Disposition"] = export.headers.get(
+        "Content-Disposition", 'attachment; filename="eos_config.json"'
+    )
+    return Response(export.content, media_type="application/json", headers=headers)
+
+
 @app.post("/eosdash/admin")
 def post_eosdash_admin(request: Request, data: dict):  # type: ignore
     """Provide control data to the Admin page.

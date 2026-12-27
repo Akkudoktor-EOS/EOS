@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612240355558557"
+    "version": "v0.4.2.dev2612270115280647"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1387,6 +1387,95 @@
         }
       }
     },
+    "/v1/config/export": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Get",
+        "description": "Download the current configuration with passwords and tokens masked as ``***``.\n\nThe file has the content of the EOS configuration file. It holds no default values, and no\nvalues that only come from the environment or the command line.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_get_v1_config_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEOS-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config/export/secrets": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Secrets Get",
+        "description": "Download a full backup of the current configuration, with readable passwords and tokens.\n\nLike ``GET /v1/config/export``, but the secrets are not masked. The answer is 403 if the\nenvironment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``false``.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_secrets_get_v1_config_export_secrets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEOS-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config/restore": {
+      "put": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Restore Put",
+        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value.\n\nThe answer is 400 if the file is no EOS configuration or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The passwords and tokens that have to be entered again.",
+        "operationId": "fastapi_config_restore_put_v1_config_restore_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Data",
+                "description": "Content of an exported configuration or its file."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRestoreResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/config/file": {
       "put": {
         "tags": [
@@ -1441,7 +1530,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SettingsEOS"
+                "$ref": "#/components/schemas/SettingsEOS-Input"
               }
             }
           },
@@ -7201,6 +7290,29 @@
         ],
         "title": "ConfigReadiness",
         "description": "What EOS still needs before it can predict and optimize."
+      },
+      "ConfigRestoreResult": {
+        "properties": {
+          "missing_secrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Secrets",
+            "description": "Paths of the passwords and tokens that were masked in the file and have no current value. They have to be entered again.",
+            "examples": [
+              [
+                "adapter/mqtt/password"
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing_secrets"
+        ],
+        "title": "ConfigRestoreResult",
+        "description": "Result of restoring the configuration from a file."
       },
       "ConfigSaveMode": {
         "type": "string",
@@ -20726,7 +20838,7 @@
         "title": "ServerCommonSettings",
         "description": "Server Configuration."
       },
-      "SettingsEOS": {
+      "SettingsEOS-Input": {
         "properties": {
           "general": {
             "anyOf": [
@@ -20941,6 +21053,245 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/AdapterCommonSettings-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Adapter Settings"
+          },
+          "eosdash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EOSdashCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EOS-Dash Settings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SettingsEOS",
+        "description": "Settings for all EOS.\n\nOnly used to update the configuration with specific settings."
+      },
+      "SettingsEOS-Output": {
+        "properties": {
+          "general": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeneralSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "General Settings"
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CacheCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cache Settings"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Database Settings"
+          },
+          "ems": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnergyManagementCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Energy Management Settings"
+          },
+          "logging": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoggingCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Logging Settings"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DevicesCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Devices Settings"
+          },
+          "thermal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThermalCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional thermal planning settings; disabled by default."
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Measurement Settings"
+          },
+          "optimization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optimization Settings"
+          },
+          "prediction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prediction Settings"
+          },
+          "presence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresenceCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional learned presence prediction settings"
+          },
+          "elecfee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElecFeeCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Electricity Fee Settings"
+          },
+          "elecprice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElecPriceCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Electricity Price Settings"
+          },
+          "feedintariff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedInTariffCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Feed In Tariff Settings"
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Load Settings"
+          },
+          "pvforecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PVForecastCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PV Forecast Settings"
+          },
+          "weather": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeatherCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Weather Settings"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServerCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Server Settings"
+          },
+          "utils": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtilsCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Utilities Settings"
+          },
+          "adapter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdapterCommonSettings-Output"
               },
               {
                 "type": "null"

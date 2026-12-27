@@ -1,5 +1,6 @@
 """Configuration response redaction and safe write-back through the in-process API."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from akkudoktoreos.server.rest.secrets import (
     is_masked,
     mask_value,
     redact,
+    restore_masked,
     strip_masked,
 )
 
@@ -162,3 +164,117 @@ class TestConfigSecretResponses:
         assert response.status_code == 400
         assert rejected not in response.text
         assert config.elecprice.tibber.access_token == TIBBER_TOKEN
+
+
+class TestConfigFile:
+    """Download the configuration and restore it from the file."""
+
+    MQTT_PASSWORD = "example-mqtt-credential"
+
+    @pytest.fixture
+    def client(self, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+        monkeypatch.delenv("EOS_CONFIG_EXPORT_SECRETS", raising=False)
+        monkeypatch.setenv("EOS_ELECPRICE__TIBBER__ACCESS_TOKEN", TIBBER_TOKEN)
+        config_eos.reset_settings()
+        config_eos.merge_settings_from_dict(
+            {
+                "adapter": {"mqtt": {"password": self.MQTT_PASSWORD}},
+                "prediction": {"hours": 30},
+            }
+        )
+        return TestClient(app)
+
+    @pytest.mark.parametrize(
+        ("path", "password", "name"),
+        [("export", MASK, "eos_config_2"), ("export/secrets", MQTT_PASSWORD, "with-passwords")],
+    )
+    def test_export(self, client: TestClient, path: str, password: str, name: str) -> None:
+        """Only the full backup holds secrets, and neither holds one of the environment."""
+        response = client.get(f"{CONFIG}/{path}")
+        assert response.status_code == 200
+        assert response.json()["adapter"]["mqtt"]["password"] == password
+        assert TIBBER_TOKEN not in response.text
+        assert name in response.headers["Content-Disposition"]
+        assert response.headers["Cache-Control"] == "no-store"
+
+    def test_export_of_secrets_switched_off(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", "False")
+        response = client.get(f"{CONFIG}/export/secrets")
+        assert response.status_code == 403
+        assert self.MQTT_PASSWORD not in response.text
+        assert client.get(f"{CONFIG}/export").status_code == 200
+
+    @pytest.mark.parametrize("path", ["export", "export/secrets"])
+    def test_restore_replaces(self, client: TestClient, config_eos: ConfigEOS, path: str) -> None:
+        """A later change is gone, the secrets are the former ones and keep their source."""
+        content = client.get(f"{CONFIG}/{path}").json()
+        config_eos.merge_settings_from_dict(
+            {
+                "prediction": {"hours": 40, "historic_hours": 100},
+                "devices": {"batteries": {"later": {"device_id": "later"}}},
+            }
+        )
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert (response.status_code, response.json()) == (200, {"missing_secrets": []})
+        assert config_eos.prediction.hours == 30
+        assert config_eos.prediction.historic_hours != 100
+        assert not config_eos.devices.batteries
+        assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+        assert config_eos.elecprice.tibber.access_token == TIBBER_TOKEN
+        assert TIBBER_TOKEN not in config_eos.to_config_json()
+
+    def test_restore_on_another_system(self, client: TestClient, config_eos: ConfigEOS) -> None:
+        """A masked secret without a current value is named and never set to the mask."""
+        masked = client.get(f"{CONFIG}/export").json()
+        full = client.get(f"{CONFIG}/export/secrets").json()
+        config_eos.reset_settings()
+
+        response = client.put(f"{CONFIG}/restore", json=masked)
+        assert response.json() == {"missing_secrets": ["adapter/mqtt/password"]}
+        assert not config_eos.adapter.mqtt.password
+
+        assert client.put(f"{CONFIG}/restore", json=full).json() == {"missing_secrets": []}
+        assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    def test_restore_of_the_whole_configuration(
+        self, client: TestClient, config_eos: ConfigEOS
+    ) -> None:
+        """A file of the former export holds the default and computed values, too."""
+        content = client.get(CONFIG).json()
+        config_eos.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert client.put(f"{CONFIG}/restore", json=content).status_code == 200
+        assert config_eos.prediction.hours == 30
+        assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    @pytest.mark.parametrize(
+        ("content", "status", "detail"),
+        [
+            ({"records": []}, 400, "not an EOS configuration"),
+            ({}, 400, "not an EOS configuration"),
+            (
+                {"prediction": {"hours": "abc"}, "adapter": {"mqtt": {"password": MASK}}},
+                400,
+                "hours",
+            ),
+            ([], 422, ""),
+        ],
+    )
+    def test_restore_refused(
+        self, client: TestClient, config_eos: ConfigEOS, content: object, status: int, detail: str
+    ) -> None:
+        """Nothing changes, and the answer does not show a secret."""
+        before = config_eos.to_config_json()
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.status_code == status
+        assert detail in response.json()["detail"]
+        assert self.MQTT_PASSWORD not in response.text
+        assert json.loads(config_eos.to_config_json()) == json.loads(before)
+
+    def test_masked_dsn_of_another_database(self) -> None:
+        """The current password belongs to the current database only."""
+        current = {"dsn": "postgresql://eos:fake@db/eos"}
+        same, other = "postgresql://eos:***@db/eos", "postgresql://eos:***@other/eos"
+        assert restore_masked({"dsn": same}, current, []) == (current, [])
+        assert restore_masked({"dsn": other}, current, []) == ({}, ["dsn"])

@@ -2,9 +2,13 @@
 
 The configuration holds credentials such as access tokens and API keys of forecast and
 price providers or a Home Assistant long-lived token. The REST API has no
-authentication, so it must never hand them out: every configuration response is
+authentication, so it must not hand them out: every configuration response is
 redacted, and a masked value that comes back (EOSdash export/import, a client that
 writes back what it read) leaves the stored secret unchanged.
+
+The only exception is the full backup, ``GET /v1/config/export/secrets``. The environment
+variable ``EOS_CONFIG_EXPORT_SECRETS`` switches it off. It is no configuration setting: a
+client could switch it on again.
 
 Secrets are set through environment variables, the configuration file or a PUT with
 the real value.
@@ -12,10 +16,14 @@ the real value.
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any
 
 MASK = "***"
+
+# Environment variable that switches off the export of the configuration with secrets
+EXPORT_SECRETS_ENV = "EOS_CONFIG_EXPORT_SECRETS"
 
 _SECRET_NAMES = {
     "token",
@@ -95,3 +103,53 @@ def strip_masked(obj: Any) -> Any:
     if isinstance(obj, list):
         return [strip_masked(item) for item in obj]
     return obj
+
+
+def restore_masked(
+    obj: dict[str, Any],
+    current: dict[str, Any],
+    unsaved: list[dict[str, Any]],
+    path: str = "",
+) -> tuple[dict[str, Any], list[str]]:
+    """Replace the masked secrets of a configuration to restore by the current ones.
+
+    Args:
+        obj: The configuration to restore, not changed.
+        current: The current configuration with its secrets, at the same level.
+        unsaved: The settings of the sources that are not saved to the configuration file, e.g.
+            the environment, at the same level. A secret that comes from there is left out, so
+            that the source keeps supplying it.
+        path: The path of the level, for the result.
+
+    Returns:
+        The configuration without masked values, and the paths of the secrets that have no
+        current value.
+    """
+    result: dict[str, Any] = {}
+    missing: list[str] = []
+    for key, value in obj.items():
+        key_path = f"{path}/{key}" if path else key
+        if is_secret_key(key) and is_masked(key, value):
+            secret = current.get(key)
+            if not secret or mask_value(key, secret) != value:
+                missing.append(key_path)
+            elif all(source.get(key) != secret for source in unsaved):
+                result[key] = secret
+        elif isinstance(value, dict):
+            member = current.get(key)
+            result[key], missing_below = restore_masked(
+                value,
+                member if isinstance(member, dict) else {},
+                [below for source in unsaved if isinstance(below := source.get(key), dict)],
+                key_path,
+            )
+            missing += missing_below
+        else:
+            result[key] = strip_masked(value)
+    return result, missing
+
+
+def export_secrets_enabled() -> bool:
+    """True unless the environment switches off the export of the configuration with secrets."""
+    value = os.environ.get(EXPORT_SECRETS_ENV, "").strip().lower()
+    return value not in {"0", "false", "no", "off"}
