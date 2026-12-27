@@ -1,6 +1,6 @@
 default_stages: [pre-commit]
-# Exclude some file types from automatic code style
-exclude: \.(json|csv)$
+# Exclude some file types and the third-party files of EOSdash from automatic code style
+exclude: \.(json|csv)$|^src/akkudoktoreos/server/dash/assets/vendor/
 repos:
   # --- Basic sanity checks ---
   - repo: https://github.com/pre-commit/pre-commit-hooks

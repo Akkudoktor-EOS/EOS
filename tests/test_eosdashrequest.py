@@ -9,11 +9,12 @@ from unittest.mock import patch
 import pytest
 import requests
 from bs4 import BeautifulSoup
-from fasthtml.common import to_xml
+from fasthtml.common import Script, to_xml
 from starlette.testclient import TestClient
 
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.dash import admin, configuration, context
+from akkudoktoreos.server.dash.localassets import localize_headers
 
 INGRESS = "/api/hassio_ingress/visitor"
 
@@ -207,6 +208,26 @@ class TestAssets:
         response = client.get("/eosdash/assets/logo.png")
         assert response.status_code == 200
         assert response.content.startswith(b"\x89PNG")
+
+    def test_page_loads_nothing_from_other_servers(self, client: TestClient) -> None:
+        """EOSdash works without internet, and no third party learns who opens it."""
+        page = client.get("/", headers={"X-Ingress-Path": INGRESS})
+        elements = BeautifulSoup(page.text, "html.parser").select(
+            "script[src], link[rel=stylesheet]"
+        )
+        urls = [str(element.get("src") or element.get("href")) for element in elements]
+        assert any("htmx" in url for url in urls)
+        assert "eosdash.css" in urls[-1]  # the utility classes win over the other styles
+        for url in urls:
+            assert url.startswith(f"{INGRESS}/eosdash/")
+            response = client.get(url.removeprefix(INGRESS))
+            assert response.status_code == 200, url
+            assert "immutable" in response.headers["cache-control"]
+
+    def test_unknown_external_link_is_refused(self) -> None:
+        """An update of MonsterUI with new links must not bring external requests back."""
+        with pytest.raises(ValueError, match="https://cdn.example/new.js"):
+            localize_headers([Script(src="https://cdn.example/new.js")])
 
     @pytest.mark.parametrize("ingress", ["", INGRESS])
     def test_bokehjs_is_a_file_that_browsers_keep(self, client: TestClient, ingress: str) -> None:

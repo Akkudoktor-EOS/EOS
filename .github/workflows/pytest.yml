@@ -199,6 +199,12 @@ jobs:
         run: |
           uv run python scripts/check_test_budget.py --base HEAD^1
 
+      - name: Check the scripts and stylesheets of EOSdash
+        # The stylesheets have only the classes that the code uses, so a new class changes them.
+        if: ${{ !cancelled() }}
+        run: |
+          uv run python scripts/update_dash_assets.py --check
+
       - name: Install Chromium with its system libraries
         if: ${{ !cancelled() }}
         run: |

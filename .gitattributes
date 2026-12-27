@@ -8,3 +8,7 @@
 # `goto` unreliably in batch files with LF line endings.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Third-party files of EOSdash and its built stylesheets, see scripts/update_dash_assets.py.
+# Unchanged bytes, as the script compares them.
+src/akkudoktoreos/server/dash/assets/vendor/** -text linguist-vendored

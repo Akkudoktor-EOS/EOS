@@ -321,6 +321,20 @@ format (feat|fix|chore|docs|refactor|test)/[a-z0-9._-]+, e.g:
 
 Use your fovourite editor or IDE to edit the sources.
 
+##### Styles of EOSdash
+
+EOSdash serves its scripts and stylesheets itself, from `src/akkudoktoreos/server/dash/assets/vendor`.
+The stylesheets have only the Tailwind and daisyUI classes that the code uses. After you use a new
+class in EOSdash, or update MonsterUI, build them again and commit the result:
+
+```bash
+make dash-assets
+```
+
+CI fails if you forget it. If two branches change the stylesheets, do not merge them by hand, run the
+command again. Tailwind finds a class only if its complete name is in the code, so write
+`"text-red" if error else "text-green"` instead of `f"text-{color}"`.
+
 #### Step 4.3 - Check the source code for correct format
 
 ```{eval-rst}

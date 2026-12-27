@@ -42,6 +42,7 @@ for resource in (
     "data/cec_modules.csv",
     "data/regular_grid_interpolator.pkl",
     "server/dash/assets/favicon/favicon.ico",
+    "server/dash/assets/vendor/eosdash.css",
 ):
     if not package.joinpath(resource).is_file():
         raise FileNotFoundError(f"Installed wheel is missing {resource}")

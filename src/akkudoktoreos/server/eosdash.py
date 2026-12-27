@@ -55,6 +55,7 @@ from akkudoktoreos.server.dash.context import (
     safe_asset_path,
 )
 from akkudoktoreos.server.dash.footer import Footer
+from akkudoktoreos.server.dash.localassets import localize_headers
 from akkudoktoreos.server.dash.plan import Plan
 from akkudoktoreos.server.dash.prediction import Prediction
 from akkudoktoreos.server.dash.profile import Profile
@@ -233,7 +234,7 @@ if not favicon_filepath.exists():
 
 
 # Add Bokeh headers
-# Get frankenui and tailwind headers via CDN using Theme.green.headers()
+# Get frankenui and highlight.js headers using Theme.green.headers(), see localize_headers() below
 hdrs = (
     BokehJS(),
     Theme.green.headers(highlightjs=True),
@@ -328,6 +329,7 @@ app: FastHTML = FastHTML(
     # htmx 2: the wizard passes its step to the configuration cards through inherited hx-vals,
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
+    surreal=False,  # EOSdash does not use the scripts Surreal and CSS Scope Inline
     middleware=[
         # A low level: the Config page is over 1 MB of repetitive HTML, and EOSdash also runs on
         # small computers
@@ -337,6 +339,12 @@ app: FastHTML = FastHTML(
     ],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
+# In place, as the error pages of FastHTML share the list
+app.hdrs[:] = localize_headers(app.hdrs)
+
+
+# Response headers of a file whose link changes with its content
+KEEP_IN_BROWSER = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 
 def eos_server() -> tuple[str, int]:
@@ -737,17 +745,18 @@ def get_eosdash_bokehjs(filename: str) -> Response:
     return FileResponse(
         path=BOKEHJS_FILEPATH,
         media_type="text/javascript",
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers=KEEP_IN_BROWSER,
     )
 
 
 @app.get("/eosdash/assets/{filepath:path}")
-def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
+def get_eosdash_assets(request: Request, filepath: str, v: str = ""):  # type: ignore
     """Serve static assets for EOSdash safely.
 
     Args:
         request (Request): The incoming FastHTML request.
         filepath (str): Relative path of the asset under dash/assets/.
+        v (str): Hash of the content, if the link has one. Then browsers may keep the file.
 
     Returns:
         FileResponse: The requested asset file if it exists.
@@ -764,7 +773,7 @@ def get_eosdash_assets(request: Request, filepath: str):  # type: ignore
     if not asset_filepath.exists() or not asset_filepath.is_file():
         return JSONResponse({"error": "File not found"}, status_code=404)
 
-    return FileResponse(path=asset_filepath)
+    return FileResponse(path=asset_filepath, headers=KEEP_IN_BROWSER if v else None)
 
 
 # ----------------------

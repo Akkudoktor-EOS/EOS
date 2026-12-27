@@ -32,8 +32,6 @@ pytestmark = pytest.mark.browser
 
 # Console messages that are known and not caused by the page under test.
 KNOWN_CONSOLE_NOISE = (
-    # Tailwind is loaded from its CDN.
-    "cdn.tailwindcss.com should not be used in production",
     # The configuration cards include the search box of the Config page in their requests.
     # The setup wizard shows the cards without that box, so htmx reports that it is missing.
     'The selector "#config-search" on hx-include returned no matches',
@@ -217,13 +215,21 @@ class TestEOSdashInBrowser:
 
     @pytest.mark.parametrize("dash", ["light", "dark"], indirect=True)
     def test_every_tab_renders_without_errors(self, dash: DashPage) -> None:
-        """Every menu tab loads successfully and renders content without JavaScript errors."""
+        """Every menu tab renders content without JavaScript errors and without the internet."""
         paths = dash.tab_paths()
         assert paths
+        external: list[str] = []
+        local = (dash.base_url, "data:", "blob:")
+        dash.page.on(
+            "request",
+            lambda request: None if request.url.startswith(local) else external.append(request.url),
+        )
+        dash.open()
         for path in paths:
             status = dash.open_tab(path)
             assert status == 200, f"{path}: HTTP {status}"
             assert dash.page_content().strip(), f"{path}: no content rendered"
+        assert external == []
         assert dash.errors == []
 
     def test_setup_wizard_stays_on_step_after_config_update(self, dash: DashPage) -> None:

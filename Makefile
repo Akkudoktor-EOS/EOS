@@ -32,6 +32,7 @@ help:
 	@echo "  docs          - Generate HTML documentation (in build/docs/html/)."
 	@echo "  read-docs     - Read HTML documentation in your browser."
 	@echo "  gen-docs      - Generate openapi.json and docs/_generated/*."
+	@echo "  dash-assets   - Download the scripts of EOSdash and build its stylesheets."
 	@echo "  clean-docs    - Remove generated documentation."
 	@echo "  run           - Run EOS production server in virtual environment."
 	@echo "  run-dev       - Run EOS development server in virtual environment (automatically reloads)."
@@ -158,6 +159,10 @@ test-browser:
 	@echo "Running EOSdash browser tests..."
 	$(UV) run --extra dev playwright install chromium
 	$(UV) run --extra dev pytest --browser-test -m browser -vs
+
+# Target to update the third-party scripts and the stylesheets that EOSdash serves.
+dash-assets:
+	$(UV) run python scripts/update_dash_assets.py
 
 # Target to run tests including the system tests.
 test-system:
