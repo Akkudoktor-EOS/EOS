@@ -2120,7 +2120,7 @@ class DataImportMixin(StartMixin):
         if interval is None:
             interval = to_duration("1 hour")
         seconds = interval.total_seconds()
-        if seconds <= 0 or seconds % 1 or 3600 % seconds:
+        if seconds < 1 or seconds % 1 or 3600 % seconds:
             error_msg = f"Interval {seconds:g} seconds does not fit into hour in whole seconds."
             logger.error(error_msg)
             raise NotImplementedError(error_msg)
