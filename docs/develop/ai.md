@@ -165,6 +165,12 @@ and outlives the session, so a later session can pick up the plan. The task plan
 self-review checks the change against, unless the commits reference a GitHub issue: then the issue
 is the spec.
 
+### Independent reviewer
+
+Before the self-review of a code change, a second agent looks for bugs. It has a fresh context and
+gets only the diff and the base branch. The first agent fixes the bugs that are proven and starts a
+new reviewer, until a round finds none. After three rounds with new bugs it stops and asks you.
+
 ### Self-review
 
 When the task is done, the agent reviews its own change with the `code-review` engineering skill
