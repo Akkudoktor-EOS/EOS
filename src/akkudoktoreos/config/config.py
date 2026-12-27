@@ -1133,9 +1133,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     current = current[part]
                 current[parts[-1]] = value
 
+            # Only the name of the started module counts, its directory may be called anything
+            is_eosdash = Path(sys.argv[0]).stem == "eosdash"
+
             # Server host
             if args.host is not None:
-                if "dash" in sys.argv[0]:
+                if is_eosdash:
                     # Config is read from EOSdash
                     set_nested(settings, "server.eosdash_host", args.host)
                     logger.debug(f"CLI arg: server.eosdash_host set to {args.host}")
@@ -1145,7 +1148,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             # Server port
             if args.port is not None:
-                if "dash" in sys.argv[0]:
+                if is_eosdash:
                     # Config is read from EOSdash
                     set_nested(settings, "server.eosdash_port", args.port)
                     logger.debug(f"CLI arg: server.eosdash_port set to {args.port}")
