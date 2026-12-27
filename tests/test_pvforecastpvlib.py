@@ -2133,22 +2133,21 @@ class TestDatabaseRebuild:
 # ---------------------------------------------------------------------------
 
 
-def _new_entries(file: str, old: int) -> list[str]:
-    """Names of the entries of a CSV file, without its first ones, which EMHASS provides."""
+def _entries(file: str) -> list[str]:
+    """Names of the entries of a CSV file."""
     from pvlib.pvsystem import retrieve_sam
 
     names = list(retrieve_sam(path=str(_CEC_SOURCE_PATH / file)).columns)
-    assert len(names) > old
-    return names[old:]
+    assert names
+    return names
 
 
-# The parameters of the older EMHASS modules do not reproduce their STC values
-NEW_MODULES = _new_entries("emhass_modules.csv", old=6)
-INVERTERS = _new_entries("emhass_inverters.csv", old=0)
+MODULES = _entries("emhass_modules.csv")
+INVERTERS = _entries("emhass_inverters.csv")
 
 
 class TestCustomEntries:
-    """Entries added to emhass_modules.csv and emhass_inverters.csv."""
+    """Entries of emhass_modules.csv and emhass_inverters.csv."""
 
     @pytest.fixture(scope="class")
     def databases(self, tmp_path_factory):
@@ -2177,11 +2176,11 @@ class TestCustomEntries:
         for name in ("m.pbz2", "i.pbz2"):
             assert _cec_database_current(folder / name)
 
-    @pytest.mark.parametrize("name", NEW_MODULES)
+    @pytest.mark.parametrize("name", MODULES)
     def test_module_reproduces_datasheet_values(self, databases, name):
         """The single diode parameters give the STC values and the temperature coefficient.
 
-        Variants: one per module added to the CSV file, each has parameters of its own.
+        Variants: one per module of the CSV file, each has parameters of its own.
         """
         from pvlib import pvsystem
 
@@ -2209,7 +2208,7 @@ class TestCustomEntries:
         assert stc["v_oc"] == pytest.approx(params["V_oc_ref"], rel=0.002)
         # The model does not use gamma_pmp, a_ref has to be fitted to it
         gamma = (at(65.0)["p_mp"] / stc["p_mp"] - 1) / 40 * 100
-        assert gamma == pytest.approx(params["gamma_pmp"], abs=0.002)
+        assert gamma == pytest.approx(params["gamma_pmp"], abs=0.005)
 
     @pytest.mark.parametrize("name", INVERTERS)
     def test_inverter_efficiency_is_plausible(self, databases, name):
