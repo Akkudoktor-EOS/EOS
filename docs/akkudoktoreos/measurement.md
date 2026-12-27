@@ -34,6 +34,9 @@ A dictionary with the following structure:
 }
 ```
 
+A `null` is skipped: the other values are stored and an already stored value stays. A request with only
+`null` is rejected.
+
 ### 2. DateTimeDataFrame
 
 A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a
