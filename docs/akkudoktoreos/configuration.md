@@ -97,8 +97,8 @@ the file does not hold.
 :class: warning
 The REST server has no authentication. With `EOS_CONFIG_EXPORT_SECRETS=true`, everyone who can reach
 EOS or EOSdash can download your passwords. An encrypted backup does not prevent that: who requests it
-chooses its password. Without HTTPS, the passwords are also sent
-unencrypted over the network. Set the variable only for the backup, or if nobody else can reach EOS.
+chooses its password. Without HTTPS, the passwords are also sent unencrypted over the network. Set the
+variable only for the backup, or if nobody else can reach EOS.
 :::
 
 ## Configuration Sources and Priorities

@@ -379,6 +379,8 @@ class TestConfigFile:
         assert response.status_code == status
         assert requested == ([] if sent is None else [sent])
         assert ("Content-Disposition" in response.headers) == (status == 200)
+        if sent is not None:
+            assert response.headers["Cache-Control"] == "no-store"
 
     def test_restore_sends_the_password(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """EOS gets the password with an encrypted backup. The page does not show it."""

@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612271352526521"
+    "version": "v0.4.2.dev2612271331079672"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1470,7 +1470,7 @@
           "config"
         ],
         "summary": "Fastapi Config Restore Put",
-        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``.\n\nFor an encrypted backup, add its password to the content of the file as the field ``password``.\n\nThe answer is 400 if the password is missing or wrong, if the file holds no setting of EOS or holds an invalid value. The\nconfiguration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The values that have to be entered again, and the backup.",
+        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``.\n\nFor an encrypted backup, add its password to the content of the file as the field ``password``.\n\nThe answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or\nan invalid value. The configuration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The values that have to be entered again, and the backup.",
         "operationId": "fastapi_config_restore_put_v1_config_restore_put",
         "requestBody": {
           "content": {

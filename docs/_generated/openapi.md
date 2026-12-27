@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612271352526521`
+**Version**: `v0.4.2.dev2612271331079672`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -767,8 +767,8 @@ for ``PUT /v1/config/revert``.
 
 For an encrypted backup, add its password to the content of the file as the field ``password``.
 
-The answer is 400 if the password is missing or wrong, if the file holds no setting of EOS or holds an invalid value. The
-configuration then stays as it is.
+The answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or
+an invalid value. The configuration then stays as it is.
 
 Returns:
     result (ConfigRestoreResult): The values that have to be entered again, and the backup.

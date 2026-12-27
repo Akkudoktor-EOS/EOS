@@ -6,9 +6,10 @@ authentication, so it must not hand them out: every configuration response is
 redacted, and a masked value that comes back (EOSdash export/import, a client that
 writes back what it read) leaves the stored secret unchanged.
 
-The only exception is the full backup, ``GET /v1/config/export/secrets``. It is off unless the
-environment variable ``EOS_CONFIG_EXPORT_SECRETS`` switches it on. That is no configuration setting:
-a client could change it.
+The only exception is the full backup, ``/v1/config/export/secrets`` (GET readable, POST encrypted
+with a password of the client). It is off unless the environment variable
+``EOS_CONFIG_EXPORT_SECRETS`` switches it on. That is no configuration setting: a client could change
+it.
 
 Secrets are set through environment variables, the configuration file or a PUT with
 the real value.
