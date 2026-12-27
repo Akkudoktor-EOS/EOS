@@ -123,6 +123,19 @@ FILES = {
         f"{JSDELIVR}/npm/franken-ui@2.0.0/LICENSE.md",
         "ab0beb920fcac7e620a5a84a05b07b5b03e2e5b5777f11fb9afe94737a8941a7",
     ),
+    # Franken UI bundles the next three
+    "license-lit.txt": Download(
+        f"{JSDELIVR}/npm/lit@3.1.4/LICENSE",
+        "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1",
+    ),
+    "license-lucide.txt": Download(
+        f"{JSDELIVR}/npm/lucide@0.468.0/LICENSE",
+        "1e7290b35280a048667bbf0ebabac1c7fd52a75300e8b2946ac165715997f2bc",
+    ),
+    "license-uikit.txt": Download(
+        f"{JSDELIVR}/npm/uikit@3.22.2/LICENSE.md",
+        "1aad791f51d28f466734553711181c9f676877a1899a760ac07171718213cee2",
+    ),
     "license-highlight.txt": Download(
         f"{HIGHLIGHT}/LICENSE",
         "5f289f36595e0ef6c53d9f4b4e51d7cc1efc5e2b3ba6130a875d177c54789eaf",

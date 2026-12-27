@@ -32,6 +32,9 @@ licenses:
 - htmx, licensed under the Zero-Clause BSD License, see https://htmx.org/
 - fasthtml-js, licensed under the Apache License 2.0, see https://github.com/AnswerDotAI/fasthtml-js
 - Franken UI, licensed under the MIT License, see https://franken-ui.dev/
+- Lit (part of Franken UI), licensed under the BSD 3-Clause License, see https://lit.dev/
+- Lucide (part of Franken UI), licensed under the ISC License, see https://lucide.dev/
+- UIkit (part of Franken UI), licensed under the MIT License, see https://getuikit.com/
 - Tailwind CSS (generated styles), licensed under the MIT License, see https://tailwindcss.com/
 - daisyUI (part of its styles), licensed under the MIT License, see https://daisyui.com/
 - highlight.js, licensed under the BSD 3-Clause License, see https://highlightjs.org/
