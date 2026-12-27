@@ -1347,7 +1347,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 # already runs without the file, the fallback below stays.
                 raise ValueError(
                     f"Configuration file '{config_file}' could not be loaded: "
-                    f"{cls._config_file_load_error}. The running configuration is kept. "
+                    f"{cls._config_file_load_error.rstrip('.')}. The running configuration is kept. "
                     "Correct the file and reload it (POST /v1/config/reset or restart EOS)."
                 )
             if cls._config_file_load_error is not None:
@@ -2055,7 +2055,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         groups = _add_named_values(settings, backup_settings, effective)
         if _INVERTERS in groups and _has_import_limit(settings):
             groups.add(_IMPORT_LIMIT)  # Not the one of the inverters of the config file
-        self._replace_runtime_settings(settings, groups)
+        file_in_use = ConfigEOS._config_file_in_use
+        # The backup replaces the settings of the file, so an unreadable file must not stop it.
+        ConfigEOS._config_file_in_use = False
+        try:
+            self._replace_runtime_settings(settings, groups)
+        except Exception:
+            ConfigEOS._config_file_in_use = file_in_use
+            raise
 
     @staticmethod
     def _current_file_settings(config_file: Path) -> dict[str, Any]:
