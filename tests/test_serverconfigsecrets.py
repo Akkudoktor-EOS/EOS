@@ -341,8 +341,13 @@ class TestConfigFile:
         response = client.put(f"{CONFIG}/restore", json=content)
         assert response.status_code == 200
         assert response.json()["unknown_settings"] == []
+        assert response.json()["missing_secrets"] == []  # The tokens of VRM are the example values
         assert config_eos.prediction.hours == 30
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+        content["load"]["vrm"]["site_id"] = 4711  # The system of the file uses VRM
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.json()["missing_secrets"] == ["load/vrm/token"]
 
     def test_restore_names_what_it_left_out(self, client: TestClient) -> None:
         """A file of a newer version or with a typo, and one that switches the save off."""

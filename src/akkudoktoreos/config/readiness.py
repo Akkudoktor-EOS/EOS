@@ -168,6 +168,28 @@ def config_value(config: ConfigDict, name: str, default: Any = None) -> Any:
     return value
 
 
+def is_unused_example(config: ConfigDict, name: str) -> bool:
+    """Whether a masked secret of a configuration can only be the example value.
+
+    The mask hides whether it is one. It is if the settings next to it still are examples: a real
+    token does not work with the example of the site. A configuration without these settings, e.g.
+    an exported one that leaves out the defaults, holds no example.
+
+    Args:
+        config: The configuration, with masked secrets.
+        name: Dotted name of the secret, e.g. ``load.vrm.token``.
+    """
+    if name not in PLACEHOLDERS:
+        return False
+    section = name.rpartition(".")[0]
+    others = [
+        other for other in PLACEHOLDERS if other != name and other.rpartition(".")[0] == section
+    ]
+    return bool(others) and all(
+        config_value(config, other) == PLACEHOLDERS[other] for other in others
+    )
+
+
 def _is_empty(value: Any) -> bool:
     """Whether a configuration value is not set."""
     if isinstance(value, str):

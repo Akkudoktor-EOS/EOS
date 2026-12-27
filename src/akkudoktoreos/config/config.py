@@ -66,6 +66,7 @@ from akkudoktoreos.config.configmigrate import (
     unknown_settings,
     write_config_file,
 )
+from akkudoktoreos.config.readiness import is_unused_example
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
 from akkudoktoreos.core.coreabc import SingletonMixin
 from akkudoktoreos.core.database import DatabaseCommonSettings
@@ -450,7 +451,8 @@ class RestoreResult(NamedTuple):
 
     Attributes:
         missing_secrets (list[str]): The paths of the masked secrets without a current value, e.g.
-            ``"adapter/mqtt/password"``. They are not set.
+            ``"adapter/mqtt/password"``. They are not set. Not the example values of settings that
+            the file does not use.
         unknown_settings (list[str]): The paths that are no settings of this version. They are left
             out. Not those within a device, see `unknown_settings`.
         backup_id (Optional[str]): The ID of the backup of the configuration before, None if there
@@ -2081,6 +2083,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             raise ValueError("Configuration file path unknown.")
         unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
         settings, missing = restore_masked(data, self._settings_data(), unsaved)
+        missing = [path for path in missing if not is_unused_example(data, path.replace("/", "."))]
         restored, groups = self._settings_to_restore(settings, config_file_path)
         unknown = unknown_settings(settings)  # Before the setup migrates the configuration file
         load_error = ConfigEOS._config_file_load_error
