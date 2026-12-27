@@ -1242,8 +1242,8 @@ class TestDataSequence:
         assert pd.isna(values_keep[1])
 
     @pytest.mark.parametrize("dropna", [True, False])
-    async def test_key_to_lists_resolves_attribute_once_per_in_range_record(self, sequence, dropna):
-        """`key_to_lists` must resolve each key once per in-range record and skip out-of-range."""
+    async def test_key_to_lists_resolves_the_key_once(self, sequence, dropna):
+        """`key_to_lists` must resolve the key once per call and skip out-of-range records."""
         from unittest.mock import patch
 
         t_before = to_datetime("2023-11-04T00:00:00Z", in_timezone="UTC")
@@ -1275,8 +1275,8 @@ class TestDataSequence:
                 "temp", start_datetime=t_start, end_datetime=t_end, dropna=dropna
             )
 
-        # 1 call from _validate_key + 1 call for the single in-range unset record (t_unset).
-        assert spy.call_count == 2
+        # Only the call from _validate_key, none for the record without the key (t_unset).
+        assert spy.call_count == 1
         if dropna:
             assert dates == [t_start]
             assert values == [21.5]
