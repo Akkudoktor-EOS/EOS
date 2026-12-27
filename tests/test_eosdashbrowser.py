@@ -439,7 +439,9 @@ class TestPredictionDetailsInBrowser:
             page.goto(self.URL)
             assert sent == []
             for count, (_, _, text) in enumerate(answers, start=1):
-                page.locator("summary").click()
+                # The request replaces the text of the answer before, which may be the same
+                with page.expect_request("**/eosdash/prediction/details**"):
+                    page.locator("summary").click()
                 page.locator("#prediction-details", has_text=text).wait_for()
                 assert len(sent) == count
                 page.locator("summary").click()
