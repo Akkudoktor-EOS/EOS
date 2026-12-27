@@ -66,8 +66,8 @@ A dictionary with the following structure:
     {
         "start_datetime": "2024-01-01 00:00:00",
         "interval": "1 hour",
-        "<prediction key>": [value, value, ...],
-        "<prediction key>": [value, value, ...],
+        "<prediction key 1>": [value, value, ...],
+        "<prediction key 2>": [value, value, ...],
         ...
     }
 ```
@@ -94,8 +94,14 @@ The values of one or more `prediction key`s by time:
 ```json
 {
   "data": {
-    "2024-01-01T00:00:00+01:00": {"<prediction key>": 1, "<prediction key>": 10},
-    "2024-01-01T01:00:00+01:00": {"<prediction key>": 2, "<prediction key>": 20}
+    "2024-01-01T00:00:00+01:00": {
+      "<prediction key 1>": 1,
+      "<prediction key 2>": 10
+    },
+    "2024-01-01T01:00:00+01:00": {
+      "<prediction key 1>": 2,
+      "<prediction key 2>": 20
+    }
   }
 }
 ```

@@ -30,8 +30,8 @@ seconds, and divide an hour evenly, e.g. `15 minutes` or `20 seconds`, but not `
 {
     "start_datetime": "2024-01-01 00:00:00",
     "interval": "1 hour",
-    "<measurement key>": [value, value, ...],
-    "<measurement key>": [value, value, ...],
+    "<measurement key 1>": [value, value, ...],
+    "<measurement key 2>": [value, value, ...],
     ...
 }
 ```
@@ -46,8 +46,14 @@ The values of one or more `measurement key`s by time:
 ```json
 {
   "data": {
-    "2024-01-01T00:00:00+01:00": {"<measurement key>": 1, "<measurement key>": 10},
-    "2024-01-01T01:00:00+01:00": {"<measurement key>": 2, "<measurement key>": 20}
+    "2024-01-01T00:00:00+01:00": {
+      "<measurement key 1>": 1,
+      "<measurement key 2>": 10
+    },
+    "2024-01-01T01:00:00+01:00": {
+      "<measurement key 1>": 2,
+      "<measurement key 2>": 20
+    }
   }
 }
 ```
@@ -81,11 +87,13 @@ parameter `key`:
 
 `dtype` and `tz` are optional and do not change the stored values.
 
-Here, a `null` **removes** the stored value of that time. pandas writes missing values as `null`, `dropna()`
-leaves them out. To create it from a pandas series with a `DatetimeIndex`:
+Here, a `null` **removes** the stored value of that time. pandas writes missing values and infinities as
+`null`. To leave them out, replace infinities with `NaN` and use `dropna()`. To create it from a pandas
+series with a `DatetimeIndex`:
 
 ```python
-data = series.dropna().to_json(orient="index", date_format="iso")
+series = series.replace([float("inf"), float("-inf")], float("nan")).dropna()
+data = series.to_json(orient="index", date_format="iso")
 body = '{"data": ' + data + "}"
 ```
 
