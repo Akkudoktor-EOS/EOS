@@ -153,6 +153,12 @@ configuration. `PUT /v1/config` and `POST /v1/config/reset` answer 400 until the
 Restoring a backup with `PUT /v1/config/revert` still works; EOS then runs without the file, as if it
 could not be loaded at the start.
 
+If you edit the configuration file while EOS runs, EOS keeps your edit: it does not save the
+configuration automatically until the file is loaded, and logs a warning if a setting is not saved
+because of that. `POST /v1/config/reset` or a restart of EOS loads the file and drops the settings
+that are not saved. `PUT /v1/config` loads the file, too, and keeps them. `PUT /v1/config/file`
+replaces the file by the current configuration.
+
 Use the following endpoints to interact with the configuration file:
 
 - `PUT /v1/config/file`: Save the current configuration to the configuration file.
