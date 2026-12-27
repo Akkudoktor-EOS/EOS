@@ -159,7 +159,8 @@ because of that. `POST /v1/config/reset` or a restart of EOS loads the file and 
 that are not saved. `PUT /v1/config` loads the file, too, but keeps all settings changed through the
 REST interface or EOSdash since the last start or reset: they replace your edit of the same setting.
 To be sure that your edit is used, call `POST /v1/config/reset` first. `PUT /v1/config/file` replaces
-the file by the current configuration.
+the file by the current configuration, and `PUT /v1/config/revert` uses the settings of the backup
+instead of your edit.
 
 Use the following endpoints to interact with the configuration file:
 

@@ -1572,6 +1572,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             raise
         ConfigEOS._config_file_in_use = ConfigEOS._file_settings_loaded
         ConfigEOS._config_file_created = None
+        ConfigEOS._config_not_saved = None
         # Lets to_config_json() tell which values changed after the setup
         ConfigEOS._built_settings_data = self._settings_data()
         if ConfigEOS._config_file_content != file_content:
@@ -2472,6 +2473,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         ConfigEOS._config_autosave = config_json
         ConfigEOS._config_file_content = config_json.encode("utf-8")
         ConfigEOS._config_file_created = None
+        ConfigEOS._config_not_saved = None
         logger.info(f"Saved configuration to '{config_file_path}'.")
 
     @staticmethod
@@ -2518,15 +2520,11 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             ConfigEOS._config_file_content is not None
             and config_file_path is not None
             and config_file_path.exists()
-            and (
-                (content := config_file_path.read_bytes())
-                not in (ConfigEOS._config_file_content, ConfigEOS._config_file_created)
-                or not_loaded
-            )
+            and (content := config_file_path.read_bytes())
+            not in (ConfigEOS._config_file_content, ConfigEOS._config_file_created)
             # The same data is no edit, e.g. an editor added a line break at the end.
             and (
-                not_loaded
-                or (data := _file_data(content)) is None
+                (data := _file_data(content)) is None
                 or data != _file_data(ConfigEOS._config_file_content)
             )
         ):
@@ -2540,7 +2538,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 )
             return
         if not_loaded:
-            return
+            if config_file_path is None or not config_file_path.exists():
+                return
+            # The edit that could not be loaded was undone: the file holds the settings in use.
+            ConfigEOS._config_file_load_error = None
         self.to_config_file()
 
     def update(self) -> None:

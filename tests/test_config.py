@@ -1875,6 +1875,7 @@ class TestEditedConfigFile:
         """Settings changed after the refused load are lost at a restart, so the log says so."""
         config, config_file = running_config
         config.autosave()
+        original = config_file.read_bytes()
         config_file.write_bytes(TestUnreadableConfigFile.UNREADABLE)
         with pytest.raises(ValueError, match="could not be loaded"):
             config.merge_settings_from_dict({"prediction": {"hours": 30}})
@@ -1882,6 +1883,21 @@ class TestEditedConfigFile:
         config.set_nested_value("prediction/hours", 36)
         config.autosave()
         assert config_file.read_bytes() == TestUnreadableConfigFile.UNREADABLE
+        assert "is not saved automatically" in caplog.text
+
+        # Undone: saved again, without a copy or a warning. The same edit then warns again.
+        caplog.clear()
+        config_file.write_bytes(original)
+        config.autosave()
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved["prediction"]["hours"] == 36
+        assert "is not saved automatically" not in caplog.text
+        assert not list(config_file.parent.glob("*.unreadable.*"))
+        config.set_nested_value("prediction/hours", 30)
+        config.autosave()
+        config.set_nested_value("prediction/hours", 36)
+        config_file.write_bytes(TestUnreadableConfigFile.UNREADABLE)
+        config.autosave()
         assert "is not saved automatically" in caplog.text
 
     def test_save_replaces_a_file_without_read_permission(
