@@ -1607,7 +1607,7 @@ async def fastapi_measurement_data_put(data: PydanticDateTimeData) -> None:
             title="Measurement data merge failed",
             detail=str(e),
         ) from e
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, NotImplementedError) as e:
         raise EOSProblem(
             status=400,
             title="Measurement data merge failed",
