@@ -25,7 +25,7 @@ dependencies = [
     "fastapi[standard-no-fastapi-cloud-cli]==0.168.4",
     "fastapi_cli==0.0.35",
     "rich-toolkit==0.20.6",
-    "python-fasthtml==0.15.9",
+    "python-fasthtml==0.15.11",
     "MonsterUI==1.0.48",
     "markdown-it-py==4.4.0",
     "mdit-py-plugins==0.8.0",
