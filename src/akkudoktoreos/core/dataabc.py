@@ -2000,7 +2000,7 @@ class DataImportMixin(StartMixin):
         Returns:
             np.ndarray: True for each time of the first occurrence. Only valid within the hour.
         """
-        if np.sign(np.diff(local_index.asi8)).sum() < 0:
+        if np.sign(np.diff(local_index.dropna().asi8)).sum() < 0:
             return cls._is_first_occurrence(local_index[::-1])[::-1]
         is_first = local_index.duplicated(keep="last")
         localized = local_index.tz_localize(

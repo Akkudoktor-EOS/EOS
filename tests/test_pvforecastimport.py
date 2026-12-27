@@ -282,6 +282,13 @@ class TestImportOnAnotherTimeGrid:
         assert {f"{time:%m-%dT%H:%M}": value for time, value in series.items()} == expected
 
     @pytest.mark.asyncio
+    async def test_dataframe_index_with_missing_time(self, provider):
+        """A missing time is an error, also next to 1970-01-01 00:00, which is stored as 0."""
+        frame = pd.DataFrame({self.KEY: [0.0, 1.0]}, index=pd.DatetimeIndex(["1970-01-01", pd.NaT]))
+        with pytest.raises(ValueError, match="Invalid datetime index"):
+            await provider.import_from_dataframe(frame)
+
+    @pytest.mark.asyncio
     async def test_dict_start_without_timezone(self, provider, config_eos):
         """A start as datetime object without a time zone is local time, as a string is."""
         config_eos.merge_settings_from_dict({"general": {"timezone": "Europe/Berlin"}})
