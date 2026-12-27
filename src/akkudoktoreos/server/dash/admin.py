@@ -111,6 +111,7 @@ def restore_config(
                 tr("Can not restore the configuration: {detail}", detail=answer["detail"])
             )
         missing, backup_id = answer["missing_secrets"], answer["backup_id"]
+        unknown, saved = answer["unknown_settings"], answer["saved"]
     except (requests.RequestException, KeyError) as e:
         return failed(tr("Can not restore the configuration: {detail}", detail=e))
 
@@ -135,6 +136,15 @@ def restore_config(
         message += " " + tr(
             "Enter these values again, they are masked in the file: {names}",
             names=", ".join(missing),
+        )
+    if unknown:
+        message += " " + tr(
+            "This version of EOS does not know these settings and left them out: {names}",
+            names=", ".join(unknown),
+        )
+    if not saved:
+        message += " " + tr(
+            'The configuration is not saved and is lost after a restart: use "Save to file".'
         )
     return Success(message), current
 

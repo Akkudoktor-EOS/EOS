@@ -39,10 +39,18 @@ _SECRET_NAMES = {
     "eosdash_sesskey",
 }
 _SECRET_SUFFIXES = ("_token", "_password", "_secret", "_api_key", "_apikey", "_sesskey")
-# URLs that can hold a password or a secret ID, e.g. of a webhook. The API shows them, only the
-# configuration to share masks them. The mask is a URL, too: the settings accept nothing else.
-_SHARED_URL_NAMES = {"notify_url"}
-_MASKED_URL = re.compile(rf"(https?://){re.escape(MASK)}")
+# URLs can hold a password, a token or a secret ID, e.g. of a webhook. The API shows them, only the
+# configuration to share masks them: the user, the password and the query, or all but the scheme. The
+# mask is a URL, too: some settings accept nothing else.
+_SECRET_URL_NAMES = {"notify_url"}
+_URL = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+# Up to the last @: a password can hold one, or a / or ? that is not encoded.
+_URL_USER = re.compile(r"^([a-z][a-z0-9+.-]*://)?.*@", re.IGNORECASE | re.DOTALL)
+_URL_QUERY = re.compile(r"[?#].*$", re.DOTALL)
+_MASKED_URL = re.compile(
+    rf"([a-z][a-z0-9+.-]*://)?({re.escape(MASK)}(@.*)?|.*\?{re.escape(MASK)})",
+    re.IGNORECASE | re.DOTALL,
+)
 _DSN_PASSWORDS = (
     re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@]*:)([^@]*)(?=@)"),
     re.compile(r"([?&](?:password|pwd)=)([^&#]*)", re.IGNORECASE),
@@ -56,12 +64,27 @@ def is_secret_key(name: str) -> bool:
     return lowered in _SECRET_NAMES or lowered.endswith(_SECRET_SUFFIXES)
 
 
+def _is_url(key: str, value: Any) -> bool:
+    """True for the value of a setting that is a URL, but no secret as a whole."""
+    return (
+        isinstance(value, str)
+        and not is_secret_key(key)
+        and (key.lower().endswith("url") or _URL.match(value) is not None)
+    )
+
+
 def mask_value(key: str, value: Any) -> Any:
-    """Mask a secret value, preserving empty values and non-password parts of DSNs."""
+    """Mask a secret value or the secret parts of a URL.
+
+    Empty values and the parts of a DSN besides the password are kept.
+    """
     if value is None or value == "":
         return value
-    if key.lower() in _SHARED_URL_NAMES and isinstance(value, str):
-        return f"{'https' if value.lower().startswith('https:') else 'http'}://{MASK}"
+    if _is_url(key, value):
+        if key.lower() in _SECRET_URL_NAMES:
+            return f"{'https' if value.lower().startswith('https:') else 'http'}://{MASK}"
+        value = _URL_USER.sub(lambda match: f"{match.group(1) or ''}{MASK}@", value)
+        return _URL_QUERY.sub(f"?{MASK}", value)
     if key.lower() == "dsn" and isinstance(value, str):
         for pattern in _DSN_PASSWORDS:
             value = pattern.sub(lambda match: match.group(1) + MASK, value)
@@ -74,13 +97,13 @@ def redact(obj: Any, shared: bool = False) -> Any:
 
     Args:
         obj: The structure.
-        shared: Also mask the URLs that can hold a secret, for the configuration to share.
+        shared: Also mask the secret parts of URLs, for the configuration to share.
     """
     if isinstance(obj, dict):
         return {
             key: (
                 mask_value(key, value)
-                if (is_secret_key(key) or (shared and key.lower() in _SHARED_URL_NAMES))
+                if (is_secret_key(key) or (shared and _is_url(key, value)))
                 and not isinstance(value, (dict, list))
                 else redact(value, shared)
             )
@@ -93,8 +116,8 @@ def redact(obj: Any, shared: bool = False) -> Any:
 
 def _is_masked_secret(key: str, value: Any) -> bool:
     """True for a masked value of a configuration response or of the configuration to share."""
-    if key.lower() in _SHARED_URL_NAMES:
-        return isinstance(value, str) and _MASKED_URL.fullmatch(value) is not None
+    if _is_url(key, value):
+        return _MASKED_URL.fullmatch(value) is not None
     return is_secret_key(key) and is_masked(key, value)
 
 

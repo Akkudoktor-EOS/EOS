@@ -254,6 +254,10 @@ class TestConfigExport:
 class TestConfigFile:
     """Download the configuration and restore it from an uploaded file."""
 
+    RESTORED: dict[str, Any] = {
+        "missing_secrets": [], "unknown_settings": [], "backup_id": None, "saved": True,
+    }
+
     @staticmethod
     def answer(status: int, content: Any) -> Any:
         response = admin.requests.Response()
@@ -268,11 +272,13 @@ class TestConfigFile:
             ("", 200, {}, "No file selected", False),
             ("{", 200, {}, "no valid JSON", False),
             ("[]", 200, {}, "no EOS configuration", False),
-            ('{"ems": {}}', 200, {"missing_secrets": [], "backup_id": None}, "no backup", True),
+            ('{"ems": {}}', 200, {}, "no backup", True),
+            ('{"ems": {}}', 200, {"unknown_settings": ["a/b", "c"]}, "left them out: a/b, c", True),
+            ('{"ems": {}}', 200, {"saved": False}, "is not saved", True),
             (
                 '{"ems": {}}',
                 200,
-                {"missing_secrets": ["a/token"], "backup_id": None},
+                {"missing_secrets": ["a/token"]},
                 "file: a/token",
                 True,
             ),
@@ -293,7 +299,7 @@ class TestConfigFile:
 
         def put(url: str, json: Any, timeout: float) -> Any:
             requested.append((url, json))
-            return self.answer(status, answer)
+            return self.answer(status, {**self.RESTORED, **answer} if status == 200 else answer)
 
         monkeypatch.setattr(admin.requests, "put", put)
         monkeypatch.setattr(admin.requests, "get", lambda url, timeout: self.answer(200, {}))
@@ -317,7 +323,7 @@ class TestConfigFile:
 
         def put(url: str, json: Any, timeout: float) -> Any:
             backups["2"] = {"date_time": "2026-12-27T10:00:00+01:00", "version": "0.4.2"}
-            return self.answer(200, {"missing_secrets": [], "backup_id": "2"})
+            return self.answer(200, {**self.RESTORED, "backup_id": "2"})
 
         monkeypatch.setattr(admin.requests, "get", get)
         monkeypatch.setattr(admin.requests, "put", put)

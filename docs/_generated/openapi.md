@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612271331079672`
+**Version**: `v0.4.2.dev2612271492896449`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -763,7 +763,8 @@ Replace the configuration by the one of an exported file.
 Settings the file does not hold get their default, and devices it does not hold are removed.
 Values that only come from the environment stay. A file of an older EOS version is migrated. A
 masked password or token keeps its current value. The configuration before is kept as a backup
-for ``PUT /v1/config/revert``.
+for ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,
+and a copy of it is kept.
 
 For an encrypted backup, add its password to the content of the file as the field ``password``.
 

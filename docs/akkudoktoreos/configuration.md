@@ -48,7 +48,7 @@ EOSdash downloads the configuration to your computer and restores it from there 
 
 | EOSdash | Endpoint | Purpose |
 |---|---|---|
-| Share configuration | `GET /v1/config/export` | To ask for help: passwords, tokens and `ems.notify_url` are masked |
+| Share configuration | `GET /v1/config/export` | To ask for help: passwords, tokens and logins in URLs are masked |
 | Full backup (off by default) | `GET /v1/config/export/secrets` | Readable passwords, to move to a new system |
 | Full backup with a password (off by default) | `POST /v1/config/export/secrets` | The same, encrypted |
 | Restore from upload | `PUT /v1/config/restore` | Replace the configuration by a file |
@@ -57,14 +57,19 @@ Both files have the content of the `EOS configuration file`. Values that only co
 arguments or environment variables are not included: a new system needs its own.
 
 The shared configuration still contains your location, addresses, user names and entity IDs. Read it
-before you publish it. For a bug report about a failed optimization, use a diagnostic report of the
+before you publish it. Of a URL, the user, the password and the query are masked, and of
+`ems.notify_url` everything. For a bug report about a failed optimization, use a diagnostic report of the
 page *Admin* instead: it leaves them out.
 
 A restore replaces the whole configuration. Settings the file does not hold get their default, and
 devices it does not hold are removed. Values from environment variables stay. A file of an older EOS
 version is migrated. If the file holds an invalid value, nothing changes. A masked password keeps
 its current value; without one, EOSdash names it and you have to enter it again. A file without any
-setting of EOS is refused.
+setting of EOS is refused. EOSdash names what this version of EOS does not know, e.g. of a newer one.
+
+If EOS could not load the `EOS configuration file`, a restore replaces it at once and keeps a copy as
+`EOS.config.unreadable.<time>`. Otherwise the restored configuration is saved like any other change,
+see `general.config_save_mode`.
 
 Enter a password for the full backup to encrypt the file, e.g. to keep it in a cloud folder. EOS does
 not keep the password: without it, you can not restore the backup. To restore it with the REST server,

@@ -24,6 +24,7 @@ from typing import (
     Callable,
     ClassVar,
     Iterator,
+    NamedTuple,
     Optional,
     Type,
     TypeVar,
@@ -62,6 +63,7 @@ from akkudoktoreos.config.configmigrate import (
     migrate_file_data,
     remove_empty,
     settings_file_data,
+    unknown_settings,
     write_config_file,
 )
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
@@ -441,6 +443,26 @@ def _holds_setting(data: dict[str, Any], migrated: "SettingsEOSDefaults") -> boo
 
 # The referring setting and what it needs, e.g. ("heat source 'hp'", "thermal zone 'living'")
 Reference = tuple[str, str]
+
+
+class RestoreResult(NamedTuple):
+    """Result of `ConfigEOS.restore_settings`.
+
+    Attributes:
+        missing_secrets (list[str]): The paths of the masked secrets without a current value, e.g.
+            ``"adapter/mqtt/password"``. They are not set.
+        unknown_settings (list[str]): The paths that are no settings of this version. They are left
+            out.
+        backup_id (Optional[str]): The ID of the backup of the configuration before, None if there
+            is none.
+        saved (bool): False if the configuration file does not get the restored configuration
+            without an explicit save.
+    """
+
+    missing_secrets: list[str]
+    unknown_settings: list[str]
+    backup_id: Optional[str]
+    saved: bool
 
 
 class ThermalReferenceError(ValueError):
@@ -2032,19 +2054,20 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         )
 
     @_one_at_a_time
-    def restore_settings(self, data: dict[str, Any]) -> tuple[list[str], Optional[str]]:
+    def restore_settings(self, data: dict[str, Any]) -> RestoreResult:
         """Replace the settings by the ones of a configuration file, e.g. of another system.
 
         Works like `revert_settings`. A masked secret keeps its current value. The configuration
         before is kept as a backup.
 
+        A configuration file that could not be loaded is replaced at once, a copy of it is kept:
+        the automatic save never replaces such a file, and it can keep EOS from planning.
+
         Args:
             data (dict[str, Any]): The content of the configuration file, not changed.
 
         Returns:
-            tuple[list[str], Optional[str]]: The paths of the masked secrets without a current
-                value, e.g. ``"adapter/mqtt/password"``. They are not set afterwards. And the ID of
-                the backup, None if there is none.
+            RestoreResult: What the restore left out, the backup, and whether it is saved.
 
         Raises:
             ValueError: If the data holds no setting of EOS or an invalid value. The settings stay
@@ -2059,6 +2082,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
         settings, missing = restore_masked(data, self._settings_data(), unsaved)
         restored, groups = self._settings_to_restore(settings, config_file_path)
+        unknown = unknown_settings(settings)  # Before the setup migrates the configuration file
+        load_error = ConfigEOS._config_file_load_error
         backup_file = self._back_up_settings(config_file_path)
         try:
             self._replace_runtime_settings(restored, groups)
@@ -2066,7 +2091,37 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             if backup_file is not None:
                 backup_file.unlink(missing_ok=True)
             raise
-        return missing, None if backup_file is None else backup_file.suffix[1:]
+        return RestoreResult(
+            missing_secrets=missing,
+            unknown_settings=unknown,
+            backup_id=None if backup_file is None else backup_file.suffix[1:],
+            saved=(
+                self.general.config_save_mode == ConfigSaveMode.AUTOMATIC
+                if load_error is None
+                else self._replace_unloaded_file(load_error)
+            ),
+        )
+
+    def _replace_unloaded_file(self, load_error: str) -> bool:
+        """Save the configuration in place of a file that could not be loaded.
+
+        Args:
+            load_error (str): Why the file could not be loaded.
+
+        Returns:
+            bool: False if the file can not be written. EOS then stays as it was with the file.
+        """
+        planning_block = ConfigEOS._planning_block
+        ConfigEOS._planning_block = None  # No setting is taken from the file any more
+        # The setup may have loaded the file now, if the new settings override what was invalid.
+        ConfigEOS._config_file_load_error = load_error
+        try:
+            self.to_config_file()
+        except (OSError, ValueError) as e:
+            ConfigEOS._planning_block = planning_block
+            logger.error(f"Could not save the restored configuration: {e}")
+            return False
+        return True
 
     def _back_up_settings(self, config_file_path: Path) -> Optional[Path]:
         """Save the current configuration as a backup for `revert_settings`.

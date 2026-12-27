@@ -984,10 +984,21 @@ class ConfigRestoreResult(BaseModel):
         "no current value. They have to be entered again.",
         examples=[["adapter/mqtt/password"]],
     )
+    unknown_settings: list[str] = Field(
+        description="Paths in the file that are no settings of this version of EOS. They were left "
+        "out.",
+        examples=[["prediction/hourz"]],
+    )
     backup_id: Optional[str] = Field(
         description="ID of the backup of the configuration before, for `PUT /v1/config/revert`. "
         "None if it could not be backed up.",
         examples=["20261227100000"],
+    )
+    saved: bool = Field(
+        description="False if a restart loses the restored configuration, unless it is saved with "
+        "`PUT /v1/config/file`: `general.config_save_mode` is `MANUAL`, or the configuration file "
+        "can not be written.",
+        examples=[True],
     )
 
 
@@ -1101,7 +1112,8 @@ def fastapi_config_restore_put(
     Settings the file does not hold get their default, and devices it does not hold are removed.
     Values that only come from the environment stay. A file of an older EOS version is migrated. A
     masked password or token keeps its current value. The configuration before is kept as a backup
-    for ``PUT /v1/config/revert``.
+    for ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,
+    and a copy of it is kept.
 
     For an encrypted backup, add its password to the content of the file as the field ``password``.
 
@@ -1114,10 +1126,10 @@ def fastapi_config_restore_put(
     try:
         if is_encrypted(data):
             data = decrypt_config(data, str(data.get("password") or ""))
-        missing_secrets, backup_id = get_config().restore_settings(data)
+        result = get_config().restore_settings(data)
     except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e) from e
-    return ConfigRestoreResult(missing_secrets=missing_secrets, backup_id=backup_id)
+    return ConfigRestoreResult(**result._asdict())
 
 
 @app.put("/v1/config/file", tags=["config"], response_model=ConfigEOS)

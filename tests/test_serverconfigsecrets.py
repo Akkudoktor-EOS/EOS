@@ -255,7 +255,8 @@ class TestConfigFile:
         )
         response = client.put(f"{CONFIG}/restore", json=content)
         assert response.status_code == 200
-        assert response.json()["missing_secrets"] == []
+        assert response.json()["missing_secrets"] == response.json()["unknown_settings"] == []
+        assert response.json()["saved"] is True
         assert config_eos.prediction.hours == 30
         assert config_eos.prediction.historic_hours != 100
         assert not config_eos.devices.batteries
@@ -337,9 +338,22 @@ class TestConfigFile:
         """A file of the former export holds the default and computed values, too."""
         content = client.get(CONFIG).json()
         config_eos.merge_settings_from_dict({"prediction": {"hours": 40}})
-        assert client.put(f"{CONFIG}/restore", json=content).status_code == 200
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.status_code == 200
+        assert response.json()["unknown_settings"] == []
         assert config_eos.prediction.hours == 30
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    def test_restore_names_what_it_left_out(self, client: TestClient) -> None:
+        """A file of a newer version or with a typo, and one that switches the save off."""
+        content = {
+            "general": {"version": "99.0.0", "config_save_mode": "MANUAL"},
+            "prediction": {"hours": 31, "hourz": 5, "empty": None},
+            "future": {"a": {"b": 1}, "c": 2},
+        }
+        answer = client.put(f"{CONFIG}/restore", json=content).json()
+        assert answer["unknown_settings"] == ["prediction/hourz", "future"]
+        assert answer["saved"] is False
 
     @pytest.mark.parametrize(
         ("content", "status", "detail"),
@@ -378,6 +392,25 @@ class TestConfigFile:
         assert client.put(CONFIG, json=shared).status_code == 200
         assert config_eos.ems.notify_url == self.NOTIFY_URL
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    @pytest.mark.parametrize(
+        ("key", "url", "masked"),
+        [
+            ("base_url", "http://ha:8123/x", "http://ha:8123/x"),
+            ("base_url", "http://user:p@s/s?w@ha:8123/x", "http://***@ha:8123/x"),
+            ("base_url", "user:fake@ha:8123", "***@ha:8123"),
+            ("base_url", "https://ha/x?token=fake#y", "https://ha/x?***"),
+            ("host", "mqtt://user:fake@broker", "mqtt://***@broker"),
+            ("notify_url", "https://ntfy.sh/topic", "https://***"),
+        ],
+    )
+    def test_shared_url(self, key: str, url: str, masked: str) -> None:
+        """Only the shared file masks a login in a URL. A restore puts it back."""
+        assert redact({key: url}) == {key: url}
+        assert redact({key: url}, shared=True) == {key: masked}
+        assert restore_masked({key: masked}, {key: url}, []) == ({key: url}, [])
+        if masked != url:
+            assert restore_masked({key: masked}, {key: "http://other"}, []) == ({}, [key])
 
     def test_masked_dsn_of_another_database(self) -> None:
         """The current password belongs to the current database only."""

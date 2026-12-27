@@ -995,6 +995,35 @@ def _is_setting(settings: "SettingsEOSDefaults", path: str) -> bool:
     return True
 
 
+def unknown_settings(config_data: Dict[str, Any]) -> List[str]:
+    """Return what the migration of configuration data leaves out, as it is no setting.
+
+    Settings of a former version that were removed on purpose are not included, nor are computed
+    values.
+
+    Args:
+        config_data: The configuration data.
+
+    Returns:
+        List[str]: The paths, e.g. ``"prediction/hourz"``. For a section without any setting, only
+            the path of the section.
+    """
+    from akkudoktoreos.config.config import SettingsEOSDefaults
+
+    config_data = _strip_computed_fields(config_data, SettingsEOSDefaults)
+    settings = migrate_config_data(config_data, reject_invalid=True)
+    unknown: List[str] = []
+    for path in skipped_paths:
+        if _get_json_nested_value(config_data, path) is None:
+            continue  # Without a value, nothing is lost
+        keys = path.split("/")
+        parts = ["/".join(keys[: end + 1]) for end in range(len(keys))]
+        first = next((part for part in parts if not _is_setting(settings, part)), None)
+        if first is not None and first not in unknown:
+            unknown.append(first)
+    return unknown
+
+
 def _with_rejected_values(
     settings: "SettingsEOSDefaults", config_data: Dict[str, Any], paths: List[str]
 ) -> "SettingsEOSDefaults":
