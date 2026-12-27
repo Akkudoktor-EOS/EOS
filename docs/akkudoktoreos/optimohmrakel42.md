@@ -194,7 +194,8 @@ scope label `OHMRAKEL42`.
 All configured batteries, vehicles and inverters take part; an inverter belongs to its battery by
 `battery_id`, an inverter without `battery_id` serves PV only. Every battery needs exactly one
 inverter. The state of charge comes from the request or from a fresh measurement
-(`optimization.measurement_max_age_seconds`); without either, a storage starts at **0 %**
+(`optimization.measurement_max_age_seconds`, 900 s by default, so that a single energy management
+run without a reading still uses the last one); without either, a storage starts at **0 %**
 and a warning is logged and reported (`battery_soc_missing`, `vehicle_soc_missing`).
 
 ### Heat pump

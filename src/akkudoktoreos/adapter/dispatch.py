@@ -1,11 +1,32 @@
 """Values the adapters hand over at control dispatch: the active solution row and instructions."""
 
+import math
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
 
 from akkudoktoreos.adapter.adapterabc import instruction_payload
 from akkudoktoreos.core.ems import EnergyManagement
+
+
+def clean_value(value: Any) -> Any:
+    """Return a value of the solution as one that JSON can carry.
+
+    Args:
+        value: E.g. a numpy scalar, a time stamp or a string.
+
+    Returns:
+        The Python value of a numpy scalar, None for NaN, NaT and infinite values, the ISO 8601
+        text of a time stamp, and any other value unchanged.
+    """
+    if hasattr(value, "item"):
+        value = value.item()
+    if value is pd.NaT or (isinstance(value, float) and not math.isfinite(value)):
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
 
 
 def active_solution_values(ems: EnergyManagement) -> dict[str, Any]:
@@ -15,7 +36,8 @@ def active_solution_values(ems: EnergyManagement) -> dict[str, Any]:
         ems: Energy management.
 
     Returns:
-        Solution key to value, or an empty dict if there is no solution or it is outdated.
+        Solution key to value (see ``clean_value``; None if the solution has no value for the
+        interval), or an empty dict if there is no solution or it is outdated.
     """
     optimization_solution = ems.optimization_solution()
     if not optimization_solution:
@@ -28,7 +50,7 @@ def active_solution_values(ems: EnergyManagement) -> dict[str, Any]:
     end = optimization_solution.valid_until
     if rows.empty or (end is not None and now.timestamp() >= end.timestamp()):
         return {}
-    return {str(key): value for key, value in rows.iloc[-1].items()}
+    return {str(key): clean_value(value) for key, value in rows.iloc[-1].items()}
 
 
 def active_instruction_states(ems: EnergyManagement) -> dict[str, tuple[str, dict[str, Any]]]:

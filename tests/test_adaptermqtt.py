@@ -5,6 +5,7 @@ import time
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import paho.mqtt.client as paho
 import pytest
 from pydantic import ValidationError
 
@@ -412,11 +413,15 @@ def adapter(config_eos):
     config_eos.set_nested_value("adapter/provider", ["MQTT"])
     ad = MQTTAdapter()
     ad._publisher = None  # the provider is a singleton
+    ad._published_solution_keys = set()
+    ad._unconfirmed = []
     ems = MagicMock()
     ems.stage.return_value = EnergyManagementStage.CONTROL_DISPATCH
     object.__setattr__(ad, "ems", ems)
     yield ad
     ad._publisher = None
+    ad._published_solution_keys = set()
+    ad._unconfirmed = []
 
 
 class TestMQTTAdapter:
@@ -444,6 +449,132 @@ class TestMQTTAdapter:
 
     def test_provider_id(self, adapter):
         assert adapter.provider_id() == "MQTT"
+
+    @pytest.mark.asyncio
+    async def test_a_key_the_solution_drops_becomes_unknown(self, adapter, publisher):
+        """The broker retains the last value, e.g. a PV charge limit that no longer applies."""
+        module = "akkudoktoreos.adapter.mqtt.active_solution_values"
+        limit = {"costs_amt": 0.5, "battery1_pv_charge_limit_w": 800.0}
+        sent = []
+        for values in (limit, {"costs_amt": 0.4}, {}, limit):
+            publisher.publish_entity.reset_mock()
+            with patch(module, return_value=dict(values)):
+                await adapter.update_data()
+            states = {c.args[0]: c.args[1] for c in publisher.publish_entity.call_args_list}
+            sent.append(states.get("eos_battery1_pv_charge_limit_w", "not sent"))
+        # Without a solution the last values stay.
+        assert sent == [800.0, None, "not sent", 800.0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("offline", [False, True], ids=["online", "offline-when-dropped"])
+    async def test_a_dropped_key_is_sent_once(self, adapter, offline):
+        """Sent with every run, it would bring back an entity the user removed as documented."""
+        module = "akkudoktoreos.adapter.mqtt.active_solution_values"
+        adapter._publisher = MQTTPublisher(adapter.config.adapter.mqtt)
+        adapter._publisher._client = client = MagicMock()
+        sent = []
+        values = [{"costs_amt": 0.5, "battery2_soc_factor": 0.8}] + [{"costs_amt": 0.4}] * 3
+        with patch("akkudoktoreos.adapter.mqtt.active_instruction_states", return_value={}):
+            for run, solution in enumerate(values):
+                adapter._publisher._offline = offline and run == 1
+                client.reset_mock()
+                with patch(module, return_value=dict(solution)):
+                    await adapter.update_data()
+                states = {c.args[0]: c.args[1] for c in client.publish.call_args_list}
+                sent.append(states.get("eos/eos_battery2_soc_factor/state"))
+        assert sent == (["0.8", None, "None", None] if offline else ["0.8", "None", None, None])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("offline", [False, True], ids=["filtered", "offline"])
+    async def test_a_dropped_key_that_was_never_sent_stays_unsent(self, adapter, offline):
+        """Its discovery message would create an entity, e.g. for a removed battery."""
+        module = "akkudoktoreos.adapter.mqtt.active_solution_values"
+        adapter._publisher = MQTTPublisher(adapter.config.adapter.mqtt)
+        adapter._publisher._client = client = MagicMock()
+        adapter._publisher._offline = offline
+        adapter.config.adapter.mqtt.solution_keys = None if offline else ["costs_amt"]
+        with patch("akkudoktoreos.adapter.mqtt.active_instruction_states", return_value={}):
+            with patch(module, return_value={"costs_amt": 0.5, "battery2_soc_factor": 0.8}):
+                await adapter.update_data()
+            adapter._publisher._offline = False
+            adapter.config.adapter.mqtt.solution_keys = None
+            with patch(module, return_value={"costs_amt": 0.4}):
+                await adapter.update_data()
+        topics = [c.args[0] for c in client.publish.call_args_list]
+        assert "eos/eos_costs_amt/state" in topics
+        assert not [topic for topic in topics if "battery2" in topic]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "runs, received",
+        [
+            pytest.param(
+                [(True, "old", False), (False, "old", True)],
+                [[], []],
+                id="value-lost-with-refused-login",
+            ),
+            pytest.param(
+                [(True, "old", True), (False, "new", False)] + [(False, "new", True)] * 2,
+                [["0.8"], [], ["None"], []],
+                id="none-lost-with-refused-login",
+            ),
+            pytest.param(
+                [(False, "old", False), (True, "old", True)] + [(False, "old", True)] * 2,
+                [[], ["0.8"], ["None"], []],
+                id="value-delivered-by-the-reconnecting-run",
+            ),
+        ],
+    )
+    async def test_only_delivered_messages_count_as_sent(self, adapter, runs, received):
+        """The broker answers after the run. Each run: battery in solution, password, accepted."""
+        settings = adapter.config.adapter.mqtt
+        settings.host = "broker"
+        result = []
+        with (
+            patch("akkudoktoreos.adapter.mqtt.active_instruction_states", return_value={}),
+            patch("akkudoktoreos.adapter.mqtt.active_solution_values") as solution,
+            patch.object(paho.Client, "connect_async"),
+            patch.object(paho.Client, "loop_start"),
+        ):
+            for with_battery, password, accepted in runs:
+                settings.password = password
+                solution.return_value = {"costs_amt": 0.5}
+                if with_battery:
+                    solution.return_value["battery2_soc_factor"] = 0.8
+                await adapter.update_data()
+                publisher = adapter._publisher
+                client = publisher._client
+                publisher._on_connect(client, None, None, MagicMock(is_failure=not accepted), None)
+                publisher._retry_after = 0  # back-off elapsed
+                messages = list(client._out_messages.values()) if accepted else []
+                for message in messages:
+                    client._do_on_publish(message.mid, None, None)  # the broker's PUBACK
+                topic = "eos/eos_battery2_soc_factor/state"
+                result.append([m.payload.decode() for m in messages if m.topic == topic])
+        assert result == received
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("field, value", [("base_topic", "site2"), ("host", "broker2")])
+    async def test_a_key_dropped_with_a_new_broker_or_topic_stays_unsent(
+        self, adapter, field, value
+    ):
+        """None would create an entity where the key was never published."""
+        settings = adapter.config.adapter.mqtt
+        settings.host = "broker"
+        with (
+            patch("akkudoktoreos.adapter.mqtt.active_instruction_states", return_value={}),
+            patch("akkudoktoreos.adapter.mqtt.active_solution_values") as solution,
+            patch("paho.mqtt.client.Client") as client,
+        ):
+            solution.return_value = {"costs_amt": 0.5, "battery2_soc_factor": 0.8}
+            await adapter.update_data()
+            client.return_value.reset_mock()
+            setattr(settings, field, value)
+            solution.return_value = {"costs_amt": 0.4}
+            await adapter.update_data()
+        topics = [c.args[0] for c in client.return_value.publish.call_args_list]
+        assert f"{settings.base_topic}/eos_costs_amt/state" in topics
+        assert not [topic for topic in topics if "battery2" in topic]
 
     @pytest.mark.asyncio
     async def test_publishes_everything_by_default(self, adapter, publisher):
