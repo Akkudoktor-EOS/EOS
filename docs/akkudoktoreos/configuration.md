@@ -148,6 +148,11 @@ After a syntax error, `PUT /v1/config/file` saves the current configuration anyw
 of the file that could not be loaded as `EOS.config.unreadable.<timestamp>`. After an invalid value
 or a failed migration, EOS neither plans nor saves until the file is corrected.
 
+If the file can no longer be read or migrated while EOS is running with it, EOS keeps the running
+configuration. `PUT /v1/config` and `POST /v1/config/reset` answer 400 until the file is corrected.
+Restoring a backup with `PUT /v1/config/revert` still works; EOS then runs without the file, as if it
+could not be loaded at the start.
+
 Use the following endpoints to interact with the configuration file:
 
 - `PUT /v1/config/file`: Save the current configuration to the configuration file.

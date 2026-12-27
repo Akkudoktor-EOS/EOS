@@ -1609,6 +1609,161 @@ class TestUnreadableConfigFile:
         assert saved["general"]["latitude"] == 48.1
         assert saved["general"]["longitude"] == 11.5
 
+    def test_syntax_error_after_start_keeps_running_configuration(
+        self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A file that becomes unreadable later must not replace the settings in use."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        valid = json.dumps(
+            {"general": {"version": __version__, "latitude": 48.1}, "server": {"port": 9999}}
+        ).encode()
+        uncreated_config.write_bytes(valid)
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+
+        config = get_config(init=True)
+        assert config.general.latitude == 48.1
+        assert config.server.port == 9999
+
+        uncreated_config.write_bytes(self.UNREADABLE)
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert config.general.latitude == 48.1
+        assert config.server.port == 9999
+        assert uncreated_config.read_bytes() == self.UNREADABLE
+
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.reset_settings()
+        assert config.general.latitude == 48.1
+        assert config.server.port == 9999
+
+        # A repeat attempt must not fall back to the defaults either.
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert config.general.latitude == 48.1
+
+        uncreated_config.write_bytes(valid)
+        config.reset_settings()
+        assert config.general.latitude == 48.1
+        assert config.server.port == 9999
+
+    @pytest.fixture
+    def running_config(self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch) -> ConfigEOS:
+        """EOS runs with the settings of its configuration file."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        general = {"version": __version__, "latitude": 48.1}
+        uncreated_config.write_text(json.dumps({"general": general}))
+        monkeypatch.setattr(ConfigEOS, "_config_autosave", "")
+        config = get_config(init=True)
+        assert config.general.latitude == 48.1
+        return config
+
+    def test_backup_can_be_restored_while_the_file_is_unreadable(
+        self, running_config: ConfigEOS, uncreated_config: Path
+    ) -> None:
+        """Restoring a backup is a way out, so the unreadable file must not stop it."""
+        general = {"version": __version__, "latitude": 47.0}
+        uncreated_config.with_suffix(".good").write_text(json.dumps({"general": general}))
+        general["latitude"] = 95.0
+        uncreated_config.with_suffix(".invalid").write_text(json.dumps({"general": general}))
+        uncreated_config.write_bytes(self.UNREADABLE)
+
+        with pytest.raises(ValueError, match="latitude"):
+            running_config.revert_settings("invalid")
+        assert running_config.general.latitude == 48.1
+        with pytest.raises(ValueError, match="could not be loaded"):
+            running_config.reset_settings()  # The refused backup changed nothing
+
+        running_config.revert_settings("good")
+        assert running_config.general.latitude == 47.0
+        running_config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert running_config.general.latitude == 47.0
+        running_config.autosave()
+        assert uncreated_config.read_bytes() == self.UNREADABLE
+
+    def test_backup_refused_in_the_setup_keeps_the_file_in_use(
+        self,
+        running_config: ConfigEOS,
+        uncreated_config: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        general = {"version": __version__, "latitude": 47.0}
+        uncreated_config.with_suffix(".good").write_text(json.dumps({"general": general}))
+        uncreated_config.write_bytes(self.UNREADABLE)
+        with monkeypatch.context() as patched:
+            patched.setenv("EOS_PREDICTION__HOURS", "-5")
+            with pytest.raises(ValidationError, match="prediction.hours"):
+                running_config.revert_settings("good")
+        assert running_config.general.latitude == 48.1
+
+        with pytest.raises(ValueError, match="could not be loaded"):
+            running_config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert running_config.general.latitude == 48.1
+
+    def test_a_saved_configuration_is_in_use(self, unreadable_config_file: Path) -> None:
+        """EOS started without the file, but an explicit save replaced it."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        config = get_config(init=True)
+        config.merge_settings_from_dict({"general": {"latitude": 47.0}})
+        config.to_config_file()
+        unreadable_config_file.write_bytes(self.UNREADABLE)
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.reset_settings()
+        assert config.general.latitude == 47.0
+
+        general = {"version": __version__, "latitude": 95.0}
+        unreadable_config_file.write_text(json.dumps({"general": general, "server": {"port": 1}}))
+        with pytest.raises(ValidationError, match="server.port"):
+            config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert ConfigEOS.planning_block() is None
+
+    def test_invalid_value_after_a_syntax_error_keeps_running_configuration(
+        self, running_config: ConfigEOS, uncreated_config: Path
+    ) -> None:
+        """The syntax is corrected, but a value is still wrong."""
+        uncreated_config.write_bytes(self.UNREADABLE)
+        with pytest.raises(ValueError, match="could not be loaded"):
+            running_config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+
+        general = {"version": __version__, "latitude": 95.0}
+        uncreated_config.write_text(json.dumps({"general": general}))
+        with pytest.raises(ValidationError, match="general.latitude"):
+            running_config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        with pytest.raises(ValidationError, match="general.latitude"):
+            running_config.reset_settings()
+        assert running_config.general.latitude == 48.1
+        assert ConfigEOS.planning_block() is None
+
+    def test_failed_migration_after_start_keeps_planning(
+        self, running_config: ConfigEOS, uncreated_config: Path
+    ) -> None:
+        """The running configuration is valid, so EOS goes on planning with it."""
+        inverter = {"device_id": "inverter1", "max_grid_import_power_w": 0}  # Not migratable
+        uncreated_config.write_text(json.dumps({"devices": {"inverters": {"inverter1": inverter}}}))
+        with pytest.raises(ValueError, match="could not be migrated"):
+            running_config.merge_settings_from_dict({"general": {"longitude": 11.5}})
+        assert running_config.general.latitude == 48.1
+        assert ConfigEOS.planning_block() is None
+
+    def test_rest_answers_400_for_a_syntax_error_after_start(
+        self, running_config: ConfigEOS, uncreated_config: Path
+    ) -> None:
+        from fastapi.testclient import TestClient
+
+        from akkudoktoreos.server.eos import app
+
+        client = TestClient(app)
+        uncreated_config.write_bytes(self.UNREADABLE)
+        for answer in (
+            client.put("/v1/config", json={"general": {"longitude": 11.5}}),
+            client.post("/v1/config/reset"),
+        ):
+            assert answer.status_code == 400
+            assert "could not be loaded" in answer.json()["detail"]
+            assert client.get("/v1/config").json()["general"]["latitude"] == 48.1
+
 
 class TestConfigFileSources:
     """The configuration file holds its own content and the changes made at runtime.
