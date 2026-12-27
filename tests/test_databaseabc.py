@@ -840,9 +840,14 @@ class TestCompactTierWorker:
         assert deleted > 0
         assert after < before
 
+        # The age counts from the newest record (3 hours ago), not from now
+        newest = base.add(minutes=6 * 60 - 1)
+        recent = [r for r in seq.records if r.date_time and r.date_time >= newest.subtract(hours=2)]
+        assert len(recent) == 2 * 60 + 1
+
     @pytest.mark.asyncio
     async def test_records_within_threshold_preserved(self):
-        """Records newer than age_threshold must remain untouched after compaction."""
+        """Records newer than age_threshold must remain untouched, also those ahead of now."""
         seq = SampleSequence()
         now = to_datetime().in_timezone("UTC")
 
@@ -854,12 +859,25 @@ class TestCompactTierWorker:
         recent_base = now.subtract(minutes=50)
         await _insert_records_every_n_minutes(seq, recent_base, count=5, interval_minutes=10)
 
-        recent_before = [r for r in seq.records if r.date_time and r.date_time >= recent_base]
+        # A forecast on another time grid, with a gap of a few hours
+        for hours in (1, 8):
+            await _insert_records_every_n_minutes(
+                seq, now.add(hours=hours), count=12, interval_minutes=20
+            )
 
-        await seq._db_compact_tier(to_duration("2 hours"), to_duration("15 minutes"))
+        def recent_records() -> list:
+            return [
+                (r.date_time, r.value)
+                for r in seq.records
+                if r.date_time and r.date_time >= recent_base
+            ]
 
-        recent_after = [r for r in seq.records if r.date_time and r.date_time >= recent_base]
-        assert len(recent_after) == len(recent_before)
+        recent_before = recent_records()
+
+        deleted = await seq._db_compact_tier(to_duration("2 hours"), to_duration("15 minutes"))
+
+        assert deleted > 0
+        assert recent_records() == recent_before
 
     @pytest.mark.asyncio
     async def test_incremental_cutoff_prevents_recompaction(self):

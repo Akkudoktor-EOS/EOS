@@ -857,3 +857,13 @@ class TestRemovedMembers:
         with pytest.raises(ValueError, match="presence measurement channel"):
             config.set_nested_value("measurement/channels", {})
         assert list(config.measurement.channels) == channels
+
+
+def test_get_of_a_value_that_cannot_be_resolved_is_400(config_eos: ConfigEOS) -> None:
+    """A generic profile without nominal power is the user's to complete, not a server error."""
+    config_eos.merge_settings_from_dict(
+        {"devices": {"inverters": {"inv1": {"inverter_profile": "generic-hybrid"}}}}
+    )
+    response = TestClient(app).get("/v1/config/devices/inverters/inv1/max_power_w")
+    assert response.status_code == 400
+    assert "nominal_power_w" in response.json()["detail"]

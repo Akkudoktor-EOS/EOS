@@ -124,7 +124,7 @@ def sample_forecast_start(sample_forecast_data):
 
     timezone_name = sample_forecast_data.meta.timezone
     assert timezone_name == "Europe/Berlin"
-    return forecast_start
+    return to_datetime(forecast_start, in_timezone=timezone_name)
 
 
 @pytest.fixture

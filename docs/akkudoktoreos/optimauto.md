@@ -691,6 +691,25 @@ curl -X PUT "http://127.0.0.1:8503/v1/measurement/value?datetime=2025-09-26T16%3
 curl -X PUT "http://127.0.0.1:8503/v1/measurement/value?datetime=2025-09-26T16%3A39&key=ev11-soc-factor&value=0.22"
 ```
 
+#### Frequent measurements
+
+`PUT /v1/measurement/value` answers with all stored values of the key, which takes longer the more
+values are stored. If you send measurements often, use `PUT /v1/measurement/data`. It answers without
+the stored values and takes several keys in one request:
+
+```bash
+curl -X PUT "http://127.0.0.1:8503/v1/measurement/data" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "start_datetime": "2025-09-26T16:39",
+    "battery1-soc-factor": [0.57],
+    "ev11-soc-factor": [0.22]
+  }'
+```
+
+Send the values as numbers, not as text: this endpoint does not check them. It also ignores a key that
+is not configured, as long as another key of the request is.
+
 ### Example: Supplying Load Data
 
 To provide your actual load measurements in Akkudoktor-EOS:

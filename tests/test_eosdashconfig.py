@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 from fastapi.testclient import TestClient
 from pydantic.fields import FieldInfo
 
@@ -241,6 +241,7 @@ class TestConfigMatchesSearch:
 class TestConfigurationPage:
     """The Config page that the route ``GET /eosdash/configuration`` of the EOSdash app answers."""
 
+    ROUTE = "/eosdash/configuration"
     UPDATE_DATA: dict[str, str] = {
         "action": "update",
         "key": "general.latitude",
@@ -320,6 +321,58 @@ class TestConfigurationPage:
         page = config_page(client, search)
         assert page.search_text == search
         assert 'id="general-latitude-update-form"' in page.html
+
+    def test_every_action_of_the_page_sends_the_search_box(self, client: TestClient) -> None:
+        """Each action that sends a change to the configuration route also sends the search box.
+
+        So the page keeps the search text when a person changes a value or clicks
+        **Configuration (read-only)**. htmx finds the box through the ``id`` that the
+        ``hx-include`` of the action names.
+        """
+        page = BeautifulSoup(config_page(client).html, "html.parser")
+        box = page.select_one("input[name='search']")
+        assert box is not None
+        actions = page.select(f"[hx-put='{self.ROUTE}'], [hx-post='{self.ROUTE}']")
+        assert actions
+        for action in actions:
+            include = action.get("hx-include")
+            assert isinstance(include, str)
+            assert page.select_one(include) is box
+
+    def test_a_search_swaps_only_the_cards(self, client: TestClient) -> None:
+        """A search does not replace the search box. So every key that a person types stays.
+
+        A search replaces the element that ``hx-target`` names with the part of its answer
+        that ``hx-select`` names. That element holds each section of the page and not the box.
+        """
+        page = BeautifulSoup(config_page(client).html, "html.parser")
+        box = page.select_one("input[name='search']")
+        assert isinstance(box, Tag)
+        target = page.select_one(str(box["hx-target"]))
+        assert isinstance(target, Tag)
+        # Each section of the page is inside that element, and the box is outside it.
+        assert target.find_all("details") == page.find_all("details")
+        assert target.find("input", attrs={"name": "search"}) is None
+        # htmx takes from the answer the same element that a search replaces in the page.
+        assert box.get("hx-select") == box["hx-target"]
+
+    def test_an_unreadable_configuration_keeps_the_target_of_a_search(
+        self, client: TestClient
+    ) -> None:
+        """A search that EOS can not answer shows the error in the place of the cards.
+
+        The error carries the element that the search box swaps. So the next search
+        finds its target again.
+        """
+        page = BeautifulSoup(config_page(client).html, "html.parser")
+        box = page.select_one("input[name='search']")
+        assert isinstance(box, Tag)
+        with patch.object(configuration, "get_config", return_value={}):
+            response = client.get("/eosdash/configuration", params={"search": "general"})
+        assert response.status_code == 200
+        error = BeautifulSoup(response.text, "html.parser")
+        assert error.select_one(str(box["hx-target"])) is not None
+        assert "Can not read the configuration" in response.text
 
     def test_get_with_update_data_does_not_update_eos(self, client: TestClient) -> None:
         """A GET request with the data of an update does not send the update to EOS."""

@@ -14,7 +14,16 @@ to troubleshoot problems.
 
 ## Reviewing a failed energy-management run
 
-When a run creates a report, look for `EMS diagnostic report` in the log.
+In EOSdash, open **Admin → EMS diagnostic reports** to find a failed scheduled run.
+Reports appear newest first with the time at the configured location (UTC if unset).
+Select **View** to review the JSON or **Download** to save it. Review the entire
+report before sharing it.
+
+You can also use `GET /v1/energy-management/reports` to list each retained report's
+`report_id` and UTC `timestamp`. Anyone with access to the API or the dashboard can
+now find and read all retained reports. The list is empty when no reports are available.
+
+To find a specific run in the log, look for `EMS diagnostic report`.
 The next value is the report ID. The API returns the same ID as `report_id` in the
 error response (HTTP 422, 500 or 503). EOS normally records input rejections in the log
 only, including `ValueError` raised while building the planning task from configuration,
@@ -31,6 +40,8 @@ Open `ems-reports/<report_id>.json` under the EOS output directory, or use
 `GET /v1/energy-management/reports/{report_id}` on your EOS server. Anyone with API access
 and the ID can read the report. Add `?download=true` to save a copy. The API returns
 404 for an unavailable report and 500 for storage errors such as denied read access.
+The report list skips unreadable files and logs a warning with each affected report ID.
+It returns 500 if EOS cannot list the report directory or the directory is a symbolic link.
 
 The report contains the report ID, UTC timestamp, EOS and Python versions, operating
 system and release, the failed operation and stage, the exception type, and selected

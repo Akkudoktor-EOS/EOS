@@ -6,6 +6,7 @@ Tests the async DataSequence with database persistence.
 from __future__ import annotations
 
 import asyncio
+import pickle
 import shutil
 import tempfile
 import time
@@ -371,6 +372,46 @@ class TestDataSequenceDatabaseProtocol:
         assert "Skipped 1 unreadable" in caplog.text
         await sequence.save()
         assert await async_database_instance.count_records(namespace=sequence.db_namespace()) == 3
+
+    @pytest.mark.parametrize("former_format", [False, True])
+    async def test_repeated_hour_of_a_clock_change_is_kept(
+        self, async_database_instance, set_other_timezone, monkeypatch, former_format
+    ):
+        """Records of 02:30 CEST and 02:30 CET are reloaded and deleted as separate records."""
+        set_other_timezone("Europe/Berlin")
+        if former_format:
+            # Former versions pickled the local time, which drops the fold.
+            monkeypatch.setattr(
+                SampleDataSequence,
+                "_db_serialize_record",
+                lambda self, record: self.database.serialize_data(pickle.dumps(record.model_dump())),
+            )
+        times = ["00:30:00", "01:30:00.250000", "02:30:00"]
+        expected = [to_datetime(f"2026-10-25T{utc}Z", in_timezone="UTC") for utc in times]
+        sequence = SampleDataSequence()
+        await _reset_sequence_state(sequence)
+        for date_time in expected:
+            await sequence.db_insert_record(SampleDataRecord(date_time=date_time))
+        await sequence.db_save_records()
+        if not former_format:
+            stored = [
+                pickle.loads(async_database_instance.deserialize_data(data))["date_time"]
+                async for _, data in async_database_instance.iterate_records(
+                    namespace=sequence.db_namespace()
+                )
+            ]
+            assert stored == expected
+
+        reloaded = SampleDataSequence()
+        await _reset_sequence_state(reloaded)
+        await reloaded.db_load_records()
+        date_times = [record.date_time for record in reloaded.records if record.date_time]
+        assert [date_time.in_timezone("UTC") for date_time in date_times] == expected
+        assert {date_time.timezone_name for date_time in date_times} == {"Europe/Berlin"}
+
+        await reloaded.db_delete_records()
+        await reloaded.db_save_records()
+        assert await async_database_instance.count_records(namespace=reloaded.db_namespace()) == 0
 
     async def test_previous_timestamp_of_a_partly_loaded_range(self, async_database_instance):
         """A record before the loaded range is found in the database."""

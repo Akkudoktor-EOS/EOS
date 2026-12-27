@@ -3,6 +3,7 @@
 import json
 import os
 from asyncio import CancelledError
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
@@ -35,6 +36,7 @@ from akkudoktoreos.core.ems import (
 from akkudoktoreos.core.emsdiagnostics import (
     REPORT_LIMIT,
     DiagnosticEvent,
+    list_reports,
     report_directory,
     report_id_of,
     save_report,
@@ -403,13 +405,17 @@ class TestSaveReport:
         }
 
     def test_refuses_linked_report_directory(
-        self, config_eos: ConfigEOS, report_dir: Path, tmp_path: Path
+        self,
+        config_eos: ConfigEOS,
+        report_dir: Path,
+        tmp_path: Path,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         sut = save_report
         target = tmp_path / "outside"
         target.mkdir()
         report_dir.parent.mkdir(exist_ok=True)
-        report_dir.symlink_to(target, target_is_directory=True)
+        symlink_or_skip(report_dir, target)
 
         with pytest.raises(OSError):
             sut(RuntimeError(), [], stage=self.stage, config=config_eos)
@@ -595,6 +601,9 @@ class TestEnergyManagementRun:
         content = path.read_text()
         report = json.loads(content)
         assert path.stem == report["report_id"] == str(report_id_of(caught.value))
+        assert [item.report_id for item in list_reports(report_dir.parent)] == [
+            report_id_of(caught.value)
+        ]
         assert report["stage"] == "OPTIMIZATION"
         assert DiagnosticEvent.TASK_RESOLVED not in report["events"]
         assert report["forecast_coverage"] == {
@@ -850,6 +859,28 @@ class TestReportApi:
         assert PRIVATE_DETAIL not in response.text
         assert not report_dir.exists()
 
+    def test_lists_only_metadata_by_failure_time(self, sut: TestClient, report_dir: Path) -> None:
+        url = "/v1/energy-management/reports"
+        assert sut.get(url).json() == []
+        assert not report_dir.exists()
+        report_dir.mkdir(parents=True)
+        newest = {"report_id": str(REPORT_ID), "timestamp": "2026-12-24T12:00:00Z"}
+        older = {"report_id": str(UUID(int=1)), "timestamp": "2026-12-23T12:00:00Z"}
+        for item in (newest, older):
+            path = report_dir / f"{item['report_id']}.json"
+            path.write_text(json.dumps({**item, "config": PRIVATE_DETAIL}))
+        (report_dir / f"{UUID(int=2)}.json").write_text("broken")
+        incomplete = {"report_id": str(UUID(int=3)), "timestamp": "06:45"}
+        (report_dir / f"{incomplete['report_id']}.json").write_text(json.dumps(incomplete))
+        overflow = {"report_id": str(UUID(int=4)), "timestamp": "9999-12-31T23:59:59-01:00"}
+        (report_dir / f"{overflow['report_id']}.json").write_text(json.dumps(overflow))
+
+        response = sut.get(url)
+
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == [newest, older]
+
     @pytest.mark.parametrize("download", [False, True])
     def test_returns_exact_report_for_review_or_download(
         self, sut: TestClient, report_dir: Path, download: bool
@@ -871,28 +902,46 @@ class TestReportApi:
 
     @pytest.mark.parametrize("linked", [False, True], ids=["missing", "symlink"])
     def test_refuses_unavailable_reports(
-        self, sut: TestClient, report_dir: Path, linked: bool
+        self,
+        sut: TestClient,
+        report_dir: Path,
+        linked: bool,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         if linked:
             report_dir.mkdir(parents=True)
             private = report_dir.parent / "private.json"
-            private.write_text(PRIVATE_DETAIL)
-            (report_dir / f"{REPORT_ID}.json").symlink_to(private)
+            private.write_text(
+                json.dumps(
+                    {
+                        "report_id": str(REPORT_ID),
+                        "timestamp": "2026-12-24T12:00:00Z",
+                        "config": PRIVATE_DETAIL,
+                    }
+                )
+            )
+            symlink_or_skip(report_dir / f"{REPORT_ID}.json", private)
 
+        assert sut.get("/v1/energy-management/reports").json() == []
         response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
 
         assert response.status_code == 404
         assert PRIVATE_DETAIL not in response.text
 
     def test_rejects_linked_report_directory(
-        self, sut: TestClient, report_dir: Path, tmp_path: Path
+        self,
+        sut: TestClient,
+        report_dir: Path,
+        tmp_path: Path,
+        symlink_or_skip: Callable[[Path, Path], None],
     ) -> None:
         target = tmp_path / "private-reports"
         target.mkdir()
         (target / f"{REPORT_ID}.json").write_text(PRIVATE_DETAIL)
         report_dir.parent.mkdir(parents=True, exist_ok=True)
-        report_dir.symlink_to(target, target_is_directory=True)
+        symlink_or_skip(report_dir, target)
 
+        assert sut.get("/v1/energy-management/reports").status_code == 500
         response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
 
         assert response.status_code == 500
@@ -901,11 +950,25 @@ class TestReportApi:
 
     def test_reports_permission_failure(self, sut: TestClient, report_dir: Path) -> None:
         report_dir.mkdir(parents=True)
-        (report_dir / f"{REPORT_ID}.json").write_text("{}")
+        unreadable = report_dir / f"{REPORT_ID}.json"
+        unreadable.write_text(
+            json.dumps({"report_id": str(REPORT_ID), "timestamp": "2026-12-24T12:00:00Z"})
+        )
+        readable = {"report_id": str(UUID(int=1)), "timestamp": "2026-12-23T12:00:00Z"}
+        (report_dir / f"{readable['report_id']}.json").write_text(json.dumps(readable))
+        read_bytes = Path.read_bytes
 
-        with patch.object(Path, "read_bytes", side_effect=PermissionError(PRIVATE_DETAIL)):
+        def deny_unreadable(path: Path) -> bytes:
+            if path == unreadable:
+                raise PermissionError(PRIVATE_DETAIL)
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", deny_unreadable):
+            listing = sut.get("/v1/energy-management/reports")
             response = sut.get(f"/v1/energy-management/reports/{REPORT_ID}")
 
+        assert listing.status_code == 200
+        assert listing.json() == [readable]
         assert response.status_code == 500
         assert response.json()["title"] == "Internal Server Error"
         assert PRIVATE_DETAIL not in response.text

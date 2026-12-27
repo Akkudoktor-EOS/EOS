@@ -377,6 +377,56 @@ class ElecPriceTibber(ElecPriceProvider):
         logger.error("No data available for prediction")
         raise ValueError("No data available")
 
+    def _published_resolution_seconds(
+        self, response: TibberGraphQLResponse, series: pd.Series
+    ) -> int:
+        """Infer the slot size of the prices of today and tomorrow.
+
+        The hourly fallback query still returns a quarter-hourly history, so the slot size of the
+        whole series may differ.
+
+        Args:
+            response: Validated Tibber response.
+            series: All prices of the response, used if it has less than two prices of today and
+                tomorrow.
+
+        Returns:
+            Slot size [s].
+        """
+        subscription = self._select_home(response).currentSubscription
+        if subscription is None or subscription.priceInfo is None:
+            return self._resolution_seconds(series)
+        points = [*subscription.priceInfo.today, *subscription.priceInfo.tomorrow]
+        if len(points) < 2:
+            return self._resolution_seconds(series)
+        index = [to_datetime(point.startsAt, in_timezone="UTC") for point in points]
+        return self._resolution_seconds(pd.Series(0.0, index=index))
+
+    async def _store_raw_prices(self, series: pd.Series, resolution_seconds: int) -> None:
+        """Store fee-free prices and drop the older prices within their slots.
+
+        After a change from quarter-hourly to hourly prices, the prices of an earlier update would
+        otherwise stay between the new ones. Older prices in a gap of the series stay.
+
+        Args:
+            series: Prices [EUR/Wh] with the slot starts as ascending index.
+            resolution_seconds: Length of a slot [s], at most until the next one starts.
+        """
+        slot = to_duration(f"{resolution_seconds} seconds")
+        slot_starts = pd.to_datetime(series.index, utc=True)
+        stored = await self.key_to_raw_series(
+            self._raw_key,
+            to_datetime(slot_starts[0], in_timezone="UTC"),
+            to_datetime(slot_starts[-1], in_timezone="UTC") + slot,
+        )
+        stamps = pd.to_datetime(stored.index, utc=True)
+        covering = slot_starts[slot_starts.searchsorted(stamps, side="right") - 1]
+        superseded = (stamps > covering) & (stamps < covering + pd.Timedelta(slot))
+        for slot_start in covering[superseded].unique():
+            start = to_datetime(slot_start, in_timezone="UTC")
+            await self.key_delete_by_datetime(self._raw_key, start.add(seconds=1), start + slot)
+        await self.key_from_series(self._raw_key, series)
+
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Update Tibber price data and extrapolate missing future prices."""
         tibber_data = await self._run_request(self._request_forecast, force_update=force_update)
@@ -388,13 +438,16 @@ class ElecPriceTibber(ElecPriceProvider):
         if series_data.empty:
             raise ValueError("Tibber response contains no usable price points")
 
-        resolution_seconds = self._resolution_seconds(series_data)
+        resolution_seconds = self._published_resolution_seconds(tibber_data, series_data)
         slots_per_hour = round(3600 / resolution_seconds)
 
-        highest_orig_datetime = to_datetime(series_data.index.max())
+        # A quarter-hourly history may reach into the last hourly slot: the forecast starts after it.
+        last_price = series_data.index.max()
+        last_slot_start = last_price.tz_convert("UTC").floor(f"{resolution_seconds}s")
+        highest_orig_datetime = to_datetime(last_slot_start.tz_convert(last_price.tz))
         # ``total`` is the end-customer price. It is the raw series all the same, so the
         # shared fee path stays the only writer of the price the optimizer reads.
-        await self.key_from_series("elecprice_marketprice_raw_wh", series_data)
+        await self._store_raw_prices(series_data, resolution_seconds)
         gross_start_datetime = min(self.ems_start_datetime, series_data.index.min())
 
         history = await self.key_to_array(
@@ -403,6 +456,8 @@ class ElecPriceTibber(ElecPriceProvider):
             end_datetime=highest_orig_datetime.add(seconds=resolution_seconds),
             interval=to_duration(f"{resolution_seconds} seconds"),
             fill_method="linear",
+            # The stored prices may start within an hour.
+            align_to_interval=True,
         )
 
         if not highest_orig_datetime:
@@ -452,7 +507,7 @@ class ElecPriceTibber(ElecPriceProvider):
                 for i in range(len(prediction))
             ],
         )
-        await self.key_from_series("elecprice_marketprice_raw_wh", prediction_series)
+        await self._store_raw_prices(prediction_series, resolution_seconds)
         await self._store_gross_series(
             start_datetime=gross_start_datetime,
             end_datetime=prediction_series.index.max() + to_duration("1 second"),

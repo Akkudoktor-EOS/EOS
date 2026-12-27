@@ -862,7 +862,10 @@ class DatabaseRecordProtocolMixin(
         """Serialize a DataRecord to bytes."""
         if self.database is None:
             raise ValueError("Database not defined.")
-        data = pickle.dumps(record.model_dump(), protocol=pickle.HIGHEST_PROTOCOL)
+        record_data = record.model_dump()
+        # Pickle drops the fold of a local time, the repeated hour of a clock change needs UTC.
+        record_data["date_time"] = self._db_require_date_time(record).in_timezone("UTC")
+        data = pickle.dumps(record_data, protocol=pickle.HIGHEST_PROTOCOL)
         return self.database.serialize_data(data)
 
     def _db_deserialize_record(self, data: bytes) -> T_Record:
@@ -872,6 +875,20 @@ class DatabaseRecordProtocolMixin(
         data = self.database.deserialize_data(data)
         record_data = pickle.loads(data)  # noqa: S301
         return self.record_class()(**record_data)
+
+    def _db_record_from_item(self, timestamp: DatabaseTimestamp, data: bytes) -> T_Record:
+        """Deserialize a stored record and make its time match the timestamp of its key.
+
+        Former versions stored the local time. In the repeated hour of a clock change it comes back
+        one hour early, only the key is right. The key has no fraction of a second.
+        """
+        record = self._db_deserialize_record(data)
+        date_time = self._db_require_date_time(record)
+        if DatabaseTimestamp.from_datetime(date_time) != timestamp:
+            record.date_time = to_datetime(
+                timestamp.to_datetime().add(microseconds=date_time.microsecond)
+            )
+        return record
 
     async def _db_save_metadata(self, metadata: dict) -> None:
         """Save metadata to database."""
@@ -1623,10 +1640,8 @@ class DatabaseRecordProtocolMixin(
                 continue
 
             try:
-                record = self._db_deserialize_record(value)
-                db_record_date_time = DatabaseTimestamp.from_datetime(
-                    self._db_require_date_time(record)
-                )
+                db_record_date_time = self._db_key_to_timestamp(db_key)
+                record = self._db_record_from_item(db_record_date_time, value)
             except Exception as ex:  # Unpickling damaged data can raise any exception.
                 unreadable.append(f"{db_key!r} ({type(ex).__name__})")
                 continue
@@ -2086,7 +2101,8 @@ class DatabaseRecordProtocolMixin(
         timestamps are snapped to interval boundaries without changing values.
 
         Args:
-            age_threshold: Records older than (newest - age_threshold) are compacted.
+            age_threshold: Records older than (newest - age_threshold) are compacted. ``newest``
+                is the newest record, or now if that record is in the future.
             target_interval: Target resolution after compaction.
 
         Returns:
@@ -2104,7 +2120,8 @@ class DatabaseRecordProtocolMixin(
         if db_max is None or isinstance(db_max, _DatabaseTimestampUnbound):
             return 0
 
-        newest_dt = DatabaseTimestamp.to_datetime(db_max)
+        # The newest record of a forecast is ahead. Values that are still ahead must not count as old.
+        newest_dt = min(DatabaseTimestamp.to_datetime(db_max), to_datetime(in_timezone="UTC"))
         raw_cutoff_dt = newest_dt - age_threshold
 
         # Snap new_cutoff DOWN to the nearest interval boundary.

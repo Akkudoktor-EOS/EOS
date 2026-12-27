@@ -76,9 +76,14 @@ A `start_datetime` without an offset is a local time of the configured location
 management run. If `interval` is not provided EOS defaults to one hour. Data without any known
 prediction key of the provider are rejected.
 
-Each value is valid for its whole interval. An import replaces the stored values of the same key
-within the intervals it provides, also those of an earlier import on another time grid. A `null`
-keeps the stored values of its interval.
+Each value is valid until the next stored value, but at most for one hour. A step that is longer
+than the ones before counts as a gap until at least four steps of that length follow each other.
+An import removes the stored values of the same key that its values cover by this rule, but none
+outside the intervals it provides. Values it does not cover stay: one to three hourly values, e.g.,
+replace only the quarter-hour values at the full hour. The import removes all stored values within
+its intervals if the gaps in the forecast do not add up to more time then, e.g. hourly values from a
+quarter past when it provides hourly values from the full hour. A `null` keeps the stored values of
+its interval. An import with a value of the wrong type is rejected and changes nothing.
 
 #### 2. DateTimeDataFrame
 
@@ -86,6 +91,8 @@ A JSON string created from a [pandas](https://pandas.pydata.org/docs/index.html)
 `DatetimeIndex`. Use
 [pandas.DataFrame.to_json(orient="index")](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.to_json.html#pandas.DataFrame.to_json).
 The column name of the data must be the same as the names of the `prediction key`s.
+
+The values replace stored ones by the same rule as those of DateTimeData.
 
 #### 3. DateTimeSeries
 
@@ -1031,7 +1038,13 @@ boundaries. With several PV meters only the period all of them report is fitted,
 intervals a meter does not fully cover (a reset, or a gap longer than
 `measurement.emr_max_gap_seconds` or the channel's `max_gap_seconds`, see the meter gaps
 in the measurement documentation) are skipped.
-Probable outage or curtailment days are excluded by default. Without sufficient
+Intervals for which Open-Meteo lacks irradiance data are skipped too, here and in the
+snow feedback below. Gaps of up to an hour are interpolated and stay in use.
+On a forecast day with such a longer gap, the known hours are corrected with the factors of their
+azimuth only, because the energy of the whole day is not known.
+Probable outage or curtailment days are excluded by default, also if such a gap leaves only
+a few known hours of the day. The known hours are compared with the same hours of the complete
+healthy days. Without sufficient
 usable measurements the uncalibrated physical model is used.
 
 ##### Snow on the modules
@@ -1069,7 +1082,8 @@ of the past hours:
 
 Intervals with possible snow are excluded from the calibration fit, so snow is
 never learned as a permanent model loss. Meter jumps larger than the plant can
-produce are ignored.
+produce are ignored. For hours without irradiance data the snow model assumes the mean
+irradiance of the other days at the same time of day, or darkness if none is known.
 
 ```json
 {
@@ -1158,7 +1172,10 @@ and AC output as a factor of `1 - loss / 100`, with the same semantics as
 Module and inverter models are selected from the CEC database by name or by
 their nominal power rating. AkkudoktorEOS automatically generates and caches
 the required CEC databases on first use by combining the current SAM database,
-legacy PVLib entries, and the additional EMHASS models.
+legacy PVLib entries, and the additional EMHASS models. It generates them again on
+the next use after an update that changes one of these sources, so new models become
+available. If that fails, e.g. because the data folder is read-only, EOS logs a warning
+and keeps using the existing databases.
 
 The forecast ends with the weather data. If they do not cover the prediction horizon, EOS logs a
 warning, and the time behind them has no PV forecast.

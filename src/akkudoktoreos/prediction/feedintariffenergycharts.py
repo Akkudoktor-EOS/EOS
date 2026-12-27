@@ -5,6 +5,7 @@ from asyncio import to_thread
 from datetime import datetime
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 import requests
 from loguru import logger
@@ -265,7 +266,7 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
                 elec_zone,
             )
             return False
-        start = self.ems_start_datetime - to_duration(f"{MIRROR_HISTORY_HOURS} hours")
+        start = self.ems_start_datetime - to_duration(f"{self.historic_hours_min()} hours")
         end = self.ems_start_datetime + to_duration(f"{self.config.prediction.hours} hours")
         try:
             raw = await self.prediction.key_to_raw_series(
@@ -285,6 +286,18 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
                 end,
             )
             return False
+        # Rewriting all 35 days on every run is slow. Older slots than the recent ones are only
+        # written when they differ, e.g. after an outage of the price source.
+        try:
+            held = await self.key_to_raw_series(
+                key="feed_in_tariff_raw_wh", start_datetime=start, end_datetime=end
+            )
+        except KeyError:
+            held = pd.Series(dtype=float)
+        recent = pd.Timestamp(self.ems_start_datetime) - pd.Timedelta(hours=MIRROR_HISTORY_HOURS)
+        old = held.reindex(raw.index).to_numpy(dtype=float)
+        changed = raw.index[~np.isclose(raw.to_numpy(dtype=float), old, rtol=1e-9, atol=1e-12)]
+        raw = raw[raw.index >= min([recent, *changed[:1]])]
         await self.key_from_series("feed_in_tariff_raw_wh", raw)
         await self._store_gross_series(
             start_datetime=to_datetime(raw.index.min()),
@@ -384,6 +397,10 @@ class FeedInTariffEnergyCharts(FeedInTariffProvider):
             needs_update = False
 
         if needs_update:
+            if self.highest_orig_datetime:
+                # An outage leaves days after the newest published price. Ask from there, so the
+                # prices replace what was extrapolated for them.
+                start_datetime = min(start_datetime, to_datetime(self.highest_orig_datetime))
             logger.info(
                 "Update FeedInTariffEnergyCharts is needed, last in history: {}, "
                 "force_update={}, start_datetime={}",

@@ -3,8 +3,10 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from uuid import UUID
 
 import psutil
+import requests
 import uvicorn
 from fasthtml.common import (
     Base,
@@ -143,7 +145,12 @@ args, args_unknown = parser.parse_known_args()
 # -----------------------------
 
 # Set EOS config to actual environment variable & config file content
-config_eos.reset_settings()
+try:
+    config_eos.reset_settings()
+except ValueError:
+    # get_config() reported the invalid value. EOSdash runs with the default configuration like
+    # EOS, so that the user can see and correct it.
+    logger.warning("The configuration file holds an invalid value and is not in use.")
 
 # Setup parameters from args, config_eos and default
 # Remember parameters in config
@@ -447,6 +454,38 @@ def get_eosdash_admin(request: Request):  # type: ignore
         Admin: The Admin page component.
     """
     return Admin(*eos_server())
+
+
+@app.get("/eosdash/admin/reports/{report_id}")
+def get_eosdash_report(report_id: str, download: bool = False) -> Response:
+    """Serve the selected report through the dashboard's configured EOS connection.
+
+    Args:
+        report_id: UUID of the requested report as a string.
+        download: Serve the report as an attachment when true.
+
+    Returns:
+        The JSON report, a 404 if unavailable, or a 502 if EOS cannot serve it.
+    """
+    try:
+        identifier = UUID(report_id)
+    except ValueError:
+        return Response(tr("Report unavailable."), status_code=404)
+    host, port = eos_server()
+    url = f"http://{host}:{port}/v1/energy-management/reports/{identifier}"
+    try:
+        report = requests.get(url, params={"download": "true"} if download else {}, timeout=10)
+        if report.status_code == 404:
+            return Response(tr("Report unavailable."), status_code=404)
+        report.raise_for_status()
+    except requests.RequestException:
+        return Response(tr("Could not load diagnostic reports."), status_code=502)
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        headers["Content-Disposition"] = report.headers.get(
+            "Content-Disposition", f'attachment; filename="{identifier}.json"'
+        )
+    return Response(report.content, media_type="application/json", headers=headers)
 
 
 @app.post("/eosdash/admin")

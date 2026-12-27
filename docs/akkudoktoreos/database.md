@@ -430,8 +430,10 @@ _db_deleted_timestamps: set[DatabaseTimestamp]  # Pending deletes
 Optional gzip compression reduces storage footprint:
 
 ```python
-# Serialize
-data = pickle.dumps(record.model_dump())
+# Serialize, the time in UTC
+record_data = record.model_dump()
+record_data["date_time"] = record.date_time.in_timezone("UTC")
+data = pickle.dumps(record_data)
 if compression_level > 0:
     data = gzip.compress(data, compresslevel=compression_level)
 
@@ -474,7 +476,9 @@ The default policy has two tiers, applied coarsest-first:
 | Older than 14 days | 1 hour | 15-min records → 1 per hour (75 % reduction) |
 | Older than 2 hours | 15 minutes | 1-min records → 1 per 15 min (93 % reduction) |
 
-Records within the most recent 2 hours are never touched.
+Records within the most recent 2 hours are never touched. The age counts from the newest record. If
+that lies in the future, as with predictions, it counts from the current time, so values that are
+still ahead keep their resolution.
 
 ### How Compaction Works
 

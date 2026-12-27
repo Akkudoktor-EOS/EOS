@@ -887,6 +887,8 @@ def Configuration(
                 )
             ),
             UpdateError(str(latest["error"])) if latest and latest["error"] else None,
+            # A search swaps the element with this id. So the error takes the place of the cards.
+            id="config-sections",
             cls="space-y-4",
         )
 
@@ -900,12 +902,27 @@ def Configuration(
         Input(
             placeholder=tr("Search configuration… (name, description, type)"),
             name="search",
+            # The forms of the page include the box through its id.
+            id="config-search",
             value=search_text,
             hx_get=request_url_for("/eosdash/configuration"),
             hx_push_url="true",
             hx_trigger="keyup changed delay:250ms",
-            hx_target="#page-content",
-            hx_swap="innerHTML",
+            # A search swaps only the cards. The box stays in the page and keeps every key
+            # while a person types. A newer search replaces one that is on its way.
+            hx_target="#config-sections",
+            hx_swap="outerHTML",
+            hx_select="#config-sections",
+            hx_sync="this:replace",
+            # htmx keeps the attribute `value` of the box for the history of the browser. The
+            # attribute does not change while a person types. htmx saves the page when the next
+            # answer comes. A write on each key would save the newer text next to the older cards.
+            # So the write follows an answer. Then Back shows the text that fits the cards.
+            **{
+                "hx-on::after-on-load": (
+                    "this.setAttribute('value', event.detail.requestConfig.parameters.search)"
+                ),
+            },
             hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
             cls="w-full border rounded px-3 py-2",
         )
@@ -1037,6 +1054,6 @@ def Configuration(
             ConfigMenu,
             SearchBar,
         ),
-        *section_components,
+        Div(*section_components, id="config-sections", cls="space-y-4"),
         cls="space-y-4",
     )
