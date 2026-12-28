@@ -64,7 +64,8 @@ page *Admin* instead: it leaves them out.
 A restore replaces the whole configuration. Settings the file does not hold get their default, and
 devices it does not hold are removed. Values from environment variables stay. A file of an older EOS
 version is migrated. If the file holds an invalid value, nothing changes. A masked password keeps
-its current value; without one, EOSdash names it and you have to enter it again. A file without any
+its current value. Without one, or if the file names another address for it (`host` or `base_url`),
+EOSdash names it and you have to enter it again: your password is not sent to an unknown address. A file without any
 setting of EOS is refused. EOSdash names the settings that this version of EOS does not know, e.g. of
 a newer one, but not those within a device: check the devices after such a restore.
 

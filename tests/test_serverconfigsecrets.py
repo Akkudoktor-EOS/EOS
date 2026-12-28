@@ -1,6 +1,8 @@
 """Configuration response redaction and safe write-back through the in-process API."""
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -316,6 +318,29 @@ class TestConfigFile:
         assert response.status_code == 200, response.text
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
 
+    def test_encrypted_backups_do_not_add_up_memory(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Parallel requests derive one key after the other."""
+        from cryptography.hazmat.primitives.kdf import scrypt
+
+        running: list[int] = []
+        overlaps: list[int] = []
+
+        class SlowScrypt:
+            def __init__(self, **_: object) -> None:
+                pass
+
+            def derive(self, _: bytes) -> bytes:
+                overlaps.extend(running)
+                running.append(1)
+                time.sleep(0.01)
+                running.pop()
+                return bytes(32)
+
+        monkeypatch.setattr(scrypt, "Scrypt", SlowScrypt)
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda _: configencrypt.encrypt_config("{}", "example"), range(4)))
+        assert not overlaps
+
     def test_short_password_is_refused(self, client: TestClient) -> None:
         response = client.post(f"{CONFIG}/export/secrets", json={"password": "short-1"})
         assert response.status_code == 422
@@ -402,7 +427,9 @@ class TestConfigFile:
         ("key", "url", "masked"),
         [
             ("base_url", "http://ha:8123/x", "http://ha:8123/x"),
-            ("base_url", "http://user:p@s/s?w@ha:8123/x", "http://***@ha:8123/x"),
+            ("base_url", "http://user:p@s/s@ha:8123/x", "http://***@ha:8123/x"),
+            ("base_url", "http://user:p?w@ha:8123/x", "http://***"),
+            ("base_url", "https://ha/x?user=me@a.example&token=fake", "https://***"),
             ("base_url", "user:fake@ha:8123", "***@ha:8123"),
             ("base_url", "https://ha/x?token=fake#y", "https://ha/x?***"),
             ("host", "mqtt://user:fake@broker", "mqtt://***@broker"),
@@ -416,6 +443,27 @@ class TestConfigFile:
         assert restore_masked({key: masked}, {key: url}, []) == ({key: url}, [])
         if masked != url:
             assert restore_masked({key: masked}, {key: "http://other"}, []) == ({}, [key])
+
+    @pytest.mark.parametrize(
+        ("key", "current", "restored", "kept"),
+        [
+            ("base_url", "http://ha:8123", "http://HA:8123/", True),
+            ("base_url", "http://user:fake@ha", "http://***@ha", True),
+            ("base_url", "http://ha:8123", None, True),
+            ("base_url", "http://ha:8123", "http://other:8123", False),
+            ("base_url", "http://user:fake@ha", "http://***@other", False),
+            ("host", None, "other", False),
+        ],
+    )
+    def test_masked_secret_of_another_address(
+        self, key: str, current: str | None, restored: str | None, kept: bool
+    ) -> None:
+        """The file of another user must not send the current token to their address."""
+        settings, missing = restore_masked(
+            {key: restored, "token": MASK}, {key: current, "token": "fake"}, []
+        )
+        assert (settings.get("token") == "fake") == kept
+        assert ("token" in missing) == (not kept)
 
     def test_masked_dsn_of_another_database(self) -> None:
         """The current password belongs to the current database only."""

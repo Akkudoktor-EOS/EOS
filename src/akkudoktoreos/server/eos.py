@@ -981,7 +981,8 @@ class ConfigRestoreResult(BaseModel):
 
     missing_secrets: list[str] = Field(
         description="Paths of the passwords, tokens and URLs that were masked in the file and have "
-        "no current value. They have to be entered again.",
+        "no current value, or whose current value belongs to another address than the one in the "
+        "file, e.g. another `host`. They have to be entered again.",
         examples=[["adapter/mqtt/password"]],
     )
     unknown_settings: list[str] = Field(

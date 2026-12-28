@@ -43,6 +43,8 @@ _SECRET_SUFFIXES = ("_token", "_password", "_secret", "_api_key", "_apikey", "_s
 # configuration to share masks them: the user, the password and the query, or all but the scheme. The
 # mask is a URL, too: some settings accept nothing else.
 _SECRET_URL_NAMES = {"notify_url"}
+# Settings with the address that the secrets next to them are sent to
+_ADDRESS_NAMES = ("base_url", "host")
 _URL_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]{0,30}")
 _DSN_PASSWORDS = (
     re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@]*:)([^@]*)(?=@)"),
@@ -85,7 +87,10 @@ def mask_value(key: str, value: Any) -> Any:
         if key.lower() in _SECRET_URL_NAMES:
             return f"{'https' if value.lower().startswith('https:') else 'http'}://{MASK}"
         scheme, rest = _split_url(value)
-        # The last @: a password can hold one, or a / or ? that is not encoded.
+        if "@" in "".join(re.split(r"[?#]", rest, maxsplit=1)[1:]):
+            # It is in the query, or in a password with a ? that is not encoded: the host is unclear.
+            return f"{scheme}{MASK}"
+        # The last @: a password can hold one, or a / that is not encoded.
         _, separator, host = rest.rpartition("@")
         address = re.split(r"[?#]", host, maxsplit=1)[0]
         query = "" if address == host else f"?{MASK}"
@@ -154,6 +159,24 @@ def strip_masked(obj: Any) -> Any:
     return obj
 
 
+def _has_other_address(obj: dict[str, Any], current: dict[str, Any]) -> bool:
+    """True if the settings to restore name another address than the current ones.
+
+    Args:
+        obj: The settings to restore, at the level of the secrets.
+        current: The current settings, at the same level.
+    """
+    for key in _ADDRESS_NAMES:
+        address, known = obj.get(key), current.get(key)
+        if not isinstance(address, str) or not address:
+            continue
+        if _is_masked_secret(key, address):
+            known = mask_value(key, known)
+        if not isinstance(known, str) or address.rstrip("/").lower() != known.rstrip("/").lower():
+            return True
+    return False
+
+
 def restore_masked(
     obj: dict[str, Any],
     current: dict[str, Any],
@@ -161,6 +184,9 @@ def restore_masked(
     path: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
     """Replace the masked secrets of a configuration to restore by the current ones.
+
+    A current secret belongs to the current address: with another one, e.g. in the file of another
+    user, it would be sent there.
 
     Args:
         obj: The configuration to restore, not changed.
@@ -172,15 +198,20 @@ def restore_masked(
 
     Returns:
         The configuration without masked values, and the paths of the secrets that have no
-        current value.
+        current value for the address in the configuration.
     """
+    other_address = _has_other_address(obj, current)
     result: dict[str, Any] = {}
     missing: list[str] = []
     for key, value in obj.items():
         key_path = f"{path}/{key}" if path else key
         if _is_masked_secret(key, value):
             secret = current.get(key)
-            if not secret or mask_value(key, secret) != value:
+            if (
+                not secret
+                or mask_value(key, secret) != value
+                or (other_address and is_secret_key(key))
+            ):
                 missing.append(key_path)
             elif all(source.get(key) != secret for source in unsaved):
                 result[key] = secret

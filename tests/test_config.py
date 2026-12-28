@@ -1652,6 +1652,21 @@ class TestUnreadableConfigFile:
         config.revert_settings(result.backup_id)
         assert config.server.port == 9999
 
+    def test_restore_over_an_edited_file(self, unreadable_config_file: Path) -> None:
+        """The automatic save keeps an edited file, but a restore replaces the configuration."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        unreadable_config_file.write_bytes(self._file(server={"port": 9999}))
+        config = get_config(init=True)
+        unreadable_config_file.write_bytes(self._file(server={"port": 9998}))
+
+        assert config.restore_settings({"general": {"latitude": 48.1}}).saved
+        config.autosave()
+
+        config.reset_settings()
+        assert config.general.latitude == 48.1
+        assert config.server.port not in (9998, 9999)
+
     def test_restore_that_can_not_be_saved(
         self, unreadable_config_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

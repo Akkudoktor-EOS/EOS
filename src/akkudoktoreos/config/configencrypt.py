@@ -13,6 +13,7 @@ format name.
 import base64
 import json
 import os
+import threading
 import unicodedata
 from typing import Any
 
@@ -24,6 +25,8 @@ PASSWORD_MIN_LENGTH = 8
 _SALT_BYTES = 16
 # 64 MiB of memory, also available on a small single-board computer
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**16, 8, 2
+# Parallel requests must not multiply the memory.
+_one_key_at_a_time = threading.Lock()
 
 
 def is_encrypted(data: dict[str, Any]) -> bool:
@@ -39,7 +42,8 @@ def _key(password: str, salt: bytes) -> bytes:
     # The same letter, e.g. "ä", has several encodings, depending on the system it is typed on.
     secret = unicodedata.normalize("NFC", password).encode("utf-8")
     kdf = Scrypt(salt=salt, length=32, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P)
-    return base64.urlsafe_b64encode(kdf.derive(secret))
+    with _one_key_at_a_time:
+        return base64.urlsafe_b64encode(kdf.derive(secret))
 
 
 def encrypt_config(content: str, password: str) -> str:

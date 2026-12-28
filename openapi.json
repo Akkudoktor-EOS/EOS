@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612271529116168"
+    "version": "v0.4.2.dev2612281363311571"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -7353,7 +7353,7 @@
             },
             "type": "array",
             "title": "Missing Secrets",
-            "description": "Paths of the passwords, tokens and URLs that were masked in the file and have no current value. They have to be entered again.",
+            "description": "Paths of the passwords, tokens and URLs that were masked in the file and have no current value, or whose current value belongs to another address than the one in the file, e.g. another `host`. They have to be entered again.",
             "examples": [
               [
                 "adapter/mqtt/password"
