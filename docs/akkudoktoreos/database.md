@@ -487,10 +487,11 @@ only the window `[last_cutoff, new_cutoff)` is examined — records already comp
 previous run are never re-processed. This makes weekly runs fast even on years of history.
 
 For each writable numeric field, records in the window are mean-resampled at the target
-interval using time interpolation. The original records are deleted and the downsampled
-records are written back. A **sparse-data guard** skips any window where the existing record
-count is already at or below the resampled bucket count, preventing compaction from
-accidentally *increasing* record count for data that is already coarse or irregular.
+interval using time interpolation. Text fields keep the first text of each interval, and gaps are
+filled with the last text before. The original records are deleted and the downsampled records are
+written back. A **sparse-data guard** skips any window where the existing record count is already at
+or below the resampled bucket count, preventing compaction from accidentally *increasing* record
+count for data that is already coarse or irregular.
 
 ### Customising the Policy per Namespace
 

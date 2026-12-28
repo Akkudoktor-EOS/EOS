@@ -202,6 +202,12 @@ class DataRecord(DataABC, MutableMapping):
             keys_writable.extend(configured_keys)
         return keys_writable
 
+    @classmethod
+    def is_text_field(cls, key: str) -> bool:
+        """Return whether the key is a field of type `str` or `Optional[str]`."""
+        field = cls.model_fields.get(key)
+        return field is not None and field.annotation in (str, Optional[str])
+
     def _validate_key_writable(self, key: str) -> None:
         """Verify that a specified key exists and is writable in the current record keys.
 
@@ -1455,8 +1461,9 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
 
         # Check for numeric values
         numeric_series = pd.to_numeric(series, errors="coerce")  # ensures float64, not object dtype
-        # Strings that are no numbers become NaN: only then the series is categorical.
-        is_numeric = bool((numeric_series.notna() | series.isna()).all())
+        # Text is categorical, also numbers in a text field.
+        is_category = (numeric_series.isna() & series.notna()) | record_class.is_text_field(key)
+        is_numeric = not is_category.any()
 
         # Determine default fill method depending on dtype
         if fill_method is None:
@@ -1626,11 +1633,7 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         array = series.to_numpy()
 
         # Convert NaN to None if necessary
-        if (
-            isinstance(array, np.ndarray)
-            and np.issubdtype(array.dtype.type, np.floating)
-            and pd.isna(array).any()
-        ):
+        if pd.isna(array).any():
             array = array.astype(object)
             array[pd.isna(array)] = None
 
