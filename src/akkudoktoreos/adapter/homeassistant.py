@@ -37,6 +37,7 @@ _T = TypeVar("_T")
 # Factor from each Home Assistant unit to the unit EOS stores.
 _UNIT_FACTORS: dict[str, dict[str, float]] = {
     "W": {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0},
+    "Wh": {"Wh": 1.0, "kWh": 1000.0, "MWh": 1_000_000.0},
     "kWh": {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0},
     "factor": {"%": 0.01, "factor": 1.0},
 }
@@ -54,7 +55,7 @@ def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: s
         value: The reading.
         unit: The ``unit_of_measurement`` of the entity. ``None`` or empty: the reading is
             taken to be in ``expected_unit`` already.
-        expected_unit: One of ``"W"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
+        expected_unit: One of ``"W"``, ``"Wh"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
 
     Returns:
         The reading in ``expected_unit``.
@@ -70,6 +71,41 @@ def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: s
     elif unit in _UNIT_FACTORS.get(expected_unit, {}):
         return value * _UNIT_FACTORS[expected_unit][unit]
     raise ValueError(f"Unit '{unit}' cannot be converted to '{expected_unit}'.")
+
+
+def _convert_config_value(
+    config_key: str, entity_id: str, value: Union[bool, float, str], unit: Optional[str]
+) -> Union[bool, float, str]:
+    """Convert the value of an entity to the unit of a setting in W or Wh.
+
+    Args:
+        config_key: The path of the setting.
+        entity_id: The entity, for the error message.
+        value: The value of the entity.
+        unit: The unit of the entity, ``None`` if it has none.
+
+    Returns:
+        The value in the unit of the setting. The value of any other setting, a value without a
+        unit and one that is not a number are returned unchanged.
+
+    Raises:
+        ValueError: If the unit cannot be converted.
+    """
+    # An item of a list is in the unit of the list, e.g. load_profile_power_w/1.
+    setting = config_key.rstrip("/0123456789")
+    expected_unit = "W" if setting.endswith("_w") else "Wh" if setting.endswith("_wh") else None
+    if expected_unit is None or not unit or unit == expected_unit:
+        return value
+    if isinstance(value, (bool, str)):
+        return value
+    # 2.01 kWh are 2009.9999999999998 Wh, but e.g. a capacity is a whole number of Wh.
+    digits = 0 if expected_unit == "Wh" else 3
+    try:
+        return round(convert_to_expected_unit(value, unit, expected_unit), digits)
+    except ValueError as e:
+        raise ValueError(
+            f"Config key '{config_key}' keeps its value, entity '{entity_id}': {e}"
+        ) from e
 
 
 class HomeAssistantUnreachable(RuntimeError):
@@ -735,7 +771,7 @@ class HomeAssistantAdapter(AdapterProvider):
                 entity_id,
             ) in entity_ids.items():
                 try:
-                    state = await self._request(self.get_entity_state, entity_id)
+                    state, unit = await self._request(self.get_entity_state_and_unit, entity_id)
                     logger.debug(f"Entity {entity_id}: {state}")
                     value = self._convert_entity_state(state)
                     if value is None:
@@ -752,6 +788,7 @@ class HomeAssistantAdapter(AdapterProvider):
                             f"Config key '{config_key}' of entity '{entity_id}' is not "
                             f"an existing setting: {e}"
                         ) from e
+                    value = _convert_config_value(config_key, entity_id, value, unit)
                     self.config.set_nested_value(config_key, value)
                 except HomeAssistantUnreachable:
                     raise

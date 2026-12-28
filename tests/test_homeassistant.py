@@ -682,7 +682,7 @@ class _ConfigEntityHarness:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
 
-    def __init__(self, config, states: dict[str, str]) -> None:
+    def __init__(self, config, states: dict[str, str], unit: Optional[str]) -> None:
         self.config = config
         self.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.DATA_ACQUISITION,
@@ -690,8 +690,7 @@ class _ConfigEntityHarness:
         )
         self.ems_start_datetime = object()
         self.measurement = SimpleNamespace(update_value=AsyncMock())
-        self.get_entity_state = lambda entity_id: states[entity_id]
-        self.get_entity_state_and_unit = lambda entity_id: (states[entity_id], None)
+        self.get_entity_state_and_unit = lambda entity_id: (states[entity_id], unit)
 
 
 class TestHomeAssistantConfigEntityIds:
@@ -711,15 +710,24 @@ class TestHomeAssistantConfigEntityIds:
                             "profile_adjustment": {"nominal_capacity_wh": 8000},
                             "min_soc_percentage": 10,
                         }
-                    }
+                    },
+                    "home_appliances": {
+                        "washer": {"device_id": "washer", "load_profile_power_w": [100, 200]}
+                    },
                 }
             }
         )
         return config_eos
 
-    async def _sync(self, config, entity_ids: dict[str, str], states: dict[str, str]) -> None:
+    async def _sync(
+        self,
+        config,
+        entity_ids: dict[str, str],
+        states: dict[str, str],
+        unit: Optional[str] = None,
+    ) -> None:
         config.adapter.homeassistant.config_entity_ids = entity_ids
-        adapter = _ConfigEntityHarness(config, states)
+        adapter = _ConfigEntityHarness(config, states, unit)
         await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
 
     @pytest.mark.asyncio
@@ -732,6 +740,36 @@ class TestHomeAssistantConfigEntityIds:
             {"sensor.capacity": "12000"},
         )
         assert config.devices.batteries["battery1"].profile_adjustment.nominal_capacity_wh == 12000
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "setting, state, unit, stored",
+        [
+            ("batteries/battery1/profile_adjustment/nominal_capacity_wh", "2.0104", "kWh", 2010),
+            ("batteries/battery1/profile_adjustment/nominal_capacity_wh", "9000", "Wh", 9000),
+            ("batteries/battery1/profile_adjustment/max_charge_power_w", "4.0205", "kW", 4020.5),
+            ("batteries/battery1/profile_adjustment/max_charge_power_w", "4600.5", "W", 4600.5),
+            ("home_appliances/washer/load_profile_power_w/1", "1.5", "kW", 1500),
+            ("batteries/battery1/min_soc_percentage", "20", "%", 20),
+        ],
+    )
+    async def test_converts_unit(self, config, setting, state, unit, stored) -> None:
+        key = f"devices/{setting}"
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": state}, unit)
+        assert config.get_nested_value(key) == stored
+
+    @pytest.mark.asyncio
+    async def test_reports_unit_that_does_not_fit(self, config, monkeypatch) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        key = "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh"
+
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": "20"}, "°C")
+
+        assert config.get_nested_value(key) == 8000
+        mock_logger.error.assert_called_once()
+        message = mock_logger.error.call_args.args[0]
+        assert key in message and "sensor.value" in message and "°C" in message
 
     @pytest.mark.asyncio
     async def test_applies_zero(self, config) -> None:
