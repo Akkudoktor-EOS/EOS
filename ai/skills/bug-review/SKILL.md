@@ -120,7 +120,7 @@ and name it in the report. Report in this form, nothing else:
 
 proven:       <file:line> <what fails> | <test or command> | <output that shows it>
 unproven:     <file:line> <suspicion> | <why it could not be shown>
-pre-existing: <file:line> <bug> | <proof that it fails on <base> too>
+pre-existing: <file:line> <bug> | <proof that it fails on the base commit with the same error>
 none:         if you found nothing
 ```
 
@@ -186,8 +186,10 @@ unproven finding to the user and list it in the self-review. Round 2 reports `no
 
 - **Cause:** the workspace is in a folder that OneDrive synchronizes. `git worktree remove` deleted
   the worktree, but not its entry in `.git/worktrees`; `git worktree prune` fails the same way.
-- **Solution:** if `git worktree list` no longer shows the worktree, delete only its entry:
-  `rm -rf "$(git rev-parse --git-common-dir)/worktrees/eos-base"`.
+- **Solution:** if `git worktree list` no longer shows the worktree, delete only the
+  entry that the message names, e.g.
+  `rm -rf "$(git rev-parse --git-common-dir)/worktrees/eos-base"`. After several runs it can also
+  be `eos-base1`.
 
 ### Error: `fatal: '<base>' is already used by worktree at ...`
 
