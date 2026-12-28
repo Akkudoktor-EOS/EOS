@@ -632,7 +632,7 @@ class TestMeasurement:
         )
         stamp = to_datetime("2023-01-02T00:00:00")
 
-        async def reported(*keys: str, key_prefix: str = "") -> list[str]:
+        async def reported(*keys: str, key_prefix: str = "") -> set[str]:
             caplog.clear()
             data = {"load0_mr": [500.0], **{key: [1.0] for key in keys}}
             if as_dataframe:
@@ -641,21 +641,22 @@ class TestMeasurement:
                 )
             else:
                 await measurement_eos.import_from_dict(
-                    {"start_datetime": stamp, **data}, key_prefix
+                    {"start_datetime": stamp, "interval": "1 hour", **data}, key_prefix
                 )
             messages = [r.getMessage() for r in caplog.records]
+            # All reported keys, so that a false report of `start_datetime` or `interval` fails.
             # The sensors of the devices are allowed keys, too.
-            return [
-                key
-                for key in keys
-                if any(f"'{key}' ignored" in m and "'bat-soc-factor'" in m for m in messages)
-            ]
+            return {
+                m.split("'")[1]
+                for m in messages
+                if "ignored, the key is not configured" in m and "'bat-soc-factor'" in m
+            }
 
         with caplog.at_level("WARNING"):
-            assert await reported("typo") == ["typo"]
-            assert await reported("typo", "other") == ["other"]
+            assert await reported("typo") == {"typo"}
+            assert await reported("typo", "other") == {"other"}
             # A configured key that the prefix leaves out
-            assert await reported("bat-soc-factor", key_prefix="load") == []
+            assert await reported("bat-soc-factor", key_prefix="load") == set()
         assert await measurement_eos.key_to_value("load0_mr", stamp) == 500.0
 
     async def test_keys_valid_datetimes(self, measurement_eos):
