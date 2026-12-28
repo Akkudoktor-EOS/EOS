@@ -613,6 +613,20 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 return sensor_channel(source_quantity)
         raise ValueError(f"No measurement channel definition for {key!r}.")
 
+    def factor_to_w(self, key: str) -> float:
+        """Return the factor from the raw readings of a power channel to W.
+
+        Args:
+            key: Measurement key.
+
+        Returns:
+            1000 for a channel in kW, otherwise 1.
+
+        Raises:
+            ValueError: If the key has no channel.
+        """
+        return 1000.0 if self.measurement_channel(key).unit == "kW" else 1.0
+
     def _energy_channel(self, key: str) -> MeasurementChannelSettings:
         channel = self.measurement_channel(key)
         if channel.quantity not in ("power", "cumulative_energy", "interval_energy"):

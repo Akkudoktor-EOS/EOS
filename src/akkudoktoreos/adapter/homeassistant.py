@@ -37,6 +37,7 @@ _T = TypeVar("_T")
 # Factor from each Home Assistant unit to the unit EOS stores.
 _UNIT_FACTORS: dict[str, dict[str, float]] = {
     "W": {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0},
+    "kW": {"W": 0.001, "kW": 1.0, "MW": 1000.0},
     "Wh": {"Wh": 1.0, "kWh": 1000.0, "MWh": 1_000_000.0},
     "kWh": {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0},
     "factor": {"%": 0.01, "factor": 1.0},
@@ -55,7 +56,7 @@ def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: s
         value: The reading.
         unit: The ``unit_of_measurement`` of the entity. ``None`` or empty: the reading is
             taken to be in ``expected_unit`` already.
-        expected_unit: One of ``"W"``, ``"Wh"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
+        expected_unit: One of ``"W"``, ``"kW"``, ``"Wh"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
 
     Returns:
         The reading in ``expected_unit``.
@@ -93,13 +94,18 @@ def _convert_config_value(
     """
     # An item of a list is in the unit of the list, e.g. load_profile_power_w/1.
     setting = config_key.rstrip("/0123456789")
-    expected_unit = "W" if setting.endswith("_w") else "Wh" if setting.endswith("_wh") else None
-    if expected_unit is None or not unit or unit == expected_unit:
+    if setting.endswith(("_w", "/inverter_paco")):
+        expected_unit = "W"
+    elif setting.endswith("_wh"):
+        expected_unit = "Wh"
+    else:
+        return value
+    if not unit or unit == expected_unit:
         return value
     if isinstance(value, (bool, str)):
         return value
-    # 2.01 kWh are 2009.9999999999998 Wh, but e.g. a capacity is a whole number of Wh.
-    digits = 0 if expected_unit == "Wh" else 3
+    # 2.01 kWh are 2009.9999999999998 Wh, but a capacity and inverter_paco are whole numbers.
+    digits = 3 if setting.endswith("_w") else 0
     try:
         return round(convert_to_expected_unit(value, unit, expected_unit), digits)
     except ValueError as e:
@@ -152,7 +158,8 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
                 "Mapping of EOS config keys to Home Assistant entity IDs.\n"
                 "The config key has to be given by a ‘/’-separated path\n"
                 "e.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\n"
-                "Devices are addressed by their device_id. The setting must exist."
+                "Devices are addressed by their device_id. The setting must exist.\n"
+                "For settings in W or Wh, the unit of the entity is converted."
             ),
             "examples": [
                 {
@@ -210,7 +217,8 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
             "description": (
                 "Mapping of EOS device measurement keys to Home Assistant entity IDs. "
                 "Registered keys such as 'battery1-soc-factor' are accepted; legacy "
-                "underscore spellings are resolved when they uniquely match a registered key."
+                "underscore spellings are resolved when they uniquely match a registered key. "
+                "The unit of the entity is converted to the unit of the measurement key."
             ),
             "examples": [
                 {
@@ -700,7 +708,7 @@ class HomeAssistantAdapter(AdapterProvider):
 
     @staticmethod
     def _expected_unit(measurement_key: str) -> Optional[str]:
-        """Return the unit EOS stores under a device measurement key, if it is defined."""
+        """Return the unit in the name of a device measurement key, if there is one."""
         if measurement_key.endswith("-soc-factor"):
             return "factor"
         if measurement_key.endswith("-degc"):
@@ -708,6 +716,20 @@ class HomeAssistantAdapter(AdapterProvider):
         if measurement_key.endswith("-w"):
             return "W"
         return None
+
+    def _measurement_unit(self, measurement_key: str) -> Optional[str]:
+        """Return the unit EOS stores under a device measurement key, if it is defined."""
+        devices = self.config.devices
+        for group in (devices.batteries, devices.electric_vehicles):
+            for battery in (group or {}).values():
+                if measurement_key in battery.measurement_keys:
+                    # Always read in the unit of the name, whatever its channel says.
+                    return self._expected_unit(measurement_key)
+        try:
+            unit = self.measurement.measurement_channel(measurement_key).unit
+        except ValueError:
+            return self._expected_unit(measurement_key)
+        return self._expected_unit(measurement_key) if unit == "1" else unit
 
     def _read_measurement_value(
         self, entity_id: str, expected_unit: Optional[str] = None
@@ -820,7 +842,7 @@ class HomeAssistantAdapter(AdapterProvider):
                         measurement_value = await self._request(
                             self._read_measurement_value,
                             entity_id,
-                            self._expected_unit(measurement_key),
+                            self._measurement_unit(measurement_key),
                         )
                         if measurement_value is not None:
                             await self.measurement.update_value(

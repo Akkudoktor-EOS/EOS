@@ -82,7 +82,11 @@ class HeatSourceSettings(DevicesBaseSettings):
         description="Minimum active electrical input power in watts; zero leaves it unspecified.",
     )
     electric_power_measurement_key: str | None = Field(
-        default=None, description="Optional source electrical power measurement key, in watts."
+        default=None,
+        description=(
+            "Optional source electrical power measurement key, in watts or in the unit of its "
+            "measurement channel."
+        ),
     )
     thermal_power_measurement_key: str | None = None
     thermal_power_is_estimated: bool = Field(default=False, strict=True)
@@ -156,7 +160,8 @@ class HeatSourceSettings(DevicesBaseSettings):
     def measurement_quantities(self) -> dict[str, Literal["power", "temperature"]]:
         """What each measurement key of this source measures; a key bound twice keeps its first.
 
-        Both powers are in watts: the electrical input and the delivered heat.
+        Both powers, the electrical input and the delivered heat, are in watts or in the unit of
+        their measurement channel.
         """
         keys: list[tuple[str | None, Literal["power", "temperature"]]] = [
             (self.electric_power_measurement_key, "power"),

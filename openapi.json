@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612241992510378"
+    "version": "v0.4.2.dev2612282058458131"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -11471,7 +11471,7 @@
               }
             ],
             "title": "Electric Power Measurement Key",
-            "description": "Optional source electrical power measurement key, in watts."
+            "description": "Optional source electrical power measurement key, in watts or in the unit of its measurement channel."
           },
           "thermal_power_measurement_key": {
             "anyOf": [
@@ -12226,7 +12226,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W or Wh, the unit of the entity is converted.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -12334,7 +12334,7 @@
               }
             ],
             "title": "Device Measurement Entity Ids",
-            "description": "Mapping of EOS device measurement keys to Home Assistant entity IDs. Registered keys such as 'battery1-soc-factor' are accepted; legacy underscore spellings are resolved when they uniquely match a registered key.",
+            "description": "Mapping of EOS device measurement keys to Home Assistant entity IDs. Registered keys such as 'battery1-soc-factor' are accepted; legacy underscore spellings are resolved when they uniquely match a registered key. The unit of the entity is converted to the unit of the measurement key.",
             "examples": [
               {
                 "battery1-soc-factor": "sensor.battery1_soc_factor",
@@ -12432,7 +12432,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W or Wh, the unit of the entity is converted.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -12540,7 +12540,7 @@
               }
             ],
             "title": "Device Measurement Entity Ids",
-            "description": "Mapping of EOS device measurement keys to Home Assistant entity IDs. Registered keys such as 'battery1-soc-factor' are accepted; legacy underscore spellings are resolved when they uniquely match a registered key.",
+            "description": "Mapping of EOS device measurement keys to Home Assistant entity IDs. Registered keys such as 'battery1-soc-factor' are accepted; legacy underscore spellings are resolved when they uniquely match a registered key. The unit of the entity is converted to the unit of the measurement key.",
             "examples": [
               {
                 "battery1-soc-factor": "sensor.battery1_soc_factor",

@@ -192,10 +192,10 @@ The configuration key is the `/`-separated path of the setting. Devices are addr
 existing settings are updated: a path that names no setting, e.g. a device that is not configured,
 is reported as an error in the EOS log. An entity that is unavailable or unknown leaves the configured value unchanged.
 
-If the entity has a unit, EOS converts the value for a setting whose name ends with `_w` (from kW or MW) or `_wh` (from
-kWh or MWh, rounded to whole Wh), also for an item of a list, e.g. `load_profile_power_w/1`. Any other unit is reported
-as an error for these settings, and the configured value stays. For all other settings and for entities without a unit,
-the value has to be in the unit of the setting.
+If the entity has a unit, EOS converts the value for `inverter_paco` and settings whose name ends with `_w` (from kW or
+MW) or `_wh` (from kWh or MWh, rounded to whole Wh), also for an item of a list, e.g. `load_profile_power_w/1`. Any other
+unit is reported as an error for these settings, and the configured value stays. For all other settings and for entities
+without a unit, the value has to be in the unit of the setting.
 
 ### 3.2 Device measurement entity IDs
 
@@ -207,6 +207,16 @@ EOS retrieves **measurement values** that describe the *current state* of device
 
 These measurements are used as input for EOS simulations and strongly influence
 optimisation results.
+
+If the entity has a unit, EOS converts the reading to the unit of the measurement key:
+
+* Batteries and electric vehicles: the unit at the end of the key, i.e. `-w`, `-degc` or `-soc-factor` (from %). A
+  `measurement.channels` entry for such a power has to be in `W`.
+* All other keys: the unit in `measurement.channels`, or without an entry the unit at the end of the key. Sensors of
+  heat sources and thermal zones need no entry, see [Measurements](../measurement.md).
+
+A reading in a unit that does not fit is reported as an error and not stored. A key without a defined unit and an entity
+without a unit are stored unchanged. The unit `1` of a channel, e.g. for presence, is not checked.
 
 ### 3.3 Energy meter entity IDs
 
@@ -265,6 +275,9 @@ A measurement entity (device, load, grid export, grid import or PV production) t
 state, including the boolean ones, is reported as an error in the EOS log.
 
 ### Recommendation: value conversion in Home Assistant
+
+EOS converts common units itself, see [3.1](#31-configuration-entity-ids) and
+[3.2](#32-device-measurement-entity-ids).
 
 To adapt, scale, or transform Home Assistant entity values to match EOS
 expectations, it is recommended to use

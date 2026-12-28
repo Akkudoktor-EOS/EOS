@@ -825,10 +825,18 @@ class TestHeat:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("unit, power", [("W", 1500.0), ("kW", 1.5)])
     async def test_zone_source_room_power_presence_and_defrost(
-        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+        self, eos_config: ConfigEOS, monkeypatch: pytest.MonkeyPatch, unit: str, power: float
     ) -> None:
         eos_config.merge_settings_from_dict(self.HEAT)
+        channel = {
+            "quantity": "power",
+            "unit": unit,
+            "integration_method": "hold",
+            "max_gap_seconds": 600,
+        }
+        eos_config.merge_settings_from_dict({"measurement": {"channels": {"hp-power": channel}}})
         monkeypatch.setattr(EnergyManagement, "_thermal_plans", [self.thermal_plan()])
         monkeypatch.setattr(
             EnergyManagement,
@@ -847,7 +855,7 @@ class TestHeat:
         await measure(
             {
                 "living-temp": pd.Series([20.0, 20.2, 20.4, 20.6], index=quarters),
-                "hp-power": pd.Series([1500.0] * 4, index=quarters),
+                "hp-power": pd.Series([power] * 4, index=quarters),
             }
         )
 
