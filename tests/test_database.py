@@ -80,6 +80,19 @@ async def async_database_instance(
 class TestDatabase:
     """Tests for the async Database interface."""
 
+    async def test_reset_closes_the_open_database(self, async_database_instance):
+        """After a reset no file is open, and the shared database can be opened again."""
+        backend = async_database_instance._db
+
+        Database.reset_instance()
+
+        assert not backend.is_open
+        assert get_database() is async_database_instance
+        assert not async_database_instance.is_open
+
+        await async_database_instance.open()
+        assert async_database_instance.is_open
+
     async def test_database_creation(self, config_eos, database_provider):
         config_eos.database.compression_level = 6
         config_eos.database.provider = database_provider

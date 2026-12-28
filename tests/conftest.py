@@ -38,6 +38,7 @@ from loguru import logger
 from xprocess import ProcessStarter, XProcess
 
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.core import coreabc
 from akkudoktoreos.core.coreabc import get_config, get_prediction, singletons_init
 from akkudoktoreos.core.version import _version_date_hash, version
 from akkudoktoreos.measurement.quality import MeasurementSample
@@ -586,6 +587,10 @@ def config_eos_factory(
     yield _create
 
     # teardown - final safety net
+    # A database that a test opened stays open for the next tests of the same worker otherwise
+    database = coreabc._database_eos
+    if database is not None and database.is_open:
+        database._db.close()
     ConfigEOS.reset_instance()
 
 

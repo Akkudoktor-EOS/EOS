@@ -244,6 +244,18 @@ def configuration_change() -> Iterator[None]:
         yield
 
 
+# What EOS and EOSdash write if the configuration file is missing.
+MINIMUM_CONFIG_CONTENT = '{ "general": { "version": "' + __version__ + '" } }'
+
+
+def _file_data(content: Optional[bytes]) -> Any:
+    """Return the data a configuration file holds, None if it can not be read."""
+    try:
+        return None if content is None else json.loads(content)
+    except ValueError:
+        return None
+
+
 # Path of a setting, e.g. ("devices", "batteries")
 SettingPath = tuple[str, ...]
 _INVERTERS: SettingPath = ("devices", "inverters")
@@ -1082,7 +1094,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     _require_valid_file: ClassVar[bool] = False
     # Why EOS must not plan, see planning_block().
     _planning_block: ClassVar[Optional[str]] = None
+    # Content of the configuration file as EOS last read or saved it, None if its settings are not
+    # in use. The automatic save does not replace a file with another content.
+    _config_file_content: ClassVar[Optional[bytes]] = None
     _config_autosave: ClassVar[str] = ""
+    # The configuration the automatic save last left out, and the edited file it kept instead.
+    _config_not_saved: ClassVar[Optional[tuple[str, bytes]]] = None
     # Settings provided at runtime, e.g. by the REST interface. Highest priority after CLI.
     _runtime_settings: ClassVar[dict[str, Any]] = {}
     # Paths of the groups, e.g. of devices, that were replaced at runtime. The runtime settings
@@ -1180,9 +1197,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     current = current[part]
                 current[parts[-1]] = value
 
+            # Only the name of the started module counts, its directory may be called anything
+            is_eosdash = Path(sys.argv[0]).stem == "eosdash"
+
             # Server host
             if args.host is not None:
-                if "dash" in sys.argv[0]:
+                if is_eosdash:
                     # Config is read from EOSdash
                     set_nested(settings, "server.eosdash_host", args.host)
                     logger.debug(f"CLI arg: server.eosdash_host set to {args.host}")
@@ -1192,7 +1212,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             # Server port
             if args.port is not None:
-                if "dash" in sys.argv[0]:
+                if is_eosdash:
                     # Config is read from EOSdash
                     set_nested(settings, "server.eosdash_port", args.port)
                     logger.debug(f"CLI arg: server.eosdash_port set to {args.port}")
@@ -1243,7 +1263,6 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             config_file_path, exists = cls._get_config_file_path()
             if not exists:
                 # Create minimum config file
-                config_minimum_content = '{ "general": { "version": "' + __version__ + '" } }'
                 if config_file_path.is_relative_to(ConfigEOS.package_root_path):
                     # Never write into package directory
                     error_msg = (
@@ -1255,7 +1274,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     raise RuntimeError(error_msg)
                 try:
                     config_file_path.parent.mkdir(parents=True, exist_ok=True)
-                    config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                    config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
                 except Exception as exc:
                     # Create minimum config in temporary config directory as last resort
                     error_msg = (
@@ -1266,7 +1285,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     info_msg = f"Using temporary config directory {temp_dir}"
                     logger.info(info_msg)
                     config_file_path = temp_dir / config_file_path.name
-                    config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                    config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
 
             # Remember for other lazy settings and computed_field
             cls._config_file_path = config_file_path
@@ -1338,6 +1357,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
             Ensures the config file exists and creates a backup if necessary.
             """
+            cls._config_file_content = None
             cls._config_file_load_error = None
             cls._file_settings_loaded = False
             if not cls._init_config_eos.get("with_file_settings", True):
@@ -1362,6 +1382,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 overrides = [lazy_env_settings(), lazy_dotenv_settings()]
                 backup_file = config_file.with_suffix(f".{to_datetime(as_string='YYYYMMDDHHmmss')}")
                 if migrate_config_file(config_file, backup_file, overrides):
+                    # Read before the settings: an edit in between is then not taken as loaded.
+                    cls._config_file_content = config_file.read_bytes()
                     # If the config file does have the correct version add it as settings source
                     settings = pydantic_settings.JsonConfigSettingsSource(
                         settings_cls, json_file=config_file
@@ -1569,6 +1591,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         # (Re-)load settings - call base class init
         planning_block = ConfigEOS._planning_block
+        file_content = ConfigEOS._config_file_content
         load_error = ConfigEOS._config_file_load_error
         # A new instance is a start of EOS: no file settings are in use yet, so an
         # unreadable file falls back to the defaults instead of raising.
@@ -1590,13 +1613,17 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             for name, value in previous_state.items():
                 object.__setattr__(self, name, value)
             ConfigEOS._planning_block = planning_block
+            ConfigEOS._config_file_content = file_content
             ConfigEOS._config_file_load_error = load_error or ConfigEOS._config_file_load_error
             ConfigEOS._config_file_in_use = file_in_use
             ConfigEOS._source_settings = source_settings
             raise
         ConfigEOS._config_file_in_use = ConfigEOS._file_settings_loaded
+        ConfigEOS._config_not_saved = None
         # Lets to_config_json() tell which values changed after the setup
         ConfigEOS._built_settings_data = self._settings_data()
+        if ConfigEOS._config_file_content != file_content:
+            ConfigEOS._config_autosave = ""  # The file does not hold the last save any more
 
         self._initialized = True
         # Lazy: rendering the configuration evaluates all computed fields, e.g.
@@ -1996,6 +2023,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             "_runtime_groups",
             "_source_settings",
             "_planning_block",
+            "_config_file_content",
             "_config_file_load_error",
             "_config_file_in_use",
             "_file_settings_loaded",
@@ -2465,10 +2493,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             logger.debug(debug_msg)
         if not exists:
             # Create minimum config file
-            config_minimum_content = '{ "general": { "version": "' + __version__ + '" } }'
             try:
                 config_file_path.parent.mkdir(parents=True, exist_ok=True)
-                config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
             except Exception as exc:
                 # Create minimum config in temporary config directory as last resort
                 error_msg = (
@@ -2479,7 +2506,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 info_msg = f"Using temporary config directory {temp_dir}"
                 logger.info(info_msg)
                 config_file_path = temp_dir / config_file_path.name
-                config_file_path.write_text(config_minimum_content, encoding="utf-8")
+                config_file_path.write_text(MINIMUM_CONFIG_CONTENT, encoding="utf-8")
 
         # Remember config_dir and config file
         GeneralSettings._config_folder_path = config_file_path.parent
@@ -2616,7 +2643,10 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if ConfigEOS._planning_block is not None:
             raise ValueError(ConfigEOS._planning_block)
         config_json = self.to_config_json()
-        if ConfigEOS._config_file_load_error is not None and config_file_path.exists():
+        if config_file_path.exists() and (
+            ConfigEOS._config_file_load_error is not None
+            or self._has_unloaded_syntax_error(config_file_path)
+        ):
             # The current configuration does not hold the content of the file - keep it.
             unreadable_file_path = config_file_path.with_name(
                 f"{config_file_path.stem}.unreadable.{to_datetime(as_string='YYYYMMDDHHmmss')}"
@@ -2631,7 +2661,44 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         # The file now holds the running configuration.
         ConfigEOS._config_file_in_use = True
         ConfigEOS._config_autosave = config_json
+        ConfigEOS._config_file_content = config_json.encode("utf-8")
+        ConfigEOS._config_not_saved = None
         logger.info(f"Saved configuration to '{config_file_path}'.")
+
+    @staticmethod
+    def _has_unloaded_syntax_error(config_file: Path) -> bool:
+        """Whether the file was edited since EOS last read or saved it and is not valid JSON now.
+
+        EOS has not tried to load such a file yet, so there is no load error.
+        """
+        try:
+            content = config_file.read_bytes()
+        except OSError:
+            return False  # It can not be copied either, and an explicit save may still replace it
+        if content == ConfigEOS._config_file_content:
+            return False
+        try:
+            return not isinstance(json.loads(content.decode("utf-8")), dict)
+        except ValueError:
+            return True
+
+    @staticmethod
+    def _is_new_minimum_file(config_file: Optional[Path]) -> bool:
+        """Whether the minimum file was created since EOS last read or saved the file.
+
+        EOS and EOSdash create it if the file is missing. It holds no settings, so it is no edit.
+        Only the exact text counts: a user may write the same data to go back to the defaults.
+        """
+        if config_file is None or ConfigEOS._config_file_content is None:
+            return False
+        try:
+            content = config_file.read_bytes()
+        except OSError:
+            return False
+        return (
+            content == MINIMUM_CONFIG_CONTENT.encode("utf-8")
+            and content != ConfigEOS._config_file_content
+        )
 
     @_one_at_a_time
     def autosave(self) -> None:
@@ -2639,16 +2706,51 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         Tries to avoid save operation if there are no changes between last and actual save.
         A configuration file that could not be loaded is never saved automatically: the current
-        configuration fell back to the defaults and would replace the content of the file.
+        configuration fell back to the defaults and would replace the content of the file. Nor is a
+        file that was edited since EOS last read or saved it: the edit would be lost.
+
+        Raises:
+            ValueError: See `to_config_file`.
+            OSError: If the configuration file can not be read, so an edit may be in it.
         """
         if self.general.config_save_mode != ConfigSaveMode.AUTOMATIC:
             return
-        if ConfigEOS._config_file_load_error is not None:
-            return
+        not_loaded = ConfigEOS._config_file_load_error is not None
+        if not_loaded and ConfigEOS._config_file_content is None:
+            return  # EOS runs without the file, which was logged
 
         config_str = self.to_config_json()
-        if config_str != ConfigEOS._config_autosave:
-            self.to_config_file()
+        config_file_path = self.general.config_file_path
+        is_new_minimum = self._is_new_minimum_file(config_file_path)
+        if config_str == ConfigEOS._config_autosave and not is_new_minimum:
+            return
+        if (
+            not is_new_minimum
+            and ConfigEOS._config_file_content is not None
+            and config_file_path is not None
+            and config_file_path.exists()
+            and (content := config_file_path.read_bytes()) != ConfigEOS._config_file_content
+            # The same data is no edit, e.g. an editor added a line break at the end.
+            and (
+                (data := _file_data(content)) is None
+                or data != _file_data(ConfigEOS._config_file_content)
+            )
+        ):
+            if ConfigEOS._config_not_saved != (config_str, content):  # Not at every interval
+                ConfigEOS._config_not_saved = (config_str, content)
+                logger.warning(
+                    f"The configuration file '{config_file_path}' was changed since EOS last read "
+                    "or saved it. The current configuration is not saved automatically, so the "
+                    "file is kept. Reload the file (POST /v1/config/reset or restart EOS), or "
+                    "replace it by the current configuration (PUT /v1/config/file)."
+                )
+            return
+        if not_loaded:
+            if config_file_path is None or not config_file_path.exists():
+                return
+            # The edit that could not be loaded was undone: the file holds the settings in use.
+            ConfigEOS._config_file_load_error = None
+        self.to_config_file()
 
     def update(self) -> None:
         """Updates all configuration fields.
