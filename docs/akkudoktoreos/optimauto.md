@@ -579,15 +579,14 @@ For a reserve the plan must not touch, for example for backup power, use `"windo
 ```json
 {
     "devices": {
-        "max_home_appliances": 1,
-        "home_appliances": [
-            {
-                "device_id": "washing machine",
+        "home_appliances": {
+            "washing_machine1": {
+                "device_id": "washing_machine1",
                 "consumption_wh": 600,
                 "duration_h": 3,
-                "time_windows": null,
+                "time_windows": null
             }
-        ]
+        }
     }
 }
 ```
@@ -717,7 +716,7 @@ To provide your actual load measurements in Akkudoktor-EOS:
 
     ```json
     {
-        "measurements": {
+        "measurement": {
             "load_emr_keys": ["my_load_meter_reading", "my_other_load_meter_reading"]
         }
     }
