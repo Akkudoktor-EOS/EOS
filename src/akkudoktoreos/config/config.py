@@ -484,15 +484,18 @@ def _holds_setting(data: dict[str, Any], migrated: "SettingsEOSDefaults") -> boo
     return values != defaults
 
 
-def _without_unusable_data_folder(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def _without_unusable_data_folder(
+    data: dict[str, Any], current: Path
+) -> tuple[dict[str, Any], list[str]]:
     """Leave out the data folder of another system if it can not be created here.
 
     The start of EOS leaves it out of the configuration file, too. An absolute path of another
     platform, e.g. of Windows on Linux, is a relative one here. It would be created in the working
-    directory, so it is left out unless it exists.
+    directory, so it is left out unless it is in use already.
 
     Args:
         data (dict[str, Any]): The content of the configuration file, not changed.
+        current (Path): The data folder in use.
 
     Returns:
         tuple[dict[str, Any], list[str]]: The content without the setting, and its path if it was
@@ -505,7 +508,7 @@ def _without_unusable_data_folder(data: dict[str, Any]) -> tuple[dict[str, Any],
     is_foreign = not Path(folder).is_absolute() and (
         PureWindowsPath(folder).is_absolute() or PurePosixPath(folder).is_absolute()
     )
-    if not is_foreign or is_home_assistant_addon() or Path(folder).is_dir():
+    if not is_foreign or is_home_assistant_addon() or Path(folder) == current:
         with contextlib.suppress(ValueError):
             GeneralSettings(data_folder_path=Path(folder))
             return data, []
@@ -2278,7 +2281,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if config_file_path is None:
             raise ValueError("Configuration file path unknown.")
         unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
-        data, unusable = _without_unusable_data_folder(data)
+        data, unusable = _without_unusable_data_folder(data, self.general.data_folder_path)
         data, unusable_here = _without_unusable_settings(data)
         unusable += unusable_here
         # The migration also accepts a path as a key, so only its result names all addresses.
