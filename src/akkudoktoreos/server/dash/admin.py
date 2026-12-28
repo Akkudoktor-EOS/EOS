@@ -112,6 +112,7 @@ def restore_config(
             )
         missing, backup_id = answer["missing_secrets"], answer["backup_id"]
         unknown, saved = answer["unknown_settings"], answer["saved"]
+        unusable = answer["unusable_settings"]
     except (requests.RequestException, KeyError) as e:
         return failed(tr("Can not restore the configuration: {detail}", detail=e))
 
@@ -141,6 +142,11 @@ def restore_config(
         message += " " + tr(
             "This version of EOS does not know these settings and left them out: {names}",
             names=", ".join(unknown),
+        )
+    if unusable:
+        message += " " + tr(
+            "This system can not use these settings, they were left out: {names}",
+            names=", ".join(unusable),
         )
     if not saved:
         message += " " + tr(

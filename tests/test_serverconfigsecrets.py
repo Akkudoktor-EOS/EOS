@@ -1,6 +1,8 @@
 """Configuration response redaction and safe write-back through the in-process API."""
 
+import getpass
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -314,6 +316,61 @@ class TestConfigFile:
 
         assert client.put(f"{CONFIG}/restore", json=full).json()["missing_secrets"] == []
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
+
+    def test_restore_without_the_data_folder_of_another_system(
+        self, client: TestClient, config_eos: ConfigEOS, tmp_path: Path
+    ) -> None:
+        """A data folder that can not be created here does not stop the restore, one that can is kept."""
+        content = client.get(f"{CONFIG}/export/secrets").json()
+        (tmp_path / "file").touch()  # No directory can be created below a file
+        content.setdefault("general", {})["data_folder_path"] = str(tmp_path / "file" / "data")
+        encrypted = json.loads(configencrypt.encrypt_config(json.dumps(content), "long enough"))
+        for body in (content, {**encrypted, "password": "long enough"}):
+            config_eos.merge_settings_from_dict({"prediction": {"hours": 40}})
+            response = client.put(f"{CONFIG}/restore", json=body)
+            assert response.status_code == 200
+            assert response.json()["unusable_settings"] == ["general/data_folder_path"]
+            assert response.json()["unknown_settings"] == []
+            assert config_eos.prediction.hours == 30
+            assert config_eos.general.data_folder_path != tmp_path / "file" / "data"
+
+        content["general"]["data_folder_path"] = str(tmp_path / "data")
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.json()["unusable_settings"] == []
+        assert config_eos.general.data_folder_path == tmp_path / "data"
+
+    def test_restore_without_the_data_folder_of_another_platform(
+        self,
+        client: TestClient,
+        config_eos: ConfigEOS,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A path of Windows is a relative one here, or the other way round: it is not created."""
+        monkeypatch.chdir(tmp_path)
+        folder = "/eos-of-linux/data" if os.name == "nt" else "C:\\Users\\eos\\data"
+        content = {"general": {"data_folder_path": folder}, "prediction": {"hours": 31}}
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.status_code == 200
+        assert response.json()["unusable_settings"] == ["general/data_folder_path"]
+        assert config_eos.prediction.hours == 31
+        assert config_eos.general.data_folder_path != Path(folder)
+        assert not Path(folder).exists()
+
+    def test_restore_without_the_user_of_another_system(
+        self, client: TestClient, config_eos: ConfigEOS
+    ) -> None:
+        """A user that does not exist here does not stop the restore, one that does is kept."""
+        users = {"eos-of-another-system": ["server/run_as_user"]}
+        if os.name != "nt":  # Windows can not switch the user
+            users[getpass.getuser()] = []
+        for user, unusable in users.items():
+            content = {"server": {"run_as_user": user}, "prediction": {"hours": 31}}
+            response = client.put(f"{CONFIG}/restore", json=content)
+            assert response.status_code == 200, response.text
+            assert response.json()["unusable_settings"] == unusable
+            assert config_eos.prediction.hours == 31
+            assert config_eos.server.run_as_user == (None if unusable else user)
 
     def test_encrypted_backup(self, client: TestClient, config_eos: ConfigEOS) -> None:
         """Only the password opens the backup. No answer shows it."""

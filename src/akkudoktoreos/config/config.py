@@ -9,6 +9,7 @@ Key features:
 - Managing directory setups for the application
 """
 
+import contextlib
 import functools
 import json
 import os
@@ -18,7 +19,7 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from copy import copy, deepcopy
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import (
     Any,
     Callable,
@@ -482,6 +483,58 @@ def _holds_setting(data: dict[str, Any], migrated: "SettingsEOSDefaults") -> boo
     return values != defaults
 
 
+def _without_unusable_data_folder(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Leave out the data folder of another system if it can not be created here.
+
+    The start of EOS leaves it out of the configuration file, too. An absolute path of another
+    platform, e.g. of Windows on Linux, is a relative one here. It would be created in the working
+    directory, so it is left out unless it exists.
+
+    Args:
+        data (dict[str, Any]): The content of the configuration file, not changed.
+
+    Returns:
+        tuple[dict[str, Any], list[str]]: The content without the setting, and its path if it was
+            left out.
+    """
+    general = data.get("general")
+    folder = general.get("data_folder_path") if isinstance(general, dict) else None
+    if not isinstance(general, dict) or not isinstance(folder, str):
+        return data, []
+    is_foreign = not Path(folder).is_absolute() and (
+        PureWindowsPath(folder).is_absolute() or PurePosixPath(folder).is_absolute()
+    )
+    if not is_foreign or is_home_assistant_addon() or Path(folder).is_dir():
+        with contextlib.suppress(ValueError):
+            GeneralSettings(data_folder_path=Path(folder))
+            return data, []
+    general = {key: value for key, value in general.items() if key != "data_folder_path"}
+    return {**data, "general": general}, ["general/data_folder_path"]
+
+
+def _without_unknown_user(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Leave out the user that EOS runs as if this system does not have it.
+
+    The start of EOS leaves it out of the configuration file, too.
+
+    Args:
+        data (dict[str, Any]): The content of the configuration file, not changed.
+
+    Returns:
+        tuple[dict[str, Any], list[str]]: The content without the setting, and its path if it was
+            left out.
+    """
+    server = data.get("server")
+    user = server.get("run_as_user") if isinstance(server, dict) else None
+    if not isinstance(server, dict) or not isinstance(user, str):
+        return data, []
+    with contextlib.suppress(ValueError):
+        ServerCommonSettings(run_as_user=user)
+        return data, []
+    server = {key: value for key, value in server.items() if key != "run_as_user"}
+    return {**data, "server": server}, ["server/run_as_user"]
+
+
 # The referring setting and what it needs, e.g. ("heat source 'hp'", "thermal zone 'living'")
 Reference = tuple[str, str]
 
@@ -495,6 +548,9 @@ class RestoreResult(NamedTuple):
             the file does not use.
         unknown_settings (list[str]): The paths that are no settings of this version. They are left
             out. Not those within a device, see `unknown_settings`.
+        unusable_settings (list[str]): The paths that this system can not use. They are left out:
+            ``"general/data_folder_path"`` if the directory can not be created, and
+            ``"server/run_as_user"`` if the user does not exist.
         backup_id (Optional[str]): The ID of the backup of the configuration before, None if there
             is none.
         saved (bool): False if the configuration file does not get the restored configuration
@@ -503,6 +559,7 @@ class RestoreResult(NamedTuple):
 
     missing_secrets: list[str]
     unknown_settings: list[str]
+    unusable_settings: list[str]
     backup_id: Optional[str]
     saved: bool
 
@@ -2185,6 +2242,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if config_file_path is None:
             raise ValueError("Configuration file path unknown.")
         unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
+        data, unusable = _without_unusable_data_folder(data)
+        data, unknown_user = _without_unknown_user(data)
+        unusable += unknown_user
         # The migration also accepts a path as a key, so only its result names all addresses.
         addresses = settings_file_data(migrate_config_data(strip_masked(data), reject_invalid=True))
         settings, missing = restore_masked(
@@ -2206,6 +2266,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         return RestoreResult(
             missing_secrets=missing,
             unknown_settings=unknown,
+            unusable_settings=unusable,
             backup_id=None if backup_file is None else backup_file.suffix[1:],
             saved=(
                 load_error is not None or self.general.config_save_mode == ConfigSaveMode.AUTOMATIC

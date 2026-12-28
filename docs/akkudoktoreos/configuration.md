@@ -69,7 +69,10 @@ EOSdash names it and you have to enter it again: a saved password is not sent to
 A password from an environment variable stays in use, also with the address of the file: check `host`
 and `base_url` before you restore the file of somebody else. A file without any
 setting of EOS is refused. EOSdash names the settings that this version of EOS does not know, e.g. of
-a newer one, but not those within a device: check the devices after such a restore.
+a newer one, but not those within a device: check the devices after such a restore. If the directory
+of `general.data_folder_path` can not be created on this system, e.g. `/data` of the Home Assistant
+add-on or a Windows path on Linux, the restore leaves the setting out and EOSdash names it. It does the
+same with a `server.run_as_user` that this system does not have.
 
 If EOS could not load the `EOS configuration file`, a restore replaces it at once and keeps a copy as
 `EOS.config.unreadable.<time>`. Otherwise it saves the configuration only if

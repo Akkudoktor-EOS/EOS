@@ -255,7 +255,7 @@ class TestConfigFile:
     """Download the configuration and restore it from an uploaded file."""
 
     RESTORED: dict[str, Any] = {
-        "missing_secrets": [], "unknown_settings": [], "backup_id": None, "saved": True,
+        "missing_secrets": [], "unknown_settings": [], "unusable_settings": [], "backup_id": None, "saved": True,
     }
 
     @staticmethod
@@ -274,6 +274,7 @@ class TestConfigFile:
             ("[]", 200, {}, "no EOS configuration", False),
             ('{"a":' * 200000, 200, {}, "no valid JSON", False),
             ('{"ems": {}}', 200, {"unknown_settings": ["a/b", "c"]}, "left them out: a/b, c", True),
+            ('{"ems": {}}', 200, {"unusable_settings": ["a/b"]}, "they were left out: a/b", True),
             ('{"ems": {}}', 200, {"saved": False}, "is not saved", True),
             (
                 '{"ems": {}}',

@@ -991,6 +991,12 @@ class ConfigRestoreResult(BaseModel):
         "out. Unknown settings within a device are left out, too, but not named.",
         examples=[["prediction/hourz"]],
     )
+    unusable_settings: list[str] = Field(
+        description="Paths in the file that this system can not use. They were left out: "
+        "`general/data_folder_path` if the directory can not be created, and `server/run_as_user` "
+        "if the user does not exist.",
+        examples=[["general/data_folder_path"]],
+    )
     backup_id: Optional[str] = Field(
         description="ID of the backup of the configuration before, for `PUT /v1/config/revert`. "
         "None if it could not be backed up.",

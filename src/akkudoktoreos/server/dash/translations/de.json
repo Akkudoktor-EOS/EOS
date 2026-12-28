@@ -1028,6 +1028,7 @@
   "There is no backup of the configuration before, see the log of EOS.": "Es gibt keine Sicherung der vorherigen Konfiguration, siehe Protokoll von EOS.",
   "To undo it, revert to the backup {backup}.": "Um das rückgängig zu machen, stelle die Sicherung {backup} wieder her.",
   "Enter these values again, they are masked in the file: {names}": "Diese Werte sind in der Datei maskiert und müssen neu eingegeben werden: {names}",
+  "This system can not use these settings, they were left out: {names}": "Dieses System kann diese Einstellungen nicht verwenden, sie wurden weggelassen: {names}",
   "This version of EOS does not know these settings and left them out: {names}": "Diese Version von EOS kennt diese Einstellungen nicht und hat sie ausgelassen: {names}",
   "The configuration is not saved and is lost after a restart: use \"Save to file\".": "Die Konfiguration ist nicht gespeichert und geht bei einem Neustart verloren: Nutze „In Datei speichern“.",
   "Share configuration": "Konfiguration teilen",
