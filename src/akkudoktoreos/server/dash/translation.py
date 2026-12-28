@@ -109,8 +109,14 @@ class LanguageMiddleware:
         async def send_localized(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
-                headers.append((b"content-language", language.encode("ascii")))
-                headers.append((b"vary", b"Accept-Language, Cookie"))
+                # A file that browsers keep is the same in every language. With this Vary header,
+                # they would load it again after each change of a cookie.
+                if not any(
+                    name.lower() == b"cache-control" and b"immutable" in value
+                    for name, value in headers
+                ):
+                    headers.append((b"content-language", language.encode("ascii")))
+                    headers.append((b"vary", b"Accept-Language, Cookie"))
                 message = {**message, "headers": headers}
             await send(message)
 

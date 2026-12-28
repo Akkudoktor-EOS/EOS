@@ -223,6 +223,20 @@ class TestAssets:
         assert "immutable" in response.headers["cache-control"]
         assert client.get("/eosdash/bokeh/bokeh-0.0.0.min.js").status_code == 404
 
+    def test_bokehjs_does_not_depend_on_the_cookies_or_the_language(self, client: TestClient) -> None:
+        """A browser loads a kept file again when a request header in ``Vary`` changes.
+
+        Home Assistant sets a new cookie for each session, and the language is a cookie, too.
+        """
+        page = BeautifulSoup(client.get("/").text, "html.parser")
+        script = page.select_one('script[src*="bokeh"]')
+        assert script is not None
+        response = client.get(str(script["src"]))
+        assert response.status_code == 200
+        assert response.headers["vary"] == "Accept-Encoding"
+        assert "content-language" not in response.headers
+        assert "Cookie" in client.get("/eosdash/health").headers["vary"]
+
     @pytest.mark.parametrize(
         "path, status", [("missing.png", 404), ("%2e%2e/plan.py", 403), ("%2Fetc/hosts", 403)]
     )
