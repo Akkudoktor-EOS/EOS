@@ -202,15 +202,17 @@ and a warning is logged and reported (`battery_soc_missing`, `vehicle_soc_missin
 
 ### Several inverters at one battery
 
-If an inverter only serves PV, remove its `battery_id`. Otherwise, keep one of the inverters, remove the others, and
-give it the values of all of them. The plan then treats them as one device and does not say how to split the power. If
-one of them has a temperature sensor, keep that one, its temperature then applies to all of them.
+If an inverter only serves PV, remove its `battery_id`: `PUT /v1/config/devices/inverters/<id>/battery_id` with `null`.
+
+Otherwise, keep one of the inverters, remove the others, and give it the values of all of them. The plan then treats
+them as one device and does not say how to split the power. If one of them has a temperature sensor, keep that one, its
+temperature then applies to all of them.
 
 Follow this order, otherwise old values can come back without a message:
 
 1. If values come from Home Assistant, remove the entries of the removed inverters from `config_entity_ids` and
    `device_measurement_entity_ids`. Also remove the entries in `config_entity_ids` for every setting that you change in
-   the next steps, including `inverter_profile`, because they replace your value at every fetch.
+   the next steps, including `inverter_profile` and `battery_profile`, because they replace your value at every fetch.
    `PUT /v1/config/adapter/homeassistant/config_entity_ids` and `.../device_measurement_entity_ids` replace all entries.
 2. Calculate the values, see the three cases below. They belong in the `profile_adjustment` of the inverter and in its
    [profile](#inverter-profiles). Save an own profile under a new name and select it in the next step.
@@ -218,9 +220,10 @@ Follow this order, otherwise old values can come back without a message:
    other batteries and those that only serve PV.
 4. Check `effective_max_charge_power_w` and `effective_max_discharge_power_w` of the battery with
    `GET /v1/config/devices/batteries`. If they are lower than what the battery and the combined inverter can do, raise
-   `max_charge_power_w` and `max_discharge_power_w` in its `profile_adjustment`, or in its profile if the limit is
-   there. Without any limit, generic profiles like `generic-lfp` use 5000 W. A single `charge_efficiency` or
-   `discharge_efficiency` applies at this power, so adapt it, too.
+   `max_charge_power_w` and `max_discharge_power_w` in its `profile_adjustment`. If its profile holds the limit, save
+   an own profile with a higher one and select it. Without any limit, generic profiles like `generic-lfp` use 5000 W.
+   A single `charge_efficiency` or `discharge_efficiency` can depend on this power, see
+   [Using one known efficiency](#using-one-known-efficiency).
 
 `PUT /v1/config` is not suitable for steps 1 and 3, it keeps the removed entries. Afterwards, Home Assistant can deliver
 a combined value again, in the unit of the setting, e.g. W: EOS does not convert it.

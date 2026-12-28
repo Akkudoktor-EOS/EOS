@@ -752,8 +752,8 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             if battery_id is not None:
                 if battery_id in attached:
                     raise ValueError(
-                        f"Battery {battery_id} has more than one inverter. Combine them into one, "
-                        'see "Several inverters at one battery" in the documentation.'
+                        f"Battery {battery_id} has more than one inverter. "
+                        'See "Several inverters at one battery" in the documentation.'
                     )
                 attached.add(battery_id)
             # The derating of the inverter profile applies at the measured ambient

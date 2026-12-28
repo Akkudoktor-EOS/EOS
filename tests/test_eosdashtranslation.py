@@ -108,7 +108,7 @@ def test_readiness_translation_preserves_setting_name():
         assert translate_readiness("general.latitude is not set.") == "general.latitude fehlt noch."
         assert translate_readiness(
             "bat1 has more than one inverter (inv1, inv2). "
-            'Combine them into one, see "Several inverters at one battery" in the documentation.'
-        ).startswith("bat1 ist mehreren Wechselrichtern zugeordnet (inv1, inv2). Fasse sie")
+            'See "Several inverters at one battery" in the documentation.'
+        ).startswith("bat1 ist mehreren Wechselrichtern zugeordnet (inv1, inv2). Siehe")
     finally:
         LANGUAGE.reset(token)

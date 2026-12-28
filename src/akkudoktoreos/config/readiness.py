@@ -454,7 +454,7 @@ def check_devices(config: ConfigDict) -> list[str]:
         elif len(attached[battery_id]) > 1:
             todo.append(
                 f"{battery_id} has more than one inverter ({', '.join(attached[battery_id])}). "
-                'Combine them into one, see "Several inverters at one battery" in the documentation.'
+                'See "Several inverters at one battery" in the documentation.'
             )
     return todo
 

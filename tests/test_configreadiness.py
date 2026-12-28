@@ -380,7 +380,7 @@ class TestChecks:
         assert todo == [
             "inverter3 refers to battery battery9, which is not configured in devices.batteries.",
             "battery1 has more than one inverter (inverter1, inverter2). "
-            'Combine them into one, see "Several inverters at one battery" in the documentation.',
+            'See "Several inverters at one battery" in the documentation.',
             "battery2 has no inverter: set battery_id of an inverter to it.",
         ]
 
