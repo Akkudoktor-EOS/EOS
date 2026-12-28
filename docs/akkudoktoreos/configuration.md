@@ -65,13 +65,16 @@ A restore replaces the whole configuration. Settings the file does not hold get 
 devices it does not hold are removed. Values from environment variables stay. A file of an older EOS
 version is migrated. If the file holds an invalid value, nothing changes. A masked password keeps
 its current value. Without one, or if the file names another address for it (`host` or `base_url`),
-EOSdash names it and you have to enter it again: your password is not sent to an unknown address. A file without any
+EOSdash names it and you have to enter it again: a saved password is not sent to an unknown address.
+A password from an environment variable stays in use, also with the address of the file: check `host`
+and `base_url` before you restore the file of somebody else. A file without any
 setting of EOS is refused. EOSdash names the settings that this version of EOS does not know, e.g. of
 a newer one, but not those within a device: check the devices after such a restore.
 
 If EOS could not load the `EOS configuration file`, a restore replaces it at once and keeps a copy as
-`EOS.config.unreadable.<time>`. Otherwise the restored configuration is saved like any other change,
-see `general.config_save_mode`.
+`EOS.config.unreadable.<time>`. Otherwise it saves the configuration only if
+`general.config_save_mode` is `AUTOMATIC`. If you edited the file while EOS runs and EOS has not loaded
+it yet, the restore replaces your edit, and the backup does not hold it.
 
 Enter a password for the full backup to encrypt the file, e.g. to keep it in a cloud folder. EOS does
 not keep the password: without it, you can not restore the backup. To restore it with the REST server,

@@ -2131,8 +2131,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         Works like `revert_settings`. A masked secret keeps its current value. The configuration
         before is kept as a backup.
 
-        A configuration file that could not be loaded is replaced at once, a copy of it is kept:
-        the automatic save never replaces such a file, and it can keep EOS from planning.
+        The configuration is saved at once, unless the save mode is manual. A configuration file that
+        could not be loaded is always replaced, and a copy of it is kept: the automatic save never
+        replaces such a file, and it can keep EOS from planning.
 
         Args:
             data (dict[str, Any]): The content of the configuration file, not changed.
@@ -2170,17 +2171,16 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             unknown_settings=unknown,
             backup_id=None if backup_file is None else backup_file.suffix[1:],
             saved=(
-                self.general.config_save_mode == ConfigSaveMode.AUTOMATIC
-                if load_error is None
-                else self._replace_unloaded_file(load_error)
-            ),
+                load_error is not None or self.general.config_save_mode == ConfigSaveMode.AUTOMATIC
+            )
+            and self._save_restored(load_error),
         )
 
-    def _replace_unloaded_file(self, load_error: str) -> bool:
-        """Save the configuration in place of a file that could not be loaded.
+    def _save_restored(self, load_error: Optional[str]) -> bool:
+        """Save the restored configuration, also in place of a file that could not be loaded.
 
         Args:
-            load_error (str): Why the file could not be loaded.
+            load_error (Optional[str]): Why the file could not be loaded, None if it was loaded.
 
         Returns:
             bool: False if the file can not be written. EOS then stays as it was with the file.

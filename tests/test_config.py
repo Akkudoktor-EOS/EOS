@@ -1667,13 +1667,16 @@ class TestUnreadableConfigFile:
         assert config.general.latitude == 48.1
         assert config.server.port not in (9998, 9999)
 
+    @pytest.mark.parametrize("loaded", [True, False])
     def test_restore_that_can_not_be_saved(
-        self, unreadable_config_file: Path, monkeypatch: pytest.MonkeyPatch
+        self, unreadable_config_file: Path, monkeypatch: pytest.MonkeyPatch, loaded: bool
     ) -> None:
-        """The restore says so, and the file stays protected."""
+        """The restore says so, and a file that could not be loaded stays protected."""
         from akkudoktoreos.config import config as config_module
         from akkudoktoreos.core.coreabc import get_config
 
+        if loaded:
+            unreadable_config_file.write_bytes(self._file())
         config = get_config(init=True)
         monkeypatch.setattr(
             config_module, "write_config_file", Mock(side_effect=OSError("disk full"))
@@ -1681,8 +1684,8 @@ class TestUnreadableConfigFile:
         assert not config.restore_settings({"general": {"latitude": 48.1}}).saved
         assert config.general.latitude == 48.1
         monkeypatch.undo()
-        config.autosave()
-        assert unreadable_config_file.read_bytes() == self.UNREADABLE
+        config.autosave()  # Tries it again if the file could be loaded
+        assert (unreadable_config_file.read_bytes() == self.UNREADABLE) != loaded
 
     def test_autosave_resumes_when_file_is_loaded(self, unreadable_config_file: Path) -> None:
         from akkudoktoreos.core.coreabc import get_config
