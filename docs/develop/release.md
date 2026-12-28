@@ -162,8 +162,9 @@ For a candidate tagged `vX.Y.ZrcN`, the Docker build publishes only the exact `X
 image tag on each registry. Test installations can pin that tag. A push to `main` updates only
 the tag `main`.
 
-Every build of a stable release tag sets `latest`, also the build of an older release. After one,
-start the build of the newest release again.
+Every build of a stable release tag sets `X.Y` and `latest`, also the build of an older release.
+After one, start the build of the newest `X.Y` release again, and then the build of the newest
+release if that is another one.
 
 ### 5️⃣ CI: Open Pull Request for Development Version Marker
 
