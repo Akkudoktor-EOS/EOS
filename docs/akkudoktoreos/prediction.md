@@ -121,7 +121,8 @@ tell apart the two passes of the hour that is repeated at the end of daylight sa
 body = '{"data": ' + df.to_json(orient="index", date_format="iso") + "}"
 ```
 
-The values replace stored ones by the same rule as those of DateTimeData.
+The values replace stored ones by the same rule as those of DateTimeData with an `interval` of one hour, also if the
+times are closer together.
 
 ## Adjusted Predictions
 
