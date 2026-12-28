@@ -116,7 +116,7 @@ Each stationary battery needs an assigned inverter.
                     "nominal_power_w": 10000,
                     "max_ac_charge_power_w": 5000
                 },
-                "battery_id": "bat1"
+                "battery_id": "battery1"
             }
         }
     }
@@ -180,8 +180,8 @@ To keep other values, save an own inverter profile and select it.
     "devices": {
         "max_electric_vehicles": 1,
         "electric_vehicles": {
-            "ev1": {
-                "device_id": "ev1",
+            "ev11": {
+                "device_id": "ev11",
                 "battery_profile": "generic-ev",
                 "profile_adjustment": {
                     "nominal_capacity_wh": 50000,
@@ -192,12 +192,13 @@ To keep other values, save an own inverter profile and select it.
                 "max_soc_percentage": 80
             }
         }
-    },
-    "measurement": {
-        "electric_vehicle_soc_keys": ["ev1_soc"]
     }
 }
 ```
+
+EOS reads the state of charge from the measurement `<device_id>-soc-factor`, here `ev11-soc-factor`,
+as a factor from 0 to 1. Without a recent value, the vehicle is planned as empty. See
+[](#supplying-battery-and-ev-soc).
 
 #### Battery simulation configuration
 
@@ -591,6 +592,9 @@ For a reserve the plan must not touch, for example for backup power, use `"windo
 }
 ```
 
+`max_home_appliances` is optional. If it is set, raise it when you add an appliance, otherwise the
+planning fails.
+
 The time windows the home appliance may run can be [configured](#configtimewindow-page) in several
 ways. See the [time window configuration](#configtimewindow-page) for details.
 
@@ -634,6 +638,8 @@ format):
 - **PUT** `/v1/measurement/dataframe`
 - **PUT** `/v1/measurement/series`
 - **PUT** `/v1/measurement/value`
+
+(supplying-battery-and-ev-soc)=
 
 ### Example: Supplying Battery and EV SoC
 
