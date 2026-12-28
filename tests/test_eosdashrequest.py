@@ -272,9 +272,14 @@ class TestConfigFile:
             ("", 200, {}, "No file selected", False),
             ("{", 200, {}, "no valid JSON", False),
             ("[]", 200, {}, "no EOS configuration", False),
-            ('{"a":' * 200000, 200, {}, "no valid JSON", False),
-            ('{"ems": {}}', 200, {"unknown_settings": ["a/b", "c"]}, "left them out: a/b, c", True),
-            ('{"ems": {}}', 200, {"unusable_settings": ["a/b"]}, "they were left out: a/b", True),
+            (
+                '{"ems": {}}',
+                200,
+                {"unknown_settings": ["a/b", "c"], "unusable_settings": ["d/e"]},
+                "left them out: a/b, c This system can not use these settings, they were left out: "
+                "d/e",
+                True,
+            ),
             ('{"ems": {}}', 200, {"saved": False}, "is not saved", True),
             (
                 '{"ems": {}}',
@@ -313,6 +318,12 @@ class TestConfigFile:
         _, cards = admin.AdminConfig("eos", 8503, data, {}, {})
         assert message in "".join(to_xml(card) for card in cards)
         assert requested == ([("http://eos:8503/v1/config/restore", {"ems": {}})] if sent else [])
+
+    def test_restore_of_a_deeply_nested_file(self) -> None:
+        """Python can not read it. It is refused like any other invalid file."""
+        message, backups = admin.restore_config("http://eos:8503", '{"a":' * 200000, "", {})
+        assert "no valid JSON" in to_xml(message)
+        assert backups == {}
 
     def test_restore_offers_the_new_backup(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The message names the backup of this restore. It is in the list, before older ones."""

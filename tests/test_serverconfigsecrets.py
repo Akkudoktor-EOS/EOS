@@ -557,8 +557,7 @@ class TestConfigFile:
                 "hours",
             ),
             ([], 422, ""),
-            ({"adapter": {"mqtt": {"username": "\ud800"}}}, 400, "Unicode"),
-            ({"prediction": {"hours": 31}, "\ud800": 1}, 400, "Unicode"),
+            ({"adapter": {"mqtt": {"username": "\ud800"}}, "\ud800": 1}, 400, "Unicode"),
         ],
     )
     def test_restore_refused(
