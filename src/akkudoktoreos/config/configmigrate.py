@@ -995,6 +995,17 @@ def _is_setting(settings: "SettingsEOSDefaults", path: str) -> bool:
     return True
 
 
+def _leaf_paths(value: Any, path: str) -> List[str]:
+    """Return the paths of all values below a path that are neither an object nor a list."""
+    if isinstance(value, dict):
+        items = list(value.items())
+    elif isinstance(value, list):
+        items = list(enumerate(value))
+    else:
+        return [path]
+    return [leaf for key, member in items for leaf in _leaf_paths(member, f"{path}/{key}")]
+
+
 def unknown_settings(config_data: Dict[str, Any]) -> List[str]:
     """Return what the migration of configuration data leaves out, as it is no setting.
 
@@ -1010,17 +1021,26 @@ def unknown_settings(config_data: Dict[str, Any]) -> List[str]:
             the path of the section.
     """
     from akkudoktoreos.config.config import SettingsEOSDefaults
+    from akkudoktoreos.optimization.optimization import normalize_optimization_settings
 
     config_data = _strip_computed_fields(config_data, SettingsEOSDefaults)
     settings = migrate_config_data(config_data, reject_invalid=True)
+    paths = list(skipped_paths)
+    # The migration validates these sections as a whole, which ignores unknown settings.
+    optimization = config_data.get("optimization")
+    paths += _leaf_paths(normalize_optimization_settings(optimization, False), "optimization")
+    for path in ("pvforecast/akkudoktor", "pvforecast/planes"):
+        paths += _leaf_paths(_get_json_nested_value(config_data, path), path)
     unknown: List[str] = []
-    for path in skipped_paths:
+    for path in paths:
         if _get_json_nested_value(config_data, path) is None:
             continue  # Without a value, nothing is lost
         keys = path.split("/")
         parts = ["/".join(keys[: end + 1]) for end in range(len(keys))]
         first = next((part for part in parts if not _is_setting(settings, part)), None)
-        if first is not None and first not in unknown:
+        if first is None or first in unknown or first in MIGRATION_MAP:
+            continue
+        if first != "optimization/algorithms":  # A computed value of a former version
             unknown.append(first)
     return unknown
 

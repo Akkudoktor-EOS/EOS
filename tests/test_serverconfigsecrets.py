@@ -380,9 +380,30 @@ class TestConfigFile:
             "general": {"version": "99.0.0", "config_save_mode": "MANUAL"},
             "prediction": {"hours": 31, "hourz": 5, "empty": None},
             "future": {"a": {"b": 1}, "c": 2},
+            # The migration validates these sections as a whole.
+            "optimization": {
+                "algorithm": "GENETIC",
+                "algorithms": ["GENETIC", "GENETIC0"],  # Was a computed value
+                "genetic": {"individuals": 300},
+                "horizon_hourz": 24,
+                "search": {"typo": 1},
+                "penalties": {"ev_soc_miss": 5},
+                "ev_available_charge_rates_percent": [0.0, 50.0, 100.0],  # Now of the vehicle
+            },
+            "pvforecast": {
+                "akkudoktor": {"backendz": "local"},
+                "planes": [{"peakpower": 5.0, "tilt": 30, "userhorizon": [1.0]}],
+            },
         }
         answer = client.put(f"{CONFIG}/restore", json=content).json()
-        assert answer["unknown_settings"] == ["prediction/hourz", "future"]
+        assert answer["unknown_settings"] == [
+            "prediction/hourz",
+            "future",
+            "optimization/horizon_hourz",
+            "optimization/search/typo",
+            "pvforecast/akkudoktor/backendz",
+            "pvforecast/planes/0/tilt",
+        ]
         assert answer["saved"] is False
 
     @pytest.mark.parametrize(
