@@ -55,6 +55,8 @@ restart.
   ```bash
   git fetch https://github.com/Akkudoktor-EOS/EOS.git <base> &&
   git worktree add --detach "$HOME/.cache/eos-base" "$(git merge-base FETCH_HEAD HEAD)" && {
+  # for a new test that the base branch does not have, copy it first:
+  # cp tests/test_bugreview<n>.py "$HOME/.cache/eos-base/tests/"
   (
     cd "$HOME/.cache/eos-base" &&
     export UV_PROJECT_ENVIRONMENT="$HOME/.cache/eos-venv-base" \
@@ -65,7 +67,9 @@ restart.
     # or start EOS and call the REST API; only then write a configuration file first:
     # echo '{}' > "$EOS_DIR/EOS.config.json"
   )
+  result=$?
   git worktree remove --force "$HOME/.cache/eos-base"
+  (exit "$result")  # the result of the run, not of the clean-up
   }
   ```
 
@@ -79,6 +83,10 @@ restart.
   `EOS_DIR` and `EOS_CONFIG_DIR`, prepared the same way. Start EOS servers one after the other:
   both use the same ports. Never point the base branch at the workspace data or the workspace
   `.venv`.
+- A new test, such as `tests/test_bugreview<n>.py`, does not exist in the base worktree: copy it as
+  the comment in the snippet shows. A bug is pre-existing only if the test runs on the base commit
+  and fails there with the same error. `file or directory not found`, `no tests ran`, a failed
+  import or a failed `uv sync` proves nothing.
 - Real devices are out of reach: use the adapter's mocks. What cannot be run is reported as
   unproven (see below), not assumed to work.
 - Add a test only if no test covers the behavior and a later change could break it unnoticed.
@@ -173,6 +181,13 @@ unproven finding to the user and list it in the self-review. Round 2 reports `no
 
 - **Cause:** an aborted earlier run left the worktree behind.
 - **Solution:** `git worktree remove --force "$HOME/.cache/eos-base"`, then `git worktree prune`.
+
+### Error: `failed to delete '.git/worktrees/eos-base': Permission denied`
+
+- **Cause:** the workspace is in a folder that OneDrive synchronizes. `git worktree remove` deleted
+  the worktree, but not its entry in `.git/worktrees`; `git worktree prune` fails the same way.
+- **Solution:** if `git worktree list` no longer shows the worktree, delete only its entry:
+  `rm -rf "$(git rev-parse --git-common-dir)/worktrees/eos-base"`.
 
 ### Error: `fatal: '<base>' is already used by worktree at ...`
 
