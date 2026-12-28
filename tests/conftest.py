@@ -383,8 +383,9 @@ def cec_databases_build(
     """
     from akkudoktoreos.prediction import pvforecastpvlib
 
-    # The fixture cec_databases replaces this function during the tests
+    # The fixture cec_databases replaces these functions during the tests
     update_cec_database = pvforecastpvlib._update_cec_database
+    load_cec_database = pvforecastpvlib._load_cec_database
 
     @functools.cache
     def build() -> tuple[pd.DataFrame, pd.DataFrame, Path]:
@@ -396,11 +397,7 @@ def cec_databases_build(
             patch.object(pvforecastpvlib, "_cec_inverters_path", return_value=inverters_path),
         ):
             update_cec_database()
-        return (
-            pvforecastpvlib._read_cec_database(modules_path),
-            pvforecastpvlib._read_cec_database(inverters_path),
-            folder,
-        )
+            return load_cec_database(modules_path), load_cec_database(inverters_path), folder
 
     lock = threading.Lock()
 
