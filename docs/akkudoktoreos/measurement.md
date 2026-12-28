@@ -61,8 +61,12 @@ The values of one or more `measurement key`s by time:
 Every time needs the same keys. Use `null` for a missing value: an already stored value stays.
 
 To create it from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a `DatetimeIndex`,
-name the columns like the `measurement key`s. `date_format="iso"` is required, EOS does not read times in
-milliseconds:
+name the columns like the `measurement key`s. If the times have no time zone, add it first with
+[`tz_localize`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.tz_localize.html), e.g.
+`df = df.tz_localize("UTC")` for UTC. Otherwise, EOS reads them as local times of the configured location, and cannot
+tell apart the two passes of the hour that is repeated at the end of daylight saving time.
+
+`date_format="iso"` is required, EOS does not read times in milliseconds:
 
 ```python
 body = '{"data": ' + df.to_json(orient="index", date_format="iso") + "}"
@@ -89,7 +93,7 @@ parameter `key`:
 
 Here, a `null` **removes** the stored value of that time. pandas writes missing values and infinities as
 `null`. To leave them out, replace infinities with `NaN` and use `dropna()`. To create it from a pandas
-series with a `DatetimeIndex`:
+series with a `DatetimeIndex`, add a missing time zone to `series` as above, then:
 
 ```python
 series = series.replace([float("inf"), float("-inf")], float("nan")).dropna()

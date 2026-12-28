@@ -110,8 +110,12 @@ Every time needs the same keys. Use `null` for a missing value, it is handled as
 left out for that key.
 
 To create it from a [pandas](https://pandas.pydata.org/docs/index.html) dataframe with a `DatetimeIndex`,
-name the columns like the `prediction key`s. `date_format="iso"` is required, EOS does not read times in
-milliseconds:
+name the columns like the `prediction key`s. If the times have no time zone, add it first with
+[`tz_localize`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.tz_localize.html), e.g.
+`df = df.tz_localize("UTC")` for UTC. Otherwise, EOS reads them as local times of the configured location, and cannot
+tell apart the two passes of the hour that is repeated at the end of daylight saving time.
+
+`date_format="iso"` is required, EOS does not read times in milliseconds:
 
 ```python
 body = '{"data": ' + df.to_json(orient="index", date_format="iso") + "}"
