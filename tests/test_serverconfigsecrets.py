@@ -465,6 +465,27 @@ class TestConfigFile:
         assert (settings.get("token") == "fake") == kept
         assert ("token" in missing) == (not kept)
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            {"adapter": {"mqtt": {"password": MASK}}, "adapter/mqtt/host": "other"},
+            {
+                "adapter": {"mqtt": {"password": MASK, "host": "broker"}},
+                "adapter/mqtt/host": "other",
+            },
+        ],
+    )
+    def test_masked_secret_of_another_address_named_by_path(
+        self, client: TestClient, config_eos: ConfigEOS, content: dict[str, object]
+    ) -> None:
+        """The migration takes a path as a key: the address in it counts, too."""
+        config_eos.merge_settings_from_dict({"adapter": {"mqtt": {"host": "broker"}}})
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.status_code == 200, response.text
+        assert config_eos.adapter.mqtt.host == "other"
+        assert not config_eos.adapter.mqtt.password
+        assert response.json()["missing_secrets"] == ["adapter/mqtt/password"]
+
     def test_masked_dsn_of_another_database(self) -> None:
         """The current password belongs to the current database only."""
         current = {"dsn": "postgresql://eos:fake@db/eos"}

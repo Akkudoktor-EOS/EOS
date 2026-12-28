@@ -182,6 +182,7 @@ def restore_masked(
     current: dict[str, Any],
     unsaved: list[dict[str, Any]],
     path: str = "",
+    addresses: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Replace the masked secrets of a configuration to restore by the current ones.
 
@@ -195,12 +196,15 @@ def restore_masked(
             the environment, at the same level. A secret that comes from there is left out, so
             that the source keeps supplying it.
         path: The path of the level, for the result.
+        addresses: The migrated configuration to restore, at the same level. It holds the addresses
+            that the file names in another way, e.g. ``{"adapter/mqtt/host": "broker"}``.
 
     Returns:
         The configuration without masked values, and the paths of the secrets that have no
         current value for the address in the configuration.
     """
-    other_address = _has_other_address(obj, current)
+    addresses = addresses or {}
+    other_address = _has_other_address(obj, current) or _has_other_address(addresses, current)
     result: dict[str, Any] = {}
     missing: list[str] = []
     for key, value in obj.items():
@@ -216,12 +220,13 @@ def restore_masked(
             elif all(source.get(key) != secret for source in unsaved):
                 result[key] = secret
         elif isinstance(value, dict):
-            member = current.get(key)
+            member, address = current.get(key), addresses.get(key)
             result[key], missing_below = restore_masked(
                 value,
                 member if isinstance(member, dict) else {},
                 [below for source in unsaved if isinstance(below := source.get(key), dict)],
                 key_path,
+                address if isinstance(address, dict) else {},
             )
             missing += missing_below
         else:

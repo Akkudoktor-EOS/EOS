@@ -2146,13 +2146,17 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 as they are.
         """
         # Imported here: the package of the REST server imports the configuration.
-        from akkudoktoreos.server.rest.secrets import restore_masked
+        from akkudoktoreos.server.rest.secrets import restore_masked, strip_masked
 
         config_file_path = self.general.config_file_path
         if config_file_path is None:
             raise ValueError("Configuration file path unknown.")
         unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
-        settings, missing = restore_masked(data, self._settings_data(), unsaved)
+        # The migration also accepts a path as a key, so only its result names all addresses.
+        addresses = settings_file_data(migrate_config_data(strip_masked(data), reject_invalid=True))
+        settings, missing = restore_masked(
+            data, self._settings_data(), unsaved, addresses=addresses
+        )
         missing = [path for path in missing if not is_unused_example(data, path.replace("/", "."))]
         restored, groups = self._settings_to_restore(settings, config_file_path)
         unknown = unknown_settings(settings)  # Before the setup migrates the configuration file
