@@ -957,7 +957,7 @@ Example:
 {
   "general": {
     "latitude": 50.1234,
-    "longitude": 9.7654,
+    "longitude": 9.7654
   },
   "pvforecast": {
     "provider": "PVForecastAkkudoktor",
@@ -1151,6 +1151,7 @@ the VRM-Installations-ID (site_id).
                 "token": "dummy-token",
                 "site_id": 12345
             }
+        }
     }
 ```
 
