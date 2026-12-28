@@ -274,6 +274,33 @@ class TestConfigFile:
         assert "later" in (config_eos.devices.batteries or {})
         assert config_eos.adapter.mqtt.password == self.MQTT_PASSWORD
 
+    @pytest.mark.parametrize("path", ["restore", "revert"])
+    def test_restore_keeps_values_of_the_environment(
+        self,
+        client: TestClient,
+        config_eos: ConfigEOS,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+    ) -> None:
+        """Also those whose default value a validator changes. The file still overrides them."""
+        monkeypatch.setenv("EOS_GENERAL__DATA_OUTPUT_SUBPATH", "own-output")
+        monkeypatch.setenv("EOS_CACHE__SUBPATH", "own-cache")
+        monkeypatch.setenv("EOS_PVFORECAST__ADAPTIVE__WEATHER_MODELS", '["icon_eu"]')
+        config_eos.reset_settings()
+        models = config_eos.pvforecast.adaptive.weather_models
+        content = {"prediction": {"hours": 31}, "cache": {"subpath": "cache"}}
+        if path == "restore":
+            response = client.put(f"{CONFIG}/restore", json=content)
+        else:
+            config_file = config_eos.general.config_file_path
+            assert config_file is not None
+            config_file.with_suffix(".1").write_text(json.dumps(content), encoding="utf-8")
+            response = client.put(f"{CONFIG}/revert", params={"backup_id": "1"})
+        assert response.status_code == 200, response.text
+        assert config_eos.general.data_output_subpath == Path("own-output")
+        assert config_eos.pvforecast.adaptive.weather_models == models
+        assert config_eos.cache.subpath == Path("cache")
+
     def test_restore_on_another_system(self, client: TestClient, config_eos: ConfigEOS) -> None:
         """A masked secret without a current value is named and never set to the mask."""
         masked = client.get(f"{CONFIG}/export").json()

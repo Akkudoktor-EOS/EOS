@@ -365,6 +365,17 @@ def _without_overridden(settings: dict[str, Any], higher: dict[str, Any]) -> dic
     return remaining
 
 
+def _without_defaults(settings: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
+    """Return the settings without the values that are the same in the defaults."""
+    remaining = {}
+    for key, value in settings.items():
+        if isinstance(value, dict) and isinstance(default := defaults.get(key), dict):
+            remaining[key] = _without_defaults(value, default)
+        elif key not in defaults or value != defaults[key]:
+            remaining[key] = value
+    return remaining
+
+
 def _add_named_values(
     settings: dict[str, Any],
     model: BaseModel,
@@ -2261,9 +2272,13 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         # Backup settings are runtime settings - they supersede environment and config file. So
         # do the defaults the backup names, and those of values only the config file holds.
-        settings = backup_settings.model_dump(
-            exclude_none=True, exclude_defaults=True, exclude_computed_fields=True
+        # A validator can change a default value, e.g. to a path, so exclude_defaults keeps it. It
+        # must not override the environment either.
+        settings, defaults = (
+            model.model_dump(exclude_none=True, exclude_defaults=True, exclude_computed_fields=True)
+            for model in (backup_settings, SettingsEOSDefaults())
         )
+        settings = _without_defaults(settings, defaults)
         _add_named_values(settings, backup_settings, backup_data)
         if not allow_defaults and not _holds_setting(backup_data, backup_settings):
             # The migration left out all keys, only the defaults would remain.
