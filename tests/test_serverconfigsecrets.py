@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from akkudoktoreos.config import configencrypt
+from akkudoktoreos.config import config, configencrypt
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.server import server
 from akkudoktoreos.server.eos import app
 from akkudoktoreos.server.rest.secrets import (
     MASK,
@@ -371,6 +372,57 @@ class TestConfigFile:
             assert response.json()["unusable_settings"] == unusable
             assert config_eos.prediction.hours == 31
             assert config_eos.server.run_as_user == (None if unusable else user)
+
+    def test_restore_without_the_import_files_of_another_system(
+        self, client: TestClient, config_eos: ConfigEOS, tmp_path: Path
+    ) -> None:
+        """An import file that is missing here does not stop the restore, one that exists is kept."""
+        existing = tmp_path / "prices.json"
+        existing.touch()
+        content = {
+            "elecfee": {"elecfeeimport": {"import_file_path": "/eos-of-another-system/fee.json"}},
+            "elecprice": {"elecpriceimport": {"import_file_path": str(existing)}},
+            "feedintariff": {"feedintariffimport": {"import_file_path": "C:\\eos\\tariff.json"}},
+            # The path of an older version
+            "load": {"provider_settings": {"LoadImport": {"import_file_path": "missing.json"}}},
+            "pvforecast": {"pvforecastimport": {"import_file_path": "missing.json"}},
+            "weather": {
+                "weatherimport": {"import_file_path": "missing.json", "import_json": "{}"}
+            },
+            "prediction": {"hours": 31},
+        }
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.status_code == 200, response.text
+        assert response.json()["unusable_settings"] == [
+            "elecfee/elecfeeimport/import_file_path",
+            "feedintariff/feedintariffimport/import_file_path",
+            "load/loadimport/import_file_path",
+            "pvforecast/pvforecastimport/import_file_path",
+            "weather/weatherimport/import_file_path",
+        ]
+        assert config_eos.prediction.hours == 31
+        assert config_eos.elecprice.elecpriceimport.import_file_path == existing
+        assert config_eos.weather.weatherimport.import_file_path is None
+        assert config_eos.weather.weatherimport.import_json == "{}"
+
+    def test_restore_in_the_add_on_without_the_ports_of_another_system(
+        self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The add-on can not change its ports. Elsewhere, they are restored."""
+        content = {"server": {"port": 8600, "eosdash_port": 8601}, "prediction": {"hours": 31}}
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.json()["unusable_settings"] == []
+        assert config_eos.server.port == 8600
+        invalid = {"server": {"port": 5}, "prediction": {"hours": 32}}
+        assert client.put(f"{CONFIG}/restore", json=invalid).status_code == 400
+
+        for module in (config, server):
+            monkeypatch.setattr(module, "is_home_assistant_addon", lambda: True)
+        response = client.put(f"{CONFIG}/restore", json=content)
+        assert response.status_code == 200, response.text
+        assert response.json()["unusable_settings"] == ["server/port", "server/eosdash_port"]
+        assert config_eos.prediction.hours == 31
+        assert (config_eos.server.port, config_eos.server.eosdash_port) == (8503, 8504)
 
     def test_encrypted_backup(self, client: TestClient, config_eos: ConfigEOS) -> None:
         """Only the password opens the backup. No answer shows it."""

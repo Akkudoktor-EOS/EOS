@@ -58,6 +58,7 @@ from akkudoktoreos.config.configabc import (
     validating_with,
 )
 from akkudoktoreos.config.configmigrate import (
+    MIGRATION_MAP,
     MigrationError,
     migrate_config_data,
     migrate_config_file,
@@ -512,27 +513,61 @@ def _without_unusable_data_folder(data: dict[str, Any]) -> tuple[dict[str, Any],
     return {**data, "general": general}, ["general/data_folder_path"]
 
 
-def _without_unknown_user(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Leave out the user that EOS runs as if this system does not have it.
+# The Home Assistant add-on can not change them
+_ADD_ON_PORTS = ("server/port", "server/eosdash_port")
+# Settings that are only valid if this system has the user or the file
+_SYSTEM_SETTINGS = (
+    "server/run_as_user",
+    "elecfee/elecfeeimport/import_file_path",
+    "elecprice/elecpriceimport/import_file_path",
+    "feedintariff/feedintariffimport/import_file_path",
+    "load/loadimport/import_file_path",
+    "pvforecast/pvforecastimport/import_file_path",
+    "weather/weatherimport/import_file_path",
+)
 
-    The start of EOS leaves it out of the configuration file, too.
+
+def _is_unusable(path: str, value: Any) -> bool:
+    """Return whether this system can not use the value of a setting that depends on it."""
+    is_port = path in _ADD_ON_PORTS
+    if is_port and not is_home_assistant_addon():
+        return False  # An invalid port is an error on every system
+    if not isinstance(value, int if is_port else str):
+        return False
+    for key in reversed(path.split("/")):
+        value = {key: value}
+    try:
+        SettingsEOSDefaults.model_validate(value)
+    except (OSError, ValueError):  # OSError: the folder of the file is not readable
+        return True
+    return False
+
+
+def _without_unusable_settings(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Leave out what is only valid on another system: the user, import files and add-on ports.
+
+    The start of EOS leaves them out of the configuration file, too.
 
     Args:
         data (dict[str, Any]): The content of the configuration file, not changed.
 
     Returns:
-        tuple[dict[str, Any], list[str]]: The content without the setting, and its path if it was
-            left out.
+        tuple[dict[str, Any], list[str]]: The content without these settings, and their paths.
     """
-    server = data.get("server")
-    user = server.get("run_as_user") if isinstance(server, dict) else None
-    if not isinstance(server, dict) or not isinstance(user, str):
-        return data, []
-    with contextlib.suppress(ValueError):
-        ServerCommonSettings(run_as_user=user)
-        return data, []
-    server = {key: value for key, value in server.items() if key != "run_as_user"}
-    return {**data, "server": server}, ["server/run_as_user"]
+    data = deepcopy(data)
+    unusable = []
+    for path in (*_ADD_ON_PORTS, *_SYSTEM_SETTINGS):
+        # A file of an older version names the setting by another path
+        for name in (path, *(old for old, new in MIGRATION_MAP.items() if new == path)):
+            *groups, key = name.split("/")
+            group: Any = data
+            for part in groups:
+                group = group.get(part) if isinstance(group, dict) else None
+            if isinstance(group, dict) and _is_unusable(path, group.get(key)):
+                del group[key]
+                if path not in unusable:
+                    unusable.append(path)
+    return data, unusable
 
 
 # The referring setting and what it needs, e.g. ("heat source 'hp'", "thermal zone 'living'")
@@ -549,8 +584,9 @@ class RestoreResult(NamedTuple):
         unknown_settings (list[str]): The paths that are no settings of this version. They are left
             out. Not those within a device, see `unknown_settings`.
         unusable_settings (list[str]): The paths that this system can not use. They are left out:
-            ``"general/data_folder_path"`` if the directory can not be created, and
-            ``"server/run_as_user"`` if the user does not exist.
+            ``"general/data_folder_path"`` if the directory can not be created,
+            ``"server/run_as_user"`` if the user does not exist, the ``import_file_path`` of a
+            provider if the file does not exist, and other ports in the Home Assistant add-on.
         backup_id (Optional[str]): The ID of the backup of the configuration before, None if there
             is none.
         saved (bool): False if the configuration file does not get the restored configuration
@@ -2243,8 +2279,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             raise ValueError("Configuration file path unknown.")
         unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
         data, unusable = _without_unusable_data_folder(data)
-        data, unknown_user = _without_unknown_user(data)
-        unusable += unknown_user
+        data, unusable_here = _without_unusable_settings(data)
+        unusable += unusable_here
         # The migration also accepts a path as a key, so only its result names all addresses.
         addresses = settings_file_data(migrate_config_data(strip_masked(data), reject_invalid=True))
         settings, missing = restore_masked(

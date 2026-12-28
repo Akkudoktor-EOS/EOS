@@ -72,7 +72,8 @@ setting of EOS is refused. EOSdash names the settings that this version of EOS d
 a newer one, but not those within a device: check the devices after such a restore. If the directory
 of `general.data_folder_path` can not be created on this system, e.g. `/data` of the Home Assistant
 add-on or a Windows path on Linux, the restore leaves the setting out and EOSdash names it. It does the
-same with a `server.run_as_user` that this system does not have.
+same with a `server.run_as_user` or the `import_file_path` of a provider that this system does not
+have, and in the add-on with other ports than `8503` and `8504`: the add-on can not change them.
 
 If EOS could not load the `EOS configuration file`, a restore replaces it at once and keeps a copy as
 `EOS.config.unreadable.<time>`. Otherwise it saves the configuration only if

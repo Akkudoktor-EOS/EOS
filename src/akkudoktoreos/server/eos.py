@@ -993,8 +993,9 @@ class ConfigRestoreResult(BaseModel):
     )
     unusable_settings: list[str] = Field(
         description="Paths in the file that this system can not use. They were left out: "
-        "`general/data_folder_path` if the directory can not be created, and `server/run_as_user` "
-        "if the user does not exist.",
+        "`general/data_folder_path` if the directory can not be created, `server/run_as_user` if "
+        "the user does not exist, the `import_file_path` of a provider if the file does not exist, "
+        "and other ports in the Home Assistant add-on.",
         examples=[["general/data_folder_path"]],
     )
     backup_id: Optional[str] = Field(

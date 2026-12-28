@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612282128115821"
+    "version": "v0.4.2.dev2612282199782230"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -7379,7 +7379,7 @@
             },
             "type": "array",
             "title": "Unusable Settings",
-            "description": "Paths in the file that this system can not use. They were left out: `general/data_folder_path` if the directory can not be created, and `server/run_as_user` if the user does not exist.",
+            "description": "Paths in the file that this system can not use. They were left out: `general/data_folder_path` if the directory can not be created, `server/run_as_user` if the user does not exist, the `import_file_path` of a provider if the file does not exist, and other ports in the Home Assistant add-on.",
             "examples": [
               [
                 "general/data_folder_path"
