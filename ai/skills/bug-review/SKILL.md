@@ -164,8 +164,9 @@ unproven finding to the user and list it in the self-review. Round 2 reports `no
 
 ### Error: `fatal: '<base>' is already used by worktree at ...`
 
-- **Cause:** `git worktree add` without `--detach`.
-- **Solution:** use the snippet in section 2 as it is.
+- **Cause:** `git worktree add` with a local branch name such as `main`, which is checked out in
+  another worktree.
+- **Solution:** check out `origin/<base>` with `--detach`, as the snippet in section 2 does.
 
 ### Error: `uv` reports `Removed virtual environment at: .venv`
 
