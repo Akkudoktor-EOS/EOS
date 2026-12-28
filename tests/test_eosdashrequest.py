@@ -202,6 +202,15 @@ class TestGetRequests:
         assert received == [{}, {"wizard_language": "en"}]
 
 
+class TestCompression:
+    def test_only_large_answers_are_compressed(self, client: TestClient) -> None:
+        """Compression makes a small answer larger, so it is sent as it is."""
+        small = client.get("/eosdash/health")
+        assert "content-encoding" not in small.headers
+        assert small.headers["content-length"] == str(len(small.content))
+        assert client.get("/eosdash/about").headers["content-encoding"] == "gzip"
+
+
 class TestAssets:
     def test_packaged_asset(self, client: TestClient) -> None:
         response = client.get("/eosdash/assets/logo.png")

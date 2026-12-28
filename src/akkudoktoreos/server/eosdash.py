@@ -329,11 +329,12 @@ app: FastHTML = FastHTML(
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
     middleware=[
-        # A low level: the Config page is over 1 MB of repetitive HTML, and EOSdash also runs on
-        # small computers
-        Middleware(GZipMiddleware, minimum_size=1000, compresslevel=4),
         Middleware(IngressMiddleware),
         Middleware(LanguageMiddleware),
+        # A low level: the Config page is over 1 MB of repetitive HTML, and EOSdash also runs on
+        # small computers. The last one: IngressMiddleware turns each answer into a stream, and
+        # minimum_size has no effect on a stream
+        Middleware(GZipMiddleware, minimum_size=1000, compresslevel=4),
     ],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
