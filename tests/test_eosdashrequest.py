@@ -82,11 +82,11 @@ class TestIngress:
         assert "evil" not in link(**{"X-Ingress-Path": "//evil.example/"})
         assert context.request_url_for("footer") == "/eosdash/footer"
 
-    @pytest.mark.parametrize("prefix", ["/dash", "/eosdash"])
+    @pytest.mark.parametrize("prefix", ["/dash", "/eosdash", "/eosdash/home"])
     @pytest.mark.parametrize("kept", [False, True])
     def test_pages_below_prefix(self, client: TestClient, prefix: str, kept: bool) -> None:
         """The proxy may strip or keep the prefix, also if the own routes start with it."""
-        for path in ("/", "/favicon.ico", "/eosdash/about"):
+        for path in ("", "/", "/favicon.ico", "/eosdash/about"):
             response = client.get(
                 (prefix if kept else "") + path, headers={"X-Forwarded-Prefix": prefix}
             )

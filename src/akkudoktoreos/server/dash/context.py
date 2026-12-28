@@ -51,7 +51,7 @@ def _path_below(prefix: str, path: str) -> str:
     own_root = f"/{EOSDASH_ROOT}"
     if path == prefix or path.startswith(f"{prefix}/"):
         rest = path[len(prefix) :]
-        is_own_path = rest in ("/", "/favicon.ico") or rest.startswith(own_root)
+        is_own_path = rest in ("", "/", "/favicon.ico") or rest.startswith(own_root)
         if is_own_path or not path.startswith(own_root):
             return path
     return prefix + path
