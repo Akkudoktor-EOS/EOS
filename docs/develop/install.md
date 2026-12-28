@@ -465,6 +465,10 @@ docker rm -f akkudoktoreos
 
 ### Update to latest version
 
+% Remove when the first stable release after 0.4.2 is prepared.
+`latest` gets no updates until the first stable release after 0.4.2, see the
+[note above](#docker-latest-note).
+
 ```bash
 docker pull akkudoktor/eos:latest
 docker stop -t 60 akkudoktoreos
