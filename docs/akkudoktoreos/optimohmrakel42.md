@@ -193,10 +193,127 @@ scope label `OHMRAKEL42`.
 
 All configured batteries, vehicles and inverters take part; an inverter belongs to its battery by
 `battery_id`, an inverter without `battery_id` serves PV only. Every battery needs exactly one
-inverter. The state of charge comes from the request or from a fresh measurement
+inverter, see [Several inverters at one battery](#several-inverters-at-one-battery).
+
+The state of charge comes from the request or from a fresh measurement
 (`optimization.measurement_max_age_seconds`, 900 s by default, so that a single energy management
 run without a reading still uses the last one); without either, a storage starts at **0 %**
 and a warning is logged and reported (`battery_soc_missing`, `vehicle_soc_missing`).
+
+### Several inverters at one battery
+
+If an inverter only serves PV, remove its `battery_id`: `PUT /v1/config/devices/inverters/<id>/battery_id` with `null`.
+
+Otherwise, keep one of the inverters, remove the others, and give it the values of all of them. The plan then treats
+them as one device and does not say how to split the power. If one of them has a temperature sensor, keep that one, its
+temperature then applies to all of them.
+
+Follow this order, otherwise old values can come back without a message:
+
+1. If values come from Home Assistant, remove the entries of the removed inverters from `config_entity_ids` and
+   `device_measurement_entity_ids`. Also remove the entries in `config_entity_ids` for every setting that you change in
+   the next steps, including `inverter_profile` and `battery_profile`, because they replace your value at every fetch.
+   `PUT /v1/config/adapter/homeassistant/config_entity_ids` and `.../device_measurement_entity_ids` replace all entries.
+2. Calculate the values, see the three cases below. They belong in the `profile_adjustment` of the inverter and in its
+   [profile](#inverter-profiles). Save an own profile under a new name and select it in the next step.
+3. Set the inverters with `PUT /v1/config/devices/inverters`. This replaces all of them, so include the inverters of
+   other batteries and those that only serve PV.
+4. Check `effective_max_charge_power_w` and `effective_max_discharge_power_w` of the battery with
+   `GET /v1/config/devices/batteries`. If they are lower than what the battery and the combined inverter can do, raise
+   `max_charge_power_w` and `max_discharge_power_w` in its `profile_adjustment`. If its profile holds the limit, save
+   an own profile with a higher one under a new name and select it. Without any limit, generic profiles like
+   `generic-lfp` use 5000 W. A single `charge_efficiency` or `discharge_efficiency` can depend on this power, see
+   [Using one known efficiency](#using-one-known-efficiency).
+
+`PUT /v1/config` is not suitable for steps 1 and 3, it keeps the removed entries. Afterwards, Home Assistant can deliver
+a combined value again, in the unit of the setting, e.g. W: EOS does not convert it.
+
+There are three cases:
+
+#### Equal inverters
+
+If all of them have the same profile and the same settings, multiply these values by their number, where they are set:
+
+- `nominal_power_w`, `max_power_w` and `max_ac_charge_power_w` in the `profile_adjustment`,
+- `nominal_power_w`, `max_ac_charge_power_w` and `standby_power_w` in the profile (`generic-hybrid` has 13 W of standby
+  power).
+
+Leave everything else as it is. Power and limits are then exact at every temperature, the efficiencies if the inverters
+share the power equally.
+
+#### Different inverters without a temperature sensor
+
+EOS assumes 45 °C. Save an own profile with these values:
+
+| Field | Value |
+| --- | --- |
+| `nominal_power_w` | Sum of the nominal powers (from the `profile_adjustment`, otherwise from the profile) |
+| `standby_power_w` | Sum of the standby powers |
+| `dc_to_ac_efficiency`, `ac_to_dc_efficiency` | See [Efficiencies](#efficiencies-of-different-inverters) |
+| `ac_charge_limits_total_charge` | See [Charging from PV](#charging-from-pv-with-different-inverters) |
+| `max_ac_charge_power_w`, `power_derating` | Leave them out |
+
+Replace the `profile_adjustment` by `max_power_w`, the sum of `effective_max_power_w`, and `max_ac_charge_power_w`,
+the sum of `effective_max_ac_charge_power_w`. `GET /v1/config/devices/inverters` returns the `effective_*` values, read
+them before the change and count `null` as 0. The power and the limits are then exact.
+
+#### Different inverters with a temperature sensor
+
+Save the same profile, but with the limits at each temperature. Use 45 °C, which EOS assumes without a recent
+measurement, the highest temperature that the sensor reaches, and every lower `temperature_degC` of the profiles.
+`power_derating` needs at least two temperatures. Calculate for each inverter at each of them:
+
+- Power: nominal power × `power_fraction` (1 without `power_derating`), but at most the `max_power_w` of its
+  `profile_adjustment`.
+- AC charge power: the smallest of this power, the `max_ac_charge_power_w` of its profile × `power_fraction`, and the
+  `max_ac_charge_power_w` of its `profile_adjustment`. It is 0 if its `ac_to_dc_efficiency` is set to 0.
+
+| Field | Value |
+| --- | --- |
+| `power_derating` | At each temperature the sum of the powers ÷ the new `nominal_power_w` |
+| `max_ac_charge_power_w` | Sum of the AC charge powers ÷ the new `power_fraction`, the smallest over all temperatures |
+
+Remove the `profile_adjustment`. If no inverter may charge from the grid, leave `max_ac_charge_power_w` out of the
+profile and set it to 0 in the `profile_adjustment`. Otherwise leave out the temperatures at which the sum of the AC
+charge powers is 0 for this limit.
+
+The limit in the profile falls with the power in the heat. If the inverters have fixed limits in their
+`profile_adjustment`, a fixed limit can fit better: leave `max_ac_charge_power_w` out of the profile and set it in the
+`profile_adjustment` to the smallest of the sums that are not 0.
+
+The power is then exact at the temperatures used. In between, the plan uses at most what the inverters can do together.
+Charging from the grid is approximate, with both limits:
+
+- The plan can charge with less than possible, at all temperatures.
+- If the sum of the AC charge powers is 0 at a temperature, the plan can charge with more than possible there and up to
+  the next temperature used. With the limit in the profile, this needs another inverter that still has power there.
+
+(efficiencies-of-different-inverters)=
+
+#### Efficiencies of different inverters
+
+Use the average at each load fraction, weighted by the nominal power. For `ac_to_dc_efficiency`, use only the inverters
+that may charge from the grid, and multiply the load fractions of the result by the sum of their nominal powers ÷ the
+new `nominal_power_w`. If there are none, use the curve of any profile.
+
+Start with the curve of the profile. If the `profile_adjustment` of an inverter sets own efficiencies, use for it:
+
+- `dc_to_ac_efficiency_curve`: this curve.
+- A single value, if its profile does not set `scale_efficiency_curves`: this value at each load fraction.
+- A single value, if its profile sets `scale_efficiency_curves`: the curve of the profile with scaled losses, see
+  [Using one known efficiency](#using-one-known-efficiency). The value applies at the nominal power, capped by
+  `max_power_w`, and for charging also by both `max_ac_charge_power_w`, each without derating.
+
+The average is an approximation, because the losses depend on how the inverters split the power.
+`dc_to_ac_efficiency_reference_load_fraction` stays that of the inverter that you keep.
+
+(charging-from-pv-with-different-inverters)=
+
+#### Charging from PV with different inverters
+
+`ac_charge_limits_total_charge` comes from the `profile_adjustment`, otherwise from the profile. If it differs, there is
+no exact value: with `true`, PV and grid together charge with at most the planned grid charge power while the battery
+charges from the grid, for all inverters. With `false`, PV can add to it.
 
 ### Heat pump
 
