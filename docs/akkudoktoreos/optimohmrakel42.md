@@ -221,8 +221,8 @@ Follow this order, otherwise old values can come back without a message:
 4. Check `effective_max_charge_power_w` and `effective_max_discharge_power_w` of the battery with
    `GET /v1/config/devices/batteries`. If they are lower than what the battery and the combined inverter can do, raise
    `max_charge_power_w` and `max_discharge_power_w` in its `profile_adjustment`. If its profile holds the limit, save
-   an own profile with a higher one and select it. Without any limit, generic profiles like `generic-lfp` use 5000 W.
-   A single `charge_efficiency` or `discharge_efficiency` can depend on this power, see
+   an own profile with a higher one under a new name and select it. Without any limit, generic profiles like
+   `generic-lfp` use 5000 W. A single `charge_efficiency` or `discharge_efficiency` can depend on this power, see
    [Using one known efficiency](#using-one-known-efficiency).
 
 `PUT /v1/config` is not suitable for steps 1 and 3, it keeps the removed entries. Afterwards, Home Assistant can deliver
@@ -293,8 +293,8 @@ Charging from the grid is approximate, with both limits:
 #### Efficiencies of different inverters
 
 Use the average at each load fraction, weighted by the nominal power. For `ac_to_dc_efficiency`, use only the inverters
-that may charge from the grid, and multiply the load fractions of the result by the sum of their nominal powers ÷ the new
-`nominal_power_w`. If there are none, use the curve of any profile.
+that may charge from the grid, and multiply the load fractions of the result by the sum of their nominal powers ÷ the
+new `nominal_power_w`. If there are none, use the curve of any profile.
 
 Start with the curve of the profile. If the `profile_adjustment` of an inverter sets own efficiencies, use for it:
 
