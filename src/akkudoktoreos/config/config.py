@@ -248,6 +248,23 @@ def configuration_change() -> Iterator[None]:
 MINIMUM_CONFIG_CONTENT = '{ "general": { "version": "' + __version__ + '" } }'
 
 
+def _unused_backup_file(config_file: Path) -> Path:
+    """Return the path for a backup of the configuration that does not exist yet.
+
+    A restore and the migration of the configuration file can make one in the same second.
+
+    Args:
+        config_file (Path): The configuration file.
+    """
+    now = to_datetime()
+    for seconds in range(60):
+        backup_id = to_datetime(now.add(seconds=seconds), as_string="YYYYMMDDHHmmss")
+        backup_file = config_file.with_suffix(f".{backup_id}")
+        if not backup_file.exists():
+            break
+    return backup_file
+
+
 def _file_data(content: Optional[bytes]) -> Any:
     """Return the data a configuration file holds, None if it can not be read."""
     try:
@@ -1391,7 +1408,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     raise ValueError(cls._rejected_file_error)
                 # They may name another site, which the device times in the file refer to.
                 overrides = [lazy_env_settings(), lazy_dotenv_settings()]
-                backup_file = config_file.with_suffix(f".{to_datetime(as_string='YYYYMMDDHHmmss')}")
+                backup_file = _unused_backup_file(config_file)
                 if migrate_config_file(config_file, backup_file, overrides):
                     # Read before the settings: an edit in between is then not taken as loaded.
                     cls._config_file_content = config_file.read_bytes()
@@ -2231,13 +2248,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if ConfigEOS._config_file_load_error is not None and not ConfigEOS._config_file_in_use:
             logger.warning("No backup of the configuration: its file could not be loaded.")
             return None
-        time = to_datetime()
-        while (
-            backup_file := config_file_path.with_suffix(
-                f".{to_datetime(time, as_string='YYYYMMDDHHmmss')}"
-            )
-        ).exists():
-            time = time.add(seconds=1)
+        backup_file = _unused_backup_file(config_file_path)
         try:
             backup_file.touch(mode=0o600)  # It holds the secrets, like the configuration file
             backup_file.write_text(self.to_config_json(), encoding="utf-8", newline="\n")

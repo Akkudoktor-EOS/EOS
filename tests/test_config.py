@@ -1667,6 +1667,22 @@ class TestUnreadableConfigFile:
         assert config.general.latitude == 48.1
         assert config.server.port not in (9998, 9999)
 
+    def test_restore_over_a_file_of_an_older_version(self, unreadable_config_file: Path) -> None:
+        """The migration of the file does not replace the backup of the restore."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        unreadable_config_file.write_bytes(self._file(server={"port": 9999}))
+        config = get_config(init=True)
+        older = b'{"general": {"version": "0.1.0"}, "server": {"port": 9998}}'
+        unreadable_config_file.write_bytes(older)
+
+        backup_id = config.restore_settings({"general": {"latitude": 48.1}}).backup_id
+        assert backup_id is not None
+        config.revert_settings(backup_id)
+        assert config.server.port == 9999
+        backups = unreadable_config_file.parent.glob("EOS.config.2*")
+        assert older in [backup.read_bytes() for backup in backups]
+
     @pytest.mark.parametrize("loaded", [True, False])
     def test_restore_that_can_not_be_saved(
         self, unreadable_config_file: Path, monkeypatch: pytest.MonkeyPatch, loaded: bool
