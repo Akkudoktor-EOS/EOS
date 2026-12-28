@@ -211,9 +211,9 @@ profile under a new name and select it. `PUT /v1/config/devices/inverters` repla
 would keep the old values.
 
 If values come from Home Assistant, check `config_entity_ids` and `device_measurement_entity_ids` of
-`adapter.homeassistant`. Remove the entries of the removed inverters. An entry in `config_entity_ids` for a value that
-you combine here has to deliver the combined value. Otherwise, remove it, too, because it replaces the value at every
-fetch.
+`adapter.homeassistant`. Remove the entries of the removed inverters. An entry in `config_entity_ids` for a setting that
+you change here, including `inverter_profile`, replaces your value at every fetch. Remove it, or let its entity deliver
+the new value in the unit of the setting, e.g. W: EOS does not convert it.
 
 There are three cases:
 
