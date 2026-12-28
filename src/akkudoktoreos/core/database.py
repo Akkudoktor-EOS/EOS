@@ -1216,14 +1216,15 @@ class Database(ConfigMixin, SingletonMixin):
 
     @classmethod
     def reset_instance(cls) -> None:
-        """Resets the singleton instance, forcing it to be recreated on next access."""
+        """Close the database and return the singleton instance to its initial state.
+
+        The instance itself stays, because `get_database()` keeps a reference to it.
+        """
         with cls._lock:
-            # Close current database backend
-            cls._db.close()
-            cls._db = NoDB()
-            # Remove current database instance
-            if cls in cls._instances:
-                del cls._instances[cls]
+            database = cls._instances.get(cls)
+            if database is not None:
+                database._db.close()
+                database._db = NoDB()
                 logger.debug(f"{cls.__name__} singleton instance has been reset.")
 
     def __init__(self) -> None:

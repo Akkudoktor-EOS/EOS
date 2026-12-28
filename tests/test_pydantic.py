@@ -556,6 +556,13 @@ class TestPydanticDateTimeData:
         ):
             PydanticDateTimeData.model_validate(data)
 
+    def test_only_none_in_all_lists_is_invalid(self) -> None:
+        data = {"values": [100, None], "missing": [None, None]}
+        assert PydanticDateTimeData.model_validate(data).root == data
+
+        with pytest.raises(ValidationError, match="Lists cannot contain only None values"):
+            PydanticDateTimeData.model_validate({"a": [None], "b": [None]})
+
 
 class TestPydanticDateTimeDataFrame:
     def test_valid_dataframe(self):

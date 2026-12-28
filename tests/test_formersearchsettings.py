@@ -135,7 +135,7 @@ class TestRest:
             assert config_eos.optimization.measurement_max_age_seconds == 120
         else:  # The section is replaced, so its values are the defaults
             answer = client.put("/v1/config/optimization", json=sent)
-            assert config_eos.optimization.measurement_max_age_seconds == 300
+            assert config_eos.optimization.measurement_max_age_seconds == 900
         assert answer.status_code == 200
         assert config_eos.optimization.penalties["ev_soc_miss"] == 9
 

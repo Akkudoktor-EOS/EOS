@@ -1526,6 +1526,11 @@ async def fastapi_measurement_series_put(
             detail=f"Key '{key}' not found in measurements",
         )
 
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    # As "float64", one text would reject the whole series.
+    has_text = any(isinstance(value, str) for value in series.data.values())
+    series = series.model_copy(update={"dtype": "object" if has_text else "float64"})
+
     try:
         pdseries = await asyncio.to_thread(series.to_series)
         await get_measurement().key_from_series(key=key, series=pdseries)
@@ -1553,6 +1558,8 @@ async def fastapi_measurement_series_put(
 )
 async def fastapi_measurement_dataframe_put(data: PydanticDateTimeDataFrame) -> None:
     """Merge the measurement data given as dataframe into EOS measurements."""
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    data = data.model_copy(update={"dtypes": {}})
     try:
         dataframe = data.to_dataframe()
     except Exception as e:
@@ -1602,7 +1609,7 @@ async def fastapi_measurement_data_put(data: PydanticDateTimeData) -> None:
             title="Measurement data merge failed",
             detail=str(e),
         ) from e
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, NotImplementedError) as e:
         raise EOSProblem(
             status=400,
             title="Measurement data merge failed",

@@ -8,14 +8,16 @@ The measurements can be added programmatically or imported from a file or JSON s
 
 import asyncio
 import json
+import math
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
 import numpy as np
+import pandas as pd
 from loguru import logger
 from numpydantic import NDArray, Shape
 from pydantic import Field, computed_field, model_validator
@@ -265,6 +267,14 @@ class MeasurementCommonSettings(SettingsBaseModel):
         return sorted(set(key_list))
 
 
+def _text_to_number(text: str) -> Optional[float]:
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 class MeasurementDataRecord(DataRecord):
     """Represents a measurement data record containing various measurements at a specific datetime."""
 
@@ -368,6 +378,19 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         """Forget a condition, so it is warned about again when it comes back."""
         self._reported_warnings.discard(topic)
 
+    def _report_ignored_import_keys(self, keys: list[str]) -> None:
+        """Warn once about each key that is not configured, e.g. a misspelled one."""
+        # A key prefix leaves out configured keys, too.
+        unknown = [key for key in keys if key not in self.record_keys_writable]
+        if not unknown:
+            return
+        allowed = sorted(key for key in self.record_keys_writable if key != "date_time")
+        for key in unknown:
+            self._warn_once(
+                f"unknown-key:{key}",
+                f"Measurement {key!r} ignored, the key is not configured. Allowed keys: {allowed}.",
+            )
+
     def report_conversion_failure(self, consumer: str, message: str) -> None:
         """Log a failed meter energy conversion of ``consumer`` once per failure streak.
 
@@ -423,6 +446,59 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
 
         # Return ceiling of division to include partial intervals
         return int(np.ceil(diff_seconds / interval_seconds))
+
+    def _convert_text(
+        self, values_by_key: Mapping[str, Sequence[Any] | np.ndarray]
+    ) -> dict[str, Sequence[Any] | np.ndarray]:
+        """Convert numbers sent as text. Other text becomes None, so the other values are kept.
+
+        Raises:
+            ValueError: If there is text and not a single usable value.
+        """
+        converted: dict[str, Sequence[Any] | np.ndarray] = {}
+        ignored: dict[str, str] = {}
+        for key, values in values_by_key.items():
+            converted[key] = values
+            texts = {value for value in values if isinstance(value, str)}
+            if texts:
+                numbers = {text: _text_to_number(text) for text in texts}
+                converted[key] = [
+                    numbers[value] if isinstance(value, str) else value for value in values
+                ]
+                invalid = sorted(text for text, number in numbers.items() if number is None)
+                if invalid:
+                    ignored[key] = invalid[0][:50]
+
+        if ignored and all(pd.isna(value) for values in converted.values() for value in values):
+            raise ValueError(f"No usable measurement value, text is no number: {ignored}")
+        for key in converted:
+            topic = f"text-value:{key}"
+            if key in ignored:
+                self._warn_once(topic, f"Measurement '{key}': ignored text {ignored[key]!r}.")
+            else:
+                self._clear_warning(topic)
+        return converted
+
+    async def _key_from_series(self, key: str, series: pd.Series) -> None:
+        """Store a series, see `DataSequence._key_from_series`. Text is no value."""
+        values = series.tolist()
+        numbers = self._convert_text({key: values})[key]
+        if numbers is not values:
+            keep = [number is not None or value is None for number, value in zip(numbers, values)]
+            kept = pd.Series(numbers, index=series.index, dtype=object)[keep]
+            series = pd.Series(kept.to_numpy(dtype=float, na_value=np.nan), index=kept.index)
+        await super()._key_from_series(key, series)
+
+    async def _store_import_values(
+        self,
+        value_datetimes: list[DateTime],
+        import_values: Mapping[str, Sequence[Any] | np.ndarray],
+        interval: Duration,
+    ) -> None:
+        """Store imported values, see `DataImportMixin._store_import_values`. Text is no value."""
+        await super()._store_import_values(
+            value_datetimes, self._convert_text(import_values), interval
+        )
 
     async def import_samples(self, samples: list[MeasurementSample]) -> None:
         """Validate the whole batch before replacing samples; omitted keys stay untouched."""

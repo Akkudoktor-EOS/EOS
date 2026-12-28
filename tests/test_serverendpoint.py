@@ -227,6 +227,51 @@ class TestNaiveTimes:
         read = client.get("/v1/measurement/series", params={"key": KEY})
         assert self.instants(read) == {"01 06:00": 1}
 
+    @pytest.mark.parametrize("path", ["series", "dataframe", "data"])
+    def test_measurement_text_does_not_lose_other_values(
+        self, client: TestClient, path: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Numbers as text are converted, other text is skipped and keeps the stored value."""
+
+        def put_values(values: list[Any]) -> int:
+            times = [f"2026-07-01T{hour:02}:00:00" for hour in range(8, 8 + len(values))]
+            bodies: dict[str, dict[str, Any]] = {
+                "series": {"data": dict(zip(times, values)), "dtype": "bool"},
+                "dataframe": {
+                    "data": {time: {KEY: v} for time, v in zip(times, values)},
+                    "dtypes": {KEY: "bool"},
+                },
+                "data": {"start_datetime": times[0], KEY: values},
+            }
+            params = {"key": KEY} if path == "series" else {}
+            response = client.put(f"/v1/measurement/{path}", params=params, json=bodies[path])
+            return response.status_code
+
+        self.put(client, "2026-07-01T09:00:00", 5)
+        expected = {"01 06:00": 10, "01 07:00": 5, "01 08:00": 12}
+
+        assert put_values(["10", "unavailable", 12.0]) == 200
+        assert f"Measurement '{KEY}': ignored text 'unavailable'" in caplog.text
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+
+        # Nothing usable: an error, the stored values stay
+        assert put_values(["unavailable", "nan"]) == 400
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+
+        # Only /series removes a stored value with null
+        if path == "series":
+            del expected["01 06:00"]
+        assert put_values([None, "unavailable", 12.0]) == 200
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected
+
+        # The dtype "bool" of the requests does not change numbers
+        assert put_values([10.5]) == 200
+        read = client.get("/v1/measurement/series", params={"key": KEY})
+        assert self.instants(read) == expected | {"01 06:00": 10.5}
+
     def test_the_answer_with_a_long_history_does_not_block_the_server(
         self, client: TestClient, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1050,6 +1095,26 @@ class TestPredictionDataframeEndpoint:
         assert exc_info.value.status == 404
         assert exc_info.value.detail == "Key 'no_such_key' is not available."
 
+    @pytest.mark.parametrize("value", ["rain", "10"])
+    def test_text_can_be_imported_again(
+        self, client: TestClient, config_eos: ConfigEOS, value: str
+    ) -> None:
+        config_eos.merge_settings_from_dict({"weather": {"provider": "WeatherImport"}})
+        url = "/v1/prediction/import/WeatherImport"
+        body = {"data": {"2026-07-01T08:00:00Z": {"weather_precip_type": value}}}
+        assert client.put(url, json=body).status_code == 200
+
+        params = {
+            "keys": "weather_precip_type",
+            "start_datetime": "2026-07-01T08:00:00Z",
+            "end_datetime": "2026-07-01T09:00:00Z",
+        }
+        response = client.get("/v1/prediction/dataframe", params=params)
+
+        assert response.status_code == 200, response.text
+        assert list(response.json()["data"].values()) == [{"weather_precip_type": value}]
+        assert client.put(url, json=response.json()).status_code == 200
+
 
 class TestConfigGetKey:
     """GET /v1/config/{path} answers 404 or 400 for a wrong path, and 200 for a value.
@@ -1545,6 +1610,23 @@ def test_an_import_without_a_known_key_answers_400(client: TestClient, url: str)
     assert response.status_code == 400
     assert "loadforecast_power" in response.json()["detail"]
     assert "Allowed keys" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "url, key, interval",
+    [
+        ("/v1/prediction/import/LoadImport?force_enable=true", "loadforecast_power_w", "0 minutes"),
+        ("/v1/measurement/data", KEY, "50 minutes"),
+        ("/v1/measurement/data", KEY, "-900"),
+        ("/v1/measurement/data", KEY, "22.5 seconds"),
+    ],
+)
+def test_an_import_with_an_unsuitable_interval_answers_400(
+    client: TestClient, url: str, key: str, interval: str
+) -> None:
+    response = client.put(url, json={"interval": interval, key: [1.0]})
+    assert response.status_code == 400
+    assert "does not fit into hour" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(
