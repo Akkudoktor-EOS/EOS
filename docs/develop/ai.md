@@ -50,6 +50,7 @@ Agents get their project knowledge from two places in the repository:
 | `python-environment` | How the agent runs `uv`, `make`, pytest, mypy and ruff without breaking your `.venv` |
 | `python-quality` | Ruff, mypy, typing and docstring rules |
 | `testing` | Where and how to add tests |
+| `bug-review` | Comparing affected behavior with the base branch, the independent reviewer |
 | `timezones` | Which time zone to use, rendering date-times, tests independent of the host's time zone |
 | `filename-conventions` | File name rules enforced by `scripts/lint_filenames.py` |
 | `application-configuration` | Configuration models, defaults and migration |
@@ -94,8 +95,9 @@ the skills, start the sandbox with `AI_SANDBOX_SKILLS_RW=1`.
    platform: `uv run --frozen cz check --rev-range main..HEAD`.
 7. **Push and open the pull request from the host.** Then the sandbox needs no GitHub
    credentials at all. See [](#ai-sandbox-github) if you want the agent to push. Use the body the
-   agent wrote. Before every further push, let the agent rerun the self-review and rewrite the
-   body, and replace the body right after the push, see [](#ai-self-review).
+   agent wrote. Before every further push, let the agent run a bug review round for new commits
+   that change code, rerun the self-review and rewrite the body, and replace the body right after
+   the push, see [](#ai-self-review).
 
 (ai-engineering-skills)=
 
@@ -165,11 +167,34 @@ and outlives the session, so a later session can pick up the plan. The task plan
 self-review checks the change against, unless the commits reference a GitHub issue: then the issue
 is the spec.
 
-### Independent reviewer
+### Bug review
 
-Before the self-review of a code change, a second agent looks for bugs. It has a fresh context and
-gets only the diff and the base branch. The first agent fixes the bugs that are proven and starts a
-new reviewer, until a round finds none. After three rounds with new bugs it stops and asks you.
+`AGENTS.md` asks the agent to protect existing behavior: before it changes code, it lists the
+callers and the features that share their state (configuration, stored data, REST API, adapters,
+EOSdash). Every intended change of existing behavior goes into the pull request under
+**Breaking:**; anything else that worked before and fails now is a bug of the change.
+
+Before the self-review of a code change, the agent runs the bug review of the `bug-review` skill:
+
+- It checks the affected features against the base branch, also on error paths and after a
+  restart. Where no test covers a feature, it runs it on both branches, the base branch in a
+  `git worktree` outside the workspace with its own environment and data directory.
+- An **independent reviewer**, a second agent with a fresh context, looks for bugs. It gets the
+  diff, the base branch and the list of intended changes, not the reasoning of the first agent,
+  and proves each bug with a failing test or a run.
+- The first agent fixes the proven bugs and starts a new reviewer, until a round proves none.
+  After three rounds with new bugs it stops and asks you. Findings it could not prove and bugs
+  that also exist on the base branch are reported to you; the latter are not fixed in the same
+  pull request.
+- Text-only changes (only hand-written Markdown files, comments or docstrings) need no bug review,
+  if the tests that read these texts still pass. A small fix needs one round, unless that round
+  proves a bug. Before every later push, the agent runs a round for the new commits that change
+  code.
+- If the agent's tool has no sub-agents, it asks you to start a new session with the reviewer's
+  prompt and to paste the answer back.
+
+The line `Bug review:` in the self-review section counts the rounds, the fixed bugs and the
+unproven findings, so that the cost and the benefit of the bug review can be judged later.
 
 ### Self-review
 
@@ -206,9 +231,11 @@ Reviewed: 3f2a9c1e5b7d4a6f8e0c2b4d6f8a0c2e4b6d8f0a
 Base: main
 Standards: 0 hard, 2 judgement
 Spec: 1 open (source: .scratch/feat/profile/plan.md)
+Bug review: 2 rounds, 1 fixed, 1 unproven
 
 - judgement: possible Feature Envy in `geneticparams.py`, left as is because ...
 - spec: ...
+- unproven: ...
 
 Assisted-by: Claude Code (claude-opus-5-5)
 ```
@@ -216,9 +243,9 @@ Assisted-by: Claude Code (claude-opus-5-5)
 `Reviewed:` is the full SHA of the commit the review ran on. `Spec:` names the source of the spec:
 an issue (`#123`), the task plan, or `none`.
 
-Open the pull request from the host with that body. Before every further push, let the agent
-rerun the self-review and rewrite `pr.md`, not just edit the SHA; replace the body right after the
-push:
+Open the pull request from the host with that body. Before every further push, let the agent run
+a bug review round for new commits that change code, rerun the self-review and rewrite `pr.md`,
+not just edit the SHA; replace the body right after the push:
 
 ```bash
 gh pr create --repo Akkudoktor-EOS/EOS --body-file .scratch/<branch>/pr.md ...
@@ -252,10 +279,10 @@ summary, and in the comment if the pull request already has one. A passing check
 comment because of notes. Notes are given for:
 
 - a commit or the body carries an agent marker but the box is not ticked,
-- `Base:`, `Standards:` or `Spec:` is present but malformed: the counts must be numbers and
-  `Spec:` needs a source, as in the format above.
+- `Base:`, `Standards:`, `Spec:` or `Bug review:` is present but malformed: the counts must be
+  numbers and `Spec:` needs a source, as in the format above.
 
-Agents still write all four lines; the check requires only `Reviewed:`, because the SHA is what
+Agents still write all five lines; the check requires only `Reviewed:`, because the SHA is what
 binds the declaration to the code. A missing optional line is not reported.
 
 Open findings do not fail the check. Dependabot and release pull requests are skipped.

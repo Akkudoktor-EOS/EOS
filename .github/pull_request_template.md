@@ -30,8 +30,9 @@ Optional, when they apply:
 <!--
 If the pull request is AI-assisted, CI requires the section below with the full SHA of the head
 commit in its Reviewed: line. The agent writes the section from its self-review of the current head
-commit. Before every push, rerun the self-review and rewrite the section, do not just edit the
-SHA; replace the body right after the push. See docs/develop/ai.md.
+commit. Before every push, run a bug review round for new commits that change code, rerun the
+self-review and rewrite the section, do not just edit the SHA; replace the body right after the
+push. See docs/develop/ai.md.
 Delete the section if the pull request is not AI-assisted.
 -->
 

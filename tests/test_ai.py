@@ -334,7 +334,8 @@ class TestPrSelfReviewCheck:
                 f"Reviewed: {cls.HEAD_SHA}\n"
                 "Base: main\n"
                 "Standards: 0 hard, 2 judgement\n"
-                "Spec: 1 open (source: .scratch/chore/ai_qa/plan.md)\n\n"
+                "Spec: 1 open (source: .scratch/chore/ai_qa/plan.md)\n"
+                "Bug review: 2 rounds, 1 fixed, 0 unproven\n\n"
                 "- judgement: possible Feature Envy, left as is\n"
             )
         return (
@@ -471,8 +472,18 @@ class TestPrSelfReviewCheck:
             ),
             ("Spec: 1 open (source: .scratch/chore/ai_qa/plan.md)", "Spec: 1 open", "Spec:"),
             ("Base: main", "Base:", "Base:"),
+            ("Bug review: 2 rounds, 1 fixed", "Bug review: two rounds, 1 fixed", "Bug review:"),
+            ("1 fixed, 0 unproven", "1 fixed", "Bug review:"),
         ],
-        ids=["standards-word", "standards-short", "spec-empty-source", "spec-no-source", "base"],
+        ids=[
+            "standards-word",
+            "standards-short",
+            "spec-empty-source",
+            "spec-no-source",
+            "base",
+            "bug-review-word",
+            "bug-review-short",
+        ],
     )
     def test_malformed_optional_lines_are_noted(self, good: str, bad: str, key: str) -> None:
         """A present but malformed optional line passes with a note."""
