@@ -225,7 +225,9 @@ docker pull akkudoktor/eos:<version>
 :::{admonition} Note
 :class: note
 `latest` follows the stable releases from the first stable release after 0.4.2 on. Until then it is
-an old development state that gets no updates: use `0.4.2` instead.
+an old development state that gets no updates. For a new installation, use `0.4.2` instead. If
+you already run `latest`, use `main` until then: `0.4.2` is older and drops settings that were added
+since.
 :::
 
 ### 2) Run the Container (M3)
