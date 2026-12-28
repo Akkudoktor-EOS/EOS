@@ -23,11 +23,11 @@ The kind of file decides, not its directory:
 
 - **Text-only change:** it changes only hand-written Markdown files (documentation, changelog
   fragments, skills, templates), or only comments and docstrings. It needs no bug review; write
-  `Bug review: 0 rounds, 0 fixed, 0 unproven`. Tests read some of these texts: endpoint
-  docstrings end up in `openapi.json` and `docs/_generated/`, and tests quote skills. Run
-  `tests/test_doc.py`, `tests/test_ai.py` and the tests that `grep -rl <changed file name> tests`
-  finds. If one fails, the change is a code change. Generated Markdown such as `docs/_generated/`
-  is never text-only.
+  `Bug review: 0 rounds, 0 fixed, 0 unproven`. Tests read some of these texts: endpoint docstrings
+  end up in `openapi.json` and `docs/_generated/`, all docstrings must be valid reStructuredText,
+  and tests quote skills. Run `tests/test_doc.py`, `tests/test_docstringrst.py`, `tests/test_ai.py`
+  and the tests that `grep -rl <changed file name> tests` finds. If one fails, the change is a code
+  change. Generated Markdown such as `docs/_generated/` is never text-only.
 - **Code change:** every other change, e.g. to Python, shell scripts, YAML, TOML, JSON,
   `Dockerfile`, `Makefile` or `uv.lock`, also inside `ai/` or `.github/`. It needs a bug review.
 - **Small fix** (a task that needs no task plan): one round is enough. If that round proves a bug
@@ -53,23 +53,32 @@ restart.
   worktree outside the workspace, with its own environment and data directory:
 
   ```bash
-  git fetch origin <base>
-  git worktree add --detach "$HOME/.cache/eos-base" origin/<base>
+  git fetch https://github.com/Akkudoktor-EOS/EOS.git <base> &&
+  git worktree add --detach "$HOME/.cache/eos-base" "$(git merge-base FETCH_HEAD HEAD)" && {
   (
     cd "$HOME/.cache/eos-base" &&
     export UV_PROJECT_ENVIRONMENT="$HOME/.cache/eos-venv-base" \
-      EOS_DIR="$HOME/.cache/eos-data-base" &&
+      EOS_DIR="$HOME/.cache/eos-data-base" EOS_CONFIG_DIR="$HOME/.cache/eos-data-base" &&
+    rm -rf "$EOS_DIR" && mkdir -p "$EOS_DIR" &&
     uv sync --frozen --extra dev &&
-    uv run --frozen pytest tests/test_<module>.py -k <name>  # or start EOS, call the REST API
+    uv run --frozen pytest tests/test_<module>.py -k <name>
+    # or start EOS and call the REST API; only then write a configuration file first:
+    # echo '{}' > "$EOS_DIR/EOS.config.json"
   )
   git worktree remove --force "$HOME/.cache/eos-base"
+  }
   ```
 
-  `<base>` is the base branch of the pull request, usually `main`. `--detach` works even if the
-  branch is checked out elsewhere. The subshell keeps the variables away from your other
-  commands. Run the same command in the workspace, with your usual environment and another
-  `EOS_DIR`. Start EOS servers one after the other: both use the same ports. Never point the base
-  branch at the workspace data or the workspace `.venv`.
+  `<base>` is the base branch of the pull request, usually `main`. Fetch it from the project, not
+  from `origin`: that is the fork in a contributor's clone, and its `main` may be old. The **base
+  commit** is `git merge-base FETCH_HEAD HEAD`, not the tip of the base branch: what the base
+  branch changed after your branch started is not a regression of your change. The subshell keeps
+  the variables away from your other commands. Without an `EOS.config.json` in `EOS_DIR`, EOS uses,
+  migrates and saves the developer's own configuration, with its data folder. With one, the test
+  suite fails. Run the same command in the workspace, with your usual environment and another
+  `EOS_DIR` and `EOS_CONFIG_DIR`, prepared the same way. Start EOS servers one after the other:
+  both use the same ports. Never point the base branch at the workspace data or the workspace
+  `.venv`.
 - Real devices are out of reach: use the adapter's mocks. What cannot be run is reported as
   unproven (see below), not assumed to work.
 - Add a test only if no test covers the behavior and a later change could break it unnoticed.
@@ -80,8 +89,9 @@ restart.
 A round reviews commits: commit the change before each round, so that the diff command shows it.
 Start a sub-agent with a fresh context for each round. Give it only:
 
-- the diff command: `git diff <base>...HEAD` for the first rounds, `git diff <last reviewed>..HEAD`
-  before a later push (see below), and the base branch,
+- the diff command: `git diff <base commit>..HEAD` with the SHA of the base commit (section 2) for
+  the first rounds, `git diff <last reviewed>..HEAD` before a later push (see below), and the base
+  branch,
 - the intended changes of existing behavior (the **Breaking:** list) and the affected features,
   so that it does not report what the change is meant to do.
 
@@ -127,7 +137,9 @@ and ask the user how to go on.
 
 Before every push of further commits, e.g. fixes after review feedback, run a new round for the
 commits since the last reviewed one (`git diff <last reviewed>..HEAD`), with the base branch for
-the comparison. Text-only commits need no round. Then rerun the self-review.
+the comparison. If the base branch was merged into the branch or the branch was rebased since then,
+that diff also holds the changes of the base branch: use `git diff <base commit>..HEAD` with the
+new base commit instead. Text-only commits need no round. Then rerun the self-review.
 
 ## Record
 
@@ -166,7 +178,7 @@ unproven finding to the user and list it in the self-review. Round 2 reports `no
 
 - **Cause:** `git worktree add` with a local branch name such as `main`, which is checked out in
   another worktree.
-- **Solution:** check out `origin/<base>` with `--detach`, as the snippet in section 2 does.
+- **Solution:** check out the base commit with `--detach`, as the snippet in section 2 does.
 
 ### Error: `uv` reports `Removed virtual environment at: .venv`
 
