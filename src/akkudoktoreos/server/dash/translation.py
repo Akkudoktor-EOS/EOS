@@ -136,7 +136,7 @@ _READINESS_TEMPLATES = (
     "{inverter_id} refers to battery {battery_id}, which is not configured in devices.batteries.",
     "{battery_id} has no inverter: set battery_id of an inverter to it.",
     "{battery_id} has more than one inverter ({inverters}). "
-    "Combine them into one inverter with the sum of their power and limits.",
+    'Combine them into one, see "Several inverters at one battery" in the documentation.',
     "No Home Assistant entity is set for the state of charge of {device_id} ({key}) in adapter.homeassistant.device_measurement_entity_ids.",
 )
 

@@ -202,18 +202,25 @@ and a warning is logged and reported (`battery_soc_missing`, `vehicle_soc_missin
 
 ### Several inverters at one battery
 
-Keep one of the inverters, remove the others, and give it the values of all of them. The plan then treats them as
-one device and does not say how to split the power. If one of them has a temperature sensor, keep that one, its
-temperature then applies to all of them.
+If an inverter only serves PV, remove its `battery_id`. Otherwise, keep one of the inverters, remove the others, and
+give it the values of all of them. The plan then treats them as one device and does not say how to split the power. If
+one of them has a temperature sensor, keep that one, its temperature then applies to all of them.
 
-The values belong in the `profile_adjustment` of the inverter and in its [profile](#inverter-profiles). Save an own
-profile under a new name and select it. `PUT /v1/config/devices/inverters` replaces the inverters, `PUT /v1/config`
-would keep the old values.
+Follow this order, otherwise old values can come back without a message:
 
-If values come from Home Assistant, check `config_entity_ids` and `device_measurement_entity_ids` of
-`adapter.homeassistant`. Remove the entries of the removed inverters. An entry in `config_entity_ids` for a setting that
-you change here, including `inverter_profile`, replaces your value at every fetch. Remove it, or let its entity deliver
-the new value in the unit of the setting, e.g. W: EOS does not convert it.
+1. If values come from Home Assistant, remove the entries of the removed inverters from `config_entity_ids` and
+   `device_measurement_entity_ids`. Also remove the entries in `config_entity_ids` for every setting that you change in
+   the next steps, including `inverter_profile`, because they replace your value at every fetch.
+   `PUT /v1/config/adapter/homeassistant/config_entity_ids` and `.../device_measurement_entity_ids` replace all entries.
+2. Calculate the values, see the three cases below. They belong in the `profile_adjustment` of the inverter and in its
+   [profile](#inverter-profiles). Save an own profile under a new name and select it in the next step.
+3. Set the inverters with `PUT /v1/config/devices/inverters`. This replaces all of them, so include the inverters of
+   other batteries and those that only serve PV.
+4. Check `max_charge_power_w` and `max_discharge_power_w` in the `profile_adjustment` of the battery. If they hold the
+   limit of a single inverter, set them to the sum for all of them. If they hold the limit of the battery, keep them.
+
+`PUT /v1/config` is not suitable for steps 1 and 3, it keeps the removed entries. Afterwards, Home Assistant can deliver
+a combined value again, in the unit of the setting, e.g. W: EOS does not convert it.
 
 There are three cases:
 
