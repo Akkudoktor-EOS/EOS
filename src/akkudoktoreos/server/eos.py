@@ -1129,6 +1129,8 @@ def fastapi_config_restore_put(
         if is_encrypted(data):
             data = decrypt_config(data, str(data.get("password") or ""))
         result = get_config().restore_settings(data)
+    except RecursionError as e:
+        raise _config_update_error(ValueError("The data is nested too deeply.")) from e
     except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e) from e
     return ConfigRestoreResult(**result._asdict())

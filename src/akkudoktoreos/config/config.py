@@ -2145,6 +2145,11 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             ValueError: If the data holds no setting of EOS or an invalid value. The settings stay
                 as they are.
         """
+        try:
+            json.dumps(data, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            # Such a text could neither be saved nor returned after the restore.
+            raise ValueError("The data holds a text that is not valid Unicode.") from None
         # Imported here: the package of the REST server imports the configuration.
         from akkudoktoreos.server.rest.secrets import restore_masked, strip_masked
 

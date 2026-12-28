@@ -272,6 +272,7 @@ class TestConfigFile:
             ("", 200, {}, "No file selected", False),
             ("{", 200, {}, "no valid JSON", False),
             ("[]", 200, {}, "no EOS configuration", False),
+            ('{"a":' * 200000, 200, {}, "no valid JSON", False),
             ('{"ems": {}}', 200, {"unknown_settings": ["a/b", "c"]}, "left them out: a/b, c", True),
             ('{"ems": {}}', 200, {"saved": False}, "is not saved", True),
             (

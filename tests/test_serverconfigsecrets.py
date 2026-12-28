@@ -421,6 +421,8 @@ class TestConfigFile:
                 "hours",
             ),
             ([], 422, ""),
+            ({"adapter": {"mqtt": {"username": "\ud800"}}}, 400, "Unicode"),
+            ({"prediction": {"hours": 31}, "\ud800": 1}, 400, "Unicode"),
         ],
     )
     def test_restore_refused(
@@ -428,12 +430,30 @@ class TestConfigFile:
     ) -> None:
         """Nothing changes, and the answer does not show a secret."""
         before = config_eos.to_config_json()
-        response = client.put(f"{CONFIG}/restore", json=content)
+        # Not json=: the client itself refuses a text that is not valid Unicode.
+        response = client.put(
+            f"{CONFIG}/restore",
+            content=json.dumps(content),
+            headers={"Content-Type": "application/json"},
+        )
         assert response.status_code == status
         assert detail in response.json()["detail"]
         assert self.MQTT_PASSWORD not in response.text
         assert json.loads(config_eos.to_config_json()) == json.loads(before)
         assert client.get(f"{CONFIG}/backup").json() == {}
+        assert client.get(CONFIG).status_code == 200
+
+    def test_restore_of_deeply_nested_data(self, client: TestClient, config_eos: ConfigEOS) -> None:
+        """Data that is nested deeper than Python can handle is refused, nothing changes."""
+        before = config_eos.to_config_json()
+        nested = '{"x":' * 2000 + "1" + "}" * 2000
+        response = client.put(
+            f"{CONFIG}/restore",
+            content=f'{{"prediction": {{"hours": 31}}, "x": {nested}}}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 400
+        assert json.loads(config_eos.to_config_json()) == json.loads(before)
 
     def test_merge_of_the_shared_configuration(
         self, client: TestClient, config_eos: ConfigEOS

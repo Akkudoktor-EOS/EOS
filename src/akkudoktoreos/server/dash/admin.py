@@ -93,7 +93,7 @@ def restore_config(
         return failed(tr("Can not restore the configuration: No file selected"))
     try:
         settings = json.loads(content)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         return failed(tr("Can not restore the configuration: The file is no valid JSON: {e}", e=e))
     if not isinstance(settings, dict):
         return failed(tr("Can not restore the configuration: The file is no EOS configuration"))
