@@ -117,6 +117,7 @@ from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
 from akkudoktoreos.server.mdns import MdnsAnnouncement
+from akkudoktoreos.server.pathprefix import PathPrefixMiddleware
 from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
@@ -497,6 +498,7 @@ The compatibility optimization API accepts both English and historically German 
     },
     lifespan=lifespan,
 )
+app.add_middleware(PathPrefixMiddleware)
 
 
 # ----------------------
@@ -3065,8 +3067,13 @@ def get_pdf(request: Request) -> Response:
 
 
 @app.get("/site-map", include_in_schema=False)
-def site_map() -> RedirectResponse:
-    return RedirectResponse(url="/docs")
+def site_map(request: Request) -> RedirectResponse:
+    return RedirectResponse(url=_docs_url(request))
+
+
+def _docs_url(request: Request) -> str:
+    """Path of the API documentation, including the path prefix of a reverse proxy."""
+    return f"{request.scope.get('root_path', '')}/docs"
 
 
 # Keep the redirect last to handle all requests that are not taken by the Rest API.
@@ -3193,6 +3200,7 @@ def _eosdash_unknown_page(request: Request, status_code: int) -> HTMLResponse:
             "address of EOSdash."
         ),
         error_details="Untrusted request host",
+        docs_url=_docs_url(request),
     )
     return HTMLResponse(content=error_page, status_code=status_code)
 
@@ -3211,6 +3219,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
             error_details="Unknown URL",
             link_url=f"{base_url}/",
             link_label="Open EOSdash",
+            docs_url=_docs_url(request),
         )
         return HTMLResponse(content=error_page, status_code=404)
 
@@ -3225,7 +3234,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
         return RedirectResponse(url=url, status_code=303)
 
     # Redirect the root URL to the site map
-    return RedirectResponse(url="/docs", status_code=303)
+    return RedirectResponse(url=_docs_url(request), status_code=303)
 
 
 def setup_eos_config(config_eos: ConfigEOS) -> None:

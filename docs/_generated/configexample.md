@@ -589,6 +589,7 @@
            "host": "127.0.0.1",
            "port": 8503,
            "verbose": false,
+           "eos_public_url": "https://eos.example.com",
            "startup_eosdash": true,
            "eosdash_host": "127.0.0.1",
            "eosdash_port": 8504,

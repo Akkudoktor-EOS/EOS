@@ -30,24 +30,53 @@ URL. Without an explicit public URL, scheme handling follows the ASGI server's
 trusted-proxy configuration; EOS cannot infer an external dashboard route from
 forwarding headers.
 
-### Path prefix of requests to EOSdash
+### Link from EOSdash to EOS
 
-If your reverse proxy strips a path prefix before forwarding requests to EOSdash,
-pass the original prefix in `X-Forwarded-Prefix`. EOSdash uses it to build links,
-form actions and redirects. Traefik sets this header with its
-[StripPrefix middleware](https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/stripprefix/).
-With nginx, set the header in the location that forwards requests to EOSdash:
+The footer of EOSdash shows the address of EOS and links to its API documentation. By default it
+uses `server.host`, or the host name of the dashboard if `server.host` is a wildcard address such
+as `0.0.0.0`, together with `server.port` and `http`. If browsers reach EOS by another host name,
+scheme or port, set `server.eos_public_url` to that address, for example with Docker Compose:
 
-```nginx
-proxy_set_header X-Forwarded-Prefix /dashboard;
+```yaml
+environment:
+  - EOS_SERVER__EOS_PUBLIC_URL=https://eos.example.com
+  - EOS_SERVER__EOSDASH_PUBLIC_URL=https://dash.example.com
 ```
 
-EOSdash uses a non-empty `X-Forwarded-Prefix` before the legacy Home Assistant
-`X-Ingress-Path` header. The value must be an absolute path with one or more
-non-empty segments containing only ASCII letters, digits, `.`, `_`, `~` or `-`.
-A trailing slash is ignored. For an invalid value, including `/`, EOSdash
-generates URLs from the root.
+The URL may have a path prefix, for example `https://example.com/eos`. The proxy then has to pass
+the prefix to EOS, see [](#server-api-path-prefix).
 
-Configure `server.eosdash_public_url` separately if EOS needs to redirect
-clients to the public dashboard URL. The prefix header applies to requests
-received by EOSdash itself.
+EOSdash itself still reaches EOS by `server.host` and `server.port`. With a path prefix or Home
+Assistant Ingress, the footer shows the link only if `server.eos_public_url` is set. Restart EOSdash
+after a change of the setting.
+
+(server-api-path-prefix)=
+
+### Path prefix of requests to EOS and EOSdash
+
+If your reverse proxy strips a path prefix before forwarding requests, pass the original prefix in
+`X-Forwarded-Prefix`. EOSdash uses it to build links, form actions and redirects. EOS uses it for
+the API documentation (`/docs`, `/redoc`), so that it loads `openapi.json` and sends its requests
+below the prefix. Traefik sets this header with its
+[StripPrefix middleware](https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/stripprefix/).
+With nginx, strip the prefix and set the header in the location that forwards the requests, for
+example for EOS:
+
+```nginx
+location /eos/ {
+    proxy_pass http://127.0.0.1:8503/;
+    proxy_set_header X-Forwarded-Prefix /eos;
+}
+```
+
+EOS expects the path without the prefix, so the proxy has to strip it. EOSdash also accepts a path that
+still contains the prefix.
+
+The value must be an absolute path with one or more non-empty segments containing only ASCII
+letters, digits, `.`, `_`, `~` or `-`. A trailing slash is ignored. For an invalid value, including
+`/`, EOS and EOSdash generate URLs from the root. EOSdash uses a non-empty `X-Forwarded-Prefix`
+before the legacy Home Assistant `X-Ingress-Path` header; EOS uses `X-Forwarded-Prefix` only.
+
+The header applies to the requests a server receives itself. Configure `server.eosdash_public_url`
+separately if EOS needs to redirect clients to the public dashboard URL, and
+`server.eos_public_url` for the link from EOSdash to EOS.
