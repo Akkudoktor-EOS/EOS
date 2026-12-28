@@ -1179,7 +1179,12 @@ def write_config_file(config_file: Path, content: str) -> None:
         OSError: If the content can not be written.
     """
     if not config_file.exists():
-        config_file.write_text(content, encoding="utf-8", newline="\n")
+        try:
+            config_file.write_text(content, encoding="utf-8", newline="\n")
+        except OSError:
+            # The part that was written is no configuration. A symbolic link is kept.
+            config_file.resolve().unlink(missing_ok=True)
+            raise
         return
     try:
         temporary_directory = tempfile.TemporaryDirectory()
