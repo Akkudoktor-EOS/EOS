@@ -216,8 +216,11 @@ Follow this order, otherwise old values can come back without a message:
    [profile](#inverter-profiles). Save an own profile under a new name and select it in the next step.
 3. Set the inverters with `PUT /v1/config/devices/inverters`. This replaces all of them, so include the inverters of
    other batteries and those that only serve PV.
-4. Check `max_charge_power_w` and `max_discharge_power_w` in the `profile_adjustment` of the battery. If they hold the
-   limit of a single inverter, set them to the sum for all of them. If they hold the limit of the battery, keep them.
+4. Check `effective_max_charge_power_w` and `effective_max_discharge_power_w` of the battery with
+   `GET /v1/config/devices/batteries`. If they are lower than what the battery and the combined inverter can do, raise
+   `max_charge_power_w` and `max_discharge_power_w` in its `profile_adjustment`, or in its profile if the limit is
+   there. Without any limit, generic profiles like `generic-lfp` use 5000 W. A single `charge_efficiency` or
+   `discharge_efficiency` applies at this power, so adapt it, too.
 
 `PUT /v1/config` is not suitable for steps 1 and 3, it keeps the removed entries. Afterwards, Home Assistant can deliver
 a combined value again, in the unit of the setting, e.g. W: EOS does not convert it.
