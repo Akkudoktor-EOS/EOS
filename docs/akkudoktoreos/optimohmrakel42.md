@@ -208,7 +208,14 @@ temperature then applies to all of them.
 
 The values belong in the `profile_adjustment` of the inverter and in its [profile](#inverter-profiles). Save an own
 profile under a new name and select it. `PUT /v1/config/devices/inverters` replaces the inverters, `PUT /v1/config`
-would keep the old values. There are three cases:
+would keep the old values.
+
+If values come from Home Assistant, check `config_entity_ids` and `device_measurement_entity_ids` of
+`adapter.homeassistant`. Remove the entries of the removed inverters. An entry in `config_entity_ids` for a value that
+you combine here has to deliver the combined value. Otherwise, remove it, too, because it replaces the value at every
+fetch.
+
+There are three cases:
 
 #### Equal inverters
 
@@ -218,7 +225,8 @@ If all of them have the same profile and the same settings, multiply these value
 - `nominal_power_w`, `max_ac_charge_power_w` and `standby_power_w` in the profile (`generic-hybrid` has 13 W of standby
   power).
 
-Leave everything else as it is. Power, limits and efficiencies are then exact at every temperature.
+Leave everything else as it is. Power and limits are then exact at every temperature, the efficiencies if the inverters
+share the power equally.
 
 #### Different inverters without a temperature sensor
 
