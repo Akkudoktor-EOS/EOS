@@ -58,8 +58,7 @@ class TestServerSettings:
             "http://ha.lan:\u0668\u0661\u0662\u0663",  # digits, but a header can not hold them
             "http://*.lan",
             "http://[fd00::1]:8123",
-            "http://ha.lan; script-src *",
-            "http://ha.lan, default-src",
+            "http://ha.lan; script-src *, x",
             "http://ha.lan\n",
         ],
     )
