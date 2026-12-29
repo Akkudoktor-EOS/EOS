@@ -215,8 +215,8 @@ overrides the environment variable with the same name. Restart the container aft
 The files may be readable by root only if EOS is started as root, as in the Docker image.
 
 If the `EOS configuration file` still holds a value for a secret that is provided this way, EOS logs
-a warning with the name of the setting at the start. To remove the value, enter `None` for the
-setting in EOSdash, save the configuration and restart EOS. Copies and backups made before still
+a warning with the name of the setting at the start. To remove the value, enter `""` (two
+quotes) for the setting in EOSdash, save the configuration and restart EOS. Copies and backups made before still
 hold it: replace the token at its provider to be safe.
 
 In the Home Assistant add-on, use the add-on option `env` instead, see the documentation tab of the

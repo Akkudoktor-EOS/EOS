@@ -55,7 +55,7 @@ the options until the next restart, and is saved to `EOS.config.json`.
 
 1. Add the token to the option `env` and restart the add-on. The log then names the settings that
    `EOS.config.json` still holds.
-2. In EOSdash, enter `None` for the setting and save the configuration.
+2. In EOSdash, enter `""` (two quotes) for the setting and save the configuration.
 3. Restart the add-on. It now uses the token from the option.
 
 ### What a backup contains

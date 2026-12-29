@@ -16,6 +16,8 @@ from loguru import logger
 from akkudoktoreos.config.configabc import is_home_assistant_addon
 
 SECRETS_DIR_ENV = "EOS_SECRETS_DIR"
+# The directory a former process read, inherited at a restart of EOS.
+_SECRETS_READ_ENV = "EOS_SECRETS_DIR_READ"
 DEFAULT_SECRETS_DIR = Path("/run/secrets")
 ADDON_OPTIONS_FILE = Path("/data/options.json")
 
@@ -35,23 +37,31 @@ def _set_environment(name: str, value: str, origin: str) -> None:
     for other in [key for key in os.environ if key.upper() == name.upper()]:
         del os.environ[other]
     os.environ[name.upper()] = value
-    logger.info(f"Setting {name.upper()} is provided by {origin}.")
+    logger.info(f"Environment variable {name.upper()} is set from {origin}.")
 
 
-def load_secret_files() -> None:
+def load_secret_files() -> list[str]:
     """Set the environment variables of the settings in secret files, e.g. Docker secrets.
 
     Each file in the directory ``EOS_SECRETS_DIR`` (default ``/run/secrets``) that has the name of
     the environment variable of a setting provides its value. It overrides that variable.
+
+    Returns:
+        list[str]: The names of the environment variables that were set.
     """
     configured = os.environ.get(SECRETS_DIR_ENV)
     directory = Path(configured) if configured else DEFAULT_SECRETS_DIR
+    names: list[str] = []
     try:
         files = sorted(directory.iterdir())
     except OSError as ex:
-        if configured:
+        if os.environ.get(_SECRETS_READ_ENV) == str(directory):
+            # After a restart as another user the values are inherited.
+            logger.debug(f"Secret files in '{directory}' are not read again: {ex.strerror}.")
+        elif configured:
             logger.error(f"Secret files in '{directory}' cannot be read: {ex.strerror}.")
-        return
+        return names
+    os.environ[_SECRETS_READ_ENV] = str(directory)
     for file in files:
         if not SETTING_NAME.fullmatch(file.name.upper()):
             continue
@@ -68,19 +78,26 @@ def load_secret_files() -> None:
             logger.error(f"Secret file '{file}' is ignored: it is empty or not a text file.")
             continue
         _set_environment(file.name, value, f"the secret file '{file}'")
+        names.append(file.name.upper())
+    return names
 
 
-def load_addon_options() -> None:
-    """Set the environment variables of the option ``env`` of the Home Assistant add-on."""
+def load_addon_options() -> list[str]:
+    """Set the environment variables of the option ``env`` of the Home Assistant add-on.
+
+    Returns:
+        list[str]: The names of the environment variables that were set.
+    """
+    names: list[str] = []
     if not is_home_assistant_addon():
-        return
+        return names
     try:
         options: Any = json.loads(ADDON_OPTIONS_FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return
+        return names
     except (OSError, ValueError) as ex:
         logger.error(f"Add-on options cannot be read: {type(ex).__name__}.")
-        return
+        return names
     entries = options.get("env") if isinstance(options, dict) else None
     for number, entry in enumerate(entries if isinstance(entries, list) else [], start=1):
         name = entry.get("name") if isinstance(entry, dict) else None
@@ -96,6 +113,8 @@ def load_addon_options() -> None:
             logger.error(f"Entry {number} of the add-on option 'env' is ignored: it is not valid.")
             continue
         _set_environment(name, value, "the add-on options")
+        names.append(name)
+    return names
 
 
 def overridden_secrets(file: Any, higher: Any, path: str = "") -> list[str]:

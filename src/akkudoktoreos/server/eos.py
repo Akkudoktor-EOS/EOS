@@ -3506,13 +3506,13 @@ def run_eos() -> None:
     """
     logging_until_configured()
     # Before the configuration is created and before root privileges are dropped
-    load_secret_files()
-    load_addon_options()
+    provided_names = load_secret_files() + load_addon_options()
     # get_config(init=True) creates the configuration, includes also ARGV args.
     # This should not be done before nor later
     config_eos = get_config(init=True)
     setup_eos_config(config_eos)
     config_eos.log_overridden_file_secrets()
+    config_eos.log_unknown_environment(provided_names)
     _, unknown_arguments = cli_parse_args()
     if unknown_arguments:
         logger.warning(f"Unknown command line arguments ignored: {' '.join(unknown_arguments)}")

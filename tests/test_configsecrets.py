@@ -82,6 +82,46 @@ def test_token_is_used_but_not_saved(
     assert "new-token" not in text and "of-file" not in text
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "adapter/mqtt/password",
+        "elecprice/tibber/access_token",
+        "load/vrm/token",
+        "pvforecast/pvnode/api_key",
+        "pvforecast/solcast/api_key",
+        "pvforecast/vrm/token",
+    ],
+)
+def test_empty_value_removes_the_secret_from_the_file(
+    path: str, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch, log: list[str]
+) -> None:
+    """What the warning tells the user to do works for each secret, also a required one."""
+    monkeypatch.setattr(ConfigEOS, "_init_config_eos", {"with_file_settings": True})
+    config_eos.set_nested_value(path, "of-file")
+    config_eos.to_config_file()
+    os.environ["EOS_" + path.replace("/", "__").upper()] = "new-token"
+
+    config_eos.set_nested_value(path, "")
+    config_eos.to_config_file()
+    config_eos.reset_settings()
+    config_eos.log_overridden_file_secrets()
+
+    config_file = config_eos.general.config_file_path
+    assert config_file is not None and "of-file" not in config_file.read_text(encoding="utf-8")
+    assert config_eos.get_nested_value(path) == "new-token"
+    assert "still holds" not in "".join(log)
+
+
+def test_unknown_setting_is_reported(config_eos: ConfigEOS, log: list[str]) -> None:
+    names = [TOKEN_ENV, TOKEN_ENV.replace("TIBBER", "TIBBR"), "EOS_DEVICES__BATTERIES__B1__NAME"]
+
+    config_eos.log_unknown_environment(names)
+
+    warnings = [message for message in log if "is no setting" in message]
+    assert len(warnings) == 1 and "TIBBR" in warnings[0]
+
+
 class TestLoadSecretFiles:
     """Tests for `load_secret_files`."""
 
@@ -90,19 +130,27 @@ class TestLoadSecretFiles:
         (tmp_path / "EOS_A__EMPTY").write_text("\n", encoding="utf-8")
         (tmp_path / "EOS_A__BINARY").write_bytes(b"\xff\x00")
         (tmp_path / "EOS_A__FOLDER").mkdir()
-        before = dict(os.environ)
 
-        load_secret_files()
+        assert load_secret_files() == []
 
-        assert dict(os.environ) == before
+        assert not [name for name in os.environ if name.startswith("EOS_A__")]
+        assert os.environ.get("EOS_DATA_DIR") != "/elsewhere"
         assert sum("EOS_A__" in message for message in log) == 3
 
     def test_missing_directory_is_reported(self, tmp_path: Path, log: list[str]) -> None:
-        os.environ["EOS_SECRETS_DIR"] = str(tmp_path / "missing")
+        """Not after a restart: the new process inherits the values."""
+        directory = tmp_path / "secrets"
+        os.environ["EOS_SECRETS_DIR"] = str(directory)
 
         load_secret_files()
-
         assert "cannot be read" in "".join(log)
+
+        directory.mkdir()
+        load_secret_files()
+        directory.rmdir()
+        log.clear()
+        load_secret_files()
+        assert "ERROR" not in "".join(log)
 
 
 class TestLoadAddonOptions:

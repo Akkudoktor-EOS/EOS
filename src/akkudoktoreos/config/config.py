@@ -2768,9 +2768,22 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             logger.warning(
                 f"The configuration file still holds a value for the secret '{path}', which the "
                 "environment, a secret file or an add-on option provides. The value in the file is "
-                "not used. To remove it, enter None for the setting in EOSdash, save the "
-                "configuration and restart EOS."
+                'not used. To remove it, enter "" (two quotes) for the setting in EOSdash, '
+                "save the configuration and restart EOS."
             )
+
+    def log_unknown_environment(self, names: list[str]) -> None:
+        """Warn about environment variables that are no setting, e.g. because of a typing error.
+
+        Args:
+            names (list[str]): Names of environment variables, e.g. from secret files.
+        """
+        for name in names:
+            path = name.removeprefix("EOS_").lower().replace("__", "/")
+            try:
+                self._validate_path_structure(path)
+            except (IndexError, KeyError, TypeError, ValueError):
+                logger.warning(f"{name} is no setting of EOS and has no effect. Check the name.")
 
     @classmethod
     @_one_at_a_time

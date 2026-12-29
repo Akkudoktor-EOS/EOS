@@ -8,12 +8,12 @@ import pytest
 import yaml
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
-from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.adapter.homeassistant import (
     HomeAssistantAdapter,
     convert_to_expected_unit,
 )
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
+from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.core.ems import EnergyManagementStage
 
 
