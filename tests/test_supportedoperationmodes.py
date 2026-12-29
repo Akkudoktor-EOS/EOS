@@ -1,0 +1,292 @@
+"""Operation modes a battery supports (``supported_operation_modes``, issue 1740).
+
+The plan of a battery uses only these modes: in the search, in the start plans, in what is
+changed after the search and in the instructions.
+"""
+
+from dataclasses import replace
+from typing import Any, Optional
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+from pydantic import ValidationError
+from test_ohmrakel42ems import ems_world  # noqa: F401  (registers the fixture)
+from test_ohmrakel42ems import SIMPLE_DEVICES, SIMPLE_SOC, configure, request_for
+from test_requestfixtures import (  # noqa: F401  (registers the fixture)
+    BATTERY,
+    INVERTER,
+    fake_measurement_fixture,
+    resolve_task,
+)
+
+from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.core.emplan import (
+    EnergyManagementPlan,
+    FRBCInstruction,
+    PlanningRejection,
+)
+from akkudoktoreos.core.ems import EnergyManagement
+from akkudoktoreos.core.emsettings import EnergyManagementMode
+from akkudoktoreos.devices.models.inverter import InverterParams
+from akkudoktoreos.devices.models.storage import StorageParams
+from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
+from akkudoktoreos.optimization import planner
+from akkudoktoreos.optimization.kernel import GridConnection, Plan, PlanningProblem
+from akkudoktoreos.optimization.objective import (
+    FullChargeTarget,
+    Objective,
+    ObjectiveSettings,
+)
+from akkudoktoreos.optimization.planner import run_planning
+from akkudoktoreos.optimization.search import DeviceSearch, SearchSettings, check_plan
+from akkudoktoreos.optimization.search.actions import battery_actions, release_pv_limit
+from akkudoktoreos.optimization.search.warmstart import secure_full_charge
+from akkudoktoreos.optimization.solution import (
+    battery_instruction_modes,
+    battery_operation,
+)
+from akkudoktoreos.utils.datetimeutil import to_datetime
+
+ALL_MODES = ["IDLE", "SELF_CONSUMPTION", "NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"]
+RESERVE = {"adapter_supports_peak_shaving": True, "reserve_soc_percentage": 40}
+
+
+def home(
+    load_wh: list[float],
+    price: list[float],
+    pv_wh: Optional[list[float]] = None,
+    export_limit_w: Optional[float] = None,
+    **battery: Any,
+) -> PlanningProblem:
+    """A house with one battery without losses."""
+    unit: dict[str, Any] = {
+        "capacity_wh": 1000.0,
+        "initial_soc_pct": 50.0,
+        "min_soc_pct": 0.0,
+        "max_charge_power_w": 1000.0,
+        "max_discharge_power_w": 1000.0,
+        "charging_efficiency": 1.0,
+        "discharging_efficiency": 1.0,
+        "charge_rates": (0.0,),
+        **battery,
+    }
+    slots = len(load_wh)
+    return PlanningProblem(
+        slot_duration_h=1.0,
+        pv_wh=np.array([0.0] * slots if pv_wh is None else pv_wh),
+        load_wh=np.array(load_wh),
+        import_price_per_wh=np.array(price),
+        feed_in_tariff_per_wh=np.full(slots, 1e-5),
+        batteries=(StorageParams(**unit),),
+        inverters=(InverterParams(max_power_w=5000.0, battery_index=0),),
+        grid=GridConnection(export_limit_w=export_limit_w),
+    )
+
+
+def search_settings(modes: Optional[list[str]], **settings: Any) -> SearchSettings:
+    return SearchSettings(
+        battery_modes=(None if modes is None else frozenset(modes),), random_starts=0, **settings
+    )
+
+
+def battery_settings(modes: list[str], **others: Any) -> BatteriesCommonSettings:
+    return BatteriesCommonSettings.model_validate(
+        {"device_id": "b", "supported_operation_modes": modes, **others}
+    )
+
+
+def modes_of(plan: Plan) -> list[str]:
+    return [
+        battery_operation(
+            plan.battery_grid_charge[0, slot],
+            plan.battery_discharge_limit[0, slot],
+            plan.battery_pv_charge[0, slot],
+            plan.battery_export[0, slot],
+            carries_pv_limit=True,
+        )[0].value
+        for slot in range(plan.battery_grid_charge.shape[1])
+    ]
+
+
+class TestSetting:
+    @pytest.mark.parametrize(
+        ("modes", "others", "match"),
+        [
+            ([], {}, "at least one of IDLE"),
+            (["FORCED_CHARGE", "GRID_SUPPORT_EXPORT"], {}, "at least one of IDLE"),
+            (["NON_EXPORT", "NON_EXPORT"], {}, "twice"),
+            (["PEAK_SHAVING"], {}, "supported_operation_modes"),
+            (["IDLE", "SELF_CONSUMPTION"], {}, "pv_charge_switchable"),
+            (["SELF_CONSUMPTION"], RESERVE, "needs NON_EXPORT in"),
+            (
+                ["SELF_CONSUMPTION", "NON_EXPORT"],
+                {**RESERVE, "adapter_supports_pv_charge_limit": True},
+                "needs IDLE in",
+            ),
+        ],
+    )
+    def test_lists_that_cannot_be_planned_are_rejected(
+        self, modes: list[str], others: dict[str, Any], match: str
+    ) -> None:
+        with pytest.raises(ValidationError, match=match):
+            battery_settings(modes, **others)
+
+    def test_the_default_and_all_modes_need_no_other_setting(self) -> None:
+        assert BatteriesCommonSettings(device_id="b").supported_operation_modes is None
+        assert battery_settings(ALL_MODES, **RESERVE).supported_operation_modes == ALL_MODES
+        # A battery that never discharges for the house is never held at its reserve.
+        assert battery_settings(["NON_EXPORT"], **RESERVE).reserve_soc_percentage == 40
+
+
+class TestSearch:
+    @pytest.mark.parametrize(
+        ("modes", "expected"),
+        [
+            (None, ["NON_EXPORT"] * 2 + ["SELF_CONSUMPTION"] * 2),
+            (["IDLE", "SELF_CONSUMPTION"], ["IDLE"] * 2 + ["SELF_CONSUMPTION"] * 2),
+            (["SELF_CONSUMPTION"], ["SELF_CONSUMPTION"] * 4),
+            (["NON_EXPORT"], ["NON_EXPORT"] * 4),
+        ],
+    )
+    def test_energy_is_kept_for_the_high_price_only_with_a_supported_mode(
+        self, modes: Optional[list[str]], expected: list[str]
+    ) -> None:
+        """The example of the issue: 500 Wh, four loads of 250 Wh, the last two are expensive."""
+        problem = home([250.0] * 4, [2e-4, 2e-4, 4e-4, 4e-4])
+        settings = search_settings(modes, pv_charge_switchable=modes is not None)
+        found = DeviceSearch(problem, Objective(problem), None, settings).solve()
+        assert not found.violations
+        assert modes_of(found.plan) == expected
+
+    def test_all_modes_give_the_same_actions_as_no_list(self) -> None:
+        problem = home([250.0, 0.0], [2e-4, 4e-4], charge_rates=(0.0, 1.0))
+        plan = Plan.idle(problem)
+        tables = [
+            battery_actions(problem, Objective(problem), search_settings(modes), plan, 0)
+            for modes in (None, ALL_MODES)
+        ]
+        for name in ("values", "valid", "extra"):
+            np.testing.assert_array_equal(getattr(tables[0], name), getattr(tables[1], name))
+
+    def test_an_expired_time_budget_still_gives_a_supported_plan(self) -> None:
+        problem = home([250.0] * 4, [2e-4, 2e-4, 4e-4, 4e-4])
+        settings = search_settings(["IDLE"], time_budget_s=1e-9)
+        found = DeviceSearch(problem, Objective(problem), None, settings).solve()
+        assert not found.violations
+        assert modes_of(found.plan) == ["IDLE"] * 4
+
+    def test_the_start_plan_of_a_full_charge_keeps_the_energy_with_idle(self) -> None:
+        problem = home(
+            [250.0] * 4, [1e-4, 4e-4, 4e-4, 4e-4], charge_rates=(0.0, 0.5), initial_soc_pct=50.0
+        )
+        objective = Objective(
+            problem, ObjectiveSettings(full_charge_targets=(FullChargeTarget(100.0, 3, 0),))
+        )
+        settings = search_settings(["IDLE", "SELF_CONSUMPTION", "FORCED_CHARGE"])
+        plan = secure_full_charge(problem, objective, Plan.idle(problem), None, settings)
+        assert modes_of(plan)[:3] == ["FORCED_CHARGE", "IDLE", "IDLE"]
+        assert not check_plan(problem, plan, None, settings)
+
+    def test_an_idle_battery_stays_idle_when_pv_limits_are_released(self) -> None:
+        problem = home(
+            [0.0, 0.0], [3e-4] * 2, pv_wh=[3000.0, 0.0], export_limit_w=2500.0, charge_rates=(0.0,)
+        )
+        settings = search_settings(["IDLE", "SELF_CONSUMPTION"], battery_pv_limitable=(True,))
+        plan = Plan.idle(problem)
+        plan.battery_discharge_limit[0] = 0.0
+        plan.battery_pv_charge[0] = 0.0
+        released = release_pv_limit(problem, Objective(problem), plan, settings)
+        assert modes_of(released) == ["IDLE", "IDLE"]
+
+
+@pytest.mark.asyncio
+class TestPlanning:
+    async def _task(self, config_eos: ConfigEOS, **battery: Any) -> Any:
+        devices = {"batteries": {"bat1": {**BATTERY, **battery}}, "inverters": {"inv1": INVERTER}}
+        return await resolve_task(config_eos, devices, {"bat1": 10})
+
+    async def test_the_instructions_contain_only_supported_modes(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        modes = ["IDLE", "SELF_CONSUMPTION"]
+        task = await self._task(
+            config_eos, supported_operation_modes=modes, pv_charge_switchable=True
+        )
+        assert task.problem.batteries[0].charge_rates == (0.0,)  # no FORCED_CHARGE
+        plan = run_planning(task).energy_management_plan
+        assert {getattr(i, "operation_mode_id") for i in plan.instructions} <= set(modes)
+
+    async def test_an_action_the_battery_has_to_take_but_does_not_support_is_an_error(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        task = await self._task(config_eos, supported_operation_modes=["SELF_CONSUMPTION"])
+        for change, cause in (
+            ({"full_charge_hold_slots": 2}, "holding its full charge"),
+            ({"max_discharge_power_w": 0.0}, "neither discharge nor idle"),
+        ):
+            unit = replace(task.problem.batteries[0], **change)
+            stuck = replace(task, problem=replace(task.problem, batteries=(unit,)))
+            with pytest.raises(PlanningRejection, match=f"bat1, slot 0 .*{cause}.*NON_EXPORT"):
+                run_planning(stuck)
+
+    async def test_a_hold_at_the_reserve_is_checked_after_the_plan(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        """The instructions hold where the plan discharges: the plan itself is supported."""
+        task = await self._task(config_eos, supported_operation_modes=["SELF_CONSUMPTION"])
+        limited = np.zeros((1, task.problem.slots), dtype=bool)
+        plan = Plan.idle(task.problem)
+        assert battery_instruction_modes(task, plan, 0, limited)
+        limited[0, 3] = True
+        with pytest.raises(PlanningRejection, match="slot 3 .*at its reserve.*NON_EXPORT"):
+            battery_instruction_modes(task, plan, 0, limited)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("modes", "active"),
+    [
+        (None, True),
+        (["SELF_CONSUMPTION", "NON_EXPORT"], True),
+        (["SELF_CONSUMPTION"], False),  # only a later instruction needs NON_EXPORT
+    ],
+)
+async def test_a_failed_run_ends_the_last_plan_if_a_mode_is_no_longer_supported(
+    ems_world: EnergyManagement,
+    config_eos: ConfigEOS,
+    monkeypatch: pytest.MonkeyPatch,
+    modes: Optional[list[str]],
+    active: bool,
+) -> None:
+    battery = {**BATTERY, "supported_operation_modes": modes}
+    configure(config_eos, {**SIMPLE_DEVICES, "batteries": {"bat1": battery}})
+    now = to_datetime()
+    # An instruction of the past that the battery does not support does not matter.
+    plan = EnergyManagementPlan(
+        id="plan",
+        generated_at=now,
+        valid_from=now.subtract(hours=2),
+        valid_until=now.add(hours=2),
+        instructions=[
+            FRBCInstruction(
+                resource_id="bat1",
+                actuator_id="bat1",
+                execution_time=now.add(hours=hours),
+                operation_mode_id=mode,
+                operation_mode_factor=1.0,
+            )
+            for hours, mode in ((-2, "IDLE"), (-1, "SELF_CONSUMPTION"), (1, "NON_EXPORT"))
+        ],
+    )
+    monkeypatch.setattr(EnergyManagement, "_plan", plan)
+    monkeypatch.setattr(planner, "run_planning", Mock(side_effect=ValueError("no plan")))
+    with pytest.raises(ValueError, match="no plan"):
+        await ems_world.run(
+            start_datetime=now,
+            mode=EnergyManagementMode.OPTIMIZATION,
+            ohmrakel42_request=request_for(3600, SIMPLE_SOC),
+        )
+    after = ems_world.plan()
+    assert after is not None and after.instructions == plan.instructions
+    assert bool(after.get_active_instructions()) == active

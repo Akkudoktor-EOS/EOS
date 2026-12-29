@@ -76,7 +76,7 @@ Measurements versus resolution
 """
 
 import re
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional, get_args
 
 import numpy as np
 from loguru import logger
@@ -168,6 +168,12 @@ EV_SOC_VALUE_STEPS_DESCRIPTION = (
 # Name of the battery profile used when the user selects none.
 BATTERY_DEFAULT_PROFILE: str = "generic-lfp"
 VEHICLE_DEFAULT_PROFILE: str = "generic-ev"
+
+
+# Operation modes of a stationary battery that a plan can contain.
+PlannedBatteryMode = Literal[
+    "IDLE", "SELF_CONSUMPTION", "NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"
+]
 
 
 class BatteryProfileAdjustment(SettingsBaseModel):
@@ -444,6 +450,23 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "no direct marketing is active. Stationary batteries only."
             ),
             "examples": [False, True],
+        },
+    )
+    supported_operation_modes: Optional[list[PlannedBatteryMode]] = Field(
+        default=None,
+        json_schema_extra={
+            "x-scope": [str(ConfigScope.OHMRAKEL42)],
+            "description": (
+                "Operation modes the battery can carry out. The plan uses only these. None means "
+                "all of them. The list only restricts: IDLE also needs 'pv_charge_switchable', "
+                "GRID_SUPPORT_EXPORT direct marketing. At least one of IDLE, SELF_CONSUMPTION and "
+                "NON_EXPORT is required, because the other modes are not possible in every state "
+                "of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with "
+                "'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with "
+                "'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left "
+                "out. Stationary batteries only."
+            ),
+            "examples": [None, ["IDLE", "SELF_CONSUMPTION", "FORCED_CHARGE"]],
         },
     )
     min_soc_percentage: int = Field(
@@ -1526,6 +1549,9 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         rates = tuple(
             r for r in rates if r == 0.0 or (max_charge > 0.0 and r * max_charge >= least_w - 1e-6)
         ) or (0.0,)
+        modes = self.supported_operation_modes
+        if modes is not None and "FORCED_CHARGE" not in modes and not is_vehicle:
+            rates = (0.0,)
         return StorageParams(
             capacity_wh=float(p.capacity_wh),
             initial_soc_pct=float(initial_soc_percentage),
@@ -1597,6 +1623,51 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         if (arr <= 0.0).any() or (arr > 1.0).any():
             raise ValueError("discharge_rates must be within ]0.0, 1.0].")
         return [float(x) for x in np.unique(arr)]
+
+    @field_validator("supported_operation_modes", mode="after")
+    @classmethod
+    def _validate_supported_operation_modes(
+        cls, modes: Optional[list[PlannedBatteryMode]]
+    ) -> Optional[list[PlannedBatteryMode]]:
+        if modes is None:
+            return None
+        if len(set(modes)) != len(modes):
+            raise ValueError("supported_operation_modes must not contain a mode twice.")
+        if not {"IDLE", "SELF_CONSUMPTION", "NON_EXPORT"} & set(modes):
+            raise ValueError(
+                "supported_operation_modes needs at least one of IDLE, SELF_CONSUMPTION and "
+                "NON_EXPORT: the other modes are not possible in every state of charge."
+            )
+        return modes
+
+    @model_validator(mode="after")
+    def _validate_supported_modes_of_other_settings(self) -> "BatteriesCommonSettings":
+        modes = self.supported_operation_modes
+        if modes is None or len(modes) == len(get_args(PlannedBatteryMode)):
+            return self
+        if "IDLE" in modes and not self.pv_charge_switchable:
+            raise ValueError(
+                "supported_operation_modes contains IDLE, which needs pv_charge_switchable = true. "
+                "Set it or remove IDLE."
+            )
+        windows = self.reserve_soc_time_windows
+        reserve = self.reserve_mode == "window" and (
+            self.reserve_soc_percentage is not None
+            or (windows is not None and any(w.value is not None for w in windows.windows))
+        )
+        if not (reserve and self.adapter_supports_peak_shaving and "SELF_CONSUMPTION" in modes):
+            return self
+        # Where the reserve limits the discharge, the instructions hold the battery instead.
+        needed = ["NON_EXPORT"]
+        if self.adapter_supports_pv_charge_limit:
+            needed.append("IDLE")
+        missing = [mode for mode in needed if mode not in modes]
+        if missing:
+            raise ValueError(
+                "The reserve with adapter_supports_peak_shaving holds the battery and needs "
+                f"{' and '.join(missing)} in supported_operation_modes."
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_soc_range(self) -> "BatteriesCommonSettings":

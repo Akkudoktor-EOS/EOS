@@ -212,6 +212,40 @@ class EnergyManagement(
         return cls._plan
 
     @classmethod
+    def _expire_unsupported_plan(cls) -> None:
+        """End the validity of the latest plan if a battery no longer supports it.
+
+        Called when a run gave no new plan. The plan stays available, but has no active
+        instructions any more if the running or a later instruction of a battery needs an
+        operation mode that ``supported_operation_modes`` does not contain (any more).
+        """
+        plan = cls._plan
+        now = to_datetime()
+        if plan is None or (plan.valid_until is not None and plan.valid_until <= now):
+            return
+        supported = {
+            battery.device_id: battery.supported_operation_modes
+            for battery in (cls.config.devices.batteries or {}).values()
+            if battery.supported_operation_modes is not None
+        }
+        remaining = plan.get_active_instructions(now) + [
+            instruction for instruction in plan.instructions if instruction.execution_time > now
+        ]
+        for instruction in remaining:
+            modes = supported.get(instruction.resource_id)
+            mode = getattr(instruction, "operation_mode_id", None)
+            if modes is not None and mode is not None and mode not in modes:
+                logger.error(
+                    "The latest plan needs the operation mode {} of battery {} at {}, which is not "
+                    "in its supported_operation_modes. The plan is no longer valid.",
+                    mode,
+                    instruction.resource_id,
+                    instruction.execution_time,
+                )
+                cls._plan = plan.model_copy(update={"valid_until": now})
+                return
+
+    @classmethod
     def optimization_solution(cls) -> Optional[OptimizationSolution]:
         """Get the latest optimization solution.
 
@@ -490,6 +524,7 @@ class EnergyManagement(
                 # A failed planning is loud: the cause goes to the caller, no plan is made up.
                 logger.exception(f"{algorithm}: Energy management optimization failed.")
                 events.append(DiagnosticEvent.OPTIMIZATION_FAILED)
+                self._expire_unsupported_plan()
                 raise
 
             # Publish a consistent set without yielding to another coroutine.

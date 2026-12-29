@@ -81,6 +81,7 @@ config path from ``self.device_id`` without needing an external index.
                        1.0
                    ],
                    "pv_charge_switchable": false,
+                   "supported_operation_modes": null,
                    "min_soc_percentage": 0,
                    "max_soc_percentage": 100,
                    "grid_export_rates": [
@@ -152,6 +153,7 @@ config path from ``self.device_id`` without needing an external index.
                        1.0
                    ],
                    "pv_charge_switchable": false,
+                   "supported_operation_modes": null,
                    "min_soc_percentage": 0,
                    "max_soc_percentage": 100,
                    "grid_export_rates": [
@@ -264,6 +266,7 @@ config path from ``self.device_id`` without needing an external index.
                        1.0
                    ],
                    "pv_charge_switchable": false,
+                   "supported_operation_modes": null,
                    "min_soc_percentage": 0,
                    "max_soc_percentage": 100,
                    "grid_export_rates": [
@@ -363,6 +366,7 @@ config path from ``self.device_id`` without needing an external index.
                        1.0
                    ],
                    "pv_charge_switchable": false,
+                   "supported_operation_modes": null,
                    "min_soc_percentage": 0,
                    "max_soc_percentage": 100,
                    "grid_export_rates": [

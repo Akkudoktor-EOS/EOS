@@ -407,6 +407,12 @@ class PlanningRequest(ConfigMixin, MeasurementMixin, PredictionMixin, PydanticBa
             battery_pv_limitable=tuple(
                 bool(device.adapter_supports_pv_charge_limit) for device in devices.battery_settings
             ),
+            battery_modes=tuple(
+                None
+                if device.supported_operation_modes is None
+                else frozenset(device.supported_operation_modes)
+                for device in devices.battery_settings
+            ),
             dp_transitions=EFFORT_DP_TRANSITIONS[common.effort],
             max_passes=EFFORT_MAX_PASSES[common.effort],
             time_budget_s=common.time_budget_seconds,

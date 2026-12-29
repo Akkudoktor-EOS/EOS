@@ -371,7 +371,7 @@ class DeviceSearch:
         the candidates are finished before they are compared.
         """
         final = normalize_discharge(self.problem, outcome.plan, self.settings, outcome.sim)
-        final = drop_cut_charge(self.problem, final)
+        final = drop_cut_charge(self.problem, final, self.settings)
         kept = release_reserve(self.problem, final, self.settings)
         final = release_pv_limit(self.problem, self.objective, kept, self.settings, deadline)
         if final is outcome.plan:

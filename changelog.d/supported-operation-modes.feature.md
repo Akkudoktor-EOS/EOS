@@ -1,0 +1,5 @@
+**Operation modes a battery supports.** With `devices.batteries.<id>.supported_operation_modes` you
+list the modes your battery can carry out, for example `IDLE`, `SELF_CONSUMPTION` and
+`FORCED_CHARGE`. The plan then uses only these. Without the list nothing changes, see [Supported
+operation modes](docs/akkudoktoreos/optimohmrakel42.md#supported-operation-modes)
+([#1740](https://github.com/Akkudoktor-EOS/EOS/issues/1740)).

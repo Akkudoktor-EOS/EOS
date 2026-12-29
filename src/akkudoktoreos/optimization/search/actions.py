@@ -17,6 +17,8 @@ Battery
     While a full charge is being held (``StorageParams.full_charge_hold_slots``), the held
     slots allow only the held action: grid charging at the highest level (PV charging only
     where the inverter cannot charge from the grid), no discharging, no export.
+    A battery that does not support every operation mode (``SearchSettings.battery_modes``) has only
+    the actions of its modes.
 Vehicle
     Every charge level while it is plugged in, and "fill the grid limit".
 
@@ -31,6 +33,7 @@ from typing import Optional
 
 import numpy as np
 
+from akkudoktoreos.devices.devicesabc import BatteryOperationMode
 from akkudoktoreos.devices.models.storage import StorageParams, levels_with_steps
 from akkudoktoreos.optimization.kernel.problem import (
     BatteryControls,
@@ -59,7 +62,8 @@ class ActionTable:
     Attributes:
         values: ``(slots, actions, 4)`` control values.
         valid: ``(slots, actions)`` 1 where the action is worth trying in the slot, ``MANDATORY``
-            for the held action of a full charge, the only one of its slot.
+            for an action that is tried even where it changes nothing: the held action of a full
+            charge (the only one of its slot), and discharging of a battery that supports no hold.
         extra: ``(slots, actions)`` cost of the action that the simulation does not report
             (the break-even penalty of grid charging) [EUR].
     """
@@ -261,12 +265,42 @@ def _export_limit_ceiling(
     return np.where(curtailed_wh > 1e-6 * rated_wh, np.minimum(curtailed_wh / rated_wh, 1.0), 0.0)
 
 
-def drop_cut_charge(problem: PlanningProblem, plan: Plan) -> Plan:
+def replace_unsupported_hold(
+    problem: PlanningProblem, plan: Plan, settings: SearchSettings, battery: int
+) -> None:
+    """Replace holds with PV charging in ``plan`` if the battery does not support NON_EXPORT.
+
+    The battery idles without PV charging if it can, which keeps its energy; otherwise it may
+    discharge for the house.
+    """
+    if settings.supports(battery, BatteryOperationMode.NON_EXPORT):
+        return
+    held = (
+        (plan.battery_grid_charge[battery] <= 0.0)
+        & (plan.battery_discharge_limit[battery] <= 0.0)
+        & (plan.battery_export[battery] <= 0.0)
+        & (plan.battery_pv_charge[battery] > 0.0)
+    )
+    if settings.pv_switchable_of(battery):
+        plan.battery_pv_charge[battery, held] = 0.0
+    elif levels := settings.discharge_levels_of(battery):
+        plan.battery_discharge_limit[battery, held] = levels[-1]
+
+
+def drop_cut_charge(
+    problem: PlanningProblem, plan: Plan, settings: Optional[SearchSettings] = None
+) -> Plan:
     """Return ``plan`` without grid charging that the import limit cuts to nothing.
 
-    Such a slot is held. It is only changed if its simulation stays the same.
+    Such a slot is held (a battery that does not support NON_EXPORT keeps the grid charging). It
+    is only changed if its simulation stays the same.
     """
-    cut = [index for index, unit in enumerate(problem.batteries) if unit.peak_shaving]
+    settings = settings or SearchSettings()
+    cut = [
+        index
+        for index, unit in enumerate(problem.batteries)
+        if unit.peak_shaving and settings.supports(index, BatteryOperationMode.NON_EXPORT)
+    ]
     if problem.grid.import_limit_w is None or not plan.battery_grid_charge[cut].any():
         return plan
     candidate = plan
@@ -469,6 +503,8 @@ def release_pv_limit(
                 | (problem.pv_wh > 0.0)
             )
         )
+        if not settings.supports(battery, BatteryOperationMode.NON_EXPORT):
+            limited &= plan.battery_discharge_limit[battery] > 0.0  # an idle battery stays idle
         if not pv_limit_possible(problem, settings, battery) or not limited.any():
             continue
         reference = simulate(problem, candidate)
@@ -607,6 +643,7 @@ def battery_actions(
         discharge_levels = thin(discharge_levels, levels_count)
         export_levels = thin(export_levels, levels_count)
     pv_switchable = settings.pv_switchable_of(battery)
+    can_hold = settings.supports(battery, BatteryOperationMode.NON_EXPORT)
 
     # (grid, discharge, pv, export), plus the index of the discharge level for the mask.
     rows: list[tuple[float, float, float, float]] = []
@@ -624,7 +661,7 @@ def battery_actions(
     ceilings: list[tuple[float, np.ndarray]] = []
     if pv_limit_possible(problem, settings, battery):
         resting = _export_limit_ceiling(problem, plan, battery, 0.0)
-        ceilings = [(0.0, resting)]
+        ceilings = [(0.0, resting)] if can_hold else []
         if top_discharge > 0.0:
             ceilings.append((top_discharge, resting))
             discharging = _export_limit_ceiling(problem, plan, battery, top_discharge)
@@ -645,7 +682,8 @@ def battery_actions(
         add((0.0, top_discharge, 0.0, 0.0))
     if pv_switchable:
         add((0.0, 0.0, 0.0, 0.0))
-    add((0.0, 0.0, 1.0, 0.0))
+    if can_hold:
+        add((0.0, 0.0, 1.0, 0.0))
     for level in grid_levels:
         add((level, 0.0, 1.0, 0.0))
     for rank, level in enumerate(discharge_levels):
@@ -688,6 +726,10 @@ def battery_actions(
             if rank >= 0:
                 limiting = discharge_levels[rank] * guaranteed_ac_wh <= need_wh
                 valid[:, index] = (need_wh > 0.0) & (limiting | (rank == len(discharge_levels) - 1))
+    if discharge_levels and not can_hold and not pv_switchable:
+        # The only action that is possible at every state of charge: it has to stay a choice
+        # where the battery is empty or the house needs nothing.
+        valid[:, discharge_rank.index(len(discharge_levels) - 1)] = MANDATORY
     for index, is_export in enumerate(export_row):
         if is_export:
             valid[:, index] = problem.feed_in_tariff_per_wh > 0.0

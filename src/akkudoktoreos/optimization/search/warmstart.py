@@ -21,6 +21,7 @@ from akkudoktoreos.optimization.objective import (
 from akkudoktoreos.optimization.search.actions import (
     ac_charge_possible,
     positive_levels,
+    replace_unsupported_hold,
 )
 from akkudoktoreos.optimization.search.checks import repair_plan
 from akkudoktoreos.optimization.search.settings import SearchSettings, SearchSpace
@@ -303,6 +304,7 @@ def secure_full_charge(
     in any slot. Supplying either effort limit retains the historical bounded search.
     """
     automatic = rounds is None and candidate_slots is None
+    supported = settings or SearchSettings()
     width = 16 if candidate_slots is None else candidate_slots
     slots = problem.slots
     secured = plan
@@ -363,6 +365,7 @@ def secure_full_charge(
                     trial.battery_discharge_limit[battery, slot:last] = 0.0
                     trial.battery_export[battery, slot:last] = 0.0
                     trial.battery_pv_charge[battery, slot] = 1.0
+                    replace_unsupported_hold(problem, trial, supported, battery)
                     value = reach(trial)
                     if best is None or value > best[0]:
                         best = (value, trial)

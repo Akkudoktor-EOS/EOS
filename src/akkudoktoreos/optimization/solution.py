@@ -821,6 +821,9 @@ def battery_instruction_modes(
         plan: The plan.
         index: Index of the battery.
         limited: ``reserve_limited_slots`` of the plan.
+
+    Raises:
+        PlanningRejection: For a mode the battery does not support.
     """
     modes: list[tuple[str, float]] = list(battery_modes(task, plan, index))
     carries_pv_limit = task.search.pv_limitable_of(index)
@@ -832,6 +835,14 @@ def battery_instruction_modes(
             0.0,
             carries_pv_limit=carries_pv_limit,
         )
+    for number, (mode, _) in enumerate(modes):
+        if not task.search.supports(index, BatteryOperationMode(mode)):
+            cause = "holding the battery at its reserve" if limited[index, number] else "the plan"
+            raise PlanningRejection(
+                f"Battery {task.battery_ids[index]}, slot {number} "
+                f"({task.grid.slot_start(number).isoformat()}): {cause} needs the operation mode "
+                f"{mode}, which is not in its supported_operation_modes."
+            )
     return modes
 
 
