@@ -97,6 +97,8 @@ class TestSaveReport:
                     "eos_public_url": "https://private-eos.local",
                     "eosdash_public_url": "https://private-proxy.local",
                     "mdns_host": "192.0.2.152",
+                    "trusted_hosts": ["private-name.local"],
+                    "frame_ancestors": ["https://private-frame.local"],
                 },
                 "adapter": {
                     "homeassistant": {

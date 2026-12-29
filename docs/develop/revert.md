@@ -84,7 +84,9 @@ If your configuration changed since the downgrade, you may restore a previous ba
 
     or
 
-    Admin → configuration → Import from file
+    Admin → configuration → Restore from upload
+
+    Older versions only have "Import from file". It keeps all settings that the file does not hold.
 
 - via **REST**
 
@@ -133,7 +135,9 @@ If needed, you may restore a configuration backup:
 
     or
 
-    Admin → configuration → Import from file
+    Admin → configuration → Restore from upload
+
+    Older versions only have "Import from file". It keeps all settings that the file does not hold.
 
 - via **REST**
 

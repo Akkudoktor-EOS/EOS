@@ -399,6 +399,10 @@ settings, because EOSdash runs on its own port:
    example to `https://eos.example.com`. The footer of EOSdash then links to that address. See
    "Link from EOSdash to EOS" in the [server API documentation](../akkudoktoreos/serverapi.md).
 
+4. Let the proxy pass on the host the browser requested, for example with
+   `proxy_set_header Host $http_host;` in nginx. Otherwise EOSdash may refuse changes, see
+   "Address of changes" in the [server API documentation](../akkudoktoreos/serverapi.md).
+
 ## NumPy X86_V2 startup error
 
 If the add-on or container repeatedly exits before EOS starts, look for this error in its log:

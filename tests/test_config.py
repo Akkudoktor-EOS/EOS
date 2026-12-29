@@ -5,7 +5,7 @@ import socket
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Optional
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -1510,6 +1510,12 @@ class TestUnreadableConfigFile:
         ' "server": {"port": 9999},}\n'
     ).encode("utf-8")
 
+    @staticmethod
+    def _file(general: Optional[dict[str, Any]] = None, **sections: Any) -> bytes:
+        """The content of a configuration file of this version."""
+        general = {"version": __version__, **(general or {})}
+        return json.dumps({"general": general, **sections}).encode()
+
     @pytest.fixture
     def unreadable_config_file(
         self, uncreated_config: Path, monkeypatch: pytest.MonkeyPatch
@@ -1597,6 +1603,105 @@ class TestUnreadableConfigFile:
         assert saved["general"]["longitude"] == 11.5
         copies = list(unreadable_config_file.parent.glob("EOS.config.unreadable.*"))
         assert [copy.read_bytes() for copy in copies] == [self.UNREADABLE]
+
+    @pytest.mark.parametrize(
+        ("content", "blocked"),
+        [
+            (UNREADABLE, False),
+            # Invalid values: one that the restore overrides, and one that it does not
+            (_file(general={"latitude": 95.0}, server={"port": 9999}), True),
+            (_file(prediction={"hours": "many"}, server={"port": 9999}), True),
+        ],
+    )
+    def test_restore_replaces_file(
+        self, unreadable_config_file: Path, content: bytes, blocked: bool
+    ) -> None:
+        """A restored configuration outlives a restart, EOS plans again and keeps the file."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        unreadable_config_file.write_bytes(content)
+        config = get_config(init=True)
+        assert (ConfigEOS.planning_block() is not None) == blocked
+
+        assert config.restore_settings({"general": {"latitude": 48.1}}).saved
+
+        config.reset_settings()  # Loads the file, like a restart
+        assert config.general.latitude == 48.1
+        assert config.server.port != 9999
+        assert ConfigEOS.planning_block() is None
+        copies = list(unreadable_config_file.parent.glob("EOS.config.unreadable.*"))
+        assert [copy.read_bytes() for copy in copies] == [content]
+
+    def test_restore_over_file_that_broke_later(self, unreadable_config_file: Path) -> None:
+        """The configuration in use is kept as a backup, also after a refused change."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        unreadable_config_file.write_bytes(self._file(server={"port": 9999}))
+        config = get_config(init=True)
+        unreadable_config_file.write_bytes(self.UNREADABLE)
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.merge_settings_from_dict({"general": {"latitude": 47.0}})
+
+        result = config.restore_settings({"general": {"latitude": 48.1}})
+        assert result.saved
+
+        config.reset_settings()
+        assert config.general.latitude == 48.1
+        assert config.server.port != 9999
+        assert result.backup_id is not None
+        config.revert_settings(result.backup_id)
+        assert config.server.port == 9999
+
+    def test_restore_over_an_edited_file(self, unreadable_config_file: Path) -> None:
+        """The automatic save keeps an edited file, but a restore replaces the configuration."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        unreadable_config_file.write_bytes(self._file(server={"port": 9999}))
+        config = get_config(init=True)
+        unreadable_config_file.write_bytes(self._file(server={"port": 9998}))
+
+        assert config.restore_settings({"general": {"latitude": 48.1}}).saved
+        config.autosave()
+
+        config.reset_settings()
+        assert config.general.latitude == 48.1
+        assert config.server.port not in (9998, 9999)
+
+    def test_restore_over_a_file_of_an_older_version(self, unreadable_config_file: Path) -> None:
+        """The migration of the file does not replace the backup of the restore."""
+        from akkudoktoreos.core.coreabc import get_config
+
+        unreadable_config_file.write_bytes(self._file(server={"port": 9999}))
+        config = get_config(init=True)
+        older = b'{"general": {"version": "0.1.0"}, "server": {"port": 9998}}'
+        unreadable_config_file.write_bytes(older)
+
+        backup_id = config.restore_settings({"general": {"latitude": 48.1}}).backup_id
+        assert backup_id is not None
+        config.revert_settings(backup_id)
+        assert config.server.port == 9999
+        backups = unreadable_config_file.parent.glob("EOS.config.2*")
+        assert older in [backup.read_bytes() for backup in backups]
+
+    @pytest.mark.parametrize("loaded", [True, False])
+    def test_restore_that_can_not_be_saved(
+        self, unreadable_config_file: Path, monkeypatch: pytest.MonkeyPatch, loaded: bool
+    ) -> None:
+        """The restore says so, and a file that could not be loaded stays protected."""
+        from akkudoktoreos.config import config as config_module
+        from akkudoktoreos.core.coreabc import get_config
+
+        if loaded:
+            unreadable_config_file.write_bytes(self._file())
+        config = get_config(init=True)
+        monkeypatch.setattr(
+            config_module, "write_config_file", Mock(side_effect=OSError("disk full"))
+        )
+        assert not config.restore_settings({"general": {"latitude": 48.1}}).saved
+        assert config.general.latitude == 48.1
+        monkeypatch.undo()
+        config.autosave()  # Tries it again if the file could be loaded
+        assert (unreadable_config_file.read_bytes() == self.UNREADABLE) != loaded
 
     def test_autosave_resumes_when_file_is_loaded(self, unreadable_config_file: Path) -> None:
         from akkudoktoreos.core.coreabc import get_config
