@@ -612,7 +612,7 @@ class ServerCommonSettings(SettingsBaseModel):
     def validate_trusted_hosts(cls, value: Optional[list[str]]) -> Optional[list[str]]:
         """Require host names. An entry that never matches would lock the user out."""
         for host in value or []:
-            if not re.fullmatch(rf"{_HOST_NAME}(:\d{{1,5}})?", host):
+            if not re.fullmatch(rf"{_HOST_NAME}(:[0-9]{{1,5}})?", host):
                 raise ValueError(
                     f"Not a host name such as 'homeassistant.local': '{host}'. Enter it without "
                     "scheme, path and wildcard. IP addresses need no entry."
@@ -624,7 +624,7 @@ class ServerCommonSettings(SettingsBaseModel):
     def validate_frame_ancestors(cls, value: Optional[list[str]]) -> Optional[list[str]]:
         """Require origins. The entries go into a header, so nothing else may get in."""
         for origin in value or []:
-            match = re.fullmatch(rf"https?://{_HOST_NAME}(?::(\d{{1,5}}))?", origin)
+            match = re.fullmatch(rf"https?://{_HOST_NAME}(?::([0-9]{{1,5}}))?", origin)
             if not match or not 0 < int(match[1] or 80) <= 65535:
                 raise ValueError(
                     f"Not an origin such as 'http://homeassistant.local:8123': '{origin}'. Enter "
