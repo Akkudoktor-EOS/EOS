@@ -125,7 +125,8 @@ Then visit:
 3. If an update is available, click 'Update'.
 4. Wait for the update process to finish, then restart the add-on if prompted.
 
-Before you update from EOS 0.4.2 or older: the add-on no longer publishes the port `8503` in your network.
+Before you update from EOS 0.4.2 or older: the add-on no longer publishes the port `8503` in your network,
+unless you saved its network settings before.
 Change the address of EOS in your integrations to `http://ec9bffb2-eos:8503` first, see
 [](#server-api-addon-port).
 

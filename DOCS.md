@@ -42,5 +42,5 @@ If you installed the add-on from another repository, such as a fork, the address
 `ec9bffb2-eos` with the host name that the page of the add-on shows.
 
 EOS has no login, so the add-on does not publish the port 8503 in your network. Only if a program outside of
-Home Assistant uses the REST API, enter `8503` as the host port of `8503/tcp` under **Configuration → Network**,
-save, and restart the add-on. Everyone in your network can then use EOS.
+Home Assistant uses the REST API, open **Configuration → Network**, turn on **Show disabled ports**, enter `8503`
+as the host port of `8503/tcp`, save, and restart the add-on. Everyone in your network can then use EOS.

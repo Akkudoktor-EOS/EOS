@@ -144,12 +144,13 @@ internal address does not open in a browser.
 Publish the port only if a program outside of Home Assistant uses the REST API, for example Node-RED on
 another computer. Everyone in your network can then use EOS, as it has no login:
 
-1. Enter `8503` as the host port of `8503/tcp` in the network settings of the add-on, save, and restart
-   the add-on.
+1. Open the network settings of the add-on and turn on `Show disabled ports`. Enter `8503` as the host
+   port of `8503/tcp`, save, and restart the add-on.
 2. List the host names you use in `server.trusted_hosts`, see above.
 
-Up to EOS 0.4.2 the add-on published the port by default. A host port that you saved yourself stays after
-the update: clear the one of `8503/tcp` to close it.
+Up to EOS 0.4.2 the add-on published the port by default. If you ever saved the network settings, for
+example to open `8504`, the port `8503` can stay open after the update: clear the host port of `8503/tcp`
+to close it.
 
 (server-api-frame-ancestors)=
 
