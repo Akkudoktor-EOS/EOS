@@ -207,10 +207,10 @@ This method is recommended for easy deployment and containerized environments.
 ### 1) Pull the Docker Image (M3)
 
 ```bash
-docker pull akkudoktor/eos:latest
+docker pull akkudoktor/eos:0.4.2
 ```
 
-`latest` is the newest stable release. `main` follows the `main` branch, so it is the current
+`main` follows the `main` branch, so it is the current
 development state. To stay on a certain release, pull its version tag. Release tags have no leading
 `v`, e.g. `0.4.1`:
 
@@ -218,13 +218,13 @@ development state. To stay on a certain release, pull its version tag. Release t
 docker pull akkudoktor/eos:<version>
 ```
 
-% Remove when the first stable release after 0.4.2 is prepared (also in getting_started.md
-% and update.md).
+% At the first stable release after 0.4.2, remove this note and restore :latest in the pull and
+% run examples. Update the Quick Start and Docker update guide at the same time.
 (docker-latest-note)=
 
 :::{admonition} Note
 :class: note
-`latest` follows the stable releases from the first stable release after 0.4.2 on. Until then it is
+`latest` will track the newest stable version starting with the first stable release after 0.4.2. Until then it is
 an old development state that gets no updates. For a new installation, use `0.4.2` instead. If
 you already run `latest`, use `main` until then: `0.4.2` is older and drops settings that were added
 since.
@@ -252,7 +252,7 @@ docker run -d \
   --ulimit nproc=65535:65535 \
   --ulimit nofile=65535:65535 \
   --security-opt seccomp=unconfined \
-  akkudoktor/eos:latest
+  akkudoktor/eos:0.4.2
 ```
 
 `-v eos-data:/data` keeps the configuration and the measurements in the named volume `eos-data`. Without
@@ -465,16 +465,7 @@ docker rm -f akkudoktoreos
 
 ### Update to latest version
 
-% Remove when the first stable release after 0.4.2 is prepared.
-`latest` gets no updates until the first stable release after 0.4.2, see the
-[note above](#docker-latest-note).
-
-```bash
-docker pull akkudoktor/eos:latest
-docker stop -t 60 akkudoktoreos
-docker rm akkudoktoreos
-# Then run the container again with the run command, with the same volume
-```
+Follow [Updating Docker Installation (M3)](update-page) to choose the image tag and reuse your data volume.
 
 ### Solve docker DNS not working
 
