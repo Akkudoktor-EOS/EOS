@@ -10,7 +10,11 @@ Latest development documentation can be found at [Akkudoktor-EOS](https://akkudo
 
 ## Bug Reports
 
-Please report flaws or vulnerabilities in the [GitHub Issue Tracker](https://github.com/Akkudoktor-EOS/EOS/issues) using the corresponding issue template.
+Please report bugs in the [GitHub Issue Tracker](https://github.com/Akkudoktor-EOS/EOS/issues) using the corresponding issue template.
+
+Do not report vulnerabilities there, as issues are public.
+[Report them privately](https://github.com/Akkudoktor-EOS/EOS/security/advisories/new) instead, see the
+[security policy](https://github.com/Akkudoktor-EOS/EOS/blob/main/SECURITY.md).
 
 ## Ideas & Features
 
