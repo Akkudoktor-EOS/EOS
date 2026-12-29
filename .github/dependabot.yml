@@ -23,12 +23,9 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     ignore:
-      # NumPy 2.5+ requires Python 3.12+, while EOS supports Python 3.11.5.
+      # Numba 0.68.1 requires NumPy <2.6. NumPy 2.5 can be updated with scipy-stubs.
       - dependency-name: "numpy"
-        versions: [">=2.5.0"]
-      # scikit-learn 1.10 requires Python 3.12+, while EOS supports Python 3.11.5.
-      - dependency-name: "scikit-learn"
-        versions: [">=1.10.0"]
+        versions: [">=2.6.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

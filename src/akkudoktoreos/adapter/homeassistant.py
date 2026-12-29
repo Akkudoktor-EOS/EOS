@@ -3,7 +3,7 @@
 import asyncio
 import threading
 import time
-from typing import Any, Callable, NamedTuple, Optional, TypeVar, Union
+from typing import Any, Callable, NamedTuple, Optional, Union
 
 import requests
 from loguru import logger
@@ -31,8 +31,6 @@ HOMEASSISTANT_ENTITY_ID_PREFIX = "sensor.eos_"
 ENTITY_IDS_TTL_S = 60.0
 # Time [s] a failed request for the entity IDs is not repeated.
 ENTITY_IDS_FAILURE_TTL_S = 30.0
-
-_T = TypeVar("_T")
 
 # Factor from each Home Assistant unit to the unit EOS stores.
 _UNIT_FACTORS: dict[str, dict[str, float]] = {
@@ -443,7 +441,7 @@ class HomeAssistantAdapter(AdapterProvider):
             self._entity_ids_cache = _EntityIdsCache(time.monotonic() + ttl_s, entity_ids)
             return list(entity_ids)
 
-    async def _request(self, call: Callable[..., _T], *args: Any) -> _T:
+    async def _request[T](self, call: Callable[..., T], *args: Any) -> T:
         """Run a blocking Home Assistant request in a worker thread.
 
         The requests wait up to their timeout: on the event loop they would stop the REST API

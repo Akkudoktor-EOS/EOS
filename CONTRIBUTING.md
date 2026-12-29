@@ -89,7 +89,7 @@ development stubs from `uv.lock`, including the type information supplied by Pyd
 outside the selected locked dependencies. Keep the Makefile and hook commands identical.
 
 `[tool.mypy]` in `pyproject.toml` defines the policy for all of `src` and `tests`, targeting Python
-3.13 and Linux. The hook always checks this complete scope, including on configuration-only changes.
+3.12 and Linux. The hook always checks this complete scope, including on configuration-only changes.
 It does not add the old mirror hook's `--ignore-missing-imports` or `--scripts-are-modules` defaults.
 Only the existing per-module missing-import exceptions in `pyproject.toml` apply.
 Incremental analysis is disabled because mypy 2.3.1 produces different Pendulum diagnostics with

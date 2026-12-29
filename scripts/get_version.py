@@ -2,9 +2,9 @@
 
 import sys
 
-if sys.version_info < (3, 11, 5):
+if sys.version_info < (3, 12, 16):
     print(
-        "ERROR: Python >=3.11.5 is required. Found "
+        "ERROR: Python >=3.12.16 is required. Found "
         f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
         file=sys.stderr,
     )

@@ -31,7 +31,7 @@ the virtual CPU model must expose it. ARM64 is not affected. See
 
 ### For Source / Release Installation (M1/M2)
 
-- Python 3.11.5 or later
+- Python 3.12.16 or later. To install this security release with uv, run `uv python install 3.12.16`.
 - uv (recommended)
 - Git (only for source)
 - Tar/Zip (for release package)
