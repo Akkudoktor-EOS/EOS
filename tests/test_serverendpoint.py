@@ -266,6 +266,12 @@ class TestNaiveTimes:
         assert put_values([None, "unavailable", 12.0]) == 200
         read = client.get("/v1/measurement/series", params={"key": KEY})
         assert self.instants(read) == expected
+        samples = client.get(
+            "/v1/measurement/samples",
+            params={"key": KEY, "start": "2026-07-01T06:00:00Z", "end": "2026-07-01T09:00:00Z"},
+        )
+        assert samples.status_code == 200, samples.text
+        assert [sample["value"] for sample in samples.json()] == list(expected.values())
 
         # The dtype "bool" of the requests does not change numbers
         assert put_values([10.5]) == 200
