@@ -54,11 +54,15 @@ PAGE_CONTENT_SELECTOR = "#page-content"
 SEARCH_BOX = "input[name='search']"
 # The name of the element that has the focus.
 FOCUSED_NAME = "() => document.activeElement?.getAttribute('name')"
-# htmx triggers ``htmx:afterSettle`` on the target of a swap when it processed the new content.
+# htmx triggers ``htmx:afterSwap`` when the new content is in the page. It triggers
+# ``htmx:afterSettle`` when it processed the content.
 ARM_SETTLE = """() => {
     window.eosdashSettled = false
-    document.querySelector('#page-content').addEventListener(
-        'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+    const content = document.querySelector('#page-content')
+    content.addEventListener('htmx:afterSwap', () => {
+        content.addEventListener(
+            'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+    }, { once: true })
 }"""
 SETTLED = "() => window.eosdashSettled === true"
 # htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
@@ -68,6 +72,14 @@ ARM_RESTORE = """() => {
         'htmx:historyRestore', () => { window.eosdashRestored = true }, { once: true })
 }"""
 RESTORED = "() => window.eosdashRestored === true"
+# htmx triggers ``htmx:afterOnLoad`` on the element of a request after it processed the answer,
+# also an answer that swaps nothing.
+ARM_ANSWER = """() => {
+    window.eosdashAnswered = false
+    document.querySelector('#page-content').addEventListener(
+        'htmx:afterOnLoad', () => { window.eosdashAnswered = true }, { once: true })
+}"""
+ANSWERED = "() => window.eosdashAnswered === true"
 
 
 class DashPage:
@@ -148,10 +160,13 @@ class DashPage:
         return response.status
 
     def swap(self, action: Callable[[], object]) -> None:
-        """Run an action that makes htmx swap the page content. Return when htmx processed it.
+        """Run an action that makes htmx swap the page content. Return when htmx processed the swap.
 
         htmx attaches its behavior to the new content some time after the swap. An input or a
         submit that comes before that reaches the browser and not htmx.
+
+        The settle of a swap before the action can be pending when this method arms the listener.
+        Only a settle after the next ``htmx:afterSwap`` counts.
 
         Args:
             action: The action, for example typing into the search box.
@@ -159,6 +174,20 @@ class DashPage:
         self.page.evaluate(ARM_SETTLE)
         action()
         self.page.wait_for_function(SETTLED)
+
+    def answer(self, action: Callable[[], object]) -> None:
+        """Run an action that makes htmx send a request. Return when htmx processed the answer.
+
+        The request must come from an element in the page content. The event ``htmx:afterOnLoad``
+        comes also for an answer that swaps nothing, for example one with the status 500. For that
+        answer ``swap()`` does not return.
+
+        Args:
+            action: The action, for example typing into the search box.
+        """
+        self.page.evaluate(ARM_ANSWER)
+        action()
+        self.page.wait_for_function(ANSWERED)
 
     def go_back(self) -> None:
         """Go one page back. Return when htmx put the page of the history into the document.
@@ -302,14 +331,18 @@ class TestEOSdashInBrowser:
         """The selected language remains active for htmx navigation and updates."""
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.select_option("#dashboard-language", "de")
-        dash.page.locator('form[action="eosdash/language"] button').click()
+        dash.page.locator('form[action="/eosdash/language"] button').click()
         dash.page.wait_for_selector("html[lang=de] #page-content")
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.wait_for_selector("#wizard[lang='de']")
-        dash.page.click("#wizard-next")
+        # This step has an example with a copy button
+        dash.page.click("#wizard-step-homeassistant")
+        dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
+        dash.page.click("#wizard-step-start")
+        dash.page.wait_for_selector("#wizard[hx-vals*='\"start\"']")
+        dash.swap(lambda: dash.page.click("#wizard-next"))
         dash.page.wait_for_selector("#wizard-location-query")
         assert "Schritt 2" in dash.page_content()
-        dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
         value_input = "#general-latitude-update-form input[type='text']"
         dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
         dash.page.fill(value_input, "48.138")
@@ -378,6 +411,21 @@ class TestEOSdashInBrowser:
         assert response.json() is None
         assert dash.errors == []
 
+    def test_config_highlights_a_value_when_its_section_opens(self, dash: DashPage) -> None:
+        """A closed section costs no highlighting. An open one highlights what it shows."""
+        assert dash.open_tab("/eosdash/configuration") == 200
+        # The section of the last change comes back open
+        closed = "#config-sections > details:not([open])"
+        assert dash.page.locator(f"{closed} code[data-highlighted]").count() == 0
+        section = dash.page.locator(
+            closed, has=dash.page.locator("summary code.language-json")
+        ).first.element_handle()
+        section.eval_on_selector("summary", "summary => summary.click()")
+        # The value is in the summary of its card, which is closed
+        section.wait_for_selector("summary .hljs-copy-button", state="attached")
+        assert dash.page.locator(f"{closed} code[data-highlighted]").count() == 0
+        assert dash.errors == []
+
     def test_config_search_keeps_the_focus(self, dash: DashPage) -> None:
         """A person types a search in parts. The focus stays, and **Back** brings a part back.
 
@@ -402,6 +450,45 @@ class TestEOSdashInBrowser:
         assert dash.page.locator(SEARCH_BOX).input_value() == "general"
         assert dash.page.locator("#page-content summary").count() == general_cards
         assert dash.errors == []
+
+    def test_config_search_back_brings_the_text_that_fits_the_cards(self, dash: DashPage) -> None:
+        """A search fails between 2 searches. **Back** brings the text that fits the cards.
+
+        htmx triggers ``htmx:afterOnLoad`` also for an answer with the status 500. That answer
+        swaps nothing. Before a swap, htmx saves the page for the history of the browser. So the
+        text of that search must stay out of the page. Then **Back** brings the text of the search
+        before, with its cards. The case needs more than one second. Each search waits 250 ms after
+        the last key. Each swap needs an answer of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        general_cards = dash.page.locator("#page-content summary").count()
+
+        def is_failed_search(url: str) -> bool:
+            """Tell whether a request is the search ``general.lat``."""
+            parts = urlsplit(url)
+            searches = parse_qs(parts.query).get("search", [])
+            return parts.path == "/eosdash/configuration" and searches == ["general.lat"]
+
+        def fail(route: Route) -> None:
+            """Answer the search with the status 500."""
+            route.fulfill(status=500, body="Internal Server Error")
+
+        dash.page.route(is_failed_search, fail)
+        dash.answer(lambda: dash.page.keyboard.type(".lat"))
+        # The failed answer swaps nothing, so the cards of the search before stay.
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        dash.swap(lambda: dash.page.keyboard.type("itude"))
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
+        assert dash.page.locator("#page-content summary").count() < general_cards
+        dash.go_back()
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        # The browser and htmx write one console error each for the answer with the status 500.
+        assert len(dash.errors) == 2
+        assert any("status of 500" in error for error in dash.errors)
+        assert any("Response Status Error Code 500" in error for error in dash.errors)
 
     def test_config_search_keeps_keys_typed_during_a_search(self, dash: DashPage) -> None:
         """A person types slowly while the answers of a search come late. Each key stays.

@@ -250,7 +250,7 @@ ERROR_PAGE_TEMPLATE = """
         <p class="error-message">ERROR_MESSAGE</p>
         <div class="error-details">ERROR_DETAILS</div>
         ERROR_LINK
-        <a href="/docs" class="back-button">Back to Home</a>
+        <a href="DOCS_URL" class="back-button">Back to Home</a>
     </div>
 </body>
 </html>
@@ -264,6 +264,7 @@ def create_error_page(
     error_details: str,
     link_url: Optional[str] = None,
     link_label: str = "Open link",
+    docs_url: str = "/docs",
 ) -> str:
     """Create an error page by replacing placeholders in the template.
 
@@ -277,6 +278,7 @@ def create_error_page(
         error_details: The error details, shown as text.
         link_url: Target of an extra link on the page. No link is added for `None`.
         link_label: The label of the extra link.
+        docs_url: Target of the link back to the API documentation.
 
     Returns:
         str: The error page as HTML.
@@ -287,9 +289,10 @@ def create_error_page(
             f'<a href="{html.escape(link_url, quote=True)}" class="back-button">'
             f"{html.escape(link_label)}</a>"
         )
-    # Insert the link first, so escaped text of the other placeholders is never replaced.
+    # Insert the links first, so escaped text of the other placeholders is never replaced.
     return (
         ERROR_PAGE_TEMPLATE.replace("ERROR_LINK", link)
+        .replace("DOCS_URL", html.escape(docs_url, quote=True))
         .replace("STATUS_CODE", status_code)
         .replace("ERROR_TITLE", error_title)
         .replace("ERROR_MESSAGE", html.escape(error_message))

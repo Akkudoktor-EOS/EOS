@@ -1,20 +1,40 @@
 # Module taken from https://github.com/koaning/fh-altair
 # MIT license
+from pathlib import Path
 from typing import Callable, Optional, cast
 
+from bokeh import __version__ as bokeh_version
 from bokeh.embed import components
 from bokeh.models import Plot
 from bokeh.models.annotations import Title
 from bokeh.plotting import figure
-from bokeh.resources import INLINE
+from bokeh.settings import settings as bokeh_settings
+from fasthtml.common import FT, Script
 from monsterui.franken import H4, Card, Div, NotStr
+
+from akkudoktoreos.server.dash.context import request_url_for
 
 # Bokeh accepts FigureOptions as constructor keywords, but its generated
 # constructor signature only lists model properties. Preserve the typed result.
 create_figure = cast(Callable[..., figure], figure)
 
-# Javascript for bokeh - to be included by the page
-BokehJS = [NotStr(INLINE.render_css()), NotStr(INLINE.render_js())]
+# BokehJS of the installed bokeh package. The plots need only the core bundle, not the ones for
+# WebGL, widgets, tables and MathJax. The version in the name makes a browser that keeps the file
+# load the new one after an update of bokeh.
+BOKEHJS_FILENAME = f"bokeh-{bokeh_version}.min.js"
+BOKEHJS_FILEPATH = Path(bokeh_settings.bokehjs_path()) / "js" / "bokeh.min.js"
+
+
+class BokehJS:
+    """The script element that loads BokehJS from EOSdash.
+
+    The page headers are created once for all requests, but the URL depends on the Ingress path of
+    the request. So the element is built when the page is rendered.
+    """
+
+    def __ft__(self) -> FT:
+        """Build the script element for the current request."""
+        return Script(src=request_url_for(f"/eosdash/bokeh/{BOKEHJS_FILENAME}"))
 
 
 def bokey_apply_theme_to_plot(plot: Plot, dark: bool) -> None:

@@ -29,6 +29,21 @@ def test_footer_docs_link_uses_reachable_host(bind_host, request_host, expected_
     health.assert_called_once_with(bind_host, 8503)
 
 
+@pytest.mark.parametrize("api_link", [True, False])
+def test_footer_docs_link_uses_public_url(config_eos, api_link):
+    """The public URL replaces the guessed address, also behind a path prefix or Ingress."""
+    config_eos.server.eos_public_url = "https://eos.example.com/api/"
+    with patch("akkudoktoreos.server.dash.footer.get_alive", return_value="alive") as health:
+        footer = BeautifulSoup(
+            to_xml(Footer("0.0.0.0", 8503, "dash.example.com", api_link=api_link)), "html.parser"
+        )
+
+    link = footer.find("a", href="https://eos.example.com/api/docs")
+    assert link is not None
+    assert link.get_text(strip=True) == "EOS eos.example.com/api"
+    health.assert_called_once_with("0.0.0.0", 8503)
+
+
 class TestFooterVersion:
     """The footer shows the version of the running server (#1767)."""
 

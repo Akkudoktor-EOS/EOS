@@ -22,10 +22,10 @@ dependencies = [
     "scikit-learn==1.9.1",
     "joblib==1.6.0",
     "numpydantic==2.0.1",
-    "fastapi[standard-no-fastapi-cloud-cli]==0.168.3",
-    "fastapi_cli==0.0.34",
+    "fastapi[standard-no-fastapi-cloud-cli]==0.168.4",
+    "fastapi_cli==0.0.35",
     "rich-toolkit==0.20.6",
-    "python-fasthtml==0.15.5",
+    "python-fasthtml==0.15.11",
     "MonsterUI==1.0.48",
     "markdown-it-py==4.4.0",
     "mdit-py-plugins==0.8.0",
@@ -69,8 +69,8 @@ dev = [
     "types-docutils==0.23.2.20261219", # for mypy
     "types-PyYaml==6.0.12.20261103", # for mypy
     "scipy-stubs==1.17.1.5", # for mypy
-    "types-psutil==7.2.2.20261217", # for mypy
-    "commitizen==4.20.5",
+    "types-psutil==7.2.2.20261223", # for mypy
+    "commitizen==4.21.1",
     "deprecated==1.3.1", # for commitizen
 
     # Sphinx
@@ -79,7 +79,7 @@ dev = [
     "sphinx-tabs==3.5.0",
     "GitPython==3.2.1",
     "myst-parser==5.2.1",
-    "docutils==0.21.2",
+    "docutils>=0.21.2", # uv: see override-dependencies, pip installs 0.22
     "sphinxcontrib-mermaid==2.1.1   ",
 
     # Pytest
@@ -102,6 +102,11 @@ Issues = "https://github.com/Akkudoktor-EOS/EOS/issues"
 [build-system]
 requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[tool.uv]
+# Security fixes of docutils 0.23.1 (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Sphinx 9.0 and 9.1 ask
+# for docutils < 0.23, and Sphinx 9.2 needs Python 3.13. Remove this with the update to Sphinx 9.2.
+override-dependencies = ["docutils>=0.23.1,<0.24"]
 
 [tool.setuptools.dynamic]
 version = { attr = "akkudoktoreos.core.version.__version__" }

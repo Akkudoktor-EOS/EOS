@@ -98,6 +98,26 @@ def ScrollArea(
     )
 
 
+# Longest text that JsonView shows without syntax highlighting [characters].
+JSON_PLAIN_TEXT_MAX = 80
+
+
+def json_is_plain(data: Any) -> bool:
+    """Tell whether JSON data is too simple to gain from highlighting and a copy button.
+
+    Highlighting costs the browser time for every value, and the Config page shows hundreds.
+
+    Args:
+        data: Any JSON-serializable Python object.
+
+    Returns:
+        bool: True for null, numbers, booleans, short texts, and empty lists and objects.
+    """
+    if isinstance(data, str):
+        return len(data) <= JSON_PLAIN_TEXT_MAX
+    return not data or not isinstance(data, (dict, list, tuple))
+
+
 def JsonView(data: Any) -> Pre:
     """Render structured data as formatted JSON inside a styled <pre> block.
 
@@ -105,6 +125,7 @@ def JsonView(data: Any) -> Pre:
     UTF-8 characters are preserved. The JSON is wrapped in a <code> element
     with a JSON language class to support syntax highlighting, and then
     placed inside a <pre> container with MonsterUI-compatible styling.
+    Simple values, see ``json_is_plain()``, are left out of the highlighting.
 
     The JSON output is height-constrained and scrollable to safely display
     large payloads without breaking the page layout.
@@ -118,7 +139,7 @@ def JsonView(data: Any) -> Pre:
     """
     code_str = json.dumps(data, indent=2, ensure_ascii=False)
     return Pre(
-        Code(code_str, cls="language-json"),
+        Code(code_str, cls="nohighlight" if json_is_plain(data) else "language-json"),
         cls="rounded-lg bg-muted p-3 max-h-[30vh] overflow-y-auto overflow-x-hidden whitespace-pre-wrap",
     )
 

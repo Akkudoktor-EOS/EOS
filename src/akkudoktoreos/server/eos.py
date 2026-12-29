@@ -117,6 +117,7 @@ from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
 from akkudoktoreos.server.mdns import MdnsAnnouncement
+from akkudoktoreos.server.pathprefix import PathPrefixMiddleware
 from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
@@ -497,6 +498,7 @@ The compatibility optimization API accepts both English and historically German 
     },
     lifespan=lifespan,
 )
+app.add_middleware(PathPrefixMiddleware)
 
 
 # ----------------------
@@ -1524,6 +1526,11 @@ async def fastapi_measurement_series_put(
             detail=f"Key '{key}' not found in measurements",
         )
 
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    # As "float64", one text would reject the whole series.
+    has_text = any(isinstance(value, str) for value in series.data.values())
+    series = series.model_copy(update={"dtype": "object" if has_text else "float64"})
+
     try:
         pdseries = await asyncio.to_thread(series.to_series)
         await get_measurement().key_from_series(key=key, series=pdseries)
@@ -1551,6 +1558,8 @@ async def fastapi_measurement_series_put(
 )
 async def fastapi_measurement_dataframe_put(data: PydanticDateTimeDataFrame) -> None:
     """Merge the measurement data given as dataframe into EOS measurements."""
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    data = data.model_copy(update={"dtypes": {}})
     try:
         dataframe = data.to_dataframe()
     except Exception as e:
@@ -1600,7 +1609,7 @@ async def fastapi_measurement_data_put(data: PydanticDateTimeData) -> None:
             title="Measurement data merge failed",
             detail=str(e),
         ) from e
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, NotImplementedError) as e:
         raise EOSProblem(
             status=400,
             title="Measurement data merge failed",
@@ -3058,8 +3067,13 @@ def get_pdf(request: Request) -> Response:
 
 
 @app.get("/site-map", include_in_schema=False)
-def site_map() -> RedirectResponse:
-    return RedirectResponse(url="/docs")
+def site_map(request: Request) -> RedirectResponse:
+    return RedirectResponse(url=_docs_url(request))
+
+
+def _docs_url(request: Request) -> str:
+    """Path of the API documentation, including the path prefix of a reverse proxy."""
+    return f"{request.scope.get('root_path', '')}/docs"
 
 
 # Keep the redirect last to handle all requests that are not taken by the Rest API.
@@ -3186,6 +3200,7 @@ def _eosdash_unknown_page(request: Request, status_code: int) -> HTMLResponse:
             "address of EOSdash."
         ),
         error_details="Untrusted request host",
+        docs_url=_docs_url(request),
     )
     return HTMLResponse(content=error_page, status_code=status_code)
 
@@ -3204,6 +3219,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
             error_details="Unknown URL",
             link_url=f"{base_url}/",
             link_label="Open EOSdash",
+            docs_url=_docs_url(request),
         )
         return HTMLResponse(content=error_page, status_code=404)
 
@@ -3218,7 +3234,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
         return RedirectResponse(url=url, status_code=303)
 
     # Redirect the root URL to the site map
-    return RedirectResponse(url="/docs", status_code=303)
+    return RedirectResponse(url=_docs_url(request), status_code=303)
 
 
 def setup_eos_config(config_eos: ConfigEOS) -> None:

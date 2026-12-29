@@ -15,6 +15,7 @@ from akkudoktoreos.server.dash.components import (
     DashboardTabs,
     Error,
     Info,
+    JsonView,
     Success,
     UpdateError,
     make_config_update_list_form,
@@ -88,6 +89,29 @@ class TestConfigCard:
         field = page.select_one("#test-setting-update-form input[type='text']")
         assert field is not None
         assert field["value"] == rejected
+
+
+class TestJsonView:
+    @pytest.mark.parametrize(
+        ("data", "highlighted"),
+        [
+            (None, False),
+            (0.5, False),
+            ("x" * 80, False),
+            ("x" * 81, True),
+            ([], False),
+            ([0], True),
+            ({"a": None}, True),
+        ],
+    )
+    def test_only_structured_data_and_long_text_is_highlighted(
+        self, data: object, highlighted: bool
+    ) -> None:
+        """Hundreds of simple values on the Config page must not cost highlighting time."""
+        code = BeautifulSoup(to_xml(JsonView(data)), "html.parser").select_one("pre code")
+        assert code is not None
+        assert code["class"] == (["language-json"] if highlighted else ["nohighlight"])
+        assert json.loads(code.text) == data
 
 
 class TestTimeWindowLanguage:

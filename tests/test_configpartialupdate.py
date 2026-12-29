@@ -271,6 +271,30 @@ def test_a_refused_value_is_not_remembered(single: bool, file: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "path, value, items",
+    [
+        ("devices/batteries/dev/soc_value_steps/0", [40, 0.3], [(40.0, 0.3), (50.0, 0.1)]),
+        # Its validator sorts the list, but the item keeps its index
+        ("devices/batteries/dev/charge_rates/0", 0.7, [0.7, 0.5, 1.0]),
+        ("devices/batteries/dev/charge_rates/1", 1, [0.0, 1.0, 1.0]),
+        ("devices/home_appliances/dev/load_profile_power_w/3", 300, [100.0, 200.0, 0.0, 300.0]),
+    ],
+)
+def test_an_item_of_a_list(
+    path: str, value: Any, items: list[Any], config_eos: ConfigEOS
+) -> None:
+    client = TestClient(app)
+    washer = {"device_id": "dev", "load_profile_power_w": [100, 200]}
+    battery = {**BATTERY, "soc_value_steps": [[20, 0.2], [50, 0.1]]}
+    devices = {"batteries": {"dev": battery}, "home_appliances": {"dev": washer}}
+    assert client.put("/v1/config/devices", json=devices).status_code == 200
+    answer = client.put(f"/v1/config/{path}", json=value)
+    assert answer.status_code == 200, answer.text
+    # The types count, too: 300 == 300.0
+    assert repr(config_eos.get_nested_value(path.rpartition("/")[0])) == repr(items)
+
+
+@pytest.mark.parametrize(
     "path, value",
     [
         ("prediction/hours", "many"),
@@ -279,6 +303,9 @@ def test_a_refused_value_is_not_remembered(single: bool, file: Path) -> None:
         ("measurement/unknown", 1),
         # One member of a dictionary, which only the check of the whole field refuses
         ("optimization/penalties/ev_soc_miss", -7.5),
+        # An item of a list, also one that would extend it
+        ("devices/batteries/dev/charge_rates/1", 7.5),
+        ("devices/batteries/dev/charge_rates/4", 7.5),
     ],
 )
 def test_a_refused_value_keeps_settings_that_are_in_no_source(
@@ -638,6 +665,34 @@ class TestRemovedMembers:
         config.set_nested_value("devices/heat_sources", {})
         config.set_nested_value("thermal/zones", {})
         config.merge_settings_from_dict({"prediction": {"hours": 41}})
+        assert config.thermal.zones == {}
+
+    @pytest.mark.parametrize("way", ["merge", "file"])
+    def test_a_member_in_use_is_not_removed_while_the_file_is_unreadable(
+        self, way: str, file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every later update would be refused otherwise, also after the file is corrected."""
+        source = {"dev": {**SOURCE, "device_id": "dev"}}
+        config = create(way, "devices/heat_sources", source, file, monkeypatch)
+        if way == "merge":  # The zones too
+            file.write_text(json.dumps({"general": {"version": __version__}}))
+            config.reset_settings()
+            config.merge_settings_from_dict({**THERMAL, "devices": {"heat_sources": source}})
+        zones = list(config.thermal.zones)
+        valid = file.read_text()
+        file.write_text(valid + ",")
+        with pytest.raises(ValueError, match="unknown thermal zones"):
+            config.set_nested_value("thermal/zones", {})
+        assert list(config.thermal.zones) == zones
+        with pytest.raises(ValueError, match="could not be loaded"):
+            config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        file.write_text(valid)
+        config.merge_settings_from_dict({"prediction": {"hours": 40}})
+        assert list(config.thermal.zones) == zones
+        # Without the heat source they can go, also while the file is unreadable.
+        file.write_text(valid + ",")
+        config.set_nested_value("devices/heat_sources", {})
+        config.set_nested_value("thermal/zones", {})
         assert config.thermal.zones == {}
 
     def test_a_member_in_use_by_a_hidden_setting_is_not_removed(
