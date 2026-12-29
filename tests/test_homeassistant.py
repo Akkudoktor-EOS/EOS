@@ -796,6 +796,7 @@ class TestHomeAssistantConfigEntityIds:
     @pytest.mark.asyncio
     async def test_does_not_convert_on_state(self, config) -> None:
         key = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
+        config.set_nested_value(f"{self.BATTERY}/min_charge_power_w", 1.0)  # not above the 1 W of "on"
         await self._sync(config, {key: "sensor.value"}, {"sensor.value": "on"}, "kW")
         assert config.get_nested_value(key) == 1
 
