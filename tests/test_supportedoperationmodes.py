@@ -142,6 +142,10 @@ class TestSetting:
         # A reserve at the minimum state of charge never holds the battery.
         at_minimum = {**RESERVE, "min_soc_percentage": 40}
         assert battery_settings(["SELF_CONSUMPTION"], **at_minimum).reserve_soc_percentage == 40
+        # The windows have their own value: the reserve of 40 % applies nowhere.
+        windows = {"windows": [{"start_time": "06:00", "duration": "2 hours", "value": 0}]}
+        unused = {**RESERVE, "reserve_soc_time_windows": windows}
+        assert battery_settings(["SELF_CONSUMPTION"], **unused).reserve_soc_percentage == 40
 
 
     def test_a_partial_update_is_checked_with_the_stored_settings(
@@ -150,7 +154,7 @@ class TestSetting:
         client = TestClient(app)
         path = "/v1/config/devices/batteries"
         update = {"supported_operation_modes": ["IDLE", "SELF_CONSUMPTION"]}
-        body = {"devices": {"batteries": {"b": update}}}
+        body: dict[str, Any] = {"devices": {"batteries": {"b": update}}}
         assert client.put(path, json={"b": {}}).status_code == 200
         refused = client.put("/v1/config", json=body)
         assert refused.status_code == 400
@@ -158,6 +162,16 @@ class TestSetting:
         assert client.put(path, json={"b": {"pv_charge_switchable": True}}).status_code == 200
         assert client.put("/v1/config", json=body).status_code == 200
         assert client.put(f"{path}/b/pv_charge_switchable", json=False).status_code >= 400
+        # A value below another setting of the battery is checked with the list, too.
+        windows = {"windows": [{"start_time": "06:00", "duration": "2 hours", "value": 0}]}
+        others = {"adapter_supports_peak_shaving": True, "reserve_soc_time_windows": windows}
+        body = {"devices": {"batteries": {"b": others}}}
+        assert client.put("/v1/config", json=body).status_code == 200
+        value = f"{path}/b/reserve_soc_time_windows/windows/0/value"
+        assert client.put(value, json=50).status_code == 400
+        assert config_eos.devices.batteries is not None
+        reserve = config_eos.devices.batteries["b"].reserve_soc_time_windows
+        assert reserve is not None and reserve.windows[0].value == 0
 
 
 class TestSearch:
@@ -258,6 +272,21 @@ class TestPlanning:
         assert task.problem.batteries[0].charge_rates == (0.0,)  # no FORCED_CHARGE
         plan = run_planning(task).energy_management_plan
         assert {getattr(i, "operation_mode_id") for i in plan.instructions} <= set(modes)
+
+    async def test_energy_no_mode_can_use_is_worth_nothing_at_the_end(
+        self, config_eos: ConfigEOS, fake_measurement: Any
+    ) -> None:
+        for modes, worthless in ((["NON_EXPORT", "FORCED_CHARGE"], True), (None, False)):
+            battery = {**BATTERY, "supported_operation_modes": modes}
+            task = await resolve_task(
+                config_eos,
+                {"batteries": {"bat1": battery}, "inverters": {"inv1": INVERTER}},
+                {"bat1": 10},
+                extra={"optimization": {"terminal_value_mode": "AUTO"}},
+            )
+            full = np.array([task.problem.batteries[0].capacity_wh])
+            credit = Objective(task.problem, task.objective).terminal_credit(full)
+            assert (credit == 0.0) is worthless
 
     async def test_an_action_the_battery_has_to_take_but_does_not_support_is_an_error(
         self, config_eos: ConfigEOS, fake_measurement: Any

@@ -531,7 +531,8 @@ control:
   If it needs a mode that is no longer in the list, its `valid_until` is set to the time of that
   run: you can still read the plan, but it has no active instructions any more.
 - The value of the energy left at the end of the control horizon assumes that every battery can be
-  held (`NON_EXPORT`).
+  held (`NON_EXPORT`). In the mode `AUTO` it is zero if no
+  battery can discharge with its list.
 
 The electrical instruction plan expires at `valid_until`, the end of its control horizon.
 An adapter that schedules instructions locally must also expire them at this time. The

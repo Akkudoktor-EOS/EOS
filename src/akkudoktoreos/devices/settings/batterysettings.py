@@ -1653,9 +1653,12 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "supported_operation_modes contains IDLE, which needs pv_charge_switchable = true. "
                 "Set it or remove IDLE."
             )
-        reserves: list[Optional[float]] = [self.reserve_soc_percentage]
-        if self.reserve_soc_time_windows is not None:
-            reserves += [window.value for window in self.reserve_soc_time_windows.windows]
+        # A window without a value uses reserve_soc_percentage. No window means every slot.
+        windows = self.reserve_soc_time_windows.windows if self.reserve_soc_time_windows else []
+        reserves = [
+            self.reserve_soc_percentage if window.value is None else window.value
+            for window in windows
+        ] or [self.reserve_soc_percentage]
         # A reserve at the minimum state of charge keeps nothing back.
         reserve = self.reserve_mode == "window" and any(
             value is not None and value > self.min_soc_percentage for value in reserves
