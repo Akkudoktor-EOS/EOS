@@ -294,6 +294,16 @@ def test_an_item_of_a_list(
     assert repr(config_eos.get_nested_value(path.rpartition("/")[0])) == repr(items)
 
 
+def test_the_check_of_the_settings_above_changes_nothing(file: Path) -> None:
+    """The adaptive PV forecast adds the regional weather model, but only as long as it is set."""
+    config = get_config(init=True)
+    config.set_nested_value("pvforecast/adaptive/weather_models/1", "gfs_seamless")
+    config.set_nested_value("pvforecast/adaptive/regional_weather_model", None)
+    config.merge_settings_from_dict({"prediction": {"hours": 40}})
+    models = config.get_nested_value("pvforecast/adaptive/weather_models")
+    assert models == ["best_match", "gfs_seamless"]
+
+
 @pytest.mark.parametrize(
     "path, value",
     [

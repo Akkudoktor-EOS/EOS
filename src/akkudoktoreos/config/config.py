@@ -2031,8 +2031,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             parents = parents[:-1]  # The value is in a list or dictionary of the last one
         for parent, field in reversed(parents[1:]):
             try:
+                # The validators of the value run again, too, and can change it.
                 parent.__pydantic_validator__.validate_assignment(
-                    parent.model_copy(), field, getattr(parent, field)
+                    parent.model_copy(), field, deepcopy(getattr(parent, field))
                 )
             except ValidationError as e:
                 raise ValueError(f"Error updating model: {e}") from e
