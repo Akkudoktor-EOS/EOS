@@ -610,7 +610,9 @@ def test_docker_publish_tags(
     repositories = (dockerhub, ghcr)
     digest = "a" * 64
     git_versions = ("0.4.9", "0.5.0", "0.4.10", "0.6.0rc1", "0.5.01")
-    (tmp_path / digest).touch()
+    digests_dir = tmp_path / "digests"
+    digests_dir.mkdir()
+    (digests_dir / digest).touch()
     env = {
         **os.environ,
         "GITHUB_REF_TYPE": ref_type,
@@ -628,7 +630,7 @@ def test_docker_publish_tags(
 
     result = subprocess.run(
         ["bash", "-eo", "pipefail", "-c", stub_commands + publish],
-        cwd=tmp_path,
+        cwd=digests_dir,
         env=env,
         capture_output=True,
         text=True,
