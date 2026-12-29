@@ -3,6 +3,7 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from typing import Optional
 from uuid import UUID
 
 import psutil
@@ -576,6 +577,65 @@ def get_eosdash_report(report_id: str, download: bool = False) -> Response:
             "Content-Disposition", f'attachment; filename="{identifier}.json"'
         )
     return Response(report.content, media_type="application/json", headers=headers)
+
+
+def config_download(method: str, path: str, body: Optional[dict[str, str]] = None) -> Response:
+    """Pass on the configuration of EOS as a download.
+
+    Args:
+        method: HTTP method of the request to EOS.
+        path: Path of the endpoint of EOS.
+        body: JSON body of the request.
+
+    Returns:
+        The configuration file, the refusal of EOS, or a 502 if EOS does not answer.
+    """
+    host, port = eos_server()
+    headers = {"Cache-Control": "no-store"}
+    try:
+        export = requests.request(method, f"http://{host}:{port}{path}", json=body, timeout=10)
+        if not export.ok:
+            return Response(
+                export.json()["detail"],
+                status_code=export.status_code,
+                media_type="text/plain",
+                headers=headers,
+            )
+    except (requests.RequestException, KeyError):
+        return Response(
+            tr("Could not load the configuration."), status_code=502, media_type="text/plain"
+        )
+    headers["Content-Disposition"] = export.headers.get(
+        "Content-Disposition", 'attachment; filename="eos_config.json"'
+    )
+    return Response(export.content, media_type="application/json", headers=headers)
+
+
+@app.get("/eosdash/admin/config/export")
+def get_eosdash_config_export() -> Response:
+    """Serve the configuration of EOS with masked secrets as a download."""
+    return config_download("GET", "/v1/config/export")
+
+
+@app.post("/eosdash/admin/config/export")
+def post_eosdash_config_export(data: dict) -> Response:
+    """Serve the full backup of the configuration as a download.
+
+    Args:
+        data: The form: ``backup_password`` encrypts the backup, ``backup_password_repeat`` is the
+            same password again.
+
+    Returns:
+        The backup, or a 400 if the passwords are not the same. See also `config_download`.
+    """
+    password = data.get("backup_password") or ""
+    if password != (data.get("backup_password_repeat") or ""):
+        return Response(
+            tr("The passwords are not the same."), status_code=400, media_type="text/plain"
+        )
+    if not password:
+        return config_download("GET", "/v1/config/export/secrets")
+    return config_download("POST", "/v1/config/export/secrets", {"password": password})
 
 
 @app.post("/eosdash/admin")

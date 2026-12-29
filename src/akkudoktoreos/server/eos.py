@@ -41,7 +41,7 @@ from fastapi.responses import (
     Response,
 )
 from loguru import logger
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, SecretStr, TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError
 
 from akkudoktoreos.config.config import (
@@ -51,6 +51,12 @@ from akkudoktoreos.config.config import (
     configuration_change,
 )
 from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.configencrypt import (
+    PASSWORD_MIN_LENGTH,
+    decrypt_config,
+    encrypt_config,
+    is_encrypted,
+)
 from akkudoktoreos.config.readiness import ConfigReadiness, config_readiness
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
 from akkudoktoreos.core.coreabc import (
@@ -152,6 +158,8 @@ from akkudoktoreos.server.rest.presence import router as presence_router
 from akkudoktoreos.server.rest.profile import router as profile_router
 from akkudoktoreos.server.rest.pvakkuadaptrest import router as pvadaptive_router
 from akkudoktoreos.server.rest.secrets import (
+    EXPORT_SECRETS_ENV,
+    export_secrets_enabled,
     is_masked,
     is_secret_key,
     mask_value,
@@ -1016,6 +1024,173 @@ def fastapi_config_revert_put(
     except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e) from e
     return _config_response()
+
+
+class ConfigRestoreResult(BaseModel):
+    """Result of restoring the configuration from a file."""
+
+    missing_secrets: list[str] = Field(
+        description="Paths of the passwords, tokens and URLs that were masked in the file and have "
+        "no current value, or whose current value belongs to another address than the one in the "
+        "file, e.g. another `host`. They have to be entered again, except those from environment "
+        "variables: they stay in use, also with the other address.",
+        examples=[["adapter/mqtt/password"]],
+    )
+    unknown_settings: list[str] = Field(
+        description="Paths in the file that are no settings of this version of EOS. They were left "
+        "out. Unknown settings within a device are left out, too, but not named.",
+        examples=[["prediction/hourz"]],
+    )
+    unusable_settings: list[str] = Field(
+        description="Paths in the file that this system can not use. They were left out: "
+        "`general/data_folder_path` if the directory can not be created, `server/run_as_user` if "
+        "the user does not exist, the `import_file_path` of a provider if the file does not exist, "
+        "and other ports in the Home Assistant add-on.",
+        examples=[["general/data_folder_path"]],
+    )
+    backup_id: Optional[str] = Field(
+        description="ID of the backup of the configuration before, for `PUT /v1/config/revert`. "
+        "None if it could not be backed up.",
+        examples=["20261227100000"],
+    )
+    saved: bool = Field(
+        description="False if a restart loses the restored configuration, unless it is saved with "
+        "`PUT /v1/config/file`: `general.config_save_mode` is `MANUAL`, or the configuration file "
+        "can not be written.",
+        examples=[True],
+    )
+
+
+class ConfigEncryptRequest(BaseModel):
+    """Password for an encrypted backup of the configuration."""
+
+    password: SecretStr = Field(
+        min_length=PASSWORD_MIN_LENGTH,
+        description="Password to encrypt the backup with. EOS does not keep it: without it, the "
+        "backup can not be restored.",
+        examples=["correct horse battery staple"],
+    )
+
+
+def _config_export_response(with_secrets: bool, password: Optional[str] = None) -> Response:
+    """The content of the configuration file for the current configuration, as a download.
+
+    Args:
+        with_secrets: Include the secrets instead of masking them.
+        password: Encrypt the content with this password.
+
+    Raises:
+        EOSProblem: 403 if the export of secrets is off, 409 if the configuration can not be saved
+            either.
+    """
+    if with_secrets and not export_secrets_enabled():
+        raise EOSProblem(
+            status=403,
+            title="Export of secrets switched off",
+            detail=(
+                "It is off by default. In the Home Assistant add-on, use a backup of Home "
+                "Assistant instead: it holds the configuration with its secrets."
+                if is_home_assistant_addon()
+                else f"It is off by default. {EXPORT_SECRETS_ENV}=true in the environment of EOS "
+                "switches it on: everyone who can reach EOS can then download the secrets."
+            ),
+        )
+    config = get_config()
+    if (reason := config.planning_block()) is not None:
+        raise EOSProblem(status=409, title="Configuration not exported", detail=reason)
+    content = config.to_config_json()
+    if not with_secrets:
+        content = json.dumps(
+            redact(json.loads(content), shared=True), indent=4, sort_keys=True, ensure_ascii=False
+        )
+    kind = "with-passwords_" if with_secrets else ""
+    if password is not None:
+        content = encrypt_config(content, password)
+        kind = "encrypted_"
+    filename = f"eos_config_{kind}{to_datetime(as_string='YYYYMMDDHHmmss')}.json"
+    return Response(
+        content,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/v1/config/export", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_get() -> Response:
+    """Download the current configuration with passwords and tokens masked as ``***``.
+
+    ``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and
+    entity IDs: read it before publishing it. It has the content of the EOS configuration file,
+    without default values and without values that only come from the environment or the command
+    line.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=False)
+
+
+@app.get("/v1/config/export/secrets", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_secrets_get() -> Response:
+    """Download a full backup of the current configuration, with readable passwords and tokens.
+
+    Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403
+    unless the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``true``.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=True)
+
+
+@app.post("/v1/config/export/secrets", tags=["config"], response_class=Response)
+def fastapi_config_export_secrets_post(request: ConfigEncryptRequest) -> Response:
+    """Download a full backup of the current configuration, encrypted with a password.
+
+    Like ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not
+    the endpoint: who requests the backup chooses the password. The answer is therefore 403 under the
+    same condition.
+
+    Returns:
+        backup: The encrypted configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=True, password=request.password.get_secret_value())
+
+
+@app.put("/v1/config/restore", tags=["config"], response_model=ConfigRestoreResult)
+def fastapi_config_restore_put(
+    data: Annotated[
+        dict[str, Any], Body(description="Content of an exported configuration or its file.")
+    ],
+) -> ConfigRestoreResult:
+    """Replace the configuration by the one of an exported file.
+
+    Settings the file does not hold get their default, and devices it does not hold are removed.
+    Values that only come from the environment stay. A file of an older EOS version is migrated. A
+    masked password or token keeps its current value. The configuration before is kept as a backup
+    for ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,
+    and a copy of it is kept.
+
+    For an encrypted backup, add its password to the content of the file as the field ``password``.
+
+    The answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or
+    an invalid value. The configuration then stays as it is.
+
+    Returns:
+        result (ConfigRestoreResult): The values that have to be entered again, and the backup.
+    """
+    try:
+        if is_encrypted(data):
+            data = decrypt_config(data, str(data.get("password") or ""))
+        result = get_config().restore_settings(data)
+    except RecursionError as e:
+        raise _config_update_error(ValueError("The data is nested too deeply.")) from e
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
+    return ConfigRestoreResult(**result._asdict())
 
 
 @app.put("/v1/config/file", tags=["config"], response_model=ConfigEOS)
