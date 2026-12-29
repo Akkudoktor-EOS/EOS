@@ -2773,7 +2773,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             )
 
     def log_unknown_environment(self, names: list[str]) -> None:
-        """Warn about environment variables that are no setting, e.g. because of a typing error.
+        """Warn about environment variables that are no current setting, e.g. a typing error.
 
         Args:
             names (list[str]): Names of environment variables, e.g. from secret files.
@@ -2783,7 +2783,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             try:
                 self._validate_path_structure(path)
             except (IndexError, KeyError, TypeError, ValueError):
-                logger.warning(f"{name} is no setting of EOS and has no effect. Check the name.")
+                logger.warning(f"{name} is not a current setting of EOS. Check the name.")
 
     @classmethod
     @_one_at_a_time

@@ -118,7 +118,7 @@ def test_unknown_setting_is_reported(config_eos: ConfigEOS, log: list[str]) -> N
 
     config_eos.log_unknown_environment(names)
 
-    warnings = [message for message in log if "is no setting" in message]
+    warnings = [message for message in log if "is not a current setting" in message]
     assert len(warnings) == 1 and "TIBBR" in warnings[0]
 
 
