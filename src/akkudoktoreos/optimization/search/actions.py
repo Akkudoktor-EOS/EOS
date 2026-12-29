@@ -726,8 +726,8 @@ def battery_actions(
             if rank >= 0:
                 limiting = discharge_levels[rank] * guaranteed_ac_wh <= need_wh
                 valid[:, index] = (need_wh > 0.0) & (limiting | (rank == len(discharge_levels) - 1))
-    if discharge_levels and not can_hold and not pv_switchable:
-        # The only action that is possible at every state of charge: it has to stay a choice
+    if discharge_levels and not can_hold:
+        # The only action that stores PV surplus without grid charging: it has to stay a choice
         # where the battery is empty or the house needs nothing.
         valid[:, discharge_rank.index(len(discharge_levels) - 1)] = MANDATORY
     for index, is_export in enumerate(export_row):

@@ -96,6 +96,7 @@ from akkudoktoreos.config.configabc import (
     ConfigScope,
     SettingsBaseModel,
     ValueTimeWindowSequence,
+    is_partial_update,
     to_site_datetime,
 )
 from akkudoktoreos.devices.devicesabc import validate_soc_value_steps
@@ -1645,12 +1646,14 @@ class BatteriesCommonSettings(DevicesBaseSettings):
         modes = self.supported_operation_modes
         if modes is None or len(modes) == len(get_args(PlannedBatteryMode)):
             return self
+        if is_partial_update():  # the merged configuration is checked again
+            return self
         if "IDLE" in modes and not self.pv_charge_switchable:
             raise ValueError(
                 "supported_operation_modes contains IDLE, which needs pv_charge_switchable = true. "
                 "Set it or remove IDLE."
             )
-        reserves = [self.reserve_soc_percentage]
+        reserves: list[Optional[float]] = [self.reserve_soc_percentage]
         if self.reserve_soc_time_windows is not None:
             reserves += [window.value for window in self.reserve_soc_time_windows.windows]
         # A reserve at the minimum state of charge keeps nothing back.

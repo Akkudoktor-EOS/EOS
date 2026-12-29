@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from test_ohmrakel42ems import ems_world  # noqa: F401  (registers the fixture)
 from test_ohmrakel42ems import SIMPLE_DEVICES, SIMPLE_SOC, configure, request_for
@@ -46,6 +47,7 @@ from akkudoktoreos.optimization.solution import (
     battery_instruction_modes,
     battery_operation,
 )
+from akkudoktoreos.server.eos import app
 from akkudoktoreos.utils.datetimeutil import to_datetime
 
 ALL_MODES = ["IDLE", "SELF_CONSUMPTION", "NON_EXPORT", "FORCED_CHARGE", "GRID_SUPPORT_EXPORT"]
@@ -142,6 +144,22 @@ class TestSetting:
         assert battery_settings(["SELF_CONSUMPTION"], **at_minimum).reserve_soc_percentage == 40
 
 
+    def test_a_partial_update_is_checked_with_the_stored_settings(
+        self, config_eos: ConfigEOS
+    ) -> None:
+        client = TestClient(app)
+        path = "/v1/config/devices/batteries"
+        update = {"supported_operation_modes": ["IDLE", "SELF_CONSUMPTION"]}
+        body = {"devices": {"batteries": {"b": update}}}
+        assert client.put(path, json={"b": {}}).status_code == 200
+        refused = client.put("/v1/config", json=body)
+        assert refused.status_code == 400
+        assert "pv_charge_switchable" in refused.text
+        assert client.put(path, json={"b": {"pv_charge_switchable": True}}).status_code == 200
+        assert client.put("/v1/config", json=body).status_code == 200
+        assert client.put(f"{path}/b/pv_charge_switchable", json=False).status_code >= 400
+
+
 class TestSearch:
     @pytest.mark.parametrize(
         ("modes", "expected"),
@@ -161,6 +179,27 @@ class TestSearch:
         found = DeviceSearch(problem, Objective(problem), None, settings).solve()
         assert not found.violations
         assert modes_of(found.plan) == expected
+
+    @pytest.mark.parametrize("batteries", [1, 2])
+    def test_pv_is_stored_and_kept_for_the_high_price_without_non_export(
+        self, batteries: int
+    ) -> None:
+        """Self-consumption stores the PV surplus, also with an empty battery and no load."""
+        problem = home(
+            [0.0, 250.0, 500.0], [2e-4, 2e-4, 6e-4], pv_wh=[500.0, 0.0, 0.0], initial_soc_pct=0.0
+        )
+        if batteries == 2:
+            problem = replace(
+                problem,
+                batteries=(*problem.batteries, replace(problem.batteries[0], capacity_wh=1.0)),
+                inverters=(
+                    *problem.inverters,
+                    InverterParams(max_power_w=5000.0, battery_index=1),
+                ),
+            )
+        settings = search_settings(["IDLE", "SELF_CONSUMPTION"])
+        found = DeviceSearch(problem, Objective(problem), None, settings).solve()
+        assert modes_of(found.plan) == ["SELF_CONSUMPTION", "IDLE", "SELF_CONSUMPTION"]
 
     def test_all_modes_give_the_same_actions_as_no_list(self) -> None:
         problem = home([250.0, 0.0], [2e-4, 4e-4], charge_rates=(0.0, 1.0))

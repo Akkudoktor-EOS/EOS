@@ -520,6 +520,8 @@ control:
 - At least one of `IDLE`, `SELF_CONSUMPTION` and `NON_EXPORT` is required. The other modes are not
   possible with a full or an empty battery.
 - With only `SELF_CONSUMPTION` the battery runs on its own and the plan follows it.
+- With `SELF_CONSUMPTION` and `FORCED_CHARGE` alone a full battery cannot be held for later: the plan
+  does not charge a full battery from the grid only to keep it from discharging.
 - With `adapter_supports_peak_shaving` a reserve (`reserve_mode` `window`) holds the battery where
   it limits the discharge. A battery with `SELF_CONSUMPTION` in its list then also needs
   `NON_EXPORT`, and `IDLE` with `adapter_supports_pv_charge_limit`.
