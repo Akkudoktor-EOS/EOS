@@ -369,9 +369,23 @@ async def test_an_unknown_soc_starts_at_zero_percent(
     assert run_planning(task).solution.warnings == list(task.warnings)
     fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(seconds=60), 0.5)]
     assert (await resolve_task(config_eos, devices, {"bat1": 33})).warnings == ()
+    # Just above the limit, the age is rounded up: it never reads as "900 s old, limit 900 s".
+    fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(microseconds=900400000), 0.61)]
+    task = await resolve_task(config_eos, devices, {"bat1": 33})
+    assert "901 s old" in task.warnings[0].message
+    # Exactly at the limit the value still counts, and so do an empty and a full battery.
+    for factor in (0.0, 1.0):
+        fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(seconds=900), factor)]
+        task = await resolve_task(config_eos, devices, {"bat1": 33})
+        assert task.problem.batteries[1].initial_soc_pct == 100 * factor
+        assert task.warnings == ()
     # The age is also named with a limit of a day, which a migrated GENETIC0 configuration has.
     day = {"optimization": {"measurement_max_age_seconds": 86400}}
-    for age_seconds, cause in ((86500, "86500 s old"), (180000, "no measurement in the last")):
+    for age_seconds, cause in (
+        (86500, "86500 s old"),
+        (172800, "172800 s old"),
+        (172801, "no measurement in the last 172800 s"),
+    ):
         history = [(now.subtract(seconds=age_seconds), 0.61)]
         fake_measurement.histories["bat2-soc-factor"] = history
         task = await resolve_task(config_eos, devices, {"bat1": 33}, extra=day)
