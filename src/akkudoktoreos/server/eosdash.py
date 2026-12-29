@@ -328,6 +328,11 @@ hdrs = (
     # Home Assistant answers with "Referrer-Policy: no-referrer". The browser would then send the
     # language form with the origin "null" instead of the own address.
     Meta(name="referrer", content="same-origin"),
+    # htmx saves the whole page into the session storage before each search on the Config page.
+    # That page has up to about 1.3 million characters, and the storage holds about 5 million.
+    # So the default of 10 pages does not fit, and htmx reports `htmx:historyCacheError`.
+    # 2 pages need about 2.5 million characters.
+    Meta(name="htmx-config", content='{"historyCacheSize": 2}'),
     # htmx shows no error answers. Without a message, all buttons would just do nothing.
     Script("""
     document.addEventListener("htmx:responseError", (evt) => {
