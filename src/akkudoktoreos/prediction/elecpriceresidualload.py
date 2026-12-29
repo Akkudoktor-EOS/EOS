@@ -19,7 +19,7 @@ import datetime as dt
 import json
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, override
 
 import numpy as np
 import pandas as pd
@@ -55,10 +55,12 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
     """Published day-ahead prices with a weather-driven residual-load forecast."""
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the residual-load provider."""
         return "ElecPriceResidualLoad"
 
+    @override
     def _request_forecast(
         self, start_date: Optional[str] = None, *, force_update: Optional[bool] = False
     ) -> EnergyChartsElecPrice:
@@ -179,6 +181,7 @@ class ElecPriceResidualLoad(ElecPriceSMARD):
         return None
 
     # ------------------------------------------------------------------ update
+    @override
     async def _update_data(self, force_update: Optional[bool] = False) -> None:
         """Base update (SMARD + ETS), then replace the ETS slots of the model days by the model prices."""
         self._retire_incompatible_uncertainty()

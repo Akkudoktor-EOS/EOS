@@ -3,7 +3,7 @@
 import asyncio
 import threading
 import time
-from typing import Any, Callable, NamedTuple, Optional, Union
+from typing import Any, Callable, NamedTuple, Optional, Union, override
 
 import requests
 from loguru import logger
@@ -372,6 +372,7 @@ class HomeAssistantAdapter(AdapterProvider):
     _entity_ids_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the adapter provider."""
         return "HomeAssistant"
@@ -769,6 +770,7 @@ class HomeAssistantAdapter(AdapterProvider):
         except ValueError as e:
             raise ValueError(f"Entity '{entity_id}': {e}") from e
 
+    @override
     async def _update_data(self) -> None:
         stage = self.ems.stage()
         try:
