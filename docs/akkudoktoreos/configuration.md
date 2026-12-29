@@ -194,8 +194,8 @@ EOS recognizes the following special environment variables (case sensitive):
 
 Every `configuration key`, e.g. a token or a password, can also be provided by a file. The file is
 in the directory `/run/secrets`, or in the one set by `EOS_SECRETS_DIR`, and has the name of the
-environment variable, e.g. `EOS_ELECPRICE__TIBBER__ACCESS_TOKEN`. It holds only the value;
-spaces and line breaks around it are removed. EOS ignores a secret with more than one line, and other
+environment variable, e.g. `EOS_ELECPRICE__TIBBER__ACCESS_TOKEN`. It holds only the value; spaces
+and line breaks around it are removed. EOS ignores a secret with more than one line, and other
 files in the directory.
 
 This is where Docker provides secrets. With Docker Compose:
@@ -215,10 +215,10 @@ variables: they have the same priority and are not saved to the `EOS configurati
 overrides the environment variable with the same name. Restart the container after changing a file.
 The files may be readable by root only if EOS is started as root, as in the Docker image.
 
-If the `EOS configuration file` still holds a value for a secret that is provided this way, EOS logs
-a warning with the name of the setting at the start. To remove the value, enter `""` (two
-quotes) for the setting in EOSdash, save the configuration and restart EOS. Copies and backups made before still
-hold it: replace the token at its provider to be safe.
+If the `EOS configuration file` still holds a value for a secret that is provided this way, EOS
+logs a warning with the name of the setting at the start. To remove the value, enter `""` (two
+quotes) for the setting in EOSdash, save the configuration and restart EOS. Copies and backups made
+before still hold it: replace the token at its provider to be safe.
 
 In the Home Assistant add-on, use the [add-on option `env`](#addon-secrets) instead.
 
@@ -242,7 +242,7 @@ env:
   setting works, but use the option for secrets: Home Assistant treats each value as a password. It
   can report a simple one, e.g. `true`, as insecure and suggest to stop the add-on.
 - `value` is the value in quotes, or a reference to an entry in the `secrets.yaml` of Home
-  Assistant, e.g. `tibber_token: "your token"`.
+  Assistant, e.g. `tibber_token: "your token"`. Spaces around it are removed.
 - Restart the add-on after a change.
 
 A value set in EOSdash has priority over the option until the next restart, and is saved to

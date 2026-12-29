@@ -785,12 +785,7 @@ class TestHomeAssistantConfigEntityIds:
             ("pvforecast/planes/0/peakpower", "5.5", "kWp", 5.5),
             ("pvforecast/adaptive/nominal_total_peakpower_kw", "9900", "Wp", 9.9),
             ("load/loadakkudoktor/loadakkudoktor_year_energy_kwh", "5.5", "MWh", 5500),
-            (
-                "devices/heat_sources/pump/heat_pump/defrost/frost_energy_per_defrost_kwh",
-                "83",
-                "Wh",
-                0.083,
-            ),
+            ("devices/heat_sources/pump/heat_pump/defrost/frost_energy_per_defrost_kwh", "83", "Wh", 0.083),
             ("pvforecast/adaptive/calibration_prior_kwh", "4000", "Wh", 4),
             (f"{BATTERY}/levelized_cost_of_storage_amt_kwh", "5", "Wh", 5),
         ],
