@@ -69,12 +69,26 @@ ARM_SETTLE = """() => {
 }"""
 SETTLED = "() => window.eosdashSettled === true"
 # htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
+# Its ``cacheMiss`` is true when htmx loaded that page from the server, because its history
+# cache no longer had the page.
 ARM_RESTORE = """() => {
     window.eosdashRestored = false
-    document.body.addEventListener(
-        'htmx:historyRestore', () => { window.eosdashRestored = true }, { once: true })
+    window.eosdashCacheMiss = false
+    document.body.addEventListener('htmx:historyRestore', event => {
+        window.eosdashRestored = true
+        window.eosdashCacheMiss = event.detail.cacheMiss === true
+    }, { once: true })
 }"""
 RESTORED = "() => window.eosdashRestored === true"
+CACHE_MISS = "() => window.eosdashCacheMiss === true"
+# The pages that htmx keeps in the session storage for **Back** and **Forward**.
+HISTORY_CACHE = "JSON.parse(sessionStorage.getItem('htmx-history-cache') || '[]')"
+# Leave out the page with the given address from the history cache of htmx.
+DROP_CACHED_PAGE = """address => {
+    const cache = JSON.parse(sessionStorage.getItem('htmx-history-cache') || '[]')
+    sessionStorage.setItem(
+        'htmx-history-cache', JSON.stringify(cache.filter(page => page.url !== address)))
+}"""
 # htmx triggers ``htmx:afterOnLoad`` on the element of a request after it processed the answer,
 # also an answer that swaps nothing.
 ARM_ANSWER = """() => {
@@ -117,13 +131,39 @@ class DashPage:
     def tab_paths(self) -> list[str]:
         """Return the paths of the menu tabs."""
         paths: list[str] = self.page.eval_on_selector_all(
-            "button[hx-get^='/eosdash/']", "buttons => buttons.map(b => b.getAttribute('hx-get'))"
+            "ul li button[hx-get^='/eosdash/']",
+            "buttons => buttons.map(b => b.getAttribute('hx-get'))",
         )
         return paths
 
     def page_content(self) -> str:
         """Return the HTML of the page content area."""
         return self.page.inner_html(PAGE_CONTENT_SELECTOR)
+
+    def page_text(self) -> str:
+        """Return the text of the page content area."""
+        return self.page.inner_text(PAGE_CONTENT_SELECTOR)
+
+    def address(self) -> str:
+        """Return the path and the query of the address of the page, without the host."""
+        return self.page.evaluate("() => location.pathname + location.search")
+
+    def history_length(self) -> int:
+        """Return the number of entries in the history of the browser."""
+        return self.page.evaluate("() => history.length")
+
+    def cached_pages(self) -> int:
+        """Return the number of pages that htmx keeps in its history cache."""
+        return self.page.evaluate(f"() => ({HISTORY_CACHE}).length")
+
+    def drop_cached_page(self, address: str) -> None:
+        """Leave out the page with this address from the history cache of htmx.
+
+        htmx saves the current page under the address in the key ``htmx-current-path-for-history``
+        of the session storage before it goes back. That key must stay. Without it htmx saves the
+        current page under the address of the page before, and **Back** shows the current page.
+        """
+        self.page.evaluate(DROP_CACHED_PAGE, address)
 
     def open_tab(self, path: str) -> int:
         """Click a menu tab and wait until its content is swapped in.
@@ -192,15 +232,17 @@ class DashPage:
         action()
         self.page.wait_for_function(ANSWERED)
 
-    def go_back(self) -> None:
-        """Go one page back. Return when htmx put the page of the history into the document.
+    def go_back(self) -> bool:
+        """Go one page back. Return when htmx put the page of the history back.
 
         htmx swaps that page into the body and not into the page content. So ``swap()``
-        does not see it.
+        does not see it. Return True when htmx loaded the page from the server, because its
+        history cache no longer had the page.
         """
         self.page.evaluate(ARM_RESTORE)
         self.page.go_back()
         self.page.wait_for_function(RESTORED)
+        return self.page.evaluate(CACHE_MISS)
 
 
 def wait_for_eosdash(base_url: str) -> None:
@@ -258,6 +300,45 @@ class TestEOSdashInBrowser:
             status = dash.open_tab(path)
             assert status == 200, f"{path}: HTTP {status}"
             assert dash.page_content().strip(), f"{path}: no content rendered"
+        assert dash.errors == []
+
+    def test_tab_addresses_show_the_whole_page(self, dash: DashPage) -> None:
+        """The path of a tab and the address of a search show the menu and the footer.
+
+        A search on the Config page puts its text into the address of the browser. So a reload
+        of the page asks the route of a tab for a page, and not for the content of a swap of
+        htmx. A click on a tab puts the path of the tab into the address and adds no entry to
+        the history of the browser.
+
+        The case needs about 6 seconds. It loads each of the 7 tabs twice, by a click and by
+        its path. It loads the Config page 2 more times.
+        """
+
+        def assert_whole_page() -> None:
+            """The page has the 7 menu tabs, the footer and the content area."""
+            assert len(dash.tab_paths()) == 7
+            assert dash.page.locator("#footer-content").count() == 1
+            assert dash.page.locator(PAGE_CONTENT_SELECTOR).count() == 1
+
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general.latitude"))
+        assert dash.page.locator("#page-content summary").count() == 2
+
+        dash.page.reload(wait_until="networkidle")
+        assert_whole_page()
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
+        assert dash.page.locator("#page-content summary").count() == 2
+
+        for path in dash.tab_paths():
+            entries = dash.history_length()
+            assert dash.open_tab(path) == 200
+            assert urlsplit(dash.address()).path == path
+            assert dash.history_length() == entries
+            text = dash.page_text()
+            dash.page.goto(f"{dash.base_url}{path}", wait_until="networkidle")
+            assert_whole_page()
+            assert dash.page_text() == text, path
         assert dash.errors == []
 
     def test_setup_wizard_stays_on_step_after_config_update(self, dash: DashPage) -> None:
@@ -517,8 +598,9 @@ class TestEOSdashInBrowser:
         htmx triggers ``htmx:afterOnLoad`` also for an answer with the status 500. That answer
         swaps nothing. Before a swap, htmx saves the page for the history of the browser. So the
         text of that search must stay out of the page. Then **Back** brings the text of the search
-        before, with its cards. The case needs more than one second. Each search waits 250 ms after
-        the last key. Each swap needs an answer of EOSdash.
+        before, with its cards. htmx takes that page from its history cache, and not from the
+        server. The case needs more than one second. Each search waits 250 ms after the last key.
+        Each swap needs an answer of EOSdash.
         """
         assert dash.open_tab("/eosdash/configuration") == 200
         dash.page.click(SEARCH_BOX)
@@ -542,13 +624,75 @@ class TestEOSdashInBrowser:
         dash.swap(lambda: dash.page.keyboard.type("itude"))
         assert dash.page.locator(SEARCH_BOX).input_value() == "general.latitude"
         assert dash.page.locator("#page-content summary").count() < general_cards
-        dash.go_back()
+        assert not dash.go_back()
         assert dash.page.locator(SEARCH_BOX).input_value() == "general"
         assert dash.page.locator("#page-content summary").count() == general_cards
         # The browser and htmx write one console error each for the answer with the status 500.
         assert len(dash.errors) == 2
         assert any("status of 500" in error for error in dash.errors)
         assert any("Response Status Error Code 500" in error for error in dash.errors)
+
+    def test_config_search_back_without_a_cached_page_shows_the_whole_page(
+        self, dash: DashPage
+    ) -> None:
+        """**Back** to a page that htmx no longer has in its history cache shows the whole page.
+
+        htmx keeps 2 pages in its history cache. For an older page it sends a request with the
+        header ``HX-History-Restore-Request``. It puts the answer into the whole page. That
+        answer must have the menu and the footer around the content.
+        The case needs about one second. Each search waits 250 ms after the last key, and each
+        swap needs an answer of EOSdash.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        general_cards = dash.page.locator("#page-content summary").count()
+        address = dash.address()
+        dash.swap(lambda: dash.page.keyboard.type(".latitude"))
+        assert dash.page.locator("#page-content summary").count() < general_cards
+
+        dash.drop_cached_page(address)
+        assert dash.go_back()
+
+        assert dash.address() == address
+        assert len(dash.tab_paths()) == 7
+        assert dash.page.locator("#footer-content").count() == 1
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        assert dash.page.locator("#page-content summary").count() == general_cards
+        assert dash.errors == []
+
+    def test_repeated_config_searches_cause_no_history_cache_error(self, dash: DashPage) -> None:
+        """A person clicks **Config**, searches and switches **Configuration (read-only)** 8 times.
+
+        Each click on **Config** shows all cards again. The next search makes htmx save that page
+        into its history cache in the session storage of the browser. That page has about 1
+        million characters, and the storage holds about 5 million. So the head of each page
+        limits the cache of htmx to 2 pages. With the default of 10 pages the storage refuses a
+        write, and htmx reports ``htmx:historyCacheError``.
+        The case needs about 6 seconds. Each of the 8 rounds loads the Config page with all its
+        cards, then waits for a search and for the switch.
+        """
+        read_only = dash.page.locator("#page-content input[type=checkbox][id$='-visible']").first
+        searches = (
+            "general",
+            "latitude",
+            "notify",
+            "zzzz-no-match",
+            "pvforecast",
+            "elecprice",
+            "load",
+            "weather",
+        )
+        sizes: list[int] = []
+        for text in searches:
+            assert dash.open_tab("/eosdash/configuration") == 200
+            dash.page.click(SEARCH_BOX)
+            dash.swap(lambda: dash.page.keyboard.type(text))
+            dash.swap(read_only.uncheck if read_only.is_checked() else read_only.check)
+            sizes.append(dash.cached_pages())
+        assert [error for error in dash.errors if "htmx:historyCacheError" in error] == []
+        assert dash.errors == []
+        assert max(sizes) <= 2
 
     def test_config_search_keeps_keys_typed_during_a_search(self, dash: DashPage) -> None:
         """A person types slowly while the answers of a search come late. Each key stays.

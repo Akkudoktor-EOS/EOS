@@ -11,6 +11,7 @@ import pytest
 import requests
 from bs4 import BeautifulSoup
 from fasthtml.common import to_xml
+from monsterui.franken import Div
 from starlette.testclient import TestClient
 
 from akkudoktoreos.config.config import ConfigEOS
@@ -211,6 +212,89 @@ class TestGetRequests:
         assert client.get("/eosdash/wizard").status_code == 200
         assert client.get("/eosdash/wizard", params={"wizard_language": "en"}).status_code == 200
         assert received == [{}, {"wizard_language": "en"}]
+
+
+class TestTabAddresses:
+    """A route of a menu tab answers its content to a swap of htmx and the whole page to each other.
+
+    A person opens the path of a menu tab in a new browser tab or from a bookmark. A person also
+    reloads the page after a search on the Config page changed the address. htmx asks for the path
+    too when a page is missing in its history cache. Each of these requests must show the menu and
+    the footer.
+    """
+
+    TABS = [
+        ("/eosdash/plan", "Plan"),
+        ("/eosdash/prediction", "Prediction"),
+        ("/eosdash/configuration", "Configuration"),
+        ("/eosdash/profile", "Profile"),
+        ("/eosdash/wizard", "Wizard"),
+        ("/eosdash/admin", "Admin"),
+        ("/eosdash/about", "About"),
+    ]
+    # The headers of a swap of htmx, and of its request for a page that is missing in its cache.
+    SWAP = {"HX-Request": "true"}
+    RESTORE = {"HX-Request": "true", "HX-History-Restore-Request": "true"}
+
+    @classmethod
+    def assert_whole_page(cls, html: str, content: str) -> None:
+        """The document has the menu tabs, the footer and the content in its content area."""
+        page = BeautifulSoup(html, "html.parser")
+        assert page.html is not None
+        assert [area.get_text().strip() for area in page.select("#page-content")] == [content]
+        tabs = page.select("button[hx-get^='/eosdash/']")
+        assert [tab["hx-get"] for tab in tabs] == [tab_path for tab_path, _ in cls.TABS]
+        assert page.select_one("#footer-content") is not None
+
+    @pytest.mark.parametrize(
+        "path, page",
+        [pytest.param(path, page, id=path.removeprefix("/eosdash/")) for path, page in TABS],
+    )
+    def test_a_tab_shows_the_whole_page_to_a_page_load(
+        self, dash: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str, page: str
+    ) -> None:
+        """A swap of htmx gets the content of the tab. Each other request gets the whole page."""
+        content = f"content of {page}"
+        monkeypatch.setattr(dash, page, lambda *args: Div(content))
+
+        swap = BeautifulSoup(client.get(path, headers=self.SWAP).text, "html.parser")
+        assert swap.html is None
+        assert swap.get_text().strip() == content
+
+        for headers in ({}, self.RESTORE):
+            response = client.get(path, headers=headers)
+            self.assert_whole_page(response.text, content)
+
+    def test_a_click_on_a_tab_replaces_the_address(self, client: TestClient) -> None:
+        """Each menu tab has ``hx-replace-url``. A click puts the path of the tab into the address.
+
+        The history of the browser gets no entry for the click. So **Back** leads to the page
+        before the tab. It also does when htmx loads the page of the tab from the server, because
+        its history cache no longer has that page.
+        """
+        page = BeautifulSoup(client.get("/").text, "html.parser")
+        tabs = page.select("button[hx-get^='/eosdash/']")
+        assert [tab["hx-get"] for tab in tabs] == [tab_path for tab_path, _ in self.TABS]
+        assert [tab.get("hx-replace-url") for tab in tabs] == ["true"] * len(self.TABS)
+
+
+class TestHistoryCache:
+    """The history cache of htmx in the session storage of the browser."""
+
+    def test_the_head_limits_the_history_cache_to_2_pages(self, client: TestClient) -> None:
+        """The head of each page limits the history cache of htmx to 2 pages.
+
+        htmx saves the whole page before each search on the Config page. That page has about 1
+        million characters, and the session storage of a browser holds about 5 million. With
+        the default of 10 pages the storage refuses a write, and htmx reports
+        ``htmx:historyCacheError``.
+        """
+        page = BeautifulSoup(client.get("/").text, "html.parser")
+        config = page.select_one("head meta[name='htmx-config']")
+        assert config is not None
+        content = config["content"]
+        assert isinstance(content, str)
+        assert json.loads(content) == {"historyCacheSize": 2}
 
 
 class TestCompression:
