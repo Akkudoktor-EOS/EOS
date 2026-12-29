@@ -54,12 +54,11 @@ maintainable code, testability, and type safety.
 - Before changing code, find its callers and the features that share its state
   (configuration, stored data, REST API, adapters, EOSdash). List the affected
   ones in the task plan, if there is one.
-- Check that they still work as on the base branch, also on error paths and
-  after a restart. If no test covers an affected behavior, run it on both
-  branches and compare. Add a test if a later change could break it unnoticed.
 - Name every intended change of existing behavior in the pull request under
   **Breaking:**. Anything else that worked before and fails now is a bug of the
   change: fix it before the pull request.
+- How to check the affected behavior against the base branch, and the
+  independent reviewer, are in the `bug-review` skill.
 
 ## Skills
 
@@ -68,6 +67,7 @@ Detailed rules live in `ai/skills/`. Load the relevant skill for the task:
 | Skill | Load when |
 |---|---|
 | `ai/skills/application-configuration/SKILL.md` | Config, Pydantic models, defaults |
+| `ai/skills/bug-review/SKILL.md` | Before changing code, and before the self-review or a later push of a code change |
 | `ai/skills/commit-messages/SKILL.md` | Creating/checking commit messages |
 | `ai/skills/energy-domain/SKILL.md` | Optimization, adapters, units/signs |
 | `ai/skills/filename-conventions/SKILL.md` | Creating/renaming files |
@@ -118,14 +118,14 @@ Load these only when the user asks for them by name:
   user and write it to `.scratch/<branch>/plan.md` (the **task plan**, see
   `GLOSSARY.md`). `.scratch/` is ignored by git; never commit it. Keep the plan
   up to date when the user changes the task.
-- Before the self-review of a code change, have an **independent reviewer** look
-  for bugs: a sub-agent with a fresh context that gets the diff and the base
-  branch, not your reasoning. It proves each bug with a failing test or a run.
-  Fix the proven bugs of the change and start a new reviewer, until a round
-  finds none. After three rounds with new bugs, stop and ask the user. If your
-  tool has no sub-agents, review in a new session.
-- Report bugs that also exist on the base branch to the user. Do not fix them in
-  the same pull request.
+- Before the self-review of a code change, run the **bug review** with the
+  `bug-review` skill: an independent reviewer with a fresh context proves bugs
+  with a failing test or a run, you fix them, a new reviewer follows, until a
+  round proves none; after three rounds with new bugs, ask the user. Text-only
+  changes need none if the tests that read the text pass (see the skill), a
+  small fix one round unless that round proves a bug. Report unproven findings
+  and bugs that also exist on the base branch to the user; do not fix the
+  latter in the same pull request.
 - When the task is done, run the **self-review**: the `code-review` skill
   against the base branch (usually `main`). The spec is the GitHub issue the
   commits reference, if any, otherwise the task plan.
@@ -149,8 +149,9 @@ Load these only when the user asks for them by name:
   Base: <base branch or commit>
   Standards: <n> hard, <m> judgement
   Spec: <k> open (source: <#issue | .scratch/<branch>/plan.md | none>)
+  Bug review: <r> rounds, <f> fixed, <u> unproven
 
-  - <one line per open finding or judgement call, and why it was left>
+  - <one line per open finding, judgement call, unproven or pre-existing bug, and why it was left>
 
   Assisted-by: <tool> (<model id>)
   ```
@@ -159,10 +160,11 @@ Load these only when the user asks for them by name:
   `Generated with [Claude Code](https://claude.com/claude-code)`.
 
 - The self-review runs once at the end of the task, not before every commit.
-  Before every push (e.g. of fixes after review feedback), rerun the
-  self-review and rewrite the section in `.scratch/<branch>/pr.md`; never
-  just edit the SHA. The `Reviewed:` SHA must be the head of the pull
-  request. The pull request body is replaced right after the push.
+  Before every push (e.g. of fixes after review feedback), run a bug review
+  round for new commits that change code, rerun the self-review and rewrite
+  the section in `.scratch/<branch>/pr.md`; never just edit the SHA. The
+  `Reviewed:` SHA must be the head of the pull request. The pull request body
+  is replaced right after the push.
 
 ## Agent skills
 
@@ -190,6 +192,7 @@ Before considering a change complete:
 - [ ] Configuration and documentation updated when necessary.
 - [ ] A change that users notice has a changelog fragment in `changelog.d/`.
 - [ ] No unrelated changes or unnecessary exceptions introduced.
-- [ ] For code changes: the last round of the independent reviewer found no bugs.
+- [ ] For code changes: the last bug review round proved no bug of the change,
+      unproven findings are reported.
 - [ ] Self-review done, hard violations fixed, judgement calls reported.
 - [ ] `.scratch/<branch>/pr.md` holds an up-to-date `## Self-review` section.
