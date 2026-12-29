@@ -115,6 +115,7 @@ def test_empty_value_removes_the_secret_from_the_file(
 
 def test_unknown_setting_is_reported(config_eos: ConfigEOS, log: list[str]) -> None:
     names = [TOKEN_ENV, TOKEN_ENV.replace("TIBBER", "TIBBR"), "EOS_DEVICES__BATTERIES__B1__NAME"]
+    names.append("EOS_SERVER__EOSDASH_SESSKEY")
 
     config_eos.log_unknown_environment(names)
 

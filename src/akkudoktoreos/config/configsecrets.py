@@ -24,6 +24,9 @@ ADDON_OPTIONS_FILE = Path("/data/options.json")
 # Only settings (EOS_<group>__<name>), not e.g. EOS_DATA_DIR. Same pattern as in config.yaml.
 SETTING_NAME = re.compile(r"EOS_[A-Z0-9_]+__[A-Z0-9_]+")
 
+# Named like a setting, but EOSdash reads it from the environment only.
+ENVIRONMENT_ONLY = frozenset({"EOS_SERVER__EOSDASH_SESSKEY"})
+
 
 def _set_environment(name: str, value: str, origin: str) -> None:
     """Set the environment variable of a setting. The value is never logged.

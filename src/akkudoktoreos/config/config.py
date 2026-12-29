@@ -68,7 +68,7 @@ from akkudoktoreos.config.configmigrate import (
     unknown_settings,
     write_config_file,
 )
-from akkudoktoreos.config.configsecrets import overridden_secrets
+from akkudoktoreos.config.configsecrets import ENVIRONMENT_ONLY, overridden_secrets
 from akkudoktoreos.config.readiness import is_unused_example
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
 from akkudoktoreos.core.coreabc import SingletonMixin
@@ -2779,6 +2779,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             names (list[str]): Names of environment variables, e.g. from secret files.
         """
         for name in names:
+            if name in ENVIRONMENT_ONLY:
+                continue
             path = name.removeprefix("EOS_").lower().replace("__", "/")
             try:
                 self._validate_path_structure(path)
