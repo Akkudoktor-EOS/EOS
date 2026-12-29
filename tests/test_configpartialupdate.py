@@ -569,6 +569,48 @@ class TestAsBefore:
         config_eos.merge_settings_from_dict({"prediction": {"hours": 41}})
         assert config_eos.prediction.hours == 41
 
+    @pytest.mark.parametrize("item", [True, False])
+    def test_a_heat_source_zone_change_keeps_references_valid(self, item: bool, file: Path) -> None:
+        config = get_config(init=True)
+        config.merge_settings_from_dict(
+            {**CONTEXT["devices/heat_sources"], **nested("devices/heat_sources/hp1", SOURCE)}
+        )
+        path = "devices/heat_sources/hp1/zone_ids"
+        request_path = f"{path}/0" if item else path
+        client = TestClient(app)
+        valid = client.put(f"/v1/config/{request_path}", json="second" if item else ["second"])
+        assert valid.status_code == 200, valid.text
+
+        rejected = client.put(f"/v1/config/{request_path}", json="missing" if item else ["missing"])
+        assert rejected.status_code == 400
+        assert "unknown thermal zones" in rejected.json()["detail"]
+        assert config.get_nested_value(path) == ["second"]
+
+        config.to_config_file()
+        saved = json.loads(file.read_text("utf-8"))
+        assert saved["devices"]["heat_sources"]["hp1"]["zone_ids"] == ["second"]
+        config.reset_settings()
+        assert config.get_nested_value(path) == ["second"]
+
+    def test_a_zone_list_change_preserves_an_existing_staged_reference(self, file: Path) -> None:
+        config = get_config(init=True)
+        config.merge_settings_from_dict(CONTEXT["devices/heat_sources"])
+        group = "devices/heat_sources"
+        path = f"{group}/hp1/zone_ids"
+        client = TestClient(app)
+
+        staged = client.put(f"/v1/config/{group}", json={"hp1": {**SOURCE, "zone_ids": ["later"]}})
+        assert staged.status_code == 200, staged.text
+
+        accepted = client.put(f"/v1/config/{path}", json=["later", "living"])
+        assert accepted.status_code == 200, accepted.text
+        assert config.get_nested_value(path) == ["later", "living"]
+
+        rejected = client.put(f"/v1/config/{path}", json=["later", "missing"])
+        assert rejected.status_code == 400
+        assert "unknown thermal zones: ['missing']" in rejected.json()["detail"]
+        assert config.get_nested_value(path) == ["later", "living"]
+
     def test_reset_drops_the_runtime_settings(self, file: Path) -> None:
         data = {"general": {"version": __version__}, "devices": {"batteries": {"dev": BATTERY}}}
         file.write_text(json.dumps(data), encoding="utf-8")

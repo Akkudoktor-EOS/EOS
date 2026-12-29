@@ -2049,11 +2049,28 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         Raises:
             ValueError: If the value is not valid; its section is restored.
         """
-        section = path.strip("/").split("/")[0]
+        keys = path.strip("/").split("/")
+        section = keys[0]
         previous = deepcopy(self.__dict__.get(section))
         try:
             super().set_nested_value(path, value)
             _refuse_non_finite({section: self.__dict__.get(section)}, {section: previous})
+            if keys[:2] == ["devices", "heat_sources"] and keys[3:4] == ["zone_ids"]:
+                source_id = keys[2]
+                source = self.devices.heat_sources[source_id]
+                old_source = (
+                    previous.heat_sources.get(source_id)
+                    if isinstance(previous, DevicesCommonSettings)
+                    else None
+                )
+                old_zone_ids = old_source.zone_ids if old_source is not None else []
+                # Staged sources can already refer to a zone that will be added later.
+                unknown = set(source.zone_ids).difference(self.thermal.zones, old_zone_ids)
+                if unknown:
+                    raise ValueError(
+                        f"Heat source {source_id!r} references unknown thermal zones: "
+                        f"{sorted(unknown)}"
+                    )
         except Exception:
             # A check of several fields refuses a value that is already set. Restore only its
             # section: some settings are in none of the sources, e.g. those of adapters.
