@@ -59,6 +59,7 @@ restart.
   # cp tests/test_bugreview<n>.py "$HOME/.cache/eos-base/tests/"
   (
     cd "$HOME/.cache/eos-base" &&
+    unset EOS_DATA_DIR &&  # it would win over EOS_DIR
     export UV_PROJECT_ENVIRONMENT="$HOME/.cache/eos-venv-base" \
       EOS_DIR="$HOME/.cache/eos-data-base" EOS_CONFIG_DIR="$HOME/.cache/eos-data-base" &&
     rm -rf "$EOS_DIR" && mkdir -p "$EOS_DIR" &&
@@ -80,13 +81,15 @@ restart.
   the variables away from your other commands. Without an `EOS.config.json` in `EOS_DIR`, EOS uses,
   migrates and saves the developer's own configuration, with its data folder. With one, the test
   suite fails. Run the same command in the workspace, with your usual environment and another
-  `EOS_DIR` and `EOS_CONFIG_DIR`, prepared the same way. Start EOS servers one after the other:
-  both use the same ports. Never point the base branch at the workspace data or the workspace
-  `.venv`.
+  `EOS_DIR` and `EOS_CONFIG_DIR`, prepared the same way, and without `EOS_DATA_DIR`. Start EOS
+  servers one after the other: both use the same ports. Never point the base branch at the workspace
+  data or the workspace `.venv`.
 - A new test, such as `tests/test_bugreview<n>.py`, does not exist in the base worktree: copy it as
   the comment in the snippet shows. A bug is pre-existing only if the test runs on the base commit
   and fails there with the same error. `file or directory not found`, `no tests ran`, a failed
-  import or a failed `uv sync` proves nothing.
+  import or a failed `uv sync` proves nothing. Behavior that the change is meant to add or to fix is
+  never pre-existing: if it fails, that is a bug of the change, also if the base commit fails the
+  same way.
 - Real devices are out of reach: use the adapter's mocks. What cannot be run is reported as
   unproven (see below), not assumed to work.
 - Add a test only if no test covers the behavior and a later change could break it unnoticed.
@@ -179,8 +182,10 @@ unproven finding to the user and list it in the self-review. Round 2 reports `no
 
 ### Error: `fatal: '.../eos-base' already exists`
 
-- **Cause:** an aborted earlier run left the worktree behind.
-- **Solution:** `git worktree remove --force "$HOME/.cache/eos-base"`, then `git worktree prune`.
+- **Cause:** another comparison is still running, also one of another clone, or an aborted run left
+  the worktree behind.
+- **Solution:** wait for a running comparison, never delete its worktree. If none is running:
+  `rm -rf "$HOME/.cache/eos-base"`, then `git worktree prune`.
 
 ### Error: `failed to delete '.git/worktrees/eos-base': Permission denied`
 
