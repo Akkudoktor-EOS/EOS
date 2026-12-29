@@ -1080,8 +1080,11 @@ def _with_rejected_values(
 
 
 # Settings that mean something else when they are empty than when they are missing.
-# Battery rates: an empty list controls the plan.
-_MEANINGFUL_EMPTY_LISTS = frozenset({"discharge_rates", "grid_export_rates"})
+# Battery rates: an empty list controls the plan. Trusted hosts and frame ancestors: an empty list
+# allows only the own ones, a missing one allows all.
+_MEANINGFUL_EMPTY_LISTS = frozenset(
+    {"discharge_rates", "grid_export_rates", "trusted_hosts", "frame_ancestors"}
+)
 # Time windows: an empty sequence never allows a run, a missing one always does. Without its
 # default, the empty list of windows, the sequence is an empty dictionary.
 _MEANINGFUL_EMPTY_WINDOWS = frozenset(
