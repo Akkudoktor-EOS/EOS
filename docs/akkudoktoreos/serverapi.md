@@ -118,6 +118,9 @@ empty list `[]` allows only these. The internal address of the Home Assistant ad
 a Docker service name is not. The port and upper or lower case do not matter, wildcards are not supported.
 Restart EOSdash after a change.
 
+Enter names with umlauts or other special characters in the form browsers send, also in the public URLs:
+`xn--mller-kva.example` for `müller.example`.
+
 List every name that is used to reach EOS or EOSdash:
 
 - Home Assistant Ingress: all names you open Home Assistant with, also the one for access from outside.
@@ -129,6 +132,16 @@ List every name that is used to reach EOS or EOSdash:
 
 If a wrong list locks you out, open EOSdash, or Home Assistant for Ingress, by its IP address and correct
 the list. You can also set `EOS_SERVER__TRUSTED_HOSTS`, which takes precedence over the configuration file.
+
+Check the list after a change:
+
+- If an entry in the configuration file is not a host name, for example `http://eos.lan`, there is no check
+  after the next start, and only the log says so. EOS then runs with the default configuration and does
+  not plan until the file is corrected. In a file of an older version, it leaves out only this setting.
+- In `EOS_SERVER__TRUSTED_HOSTS`, the value has to be a list with brackets and quotes. With `eos.lan` instead
+  of `["eos.lan"]`, EOS does not start.
+- If you restore the configuration from a file that does not hold `server.trusted_hosts`, there is no check
+  any more, unless `EOS_SERVER__TRUSTED_HOSTS` is set. The same applies to `server.frame_ancestors`.
 
 (server-api-addon-port)=
 

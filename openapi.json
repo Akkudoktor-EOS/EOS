@@ -15079,7 +15079,7 @@
               }
             ],
             "title": "Solution Keys",
-            "description": "Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys of the solution are published (except 'date_time').",
+            "description": "Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys of the solution are published (except 'date_time'). An empty list publishes none.",
             "examples": [
               [
                 "costs_amt",
@@ -15100,7 +15100,7 @@
               }
             ],
             "title": "Device Ids",
-            "description": "Device (resource) IDs whose instructions are published. If unset, the instructions of all devices are published.",
+            "description": "Device (resource) IDs whose instructions are published. If unset, the instructions of all devices are published. An empty list publishes none.",
             "examples": [
               [
                 "battery1",

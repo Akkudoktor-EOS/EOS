@@ -13,6 +13,7 @@ from akkudoktoreos.adapter.homeassistant import (
     convert_to_expected_unit,
 )
 from akkudoktoreos.adapter.mqtt import MQTTAdapter
+from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.core.ems import EnergyManagementStage
 
 
@@ -50,10 +51,15 @@ class TestHomeAssistantAddon:
         data = PurePosixPath("/data/addons/data/a0d7b954_eos")
         excluded = {
             folder
-            for folder in ("cache", "config", "db", "output")
+            for folder in ("cache", "config", "db", "options.json", "output")
             if any((data / folder).match(pattern) for pattern in cfg["backup_exclude"])
         }
-        assert excluded == {"cache"}
+        # The Supervisor writes options.json at every start, with the resolved secrets.
+        assert excluded == {"cache", "options.json"}
+
+        assert cfg["options"] == {"env": []}
+        entry = cfg["schema"]["env"][0]
+        assert entry == {"name": f"match(^{SETTING_NAME.pattern}$)", "value": "password"}
 
         print("✓ config.yaml valid:")
         print(f"  Name: {cfg['name']}")
@@ -800,6 +806,7 @@ class TestHomeAssistantConfigEntityIds:
     @pytest.mark.asyncio
     async def test_does_not_convert_on_state(self, config) -> None:
         key = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
+        config.set_nested_value(f"{self.BATTERY}/min_charge_power_w", 1.0)  # not above the 1 W of "on"
         await self._sync(config, {key: "sensor.value"}, {"sensor.value": "on"}, "kW")
         assert config.get_nested_value(key) == 1
 

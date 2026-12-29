@@ -70,6 +70,7 @@ from akkudoktoreos.config.configmigrate import (
     unknown_settings,
     write_config_file,
 )
+from akkudoktoreos.config.configsecrets import ENVIRONMENT_ONLY, overridden_secrets
 from akkudoktoreos.config.readiness import is_unused_example
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
 from akkudoktoreos.core.coreabc import SingletonMixin
@@ -86,7 +87,7 @@ from akkudoktoreos.core.pydantic import (
     merge_models,
 )
 from akkudoktoreos.core.version import __version__
-from akkudoktoreos.devices.devices import DevicesCommonSettings
+from akkudoktoreos.devices.devices import DEVICE_MAP_GROUPS, DevicesCommonSettings
 from akkudoktoreos.devices.settings.formersettings import (
     FORMER_FIELDS,
     FORMER_IMPORT_LIMIT,
@@ -281,6 +282,12 @@ def _file_data(content: Optional[bytes]) -> Any:
 SettingPath = tuple[str, ...]
 _INVERTERS: SettingPath = ("devices", "inverters")
 _IMPORT_LIMIT: SettingPath = ("devices", "grid_connection", "import_limit_w")
+
+# Groups with the field of their members that has to match the key of the member
+_ID_FIELDS: dict[SettingPath, str] = {
+    **{("devices", group): "device_id" for group in DEVICE_MAP_GROUPS},
+    ("thermal", "zones"): "zone_id",
+}
 
 
 def _non_finite_paths(value: Any, path: SettingPath = ()) -> Iterator[SettingPath]:
@@ -2032,6 +2039,57 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._apply_nested_value(path, [*current, *missing])
         return True
 
+    def _identify_new_member(self, path: str) -> None:
+        """Give a device or thermal zone that was added by setting one of its values its ID.
+
+        Args:
+            path (str): A '/'-separated path to the value that was set.
+
+        Raises:
+            ValueError: If the member is not valid.
+        """
+        keys = path.strip("/").split("/")
+        id_field = _ID_FIELDS.get(tuple(keys[:2]))
+        if id_field is None or len(keys) < 4:
+            return
+        member = super().get_nested_value("/".join(keys[:3]))
+        if id_field not in member.model_fields_set:
+            setattr(member, id_field, keys[2])
+
+    def _check_parents(self, path: str) -> None:
+        """Check the settings above a value that was set, e.g. the battery of a time window.
+
+        Setting a value only checks the settings that directly hold it. The checks run on copies.
+        References between sections are not checked, as the settings they need may follow.
+
+        Args:
+            path (str): A '/'-separated path to the value.
+
+        Raises:
+            ValueError: If settings are not valid with the value.
+        """
+        parents: list[tuple[BaseModel, str]] = []
+        node: Any = self
+        for key in path.strip("/").split("/")[:-1]:
+            if isinstance(node, BaseModel):
+                parents.append((node, key))
+                node = getattr(node, key)
+            else:
+                node = node[int(key) if isinstance(node, list) else key]
+        if not isinstance(node, BaseModel):
+            parents = parents[:-1]  # The value is in a list or dictionary of the last one
+        for parent, field in reversed(parents[1:]):
+            try:
+                # The validators of the value run again, too, and can change it.
+                parent.__pydantic_validator__.validate_assignment(
+                    parent.model_copy(), field, deepcopy(getattr(parent, field))
+                )
+            except ValidationError as e:
+                raise ValueError(f"Error updating model: {e}") from e
+            except AttributeError as e:
+                # A new item of a list without its other required values, e.g. a household input
+                raise ValueError("The settings are incomplete, set the whole list or group.") from e
+
     def _apply_nested_value(self, path: str, value: Any) -> tuple[str, Any]:
         """Set a nested value in the model and count it as a settings change.
 
@@ -2055,6 +2113,8 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         try:
             super().set_nested_value(path, value)
             _refuse_non_finite({section: self.__dict__.get(section)}, {section: previous})
+            self._identify_new_member(path)
+            self._check_parents(path)
             if keys[:2] == ["devices", "heat_sources"] and keys[3:4] == ["zone_ids"]:
                 source_id = keys[2]
                 source = self.devices.heat_sources[source_id]
@@ -2818,6 +2878,41 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             sort_keys=True,
             ensure_ascii=False,
         )
+
+    @classmethod
+    def log_overridden_file_secrets(cls) -> None:
+        """Warn about secrets in the configuration file that the environment provides, too.
+
+        The file keeps them although they are not in use, e.g. in every backup of it.
+        """
+        file = cls._source_settings.get("file")
+        paths = {
+            path
+            for source in ("env", "dotenv")
+            for path in overridden_secrets(file, cls._source_settings.get(source))
+        }
+        for path in sorted(paths):
+            logger.warning(
+                f"The configuration file still holds a value for the secret '{path}', which the "
+                "environment, a secret file or an add-on option provides. The value in the file is "
+                'not used. To remove it, enter "" (two quotes) for the setting in EOSdash, '
+                "save the configuration and restart EOS."
+            )
+
+    def log_unknown_environment(self, names: list[str]) -> None:
+        """Warn about environment variables that are no current setting, e.g. a typing error.
+
+        Args:
+            names (list[str]): Names of environment variables, e.g. from secret files.
+        """
+        for name in names:
+            if name in ENVIRONMENT_ONLY:
+                continue
+            path = name.removeprefix("EOS_").lower().replace("__", "/")
+            try:
+                self._validate_path_structure(path)
+            except (IndexError, KeyError, TypeError, ValueError):
+                logger.warning(f"{name} is not a current setting of EOS. Check the name.")
 
     @classmethod
     @_one_at_a_time

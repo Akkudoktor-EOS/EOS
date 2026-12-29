@@ -57,6 +57,7 @@ from akkudoktoreos.config.configencrypt import (
     encrypt_config,
     is_encrypted,
 )
+from akkudoktoreos.config.configsecrets import load_addon_options, load_secret_files
 from akkudoktoreos.config.readiness import ConfigReadiness, config_readiness
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
 from akkudoktoreos.core.coreabc import (
@@ -3511,10 +3512,14 @@ def run_eos() -> None:
         None
     """
     logging_until_configured()
+    # Before the configuration is created and before root privileges are dropped
+    provided_names = load_secret_files() + load_addon_options()
     # get_config(init=True) creates the configuration, includes also ARGV args.
     # This should not be done before nor later
     config_eos = get_config(init=True)
     setup_eos_config(config_eos)
+    config_eos.log_overridden_file_secrets()
+    config_eos.log_unknown_environment(provided_names)
     _, unknown_arguments = cli_parse_args()
     if unknown_arguments:
         logger.warning(f"Unknown command line arguments ignored: {' '.join(unknown_arguments)}")
