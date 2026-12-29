@@ -219,8 +219,43 @@ a warning with the name of the setting at the start. To remove the value, enter 
 quotes) for the setting in EOSdash, save the configuration and restart EOS. Copies and backups made before still
 hold it: replace the token at its provider to be safe.
 
-In the Home Assistant add-on, use the add-on option `env` instead, see the documentation tab of the
-add-on.
+In the Home Assistant add-on, use the [add-on option `env`](#addon-secrets) instead.
+
+(addon-secrets)=
+
+### Secrets in the Home Assistant Add-on
+
+Settings made in EOSdash are saved to `EOS.config.json` in plain text, also tokens, API keys and
+passwords. To keep them out of this file, provide them with the option `env` in the `Configuration`
+tab of the add-on:
+
+```yaml
+env:
+  - name: EOS_ELECPRICE__TIBBER__ACCESS_TOKEN
+    value: "!secret tibber_token"
+  - name: EOS_ADAPTER__MQTT__PASSWORD
+    value: "!secret mqtt_password"
+```
+
+- `name` is the [environment variable](#environment-variables) of the setting, in upper case. Every
+  setting works, not only secrets.
+- `value` is the value in quotes, or a reference to an entry in the `secrets.yaml` of Home
+  Assistant, e.g. `tibber_token: "your token"`.
+- Restart the add-on after a change.
+
+A value set in EOSdash has priority over the option until the next restart, and is saved to
+`EOS.config.json`.
+
+To move an existing token:
+
+1. Add it to the option `env` and restart the add-on. The log then names the secrets that
+   `EOS.config.json` still holds.
+2. In EOSdash, enter `""` (two quotes) for the setting and save the configuration.
+3. Restart the add-on. It now uses the token from the option.
+
+A backup of the add-on contains its options. With `!secret`, it contains only the reference if the
+Supervisor has version 2026.10.0 or later. A value entered directly, or an older Supervisor, puts
+the token into the backup in plain text. A backup of Home Assistant itself contains `secrets.yaml`.
 
 ### EOS Configuration File
 
