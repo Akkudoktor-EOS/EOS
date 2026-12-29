@@ -2236,6 +2236,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         settings: dict[str, Any],
         groups: Optional[set[SettingPath]] = None,
         require_valid_file: bool = False,
+        changed_sections: Iterable[str] = (),
     ) -> None:
         """Replace the settings provided before. If the setup fails, they stay in use.
 
@@ -2243,13 +2244,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             settings (dict[str, Any]): The new runtime settings.
             groups (Optional[set[SettingPath]]): The paths of the groups they replace as a whole.
             require_valid_file (bool): See `_build_settings`.
+            changed_sections (Iterable[str]): See `_setup`.
         """
         previous_settings = ConfigEOS._runtime_settings
         previous_groups = ConfigEOS._runtime_groups
         ConfigEOS._runtime_settings = settings
         ConfigEOS._runtime_groups = groups or set()
         try:
-            self._setup(require_valid_file=require_valid_file)
+            self._setup(require_valid_file=require_valid_file, changed_sections=changed_sections)
         except Exception:
             ConfigEOS._runtime_settings = previous_settings
             ConfigEOS._runtime_groups = previous_groups
@@ -2470,7 +2472,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         file_in_use = ConfigEOS._config_file_in_use
         ConfigEOS._config_file_in_use = False
         try:
-            self._replace_runtime_settings(settings, groups)
+            self._replace_runtime_settings(settings, groups, changed_sections=settings)
         except Exception:
             ConfigEOS._config_file_in_use = file_in_use
             raise
