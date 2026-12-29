@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612291976853096"
+    "version": "v0.4.3.dev2612291979264943"
   },
   "paths": {
     "/v1/homeassistant/location": {

@@ -210,12 +210,25 @@ This method is recommended for easy deployment and containerized environments.
 docker pull akkudoktor/eos:latest
 ```
 
-`latest` follows the `main` branch, so it is the current development state. For a release,
-pull its version tag. Release tags have no leading `v`, e.g. `0.4.1`:
+`latest` is the newest stable release. `main` follows the `main` branch, so it is the current
+development state. To stay on a certain release, pull its version tag. Release tags have no leading
+`v`, e.g. `0.4.1`:
 
 ```bash
 docker pull akkudoktor/eos:<version>
 ```
+
+% Remove when the first stable release after 0.4.2 is prepared (also in getting_started.md
+% and update.md).
+(docker-latest-note)=
+
+:::{admonition} Note
+:class: note
+`latest` follows the stable releases from the first stable release after 0.4.2 on. Until then it is
+an old development state that gets no updates. For a new installation, use `0.4.2` instead. If
+you already run `latest`, use `main` until then: `0.4.2` is older and drops settings that were added
+since.
+:::
 
 ### 2) Run the Container (M3)
 
@@ -459,6 +472,10 @@ docker rm -f akkudoktoreos
 ```
 
 ### Update to latest version
+
+% Remove when the first stable release after 0.4.2 is prepared.
+`latest` gets no updates until the first stable release after 0.4.2, see the
+[note above](#docker-latest-note).
 
 ```bash
 docker pull akkudoktor/eos:latest

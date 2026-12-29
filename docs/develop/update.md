@@ -69,6 +69,10 @@ docker run --rm --volumes-from akkudoktoreos -v eos-data:/new --user root \
   akkudoktor/eos:latest cp -a /data/. /new/
 ```
 
+% Remove when the first stable release after 0.4.2 is prepared (see install.md).
+`latest` gets no updates until the first stable release after 0.4.2, see the
+[note in the install guide](#docker-latest-note).
+
 Then replace the container:
 
 ```bash
