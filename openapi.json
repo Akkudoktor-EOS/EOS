@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612290769382689"
+    "version": "v0.4.2.dev2612290704578695"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -20607,6 +20607,21 @@
             "title": "Verbose",
             "description": "Enable debug output",
             "default": false
+          },
+          "eos_public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eos Public Url",
+            "description": "Public EOS base URL for the link to EOS in the footer of EOSdash, including an optional proxy path prefix. Set this if browsers reach EOS by another address than EOSdash, e.g. behind a reverse proxy, or by a mapped port; it does not change the bind address or the address EOSdash uses to reach EOS. Without it, the link uses `host`, or the request host for a wildcard address, and `port`. Changes take effect after a restart of EOSdash.",
+            "examples": [
+              "https://eos.example.com"
+            ]
           },
           "startup_eosdash": {
             "anyOf": [
