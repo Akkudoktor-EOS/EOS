@@ -12,6 +12,7 @@ Key features:
 import contextlib
 import functools
 import json
+import math
 import os
 import shutil
 import sys
@@ -24,6 +25,7 @@ from typing import (
     Any,
     Callable,
     ClassVar,
+    Iterable,
     Iterator,
     NamedTuple,
     Optional,
@@ -279,6 +281,39 @@ def _file_data(content: Optional[bytes]) -> Any:
 SettingPath = tuple[str, ...]
 _INVERTERS: SettingPath = ("devices", "inverters")
 _IMPORT_LIMIT: SettingPath = ("devices", "grid_connection", "import_limit_w")
+
+
+def _non_finite_paths(value: Any, path: SettingPath = ()) -> Iterator[SettingPath]:
+    """Yield the paths of all infinite numbers and NaN in a setting or a group of settings."""
+    if isinstance(value, float) and not math.isfinite(value):
+        yield path
+    if isinstance(value, BaseModel):
+        value = value.__dict__
+    elif isinstance(value, (list, tuple)):
+        value = {str(index): item for index, item in enumerate(value)}
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _non_finite_paths(item, (*path, str(key)))
+
+
+def _refuse_non_finite(settings: dict[str, Any], previous: dict[str, Any]) -> None:
+    """Refuse infinite numbers and NaN.
+
+    JSON has no such numbers: the configuration could not be sent any more, and the
+    configuration file would lose the setting. A setting that was not finite before, e.g. from the
+    environment, does not block another change.
+
+    Args:
+        settings (dict[str, Any]): The changed sections.
+        previous (dict[str, Any]): These sections before the change.
+
+    Raises:
+        ValueError: If a setting is not finite any more.
+    """
+    paths = set(_non_finite_paths(settings)) - set(_non_finite_paths(previous))
+    if paths:
+        names = ", ".join(sorted("/".join(path) for path in paths))
+        raise ValueError(f"Not a finite number: {names}")
 
 
 def _replaced_groups(value: Any, path: SettingPath) -> set[SettingPath]:
@@ -1699,12 +1734,20 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._setup(*args, **kwargs)
 
     @_one_at_a_time
-    def _setup(self, *args: Any, require_valid_file: bool = False, **kwargs: Any) -> None:
+    def _setup(
+        self,
+        *args: Any,
+        require_valid_file: bool = False,
+        changed_sections: Iterable[str] = (),
+        **kwargs: Any,
+    ) -> None:
         """Re-initialize global settings.
 
         Args:
             *args (Any): Passed to the settings.
             require_valid_file (bool): See `_build_settings`.
+            changed_sections (Iterable[str]): The sections where no number may become infinite or
+                NaN.
             **kwargs (Any): Passed to the settings.
         """
         logger.debug("Config setup with parameters {} {}", args, kwargs)
@@ -1730,8 +1773,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             if hasattr(self, "_initialized")
         }
         ConfigEOS._source_settings = dict(source_settings)
+        previous = {section: self.__dict__.get(section) for section in changed_sections}
         try:
             self._build_settings(*args, require_valid_file=require_valid_file, **kwargs)
+            _refuse_non_finite(
+                {section: self.__dict__.get(section) for section in previous}, previous
+            )
         except Exception:
             # The previous settings stay in use, and so does what saving them depends on.
             for name, value in previous_state.items():
@@ -1895,6 +1942,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         Raises:
             ValidationError: If the data contains invalid values for the defined fields.
+            ValueError: If a number in the changed sections is not finite any more.
 
         Example:
             .. code-block:: python
@@ -1918,7 +1966,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if _INVERTERS in previous_groups and _has_import_limit(data):
             ConfigEOS._runtime_groups = previous_groups | {_IMPORT_LIMIT}
         try:
-            self._setup()
+            self._setup(changed_sections=data)
         except Exception:
             # Keep the runtime settings in sync with the actual configuration
             ConfigEOS._runtime_settings = previous_settings
@@ -2005,6 +2053,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         previous = deepcopy(self.__dict__.get(section))
         try:
             super().set_nested_value(path, value)
+            _refuse_non_finite({section: self.__dict__.get(section)}, {section: previous})
         except Exception:
             # A check of several fields refuses a value that is already set. Restore only its
             # section: some settings are in none of the sources, e.g. those of adapters.
@@ -2187,6 +2236,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         settings: dict[str, Any],
         groups: Optional[set[SettingPath]] = None,
         require_valid_file: bool = False,
+        changed_sections: Iterable[str] = (),
     ) -> None:
         """Replace the settings provided before. If the setup fails, they stay in use.
 
@@ -2194,13 +2244,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             settings (dict[str, Any]): The new runtime settings.
             groups (Optional[set[SettingPath]]): The paths of the groups they replace as a whole.
             require_valid_file (bool): See `_build_settings`.
+            changed_sections (Iterable[str]): See `_setup`.
         """
         previous_settings = ConfigEOS._runtime_settings
         previous_groups = ConfigEOS._runtime_groups
         ConfigEOS._runtime_settings = settings
         ConfigEOS._runtime_groups = groups or set()
         try:
-            self._setup(require_valid_file=require_valid_file)
+            self._setup(require_valid_file=require_valid_file, changed_sections=changed_sections)
         except Exception:
             ConfigEOS._runtime_settings = previous_settings
             ConfigEOS._runtime_groups = previous_groups
@@ -2421,7 +2472,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         file_in_use = ConfigEOS._config_file_in_use
         ConfigEOS._config_file_in_use = False
         try:
-            self._replace_runtime_settings(settings, groups)
+            self._replace_runtime_settings(settings, groups, changed_sections=settings)
         except Exception:
             ConfigEOS._config_file_in_use = file_in_use
             raise
