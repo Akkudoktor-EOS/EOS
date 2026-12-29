@@ -20,7 +20,7 @@ except ModuleNotFoundError:
 
 import psutil
 from loguru import logger
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 
 from akkudoktoreos.config.configabc import SettingsBaseModel, is_home_assistant_addon
 from akkudoktoreos.core.coreabc import get_config
@@ -438,6 +438,20 @@ class ServerCommonSettings(SettingsBaseModel):
     verbose: Optional[bool] = Field(
         default=False, json_schema_extra={"description": "Enable debug output"}
     )
+    eos_public_url: Optional[str] = Field(
+        default=None,
+        json_schema_extra={
+            "description": (
+                "Public EOS base URL for the link to EOS in the footer of EOSdash, including an "
+                "optional proxy path prefix. Set this if browsers reach EOS by another address "
+                "than EOSdash, e.g. behind a reverse proxy, or by a mapped port; it does not "
+                "change the bind address or the address EOSdash uses to reach EOS. Without it, "
+                "the link uses `host`, or the request host for a wildcard address, and `port`. "
+                "Changes take effect after a restart of EOSdash."
+            ),
+            "examples": ["https://eos.example.com"],
+        },
+    )
     startup_eosdash: Optional[bool] = Field(
         default=True,
         json_schema_extra={"description": "EOS server to start EOSdash server. Defaults to True."},
@@ -537,9 +551,9 @@ class ServerCommonSettings(SettingsBaseModel):
         },
     )
 
-    @field_validator("eosdash_public_url")
+    @field_validator("eos_public_url", "eosdash_public_url")
     @classmethod
-    def validate_eosdash_public_url(cls, value: Optional[str]) -> Optional[str]:
+    def validate_public_url(cls, value: Optional[str], info: ValidationInfo) -> Optional[str]:
         """Require an absolute HTTP(S) base URL without credentials or query data."""
         if value is None:
             return None
@@ -556,10 +570,10 @@ class ServerCommonSettings(SettingsBaseModel):
             or "\\" in value
             or any(character.isspace() or ord(character) < 32 for character in value)
         ):
-            raise ValueError("EOSdash public URL must be an absolute HTTP(S) base URL.")
+            raise ValueError(f"{info.field_name} must be an absolute HTTP(S) base URL.")
         # Accessing port also validates its numeric range.
         if parsed.port == 0:
-            raise ValueError("EOSdash public URL port must be positive.")
+            raise ValueError(f"The port of {info.field_name} must be positive.")
         return value.rstrip("/")
 
     @field_validator("mdns_host")

@@ -7,6 +7,7 @@
 
 | Name | Environment Variable | Type | Read-Only | Default | Description |
 | ---- | -------------------- | ---- | --------- | ------- | ----------- |
+| eos_public_url | `EOS_SERVER__EOS_PUBLIC_URL` | `Optional[str]` | `rw` | `None` | Public EOS base URL for the link to EOS in the footer of EOSdash, including an optional proxy path prefix. Set this if browsers reach EOS by another address than EOSdash, e.g. behind a reverse proxy, or by a mapped port; it does not change the bind address or the address EOSdash uses to reach EOS. Without it, the link uses `host`, or the request host for a wildcard address, and `port`. Changes take effect after a restart of EOSdash. |
 | eosdash_host | `EOS_SERVER__EOSDASH_HOST` | `str` | `rw` | `127.0.0.1` | EOSdash server IP address. Defaults to EOS server IP address. |
 | eosdash_port | `EOS_SERVER__EOSDASH_PORT` | `int` | `rw` | `8504` | EOSdash server IP port number. Defaults to 8504. |
 | eosdash_public_url | `EOS_SERVER__EOSDASH_PUBLIC_URL` | `Optional[str]` | `rw` | `None` | Public EOSdash base URL for redirects and error-page links, including an optional proxy path prefix. Set this for reverse proxies or mapped ports; it does not change the bind address. Without it, direct access uses the request host and EOSdash port. Raw forwarded headers are not used. |
@@ -33,6 +34,7 @@
            "host": "127.0.0.1",
            "port": 8503,
            "verbose": false,
+           "eos_public_url": "https://eos.example.com",
            "startup_eosdash": true,
            "eosdash_host": "127.0.0.1",
            "eosdash_port": 8504,

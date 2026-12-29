@@ -327,14 +327,18 @@ class TestEOSdashInBrowser:
         """The selected language remains active for htmx navigation and updates."""
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.select_option("#dashboard-language", "de")
-        dash.page.locator('form[action="eosdash/language"] button').click()
+        dash.page.locator('form[action="/eosdash/language"] button').click()
         dash.page.wait_for_selector("html[lang=de] #page-content")
         assert dash.open_tab("/eosdash/wizard") == 200
         dash.page.wait_for_selector("#wizard[lang='de']")
+        # This step has an example with a copy button
+        dash.page.click("#wizard-step-homeassistant")
+        dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
+        dash.page.click("#wizard-step-start")
+        dash.page.wait_for_selector("#wizard[hx-vals*='\"start\"']")
         dash.page.click("#wizard-next")
         dash.page.wait_for_selector("#wizard-location-query")
         assert "Schritt 2" in dash.page_content()
-        dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
         value_input = "#general-latitude-update-form input[type='text']"
         dash.page.locator(value_input).evaluate("field => field.closest('details').open = true")
         dash.page.fill(value_input, "48.138")
@@ -401,6 +405,21 @@ class TestEOSdashInBrowser:
         response = requests.get(f"{servers['server']}/v1/config/pvforecast/provider", timeout=10)
         response.raise_for_status()
         assert response.json() is None
+        assert dash.errors == []
+
+    def test_config_highlights_a_value_when_its_section_opens(self, dash: DashPage) -> None:
+        """A closed section costs no highlighting. An open one highlights what it shows."""
+        assert dash.open_tab("/eosdash/configuration") == 200
+        # The section of the last change comes back open
+        closed = "#config-sections > details:not([open])"
+        assert dash.page.locator(f"{closed} code[data-highlighted]").count() == 0
+        section = dash.page.locator(
+            closed, has=dash.page.locator("summary code.language-json")
+        ).first.element_handle()
+        section.eval_on_selector("summary", "summary => summary.click()")
+        # The value is in the summary of its card, which is closed
+        section.wait_for_selector("summary .hljs-copy-button", state="attached")
+        assert dash.page.locator(f"{closed} code[data-highlighted]").count() == 0
         assert dash.errors == []
 
     def test_config_search_keeps_the_focus(self, dash: DashPage) -> None:

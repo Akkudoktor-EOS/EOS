@@ -24,6 +24,7 @@ from loguru import logger
 from monsterui.core import FastHTML, Theme
 from monsterui.franken import ButtonT, Div
 from starlette.middleware import Middleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
@@ -41,12 +42,17 @@ from akkudoktoreos.server.dash.about import About
 from akkudoktoreos.server.dash.admin import Admin
 
 # helpers
-from akkudoktoreos.server.dash.bokeh import BokehJS
+from akkudoktoreos.server.dash.bokeh import (
+    BOKEHJS_FILENAME,
+    BOKEHJS_FILEPATH,
+    BokehJS,
+)
 from akkudoktoreos.server.dash.components import Page
 from akkudoktoreos.server.dash.configuration import Configuration, config_options
 from akkudoktoreos.server.dash.context import (
     IngressMiddleware,
     display_parameters,
+    request_url_for,
     safe_asset_path,
 )
 from akkudoktoreos.server.dash.footer import Footer
@@ -230,8 +236,33 @@ if not favicon_filepath.exists():
 # Add Bokeh headers
 # Get frankenui and tailwind headers via CDN using Theme.green.headers()
 hdrs = (
-    *BokehJS,
+    BokehJS(),
     Theme.green.headers(highlightjs=True),
+    # MonsterUI runs hljs.highlightAll() on every swap. On the Config page that takes seconds, as
+    # the copy button makes the browser compute the styles again for every block. So highlight
+    # only the blocks that show, and the others when their section is opened. The summary of a
+    # closed section shows, too. MonsterUI's script is a module and runs after this one.
+    Script("""
+    (function () {
+        if (!window.hljs) return;
+        function isHidden(block) {
+            let section = block.closest('details:not([open])');
+            while (section) {
+                const summary = section.querySelector(':scope > summary');
+                if (!summary || !summary.contains(block)) return true;
+                section = section.parentElement.closest('details:not([open])');
+            }
+            return false;
+        }
+        function highlightShown() {
+            document.querySelectorAll('pre code:not(.nohighlight):not([data-highlighted])')
+                .forEach(block => { if (!isHidden(block)) hljs.highlightElement(block); });
+        }
+        hljs.highlightAll = highlightShown;
+        // The event does not bubble
+        document.addEventListener('toggle', highlightShown, true);
+    })();
+    """),
     # Highlight.js creates its own copy controls after the server renders the wizard.
     # Keep those controls in the wizard's request-local language, including after a copy.
     Script("""
@@ -298,7 +329,14 @@ app: FastHTML = FastHTML(
     # htmx 2: the wizard passes its step to the configuration cards through inherited hx-vals,
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
-    middleware=[Middleware(IngressMiddleware), Middleware(LanguageMiddleware)],
+    middleware=[
+        Middleware(IngressMiddleware),
+        Middleware(LanguageMiddleware),
+        # A low level: the Config page is over 1 MB of repetitive HTML, and EOSdash also runs on
+        # small computers. The last one: IngressMiddleware turns each answer into a stream, and
+        # minimum_size has no effect on a stream
+        Middleware(GZipMiddleware, minimum_size=1000, compresslevel=4),
+    ],
     secret_key=os.getenv("EOS_SERVER__EOSDASH_SESSKEY"),  # Signing key for sessions
 )
 
@@ -379,7 +417,7 @@ def get_eosdash(request: Request):  # type: ignore
                     type="submit",
                     cls=f"{ButtonT.secondary} uk-button-small rounded-md",
                 ),
-                action="eosdash/language",
+                action=request_url_for("/eosdash/language"),
                 method="post",
                 cls="flex items-center justify-end gap-2",
             ),
@@ -740,6 +778,27 @@ def get_eosdash_health(request: Request):  # type: ignore
             "pid": psutil.Process().pid,
             "version": __version__,
         }
+    )
+
+
+@app.get("/eosdash/bokeh/{filename}")
+def get_eosdash_bokehjs(filename: str) -> Response:
+    """Serve BokehJS of the installed bokeh package.
+
+    The file name has the version of bokeh, so browsers may keep the file.
+
+    Args:
+        filename: Name of the file, ``BOKEHJS_FILENAME``.
+
+    Returns:
+        The script, or a 404 for any other file, for example of another version.
+    """
+    if filename != BOKEHJS_FILENAME:
+        return JSONResponse({"error": "File not found"}, status_code=404)
+    return FileResponse(
+        path=BOKEHJS_FILEPATH,
+        media_type="text/javascript",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
 
 
