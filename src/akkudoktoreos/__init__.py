@@ -1,6 +1,6 @@
 import sys
 
-MIN_VERSION = (3, 12, 16)
+MIN_VERSION = (3, 13, 18)
 
 if sys.version_info < MIN_VERSION:
     min_version = ".".join(map(str, MIN_VERSION))

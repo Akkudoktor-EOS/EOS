@@ -102,8 +102,9 @@ class TestHomeAssistantAddon:
 
     @pytest.mark.docker
     def test_docker_build_context_valid(self):
-        """Runs a Docker build using the root of the repo as Home Assistant supervisor would.
-        Fails if the build context is invalid or Dockerfile has syntax errors.
+        """Validate the build context and Python runtime in the resulting image.
+
+        This takes longer than one second because it builds and runs a real Docker image.
         """
         # Check if Docker is available
         try:
@@ -139,6 +140,22 @@ class TestHomeAssistantAddon:
                 f"Docker build failed with exit code {e.returncode}. "
                 "This simulates a Supervisor build failure."
             )
+
+        runtime = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "ha-addon-test:latest",
+                "python",
+                "-c",
+                "import platform, akkudoktoreos; print(platform.python_version())",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert runtime.stdout.strip() == (self.root / ".python-version").read_text().strip()
 
     @pytest.mark.docker
     def test_addon_builder_validation(self, is_finalize: bool):
