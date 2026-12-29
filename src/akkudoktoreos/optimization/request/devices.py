@@ -72,6 +72,9 @@ INVERTER_NO_POWER = "inverter_no_power"
 # How far back the latest "run started" report of a home appliance is looked up.
 RUN_STARTED_LOOKBACK_HOURS = 48
 
+# How far beyond the age limit an outdated SoC measurement is looked up, only to name its age.
+OUTDATED_SOC_LOOKBACK_HOURS = 24
+
 
 @dataclass
 class ElectricDevices:
@@ -237,14 +240,13 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
             # hide an older SoC within the age limit. An explicit NaN stays an invalid sample.
             latest = latest_value(dates, values, observation)
             if latest is None:
-                raise ValueError("No SoC record")
+                raise ValueError(await self._no_fresh_soc_cause(device.measurement_key_soc_factor))
             date, value = latest
-            if (
-                observation.timestamp() - date.timestamp() > self.max_age_seconds
-                or not math.isfinite(value)
-                or not 0 <= value <= 1
-            ):
-                raise ValueError("Invalid or stale SoC factor")
+            age_seconds = observation.timestamp() - date.timestamp()
+            if age_seconds > self.max_age_seconds:
+                raise ValueError(self._outdated_soc_cause(age_seconds))
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(f"the measured value {value} is not a factor from 0 to 1")
             return float(value) * 100.0
         except (ValueError, KeyError) as exc:
             cause = "no measurement channel" if isinstance(exc, KeyError) else str(exc)
@@ -261,6 +263,28 @@ class DeviceResolver(ConfigMixin, MeasurementMixin):
                 )
             )
             return 0
+
+    def _outdated_soc_cause(self, age_seconds: float) -> str:
+        """Name the age of the latest SoC measurement and the limit it exceeds."""
+        return (
+            f"the latest measurement is {math.ceil(age_seconds)} s old, limit "
+            f"optimization.measurement_max_age_seconds = {self.max_age_seconds} s"
+        )
+
+    async def _no_fresh_soc_cause(self, key: str) -> str:
+        """Say whether the latest SoC measurement is outdated or there is none at all."""
+        observation = self.grid.observation
+        lookback_seconds = self.max_age_seconds + OUTDATED_SOC_LOOKBACK_HOURS * 3600
+        try:
+            dates, values = await self._history(key, observation.subtract(seconds=lookback_seconds))
+        except Exception as exc:
+            # This read only words the warning: a storage error must not stop the planning.
+            logger.warning(f"Cannot look up the latest SoC measurement of {key}: {exc}")
+            return f"no measurement in the last {self.max_age_seconds} s"
+        latest = latest_value(dates, values, observation)
+        if latest is None:
+            return f"no measurement in the last {lookback_seconds} s"
+        return self._outdated_soc_cause(observation.timestamp() - latest[0].timestamp())
 
     async def _history(self, key: str, start: DateTime) -> tuple[list[Any], list[Any]]:
         """Return the measured values of ``key`` from ``start`` up to now, empty if unknown."""
