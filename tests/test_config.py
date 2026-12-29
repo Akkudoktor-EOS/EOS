@@ -1389,6 +1389,7 @@ class TestMeaningfulEmptySettings:
         "any": {},
     }
     EMPTY_SETTINGS = {
+        "adapter": {"mqtt": {"solution_keys": [], "device_ids": []}},
         "database": {"autosave_interval_sec": None, "compaction_interval_sec": None},
         "measurement": {"emr_max_gap_seconds": None, "historic_hours": None},
         "server": {"trusted_hosts": [], "frame_ancestors": []},
@@ -1406,6 +1407,8 @@ class TestMeaningfulEmptySettings:
         assert config.database.compaction_interval_sec is None
         assert config.measurement.emr_max_gap_seconds is None
         assert config.measurement.historic_hours is None
+        assert config.adapter.mqtt.solution_keys == []
+        assert config.adapter.mqtt.device_ids == []
         assert config.server.trusted_hosts == []
         assert config.server.frame_ancestors == []
         assert config.thermal.electric_power_block_seconds is None

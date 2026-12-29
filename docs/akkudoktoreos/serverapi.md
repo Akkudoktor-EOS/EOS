@@ -135,8 +135,8 @@ the list. You can also set `EOS_SERVER__TRUSTED_HOSTS`, which takes precedence o
 Check the list after a change:
 
 - If an entry in the configuration file is not a host name, for example `http://eos.lan`, there is no check
-  after the next start, and only the log says so. EOS then runs with the default configuration until the
-  file is corrected. In a file of an older version, it leaves out only this setting.
+  after the next start, and only the log says so. EOS then runs with the default configuration and does
+  not plan until the file is corrected. In a file of an older version, it leaves out only this setting.
 - In `EOS_SERVER__TRUSTED_HOSTS`, the value has to be a list with brackets and quotes. With `eos.lan` instead
   of `["eos.lan"]`, EOS does not start.
 - If you restore the configuration from a file that does not hold `server.trusted_hosts`, there is no check
