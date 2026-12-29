@@ -271,6 +271,30 @@ def test_a_refused_value_is_not_remembered(single: bool, file: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "path, value, items",
+    [
+        ("devices/batteries/dev/soc_value_steps/0", [40, 0.3], [(40.0, 0.3), (50.0, 0.1)]),
+        # Its validator sorts the list, but the item keeps its index
+        ("devices/batteries/dev/charge_rates/0", 0.7, [0.7, 0.5, 1.0]),
+        ("devices/batteries/dev/charge_rates/1", 1, [0.0, 1.0, 1.0]),
+        ("devices/home_appliances/dev/load_profile_power_w/3", 300, [100.0, 200.0, 0.0, 300.0]),
+    ],
+)
+def test_an_item_of_a_list(
+    path: str, value: Any, items: list[Any], config_eos: ConfigEOS
+) -> None:
+    client = TestClient(app)
+    washer = {"device_id": "dev", "load_profile_power_w": [100, 200]}
+    battery = {**BATTERY, "soc_value_steps": [[20, 0.2], [50, 0.1]]}
+    devices = {"batteries": {"dev": battery}, "home_appliances": {"dev": washer}}
+    assert client.put("/v1/config/devices", json=devices).status_code == 200
+    answer = client.put(f"/v1/config/{path}", json=value)
+    assert answer.status_code == 200, answer.text
+    # The types count, too: 300 == 300.0
+    assert repr(config_eos.get_nested_value(path.rpartition("/")[0])) == repr(items)
+
+
+@pytest.mark.parametrize(
     "path, value",
     [
         ("prediction/hours", "many"),
@@ -279,6 +303,9 @@ def test_a_refused_value_is_not_remembered(single: bool, file: Path) -> None:
         ("measurement/unknown", 1),
         # One member of a dictionary, which only the check of the whole field refuses
         ("optimization/penalties/ev_soc_miss", -7.5),
+        # An item of a list, also one that would extend it
+        ("devices/batteries/dev/charge_rates/1", 7.5),
+        ("devices/batteries/dev/charge_rates/4", 7.5),
     ],
 )
 def test_a_refused_value_keeps_settings_that_are_in_no_source(

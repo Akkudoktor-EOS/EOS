@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pandas as pd
 import pendulum
 import pytest
-from pydantic import BaseModel, Field, ValidationError, computed_field
+from pydantic import BaseModel, Field, ValidationError, computed_field, model_validator
 
 from akkudoktoreos.core.pydantic import (
     PydanticBaseModel,
@@ -390,6 +390,33 @@ class TestPydanticModelNestedValueMixin:
         assert user_instance.addresses is not None
         assert user_instance.addresses[0].city == "LA"
         assert callback_calls == [("addresses/0/city", "NY", "LA")]
+
+    @pytest.mark.parametrize(
+        "path, value",
+        [
+            ("rates/0", 2.0),
+            ("rates/4", 2.0),
+            ("rates/0", "nan"),
+            ("rates/0", True),
+            ("rates/0", 10**309),
+            ("rates/-1", 2.0),
+        ],
+    )
+    def test_refused_list_item_changes_nothing(self, path, value):
+        class Rates(PydanticBaseModel):
+            rates: list[float]
+
+            @model_validator(mode="after")
+            def check(self) -> "Rates":
+                if max(self.rates) > 1.0:
+                    raise ValueError("too high")
+                return self
+
+        model = Rates(rates=[0.0, 1.0])
+        before = model.model_dump()
+        with pytest.raises((ValueError, TypeError)):
+            model.set_nested_value(path, value)
+        assert model.model_dump() == before
 
     def test_track_nested_value_prefix_triggers(self, user_instance):
         user_instance.set_nested_value("addresses/0", Address(city="Berlin", postal_code="10000"))

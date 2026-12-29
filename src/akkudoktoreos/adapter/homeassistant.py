@@ -38,6 +38,7 @@ _T = TypeVar("_T")
 _UNIT_FACTORS: dict[str, dict[str, float]] = {
     "W": {"W": 1.0, "kW": 1000.0, "MW": 1_000_000.0},
     "Wh": {"Wh": 1.0, "kWh": 1000.0, "MWh": 1_000_000.0},
+    "kW": {"W": 0.001, "kW": 1.0, "MW": 1000.0, "Wp": 0.001, "kWp": 1.0, "MWp": 1000.0},
     "kWh": {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0},
     "factor": {"%": 0.01, "factor": 1.0},
 }
@@ -55,7 +56,7 @@ def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: s
         value: The reading.
         unit: The ``unit_of_measurement`` of the entity. ``None`` or empty: the reading is
             taken to be in ``expected_unit`` already.
-        expected_unit: One of ``"W"``, ``"Wh"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
+        expected_unit: One of ``"W"``, ``"Wh"``, ``"kW"``, ``"kWh"``, ``"degC"`` or ``"factor"``.
 
     Returns:
         The reading in ``expected_unit``.
@@ -73,6 +74,15 @@ def convert_to_expected_unit(value: float, unit: Optional[str], expected_unit: s
     raise ValueError(f"Unit '{unit}' cannot be converted to '{expected_unit}'.")
 
 
+# Settings in kW or kWh. The end of the name does not tell it: prices end with _kwh, too.
+_KILO_SETTINGS: dict[str, str] = {
+    "peakpower": "kW",
+    "nominal_total_peakpower_kw": "kW",
+    "calibration_prior_kwh": "kWh",
+    "frost_energy_per_defrost_kwh": "kWh",
+    "loadakkudoktor_year_energy_kwh": "kWh",
+}
+
 # Entities of settings whose unit is unknown and that were already reported.
 _reported_units: set[tuple[str, str, str]] = set()
 
@@ -80,7 +90,7 @@ _reported_units: set[tuple[str, str, str]] = set()
 def _convert_config_value(
     config_key: str, entity_id: str, value: Union[bool, float, str], unit: Optional[str]
 ) -> Union[bool, float, str]:
-    """Convert the value of an entity to the unit of a setting in W or Wh.
+    """Convert the value of an entity to the unit of a setting in W, Wh, kW or kWh.
 
     A unit that cannot be converted is reported once.
 
@@ -102,11 +112,14 @@ def _convert_config_value(
     elif setting.endswith("_wh"):
         expected_unit = "Wh"
     else:
-        return value
-    if not unit or unit == expected_unit or isinstance(value, (bool, str)):
+        expected_unit = _KILO_SETTINGS.get(setting.rpartition("/")[2], "")
+    if not expected_unit or not unit or unit == expected_unit or isinstance(value, (bool, str)):
         return value
     # 2.01 kWh are 2009.9999999999998 Wh, but a capacity and inverter_paco are whole numbers.
-    digits = 3 if setting.endswith("_w") else 0
+    if expected_unit in ("kW", "kWh"):
+        digits = 6
+    else:
+        digits = 3 if setting.endswith("_w") else 0
     try:
         return round(convert_to_expected_unit(value, unit, expected_unit), digits)
     except ValueError:
@@ -164,7 +177,7 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
                 "The config key has to be given by a ‘/’-separated path\n"
                 "e.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\n"
                 "Devices are addressed by their device_id. The setting must exist.\n"
-                "For settings in W or Wh, the unit of the entity is converted, e.g. from kW or kWh."
+                "For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W."
             ),
             "examples": [
                 {

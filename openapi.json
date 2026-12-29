@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.2.dev2612291461690682"
+    "version": "v0.4.2.dev2612291976853096"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -12445,7 +12445,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W or Wh, the unit of the entity is converted, e.g. from kW or kWh.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -12651,7 +12651,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W or Wh, the unit of the entity is converted, e.g. from kW or kWh.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -20887,6 +20887,49 @@
             "description": "Public EOSdash base URL for redirects and error-page links, including an optional proxy path prefix. Set this for reverse proxies or mapped ports; it does not change the bind address. Without it, direct access uses the request host and EOSdash port. Raw forwarded headers are not used.",
             "examples": [
               "https://energy.example.com/dashboard"
+            ]
+          },
+          "trusted_hosts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trusted Hosts",
+            "description": "Host names that EOS and EOSdash may be reached by, as protection against DNS rebinding. Defaults to None: no check. With a list, requests to any other host name are refused. IP addresses, localhost, the name of the computer or container EOS runs on, and the hosts of `host`, `eosdash_host`, `eos_public_url` and `eosdash_public_url` are always allowed. List all other names in use, e.g. the one of Home Assistant for Ingress, or a Docker service name. If a wrong list locks you out, open EOSdash by its IP address. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "homeassistant.local",
+                "eos"
+              ]
+            ]
+          },
+          "frame_ancestors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Ancestors",
+            "description": "Origins of the pages that may show EOS and EOSdash in a frame, as protection against clickjacking. Defaults to None: every page. With a list, browsers show the frame only in pages of the same origin, e.g. Home Assistant Ingress, and of the listed origins. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "http://homeassistant.local:8123"
+              ]
             ]
           },
           "eosdash_supervise_interval_sec": {

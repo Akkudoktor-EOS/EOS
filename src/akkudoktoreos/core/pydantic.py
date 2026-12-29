@@ -14,6 +14,7 @@ Key Features:
 
 """
 
+import contextlib
 import inspect
 import json
 import uuid
@@ -47,6 +48,7 @@ from pydantic import (
     GetPydanticSchema,
     PrivateAttr,
     RootModel,
+    TypeAdapter,
     ValidationError,
     ValidationInfo,
     field_validator,
@@ -346,9 +348,9 @@ class PydanticModelNestedValueMixin:
         """Set a nested value in the model using a '/'-separated path.
 
         Supports modifying nested attributes and list indices while preserving Pydantic validation.
-        A member of a dictionary is validated with the whole dictionary. An item of a list, also
-        one in a dictionary below a list, is only checked for its type. A member that is a model
-        cannot be set as a dictionary: set its fields or the whole dictionary.
+        A member of a dictionary and an item of a list are validated with the whole field. An item
+        of a list below another list or a dictionary is only checked for its type. A member or item
+        that is a model cannot be set as a dictionary: set its fields or the whole field.
         Automatically initializes missing `Optional`, `Union`, `dict`, and `list` fields if necessary.
         If a missing field cannot be initialized, raises an exception.
 
@@ -511,6 +513,10 @@ class PydanticModelNestedValueMixin:
                 # Get next type from parent key type information
                 next_type = parent_key_types[len(parent_key) - 1]
 
+                if is_final_key:
+                    self._set_list_item(parent, parent_key, next_type, model, value, path)
+                    return
+
                 if len(model) > idx:
                     next_value = model[idx]
                 else:
@@ -523,18 +529,6 @@ class PydanticModelNestedValueMixin:
                             )
                         model.append(next_value)
 
-                if is_final_key:
-                    if (
-                        (isinstance(next_type, type) and not isinstance(value, next_type))
-                        or (next_type is dict and not isinstance(value, dict))
-                        or (next_type is list and not isinstance(value, list))
-                    ):
-                        raise TypeError(
-                            f"Expected type {next_type} for key '{key}' in path '{path}', but got {type(value)}: {value}"
-                        )
-                    model[idx] = value
-                    return
-
             elif isinstance(model, dict):
                 logger.debug(f"Detected dict of type {type(model)}")
                 # Handle dictionaries (auto-create missing keys)
@@ -543,8 +537,8 @@ class PydanticModelNestedValueMixin:
                 next_type = parent_key_types[len(parent_key) - 1]
 
                 if is_final_key:
-                    # The field checks its members. Below a list nothing else does, and a model, e.g.
-                    # a device, is set by its group or its fields.
+                    # The field checks its members. Below a list they need the right type, and a
+                    # model, e.g. a device, is set by its group or its fields.
                     is_model = isinstance(next_type, type) and issubclass(next_type, BaseModel)
                     if (is_model or list in parent_key_types[: len(parent_key) - 1]) and (
                         (isinstance(next_type, type) and not isinstance(value, next_type))
@@ -573,6 +567,65 @@ class PydanticModelNestedValueMixin:
 
             # Move deeper
             model = next_value
+
+    def _set_list_item(
+        self,
+        parent: BaseModel,
+        parent_key: list[str],
+        item_type: Any,
+        current: list,
+        value: Any,
+        path: str,
+    ) -> None:
+        """Set an item of a list, and leave the list as it is if the item is not valid.
+
+        An item of a list field has to pass the checks of the whole field. These can sort the list.
+        It keeps its order here, so that the index stays the same.
+
+        Args:
+            parent (BaseModel): The model with the field that holds the list.
+            parent_key (list[str]): The keys from the field to the item, the last one is its index.
+            item_type (Any): The type of the item.
+            current (list): The list. If it is too short, it is filled with default values.
+            value (Any): The new value of the item.
+            path (str): The path of the item, for error messages.
+
+        Raises:
+            ValueError: If the item or the list with it is not valid.
+            TypeError: If a missing item cannot be initialized, or the item has the wrong type.
+        """
+        key = parent_key[-1]
+        idx = int(key)
+        items = list(current)
+        while len(items) <= idx:
+            missing = self._initialize_value(item_type)
+            if missing is None:
+                raise TypeError(
+                    f"Unable to initialize missing value for key '{key}' in path '{path}' with type {item_type}."
+                )
+            items.append(missing)
+        if item_type is float and type(value) is int:
+            with contextlib.suppress(OverflowError):
+                value = float(value)  # A JSON client can send 300.0 as 300
+        if (
+            (isinstance(item_type, type) and not isinstance(value, item_type))
+            or (item_type is dict and not isinstance(value, dict))
+            or (item_type is list and not isinstance(value, list))
+        ):
+            raise TypeError(
+                f"Expected type {item_type} for key '{key}' in path '{path}', but got {type(value)}: {value}"
+            )
+        items[idx] = value
+        is_model = isinstance(item_type, type) and issubclass(item_type, BaseModel)
+        if len(parent_key) == 2 and not is_model:
+            try:
+                items[idx] = TypeAdapter(item_type).validate_python(value)
+                parent.__pydantic_validator__.validate_assignment(
+                    parent.model_copy(), parent_key[0], items
+                )
+            except ValidationError as e:
+                raise ValueError(f"Error updating model: {e}") from e
+        current[:] = items
 
     @staticmethod
     def _get_key_types(model: Type[BaseModel], key: str) -> List[Union[Type[Any], list, dict]]:

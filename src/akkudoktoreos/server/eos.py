@@ -124,10 +124,12 @@ from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_module
 from akkudoktoreos.server.containerhealthcheck import publish_port
 from akkudoktoreos.server.mdns import MdnsAnnouncement
 from akkudoktoreos.server.pathprefix import PathPrefixMiddleware
+from akkudoktoreos.server.requestaddress import RequestAddressMiddleware
 from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
+    eos_problem_handler,
     register_problem_handlers,
     validation_detail,
 )
@@ -172,6 +174,10 @@ from akkudoktoreos.server.server import (
     get_host_ip,
     switch_user,
     wait_for_port_free,
+)
+from akkudoktoreos.server.trustedhosts import (
+    FrameAncestorsMiddleware,
+    TrustedHostMiddleware,
 )
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
 from akkudoktoreos.utils.datetimeutil import (
@@ -506,7 +512,49 @@ The compatibility optimization API accepts both English and historically German 
     },
     lifespan=lifespan,
 )
+
+
+async def _refuse_other_address(request: Request) -> Response:
+    """Answer a change that comes from another address."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Request from another address refused",
+            detail=(
+                "The browser sent this request from another address than the one of EOS. Behind a "
+                "reverse proxy, let it pass on the host, or set 'server.eos_public_url'."
+            ),
+        ),
+    )
+
+
+async def _refuse_unknown_host(request: Request) -> Response:
+    """Answer a request to a host name that is not trusted."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Unknown host name refused",
+            detail=(
+                "EOS does not know the host name of this request. Add it to "
+                "'server.trusted_hosts', or use the IP address."
+            ),
+        ),
+    )
+
+
+# The last one added gets the request first
+app.add_middleware(
+    RequestAddressMiddleware,
+    public_url=lambda: get_config().server.eos_public_url,
+    refuse=_refuse_other_address,
+)
+app.add_middleware(
+    TrustedHostMiddleware, settings=lambda: get_config().server, refuse=_refuse_unknown_host
+)
 app.add_middleware(PathPrefixMiddleware)
+app.add_middleware(FrameAncestorsMiddleware, settings=lambda: get_config().server)
 
 
 # ----------------------
