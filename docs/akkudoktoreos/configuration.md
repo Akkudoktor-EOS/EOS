@@ -32,9 +32,9 @@ Use endpoint `PUT /v1/config/file` to save the current configuration to the
 `EOS configuration file`.
 
 The `EOS configuration file` keeps its own content and receives the configuration changed at
-runtime. Values that only come from command line arguments or environment variables, e.g. tokens
-passed to a container, are not saved to it; for those keys the file keeps its own value. A
-configuration migration does not add them either.
+runtime. Values that only come from command line arguments, environment variables or [secret
+files](#secret-files), e.g. tokens passed to a container, are not saved to it; for those keys the
+file keeps its own value. A configuration migration does not add them either.
 
 ### Load Configuration File
 
@@ -186,6 +186,41 @@ EOS recognizes the following special environment variables (case sensitive):
              configuration file.
 - `EOS_CONFIG_EXPORT_SECRETS`: `true` switches on the full backup with readable passwords, see
              [Back Up and Restore](#back-up-and-restore). It is off by default.
+- `EOS_SECRETS_DIR`: The directory with [secret files](#secret-files), `/run/secrets` by default.
+
+(secret-files)=
+
+### Secret Files
+
+Every `configuration key`, e.g. a token or a password, can also be provided by a file. The file is
+in the directory `/run/secrets`, or in the one set by `EOS_SECRETS_DIR`, and has the name of the
+environment variable, e.g. `EOS_ELECPRICE__TIBBER__ACCESS_TOKEN`. It holds only the value. Other
+files in the directory are ignored.
+
+This is where Docker provides secrets. With Docker Compose:
+
+```yaml
+services:
+  eos:
+    secrets:
+      - EOS_ELECPRICE__TIBBER__ACCESS_TOKEN
+secrets:
+  EOS_ELECPRICE__TIBBER__ACCESS_TOKEN:
+    file: ./secrets/tibber_token.txt
+```
+
+EOS reads the files once at the start of the REST server and treats the values like environment
+variables: they have the same priority and are not saved to the `EOS configuration file`. A file
+overrides the environment variable with the same name. Restart the container after changing a file.
+The files may be readable by root only if EOS is started as root, as in the Docker image.
+
+If the `EOS configuration file` still holds a value for a secret that is provided this way, EOS logs
+a warning with the name of the setting at the start. To remove the value, enter `None` for the
+setting in EOSdash, save the configuration and restart EOS. Copies and backups made before still
+hold it: replace the token at its provider to be safe.
+
+In the Home Assistant add-on, use the add-on option `env` instead, see the documentation tab of the
+add-on.
 
 ### EOS Configuration File
 

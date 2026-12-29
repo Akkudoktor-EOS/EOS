@@ -1,0 +1,124 @@
+"""Settings from secret files and from the options of the Home Assistant add-on.
+
+Both are read once at the start of EOS and become environment variables, so EOS never saves them
+to the configuration file. Reading them once, before EOS switches to a user without root
+privileges, allows files that only root can read.
+"""
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from loguru import logger
+
+from akkudoktoreos.config.configabc import is_home_assistant_addon
+
+SECRETS_DIR_ENV = "EOS_SECRETS_DIR"
+DEFAULT_SECRETS_DIR = Path("/run/secrets")
+ADDON_OPTIONS_FILE = Path("/data/options.json")
+
+# Only settings (EOS_<group>__<name>), not e.g. EOS_DATA_DIR. Same pattern as in config.yaml.
+SETTING_NAME = re.compile(r"EOS_[A-Z0-9_]+__[A-Z0-9_]+")
+
+
+def _set_environment(name: str, value: str, origin: str) -> None:
+    """Set the environment variable of a setting. The value is never logged.
+
+    Args:
+        name (str): Name of the environment variable, in upper or lower case.
+        value (str): Value of the setting.
+        origin (str): Where the value comes from, for the log.
+    """
+    # EOS ignores the case of the names: another spelling would compete with this one.
+    for other in [key for key in os.environ if key.upper() == name.upper()]:
+        del os.environ[other]
+    os.environ[name.upper()] = value
+    logger.info(f"Setting {name.upper()} is provided by {origin}.")
+
+
+def load_secret_files() -> None:
+    """Set the environment variables of the settings in secret files, e.g. Docker secrets.
+
+    Each file in the directory ``EOS_SECRETS_DIR`` (default ``/run/secrets``) that has the name of
+    the environment variable of a setting provides its value. It overrides that variable.
+    """
+    configured = os.environ.get(SECRETS_DIR_ENV)
+    directory = Path(configured) if configured else DEFAULT_SECRETS_DIR
+    try:
+        files = sorted(directory.iterdir())
+    except OSError as ex:
+        if configured:
+            logger.error(f"Secret files in '{directory}' cannot be read: {ex.strerror}.")
+        return
+    for file in files:
+        if not SETTING_NAME.fullmatch(file.name.upper()):
+            continue
+        try:
+            value = file.read_text(encoding="utf-8").rstrip("\r\n")
+        except (OSError, UnicodeDecodeError) as ex:
+            if file.name.upper() in os.environ:
+                # After a restart as another user the value is inherited.
+                logger.debug(f"Secret file '{file}' is not read again: {type(ex).__name__}.")
+            else:
+                logger.error(f"Secret file '{file}' cannot be read: {type(ex).__name__}.")
+            continue
+        if not value or "\0" in value:
+            logger.error(f"Secret file '{file}' is ignored: it is empty or not a text file.")
+            continue
+        _set_environment(file.name, value, f"the secret file '{file}'")
+
+
+def load_addon_options() -> None:
+    """Set the environment variables of the option ``env`` of the Home Assistant add-on."""
+    if not is_home_assistant_addon():
+        return
+    try:
+        options: Any = json.loads(ADDON_OPTIONS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as ex:
+        logger.error(f"Add-on options cannot be read: {type(ex).__name__}.")
+        return
+    entries = options.get("env") if isinstance(options, dict) else None
+    for number, entry in enumerate(entries if isinstance(entries, list) else [], start=1):
+        name = entry.get("name") if isinstance(entry, dict) else None
+        value = entry.get("value") if isinstance(entry, dict) else None
+        if (
+            not isinstance(name, str)
+            or not SETTING_NAME.fullmatch(name)
+            or not isinstance(value, str)
+            or not value
+            or "\0" in value
+        ):
+            # Without the entry: a token may be in the wrong field.
+            logger.error(f"Entry {number} of the add-on option 'env' is ignored: it is not valid.")
+            continue
+        _set_environment(name, value, "the add-on options")
+
+
+def overridden_secrets(file: Any, higher: Any, path: str = "") -> list[str]:
+    """Return the paths of the secrets in the configuration file that another source overrides.
+
+    Args:
+        file (Any): Settings of the configuration file.
+        higher (Any): Settings of the source with the higher priority, e.g. the environment.
+        path (str): Path of both in the configuration.
+
+    Returns:
+        list[str]: The configuration paths, e.g. ``elecprice/tibber/access_token``.
+    """
+    from akkudoktoreos.server.rest.secrets import is_secret_key, mask_value
+
+    if not isinstance(file, dict) or not isinstance(higher, dict):
+        return []
+    paths: list[str] = []
+    for key in file.keys() & higher.keys():
+        key_path = f"{path}/{key}" if path else str(key)
+        if is_secret_key(key):
+            if mask_value(key, file[key]) != file[key]:
+                paths.append(key_path)
+        else:
+            paths += overridden_secrets(file[key], higher[key], key_path)
+    return sorted(paths)

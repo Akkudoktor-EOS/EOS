@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 import akkudoktoreos.adapter.homeassistant as homeassistant_module
+from akkudoktoreos.config.configsecrets import SETTING_NAME
 from akkudoktoreos.adapter.homeassistant import (
     HomeAssistantAdapter,
     convert_to_expected_unit,
@@ -50,10 +51,15 @@ class TestHomeAssistantAddon:
         data = PurePosixPath("/data/addons/data/a0d7b954_eos")
         excluded = {
             folder
-            for folder in ("cache", "config", "db", "output")
+            for folder in ("cache", "config", "db", "options.json", "output")
             if any((data / folder).match(pattern) for pattern in cfg["backup_exclude"])
         }
-        assert excluded == {"cache"}
+        # The Supervisor writes options.json at every start, with the resolved secrets.
+        assert excluded == {"cache", "options.json"}
+
+        assert cfg["options"] == {"env": []}
+        entry = cfg["schema"]["env"][0]
+        assert entry == {"name": f"match(^{SETTING_NAME.pattern}$)", "value": "password"}
 
         print("✓ config.yaml valid:")
         print(f"  Name: {cfg['name']}")
@@ -779,7 +785,12 @@ class TestHomeAssistantConfigEntityIds:
             ("pvforecast/planes/0/peakpower", "5.5", "kWp", 5.5),
             ("pvforecast/adaptive/nominal_total_peakpower_kw", "9900", "Wp", 9.9),
             ("load/loadakkudoktor/loadakkudoktor_year_energy_kwh", "5.5", "MWh", 5500),
-            ("devices/heat_sources/pump/heat_pump/defrost/frost_energy_per_defrost_kwh", "83", "Wh", 0.083),
+            (
+                "devices/heat_sources/pump/heat_pump/defrost/frost_energy_per_defrost_kwh",
+                "83",
+                "Wh",
+                0.083,
+            ),
             ("pvforecast/adaptive/calibration_prior_kwh", "4000", "Wh", 4),
             (f"{BATTERY}/levelized_cost_of_storage_amt_kwh", "5", "Wh", 5),
         ],
