@@ -750,12 +750,12 @@ class TestHomeAssistantConfigEntityIds:
         [
             (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", "2.0104", "kWh", 2010),
             (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", "0.012", "MWh", 12000),
-            (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", "9000", "Wh", 9000),
+            (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4600.1234", None, 4600.1234),
             (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4.0205", "kW", 4020.5),
             (f"{BATTERY}/profile_adjustment/max_charge_power_w", "0.0046", "MW", 4600),
             ("devices/home_appliances/washer/load_profile_power_w/1", "1.5", "kW", 1500),
             ("pvforecast/planes/0/inverter_paco", "5.9999", "kW", 6000),
-            (f"{BATTERY}/min_soc_percentage", "20", "%", 20),
+            ("pvforecast/planes/0/peakpower", "5", "kW", 5),
         ],
     )
     async def test_converts_unit(self, config, key, state, unit, stored) -> None:
@@ -767,16 +767,24 @@ class TestHomeAssistantConfigEntityIds:
         mock_logger = Mock()
         monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
         monkeypatch.setattr(homeassistant_module, "_reported_units", set())
-        key = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
+        power = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
+        paco = "pvforecast/planes/0/inverter_paco"
 
-        for state in ("4600.5", "5000.5"):
-            await self._sync(config, {key: "sensor.value"}, {"sensor.value": state}, "VA")
-            assert config.get_nested_value(key) == float(state)
+        for state in ("4600", "5000"):
+            await self._sync(
+                config,
+                {power: "sensor.power", paco: "sensor.paco"},
+                {"sensor.power": state, "sensor.paco": state},
+                "VA",
+            )
+            assert config.get_nested_value(power) == float(state)
+            assert config.get_nested_value(paco) == int(state)
 
         mock_logger.error.assert_not_called()
-        mock_logger.warning.assert_called_once()
-        message = mock_logger.warning.call_args.args[0]
-        assert key in message and "sensor.value" in message and "'VA'" in message
+        messages = [call.args[0] for call in mock_logger.warning.call_args_list]
+        assert len(messages) == 2
+        assert power in messages[0] and "sensor.power" in messages[0] and "'VA'" in messages[0]
+        assert paco in messages[1]
 
     @pytest.mark.asyncio
     async def test_applies_zero(self, config) -> None:

@@ -114,7 +114,7 @@ def _convert_config_value(
             _reported_units.add((config_key, entity_id, unit))
             logger.warning(
                 f"Entity '{entity_id}' has the unit '{unit}', config key '{config_key}' is in "
-                f"{expected_unit}: the value is used without conversion."
+                f"{expected_unit}: the value is not converted."
             )
         return value
 
