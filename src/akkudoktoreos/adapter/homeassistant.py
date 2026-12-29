@@ -809,16 +809,13 @@ class HomeAssistantAdapter(AdapterProvider):
                         # silently add a new device.
                         self.config.get_nested_value(config_key)
                     except (AttributeError, IndexError, KeyError) as e:
-                        raise ValueError(
-                            f"Config key '{config_key}' of entity '{entity_id}' is not "
-                            f"an existing setting: {e}"
-                        ) from e
+                        raise ValueError(f"not an existing setting: {e}") from e
                     value = _convert_config_value(config_key, entity_id, value, unit)
                     self.config.set_nested_value(config_key, value)
                 except HomeAssistantUnreachable:
                     raise
                 except Exception as e:
-                    logger.error(f"{e}")
+                    logger.error(f"Cannot set '{config_key}' from entity '{entity_id}': {e}")
 
         # Retrieve measurements necessary for device simulations
         entity_ids = self.config.adapter.homeassistant.device_measurement_entity_ids
