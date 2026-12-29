@@ -360,6 +360,61 @@ class TestEOSdashInBrowser:
         assert "Standort" in dash.page_content()
         assert dash.errors == []
 
+    def test_changes_need_the_own_address(self, dash: DashPage) -> None:
+        """Changes work behind Home Assistant over HTTP, but not from another address.
+
+        Browsers send no ``Sec-Fetch-Site`` over HTTP. Home Assistant adds a ``Referrer-Policy``.
+        The stand-in follows redirects itself, as Playwright does not route them.
+        """
+        ingress = "/api/hassio_ingress/token"
+
+        def home_assistant(route: Route) -> None:
+            request = route.request
+            url = urlsplit(request.url)
+            answer = requests.request(
+                request.method,
+                f"{dash.base_url}{url.path.removeprefix(ingress)}?{url.query}",
+                headers={
+                    **request.all_headers(),
+                    "host": "ha.example:8123",
+                    "x-forwarded-host": "ha.example:8123",
+                    "x-ingress-path": ingress,
+                },
+                data=request.post_data_buffer,
+                timeout=20,
+            )
+            headers = {
+                name: value
+                for name, value in answer.headers.items()
+                if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+            }
+            route.fulfill(
+                status=answer.status_code,
+                headers={**headers, "Referrer-Policy": "no-referrer"},
+                body=answer.content,
+            )
+
+        page = dash.page
+        page.route("http://ha.example:8123/**", home_assistant)
+        page.goto(f"http://ha.example:8123{ingress}/")
+        language = f"{ingress}/eosdash/language"
+        with page.expect_response(lambda response: response.url.endswith(language)) as own:
+            page.locator(f'form[action="{language}"] button').click()
+        assert own.value.request.header_value("origin") == "http://ha.example:8123"
+        assert own.value.status == 200
+
+        page.route(
+            "http://other.example/",
+            lambda route: route.fulfill(
+                content_type="text/html",
+                body=f'<form method="post" action="{dash.base_url}/eosdash/admin"><button>',
+            ),
+        )
+        page.goto("http://other.example/")
+        with page.expect_response(f"{dash.base_url}/eosdash/admin") as other:
+            page.click("button")
+        assert other.value.status == 403
+
     def test_setup_wizard_shows_provider_settings(
         self, dash: DashPage, servers: dict[str, Any]
     ) -> None:

@@ -15,6 +15,7 @@ from fasthtml.common import (
     Form,
     JSONResponse,
     Label,
+    Meta,
     Option,
     Script,
     Select,
@@ -66,6 +67,7 @@ from akkudoktoreos.server.dash.translation import (
 )
 from akkudoktoreos.server.dash.translation import translate as tr
 from akkudoktoreos.server.dash.wizard import Wizard
+from akkudoktoreos.server.requestaddress import RequestAddressMiddleware
 from akkudoktoreos.server.server import (
     get_default_host,
     switch_user,
@@ -318,7 +320,30 @@ hdrs = (
         });
     })();
     """),
+    # Home Assistant answers with "Referrer-Policy: no-referrer". The browser would then send the
+    # language form with the origin "null" instead of the own address.
+    Meta(name="referrer", content="same-origin"),
+    # htmx shows no error answers. Without a message, all buttons would just do nothing.
+    Script("""
+    document.addEventListener("htmx:responseError", (evt) => {
+        if (evt.detail.xhr.status === 403) alert(evt.detail.xhr.responseText);
+    });
+    """),
 )
+
+
+async def _refuse_other_address(request: Request) -> Response:
+    """Answer a change that comes from another address."""
+    return Response(
+        tr(
+            "EOSdash refused this request, because the browser sent it from another address. "
+            "Behind a reverse proxy, let it pass on the host, or set "
+            "'server.eosdash_public_url' and restart EOSdash."
+        ),
+        status_code=403,
+        media_type="text/plain",
+    )
+
 
 # The EOSdash application
 app: FastHTML = FastHTML(
@@ -331,6 +356,11 @@ app: FastHTML = FastHTML(
     middleware=[
         Middleware(IngressMiddleware),
         Middleware(LanguageMiddleware),
+        Middleware(
+            RequestAddressMiddleware,
+            public_url=lambda: config_eos.server.eosdash_public_url,
+            refuse=_refuse_other_address,
+        ),
         # A low level: the Config page is over 1 MB of repetitive HTML, and EOSdash also runs on
         # small computers. The last one: IngressMiddleware turns each answer into a stream, and
         # minimum_size has no effect on a stream
