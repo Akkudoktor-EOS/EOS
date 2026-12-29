@@ -522,7 +522,7 @@ Home appliance to run within a time window of 5 hours starting at 8:00. Each win
 field carries the 0-based cycle index it applies to -- here there is only one cycle (index `0`),
 so `num_cycles` does not need to be set explicitly; it is derived from the distinct cycle indices
 found in `cycle_time_windows`. See
-[ime Window Sequence Configuration](configtimewindow-page) for more information.
+[Time Window Sequence Configuration](configtimewindow-page) for more information.
 
 ```json
 {
