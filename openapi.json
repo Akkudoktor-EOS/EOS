@@ -4810,7 +4810,7 @@
               }
             ],
             "title": "Supported Operation Modes",
-            "description": "Operation modes the battery can carry out. The plan uses only these. None means all of them. The list only restricts: IDLE also needs 'pv_charge_switchable', GRID_SUPPORT_EXPORT direct marketing. At least one of IDLE, SELF_CONSUMPTION and NON_EXPORT is required, because the other modes are not possible in every state of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with 'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with 'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left out. Stationary batteries only.",
+            "description": "Operation modes the battery can carry out. The plan uses only these. None means all of them. The list only restricts: IDLE also needs 'pv_charge_switchable', GRID_SUPPORT_EXPORT direct marketing. At least one of IDLE, SELF_CONSUMPTION and NON_EXPORT is required, because the other modes are not possible in every state of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with 'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with 'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left out. Stationary batteries only: leave it out for electric vehicles.",
             "examples": [
               null,
               [
@@ -5406,7 +5406,7 @@
               }
             ],
             "title": "Supported Operation Modes",
-            "description": "Operation modes the battery can carry out. The plan uses only these. None means all of them. The list only restricts: IDLE also needs 'pv_charge_switchable', GRID_SUPPORT_EXPORT direct marketing. At least one of IDLE, SELF_CONSUMPTION and NON_EXPORT is required, because the other modes are not possible in every state of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with 'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with 'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left out. Stationary batteries only.",
+            "description": "Operation modes the battery can carry out. The plan uses only these. None means all of them. The list only restricts: IDLE also needs 'pv_charge_switchable', GRID_SUPPORT_EXPORT direct marketing. At least one of IDLE, SELF_CONSUMPTION and NON_EXPORT is required, because the other modes are not possible in every state of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with 'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with 'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left out. Stationary batteries only: leave it out for electric vehicles.",
             "examples": [
               null,
               [

@@ -33,7 +33,7 @@ _REPORTED_CONFIG_FIELDS = {
         "levelized_cost_of_storage_amt_kwh max_soc_percentage min_charge_power_w "
         "min_soc_deadline_datetime min_soc_max_duration_h min_soc_percentage profile_adjustment "
         "pv_charge_switchable reserve_mode reserve_soc_percentage reserve_soc_time_windows "
-        "soc_value_steps"
+        "soc_value_steps supported_operation_modes"
     ),
     "BatteryCapacityEstimationSettings": (
         "max_duration_hours measurement_boundary min_soc_change_percentage positive_power power_key"

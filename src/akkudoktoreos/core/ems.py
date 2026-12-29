@@ -220,14 +220,16 @@ class EnergyManagement(
         operation mode that ``supported_operation_modes`` does not contain (any more).
         """
         plan = cls._plan
-        now = to_datetime()
-        if plan is None or (plan.valid_until is not None and plan.valid_until <= now):
-            return
         supported = {
             battery.device_id: battery.supported_operation_modes
             for battery in (cls.config.devices.batteries or {}).values()
             if battery.supported_operation_modes is not None
         }
+        if plan is None or not supported:
+            return
+        now = to_datetime()
+        if plan.valid_until is not None and plan.valid_until <= now:
+            return
         remaining = plan.get_active_instructions(now) + [
             instruction for instruction in plan.instructions if instruction.execution_time > now
         ]

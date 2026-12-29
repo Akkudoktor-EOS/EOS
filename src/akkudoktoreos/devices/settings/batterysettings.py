@@ -464,7 +464,7 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "of charge. A reserve ('reserve_soc_percentage', 'reserve_mode' 'window') with "
                 "'adapter_supports_peak_shaving' holds the battery and needs NON_EXPORT, with "
                 "'adapter_supports_pv_charge_limit' also IDLE, unless SELF_CONSUMPTION is left "
-                "out. Stationary batteries only."
+                "out. Stationary batteries only: leave it out for electric vehicles."
             ),
             "examples": [None, ["IDLE", "SELF_CONSUMPTION", "FORCED_CHARGE"]],
         },
@@ -1650,10 +1650,12 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                 "supported_operation_modes contains IDLE, which needs pv_charge_switchable = true. "
                 "Set it or remove IDLE."
             )
-        windows = self.reserve_soc_time_windows
-        reserve = self.reserve_mode == "window" and (
-            self.reserve_soc_percentage is not None
-            or (windows is not None and any(w.value is not None for w in windows.windows))
+        reserves = [self.reserve_soc_percentage]
+        if self.reserve_soc_time_windows is not None:
+            reserves += [window.value for window in self.reserve_soc_time_windows.windows]
+        # A reserve at the minimum state of charge keeps nothing back.
+        reserve = self.reserve_mode == "window" and any(
+            value is not None and value > self.min_soc_percentage for value in reserves
         )
         if not (reserve and self.adapter_supports_peak_shaving and "SELF_CONSUMPTION" in modes):
             return self

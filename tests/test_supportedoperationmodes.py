@@ -137,6 +137,9 @@ class TestSetting:
         assert battery_settings(ALL_MODES, **RESERVE).supported_operation_modes == ALL_MODES
         # A battery that never discharges for the house is never held at its reserve.
         assert battery_settings(["NON_EXPORT"], **RESERVE).reserve_soc_percentage == 40
+        # A reserve at the minimum state of charge never holds the battery.
+        at_minimum = {**RESERVE, "min_soc_percentage": 40}
+        assert battery_settings(["SELF_CONSUMPTION"], **at_minimum).reserve_soc_percentage == 40
 
 
 class TestSearch:
