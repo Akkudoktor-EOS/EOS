@@ -763,6 +763,12 @@ class TestHomeAssistantConfigEntityIds:
         assert config.get_nested_value(key) == stored
 
     @pytest.mark.asyncio
+    async def test_does_not_convert_on_state(self, config) -> None:
+        key = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": "on"}, "kW")
+        assert config.get_nested_value(key) == 1
+
+    @pytest.mark.asyncio
     async def test_keeps_value_and_warns_once_about_other_unit(self, config, monkeypatch) -> None:
         mock_logger = Mock()
         monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
