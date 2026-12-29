@@ -297,6 +297,28 @@ def test_an_item_of_a_list(
 @pytest.mark.parametrize(
     "path, value",
     [
+        ("devices/batteries/new/min_soc_percentage", 20),
+        ("devices/batteries/1/charge_rates/0", 0.5),  # The whole group is remembered
+        ("devices/electric_vehicles/new/profile_adjustment/nominal_capacity_wh", 50000.0),
+        ("devices/inverters/new/battery_id", "bat"),
+        ("devices/home_appliances/new/consumption_wh", 1000),
+        ("thermal/zones/new/model_reference", "model"),
+    ],
+)
+def test_a_value_of_a_new_member(path: str, value: Any, file: Path) -> None:
+    """Setting a value of a device or zone that does not exist adds it with its key as ID."""
+    config = get_config(init=True)
+    config.set_nested_value(path, value)
+    section, group, key = path.split("/")[:3]
+    id_field = "zone_id" if section == "thermal" else "device_id"
+    assert config.get_nested_value(f"{section}/{group}/{key}/{id_field}") == key
+    config.merge_settings_from_dict({"prediction": {"hours": 40}})
+    assert config.get_nested_value(path) == value
+
+
+@pytest.mark.parametrize(
+    "path, value",
+    [
         ("prediction/hours", "many"),
         ("measurement/load_emr_keys", 5),
         ("devices/batteries/dev/max_soc_percentage", 10),

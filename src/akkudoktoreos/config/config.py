@@ -84,7 +84,7 @@ from akkudoktoreos.core.pydantic import (
     merge_models,
 )
 from akkudoktoreos.core.version import __version__
-from akkudoktoreos.devices.devices import DevicesCommonSettings
+from akkudoktoreos.devices.devices import DEVICE_MAP_GROUPS, DevicesCommonSettings
 from akkudoktoreos.devices.settings.formersettings import (
     FORMER_FIELDS,
     FORMER_IMPORT_LIMIT,
@@ -279,6 +279,12 @@ def _file_data(content: Optional[bytes]) -> Any:
 SettingPath = tuple[str, ...]
 _INVERTERS: SettingPath = ("devices", "inverters")
 _IMPORT_LIMIT: SettingPath = ("devices", "grid_connection", "import_limit_w")
+
+# Groups with the field of their members that has to match the key of the member
+_ID_FIELDS: dict[SettingPath, str] = {
+    **{("devices", group): "device_id" for group in DEVICE_MAP_GROUPS},
+    ("thermal", "zones"): "zone_id",
+}
 
 
 def _replaced_groups(value: Any, path: SettingPath) -> set[SettingPath]:
@@ -1984,6 +1990,23 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._apply_nested_value(path, [*current, *missing])
         return True
 
+    def _identify_new_member(self, path: str) -> None:
+        """Give a device or thermal zone that was added by setting one of its values its ID.
+
+        Args:
+            path (str): A '/'-separated path to the value that was set.
+
+        Raises:
+            ValueError: If the member is not valid.
+        """
+        keys = path.strip("/").split("/")
+        id_field = _ID_FIELDS.get(tuple(keys[:2]))
+        if id_field is None or len(keys) < 4:
+            return
+        member = super().get_nested_value("/".join(keys[:3]))
+        if id_field not in member.model_fields_set:
+            setattr(member, id_field, keys[2])
+
     def _check_parents(self, path: str) -> None:
         """Check the settings above a value that was set, e.g. the battery of a time window.
 
@@ -2035,6 +2058,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         previous = deepcopy(self.__dict__.get(section))
         try:
             super().set_nested_value(path, value)
+            self._identify_new_member(path)
             self._check_parents(path)
         except Exception:
             # A check of several fields refuses a value that is already set. Restore only its
