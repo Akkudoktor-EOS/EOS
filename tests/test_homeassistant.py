@@ -763,7 +763,7 @@ class TestHomeAssistantConfigEntityIds:
             (f"{BATTERY}/profile_adjustment/max_charge_power_w", "0.0046", "MW", 4600),
             ("devices/home_appliances/washer/load_profile_power_w/1", "1.5", "kW", 1500),
             ("pvforecast/planes/0/inverter_paco", "5.9999", "kW", 6000),
-            ("pvforecast/planes/0/peakpower", "5", "kW", 5),
+            ("pvforecast/planes/0/peakpower", "0.0055", "MWp", 5.5),
         ],
     )
     async def test_converts_unit(self, config, key, state, unit, stored) -> None:
@@ -806,22 +806,25 @@ class TestHomeAssistantConfigEntityIds:
         monkeypatch.setattr(homeassistant_module, "_reported_units", set())
         power = f"{self.BATTERY}/profile_adjustment/max_charge_power_w"
         paco = "pvforecast/planes/0/inverter_paco"
+        peak = "pvforecast/planes/0/peakpower"
 
         for state in ("4600", "5000"):
             await self._sync(
                 config,
-                {power: "sensor.power", paco: "sensor.paco"},
-                {"sensor.power": state, "sensor.paco": state},
+                {power: "sensor.power", paco: "sensor.paco", peak: "sensor.peak"},
+                {"sensor.power": state, "sensor.paco": state, "sensor.peak": state},
                 "VA",
             )
             assert config.get_nested_value(power) == float(state)
             assert config.get_nested_value(paco) == int(state)
+            assert config.get_nested_value(peak) == float(state)
 
         mock_logger.error.assert_not_called()
         messages = [call.args[0] for call in mock_logger.warning.call_args_list]
-        assert len(messages) == 2
+        assert len(messages) == 3
         assert power in messages[0] and "sensor.power" in messages[0] and "'VA'" in messages[0]
         assert paco in messages[1]
+        assert peak in messages[2] and "is in kW" in messages[2]
 
     @pytest.mark.asyncio
     async def test_applies_zero(self, config) -> None:
