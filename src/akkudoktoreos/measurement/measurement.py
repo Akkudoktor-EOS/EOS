@@ -268,7 +268,7 @@ class MeasurementCommonSettings(SettingsBaseModel):
 
 
 def _is_infinite(value: Any) -> bool:
-    return isinstance(value, float) and math.isinf(value)
+    return isinstance(value, (float, np.floating)) and math.isinf(value)
 
 
 def _text_to_number(text: str | float) -> Optional[float]:
@@ -488,11 +488,13 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
 
     async def _update_value(self, date: DateTime, *args: Any, **kwargs: Any) -> None:
         """Update values, see `DataSequence._update_value`. An infinite number is refused."""
-        values = dict(kwargs)
+        values: dict[str, Any] = {}
         if len(args) == 1 and isinstance(args[0], dict):
             values |= args[0]
         elif len(args) == 2:
             values[args[0]] = args[1]
+        # A keyword argument replaces the same key of the other arguments, also when stored.
+        values |= kwargs
         for key, value in values.items():
             if _is_infinite(value):
                 raise ValueError(f"Measurement '{key}': {value} is not a finite number.")
