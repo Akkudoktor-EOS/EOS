@@ -54,11 +54,15 @@ PAGE_CONTENT_SELECTOR = "#page-content"
 SEARCH_BOX = "input[name='search']"
 # The name of the element that has the focus.
 FOCUSED_NAME = "() => document.activeElement?.getAttribute('name')"
-# htmx triggers ``htmx:afterSettle`` on the target of a swap when it processed the new content.
+# htmx triggers ``htmx:afterSwap`` when the new content is in the page. It triggers
+# ``htmx:afterSettle`` when it processed the content.
 ARM_SETTLE = """() => {
     window.eosdashSettled = false
-    document.querySelector('#page-content').addEventListener(
-        'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+    const content = document.querySelector('#page-content')
+    content.addEventListener('htmx:afterSwap', () => {
+        content.addEventListener(
+            'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+    }, { once: true })
 }"""
 SETTLED = "() => window.eosdashSettled === true"
 # htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
@@ -156,10 +160,13 @@ class DashPage:
         return response.status
 
     def swap(self, action: Callable[[], object]) -> None:
-        """Run an action that makes htmx swap the page content. Return when htmx processed it.
+        """Run an action that makes htmx swap the page content. Return when htmx processed the swap.
 
         htmx attaches its behavior to the new content some time after the swap. An input or a
         submit that comes before that reaches the browser and not htmx.
+
+        The settle of a swap before the action can be pending when this method arms the listener.
+        Only a settle after the next ``htmx:afterSwap`` counts.
 
         Args:
             action: The action, for example typing into the search box.
@@ -333,7 +340,7 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
         dash.page.click("#wizard-step-start")
         dash.page.wait_for_selector("#wizard[hx-vals*='\"start\"']")
-        dash.page.click("#wizard-next")
+        dash.swap(lambda: dash.page.click("#wizard-next"))
         dash.page.wait_for_selector("#wizard-location-query")
         assert "Schritt 2" in dash.page_content()
         value_input = "#general-latitude-update-form input[type='text']"
