@@ -1116,5 +1116,6 @@
   "Modules": "Module",
   "Wp per module": "Wp je Modul",
   "Set peakpower": "peakpower setzen",
-  "Select a plane.": "Wähle eine Fläche."
+  "Select a plane.": "Wähle eine Fläche.",
+  "EOSdash refused this request, because the browser sent it from another address. Behind a reverse proxy, let it pass on the host, or set 'server.eosdash_public_url' and restart EOSdash.": "EOSdash hat diese Anfrage abgelehnt, weil der Browser sie von einer anderen Adresse gesendet hat. Lasse einen Reverse Proxy den Host weitergeben, oder setze 'server.eosdash_public_url' und starte EOSdash neu."
 }

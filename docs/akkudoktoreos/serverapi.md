@@ -65,6 +65,7 @@ example for EOS:
 ```nginx
 location /eos/ {
     proxy_pass http://127.0.0.1:8503/;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Prefix /eos;
 }
 ```
@@ -80,3 +81,18 @@ before the legacy Home Assistant `X-Ingress-Path` header; EOS uses `X-Forwarded-
 The header applies to the requests a server receives itself. Configure `server.eosdash_public_url`
 separately if EOS needs to redirect clients to the public dashboard URL, and
 `server.eos_public_url` for the link from EOSdash to EOS.
+
+(server-api-request-address)=
+
+### Address of changes
+
+EOS and EOSdash accept POST, PUT and DELETE requests of a browser only from their own address, and
+otherwise answer with the status 403. Requests of programs, for example Home Assistant, Node-RED or
+`curl`, are not affected, as they send no `Origin` header. Home Assistant Ingress needs no setup.
+
+A reverse proxy has to pass on the host the browser requested, in `Host` or `X-Forwarded-Host`.
+Traefik and Caddy do that by default. nginx needs `proxy_set_header Host $http_host;`. If your proxy
+can not do that, set `server.eosdash_public_url` for EOSdash and `server.eos_public_url` for EOS to
+the address in the browser, and restart EOSdash.
+
+This is no access control: everyone who can reach EOS or EOSdash can use them.

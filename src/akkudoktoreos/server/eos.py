@@ -118,10 +118,12 @@ from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_module
 from akkudoktoreos.server.containerhealthcheck import publish_port
 from akkudoktoreos.server.mdns import MdnsAnnouncement
 from akkudoktoreos.server.pathprefix import PathPrefixMiddleware
+from akkudoktoreos.server.requestaddress import RequestAddressMiddleware
 from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
+    eos_problem_handler,
     register_problem_handlers,
     validation_detail,
 )
@@ -497,6 +499,28 @@ The compatibility optimization API accepts both English and historically German 
         "url": "https://www.apache.org/licenses/LICENSE-2.0.html",
     },
     lifespan=lifespan,
+)
+
+
+async def _refuse_other_address(request: Request) -> Response:
+    """Answer a change that comes from another address."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Request from another address refused",
+            detail=(
+                "The browser sent this request from another address than the one of EOS. Behind a "
+                "reverse proxy, let it pass on the host, or set 'server.eos_public_url'."
+            ),
+        ),
+    )
+
+
+app.add_middleware(
+    RequestAddressMiddleware,
+    public_url=lambda: get_config().server.eos_public_url,
+    refuse=_refuse_other_address,
 )
 app.add_middleware(PathPrefixMiddleware)
 
