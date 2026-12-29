@@ -73,6 +73,10 @@ from akkudoktoreos.server.server import (
     switch_user,
     wait_for_port_free,
 )
+from akkudoktoreos.server.trustedhosts import (
+    FrameAncestorsMiddleware,
+    TrustedHostMiddleware,
+)
 from akkudoktoreos.utils.stringutil import str2bool
 
 # Config is the EOS configuration
@@ -345,6 +349,18 @@ async def _refuse_other_address(request: Request) -> Response:
     )
 
 
+async def _refuse_unknown_host(request: Request) -> Response:
+    """Answer a request to a host name that is not trusted."""
+    return Response(
+        tr(
+            "EOSdash does not know the host name of this request. Add it to "
+            "'server.trusted_hosts' and restart EOSdash, or open EOSdash by its IP address."
+        ),
+        status_code=403,
+        media_type="text/plain",
+    )
+
+
 # The EOSdash application
 app: FastHTML = FastHTML(
     title="EOSdash",  # Default page title
@@ -354,8 +370,14 @@ app: FastHTML = FastHTML(
     # which htmx 4 (the default from python-fasthtml 0.15 on) no longer inherits implicitly.
     htmx4=False,
     middleware=[
+        Middleware(FrameAncestorsMiddleware, settings=lambda: config_eos.server),
         Middleware(IngressMiddleware),
         Middleware(LanguageMiddleware),
+        Middleware(
+            TrustedHostMiddleware,
+            settings=lambda: config_eos.server,
+            refuse=_refuse_unknown_host,
+        ),
         Middleware(
             RequestAddressMiddleware,
             public_url=lambda: config_eos.server.eosdash_public_url,

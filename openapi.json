@@ -20670,6 +20670,49 @@
               "https://energy.example.com/dashboard"
             ]
           },
+          "trusted_hosts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trusted Hosts",
+            "description": "Host names that EOS and EOSdash may be reached by, as protection against DNS rebinding. Defaults to None: no check. With a list, requests to any other host name are refused. IP addresses, localhost, the name of the computer or container EOS runs on, and the hosts of `host`, `eosdash_host`, `eos_public_url` and `eosdash_public_url` are always allowed. List all other names in use, e.g. the one of Home Assistant for Ingress, or a Docker service name. If a wrong list locks you out, open EOSdash by its IP address. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "homeassistant.local",
+                "eos"
+              ]
+            ]
+          },
+          "frame_ancestors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Ancestors",
+            "description": "Origins of the pages that may show EOS and EOSdash in a frame, as protection against clickjacking. Defaults to None: every page. With a list, browsers show the frame only in pages of the same origin, e.g. Home Assistant Ingress, and of the listed origins. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "http://homeassistant.local:8123"
+              ]
+            ]
+          },
           "eosdash_supervise_interval_sec": {
             "type": "integer",
             "title": "Eosdash Supervise Interval Sec",

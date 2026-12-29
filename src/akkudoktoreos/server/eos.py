@@ -167,6 +167,10 @@ from akkudoktoreos.server.server import (
     switch_user,
     wait_for_port_free,
 )
+from akkudoktoreos.server.trustedhosts import (
+    FrameAncestorsMiddleware,
+    TrustedHostMiddleware,
+)
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
 from akkudoktoreos.utils.datetimeutil import (
     DateTime,
@@ -517,12 +521,32 @@ async def _refuse_other_address(request: Request) -> Response:
     )
 
 
+async def _refuse_unknown_host(request: Request) -> Response:
+    """Answer a request to a host name that is not trusted."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Unknown host name refused",
+            detail=(
+                "EOS does not know the host name of this request. Add it to "
+                "'server.trusted_hosts', or use the IP address."
+            ),
+        ),
+    )
+
+
+# The last one added gets the request first
 app.add_middleware(
     RequestAddressMiddleware,
     public_url=lambda: get_config().server.eos_public_url,
     refuse=_refuse_other_address,
 )
+app.add_middleware(
+    TrustedHostMiddleware, settings=lambda: get_config().server, refuse=_refuse_unknown_host
+)
 app.add_middleware(PathPrefixMiddleware)
+app.add_middleware(FrameAncestorsMiddleware, settings=lambda: get_config().server)
 
 
 # ----------------------

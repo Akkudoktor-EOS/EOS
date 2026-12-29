@@ -96,3 +96,60 @@ can not do that, set `server.eosdash_public_url` for EOSdash and `server.eos_pub
 the address in the browser, and restart EOSdash.
 
 This is no access control: everyone who can reach EOS or EOSdash can use them.
+
+(server-api-trusted-hosts)=
+
+### Protection against DNS rebinding
+
+Another website can point its own host name to the address of EOS. For your browser, EOS then belongs
+to that website, and its pages can read and change everything. Many routers block that. To let EOS and
+EOSdash refuse it themselves, list the host names you use in `server.trusted_hosts`, for example:
+
+```yaml
+environment:
+  - EOS_SERVER__TRUSTED_HOSTS=["eos.example.com", "homeassistant.local"]
+```
+
+Both then answer all requests to another host name with the status 403. The default is no check. IP
+addresses, `localhost`, the name of the computer or container EOS runs on, and the hosts of `server.host`,
+`server.eosdash_host`, `server.eos_public_url` and `server.eosdash_public_url` are always allowed, so an
+empty list `[]` allows only these. The internal address of the Home Assistant add-on is therefore allowed,
+a Docker service name is not. The port and upper or lower case do not matter, wildcards are not supported.
+Restart EOSdash after a change.
+
+List every name that is used to reach EOS or EOSdash:
+
+- Home Assistant Ingress: all names you open Home Assistant with, also the one for access from outside.
+- Programs: for example a Docker service name (`eos` in `http://eos:8503`) or an mDNS name
+  (`eos.local`) in the settings of the Home Assistant integration or Node-RED.
+- A reverse proxy: the public name, if it is not already in the public URLs. If the proxy does not pass on
+  `Host`, EOS can not see the name. The proxy then has to refuse unknown names itself.
+  `X-Forwarded-Host` does not count, because a website could set it.
+
+If a wrong list locks you out, open EOSdash, or Home Assistant for Ingress, by its IP address and correct
+the list. You can also set `EOS_SERVER__TRUSTED_HOSTS`, which takes precedence over the configuration file.
+
+#### Close the port of the Home Assistant add-on
+
+The add-on publishes the port 8503 of EOS in your network. If nothing outside of Home Assistant uses the
+REST API, close it: other computers can then not reach EOS at all, and you do not need
+`server.trusted_hosts`. EOSdash keeps working through Ingress.
+
+1. If an integration in Home Assistant uses EOS, change its address to the internal one first. For the
+   add-on from the repository `https://github.com/Akkudoktor-EOS/EOS` it is `http://ec9bffb2-eos:8503`. A
+   repository with another address, such as a fork, gives another prefix. The page of the add-on shows the
+   host name.
+2. Clear the host port of `8503/tcp` in the network settings of the add-on, save, and restart the add-on.
+
+(server-api-frame-ancestors)=
+
+### Protection against framing
+
+A page of another website can show EOSdash in a frame and get you to click in it. With
+`server.frame_ancestors`, browsers show EOS and EOSdash in a frame only in pages of the same origin and of
+the origins you list. An empty list `[]` allows only the same origin. The default is no restriction.
+
+Home Assistant Ingress works with an empty list. A dashboard of Home Assistant that shows a standalone
+EOSdash, for example in a webpage card, has another origin, as the port counts. List it with scheme and
+port: `["http://homeassistant.local:8123"]`. Wildcards and IPv6 addresses are not supported. Restart EOSdash
+after a change.
