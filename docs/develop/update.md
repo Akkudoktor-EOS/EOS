@@ -51,6 +51,12 @@ Follow steps from [Installation from Release Package (GitHub) (M2)](install-page
 
 ## Updating Docker Installation (M3)
 
+% At the first stable release after 0.4.2, remove this note and restore :latest below.
+Until the first stable release after 0.4.2, use the commands below to move an existing installation
+from `latest` to `main` or to update an installation already on `main`. If you run an older stable
+release, use `0.4.2` wherever these commands use `main`. If you already run `0.4.2`, wait for a
+newer stable release. See the [note in the install guide](#docker-latest-note).
+
 Your data is in the volume that is mounted at `/data`. Check its name before you remove the container:
 
 ```bash
@@ -66,19 +72,19 @@ container that was started without `--stop-timeout` after 10 seconds.
 ```bash
 docker stop -t 60 akkudoktoreos
 docker run --rm --volumes-from akkudoktoreos -v eos-data:/new --user root \
-  akkudoktor/eos:latest cp -a /data/. /new/
+  akkudoktor/eos:main cp -a /data/. /new/
 ```
 
 Then replace the container:
 
 ```bash
-docker pull akkudoktor/eos:latest
+docker pull akkudoktor/eos:main
 docker stop -t 60 akkudoktoreos
 docker rm akkudoktoreos
 ```
 
-Start the container again using your normal `docker run` command with the same volume or directory
-for `/data` as before. If you copied the data, use `-v eos-data:/data`.
+Start the container again using your normal `docker run` command with `akkudoktor/eos:main` and the
+same volume or directory for `/data` as before. If you copied the data, use `-v eos-data:/data`.
 
 ## Updating Docker Compose Installation (M4)
 

@@ -3,14 +3,15 @@
 
 Behavior:
 - Read VERSION_BASE from version.py
-- Strip ANY existing ".dev" suffix
-- Append exactly one ".dev"
+- Increase the last number of a release and append ".dev"
+- Keep a version that already has the ".dev" suffix
 - Write back the updated file
 
-This ensures:
-    0.2.0        --> 0.2.0.dev
-    0.2.0.dev    --> 0.2.0.dev
-    0.2.0.dev.dev -> 0.2.0.dev
+A development version sorts before the release of the same number (PEP 440), so it
+has to carry the number of the next version to sort after the last release:
+    0.2.0        --> 0.2.1.dev
+    0.4.0rc7     --> 0.4.0rc8.dev
+    0.2.1.dev    --> 0.2.1.dev
 """
 
 import re
@@ -19,6 +20,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION_FILE = ROOT / "src" / "akkudoktoreos" / "core" / "version.py"
+
+
+def next_dev_version(version: str) -> str:
+    """Return the development version that follows a version.
+
+    Args:
+        version: Release ``x.y.z``, release candidate ``x.y.zrcN`` or development version.
+
+    Returns:
+        The next patch version or release candidate with the suffix ``.dev``. A development
+        version is returned unchanged.
+
+    Raises:
+        ValueError: If the version has none of these forms.
+    """
+    m = re.fullmatch(r"(\d+\.\d+\.(?:\d+rc)?)(\d+)(\.dev)?", version)
+    if not m:
+        raise ValueError(f"Invalid version: {version}")
+    prefix, number, dev = m.groups()
+    if dev:
+        return version
+    return f"{prefix}{int(number) + 1}.dev"
 
 
 def bump_dev_version_file(file: Path) -> str:
@@ -30,13 +53,7 @@ def bump_dev_version_file(file: Path) -> str:
     if not m:
         raise ValueError("VERSION_BASE not found")
 
-    base_version = m.group(1)
-
-    # Remove trailing .dev if present → ensure idempotency
-    cleaned = re.sub(r'(\.dev)+$', '', base_version)
-
-    # Append +dev
-    new_version = f"{cleaned}.dev"
+    new_version = next_dev_version(m.group(1))
 
     # Replace inside file content
     new_text = re.sub(

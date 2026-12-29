@@ -41,6 +41,80 @@ configuration migration does not add them either.
 Use endpoint `POST /v1/config/reset` to reset the configuration to the values in the
 `EOS configuration file`.
 
+### Back Up and Restore
+
+EOSdash downloads the configuration to your computer and restores it from there on the page
+*Admin*, section *configuration*. The REST server has an endpoint for each step:
+
+| EOSdash | Endpoint | Purpose |
+|---|---|---|
+| Share configuration | `GET /v1/config/export` | To ask for help: passwords, tokens and logins in URLs are masked |
+| Full backup (off by default) | `GET /v1/config/export/secrets` | Readable passwords, to move to a new system |
+| Full backup with a password (off by default) | `POST /v1/config/export/secrets` | The same, encrypted |
+| Restore from upload | `PUT /v1/config/restore` | Replace the configuration by a file |
+
+Both files have the content of the `EOS configuration file`. Values that only come from command line
+arguments or environment variables are not included: a new system needs its own.
+
+The shared configuration still contains your location, addresses, user names and entity IDs. Read it
+before you publish it. Of a URL, the user, the password and the query are masked, and of
+`ems.notify_url` everything. For a bug report about a failed optimization, use a diagnostic report of the
+page *Admin* instead: it leaves them out.
+
+A restore replaces the whole configuration. Settings the file does not hold get their default, and
+devices it does not hold are removed. Values from environment variables stay. A file of an older EOS
+version is migrated. If the file holds an invalid value, nothing changes. A masked password keeps
+its current value. Without one, or if the file names another address for it (`host` or `base_url`),
+EOSdash names it and you have to enter it again: a saved password is not sent to an unknown address.
+A password from an environment variable stays in use, also with the address of the file: check `host`
+and `base_url` before you restore the file of somebody else. A file without any
+setting of EOS is refused. EOSdash names the settings that this version of EOS does not know, e.g. of
+a newer one, but not those within a device: check the devices after such a restore. If the directory
+of `general.data_folder_path` can not be created on this system, e.g. `/data` of the Home Assistant
+add-on or a Windows path on Linux, the restore leaves the setting out and EOSdash names it. It does the
+same with a `server.run_as_user` or the `import_file_path` of a provider that this system does not
+have, and in the add-on with other ports than `8503` and `8504`: the add-on can not change them.
+
+If EOS could not load the `EOS configuration file`, a restore replaces it at once and keeps a copy as
+`EOS.config.unreadable.<time>`. Otherwise it saves the configuration only if
+`general.config_save_mode` is `AUTOMATIC`. If you edited the file while EOS runs and EOS has not loaded
+it yet, the restore replaces your edit, and the backup does not hold it.
+
+Enter a password for the full backup to encrypt the file, e.g. to keep it in a cloud folder. EOS does
+not keep the password: without it, you can not restore the backup. To restore it with the REST server,
+add the password to the content of the file:
+
+```bash
+curl -X POST http://<host>:8503/v1/config/export/secrets \
+  -H 'Content-Type: application/json' \
+  -d '{"password": "<password>"}' -o backup.json
+
+jq '.password = "<password>"' backup.json | \
+  curl -X PUT http://<host>:8503/v1/config/restore \
+  -H 'Content-Type: application/json' -d @-
+```
+
+The full backup is off unless the environment variable `EOS_CONFIG_EXPORT_SECRETS` is `true`. Without
+it, the shared configuration works as a backup, too: on the same system the current passwords stay,
+and on a new one you enter the ones that EOSdash names. The Home Assistant add-on can not set the
+variable. Use a backup of Home Assistant there: it holds the `EOS configuration file` with your
+passwords. You can still restore a full backup of another system in the add-on.
+
+EOS keeps the configuration before the restore as a backup next to the `EOS configuration file`. To
+undo the restore, revert to this backup. EOSdash names it after the restore, and the answer of the
+REST server holds its ID as `backup_id`.
+
+To add only some settings, use *Merge settings from file* or `PUT /v1/config`. They keep everything
+the file does not hold.
+
+:::{admonition} Warning
+:class: warning
+The REST server has no authentication. With `EOS_CONFIG_EXPORT_SECRETS=true`, everyone who can reach
+EOS or EOSdash can download your passwords. An encrypted backup does not prevent that: who requests it
+chooses its password. Without HTTPS, the passwords are also sent unencrypted over the network. Set the
+variable only for the backup, or if nobody else can reach EOS.
+:::
+
 ## Configuration Sources and Priorities
 
 The configuration sources and their priorities are as follows:
@@ -110,6 +184,8 @@ EOS recognizes the following special environment variables (case sensitive):
 - `EOS_CONFIG_DIR`: The directory to search for an EOS configuration file.
 - `EOS_DIR`: The directory used by EOS for data, which will also be searched for an EOS
              configuration file.
+- `EOS_CONFIG_EXPORT_SECRETS`: `true` switches on the full backup with readable passwords, see
+             [Back Up and Restore](#back-up-and-restore). It is off by default.
 
 ### EOS Configuration File
 
