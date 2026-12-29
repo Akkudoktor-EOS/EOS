@@ -180,8 +180,8 @@ Before the self-review of a code change, the agent runs the bug review of the `b
   restart. Where no test covers a feature, it runs it on both branches, the base branch in a
   `git worktree` outside the workspace with its own environment and data directory.
 - An **independent reviewer**, a second agent with a fresh context, looks for bugs. It gets the
-  diff, the base branch and the list of intended changes, not the reasoning of the first agent,
-  and proves each bug with a failing test or a run.
+  diff, the base branch, what the change is meant to add, to fix or to change, and the affected
+  features, not the reasoning of the first agent. It proves each bug with a failing test or a run.
 - The first agent fixes the proven bugs and starts a new reviewer, until a round proves none.
   After three rounds with new bugs it stops and asks you. Findings it could not prove and bugs
   that also exist on the base branch are reported to you; the latter are not fixed in the same

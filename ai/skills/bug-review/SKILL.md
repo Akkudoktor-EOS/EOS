@@ -16,6 +16,7 @@ The bug review does that, before the self-review. It carries out "Protect existi
 - Stop when a round proves no bug of the change. After three rounds that each proved new bugs, ask
   the user.
 - Bugs that also exist on the base branch are reported, never fixed in the same pull request.
+  Behavior that the change is meant to add or to fix is the exception: if it fails, fix it.
 
 ## Which changes
 
@@ -103,6 +104,8 @@ Start a sub-agent with a fresh context for each round. Give it only:
 - the diff command: `git diff <base commit>..HEAD` with the SHA of the base commit (section 2) for
   the first rounds, `git diff <last reviewed>..HEAD` before a later push (see below), and the base
   branch,
+- what the change is meant to add or to fix, as a list of behavior without reasons, so that it can
+  tell an incomplete change from a pre-existing bug,
 - the intended changes of existing behavior (the **Breaking:** list) and the affected features,
   so that it does not report what the change is meant to do.
 
@@ -113,8 +116,9 @@ Prompt template:
 
 ```text
 Look for bugs that the change `<diff command>` brings into this repository. The base branch is
-<base>. These changes of existing behavior are intended, do not report them:
-<Breaking list, or "none">. Affected features: <list>.
+<base>. The change is meant to add or to fix: <list>. If any of this fails, it is a bug of the
+change, also if the base commit fails the same way. These changes of existing behavior are
+intended, do not report them: <Breaking list, or "none">. Affected features: <list>.
 
 Prove every bug: with a test that fails on HEAD, or with a run whose output shows it. Compare with
 the base branch as described in ai/skills/bug-review/SKILL.md, section 2. Do not change existing
@@ -151,6 +155,9 @@ commits since the last reviewed one (`git diff <last reviewed>..HEAD`), with the
 the comparison. If the base branch was merged into the branch or the branch was rebased since then,
 that diff also holds the changes of the base branch: use `git diff <base commit>..HEAD` with the
 new base commit instead. Text-only commits need no round. Then rerun the self-review.
+
+Code fixes that the self-review leads to need a round, too, also before the first push: commit
+them, run the round, then rerun the self-review.
 
 ## Record
 
