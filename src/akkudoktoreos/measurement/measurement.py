@@ -378,6 +378,19 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
         """Forget a condition, so it is warned about again when it comes back."""
         self._reported_warnings.discard(topic)
 
+    def _report_ignored_import_keys(self, keys: list[str]) -> None:
+        """Warn once about each key that is not configured, e.g. a misspelled one."""
+        # A key prefix leaves out configured keys, too.
+        unknown = [key for key in keys if key not in self.record_keys_writable]
+        if not unknown:
+            return
+        allowed = sorted(key for key in self.record_keys_writable if key != "date_time")
+        for key in unknown:
+            self._warn_once(
+                f"unknown-key:{key}",
+                f"Measurement {key!r} ignored, the key is not configured. Allowed keys: {allowed}.",
+            )
+
     def report_conversion_failure(self, consumer: str, message: str) -> None:
         """Log a failed meter energy conversion of ``consumer`` once per failure streak.
 

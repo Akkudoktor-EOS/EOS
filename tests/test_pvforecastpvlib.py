@@ -45,11 +45,6 @@ from akkudoktoreos.prediction.pvforecastpvlib import (
 from akkudoktoreos.prediction.weatherbrightsky import WheaterDataBrightSkyMapping
 from akkudoktoreos.utils.datetimeutil import to_datetime, to_duration
 
-DIR_TESTDATA = Path(__file__).parent / "testdata" / "pvforecastpvlib"
-
-FILE_TESTDATA_CEC_INVERTERS_PBZ2 = DIR_TESTDATA / "cec_inverters.pbz2"
-FILE_TESTDATA_CEC_MODULES_PBZ2 = DIR_TESTDATA / "cec_modules.pbz2"
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -197,17 +192,8 @@ def sample_settings_1plane(config_eos):
 class TestLoadUpdateCECDatabase:
     """Test for CEC databases."""
 
-    @patch(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_inverters_path",
-    )
-    def test_load_cec_inverters_database(
-        self,
-        mock_cec_inverters_path,
-        config_eos,
-    ):
+    def test_load_cec_inverters_database(self, config_eos):
         """Test generated inverter database looks sane."""
-
-        mock_cec_inverters_path.return_value = FILE_TESTDATA_CEC_INVERTERS_PBZ2
 
         inverters = _cec_inverters()
 
@@ -234,17 +220,8 @@ class TestLoadUpdateCECDatabase:
         assert inverter["Mppt_low"] < inverter["Mppt_high"]
 
 
-    @patch(
-        "akkudoktoreos.prediction.pvforecastpvlib._cec_modules_path",
-    )
-    def test_load_cec_modules_database(
-        self,
-        mock_cec_modules_path,
-        config_eos,
-    ):
+    def test_load_cec_modules_database(self, config_eos):
         """Test generated module database looks sane."""
-
-        mock_cec_modules_path.return_value = FILE_TESTDATA_CEC_MODULES_PBZ2
 
         modules = _cec_modules()
 
@@ -2150,30 +2127,20 @@ class TestCustomEntries:
     """Entries of emhass_modules.csv and emhass_inverters.csv."""
 
     @pytest.fixture(scope="class")
-    def databases(self, tmp_path_factory):
-        """Build the databases from the source CSV files into a temporary folder."""
-        from akkudoktoreos.prediction import pvforecastpvlib
-
-        folder = tmp_path_factory.mktemp("cec")
-        with (
-            patch.object(pvforecastpvlib, "_cec_modules_path", return_value=folder / "m.pbz2"),
-            patch.object(pvforecastpvlib, "_cec_inverters_path", return_value=folder / "i.pbz2"),
-        ):
-            pvforecastpvlib._update_cec_database()
-            modules = pvforecastpvlib._load_cec_database(folder / "m.pbz2")
-            inverters = pvforecastpvlib._load_cec_database(folder / "i.pbz2")
-        return modules, inverters, folder
+    def databases(self, cec_databases_build):
+        """The databases built from the source CSV files, and their folder."""
+        return cec_databases_build()
 
     def test_databases_are_current_after_the_build(self, databases):
         """The build stores the fingerprint of its sources with each database."""
         folder = databases[2]
         assert sorted(file.name for file in folder.iterdir()) == [
-            "i.pbz2",
-            "i.pbz2.sources",
-            "m.pbz2",
-            "m.pbz2.sources",
+            "cec_inverters.pbz2",
+            "cec_inverters.pbz2.sources",
+            "cec_modules.pbz2",
+            "cec_modules.pbz2.sources",
         ]
-        for name in ("m.pbz2", "i.pbz2"):
+        for name in ("cec_modules.pbz2", "cec_inverters.pbz2"):
             assert _cec_database_current(folder / name)
 
     @pytest.mark.parametrize("name", MODULES)

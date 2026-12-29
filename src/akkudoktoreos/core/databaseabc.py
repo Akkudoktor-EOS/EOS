@@ -2249,6 +2249,15 @@ class DatabaseRecordProtocolMixin(
                     if val is not None and bucket.get(key) is None:
                         bucket[key] = val
 
+            # Create first: an invalid record must not lose the originals.
+            snapped_records = [
+                self.record_class()(
+                    date_time=DateTime.fromtimestamp(snapped_epoch, tz=UTC), **values
+                )
+                for snapped_epoch, values in snapped_bucket.items()
+                if values
+            ]
+
             # Delete entire window (aligned + misaligned)
             deleted = await self.db_delete_records(
                 start_timestamp=window_start_ts,
@@ -2256,11 +2265,7 @@ class DatabaseRecordProtocolMixin(
             )
 
             # Reinsert one record per bucket
-            for snapped_epoch, values in snapped_bucket.items():
-                if not values:
-                    continue
-                snapped_dt = DateTime.fromtimestamp(snapped_epoch, tz=UTC)
-                record = self.record_class()(date_time=snapped_dt, **values)
+            for record in snapped_records:
                 await self.db_insert_record(record, mark_dirty=True)
 
             await self.db_save_records()
@@ -2332,11 +2337,8 @@ class DatabaseRecordProtocolMixin(
             return 0
 
         # ---- Delete originals, re-insert downsampled records -------------
-        deleted = await self.db_delete_records(
-            start_timestamp=window_start_ts,
-            end_timestamp=window_end_ts,
-        )
-
+        # Create first: an invalid record must not lose the originals.
+        records = []
         for i, dt in enumerate(compacted_timestamps):
             values = {
                 key: arr[i]
@@ -2344,8 +2346,14 @@ class DatabaseRecordProtocolMixin(
                 if i < len(arr) and arr[i] is not None
             }
             if values:
-                record = self.record_class()(date_time=dt, **values)
-                await self.db_insert_record(record, mark_dirty=True)
+                records.append(self.record_class()(date_time=dt, **values))
+
+        deleted = await self.db_delete_records(
+            start_timestamp=window_start_ts,
+            end_timestamp=window_end_ts,
+        )
+        for record in records:
+            await self.db_insert_record(record, mark_dirty=True)
 
         await self.db_save_records()
 

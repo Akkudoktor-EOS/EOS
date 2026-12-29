@@ -69,6 +69,7 @@ _CONFIG_SNAPSHOT_EXCLUDE: dict[str, IncEx] = {
         "port",
         "eosdash_host",
         "eosdash_port",
+        "eos_public_url",
         "eosdash_public_url",
         "mdns_host",
         "run_as_user",
