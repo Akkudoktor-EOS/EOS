@@ -132,12 +132,14 @@ List every name that is used to reach EOS or EOSdash:
 If a wrong list locks you out, open EOSdash, or Home Assistant for Ingress, by its IP address and correct
 the list. You can also set `EOS_SERVER__TRUSTED_HOSTS`, which takes precedence over the configuration file.
 
-Check the list after a change, because a wrong value can have two effects:
+Check the list after a change:
 
 - In the configuration file, EOS leaves out the setting if an entry is not a host name, for example
   `http://eos.lan`. There is then no check, and only a warning in the log says so.
 - In `EOS_SERVER__TRUSTED_HOSTS`, the value has to be a list with brackets and quotes. With `eos.lan` instead
   of `["eos.lan"]`, EOS does not start.
+- If you restore the configuration from a file that does not hold `server.trusted_hosts`, there is no check
+  any more, unless `EOS_SERVER__TRUSTED_HOSTS` is set. The same applies to `server.frame_ancestors`.
 
 #### Close the port of the Home Assistant add-on
 
