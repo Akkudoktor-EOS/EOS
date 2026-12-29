@@ -11,10 +11,11 @@ updates:
     schedule:
       interval: "weekly"
     groups:
-      # Listed first: a dependency goes to the first group that it matches.
+      # Keep SciPy with its stubs and the NumPy version their typing stack supports.
       numpy-typing:
         patterns:
           - "numpy"
+          - "scipy"
           - "scipy-stubs"
       # One pull request a week; a major version still gets its own. Security updates are
       # not part of a group and come at once.
@@ -23,7 +24,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     ignore:
-      # Numba 0.68.1 requires NumPy <2.6. NumPy 2.5 can be updated with scipy-stubs.
+      # Remove this when the pinned Numba release supports NumPy 2.6 or later.
       - dependency-name: "numpy"
         versions: [">=2.6.0"]
 
