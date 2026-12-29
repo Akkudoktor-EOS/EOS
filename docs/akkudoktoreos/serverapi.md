@@ -47,7 +47,8 @@ The URL may have a path prefix, for example `https://example.com/eos`. The proxy
 the prefix to EOS, see [](#server-api-path-prefix).
 
 EOSdash itself still reaches EOS by `server.host` and `server.port`. With a path prefix or Home
-Assistant Ingress, the footer shows the link only if `server.eos_public_url` is set. Restart EOSdash
+Assistant Ingress, the footer shows the link only if `server.eos_public_url` is set. Without it, the
+Home Assistant add-on shows its internal address there, see [](#server-api-addon-port). Restart EOSdash
 after a change of the setting.
 
 (server-api-path-prefix)=
