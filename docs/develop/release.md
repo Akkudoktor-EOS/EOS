@@ -151,9 +151,11 @@ See `CHANGELOG.md` for full details.
 The CI runs `.github/workflows/bump-version.yml` for the release commit.
 
 The workflow tags the release commit `vX.Y.Z` and starts `.github/workflows/docker-build.yml` for
-the tag. That run pushes the Docker images with the tags `X.Y.Z`, `X.Y` and `latest` to Docker Hub
-(`akkudoktor/eos`) and GHCR (`ghcr.io/akkudoktor-eos/eos`). Check the three tags after the run.
-If they are missing, rerun the `Bump Version` workflow run of the release commit, or start the build
+the tag. That run pushes the Docker images to Docker Hub (`akkudoktor/eos`) and GHCR
+(`ghcr.io/akkudoktor-eos/eos`). It always publishes the exact tag `X.Y.Z`. It updates `X.Y` if this
+is the highest stable `vX.Y.Z` Git tag in that series and `latest` if this is the highest stable Git tag
+overall. Check that the expected tags resolve to the same image on each registry.
+If a tag is missing, rerun the `Bump Version` workflow run of the release commit, or start the build
 for the tag by hand: `gh workflow run docker-build.yml --ref vX.Y.Z`.
 
 The CI does not create the GitHub Release; a maintainer publishes it in step 7.
@@ -162,9 +164,9 @@ For a candidate tagged `vX.Y.ZrcN`, the Docker build publishes only the exact `X
 image tag on each registry. Test installations can pin that tag. A push to `main` updates only
 the tag `main`.
 
-Every build of a stable release tag sets `X.Y` and `latest`, also the build of an older release.
-After one, start the build of the newest `X.Y` release again, and then the build of the newest
-release if that is another one.
+A rebuild runs the workflow from its original revision. If you rebuild a release that predates the
+tag checks, verify `X.Y` and `latest` afterward and rebuild the newest affected release for each tag
+if needed.
 
 ### 5️⃣ CI: Open Pull Request for Development Version Marker
 
