@@ -28,9 +28,11 @@ concurrency:
 
 jobs:
   install-and-run:
-    name: Install and run (${{ matrix.os }})
+    name: Install and run on the minimum Python version (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      UV_PYTHON: "3.13.5"
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +54,6 @@ jobs:
       - name: Install the wheel into a fresh virtual environment
         shell: bash
         run: |
-          # uv supplies the interpreter pinned in .python-version on all three platforms.
           uv venv "$RUNNER_TEMP/eos-venv"
           if [ "$RUNNER_OS" = "Windows" ]; then
             EOS_PYTHON="$RUNNER_TEMP/eos-venv/Scripts/python.exe"

@@ -7,34 +7,28 @@ ARG BUILD_FROM
 ARG PYTHON_VERSION=3.13.18
 
 # Builder and runtime share the same base so the copied virtualenv is ABI-safe.
-# Home Assistant supplies BUILD_FROM with its Debian add-on base.
-FROM ${BUILD_FROM:-debian:trixie-slim} AS builder
-ARG PYTHON_VERSION
+# If BUILD_FROM is set (Home Assistant), use it; otherwise use python-slim.
+FROM ${BUILD_FROM:-python:${PYTHON_VERSION}-slim} AS builder
 
 # uv: pinned, copied as a static binary (no extra Python packages installed).
-COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.12.7 /uv /bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
-    UV_PYTHON_DOWNLOADS=manual \
-    UV_PYTHON_INSTALL_DIR=/opt/python \
-    UV_PYTHON_PREFERENCE=only-managed \
-    UV_PYTHON=${PYTHON_VERSION} \
+    UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /opt/eos
 
-# Build toolchain for the numpy/scipy/pandas stack.
+# Build toolchain for the numpy/scipy/pandas stack. python3 is
+# explicit because the Home Assistant base image ships without it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
+    python3 \
     gcc g++ gfortran \
     libopenblas-dev liblapack-dev \
     && rm -rf /var/lib/apt/lists/*
-
-# Install the same interpreter for standalone and Home Assistant builds.
-RUN uv python install --no-bin "${PYTHON_VERSION}"
 
 # Resolve and install dependencies from the lock file first. This layer stays
 # cached as long as pyproject.toml / uv.lock are unchanged.
@@ -54,7 +48,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
 
-FROM ${BUILD_FROM:-debian:trixie-slim} AS runtime
+FROM ${BUILD_FROM:-python:${PYTHON_VERSION}-slim} AS runtime
 
 ENV EOS_DIR="/opt/eos"
 # Create persistent data directory similar to home assistant add-on
@@ -93,13 +87,12 @@ WORKDIR ${EOS_DIR}
 # Runtime shared libraries only (no -dev packages, no compilers). Create the eos
 # user and the persistent data directories with eos ownership.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    adduser ca-certificates libopenblas0 liblapack3 netbase tzdata \
+    adduser python3 libopenblas0 liblapack3 \
     && adduser --system --group --no-create-home eos \
     && mkdir -p "${EOS_DATA_DIR}" "${EOS_CACHE_DIR}" "${EOS_OUTPUT_DIR}" "${EOS_CONFIG_DIR}" "${MPLCONFIGDIR}" \
     && chown -R eos:eos "${EOS_DATA_DIR}" \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /opt/python /opt/python
 COPY --from=builder /opt/venv /opt/venv
 # Editable install: the venv only points at the source tree, so it must be present.
 COPY src/ ./src

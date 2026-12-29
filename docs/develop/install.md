@@ -31,10 +31,14 @@ the virtual CPU model must expose it. ARM64 is not affected. See
 
 ### For Source / Release Installation (M1/M2)
 
-- Python 3.13.18 or later. To install this security release with uv, run `uv python install 3.13.18`.
+- Python 3.13.5 or later. Debian 13's system Python meets this requirement. To install the latest
+  Python 3.13 release with uv, run `uv python install 3.13`.
 - uv (recommended)
 - Git (only for source)
 - Tar/Zip (for release package)
+
+To use Debian's system Python with the uv commands below, run
+`export UV_PYTHON=/usr/bin/python3` in the same shell before installing or starting EOS.
 
 ### For Docker Installation (M3/M4)
 
