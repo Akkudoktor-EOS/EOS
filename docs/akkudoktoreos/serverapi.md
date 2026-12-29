@@ -129,17 +129,27 @@ List every name that is used to reach EOS or EOSdash:
 If a wrong list locks you out, open EOSdash, or Home Assistant for Ingress, by its IP address and correct
 the list. You can also set `EOS_SERVER__TRUSTED_HOSTS`, which takes precedence over the configuration file.
 
-#### Close the port of the Home Assistant add-on
+(server-api-addon-port)=
 
-The add-on publishes the port 8503 of EOS in your network. If nothing outside of Home Assistant uses the
-REST API, close it: other computers can then not reach EOS at all, and you do not need
-`server.trusted_hosts`. EOSdash keeps working through Ingress.
+#### Address and port of the Home Assistant add-on
 
-1. If an integration in Home Assistant uses EOS, change its address to the internal one first. For the
-   add-on from the repository `https://github.com/Akkudoktor-EOS/EOS` it is `http://ec9bffb2-eos:8503`. A
-   repository with another address, such as a fork, gives another prefix. The page of the add-on shows the
-   host name.
-2. Clear the host port of `8503/tcp` in the network settings of the add-on, save, and restart the add-on.
+The add-on does not publish the port 8503 of EOS in your network. Other computers can then not reach EOS
+at all, and you do not need `server.trusted_hosts`. EOSdash works through Ingress.
+
+Integrations in Home Assistant and other add-ons use the internal address. For the add-on from the
+repository `https://github.com/Akkudoktor-EOS/EOS` it is `http://ec9bffb2-eos:8503`. A repository with
+another address, such as a fork, gives another prefix. The page of the add-on shows the host name. The
+internal address does not open in a browser.
+
+Publish the port only if a program outside of Home Assistant uses the REST API, for example Node-RED on
+another computer. Everyone in your network can then use EOS, as it has no login:
+
+1. Enter `8503` as the host port of `8503/tcp` in the network settings of the add-on, save, and restart
+   the add-on.
+2. List the host names you use in `server.trusted_hosts`, see above.
+
+Up to EOS 0.4.2 the add-on published the port by default. A host port that you saved yourself stays after
+the update: clear the one of `8503/tcp` to close it.
 
 (server-api-frame-ancestors)=
 

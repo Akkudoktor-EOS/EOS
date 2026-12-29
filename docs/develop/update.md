@@ -125,6 +125,10 @@ Then visit:
 3. If an update is available, click 'Update'.
 4. Wait for the update process to finish, then restart the add-on if prompted.
 
+Before you update from EOS 0.4.2 or older: the add-on no longer publishes the port `8503` in your network.
+Change the address of EOS in your integrations to `http://ec9bffb2-eos:8503` first, see
+[](#server-api-addon-port).
+
 If you installed Akkudoktor-EOS from a custom repository and no update appears, open the Add-on
 Store, click the '⋮' menu in the top right, and choose 'Reload' to refresh the repository.
 

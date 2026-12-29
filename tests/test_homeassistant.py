@@ -304,6 +304,10 @@ class TestHomeAssistantAddon:
             assert port_key in ports, f"Port {ingress_port} must be configurable in 'ports'"
             assert ports[port_key] is None, "Ingress port must be unpublished by default"
 
+        # EOS has no login: only a user publishes a port, in the network settings of the add-on.
+        published = {port: host for port, host in cfg.get("ports", {}).items() if host is not None}
+        assert not published, f"Ports must be unpublished by default: {published}"
+
         # Validate URL if present
         if "url" in cfg:
             url = cfg["url"]

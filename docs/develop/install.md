@@ -376,7 +376,19 @@ In the dashboard, go to:
 Config
 ```
 
-### 6) Access EOSdash through an external reverse proxy (M5)
+### 6) Connect integrations to EOS (M5)
+
+Integrations in Home Assistant, such as EOS Energiezentrale, reach EOS by its internal address:
+
+```bash
+http://ec9bffb2-eos:8503
+```
+
+It works only inside Home Assistant, not in your browser. The add-on does not publish the port `8503` in
+your network, as EOS has no login. For a fork of the repository, or for programs on other computers, see
+[](#server-api-addon-port).
+
+### 7) Access EOSdash through an external reverse proxy (M5)
 
 Home Assistant Ingress needs no further setup. An external reverse proxy needs these
 settings, because EOSdash runs on its own port:
