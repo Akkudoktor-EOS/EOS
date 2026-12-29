@@ -56,7 +56,7 @@ def small_house(
     start = temperature or ([21.0, 21.0] if direct else [21.0, 21.0, 21.0])
     unit = build_thermal_device(
         sc.HEAT_BUILDING,
-        DirectDistributionSettings() if direct else sc.HEAT_AIR,
+        DirectDistributionSettings(kind="direct") if direct else sc.HEAT_AIR,
         profile,
         outdoor_c=np.broadcast_to(outdoor, (slots,)).copy(),
         comfort_bands=bands,

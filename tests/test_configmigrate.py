@@ -1121,3 +1121,33 @@ class TestSlashKeyedDictMigration:
         migrated = json.loads(config_file.read_text(encoding="utf-8"))
         assert migrated["general"]["version"] == __version__
         assert migrated["adapter"]["homeassistant"]["config_entity_ids"] == self.ENTITY_IDS
+
+
+@pytest.mark.parametrize("kind", ["air", "water"])
+def test_migration_adds_the_kind_of_a_heat_distribution(kind: str) -> None:
+    """EOS up to 0.4.2 left it out of the file, and could not read the file any more."""
+    bounds = {"min_temperature_c": 5.0, "max_temperature_c": 60.0}
+    distribution = {
+        "air": {
+            "air_capacity_j_per_k": 100000.0,
+            "air_temperature_bounds": bounds,
+            "fan_levels": [{"level_id": "low", "conductance_w_per_k": 100.0}],
+            "default_fan_level_id": "low",
+        },
+        "water": {
+            "emitter_type": "radiator",
+            "water_capacity_j_per_k": 100000.0,
+            "emitter_capacity_j_per_k": 100000.0,
+            "water_to_emitter_conductance_w_per_k": 100.0,
+            "emitter_to_room_conductance_w_per_k": 100.0,
+            "water_temperature_bounds": bounds,
+            "emitter_temperature_bounds": bounds,
+        },
+    }[kind]
+    data = {"thermal": {"zones": {"living": {"distribution": distribution}, "bath": {}}}}
+    before = copy.deepcopy(data)
+    zones = migrate_config_data(data).thermal.zones
+    assert zones["living"].distribution is not None
+    assert zones["living"].distribution.kind == kind
+    assert zones["bath"].distribution is None
+    assert data == before
