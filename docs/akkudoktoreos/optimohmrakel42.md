@@ -226,7 +226,7 @@ Follow this order, otherwise old values can come back without a message:
    [Using one known efficiency](#using-one-known-efficiency).
 
 `PUT /v1/config` is not suitable for steps 1 and 3, it keeps the removed entries. Afterwards, Home Assistant can deliver
-a combined value again, in the unit of the setting, e.g. W: EOS does not convert it.
+a combined value again, in W or kW with its unit, without a unit in the unit of the setting.
 
 There are three cases:
 
