@@ -272,9 +272,10 @@ report is only in the job summary of the run.
 
 Every push changes the head, so the check fails until the body names the new head. Therefore the
 self-review is rerun and `pr.md` rewritten before the push, and the body is replaced right after
-it. The check run started by the push sees the old body; the run started by the body edit cancels
-it if it is still running, and decides the result. This is deliberate: a declaration must not
-silently cover code pushed after the review.
+it. The push and the body edit each start a check run, and the later one cancels the earlier one if
+it is still running. Each run reads the body when it runs, so the order of the two does not matter,
+and "Re-run jobs" on the latest run checks the current body, too. That the check fails until then is
+deliberate: a declaration must not silently cover code pushed after the review.
 Rebases and squashes before the merge need a fresh declaration too.
 
 The check cannot tell a real review from a typed-in SHA, as no AI runs in CI. Like a sign-off, it
