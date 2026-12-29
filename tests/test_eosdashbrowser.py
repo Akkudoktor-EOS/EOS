@@ -22,7 +22,9 @@ import pytest
 import requests
 from fasthtml.common import to_xml
 from fasthtml.core import htmxsrc
+from starlette.testclient import TestClient
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.dash import components
 
 if TYPE_CHECKING:
@@ -708,5 +710,48 @@ class TestConfigMapFormInBrowser:
             with page.expect_request(lambda request: request.method == "PUT"):
                 button.click()
             assert sent == ['{"K":"V"}']
+        finally:
+            context.close()
+
+
+class TestFrameAncestorsInBrowser:
+    """EOSdash in a frame, without servers: the application answers the intercepted requests."""
+
+    def test_only_own_and_listed_pages_show_the_frame(
+        self, chromium: Browser, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ingress has the origin of Home Assistant, a dashboard with a standalone EOSdash not."""
+        monkeypatch.setattr("sys.argv", ["eosdash"])
+        from akkudoktoreos.server import eosdash
+
+        monkeypatch.setattr(eosdash, "config_eos", config_eos)
+        config_eos.server.trusted_hosts = ["ha.test", "eosdash.test"]
+        config_eos.server.frame_ancestors = ["http://ha.test:8123"]
+        client = TestClient(eosdash.app)
+
+        def answer(route: Route) -> None:
+            url = urlsplit(route.request.url)
+            if url.path == "/":
+                body = f"<iframe src='{url.query}'></iframe>"
+                route.fulfill(body=body, content_type="text/html")
+                return
+            response = client.get(url.path, headers={"Host": url.netloc})
+            route.fulfill(
+                status=response.status_code, headers=dict(response.headers), body=response.content
+            )
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route("**", answer)
+            standalone = "http://eosdash.test:8504/eosdash/health"
+            for outer, frame, shown in (
+                ("http://ha.test:8123", "http://ha.test:8123/eosdash/health", True),
+                ("http://ha.test:8123", standalone, True),
+                ("http://evil.test", standalone, False),
+            ):
+                page.goto(f"{outer}/?{frame}")
+                assert (page.frames[1].url == frame) is shown, (outer, page.frames[1].url)
+                assert ("alive" in page.frames[1].content()) is shown
         finally:
             context.close()
