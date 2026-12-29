@@ -192,6 +192,11 @@ The configuration key is the `/`-separated path of the setting. Devices are addr
 existing settings are updated: a path that names no setting, e.g. a device that is not configured,
 is reported as an error in the EOS log. An entity that is unavailable or unknown leaves the configured value unchanged.
 
+If the entity has a unit, EOS converts the value for `inverter_paco` and settings whose name ends with `_w` (from kW or
+MW) or `_wh` (from kWh or MWh, rounded to whole Wh), also for an item of a list, e.g. `load_profile_power_w/1`. With any
+other unit, e.g. VA, the value is used unchanged, with one warning in the EOS log. For all other settings and for entities
+without a unit, the value has to be in the unit of the setting.
+
 ### 3.2 Device measurement entity IDs
 
 EOS retrieves **measurement values** that describe the *current state* of devices, such as:

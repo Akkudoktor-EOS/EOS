@@ -80,7 +80,7 @@ dev = [
     "sphinx-tabs==3.5.0",
     "GitPython==3.2.1",
     "myst-parser==5.2.1",
-    "docutils==0.21.2",
+    "docutils>=0.21.2", # uv: see override-dependencies, pip installs 0.22
     "sphinxcontrib-mermaid==2.1.1   ",
 
     # Pytest
@@ -103,6 +103,11 @@ Issues = "https://github.com/Akkudoktor-EOS/EOS/issues"
 [build-system]
 requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[tool.uv]
+# Security fixes of docutils 0.23.1 (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Sphinx 9.0 and 9.1 ask
+# for docutils < 0.23, and Sphinx 9.2 needs Python 3.13. Remove this with the update to Sphinx 9.2.
+override-dependencies = ["docutils>=0.23.1,<0.24"]
 
 [tool.setuptools.dynamic]
 version = { attr = "akkudoktoreos.core.version.__version__" }
