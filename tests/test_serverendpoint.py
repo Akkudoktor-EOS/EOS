@@ -34,6 +34,7 @@ from akkudoktoreos.prediction.pvforecastakkudoktor import PVForecastAkkudoktor
 from akkudoktoreos.server import eos
 from akkudoktoreos.server.eos import app, fastapi_prediction_dataframe_get
 from akkudoktoreos.server.rest.error import EOSProblem
+from akkudoktoreos.server.server import ServerCommonSettings
 from akkudoktoreos.utils.datetimeutil import DateTime, to_datetime, to_duration
 
 BERLIN = "Europe/Berlin"
@@ -975,6 +976,7 @@ class TestLoggingGetLog:
         missing_path = tmp_path / "eos.log"
         fake_config = SimpleNamespace(
             general=SimpleNamespace(timezone="UTC"),
+            server=ServerCommonSettings(),
             logging=SimpleNamespace(file_path=missing_path),
         )
         monkeypatch.setattr("akkudoktoreos.server.eos.get_config", lambda: fake_config)
@@ -991,7 +993,9 @@ class TestLoggingGetLog:
         assert body["instance"] == "/v1/logging/log"
 
     def test_unconfigured_log_path_returns_400_problem(self, monkeypatch):
-        fake_config = SimpleNamespace(logging=SimpleNamespace(file_path=None))
+        fake_config = SimpleNamespace(
+            logging=SimpleNamespace(file_path=None), server=ServerCommonSettings()
+        )
         monkeypatch.setattr("akkudoktoreos.server.eos.get_config", lambda: fake_config)
 
         client = TestClient(app, raise_server_exceptions=False)
@@ -1014,6 +1018,7 @@ class TestLoggingGetLog:
         log_path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
         fake_config = SimpleNamespace(
             general=SimpleNamespace(timezone="UTC"),
+            server=ServerCommonSettings(),
             logging=SimpleNamespace(file_path=log_path),
         )
         monkeypatch.setattr("akkudoktoreos.server.eos.get_config", lambda: fake_config)
