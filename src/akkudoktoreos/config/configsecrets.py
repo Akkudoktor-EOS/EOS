@@ -18,6 +18,8 @@ from akkudoktoreos.config.configabc import is_home_assistant_addon
 SECRETS_DIR_ENV = "EOS_SECRETS_DIR"
 # The directory a former process read, inherited at a restart of EOS.
 _SECRETS_READ_ENV = "EOS_SECRETS_DIR_READ"
+# The names of the files a former process read.
+_NAMES_READ_ENV = "EOS_SECRETS_NAMES_READ"
 DEFAULT_SECRETS_DIR = Path("/run/secrets")
 ADDON_OPTIONS_FILE = Path("/data/options.json")
 
@@ -26,6 +28,14 @@ SETTING_NAME = re.compile(r"EOS_[A-Z0-9_]+__[A-Z0-9_]+")
 
 # Named like a setting, but EOSdash reads it from the environment only.
 ENVIRONMENT_ONLY = frozenset({"EOS_SERVER__EOSDASH_SESSKEY"})
+
+
+def _is_usable(name: str, value: str) -> bool:
+    """Check a value. A secret with a line break would be in the error message of a request."""
+    from akkudoktoreos.server.rest.secrets import is_secret_key
+
+    is_secret = is_secret_key(name.rpartition("__")[2])
+    return bool(value) and "\0" not in value and not (is_secret and len(value.splitlines()) > 1)
 
 
 def _set_environment(name: str, value: str, origin: str) -> None:
@@ -65,23 +75,33 @@ def load_secret_files() -> list[str]:
             logger.error(f"Secret files in '{directory}' cannot be read: {ex.strerror}.")
         return names
     os.environ[_SECRETS_READ_ENV] = str(directory)
+    read_before = os.environ.get(_NAMES_READ_ENV, "").split()
     for file in files:
         if not SETTING_NAME.fullmatch(file.name.upper()):
             continue
+        if file.exists() and not file.is_file():
+            # Reading e.g. a named pipe would block the start.
+            logger.error(f"Secret file '{file}' is ignored: it is not a file.")
+            continue
         try:
-            value = file.read_text(encoding="utf-8").rstrip("\r\n")
+            # Editors on Windows can add a byte order mark.
+            value = file.read_text(encoding="utf-8-sig").strip()
         except (OSError, UnicodeDecodeError) as ex:
-            if file.name.upper() in os.environ:
+            if file.name.upper() in read_before:
                 # After a restart as another user the value is inherited.
                 logger.debug(f"Secret file '{file}' is not read again: {type(ex).__name__}.")
             else:
                 logger.error(f"Secret file '{file}' cannot be read: {type(ex).__name__}.")
             continue
-        if not value or "\0" in value:
-            logger.error(f"Secret file '{file}' is ignored: it is empty or not a text file.")
+        if not _is_usable(file.name, value):
+            logger.error(
+                f"Secret file '{file}' is ignored: it is empty, not a text file, or a secret with "
+                "more than one line."
+            )
             continue
         _set_environment(file.name, value, f"the secret file '{file}'")
         names.append(file.name.upper())
+    os.environ[_NAMES_READ_ENV] = " ".join(sorted({*read_before, *names}))
     return names
 
 
@@ -109,13 +129,12 @@ def load_addon_options() -> list[str]:
             not isinstance(name, str)
             or not SETTING_NAME.fullmatch(name)
             or not isinstance(value, str)
-            or not value
-            or "\0" in value
+            or not _is_usable(name, value.strip())
         ):
             # Without the entry: a token may be in the wrong field.
             logger.error(f"Entry {number} of the add-on option 'env' is ignored: it is not valid.")
             continue
-        _set_environment(name, value, "the add-on options")
+        _set_environment(name, value.strip(), "the add-on options")
         names.append(name)
     return names
 

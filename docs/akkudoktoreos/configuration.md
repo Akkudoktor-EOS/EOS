@@ -194,8 +194,9 @@ EOS recognizes the following special environment variables (case sensitive):
 
 Every `configuration key`, e.g. a token or a password, can also be provided by a file. The file is
 in the directory `/run/secrets`, or in the one set by `EOS_SECRETS_DIR`, and has the name of the
-environment variable, e.g. `EOS_ELECPRICE__TIBBER__ACCESS_TOKEN`. It holds only the value. Other
-files in the directory are ignored.
+environment variable, e.g. `EOS_ELECPRICE__TIBBER__ACCESS_TOKEN`. It holds only the value;
+spaces and line breaks around it are removed. EOS ignores a secret with more than one line, and other
+files in the directory.
 
 This is where Docker provides secrets. With Docker Compose:
 
@@ -238,7 +239,8 @@ env:
 ```
 
 - `name` is the [environment variable](#environment-variables) of the setting, in upper case. Every
-  setting works, not only secrets.
+  setting works, but use the option for secrets: Home Assistant treats each value as a password. It
+  can report a simple one, e.g. `true`, as insecure and suggest to stop the add-on.
 - `value` is the value in quotes, or a reference to an entry in the `secrets.yaml` of Home
   Assistant, e.g. `tibber_token: "your token"`.
 - Restart the add-on after a change.

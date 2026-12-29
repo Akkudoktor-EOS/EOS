@@ -12,6 +12,7 @@ from loguru import logger
 from akkudoktoreos.config import configsecrets
 from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.config.configsecrets import load_addon_options, load_secret_files
+from akkudoktoreos.server import eos
 
 TOKEN_ENV = "EOS_ELECPRICE__TIBBER__ACCESS_TOKEN"
 
@@ -138,6 +139,45 @@ class TestLoadSecretFiles:
         assert os.environ.get("EOS_DATA_DIR") != "/elsewhere"
         assert sum("EOS_A__" in message for message in log) == 3
 
+    @pytest.mark.parametrize("content", [b"\xef\xbb\xbftoken", b"token \r\n \r\n", b"\ntoken"])
+    def test_value_without_byte_order_mark_and_spaces(self, content: bytes, tmp_path: Path) -> None:
+        (tmp_path / TOKEN_ENV).write_bytes(content)
+
+        load_secret_files()
+
+        assert os.environ[TOKEN_ENV] == "token"
+
+    def test_secret_with_several_lines_is_ignored(self, tmp_path: Path, log: list[str]) -> None:
+        """An HTTP header with a line break raises an error that names the value."""
+        (tmp_path / TOKEN_ENV).write_text("geheim\n# Tibber", encoding="utf-8")
+
+        assert load_secret_files() == []
+
+        assert "ERROR" in "".join(log) and "geheim" not in "".join(log)
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="No named pipes")
+    def test_named_pipe_is_not_read(self, tmp_path: Path) -> None:
+        """Reading it would block the start."""
+        os.mkfifo(tmp_path / TOKEN_ENV)
+
+        with patch.object(Path, "read_text", side_effect=AssertionError):
+            assert load_secret_files() == []
+
+    def test_unreadable_file_is_reported_at_the_first_start(
+        self, tmp_path: Path, log: list[str]
+    ) -> None:
+        """Another value from the environment is in use then. A restart inherits the value."""
+        write_secret_file(tmp_path, "token")
+        os.environ[TOKEN_ENV] = "of-image"
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            load_secret_files()
+            assert "ERROR" in "".join(log)
+        load_secret_files()
+        log.clear()
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            load_secret_files()
+            assert "ERROR" not in "".join(log)
+
     def test_missing_directory_is_reported(self, tmp_path: Path, log: list[str]) -> None:
         """Not after a restart: the new process inherits the values."""
         directory = tmp_path / "secrets"
@@ -184,3 +224,23 @@ class TestLoadAddonOptions:
         load_addon_options()
 
         assert TOKEN_ENV not in os.environ
+
+
+def test_run_eos_sets_the_environment_before_the_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The add-on option overrides the secret file."""
+    write_secret_file(tmp_path, "of-file")
+    write_addon_option(tmp_path, "of-option")
+    seen: list[str | None] = []
+
+    def get_config(init: bool) -> None:
+        seen.append(os.environ.get(TOKEN_ENV))
+        raise InterruptedError
+
+    monkeypatch.setattr(eos, "logging_until_configured", lambda: None)
+    monkeypatch.setattr(eos, "get_config", get_config)
+    with pytest.raises(InterruptedError):
+        eos.run_eos()
+
+    assert seen == ["of-option"]
