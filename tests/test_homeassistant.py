@@ -716,6 +716,14 @@ class TestHomeAssistantConfigEntityIds:
                     "home_appliances": {
                         "washer": {"device_id": "washer", "load_profile_power_w": [100, 200]}
                     },
+                    "heat_sources": {
+                        "pump": {
+                            "device_id": "pump",
+                            "kind": "heat_pump",
+                            "max_electric_power_w": 3000,
+                            "heat_pump": {"preset": "aira_12"},
+                        }
+                    },
                 },
                 "pvforecast": {"planes": [{"inverter_paco": 5000}]},
             }
@@ -761,6 +769,29 @@ class TestHomeAssistantConfigEntityIds:
     async def test_converts_unit(self, config, key, state, unit, stored) -> None:
         await self._sync(config, {key: "sensor.value"}, {"sensor.value": state}, unit)
         assert config.get_nested_value(key) == stored
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "key, state, unit, stored",
+        [
+            ("pvforecast/planes/0/peakpower", "5100.3", "W", 5.1003),
+            ("pvforecast/planes/0/peakpower", "0.0055", "MW", 5.5),
+            ("pvforecast/planes/0/peakpower", "5.5", "kWp", 5.5),
+            ("pvforecast/adaptive/nominal_total_peakpower_kw", "9900", "Wp", 9.9),
+            ("load/loadakkudoktor/loadakkudoktor_year_energy_kwh", "5.5", "MWh", 5500),
+            ("devices/heat_sources/pump/heat_pump/defrost/frost_energy_per_defrost_kwh", "83", "Wh", 0.083),
+            ("pvforecast/adaptive/calibration_prior_kwh", "4000", "Wh", 4),
+            (f"{BATTERY}/levelized_cost_of_storage_amt_kwh", "5", "Wh", 5),
+        ],
+    )
+    async def test_converts_unit_to_kilo(
+        self, config, monkeypatch, key, state, unit, stored
+    ) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        await self._sync(config, {key: "sensor.value"}, {"sensor.value": state}, unit)
+        assert config.get_nested_value(key) == stored
+        mock_logger.warning.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_does_not_convert_on_state(self, config) -> None:
