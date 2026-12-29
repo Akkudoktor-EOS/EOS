@@ -2085,6 +2085,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 )
             except ValidationError as e:
                 raise ValueError(f"Error updating model: {e}") from e
+            except AttributeError as e:
+                # A new item of a list without its other required values, e.g. a household input
+                raise ValueError("The settings are incomplete, set the whole list or group.") from e
 
     def _apply_nested_value(self, path: str, value: Any) -> tuple[str, Any]:
         """Set a nested value in the model and count it as a settings change.

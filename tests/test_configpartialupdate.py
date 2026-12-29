@@ -337,10 +337,7 @@ def test_a_value_of_a_new_member(path: str, value: Any, file: Path) -> None:
         ("devices/batteries/dev/charge_rates/1", 7.5),
         ("devices/batteries/dev/charge_rates/4", 7.5),
         # Only the battery knows that this is below its minimum
-        (
-            "devices/batteries/dev/reserve_soc_time_windows/windows",
-            [{"start_time": "00:00", "duration": "6 hours", "value": 5.0}],
-        ),
+        ("devices/batteries/dev/reserve_soc_time_windows/windows/0/value", 5.0),
     ],
 )
 def test_a_refused_value_keeps_settings_that_are_in_no_source(
@@ -350,6 +347,8 @@ def test_a_refused_value_keeps_settings_that_are_in_no_source(
     config = get_config(init=True)
     config.set_nested_value("devices/batteries", {"dev": deepcopy(BATTERY)})
     config.set_nested_value("devices/batteries/dev/min_soc_percentage", 30)
+    window = {"start_time": "00:00", "duration": "6 hours", "value": 40.0}
+    config.set_nested_value("devices/batteries/dev/reserve_soc_time_windows/windows", [window])
     config.measurement.load_emr_keys = ["load_emr"]
     assert config.devices.batteries
     config.devices.batteries["dev"].charge_rates = [0.0, 0.5, 1.0]
@@ -364,6 +363,28 @@ def test_a_refused_value_keeps_settings_that_are_in_no_source(
     config.to_config_file()
     config.reset_settings()
     assert config.prediction.hours == 40
+
+
+def test_an_incomplete_item_of_a_list_is_refused(file: Path) -> None:
+    """The check of the household reads all values of an input, a new one has only the first."""
+    config = get_config(init=True)
+    inputs = [
+        {"key": key, "branch": key, "role": role}
+        for key, role in {"g": "grid", "p": "pv", "p2": "pv"}.items()
+    ]
+    keys = {"grid_import_emr_keys": ["g"], "pv_production_emr_keys": ["p", "p2"]}
+    household = {"topology": "separate_ac", "inputs": inputs[:2]}
+    config.merge_settings_from_dict({"measurement": {**keys, "household": household}})
+    client = TestClient(app)
+    path = "/v1/config/measurement/household/inputs"
+    before = client.get(path).json()
+
+    answer = client.put(f"{path}/2/key", json="p2")
+
+    assert answer.status_code == 400
+    assert "set the whole list" in answer.json()["detail"]
+    assert client.get(path).json() == before
+    assert client.put(path, json=inputs).status_code == 200
 
 
 @pytest.mark.parametrize(
