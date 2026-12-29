@@ -31,12 +31,28 @@ SETTING_NAME = re.compile(r"EOS_[A-Z0-9_]+__[A-Z0-9_]+")
 ENVIRONMENT_ONLY = frozenset({"EOS_SERVER__EOSDASH_SESSKEY"})
 
 
-def _is_usable(name: str, value: str) -> bool:
-    """Check a value. A secret with a line break would be in the error message of a request."""
+def _has_broken_secret(key: str, value: Any) -> bool:
+    """Look for a secret with a line break, also in the settings of a group."""
     from akkudoktoreos.server.rest.secrets import is_secret_key
 
-    is_secret = is_secret_key(name.rpartition("__")[2])
-    return bool(value) and "\0" not in value and not (is_secret and len(value.splitlines()) > 1)
+    if isinstance(value, dict):
+        return any(_has_broken_secret(str(name), item) for name, item in value.items())
+    if isinstance(value, list):
+        return any(_has_broken_secret(key, item) for item in value)
+    # The added character makes a line break at the end count, too.
+    return isinstance(value, str) and is_secret_key(key) and len(f"{value}.".splitlines()) > 1
+
+
+def _is_usable(name: str, value: str) -> bool:
+    """Check a value. A secret with a line break would be in the error message of a request."""
+    if not value or "\0" in value:
+        return False
+    key = name.rpartition("__")[2]
+    try:
+        group = json.loads(value)
+    except (ValueError, RecursionError):
+        group = None
+    return not _has_broken_secret(key, value) and not _has_broken_secret(key, group)
 
 
 def _set_environment(name: str, value: str, origin: str) -> None:

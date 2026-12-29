@@ -4,7 +4,7 @@ import json
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from loguru import logger
@@ -74,6 +74,8 @@ def test_token_is_used_but_not_saved(
     config_eos.log_overridden_file_secrets()
 
     assert config_eos.elecprice.tibber.access_token == "new-token"
+    # No other spelling is left that could compete with it
+    assert [name for name in os.environ if name.upper() == TOKEN_ENV] == [TOKEN_ENV]
     path = config_eos.general.config_file_path
     assert path is not None
     saved = json.loads(path.read_text(encoding="utf-8"))
@@ -131,13 +133,14 @@ class TestLoadSecretFiles:
         (tmp_path / "EOS_DATA_DIR").write_text("/elsewhere", encoding="utf-8")
         (tmp_path / "EOS_A__EMPTY").write_text("\n", encoding="utf-8")
         (tmp_path / "EOS_A__BINARY").write_bytes(b"\xff\x00")
+        (tmp_path / "EOS_A__NUL").write_bytes(b"a\x00b")
         (tmp_path / "EOS_A__FOLDER").mkdir()
 
         assert load_secret_files() == []
 
         assert not [name for name in os.environ if name.startswith("EOS_A__")]
         assert os.environ.get("EOS_DATA_DIR") != "/elsewhere"
-        assert sum("EOS_A__" in message for message in log) == 3
+        assert sum("EOS_A__" in message for message in log) == 4
 
     @pytest.mark.parametrize("content", [b"\xef\xbb\xbftoken", b"token \r\n \r\n", b"\ntoken"])
     def test_value_without_byte_order_mark_and_spaces(self, content: bytes, tmp_path: Path) -> None:
@@ -147,13 +150,32 @@ class TestLoadSecretFiles:
 
         assert os.environ[TOKEN_ENV] == "token"
 
-    def test_secret_with_several_lines_is_ignored(self, tmp_path: Path, log: list[str]) -> None:
+    @pytest.mark.parametrize(
+        "name, content",
+        [
+            (TOKEN_ENV, "geheim\n# Tibber"),
+            ("EOS_ELECPRICE__TIBBER", json.dumps({"access_token": "geheim\n"})),
+            ("EOS_A__B", json.dumps([{"c": {"password": "geheim\n# note"}}])),
+        ],
+    )
+    def test_secret_with_several_lines_is_ignored(
+        self, name: str, content: str, tmp_path: Path, log: list[str]
+    ) -> None:
         """An HTTP header with a line break raises an error that names the value."""
-        (tmp_path / TOKEN_ENV).write_text("geheim\n# Tibber", encoding="utf-8")
+        (tmp_path / name).write_text(content, encoding="utf-8")
 
         assert load_secret_files() == []
 
         assert "ERROR" in "".join(log) and "geheim" not in "".join(log)
+
+    def test_setting_with_several_lines_is_used(self, tmp_path: Path) -> None:
+        """Only a secret has to be one line, not e.g. the JSON of a group."""
+        content = '{\n  "access_token": "token"\n}'
+        (tmp_path / "EOS_ELECPRICE__TIBBER").write_text(content, encoding="utf-8")
+
+        assert load_secret_files() == ["EOS_ELECPRICE__TIBBER"]
+
+        assert os.environ["EOS_ELECPRICE__TIBBER"] == content
 
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="No named pipes")
     def test_named_pipe_is_not_read(self, tmp_path: Path) -> None:
@@ -185,6 +207,7 @@ class TestLoadSecretFiles:
 
         with patch.object(Path, method, side_effect=PermissionError):
             assert load_secret_files() == []
+            assert load_secret_files() == []  # A second restart
 
         assert os.environ[TOKEN_ENV] == "token"
         assert "is not read again" in "".join(log) and "ERROR" not in "".join(log)
@@ -228,6 +251,17 @@ class TestLoadAddonOptions:
         assert dict(os.environ) == before
         assert "ERROR" in "".join(log) and "geheim" not in "".join(log)
 
+    @pytest.mark.parametrize("value, used", [(" token\n", "token"), ("geheim\n# note", None)])
+    def test_value_is_checked_like_a_file(
+        self, value: str, used: str | None, tmp_path: Path, log: list[str]
+    ) -> None:
+        write_addon_option(tmp_path, value)
+
+        load_addon_options()
+
+        assert os.environ.get(TOKEN_ENV) == used
+        assert "geheim" not in "".join(log)
+
     def test_only_in_the_addon(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         write_addon_option(tmp_path, "provided")
         monkeypatch.setattr(configsecrets, "is_home_assistant_addon", lambda: False)
@@ -240,18 +274,23 @@ class TestLoadAddonOptions:
 def test_run_eos_sets_the_environment_before_the_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The add-on option overrides the secret file."""
+    """The add-on option overrides the secret file. The names are checked afterwards."""
     write_secret_file(tmp_path, "of-file")
     write_addon_option(tmp_path, "of-option")
     seen: list[str | None] = []
+    config = Mock()
+    config.log_unknown_environment.side_effect = InterruptedError
 
-    def get_config(init: bool) -> None:
+    def get_config(init: bool) -> Mock:
         seen.append(os.environ.get(TOKEN_ENV))
-        raise InterruptedError
+        return config
 
     monkeypatch.setattr(eos, "logging_until_configured", lambda: None)
     monkeypatch.setattr(eos, "get_config", get_config)
+    monkeypatch.setattr(eos, "setup_eos_config", lambda config_eos: None)
     with pytest.raises(InterruptedError):
         eos.run_eos()
 
     assert seen == ["of-option"]
+    config.log_overridden_file_secrets.assert_called_once_with()
+    config.log_unknown_environment.assert_called_once_with([TOKEN_ENV, TOKEN_ENV])
