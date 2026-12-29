@@ -495,6 +495,25 @@ class TestAsBefore:
         config.reset_settings()
         assert config.get_nested_value(path) == ["second"]
 
+    def test_a_zone_list_change_preserves_an_existing_staged_reference(self, file: Path) -> None:
+        config = get_config(init=True)
+        config.merge_settings_from_dict(CONTEXT["devices/heat_sources"])
+        group = "devices/heat_sources"
+        path = f"{group}/hp1/zone_ids"
+        client = TestClient(app)
+
+        staged = client.put(f"/v1/config/{group}", json={"hp1": {**SOURCE, "zone_ids": ["later"]}})
+        assert staged.status_code == 200, staged.text
+
+        accepted = client.put(f"/v1/config/{path}", json=["later", "living"])
+        assert accepted.status_code == 200, accepted.text
+        assert config.get_nested_value(path) == ["later", "living"]
+
+        rejected = client.put(f"/v1/config/{path}", json=["later", "missing"])
+        assert rejected.status_code == 400
+        assert "unknown thermal zones: ['missing']" in rejected.json()["detail"]
+        assert config.get_nested_value(path) == ["later", "living"]
+
     def test_reset_drops_the_runtime_settings(self, file: Path) -> None:
         data = {"general": {"version": __version__}, "devices": {"batteries": {"dev": BATTERY}}}
         file.write_text(json.dumps(data), encoding="utf-8")
