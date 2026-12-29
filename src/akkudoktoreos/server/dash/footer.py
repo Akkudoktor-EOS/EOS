@@ -1,3 +1,4 @@
+import socket
 from typing import Optional, Union
 from urllib.parse import urlsplit, urlunsplit
 
@@ -8,6 +9,7 @@ from monsterui.franken import A, ButtonT, DivFullySpaced, P, Span
 from requests.exceptions import RequestException
 
 import akkudoktoreos.server.dash.eosstatus as eosstatus
+from akkudoktoreos.config.configabc import is_home_assistant_addon
 from akkudoktoreos.core.coreabc import get_config
 from akkudoktoreos.core.version import __version__
 from akkudoktoreos.server.dash.translation import translate as tr
@@ -69,7 +71,8 @@ def Footer(
 ) -> str:
     """Render the footer with the state of the EOS server and a link to its API.
 
-    The link uses `server.eos_public_url` if it is set. The state is always requested from
+    The link uses `server.eos_public_url` if it is set. Without a link, the Home Assistant add-on
+    shows its internal address, the one that integrations use. The state is always requested from
     `eos_host` and `eos_port`.
 
     Args:
@@ -88,6 +91,9 @@ def Footer(
         eos_port = get_config().server.port
     # A bind address is useful inside the container, but cannot be opened by a browser.
     public_host = request_host if eos_host in ("0.0.0.0", "::") else eos_host  # noqa: S104
+    if not api_link and is_home_assistant_addon():
+        # The add-on publishes no port. Integrations reach EOS by the host name of the container.
+        public_host = socket.gethostname()
     url_host = f"[{public_host}]" if public_host and ":" in public_host else public_host
     public_url = get_config().server.eos_public_url
     if public_url:

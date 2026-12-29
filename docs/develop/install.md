@@ -376,7 +376,19 @@ In the dashboard, go to:
 Config
 ```
 
-### 6) Access EOSdash through an external reverse proxy (M5)
+### 6) Connect integrations to EOS (M5)
+
+Integrations in Home Assistant, such as EOS Energiezentrale, reach EOS by its internal address:
+
+```bash
+http://ec9bffb2-eos:8503
+```
+
+It works only inside Home Assistant, not in your browser. The add-on does not publish the port `8503` in
+your network, as EOS has no login. For a fork of the repository, or for programs on other computers, see
+[](#server-api-addon-port).
+
+### 7) Access EOSdash through an external reverse proxy (M5)
 
 Home Assistant Ingress needs no further setup. An external reverse proxy needs these
 settings, because EOSdash runs on its own port:
@@ -387,7 +399,7 @@ settings, because EOSdash runs on its own port:
    Settings → Add-ons → Akkudoktor-EOS → Configuration → Network
    ```
 
-   The port is unpublished by default. Route the proxy to it and set
+   The port is unpublished by default, turn on `Show disabled ports` to see it. Route the proxy to it and set
    `server.eosdash_host` to `0.0.0.0`, so EOSdash accepts connections from the proxy.
 
 2. Set `server.eosdash_public_url` to the address the browser uses, for example
@@ -397,7 +409,8 @@ settings, because EOSdash runs on its own port:
 
 3. If browsers reach EOS by another address than EOSdash, also set `server.eos_public_url`, for
    example to `https://eos.example.com`. The footer of EOSdash then links to that address. See
-   "Link from EOSdash to EOS" in the [server API documentation](../akkudoktoreos/serverapi.md).
+   "Link from EOSdash to EOS" in the [server API documentation](../akkudoktoreos/serverapi.md). The link
+   only works if browsers can reach EOS, so also map the port `8503` for it.
 
 4. Let the proxy pass on the host the browser requested, for example with
    `proxy_set_header Host $http_host;` in nginx. Otherwise EOSdash may refuse changes, see

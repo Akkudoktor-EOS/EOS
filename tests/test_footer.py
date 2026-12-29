@@ -44,6 +44,20 @@ def test_footer_docs_link_uses_public_url(config_eos, api_link):
     health.assert_called_once_with("0.0.0.0", 8503)
 
 
+def test_footer_through_ingress_shows_the_internal_address_of_the_addon(config_eos, monkeypatch):
+    """The add-on publishes no port, so the host name of Home Assistant does not answer."""
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "token")
+    monkeypatch.setattr(footer_module.socket, "gethostname", lambda: "ec9bffb2-eos")
+    with patch("akkudoktoreos.server.dash.footer.get_alive", return_value="alive"):
+        footer = BeautifulSoup(
+            to_xml(Footer("0.0.0.0", 8503, "homeassistant.local", api_link=False)), "html.parser"
+        )
+
+    text = footer.get_text(" ", strip=True)
+    assert "EOS ec9bffb2-eos:8503" in text
+    assert "homeassistant.local" not in text
+
+
 class TestFooterVersion:
     """The footer shows the version of the running server (#1767)."""
 

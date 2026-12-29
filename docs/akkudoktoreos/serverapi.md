@@ -47,7 +47,8 @@ The URL may have a path prefix, for example `https://example.com/eos`. The proxy
 the prefix to EOS, see [](#server-api-path-prefix).
 
 EOSdash itself still reaches EOS by `server.host` and `server.port`. With a path prefix or Home
-Assistant Ingress, the footer shows the link only if `server.eos_public_url` is set. Restart EOSdash
+Assistant Ingress, the footer shows the link only if `server.eos_public_url` is set. Without it, the
+Home Assistant add-on shows its internal address there, see [](#server-api-addon-port). Restart EOSdash
 after a change of the setting.
 
 (server-api-path-prefix)=
@@ -142,17 +143,28 @@ Check the list after a change:
 - If you restore the configuration from a file that does not hold `server.trusted_hosts`, there is no check
   any more, unless `EOS_SERVER__TRUSTED_HOSTS` is set. The same applies to `server.frame_ancestors`.
 
-#### Close the port of the Home Assistant add-on
+(server-api-addon-port)=
 
-The add-on publishes the port 8503 of EOS in your network. If nothing outside of Home Assistant uses the
-REST API, close it: other computers can then not reach EOS at all, and you do not need
-`server.trusted_hosts`. EOSdash keeps working through Ingress.
+#### Address and port of the Home Assistant add-on
 
-1. If an integration in Home Assistant uses EOS, change its address to the internal one first. For the
-   add-on from the repository `https://github.com/Akkudoktor-EOS/EOS` it is `http://ec9bffb2-eos:8503`. A
-   repository with another address, such as a fork, gives another prefix. The page of the add-on shows the
-   host name.
-2. Clear the host port of `8503/tcp` in the network settings of the add-on, save, and restart the add-on.
+The add-on does not publish the port 8503 of EOS in your network. Other computers can then not reach EOS
+at all, and you do not need `server.trusted_hosts`. EOSdash works through Ingress.
+
+Integrations in Home Assistant and other add-ons use the internal address. For the add-on from the
+repository `https://github.com/Akkudoktor-EOS/EOS` it is `http://ec9bffb2-eos:8503`. A repository with
+another address, such as a fork, gives another prefix. The page of the add-on shows the host name. The
+internal address does not open in a browser.
+
+Publish the port only if a program outside of Home Assistant uses the REST API, for example Node-RED on
+another computer. Everyone in your network can then use EOS, as it has no login:
+
+1. Open the network settings of the add-on and turn on `Show disabled ports`. Enter `8503` as the host
+   port of `8503/tcp`, save, and restart the add-on.
+2. List the host names you use in `server.trusted_hosts`, see above.
+
+Up to EOS 0.4.2 the add-on published the port by default. If you ever saved the network settings, for
+example to open `8504`, the port `8503` can stay open after the update: clear the host port of `8503/tcp`
+to close it.
 
 (server-api-frame-ancestors)=
 

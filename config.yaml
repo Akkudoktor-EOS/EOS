@@ -32,14 +32,16 @@ services:
   - mqtt:want
 
 # Ports exposed by the add-on
-# 8504 is listed without a host port, so it stays unpublished by default. Users that run
-# an external reverse proxy can map it in the add-on network settings.
+# Both are listed without a host port, so they stay unpublished by default: EOS has no login.
+# Home Assistant and other add-ons reach EOS by its internal address (http://ec9bffb2-eos:8503),
+# EOSdash opens by ingress. Users that need a port in their network can map it in the add-on
+# network settings, e.g. for programs on other computers or an external reverse proxy.
 ports:
-  8503/tcp: 8503
+  8503/tcp: null
   8504/tcp: null
 
 ports_description:
-  8503/tcp: "EOS REST server"
+  8503/tcp: "EOS REST server (optional, needed for programs outside of Home Assistant)"
   8504/tcp: "EOSdash dashboard server (optional, needed for an external reverse proxy)"
 
 # EOSdash interface (if not ingress)
