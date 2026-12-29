@@ -869,6 +869,20 @@ class TestHomeAssistantConfigEntityIds:
         mock_logger.error.assert_called_once()
         assert config_key in mock_logger.error.call_args.args[0]
 
+    @pytest.mark.asyncio
+    async def test_keeps_value_if_state_is_not_finite(self, config, monkeypatch) -> None:
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+        key = "devices/batteries/battery1/profile_adjustment/max_charge_power_w"
+        config.set_nested_value(key, 4000.0)
+
+        await self._sync(config, {key: "sensor.power"}, {"sensor.power": "inf"})
+
+        assert config.get_nested_value(key) == 4000
+        mock_logger.error.assert_called_once()
+        message = mock_logger.error.call_args.args[0]
+        assert key in message and "sensor.power" in message
+
 
 class _ApiAccessHarness:
     """Provide the adapter settings needed to address the Home Assistant REST API."""

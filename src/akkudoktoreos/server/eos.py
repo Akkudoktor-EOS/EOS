@@ -851,7 +851,14 @@ def _config_value_response(path: str, value: Any) -> JSONResponse:
 
 # The configuration rejects a value that a client sent with one of these exceptions.
 # Any other exception means that EOS failed.
-REJECTED_SETTING_ERRORS = (KeyError, IndexError, ValueError, TypeError, AttributeError)
+REJECTED_SETTING_ERRORS = (
+    KeyError,
+    IndexError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    OverflowError,  # An infinite number for an integer
+)
 
 
 # Key of the entity tags of configuration values: a tag tells nothing about a secret in the
