@@ -306,6 +306,11 @@ def test_an_item_of_a_list(
         # An item of a list, also one that would extend it
         ("devices/batteries/dev/charge_rates/1", 7.5),
         ("devices/batteries/dev/charge_rates/4", 7.5),
+        # Only the battery knows that this is below its minimum
+        (
+            "devices/batteries/dev/reserve_soc_time_windows/windows",
+            [{"start_time": "00:00", "duration": "6 hours", "value": 5.0}],
+        ),
     ],
 )
 def test_a_refused_value_keeps_settings_that_are_in_no_source(

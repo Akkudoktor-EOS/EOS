@@ -1984,6 +1984,36 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._apply_nested_value(path, [*current, *missing])
         return True
 
+    def _check_parents(self, path: str) -> None:
+        """Check the settings above a value that was set, e.g. the battery of a time window.
+
+        Setting a value only checks the settings that directly hold it. The checks run on copies.
+        References between sections are not checked, as the settings they need may follow.
+
+        Args:
+            path (str): A '/'-separated path to the value.
+
+        Raises:
+            ValueError: If settings are not valid with the value.
+        """
+        parents: list[tuple[BaseModel, str]] = []
+        node: Any = self
+        for key in path.strip("/").split("/")[:-1]:
+            if isinstance(node, BaseModel):
+                parents.append((node, key))
+                node = getattr(node, key)
+            else:
+                node = node[int(key) if isinstance(node, list) else key]
+        if not isinstance(node, BaseModel):
+            parents = parents[:-1]  # The value is in a list or dictionary of the last one
+        for parent, field in reversed(parents[1:]):
+            try:
+                parent.__pydantic_validator__.validate_assignment(
+                    parent.model_copy(), field, getattr(parent, field)
+                )
+            except ValidationError as e:
+                raise ValueError(f"Error updating model: {e}") from e
+
     def _apply_nested_value(self, path: str, value: Any) -> tuple[str, Any]:
         """Set a nested value in the model and count it as a settings change.
 
@@ -2005,6 +2035,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         previous = deepcopy(self.__dict__.get(section))
         try:
             super().set_nested_value(path, value)
+            self._check_parents(path)
         except Exception:
             # A check of several fields refuses a value that is already set. Restore only its
             # section: some settings are in none of the sources, e.g. those of adapters.
