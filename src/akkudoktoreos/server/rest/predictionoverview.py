@@ -1058,10 +1058,6 @@ async def _heat(config: ConfigEOS, window: _Window) -> Optional[PredictionHeat]:
             if interval.defrost_probability is not None
             and _stamp(interval.start_datetime) < window.end
         ]
-        power_key = source.electric_power_measurement_key if source else None
-        power = await window.measurement(power_key)
-        if power_key is not None and power is not None:
-            power = power * get_measurement().factor_to_w(power_key)
         zones.append(
             PredictionHeatZone(
                 zone_id=plan.zone_id,
@@ -1084,7 +1080,15 @@ async def _heat(config: ConfigEOS, window: _Window) -> Optional[PredictionHeat]:
                     if _stamp(interval.start_datetime) < window.end
                 ],
                 power_planned=_points(planned, 0),
-                power_measured=_points(_mean(power, SAMPLE_INTERVAL), 0),
+                power_measured=_points(
+                    _mean(
+                        await window.measurement(
+                            source.electric_power_measurement_key if source else None
+                        ),
+                        SAMPLE_INTERVAL,
+                    ),
+                    0,
+                ),
                 presence=_points(presence, 0, 100.0),
                 defrost=defrost or None,
             )

@@ -246,8 +246,7 @@ the sensor measures.
   holds until the next one, for at most 600 s; a longer gap has no energy value.
 
 A `measurement.channels` entry for the same key takes precedence, e.g. for a power sensor in `kW`
-or with a longer gap. Readings without a unit and over the REST API then have to be in the unit of the
-channel:
+or with a longer gap:
 
 ```json
 {

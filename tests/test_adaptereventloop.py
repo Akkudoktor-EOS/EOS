@@ -59,7 +59,7 @@ class _Adapter:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _read_energy_meters = HomeAssistantAdapter._read_energy_meters
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
-    _measurement_unit = staticmethod(HomeAssistantAdapter._expected_unit)
+    _expected_unit = staticmethod(HomeAssistantAdapter._expected_unit)
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key

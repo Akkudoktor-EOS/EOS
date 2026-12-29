@@ -22,7 +22,6 @@ from test_requestfixtures import (
 )
 
 from akkudoktoreos.config.config import ConfigEOS
-from akkudoktoreos.core.coreabc import get_measurement
 from akkudoktoreos.measurement.quality import MeasurementSample
 from akkudoktoreos.optimization.kernel import Plan, simulate
 from akkudoktoreos.optimization.objective import Objective
@@ -55,10 +54,6 @@ class FakeThermalMeasurement:
             for stamp, value in self.series[key]
             if start <= stamp < end
         ]
-
-    def factor_to_w(self, key: str) -> float:
-        """Return the factor of the configured channel."""
-        return 1.0 if key in ("living-temp", "outdoor-temp") else get_measurement().factor_to_w(key)
 
 
 class FakePresence:
@@ -219,24 +214,10 @@ def with_zone(**changes: Any) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unit_of_power", ["W", "kW"])
 async def test_a_heat_pump_with_a_zone_becomes_a_thermal_device(
-    config_eos: ConfigEOS, thermal_world: dict[str, Any], unit_of_power: str
+    config_eos: ConfigEOS, thermal_world: dict[str, Any]
 ) -> None:
-    channel = {
-        "quantity": "power",
-        "unit": unit_of_power,
-        "integration_method": "hold",
-        "max_gap_seconds": 600,
-    }
-    channels = {**THERMAL["measurement"]["channels"], "hp-power": channel, "hp-heat": channel}
-    series = thermal_world["series"]
-    if unit_of_power == "kW":
-        for key in ("hp-power", "hp-heat"):
-            series[key] = [(stamp, value / 1000) for stamp, value in series[key]]
-            series[key][0] = (series[key][0][0], None)
-    extra = {**THERMAL, "measurement": {"channels": channels}}
-    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
+    task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=THERMAL)
     assert len(task.thermal) == 1
     info = task.thermal[0]
     unit = info.params
