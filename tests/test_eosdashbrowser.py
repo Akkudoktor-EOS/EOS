@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,7 +23,9 @@ import pytest
 import requests
 from fasthtml.common import to_xml
 from fasthtml.core import htmxsrc
+from starlette.testclient import TestClient
 
+from akkudoktoreos.config.config import ConfigEOS
 from akkudoktoreos.server.dash import components
 
 if TYPE_CHECKING:
@@ -54,11 +57,15 @@ PAGE_CONTENT_SELECTOR = "#page-content"
 SEARCH_BOX = "input[name='search']"
 # The name of the element that has the focus.
 FOCUSED_NAME = "() => document.activeElement?.getAttribute('name')"
-# htmx triggers ``htmx:afterSettle`` on the target of a swap when it processed the new content.
+# htmx triggers ``htmx:afterSwap`` when the new content is in the page. It triggers
+# ``htmx:afterSettle`` when it processed the content.
 ARM_SETTLE = """() => {
     window.eosdashSettled = false
-    document.querySelector('#page-content').addEventListener(
-        'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+    const content = document.querySelector('#page-content')
+    content.addEventListener('htmx:afterSwap', () => {
+        content.addEventListener(
+            'htmx:afterSettle', () => { window.eosdashSettled = true }, { once: true })
+    }, { once: true })
 }"""
 SETTLED = "() => window.eosdashSettled === true"
 # htmx triggers ``htmx:historyRestore`` on the body after it put the page of the history back.
@@ -156,10 +163,13 @@ class DashPage:
         return response.status
 
     def swap(self, action: Callable[[], object]) -> None:
-        """Run an action that makes htmx swap the page content. Return when htmx processed it.
+        """Run an action that makes htmx swap the page content. Return when htmx processed the swap.
 
         htmx attaches its behavior to the new content some time after the swap. An input or a
         submit that comes before that reaches the browser and not htmx.
+
+        The settle of a swap before the action can be pending when this method arms the listener.
+        Only a settle after the next ``htmx:afterSwap`` counts.
 
         Args:
             action: The action, for example typing into the search box.
@@ -215,6 +225,8 @@ def servers(server_setup_for_class: dict[str, Any]) -> dict[str, Any]:
 
 class TestEOSdashInBrowser:
     """EOSdash pages rendered in headless Chromium."""
+
+    eos_env = {"EOS_CONFIG_EXPORT_SECRETS": "true"}  # For the backup of the configuration
 
     @pytest.fixture
     def dash(
@@ -333,7 +345,7 @@ class TestEOSdashInBrowser:
         dash.page.wait_for_selector("#wizard .hljs-copy-button:text-is('Kopieren')")
         dash.page.click("#wizard-step-start")
         dash.page.wait_for_selector("#wizard[hx-vals*='\"start\"']")
-        dash.page.click("#wizard-next")
+        dash.swap(lambda: dash.page.click("#wizard-next"))
         dash.page.wait_for_selector("#wizard-location-query")
         assert "Schritt 2" in dash.page_content()
         value_input = "#general-latitude-update-form input[type='text']"
@@ -352,6 +364,61 @@ class TestEOSdashInBrowser:
         )
         assert "Standort" in dash.page_content()
         assert dash.errors == []
+
+    def test_changes_need_the_own_address(self, dash: DashPage) -> None:
+        """Changes work behind Home Assistant over HTTP, but not from another address.
+
+        Browsers send no ``Sec-Fetch-Site`` over HTTP. Home Assistant adds a ``Referrer-Policy``.
+        The stand-in follows redirects itself, as Playwright does not route them.
+        """
+        ingress = "/api/hassio_ingress/token"
+
+        def home_assistant(route: Route) -> None:
+            request = route.request
+            url = urlsplit(request.url)
+            answer = requests.request(
+                request.method,
+                f"{dash.base_url}{url.path.removeprefix(ingress)}?{url.query}",
+                headers={
+                    **request.all_headers(),
+                    "host": "ha.example:8123",
+                    "x-forwarded-host": "ha.example:8123",
+                    "x-ingress-path": ingress,
+                },
+                data=request.post_data_buffer,
+                timeout=20,
+            )
+            headers = {
+                name: value
+                for name, value in answer.headers.items()
+                if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+            }
+            route.fulfill(
+                status=answer.status_code,
+                headers={**headers, "Referrer-Policy": "no-referrer"},
+                body=answer.content,
+            )
+
+        page = dash.page
+        page.route("http://ha.example:8123/**", home_assistant)
+        page.goto(f"http://ha.example:8123{ingress}/")
+        language = f"{ingress}/eosdash/language"
+        with page.expect_response(lambda response: response.url.endswith(language)) as own:
+            page.locator(f'form[action="{language}"] button').click()
+        assert own.value.request.header_value("origin") == "http://ha.example:8123"
+        assert own.value.status == 200
+
+        page.route(
+            "http://other.example/",
+            lambda route: route.fulfill(
+                content_type="text/html",
+                body=f'<form method="post" action="{dash.base_url}/eosdash/admin"><button>',
+            ),
+        )
+        page.goto("http://other.example/")
+        with page.expect_response(f"{dash.base_url}/eosdash/admin") as other:
+            page.click("button")
+        assert other.value.status == 403
 
     def test_setup_wizard_shows_provider_settings(
         self, dash: DashPage, servers: dict[str, Any]
@@ -585,6 +652,57 @@ class TestEOSdashInBrowser:
         assert [text for text in messages if "config-search" in text] == []
         assert dash.errors == []
 
+    def test_configuration_is_restored_from_a_download(
+        self, dash: DashPage, servers: dict[str, Any], tmp_path: Path
+    ) -> None:
+        """The browser reads the selected file, asks, and EOS replaces its configuration.
+
+        The case needs a few seconds, because it loads the page and restores in a real server.
+        """
+        page = dash.page
+        hours = f"{servers['server']}/v1/config/prediction/hours"
+        requests.put(hours, json=31, timeout=10).raise_for_status()
+        dash.open()
+        dash.open_tab("/eosdash/admin")
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_download() as download:
+            page.click("button:has-text('Full backup')")
+        file = tmp_path / download.value.suggested_filename
+        download.value.save_as(file)
+        assert "with-passwords" in file.name
+
+        requests.put(hours, json=32, timeout=10).raise_for_status()
+        page.set_input_files("#restore_file", file)
+        page.wait_for_function("document.getElementById('restore_file_content').value !== ''")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.click("button:has-text('Restore from upload')")
+        assert requests.get(hours, timeout=10).json() == 32
+
+        page.once("dialog", lambda dialog: dialog.accept())
+        dash.swap(lambda: page.click("button:has-text('Restore from upload')"))
+        assert "Restored the configuration from the file." in dash.page_content()
+        assert requests.get(hours, timeout=10).json() == 31
+
+        # The selected backup is the one the restore made
+        dash.swap(lambda: page.click("button:has-text('Revert to backup')"))
+        assert requests.get(hours, timeout=10).json() == 32
+
+        # With a password, the backup is encrypted and there is no warning
+        for name in ("backup_password", "backup_password_repeat"):
+            page.fill(f"input[name='{name}']", "example password")
+        with page.expect_download() as download:
+            page.click("button:has-text('Full backup')")
+        download.value.save_as(file)
+        assert "encrypted" in download.value.suggested_filename
+        requests.put(hours, json=33, timeout=10).raise_for_status()
+        page.set_input_files("#restore_file", file)
+        page.wait_for_function("document.getElementById('restore_file_content').value !== ''")
+        page.fill("#restore_password", "example password")
+        page.once("dialog", lambda dialog: dialog.accept())
+        dash.swap(lambda: page.click("button:has-text('Restore from upload')"))
+        assert requests.get(hours, timeout=10).json() == 32
+        assert dash.errors == []
+
 
 class TestConfigMapFormInBrowser:
     """The map editor with htmx, without servers: the requests it sends are intercepted."""
@@ -646,5 +764,48 @@ class TestConfigMapFormInBrowser:
             with page.expect_request(lambda request: request.method == "PUT"):
                 button.click()
             assert sent == ['{"K":"V"}']
+        finally:
+            context.close()
+
+
+class TestFrameAncestorsInBrowser:
+    """EOSdash in a frame, without servers: the application answers the intercepted requests."""
+
+    def test_only_own_and_listed_pages_show_the_frame(
+        self, chromium: Browser, config_eos: ConfigEOS, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ingress has the origin of Home Assistant, a dashboard with a standalone EOSdash not."""
+        monkeypatch.setattr("sys.argv", ["eosdash"])
+        from akkudoktoreos.server import eosdash
+
+        monkeypatch.setattr(eosdash, "config_eos", config_eos)
+        config_eos.server.trusted_hosts = ["ha.test", "eosdash.test"]
+        config_eos.server.frame_ancestors = ["http://ha.test:8123"]
+        client = TestClient(eosdash.app)
+
+        def answer(route: Route) -> None:
+            url = urlsplit(route.request.url)
+            if url.path == "/":
+                body = f"<iframe src='{url.query}'></iframe>"
+                route.fulfill(body=body, content_type="text/html")
+                return
+            response = client.get(url.path, headers={"Host": url.netloc})
+            route.fulfill(
+                status=response.status_code, headers=dict(response.headers), body=response.content
+            )
+
+        context = chromium.new_context()
+        try:
+            page = context.new_page()
+            page.route("**", answer)
+            standalone = "http://eosdash.test:8504/eosdash/health"
+            for outer, frame, shown in (
+                ("http://ha.test:8123", "http://ha.test:8123/eosdash/health", True),
+                ("http://ha.test:8123", standalone, True),
+                ("http://evil.test", standalone, False),
+            ):
+                page.goto(f"{outer}/?{frame}")
+                assert (page.frames[1].url == frame) is shown, (outer, page.frames[1].url)
+                assert ("alive" in page.frames[1].content()) is shown
         finally:
             context.close()

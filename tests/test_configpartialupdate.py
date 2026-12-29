@@ -280,9 +280,7 @@ def test_a_refused_value_is_not_remembered(single: bool, file: Path) -> None:
         ("devices/home_appliances/dev/load_profile_power_w/3", 300, [100.0, 200.0, 0.0, 300.0]),
     ],
 )
-def test_an_item_of_a_list(
-    path: str, value: Any, items: list[Any], config_eos: ConfigEOS
-) -> None:
+def test_an_item_of_a_list(path: str, value: Any, items: list[Any], config_eos: ConfigEOS) -> None:
     client = TestClient(app)
     washer = {"device_id": "dev", "load_profile_power_w": [100, 200]}
     battery = {**BATTERY, "soc_value_steps": [[20, 0.2], [50, 0.1]]}
@@ -358,6 +356,105 @@ def test_former_fields(
     answer = client.put("/v1/config", json=nested(f"{path}/dev", former))
     assert answer.status_code == 200, answer.text
     assert values(config_eos, f"{path}/dev") == after
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("pvforecast/planes/0/peakpower", "Infinity"),
+        ("server/port", "Infinity"),
+        ("pvforecast/planes", '[{"peakpower": "-inf"}]'),
+        ("pvforecast", '{"planes": [{"peakpower": 1e999}]}'),
+        ("", '{"pvforecast": {"planes": [{"peakpower": Infinity}]}}'),
+        # A masked key: only the other values are merged
+        ("pvforecast", '{"planes": [{"peakpower": "nan"}], "solcast": {"api_key": "***"}}'),
+        (  # Valid only with the present maximum
+            "pvforecast",
+            '{"planes": [{"peakpower": "inf"}], "akkudoktor": {"calibration_min_factor": 4}, '
+            '"solcast": {"api_key": "***"}}',
+        ),
+        (  # A former name
+            "pvforecast",
+            '{"provider_settings": {"PVForecastAkkudoktorLocal": {"temperature_coefficient": '
+            'Infinity}}, "solcast": {"api_key": "***"}}',
+        ),
+    ],
+)
+def test_refuses_a_number_that_is_not_finite(path: str, body: str, file: Path) -> None:
+    config = get_config(init=True)
+    pvforecast = {
+        "planes": [{"peakpower": 9.9}],
+        "akkudoktor": {"calibration_max_factor": 9.0},
+        "solcast": {"api_key": "key"},
+    }
+    config.merge_settings_from_dict({"pvforecast": pvforecast})
+    url = f"/v1/config/{path}".rstrip("/")
+    client = TestClient(app)
+    answer = client.put(url, content=body, headers={"Content-Type": "application/json"})
+    assert answer.status_code == 400, answer.text
+    assert (path or "pvforecast") in answer.json()["detail"]
+    assert client.get("/v1/config").status_code == 200
+    # The file keeps the value, too
+    config.to_config_file()
+    config.reset_settings()
+    assert config.get_nested_value("pvforecast/planes/0/peakpower") == 9.9
+
+
+@pytest.mark.parametrize("way", ["restore", "revert"])
+@pytest.mark.parametrize("number", [float("inf"), float("nan"), "inf"])
+def test_refuses_a_file_with_a_number_that_is_not_finite(way: str, number: Any, file: Path) -> None:
+    config = get_config(init=True)
+    power = "pvforecast/planes/0/peakpower"
+    config.merge_settings_from_dict({"pvforecast": {"planes": [{"peakpower": 9.9}]}})
+    config.to_config_file()
+    saved = file.read_text(encoding="utf-8")
+    data = {
+        "general": {"version": __version__},
+        "pvforecast": {"planes": [{"peakpower": number}]},
+    }
+    client = TestClient(app)
+    if way == "restore":
+        headers = {"Content-Type": "application/json"}
+        answer = client.put("/v1/config/restore", content=json.dumps(data), headers=headers)
+    else:
+        file.with_suffix(".edited").write_text(json.dumps(data), encoding="utf-8")
+        answer = client.put("/v1/config/revert", params={"backup_id": "edited"})
+    assert answer.status_code == 400, answer.text
+    assert power in answer.json()["detail"]
+    assert client.get("/v1/config").status_code == 200
+    assert config.get_nested_value(power) == 9.9
+    assert file.read_text(encoding="utf-8") == saved
+
+
+def test_a_number_that_is_already_not_finite_blocks_no_other_change(
+    file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EOS_OPTIMIZATION__TERMINAL_VALUE_EURO_PER_KWH", "inf")
+    power = "devices/batteries/dev/profile_adjustment/max_charge_power_w"
+    settings = {"general": {"version": __version__}, **nested(power, float("inf"))}
+    file.write_text(json.dumps(settings), encoding="utf-8")
+    config = get_config(init=True)
+    assert config.get_nested_value(power) == float("inf")
+    assert config.optimization.terminal_value_euro_per_kwh == float("inf")
+    # The former path sets the whole group with the limit from the file
+    config.set_nested_value("devices/batteries/dev/charging_efficiency", 0.91)
+    # Written back together with the limit
+    update = {
+        "min_soc_percentage": 25,
+        "profile_adjustment": {"max_charge_power_w": float("inf")},
+    }
+    config.merge_settings_from_dict(nested("devices/batteries/dev", update))
+    assert values(config, "devices/batteries/dev")["min_soc_percentage"] == 25
+    assert config.get_nested_value(power.replace("max_charge_power_w", "charge_efficiency")) == 0.91
+    # A limit that was corrected is not accepted again, although the file still holds it
+    config.set_nested_value(power, 3000.0)
+    with pytest.raises(ValueError, match="Not a finite number"):
+        config.merge_settings_from_dict(nested(power, float("inf")))
+    # Also if the file was edited meanwhile
+    settings["ems"] = {"interval": "inf"}
+    file.write_text(json.dumps(settings), encoding="utf-8")
+    config.merge_settings_from_dict({"prediction": {"hours": 40}})
+    assert config.prediction.hours == 40
 
 
 def test_grid_connection(config_eos: ConfigEOS) -> None:
@@ -576,9 +673,7 @@ class TestRemovedMembers:
         assert answer.status_code == 200, answer.text
         assert list(answer.json()["devices"]["home_appliances"]) == ["dev"]
 
-    def test_removed_in_a_section(
-        self, file: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_removed_in_a_section(self, file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Only a group that was sent loses members, the others fall back to the file."""
         both = {"dev": BATTERY, "other": member_of(BATTERY, "other")}
         config = create("file", "devices/batteries", both, file, monkeypatch)

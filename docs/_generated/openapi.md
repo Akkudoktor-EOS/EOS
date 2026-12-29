@@ -1,6 +1,6 @@
 # Akkudoktor-EOS
 
-**Version**: `v0.4.2.dev2612282295251350`
+**Version**: `v0.4.3.dev2612291979264943`
 
 <!-- pyml disable line-length -->
 **Description**: This project provides a comprehensive solution for simulating and optimizing an energy system based on renewable energy sources. With a focus on photovoltaic (PV) systems, battery storage (batteries), load management (consumer requirements), heat pumps, electric vehicles, and consideration of electricity price data, this system enables forecasting and optimization of energy flow and costs over a specified period.
@@ -535,7 +535,7 @@ Returns:
 **Request Body**:
 
 - `application/json`: {
-  "$ref": "#/components/schemas/SettingsEOS"
+  "$ref": "#/components/schemas/SettingsEOS-Input"
 }
 
 **Responses**:
@@ -568,6 +568,101 @@ Returns:
 **Responses**:
 
 - **200**: Successful Response
+
+---
+
+## GET /v1/config/export
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_export_get_v1_config_export_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_export_get_v1_config_export_get)
+<!-- pyml enable line-length -->
+
+Fastapi Config Export Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Download the current configuration with passwords and tokens masked as ``***``.
+
+``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and
+entity IDs: read it before publishing it. It has the content of the EOS configuration file,
+without default values and without values that only come from the environment or the command
+line.
+
+Returns:
+    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## GET /v1/config/export/secrets
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_export_secrets_get_v1_config_export_secrets_get), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_export_secrets_get_v1_config_export_secrets_get)
+<!-- pyml enable line-length -->
+
+Fastapi Config Export Secrets Get
+
+<!-- pyml disable line-length -->
+```python
+"""
+Download a full backup of the current configuration, with readable passwords and tokens.
+
+Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403
+unless the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``true``.
+
+Returns:
+    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Responses**:
+
+- **200**: Successful Response
+
+---
+
+## POST /v1/config/export/secrets
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_export_secrets_post_v1_config_export_secrets_post), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_export_secrets_post_v1_config_export_secrets_post)
+<!-- pyml enable line-length -->
+
+Fastapi Config Export Secrets Post
+
+<!-- pyml disable line-length -->
+```python
+"""
+Download a full backup of the current configuration, encrypted with a password.
+
+Like ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not
+the endpoint: who requests the backup chooses the password. The answer is therefore 403 under the
+same condition.
+
+Returns:
+    backup: The encrypted configuration, for ``PUT /v1/config/restore``.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Request Body**:
+
+- `application/json`: {
+  "$ref": "#/components/schemas/ConfigEncryptRequest"
+}
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
 
 ---
 
@@ -649,6 +744,53 @@ Returns:
 **Responses**:
 
 - **200**: Successful Response
+
+---
+
+## PUT /v1/config/restore
+
+<!-- pyml disable line-length -->
+**Links**: [local](http://localhost:8503/docs#/default/fastapi_config_restore_put_v1_config_restore_put), [eos](https://petstore3.swagger.io/?url=https://raw.githubusercontent.com/Akkudoktor-EOS/EOS/refs/heads/main/openapi.json#/default/fastapi_config_restore_put_v1_config_restore_put)
+<!-- pyml enable line-length -->
+
+Fastapi Config Restore Put
+
+<!-- pyml disable line-length -->
+```python
+"""
+Replace the configuration by the one of an exported file.
+
+Settings the file does not hold get their default, and devices it does not hold are removed.
+Values that only come from the environment stay. A file of an older EOS version is migrated. A
+masked password or token keeps its current value. The configuration before is kept as a backup
+for ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,
+and a copy of it is kept.
+
+For an encrypted backup, add its password to the content of the file as the field ``password``.
+
+The answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or
+an invalid value. The configuration then stays as it is.
+
+Returns:
+    result (ConfigRestoreResult): The values that have to be entered again, and the backup.
+"""
+```
+<!-- pyml enable line-length -->
+
+**Request Body**:
+
+- `application/json`: {
+  "additionalProperties": true,
+  "type": "object",
+  "title": "Data",
+  "description": "Content of an exported configuration or its file."
+}
+
+**Responses**:
+
+- **200**: Successful Response
+
+- **422**: Validation Error
 
 ---
 

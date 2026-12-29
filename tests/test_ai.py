@@ -334,7 +334,8 @@ class TestPrSelfReviewCheck:
                 f"Reviewed: {cls.HEAD_SHA}\n"
                 "Base: main\n"
                 "Standards: 0 hard, 2 judgement\n"
-                "Spec: 1 open (source: .scratch/chore/ai_qa/plan.md)\n\n"
+                "Spec: 1 open (source: .scratch/chore/ai_qa/plan.md)\n"
+                "Bug review: 2 rounds, 1 fixed, 0 unproven\n\n"
                 "- judgement: possible Feature Envy, left as is\n"
             )
         return (
@@ -471,8 +472,18 @@ class TestPrSelfReviewCheck:
             ),
             ("Spec: 1 open (source: .scratch/chore/ai_qa/plan.md)", "Spec: 1 open", "Spec:"),
             ("Base: main", "Base:", "Base:"),
+            ("Bug review: 2 rounds, 1 fixed", "Bug review: two rounds, 1 fixed", "Bug review:"),
+            ("1 fixed, 0 unproven", "1 fixed", "Bug review:"),
         ],
-        ids=["standards-word", "standards-short", "spec-empty-source", "spec-no-source", "base"],
+        ids=[
+            "standards-word",
+            "standards-short",
+            "spec-empty-source",
+            "spec-no-source",
+            "base",
+            "bug-review-word",
+            "bug-review-short",
+        ],
     )
     def test_malformed_optional_lines_are_noted(self, good: str, bad: str, key: str) -> None:
         """A present but malformed optional line passes with a note."""
@@ -619,13 +630,15 @@ class TestPrSelfReviewCheck:
         ) == 1
         assert "check failed" in report_file.read_text(encoding="utf-8")
 
-    def test_workflow_uses_the_script_marker(self) -> None:
-        """The workflow finds its comment by the same marker the script writes."""
+    def test_workflow_matches_the_script(self) -> None:
+        """The workflow uses the script's marker and checks the current body, not the event's."""
         workflow = (DIR_PROJECT_ROOT / ".github" / "workflows" / "ai-self-review.yml").read_text(
             encoding="utf-8"
         )
 
         assert f'COMMENT_MARKER: "{self_review_check.COMMENT_MARKER}"' in workflow
+        assert "github.event.pull_request.body" not in workflow
+        assert "github.event.pull_request.title" not in workflow
 
     def test_report_for_failure_links_the_docs(self) -> None:
         """The failure comment links the docs and covers the push."""

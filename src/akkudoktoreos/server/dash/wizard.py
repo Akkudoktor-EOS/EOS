@@ -601,7 +601,8 @@ management run EOS then **reads** from Home Assistant:
 - `config_entity_ids` - optional: configuration values taken from entities, e.g. a battery
   capacity an integration reports. The key is the path of the setting with `/`, and devices
   are addressed by their `device_id`:
-  `devices/batteries/battery1/profile_adjustment/nominal_capacity_wh`.
+  `devices/batteries/battery1/profile_adjustment/nominal_capacity_wh`. For settings in W,
+  Wh, kW or kWh, EOS converts the unit of the entity, e.g. from kW to W.
 
 After each run EOS **writes** to Home Assistant:
 

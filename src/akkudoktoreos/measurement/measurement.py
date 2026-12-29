@@ -549,13 +549,21 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             DatabaseTimestamp.from_datetime(to_datetime(end)),
         ):
             if key in record.configured_data and record.date_time is not None:
+                value = record.configured_data[key]
+                # A series clears a reading with NaN. Explicit null samples keep their quality.
+                if (
+                    isinstance(value, float)
+                    and math.isnan(value)
+                    and key not in record.sample_quality
+                ):
+                    continue
                 if len(result) >= max_samples:
                     raise ValueError(f"More than {max_samples} samples; request a shorter range.")
                 result.append(
                     MeasurementSample(
                         date_time=record.date_time,
                         key=key,
-                        value=record.configured_data[key],
+                        value=value,
                         quality=record.sample_quality.get(key, SampleQuality()).model_copy(
                             deep=True
                         ),

@@ -9,8 +9,10 @@ Key features:
 - Managing directory setups for the application
 """
 
+import contextlib
 import functools
 import json
+import math
 import os
 import shutil
 import sys
@@ -18,12 +20,14 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from copy import copy, deepcopy
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import (
     Any,
     Callable,
     ClassVar,
+    Iterable,
     Iterator,
+    NamedTuple,
     Optional,
     Type,
     TypeVar,
@@ -56,14 +60,17 @@ from akkudoktoreos.config.configabc import (
     validating_with,
 )
 from akkudoktoreos.config.configmigrate import (
+    MIGRATION_MAP,
     MigrationError,
     migrate_config_data,
     migrate_config_file,
     migrate_file_data,
     remove_empty,
     settings_file_data,
+    unknown_settings,
     write_config_file,
 )
+from akkudoktoreos.config.readiness import is_unused_example
 from akkudoktoreos.core.cachesettings import CacheCommonSettings
 from akkudoktoreos.core.coreabc import SingletonMixin
 from akkudoktoreos.core.database import DatabaseCommonSettings
@@ -245,6 +252,23 @@ def configuration_change() -> Iterator[None]:
 MINIMUM_CONFIG_CONTENT = '{ "general": { "version": "' + __version__ + '" } }'
 
 
+def _unused_backup_file(config_file: Path) -> Path:
+    """Return the path for a backup of the configuration that does not exist yet.
+
+    A restore and the migration of the configuration file can make one in the same second.
+
+    Args:
+        config_file (Path): The configuration file.
+    """
+    now = to_datetime()
+    for seconds in range(60):
+        backup_id = to_datetime(now.add(seconds=seconds), as_string="YYYYMMDDHHmmss")
+        backup_file = config_file.with_suffix(f".{backup_id}")
+        if not backup_file.exists():
+            break
+    return backup_file
+
+
 def _file_data(content: Optional[bytes]) -> Any:
     """Return the data a configuration file holds, None if it can not be read."""
     try:
@@ -257,6 +281,39 @@ def _file_data(content: Optional[bytes]) -> Any:
 SettingPath = tuple[str, ...]
 _INVERTERS: SettingPath = ("devices", "inverters")
 _IMPORT_LIMIT: SettingPath = ("devices", "grid_connection", "import_limit_w")
+
+
+def _non_finite_paths(value: Any, path: SettingPath = ()) -> Iterator[SettingPath]:
+    """Yield the paths of all infinite numbers and NaN in a setting or a group of settings."""
+    if isinstance(value, float) and not math.isfinite(value):
+        yield path
+    if isinstance(value, BaseModel):
+        value = value.__dict__
+    elif isinstance(value, (list, tuple)):
+        value = {str(index): item for index, item in enumerate(value)}
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _non_finite_paths(item, (*path, str(key)))
+
+
+def _refuse_non_finite(settings: dict[str, Any], previous: dict[str, Any]) -> None:
+    """Refuse infinite numbers and NaN.
+
+    JSON has no such numbers: the configuration could not be sent any more, and the
+    configuration file would lose the setting. A setting that was not finite before, e.g. from the
+    environment, does not block another change.
+
+    Args:
+        settings (dict[str, Any]): The changed sections.
+        previous (dict[str, Any]): These sections before the change.
+
+    Raises:
+        ValueError: If a setting is not finite any more.
+    """
+    paths = set(_non_finite_paths(settings)) - set(_non_finite_paths(previous))
+    if paths:
+        names = ", ".join(sorted("/".join(path) for path in paths))
+        raise ValueError(f"Not a finite number: {names}")
 
 
 def _replaced_groups(value: Any, path: SettingPath) -> set[SettingPath]:
@@ -362,6 +419,17 @@ def _without_overridden(settings: dict[str, Any], higher: dict[str, Any]) -> dic
     return remaining
 
 
+def _without_defaults(settings: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
+    """Return the settings without the values that are the same in the defaults."""
+    remaining = {}
+    for key, value in settings.items():
+        if isinstance(value, dict) and isinstance(default := defaults.get(key), dict):
+            remaining[key] = _without_defaults(value, default)
+        elif key not in defaults or value != defaults[key]:
+            remaining[key] = value
+    return remaining
+
+
 def _add_named_values(
     settings: dict[str, Any],
     model: BaseModel,
@@ -428,8 +496,146 @@ def _without_groups(settings: Any, groups: set[SettingPath]) -> Any:
     return remaining
 
 
+def _holds_setting(data: dict[str, Any], migrated: "SettingsEOSDefaults") -> bool:
+    """Return whether data holds a setting of EOS, besides the version.
+
+    Args:
+        data (dict[str, Any]): The data, e.g. of a configuration file.
+        migrated (SettingsEOSDefaults): The settings migrated from the data.
+
+    Returns:
+        bool: True if the data names a setting of this version, or one of an older version that got
+            another value than the default.
+    """
+    version: set[SettingPath] = {("general", "version")}
+    named: dict[str, Any] = {}
+    _add_named_values(named, migrated, data)
+    if _without_groups(named, version):
+        return True
+    values, defaults = (
+        _without_groups(model.model_dump(mode="json", exclude_computed_fields=True), version)
+        for model in (migrated, SettingsEOSDefaults())
+    )
+    return values != defaults
+
+
+def _without_unusable_data_folder(
+    data: dict[str, Any], current: Path
+) -> tuple[dict[str, Any], list[str]]:
+    """Leave out the data folder of another system if it can not be created here.
+
+    The start of EOS leaves it out of the configuration file, too. An absolute path of another
+    platform, e.g. of Windows on Linux, is a relative one here. It would be created in the working
+    directory, so it is left out unless it is in use already.
+
+    Args:
+        data (dict[str, Any]): The content of the configuration file, not changed.
+        current (Path): The data folder in use.
+
+    Returns:
+        tuple[dict[str, Any], list[str]]: The content without the setting, and its path if it was
+            left out.
+    """
+    general = data.get("general")
+    folder = general.get("data_folder_path") if isinstance(general, dict) else None
+    if not isinstance(general, dict) or not isinstance(folder, str):
+        return data, []
+    is_foreign = not Path(folder).is_absolute() and (
+        PureWindowsPath(folder).is_absolute() or PurePosixPath(folder).is_absolute()
+    )
+    if not is_foreign or is_home_assistant_addon() or Path(folder) == current:
+        with contextlib.suppress(ValueError):
+            GeneralSettings(data_folder_path=Path(folder))
+            return data, []
+    general = {key: value for key, value in general.items() if key != "data_folder_path"}
+    return {**data, "general": general}, ["general/data_folder_path"]
+
+
+# The Home Assistant add-on can not change them
+_ADD_ON_PORTS = ("server/port", "server/eosdash_port")
+# Settings that are only valid if this system has the user or the file
+_SYSTEM_SETTINGS = (
+    "server/run_as_user",
+    "elecfee/elecfeeimport/import_file_path",
+    "elecprice/elecpriceimport/import_file_path",
+    "feedintariff/feedintariffimport/import_file_path",
+    "load/loadimport/import_file_path",
+    "pvforecast/pvforecastimport/import_file_path",
+    "weather/weatherimport/import_file_path",
+)
+
+
+def _is_unusable(path: str, value: Any) -> bool:
+    """Return whether this system can not use the value of a setting that depends on it."""
+    is_port = path in _ADD_ON_PORTS
+    if is_port and not is_home_assistant_addon():
+        return False  # An invalid port is an error on every system
+    if not isinstance(value, int if is_port else str):
+        return False
+    for key in reversed(path.split("/")):
+        value = {key: value}
+    try:
+        SettingsEOSDefaults.model_validate(value)
+    except (OSError, ValueError):  # OSError: the folder of the file is not readable
+        return True
+    return False
+
+
+def _without_unusable_settings(data: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Leave out what is only valid on another system: the user, import files and add-on ports.
+
+    The start of EOS leaves them out of the configuration file, too.
+
+    Args:
+        data (dict[str, Any]): The content of the configuration file, not changed.
+
+    Returns:
+        tuple[dict[str, Any], list[str]]: The content without these settings, and their paths.
+    """
+    data = deepcopy(data)
+    unusable = []
+    for path in (*_ADD_ON_PORTS, *_SYSTEM_SETTINGS):
+        # A file of an older version names the setting by another path
+        for name in (path, *(old for old, new in MIGRATION_MAP.items() if new == path)):
+            *groups, key = name.split("/")
+            group: Any = data
+            for part in groups:
+                group = group.get(part) if isinstance(group, dict) else None
+            if isinstance(group, dict) and _is_unusable(path, group.get(key)):
+                del group[key]
+                if path not in unusable:
+                    unusable.append(path)
+    return data, unusable
+
+
 # The referring setting and what it needs, e.g. ("heat source 'hp'", "thermal zone 'living'")
 Reference = tuple[str, str]
+
+
+class RestoreResult(NamedTuple):
+    """Result of `ConfigEOS.restore_settings`.
+
+    Attributes:
+        missing_secrets (list[str]): The paths of the masked secrets without a current value, e.g.
+            ``"adapter/mqtt/password"``. They are not set. Not the example values of settings that
+            the file does not use.
+        unknown_settings (list[str]): The paths that are no settings of this version. They are left
+            out. Not those within a device, see `unknown_settings`.
+        unusable_settings (list[str]): The paths that this system can not use. They are left out:
+            ``"general/data_folder_path"`` if the directory can not be created,
+            ``"server/run_as_user"`` if the user does not exist, the ``import_file_path`` of a
+            provider if the file does not exist, and other ports in the Home Assistant add-on.
+        backup_id (Optional[str]): The ID of the backup of the configuration before, None if there
+            is none.
+        saved (bool): False if the configuration file does not get the restored configuration
+            without an explicit save.
+    """
+
+    missing_secrets: list[str]
+    unknown_settings: list[str]
+    unusable_settings: list[str]
+    backup_id: Optional[str]
+    saved: bool
 
 
 class ThermalReferenceError(ValueError):
@@ -1333,7 +1539,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                     raise ValueError(cls._rejected_file_error)
                 # They may name another site, which the device times in the file refer to.
                 overrides = [lazy_env_settings(), lazy_dotenv_settings()]
-                backup_file = config_file.with_suffix(f".{to_datetime(as_string='YYYYMMDDHHmmss')}")
+                backup_file = _unused_backup_file(config_file)
                 if migrate_config_file(config_file, backup_file, overrides):
                     # Read before the settings: an edit in between is then not taken as loaded.
                     cls._config_file_content = config_file.read_bytes()
@@ -1528,12 +1734,20 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         self._setup(*args, **kwargs)
 
     @_one_at_a_time
-    def _setup(self, *args: Any, require_valid_file: bool = False, **kwargs: Any) -> None:
+    def _setup(
+        self,
+        *args: Any,
+        require_valid_file: bool = False,
+        changed_sections: Iterable[str] = (),
+        **kwargs: Any,
+    ) -> None:
         """Re-initialize global settings.
 
         Args:
             *args (Any): Passed to the settings.
             require_valid_file (bool): See `_build_settings`.
+            changed_sections (Iterable[str]): The sections where no number may become infinite or
+                NaN.
             **kwargs (Any): Passed to the settings.
         """
         logger.debug("Config setup with parameters {} {}", args, kwargs)
@@ -1559,8 +1773,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             if hasattr(self, "_initialized")
         }
         ConfigEOS._source_settings = dict(source_settings)
+        previous = {section: self.__dict__.get(section) for section in changed_sections}
         try:
             self._build_settings(*args, require_valid_file=require_valid_file, **kwargs)
+            _refuse_non_finite(
+                {section: self.__dict__.get(section) for section in previous}, previous
+            )
         except Exception:
             # The previous settings stay in use, and so does what saving them depends on.
             for name, value in previous_state.items():
@@ -1724,6 +1942,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         Raises:
             ValidationError: If the data contains invalid values for the defined fields.
+            ValueError: If a number in the changed sections is not finite any more.
 
         Example:
             .. code-block:: python
@@ -1747,7 +1966,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         if _INVERTERS in previous_groups and _has_import_limit(data):
             ConfigEOS._runtime_groups = previous_groups | {_IMPORT_LIMIT}
         try:
-            self._setup()
+            self._setup(changed_sections=data)
         except Exception:
             # Keep the runtime settings in sync with the actual configuration
             ConfigEOS._runtime_settings = previous_settings
@@ -1835,6 +2054,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         previous = deepcopy(self.__dict__.get(section))
         try:
             super().set_nested_value(path, value)
+            _refuse_non_finite({section: self.__dict__.get(section)}, {section: previous})
             if keys[:2] == ["devices", "heat_sources"] and keys[3:4] == ["zone_ids"]:
                 source_id = keys[2]
                 source = self.devices.heat_sources[source_id]
@@ -2033,6 +2253,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         settings: dict[str, Any],
         groups: Optional[set[SettingPath]] = None,
         require_valid_file: bool = False,
+        changed_sections: Iterable[str] = (),
     ) -> None:
         """Replace the settings provided before. If the setup fails, they stay in use.
 
@@ -2040,13 +2261,14 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
             settings (dict[str, Any]): The new runtime settings.
             groups (Optional[set[SettingPath]]): The paths of the groups they replace as a whole.
             require_valid_file (bool): See `_build_settings`.
+            changed_sections (Iterable[str]): See `_setup`.
         """
         previous_settings = ConfigEOS._runtime_settings
         previous_groups = ConfigEOS._runtime_groups
         ConfigEOS._runtime_settings = settings
         ConfigEOS._runtime_groups = groups or set()
         try:
-            self._setup(require_valid_file=require_valid_file)
+            self._setup(require_valid_file=require_valid_file, changed_sections=changed_sections)
         except Exception:
             ConfigEOS._runtime_settings = previous_settings
             ConfigEOS._runtime_groups = previous_groups
@@ -2090,14 +2312,156 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
 
         with backup_file_path.open("r", encoding="utf-8") as f:
             backup_data: dict[str, Any] = json.load(f)
+        self._replace_file_settings(
+            *self._settings_to_restore(backup_data, config_file_path, allow_defaults=True)
+        )
+
+    @_one_at_a_time
+    def restore_settings(self, data: dict[str, Any]) -> RestoreResult:
+        """Replace the settings by the ones of a configuration file, e.g. of another system.
+
+        Works like `revert_settings`. A masked secret keeps its current value. The configuration
+        before is kept as a backup.
+
+        The configuration is saved at once, unless the save mode is manual. A configuration file that
+        could not be loaded is always replaced, and a copy of it is kept: the automatic save never
+        replaces such a file, and it can keep EOS from planning.
+
+        Args:
+            data (dict[str, Any]): The content of the configuration file, not changed.
+
+        Returns:
+            RestoreResult: What the restore left out, the backup, and whether it is saved.
+
+        Raises:
+            ValueError: If the data holds no setting of EOS or an invalid value. The settings stay
+                as they are.
+        """
+        try:
+            json.dumps(data, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            # Such a text could neither be saved nor returned after the restore.
+            raise ValueError("The data holds a text that is not valid Unicode.") from None
+        # Imported here: the package of the REST server imports the configuration.
+        from akkudoktoreos.server.rest.secrets import restore_masked, strip_masked
+
+        config_file_path = self.general.config_file_path
+        if config_file_path is None:
+            raise ValueError("Configuration file path unknown.")
+        unsaved = [ConfigEOS._source_settings.get(name, {}) for name in ConfigEOS._unsaved_sources]
+        data, unusable = _without_unusable_data_folder(data, self.general.data_folder_path)
+        data, unusable_here = _without_unusable_settings(data)
+        unusable += unusable_here
+        # The migration also accepts a path as a key, so only its result names all addresses.
+        addresses = settings_file_data(migrate_config_data(strip_masked(data), reject_invalid=True))
+        settings, missing = restore_masked(
+            data, self._settings_data(), unsaved, addresses=addresses
+        )
+        missing = [path for path in missing if not is_unused_example(data, path.replace("/", "."))]
+        restored, groups = self._settings_to_restore(settings, config_file_path)
+        unknown = unknown_settings(settings)  # Before the setup migrates the configuration file
+        load_error = ConfigEOS._config_file_load_error
+        backup_file = self._back_up_settings(config_file_path)
+        try:
+            self._replace_file_settings(restored, groups)
+        except Exception:
+            if backup_file is not None:
+                backup_file.unlink(missing_ok=True)
+            raise
+        # The setup has loaded the file again: it may be broken only since then.
+        load_error = load_error or ConfigEOS._config_file_load_error
+        return RestoreResult(
+            missing_secrets=missing,
+            unknown_settings=unknown,
+            unusable_settings=unusable,
+            backup_id=None if backup_file is None else backup_file.suffix[1:],
+            saved=(
+                load_error is not None or self.general.config_save_mode == ConfigSaveMode.AUTOMATIC
+            )
+            and self._save_restored(load_error),
+        )
+
+    def _save_restored(self, load_error: Optional[str]) -> bool:
+        """Save the restored configuration, also in place of a file that could not be loaded.
+
+        Args:
+            load_error (Optional[str]): Why the file could not be loaded, None if it was loaded.
+
+        Returns:
+            bool: False if the file can not be written. EOS then stays as it was with the file.
+        """
+        planning_block = ConfigEOS._planning_block
+        ConfigEOS._planning_block = None  # No setting is taken from the file any more
+        # The setup may have loaded the file now, if the new settings override what was invalid.
+        ConfigEOS._config_file_load_error = load_error
+        try:
+            self.to_config_file()
+        except (OSError, ValueError) as e:
+            ConfigEOS._planning_block = planning_block
+            logger.error(f"Could not save the restored configuration: {e}")
+            return False
+        return True
+
+    def _back_up_settings(self, config_file_path: Path) -> Optional[Path]:
+        """Save the current configuration as a backup for `revert_settings`.
+
+        Args:
+            config_file_path (Path): The configuration file in use.
+
+        Returns:
+            Optional[Path]: The backup. None if it can not be written, or if EOS runs without the
+                settings of the configuration file, as it could not be loaded: the settings are not
+                the ones of the user then, and `to_config_file` keeps a copy of the file.
+        """
+        if ConfigEOS._config_file_load_error is not None and not ConfigEOS._config_file_in_use:
+            logger.warning("No backup of the configuration: its file could not be loaded.")
+            return None
+        backup_file = _unused_backup_file(config_file_path)
+        try:
+            backup_file.touch(mode=0o600)  # It holds the secrets, like the configuration file
+            backup_file.write_text(self.to_config_json(), encoding="utf-8", newline="\n")
+            if config_file_path.exists():
+                shutil.copymode(config_file_path, backup_file)
+        except OSError as e:
+            backup_file.unlink(missing_ok=True)
+            logger.warning(f"Could not back up the configuration to '{backup_file}': {e}")
+            return None
+        logger.info(f"Backed up the configuration to '{backup_file}'.")
+        return backup_file
+
+    def _settings_to_restore(
+        self, backup_data: dict[str, Any], config_file_path: Path, allow_defaults: bool = False
+    ) -> tuple[dict[str, Any], set[SettingPath]]:
+        """Return the runtime settings that replace the current ones by a backup.
+
+        Args:
+            backup_data (dict[str, Any]): The content of the backup.
+            config_file_path (Path): The configuration file in use.
+            allow_defaults (bool): Accept data without any setting, as the backup of a
+                configuration that has only default values.
+
+        Returns:
+            tuple[dict[str, Any], set[SettingPath]]: The settings, and the paths of the groups they
+                replace as a whole.
+
+        Raises:
+            ValueError: If the backup holds an invalid value, or no setting.
+        """
         backup_settings = migrate_config_data(backup_data, reject_invalid=True)
 
         # Backup settings are runtime settings - they supersede environment and config file. So
         # do the defaults the backup names, and those of values only the config file holds.
-        settings = backup_settings.model_dump(
-            exclude_none=True, exclude_defaults=True, exclude_computed_fields=True
+        # A validator can change a default value, e.g. to a path, so exclude_defaults keeps it. It
+        # must not override the environment either.
+        settings, defaults = (
+            model.model_dump(exclude_none=True, exclude_defaults=True, exclude_computed_fields=True)
+            for model in (backup_settings, SettingsEOSDefaults())
         )
+        settings = _without_defaults(settings, defaults)
         _add_named_values(settings, backup_settings, backup_data)
+        if not allow_defaults and not _holds_setting(backup_data, backup_settings):
+            # The migration left out all keys, only the defaults would remain.
+            raise ValueError("The data is not an EOS configuration: it holds no setting of EOS.")
         file_settings = self._current_file_settings(config_file_path)
         higher = [ConfigEOS._source_settings.get(name, {}) for name in ("env", "dotenv")]
         effective = file_settings
@@ -2108,11 +2472,24 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         groups = _add_named_values(settings, backup_settings, effective)
         if _INVERTERS in groups and _has_import_limit(settings):
             groups.add(_IMPORT_LIMIT)  # Not the one of the inverters of the config file
+        return settings, groups
+
+    def _replace_file_settings(self, settings: dict[str, Any], groups: set[SettingPath]) -> None:
+        """Replace the runtime settings by ones that also replace those of the configuration file.
+
+        An unreadable configuration file does not stop it.
+
+        Args:
+            settings (dict[str, Any]): The settings, see `_settings_to_restore`.
+            groups (set[SettingPath]): The paths of the groups they replace as a whole.
+
+        Raises:
+            ValueError: If a value is invalid. The settings stay as they are.
+        """
         file_in_use = ConfigEOS._config_file_in_use
-        # The backup replaces the settings of the file, so an unreadable file must not stop it.
         ConfigEOS._config_file_in_use = False
         try:
-            self._replace_runtime_settings(settings, groups)
+            self._replace_runtime_settings(settings, groups, changed_sections=settings)
         except Exception:
             ConfigEOS._config_file_in_use = file_in_use
             raise

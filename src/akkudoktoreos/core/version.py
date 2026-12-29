@@ -22,9 +22,9 @@ from importlib.metadata import Distribution
 from pathlib import Path
 from typing import Optional
 
-# For development add `.dev` to previous release
+# For development add `.dev` to the next version (scripts/bump_dev_version.py)
 # For release omit `.dev`.
-VERSION_BASE = "0.4.2.dev"
+VERSION_BASE = "0.4.3.dev"
 
 # Project hash of relevant files
 HASH_EOS = ""
