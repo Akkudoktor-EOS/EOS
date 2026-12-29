@@ -114,7 +114,7 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
         json_schema_extra={
             "description": (
                 "Optimization solution keys to publish, e.g. 'costs_amt'. If unset, all keys "
-                "of the solution are published (except 'date_time')."
+                "of the solution are published (except 'date_time'). An empty list publishes none."
             ),
             "examples": [["costs_amt", "grid_consumption_energy_wh"]],
         },
@@ -124,7 +124,7 @@ class MQTTAdapterCommonSettings(SettingsBaseModel):
         json_schema_extra={
             "description": (
                 "Device (resource) IDs whose instructions are published. If unset, the "
-                "instructions of all devices are published."
+                "instructions of all devices are published. An empty list publishes none."
             ),
             "examples": [["battery1", "ev11"]],
         },
