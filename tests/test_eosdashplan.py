@@ -6,7 +6,7 @@ from typing import Any
 import pandas as pd
 import pytest
 import requests
-from bokeh.models import CustomJSTickFormatter, DatetimeTickFormatter
+from bokeh.models import CustomJSTickFormatter, DatetimeTickFormatter, HBar, HoverTool
 from fastapi.encoders import jsonable_encoder
 from fasthtml.common import to_xml
 
@@ -137,6 +137,9 @@ class TestPlanChartCard:
         assert self.bars(plots[0]) == [("IDLE", 4, "20.10. 01:00 - 20.10. 05:00")]
         assert plots[0].x_range.start == pd.Timestamp("2026-10-20T01:00:00")
         assert isinstance(plots[0].xaxis[0].formatter, DatetimeTickFormatter)
+        # The label on a bar does not show the tooltip of the bar a second time
+        hover = plots[0].select_one(HoverTool)
+        assert [type(renderer.glyph) for renderer in hover.renderers] == [HBar]
 
 
 class TestSolutionCard:

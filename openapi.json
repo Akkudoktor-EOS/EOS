@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.3.dev2612270129423116"
+    "version": "v0.4.3.dev2612291979264943"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -1387,6 +1387,128 @@
         }
       }
     },
+    "/v1/config/export": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Get",
+        "description": "Download the current configuration with passwords and tokens masked as ``***``.\n\n``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and\nentity IDs: read it before publishing it. It has the content of the EOS configuration file,\nwithout default values and without values that only come from the environment or the command\nline.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_get_v1_config_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEOS-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config/export/secrets": {
+      "get": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Secrets Get",
+        "description": "Download a full backup of the current configuration, with readable passwords and tokens.\n\nLike ``GET /v1/config/export``, but the secrets are not masked. The answer is 403\nunless the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``true``.\n\nReturns:\n    configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_secrets_get_v1_config_export_secrets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsEOS-Output"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Export Secrets Post",
+        "description": "Download a full backup of the current configuration, encrypted with a password.\n\nLike ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not\nthe endpoint: who requests the backup chooses the password. The answer is therefore 403 under the\nsame condition.\n\nReturns:\n    backup: The encrypted configuration, for ``PUT /v1/config/restore``.",
+        "operationId": "fastapi_config_export_secrets_post_v1_config_export_secrets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigEncryptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config/restore": {
+      "put": {
+        "tags": [
+          "config"
+        ],
+        "summary": "Fastapi Config Restore Put",
+        "description": "Replace the configuration by the one of an exported file.\n\nSettings the file does not hold get their default, and devices it does not hold are removed.\nValues that only come from the environment stay. A file of an older EOS version is migrated. A\nmasked password or token keeps its current value. The configuration before is kept as a backup\nfor ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,\nand a copy of it is kept.\n\nFor an encrypted backup, add its password to the content of the file as the field ``password``.\n\nThe answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or\nan invalid value. The configuration then stays as it is.\n\nReturns:\n    result (ConfigRestoreResult): The values that have to be entered again, and the backup.",
+        "operationId": "fastapi_config_restore_put_v1_config_restore_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Data",
+                "description": "Content of an exported configuration or its file."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRestoreResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/config/file": {
       "put": {
         "tags": [
@@ -1441,7 +1563,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SettingsEOS"
+                "$ref": "#/components/schemas/SettingsEOS-Input"
               }
             }
           },
@@ -6584,6 +6706,27 @@
         "title": "ConfigEOS",
         "description": "Singleton configuration handler for the EOS application.\n\nConfigEOS extends `SettingsEOS` with support for  default configuration paths and automatic\ninitialization.\n\n`ConfigEOS` ensures that only one instance of the class is created throughout the application,\nallowing consistent access to EOS configuration settings. This singleton instance loads\nconfiguration data from a predefined set of directories or creates a default configuration if\nnone is found.\n\nInitialization Process:\n  - Upon instantiation, the singleton instance attempts to load a configuration file in this order:\n    1. The directory specified by the `EOS_CONFIG_DIR` environment variable\n    2. The directory specified by the `EOS_DIR` environment variable.\n    3. A platform specific default directory for EOS.\n    4. The current working directory.\n  - The first available configuration file found in these directories is loaded.\n  - If no configuration file is found, a default configuration file is created in the platform\n    specific default directory, and default settings are loaded into it.\n\nAttributes from the loaded configuration are accessible directly as instance attributes of\n`ConfigEOS`, providing a centralized, shared configuration object for EOS.\n\nSingleton Behavior:\n  - This class uses the `SingletonMixin` to ensure that all requests for `ConfigEOS` return\n    the same instance, which contains the most up-to-date configuration. Modifying the configuration\n    in one part of the application reflects across all references to this class.\n\nRaises:\n    FileNotFoundError: If no configuration file is found, and creating a default configuration fails.\n\nExample:\n    To initialize and access configuration attributes (only one instance is created):\n    .. code-block:: python\n\n        config_eos = ConfigEOS()  # Always returns the same instance\n            print(config_eos.prediction.hours)  # Access a setting from the loaded configuration"
       },
+      "ConfigEncryptRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "format": "password",
+            "title": "Password",
+            "description": "Password to encrypt the backup with. EOS does not keep it: without it, the backup can not be restored.",
+            "writeOnly": true,
+            "examples": [
+              "correct horse battery staple"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "ConfigEncryptRequest",
+        "description": "Password for an encrypted backup of the configuration."
+      },
       "ConfigInverterParameters": {
         "properties": {
           "device_id": {
@@ -7201,6 +7344,82 @@
         ],
         "title": "ConfigReadiness",
         "description": "What EOS still needs before it can predict and optimize."
+      },
+      "ConfigRestoreResult": {
+        "properties": {
+          "missing_secrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Secrets",
+            "description": "Paths of the passwords, tokens and URLs that were masked in the file and have no current value, or whose current value belongs to another address than the one in the file, e.g. another `host`. They have to be entered again, except those from environment variables: they stay in use, also with the other address.",
+            "examples": [
+              [
+                "adapter/mqtt/password"
+              ]
+            ]
+          },
+          "unknown_settings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown Settings",
+            "description": "Paths in the file that are no settings of this version of EOS. They were left out. Unknown settings within a device are left out, too, but not named.",
+            "examples": [
+              [
+                "prediction/hourz"
+              ]
+            ]
+          },
+          "unusable_settings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unusable Settings",
+            "description": "Paths in the file that this system can not use. They were left out: `general/data_folder_path` if the directory can not be created, `server/run_as_user` if the user does not exist, the `import_file_path` of a provider if the file does not exist, and other ports in the Home Assistant add-on.",
+            "examples": [
+              [
+                "general/data_folder_path"
+              ]
+            ]
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Id",
+            "description": "ID of the backup of the configuration before, for `PUT /v1/config/revert`. None if it could not be backed up.",
+            "examples": [
+              "20261227100000"
+            ]
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "description": "False if a restart loses the restored configuration, unless it is saved with `PUT /v1/config/file`: `general.config_save_mode` is `MANUAL`, or the configuration file can not be written.",
+            "examples": [
+              true
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing_secrets",
+          "unknown_settings",
+          "unusable_settings",
+          "backup_id",
+          "saved"
+        ],
+        "title": "ConfigRestoreResult",
+        "description": "Result of restoring the configuration from a file."
       },
       "ConfigSaveMode": {
         "type": "string",
@@ -12226,7 +12445,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -12432,7 +12651,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -15687,8 +15906,8 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Measurement Max Age Seconds",
-            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
-            "default": 300
+            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Set it to more than twice ems.interval, so that the last SoC still counts if a single run cannot read a new one. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
+            "default": 900
           },
           "tail_horizon_hours": {
             "type": "integer",
@@ -15803,8 +16022,8 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Measurement Max Age Seconds",
-            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
-            "default": 300
+            "description": "Maximum age of SoC measurements used for configuration-based optimization [s]. Set it to more than twice ems.interval, so that the last SoC still counts if a single run cannot read a new one. Without an explicit SoC or usable measurement, the initial SoC defaults to 0%.",
+            "default": 900
           },
           "tail_horizon_hours": {
             "type": "integer",
@@ -20141,6 +20360,7 @@
             "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "Sample Max Age Seconds",
+            "description": "Maximum age of a presence reading [s]. A reading also counts this long in the history, and a longer gap interrupts an absence. An adapter reads once per energy management run (ems.interval): with the default EOS then recognizes no absence. To lower the heating during an absence, set it and thermal.presence_max_age_seconds to more than the time between two readings, with a sensor that stays on for longer than that.",
             "default": 90
           },
           "occupancy_hold_seconds": {
@@ -20607,6 +20827,21 @@
             "description": "Enable debug output",
             "default": false
           },
+          "eos_public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eos Public Url",
+            "description": "Public EOS base URL for the link to EOS in the footer of EOSdash, including an optional proxy path prefix. Set this if browsers reach EOS by another address than EOSdash, e.g. behind a reverse proxy, or by a mapped port; it does not change the bind address or the address EOSdash uses to reach EOS. Without it, the link uses `host`, or the request host for a wildcard address, and `port`. Changes take effect after a restart of EOSdash.",
+            "examples": [
+              "https://eos.example.com"
+            ]
+          },
           "startup_eosdash": {
             "anyOf": [
               {
@@ -20652,6 +20887,49 @@
             "description": "Public EOSdash base URL for redirects and error-page links, including an optional proxy path prefix. Set this for reverse proxies or mapped ports; it does not change the bind address. Without it, direct access uses the request host and EOSdash port. Raw forwarded headers are not used.",
             "examples": [
               "https://energy.example.com/dashboard"
+            ]
+          },
+          "trusted_hosts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trusted Hosts",
+            "description": "Host names that EOS and EOSdash may be reached by, as protection against DNS rebinding. Defaults to None: no check. With a list, requests to any other host name are refused. IP addresses, localhost, the name of the computer or container EOS runs on, and the hosts of `host`, `eosdash_host`, `eos_public_url` and `eosdash_public_url` are always allowed. List all other names in use, e.g. the one of Home Assistant for Ingress, or a Docker service name. If a wrong list locks you out, open EOSdash by its IP address. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "homeassistant.local",
+                "eos"
+              ]
+            ]
+          },
+          "frame_ancestors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Ancestors",
+            "description": "Origins of the pages that may show EOS and EOSdash in a frame, as protection against clickjacking. Defaults to None: every page. With a list, browsers show the frame only in pages of the same origin, e.g. Home Assistant Ingress, and of the listed origins. Changes take effect in EOSdash after a restart of EOSdash.",
+            "examples": [
+              null,
+              [
+                "http://homeassistant.local:8123"
+              ]
             ]
           },
           "eosdash_supervise_interval_sec": {
@@ -20726,7 +21004,7 @@
         "title": "ServerCommonSettings",
         "description": "Server Configuration."
       },
-      "SettingsEOS": {
+      "SettingsEOS-Input": {
         "properties": {
           "general": {
             "anyOf": [
@@ -20941,6 +21219,245 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/AdapterCommonSettings-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Adapter Settings"
+          },
+          "eosdash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EOSdashCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EOS-Dash Settings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SettingsEOS",
+        "description": "Settings for all EOS.\n\nOnly used to update the configuration with specific settings."
+      },
+      "SettingsEOS-Output": {
+        "properties": {
+          "general": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeneralSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "General Settings"
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CacheCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cache Settings"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Database Settings"
+          },
+          "ems": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnergyManagementCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Energy Management Settings"
+          },
+          "logging": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoggingCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Logging Settings"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DevicesCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Devices Settings"
+          },
+          "thermal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThermalCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional thermal planning settings; disabled by default."
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Measurement Settings"
+          },
+          "optimization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizationCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optimization Settings"
+          },
+          "prediction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PredictionCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prediction Settings"
+          },
+          "presence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresenceCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional learned presence prediction settings"
+          },
+          "elecfee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElecFeeCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Electricity Fee Settings"
+          },
+          "elecprice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElecPriceCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Electricity Price Settings"
+          },
+          "feedintariff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedInTariffCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Feed In Tariff Settings"
+          },
+          "load": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Load Settings"
+          },
+          "pvforecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PVForecastCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PV Forecast Settings"
+          },
+          "weather": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeatherCommonSettings-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Weather Settings"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ServerCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Server Settings"
+          },
+          "utils": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtilsCommonSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Utilities Settings"
+          },
+          "adapter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdapterCommonSettings-Output"
               },
               {
                 "type": "null"
@@ -21513,15 +22030,21 @@
           },
           "tracking": {
             "$ref": "#/components/schemas/ThermalTrackingSettings",
-            "description": "Separate disabled-by-default room-target pilot; never executes the full plan."
+            "description": "Not used yet: the setting has no effect. Separate disabled-by-default room-target pilot; never executes the full plan.",
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "planning_time_limit_seconds": {
             "type": "number",
             "maximum": 3600.0,
             "exclusiveMinimum": 0.0,
             "title": "Planning Time Limit Seconds",
-            "description": "Cooperative total optimization budget, including all thermal planning stages; not a hard process timeout or the native-data resolver duration.",
-            "default": 60.0
+            "description": "Not used yet: the setting has no effect. Cooperative total optimization budget, including all thermal planning stages; not a hard process timeout or the native-data resolver duration.",
+            "default": 60.0,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "electric_power_block_seconds": {
             "anyOf": [
@@ -21535,32 +22058,44 @@
               }
             ],
             "title": "Electric Power Block Seconds",
-            "description": "Optional hard constant-electric-power blocks; null lets electricity follow the physical heat-pump map each slot. Not an actuator dwell time.",
-            "default": 1800
+            "description": "Not used yet: the setting has no effect. Optional hard constant-electric-power blocks; null lets electricity follow the physical heat-pump map each slot. Not an actuator dwell time.",
+            "default": 1800,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "solver_process_memory_limit_mb": {
             "type": "integer",
             "maximum": 8192.0,
             "minimum": 128.0,
             "title": "Solver Process Memory Limit Mb",
-            "description": "Isolated solver memory limit; Linux address-space cap plus sampled process-tree RSS.",
-            "default": 1024
+            "description": "Not used yet: the setting has no effect. Isolated solver memory limit; Linux address-space cap plus sampled process-tree RSS.",
+            "default": 1024,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "solver_process_grace_seconds": {
             "type": "number",
             "maximum": 30.0,
             "exclusiveMinimum": 0.0,
             "title": "Solver Process Grace Seconds",
-            "description": "Startup/transport allowance beyond the cooperative planning budget; then kill worker.",
-            "default": 5.0
+            "description": "Not used yet: the setting has no effect. Startup/transport allowance beyond the cooperative planning budget; then kill worker.",
+            "default": 5.0,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "pattern_polish_seconds": {
             "type": "number",
             "maximum": 60.0,
             "minimum": 0.0,
             "title": "Pattern Polish Seconds",
-            "description": "Seconds of the joint stage spent on exact local improvement of the heat-source on/off pattern (short pauses/bursts); 0 disables it (previous behaviour).",
-            "default": 0.0
+            "description": "Not used yet: the setting has no effect. Seconds of the joint stage spent on exact local improvement of the heat-source on/off pattern (short pauses/bursts); 0 disables it (previous behaviour).",
+            "default": 0.0,
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "plan_ttl_seconds": {
             "type": "integer",
@@ -21580,14 +22115,14 @@
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Measurement Max Age Seconds",
-            "description": "Maximum age of room measurements in seconds.",
-            "default": 180
+            "description": "Maximum age of the measurements of zones and heat sources [s]. A reading also counts this long in the room history, which has to be covered to 90 %. Set it to more than the time between two readings: an adapter reads once per energy management run (ems.interval).",
+            "default": 600
           },
           "presence_max_age_seconds": {
             "type": "integer",
             "exclusiveMinimum": 0.0,
             "title": "Presence Max Age Seconds",
-            "description": "Maximum age of valid presence data in seconds.",
+            "description": "Maximum age of valid presence data [s]. The planning uses the lower of this value and presence.sample_max_age_seconds.",
             "default": 90
           }
         },
@@ -22022,7 +22557,10 @@
               }
             ],
             "title": "Recovery Max Heating Rate Kelvin Per Hour",
-            "description": "Optional: when the room starts below the comfort minimum, the initial recovery aims at a rise of at most this many kelvin per hour (raised automatically if the minimum could not be reached in time). Null keeps the immediate-target recovery at full available power."
+            "description": "Not used yet: the setting has no effect. Optional: when the room starts below the comfort minimum, the initial recovery aims at a rise of at most this many kelvin per hour (raised automatically if the minimum could not be reached in time). Null keeps the immediate-target recovery at full available power.",
+            "x-scope": [
+              "UNUSED"
+            ]
           },
           "comfort": {
             "anyOf": [
@@ -22097,6 +22635,10 @@
               {
                 "type": "null"
               }
+            ],
+            "description": "Not used yet: the setting has no effect.",
+            "x-scope": [
+              "UNUSED"
             ]
           },
           "distribution": {

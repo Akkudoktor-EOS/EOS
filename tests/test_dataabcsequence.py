@@ -23,6 +23,7 @@ from akkudoktoreos.core.dataabc import (
 )
 from akkudoktoreos.core.databaseabc import DatabaseTimestamp
 from akkudoktoreos.core.types import FillMethod
+from akkudoktoreos.prediction.weatherabc import WeatherDataRecord
 from akkudoktoreos.utils.datetimeutil import compare_datetimes, to_datetime, to_duration
 
 # Derived classes for testing
@@ -72,6 +73,10 @@ class DerivedSequence(DataSequence[DerivedRecord]):
 
     def db_namespace(self) -> str:
         return "DerivedSequence"
+
+
+class WeatherSequence(DataSequence[WeatherDataRecord]):
+    """Sequence of records with text fields."""
 
 
 class DerivedSequence2(DataSequence[DerivedRecord]):
@@ -231,6 +236,31 @@ class TestDataSequence:
         )
 
         assert array.tolist() == ["rain", "rain", "snow"]
+
+    @pytest.mark.parametrize(
+        ("sequence_class", "key", "expected"),
+        [
+            (WeatherSequence, "weather_frost_chance", ["10", None]),
+            (DerivedSequence, "dish_washer_emr", [15.0, None]),
+        ],
+    )
+    async def test_key_to_array_of_numbers_as_text(
+        self, sequence_class: type[DataSequence], key: str, expected: list
+    ) -> None:
+        """Numbers as text stay text in a text field, all other keys are resampled as numbers."""
+        sequence = sequence_class()
+        start = to_datetime("2023-01-01T00:00:00Z", in_timezone="UTC")
+        for minutes, value in ((0, "10"), (30, "20")):
+            await sequence.update_value(start.add(minutes=minutes), key, value)
+
+        array = await sequence.key_to_array(
+            key,
+            start_datetime=start,
+            end_datetime=start.add(hours=2),
+            fill_method="none",  # type: ignore[arg-type]
+        )
+
+        assert array.tolist() == expected
 
     async def test_delete_key_only_dirties_changed_records(
         self, sequence: DerivedSequence, monkeypatch: pytest.MonkeyPatch
@@ -1242,8 +1272,8 @@ class TestDataSequence:
         assert pd.isna(values_keep[1])
 
     @pytest.mark.parametrize("dropna", [True, False])
-    async def test_key_to_lists_resolves_attribute_once_per_in_range_record(self, sequence, dropna):
-        """`key_to_lists` must resolve each key once per in-range record and skip out-of-range."""
+    async def test_key_to_lists_resolves_the_key_once(self, sequence, dropna):
+        """`key_to_lists` must resolve the key once per call and skip out-of-range records."""
         from unittest.mock import patch
 
         t_before = to_datetime("2023-11-04T00:00:00Z", in_timezone="UTC")
@@ -1275,8 +1305,8 @@ class TestDataSequence:
                 "temp", start_datetime=t_start, end_datetime=t_end, dropna=dropna
             )
 
-        # 1 call from _validate_key + 1 call for the single in-range unset record (t_unset).
-        assert spy.call_count == 2
+        # Only the call from _validate_key, none for the record without the key (t_unset).
+        assert spy.call_count == 1
         if dropna:
             assert dates == [t_start]
             assert values == [21.5]

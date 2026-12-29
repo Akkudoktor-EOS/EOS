@@ -191,7 +191,7 @@ def configuration_error(name: str) -> Any:
             **devices["inverters"],
             "inv4": {"battery_id": "bat1", "profile_adjustment": {"nominal_power_w": 2000}},
         }
-        return devices, SOC, "more than one inverter"
+        return devices, SOC, "more than one inverter. See"
     if name == "no_inverter":
         devices["batteries"] = {}
         devices["electric_vehicles"] = {}
@@ -367,6 +367,20 @@ async def test_an_unknown_soc_starts_at_zero_percent(
     assert run_planning(task).solution.warnings == list(task.warnings)
     fake_measurement.histories["bat2-soc-factor"] = [(now.subtract(seconds=60), 0.5)]
     assert (await resolve_task(config_eos, devices, {"bat1": 33})).warnings == ()
+
+
+@pytest.mark.asyncio
+async def test_a_single_run_without_soc_uses_the_soc_of_the_run_before(
+    config_eos: ConfigEOS, fake_measurement: Any
+) -> None:
+    """With the default settings; a run starts ``ems.interval`` after the end of the last one."""
+    devices = {k: MANY_DEVICES[k] for k in ("batteries", "inverters")}
+    await resolve_task(config_eos, devices, {"bat1": 33, "bat2": 50})
+    read_at = ems_eos.observation_datetime.subtract(seconds=2 * config_eos.ems.interval + 60)
+    fake_measurement.histories["bat2-soc-factor"] = [(read_at, 0.8)]
+    task = await resolve_task(config_eos, devices, {"bat1": 33})
+    assert task.problem.batteries[1].initial_soc_pct == pytest.approx(80.0)
+    assert task.warnings == ()
 
 
 class TestApplianceThatDoesNotFit:

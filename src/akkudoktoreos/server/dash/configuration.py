@@ -918,8 +918,11 @@ def Configuration(
             # attribute does not change while a person types. htmx saves the page when the next
             # answer comes. A write on each key would save the newer text next to the older cards.
             # So the write follows an answer. Then Back shows the text that fits the cards.
+            # htmx triggers `htmx:afterOnLoad` also for an answer with the status 400 or more. It
+            # swaps nothing then. So the box writes the attribute after a successful answer only.
             **{
                 "hx-on::after-on-load": (
+                    "if (event.detail.successful) "
                     "this.setAttribute('value', event.detail.requestConfig.parameters.search)"
                 ),
             },

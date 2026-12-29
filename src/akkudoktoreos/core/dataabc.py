@@ -79,6 +79,7 @@ from akkudoktoreos.utils.datetimeutil import (
     compare_datetimes,
     to_datetime,
     to_duration,
+    to_wall_datetime,
 )
 
 # ==================== Base Class ====================
@@ -200,6 +201,12 @@ class DataRecord(DataABC, MutableMapping):
         if configured_keys is not None:
             keys_writable.extend(configured_keys)
         return keys_writable
+
+    @classmethod
+    def is_text_field(cls, key: str) -> bool:
+        """Return whether the key is a field of type `str` or `Optional[str]`."""
+        field = cls.model_fields.get(key)
+        return field is not None and field.annotation in (str, Optional[str])
 
     def _validate_key_writable(self, key: str) -> None:
         """Verify that a specified key exists and is writable in the current record keys.
@@ -1156,17 +1163,19 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         )
         end_timestamp = DatabaseTimestamp.from_datetime(end_datetime) if end_datetime else None
 
-        # Create two lists to hold date_time and corresponding values, resolving each key once.
+        # Create two lists to hold date_time and corresponding values, resolving the key once.
         dates: list[DateTime] = []
         values: list[Optional[float]] = []
-        missing = object()
+        # `getattr` is only for fields: if a record lacks the key, it collects all configured keys.
+        record_class = self.record_class()
+        is_field = key in record_class.model_fields or key in record_class.model_computed_fields
         # Yields only records in the range.
         async for record in self.db_iterate_records(start_timestamp, end_timestamp):
             record_date_time = record.date_time
             if record_date_time is None:
                 continue
-            value = getattr(record, key, missing)
-            if value is missing or (dropna and pd.isna(value)):
+            value = getattr(record, key) if is_field else record.configured_data.get(key)
+            if dropna and pd.isna(value):
                 continue
             dates.append(record_date_time)
             values.append(cast(Optional[float], value))
@@ -1452,8 +1461,9 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
 
         # Check for numeric values
         numeric_series = pd.to_numeric(series, errors="coerce")  # ensures float64, not object dtype
-        # Strings that are no numbers become NaN: only then the series is categorical.
-        is_numeric = bool((numeric_series.notna() | series.isna()).all())
+        # Text is categorical, also numbers in a text field.
+        is_category = (numeric_series.isna() & series.notna()) | record_class.is_text_field(key)
+        is_numeric = not is_category.any()
 
         # Determine default fill method depending on dtype
         if fill_method is None:
@@ -1623,11 +1633,7 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         array = series.to_numpy()
 
         # Convert NaN to None if necessary
-        if (
-            isinstance(array, np.ndarray)
-            and np.issubdtype(array.dtype.type, np.floating)
-            and pd.isna(array).any()
-        ):
+        if pd.isna(array).any():
             array = array.astype(object)
             array[pd.isna(array)] = None
 
@@ -1981,6 +1987,64 @@ class DataImportMixin(StartMixin):
         return get_config().general.timezone or "UTC"
 
     @classmethod
+    def _is_first_occurrence(cls, local_index: pd.DatetimeIndex) -> np.ndarray:
+        """Tell the two occurrences of the hour apart that the end of daylight saving time repeats.
+
+        Within the hour, the second occurrence starts where the times step back. If they do not
+        step back exactly once, the last entry of a local time is the second occurrence and
+        earlier ones are the first. A single entry is then the second one, as in
+        `to_wall_datetime`. An index with mostly descending times is read from its end.
+
+        Args:
+            local_index: Local times of the location without a time zone.
+
+        Returns:
+            np.ndarray: True for each time of the first occurrence. Only valid within the hour.
+        """
+        if np.sign(np.diff(local_index.dropna().asi8)).sum() < 0:
+            return cls._is_first_occurrence(local_index[::-1])[::-1]
+        is_first = local_index.duplicated(keep="last")
+        localized = local_index.tz_localize(
+            cls._import_timezone(), ambiguous="NaT", nonexistent="shift_forward"
+        )
+        repeated = np.asarray(localized.isna()) & np.asarray(local_index.notna())
+        times = pd.Series(local_index[repeated])
+        days = times.dt.normalize()
+        steps_back = times.groupby(days).diff() < pd.Timedelta(0)
+        steps_back_once = steps_back.groupby(days).transform("sum") == 1
+        before_step = steps_back.groupby(days).cumsum() == 0
+        is_first[repeated] = np.where(steps_back_once, before_step, is_first[repeated])
+        return is_first
+
+    @classmethod
+    def _localize_import_index(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """Read the index of a dataframe without a time zone as local times of the location.
+
+        Args:
+            df: Dataframe with a datetime index without a time zone.
+
+        Returns:
+            pd.DataFrame: The dataframe with an aware index, without the rows whose local time the
+                start of daylight saving time skips.
+        """
+        local_index = pd.DatetimeIndex(df.index)
+        index = local_index.tz_localize(
+            cls._import_timezone(),
+            ambiguous=cls._is_first_occurrence(local_index),
+            nonexistent="NaT",
+        )
+        skipped = np.asarray(index.isna()) & np.asarray(local_index.notna())
+        if skipped.any():
+            logger.warning(
+                "Ignoring {} imported rows from {} on: these local times do not exist in {}. "
+                "Times in UTC need an index with a time zone.",
+                int(skipped.sum()),
+                local_index[skipped][0],
+                cls._import_timezone(),
+            )
+        return df.set_axis(index, axis="index")[~skipped]
+
+    @classmethod
     @contextmanager
     def _naive_times_of_location(cls) -> Iterator[None]:
         """Validate times without an offset as local times of the location."""
@@ -2007,6 +2071,15 @@ class DataImportMixin(StartMixin):
             f"No key of the import data can be imported: {', '.join(sorted(keys))}. "
             f"Allowed keys: {', '.join(allowed)}."
         )
+
+    def _report_ignored_import_keys(self, keys: list[str]) -> None:
+        """Report keys that are not imported next to valid ones.
+
+        Does nothing by default: the data can hold keys of other providers.
+
+        Args:
+            keys: Ignored keys of the data.
+        """
 
     async def _drop_covered_values(
         self, key: str, start_datetimes: list[DateTime], interval: Duration
@@ -2096,11 +2169,13 @@ class DataImportMixin(StartMixin):
         Raises:
             ValueError: If value lists have different lengths, if datetime conversion fails, if a value
                 is not valid for its key or if none of the keys can be imported.
+            NotImplementedError: If the interval is not a positive number of whole seconds that
+                divides an hour evenly.
         """
         # Handle datetime and interval from dict or parameters
         if "start_datetime" in import_data:
             try:
-                start_datetime = to_datetime(
+                start_datetime = to_wall_datetime(
                     import_data["start_datetime"], in_timezone=self._import_timezone()
                 )
             except (ValueError, TypeError) as e:
@@ -2117,9 +2192,9 @@ class DataImportMixin(StartMixin):
 
         if interval is None:
             interval = to_duration("1 hour")
-        interval_steps_per_hour = int(3600 / interval.total_seconds())
-        if interval.total_seconds() * interval_steps_per_hour != 3600:
-            error_msg = f"Interval {interval} does not fit into hour."
+        seconds = interval.total_seconds()
+        if seconds < 1 or seconds % 1 or 3600 % seconds:
+            error_msg = f"Interval {seconds:g} seconds does not fit into hour in whole seconds."
             logger.error(error_msg)
             raise NotImplementedError(error_msg)
 
@@ -2164,6 +2239,9 @@ class DataImportMixin(StartMixin):
         await self._store_import_values(
             value_datetimes, {key: import_data[key] for key in valid_keys}, interval
         )
+        self._report_ignored_import_keys(
+            [key for key in import_data if key not in (*valid_keys, "start_datetime", "interval")]
+        )
 
     async def _import_from_dataframe(
         self,
@@ -2183,7 +2261,9 @@ class DataImportMixin(StartMixin):
 
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
-                or sequential values.
+                or sequential values. An index without a time zone holds local times of the
+                location. The hour that the end of daylight saving time repeats may occur twice.
+                Times that the start of daylight saving time skips are ignored with a warning.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.
@@ -2201,6 +2281,8 @@ class DataImportMixin(StartMixin):
         index_datetimes: Optional[list[DateTime]] = None
         if isinstance(df.index, pd.DatetimeIndex):
             try:
+                if df.index.tz is None:
+                    df = self._localize_import_index(df)
                 index_datetimes = [
                     to_datetime(dt, in_timezone=self._import_timezone()) for dt in df.index
                 ]
@@ -2248,6 +2330,9 @@ class DataImportMixin(StartMixin):
 
         await self._store_import_values(
             value_datetimes, {column: df[column].tolist() for column in valid_columns}, interval
+        )
+        self._report_ignored_import_keys(
+            [str(col) for col in df.columns if col not in (*valid_columns, "date_time")]
         )
 
     async def _import_from_json(
@@ -2437,7 +2522,9 @@ class DataImportMixin(StartMixin):
 
         Args:
             df (pd.DataFrame): DataFrame containing the generic data with datetime index
-                or sequential values.
+                or sequential values. An index without a time zone holds local times of the
+                location. The hour that the end of daylight saving time repeats may occur twice.
+                Times that the start of daylight saving time skips are ignored with a warning.
             key_prefix (str, optional): A prefix to filter relevant columns from the DataFrame.
                 Only columns starting with this prefix will be considered. Defaults to an empty string.
             start_datetime (DateTime, optional): Start datetime if DataFrame doesn't have datetime index.

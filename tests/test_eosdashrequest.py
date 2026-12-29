@@ -3,8 +3,9 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -81,6 +82,16 @@ class TestIngress:
         assert "hassio_ingress" not in link()
         assert "evil" not in link(**{"X-Ingress-Path": "//evil.example/"})
         assert context.request_url_for("footer") == "/eosdash/footer"
+
+    @pytest.mark.parametrize("prefix", ["/dash", "/eosdash", "/eosdash/home"])
+    @pytest.mark.parametrize("kept", [False, True])
+    def test_pages_below_prefix(self, client: TestClient, prefix: str, kept: bool) -> None:
+        """The proxy may strip or keep the prefix, also if the own routes start with it."""
+        for path in ("", "/", "/favicon.ico", "/eosdash/about"):
+            response = client.get(
+                (prefix if kept else "") + path, headers={"X-Forwarded-Prefix": prefix}
+            )
+            assert response.status_code == 200, path
 
 
 class TestReportDownload:
@@ -202,11 +213,49 @@ class TestGetRequests:
         assert received == [{}, {"wizard_language": "en"}]
 
 
+class TestCompression:
+    def test_only_large_answers_are_compressed(self, client: TestClient) -> None:
+        """Compression makes a small answer larger, so it is sent as it is."""
+        small = client.get("/eosdash/health")
+        assert "content-encoding" not in small.headers
+        assert small.headers["content-length"] == str(len(small.content))
+        assert client.get("/eosdash/about").headers["content-encoding"] == "gzip"
+
+
 class TestAssets:
     def test_packaged_asset(self, client: TestClient) -> None:
         response = client.get("/eosdash/assets/logo.png")
         assert response.status_code == 200
         assert response.content.startswith(b"\x89PNG")
+
+    @pytest.mark.parametrize("ingress", ["", INGRESS])
+    def test_bokehjs_is_a_file_that_browsers_keep(self, client: TestClient, ingress: str) -> None:
+        """The page links BokehJS instead of containing it, also below the Ingress path."""
+        page = client.get("/", headers={"X-Ingress-Path": ingress} if ingress else {})
+        assert len(page.content) < 100_000
+        assert page.headers["content-encoding"] == "gzip"
+        scripts = BeautifulSoup(page.text, "html.parser").select('script[src*="bokeh"]')
+        assert len(scripts) == 1
+        url = str(scripts[0]["src"])
+        assert url.startswith(f"{ingress}/eosdash/bokeh/")
+        response = client.get(url.removeprefix(ingress))
+        assert response.status_code == 200
+        assert "immutable" in response.headers["cache-control"]
+        assert client.get("/eosdash/bokeh/bokeh-0.0.0.min.js").status_code == 404
+
+    def test_bokehjs_does_not_depend_on_the_cookies_or_the_language(self, client: TestClient) -> None:
+        """A browser loads a kept file again when a request header in ``Vary`` changes.
+
+        Home Assistant sets a new cookie for each session, and the language is a cookie, too.
+        """
+        page = BeautifulSoup(client.get("/").text, "html.parser")
+        script = page.select_one('script[src*="bokeh"]')
+        assert script is not None
+        response = client.get(str(script["src"]))
+        assert response.status_code == 200
+        assert response.headers["vary"] == "Accept-Encoding"
+        assert "content-language" not in response.headers
+        assert "Cookie" in client.get("/eosdash/health").headers["vary"]
 
     @pytest.mark.parametrize(
         "path, status", [("missing.png", 404), ("%2e%2e/plan.py", 403), ("%2Fetc/hosts", 403)]
@@ -248,6 +297,172 @@ class TestConfigExport:
         symlink_or_skip(directory / "eos_config_link.json", target)
         assert "Can not export" in self.export("link")
         assert target.read_text() == "{}"
+
+
+class TestConfigFile:
+    """Download the configuration and restore it from an uploaded file."""
+
+    RESTORED: dict[str, Any] = {
+        "missing_secrets": [], "unknown_settings": [], "unusable_settings": [], "backup_id": None, "saved": True,
+    }
+
+    @staticmethod
+    def answer(status: int, content: Any) -> Any:
+        response = admin.requests.Response()
+        response.status_code = status
+        response._content = json.dumps(content).encode()
+        response.headers["Content-Disposition"] = 'attachment; filename="x.json"'
+        return response
+
+    @pytest.mark.parametrize(
+        "content, status, answer, message, sent",
+        [
+            ("", 200, {}, "No file selected", False),
+            ("{", 200, {}, "no valid JSON", False),
+            ("[]", 200, {}, "no EOS configuration", False),
+            (
+                '{"ems": {}}',
+                200,
+                {"unknown_settings": ["a/b", "c"], "unusable_settings": ["d/e"]},
+                "left them out: a/b, c This system can not use these settings, they were left out: "
+                "d/e",
+                True,
+            ),
+            ('{"ems": {}}', 200, {"saved": False}, "is not saved", True),
+            (
+                '{"ems": {}}',
+                200,
+                {"missing_secrets": ["a/token"]},
+                "There is no backup of the configuration before, see the log of EOS. Enter these "
+                "values again, they are masked in the file: a/token",
+                True,
+            ),
+            ('{"ems": {}}', 400, {"detail": "ems.x: wrong"}, "ems.x: wrong", True),
+            ('{"format": "eos-config-encrypted-1"}', 200, {}, "enter its password", False),
+        ],
+    )
+    def test_restore(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        content: str,
+        status: int,
+        answer: dict[str, Any],
+        message: str,
+        sent: bool,
+    ) -> None:
+        requested: list[tuple[str, Any]] = []
+
+        def put(url: str, json: Any, timeout: float) -> Any:
+            requested.append((url, json))
+            return self.answer(status, {**self.RESTORED, **answer} if status == 200 else answer)
+
+        monkeypatch.setattr(admin.requests, "put", put)
+        monkeypatch.setattr(admin.requests, "get", lambda url, timeout: self.answer(200, {}))
+        data = {
+            "category": "configuration",
+            "action": "restore_from_upload",
+            "restore_content": content,
+        }
+        _, cards = admin.AdminConfig("eos", 8503, data, {}, {})
+        assert message in "".join(to_xml(card) for card in cards)
+        assert requested == ([("http://eos:8503/v1/config/restore", {"ems": {}})] if sent else [])
+
+    def test_restore_of_a_deeply_nested_file(self) -> None:
+        """Python can not read it. It is refused like any other invalid file."""
+        message, backups = admin.restore_config("http://eos:8503", '{"a":' * 200000, "", {})
+        assert "no valid JSON" in to_xml(message)
+        assert backups == {}
+
+    def test_restore_offers_the_new_backup(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The message names the backup of this restore. It is in the list, before older ones."""
+        backups = {"1": {"date_time": "2026-12-26T10:00:00+01:00", "version": "0.4.1"}}
+
+        def get(url: str, timeout: float) -> Any:
+            if url.endswith("/v1/config/backup"):
+                return self.answer(200, backups)
+            return self.answer(200, [] if url.endswith("/reports") else {"general": {}})
+
+        def put(url: str, json: Any, timeout: float) -> Any:
+            backups["2"] = {"date_time": "2026-12-27T10:00:00+01:00", "version": "0.4.2"}
+            return self.answer(200, {**self.RESTORED, "backup_id": "2"})
+
+        monkeypatch.setattr(admin.requests, "get", get)
+        monkeypatch.setattr(admin.requests, "put", put)
+        data = {
+            "category": "configuration",
+            "action": "restore_from_upload",
+            "restore_content": '{"ems": {}}',
+        }
+        page = BeautifulSoup(to_xml(admin.Admin("eos", 8503, data)), "html.parser")
+        offered = [option.get_text(strip=True) for option in page.select("#backup_metadata option")]
+        assert offered == ["2026-12-27T10:00:00+01:00 0.4.2", "2026-12-26T10:00:00+01:00 0.4.1"]
+        assert f"revert to the backup {offered[0]}" in page.get_text()
+
+    @pytest.mark.parametrize("enabled", ["true", "false"])
+    def test_cards(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: str) -> None:
+        """Offer the full backup unless it is switched off, and no file with measurements."""
+        for name in ("measurement.json", "eos_config_1.json"):
+            (tmp_path / name).write_text("{}")
+        monkeypatch.setattr(admin, "export_import_directory", tmp_path)
+        monkeypatch.setenv("EOS_CONFIG_EXPORT_SECRETS", enabled)
+        _, cards = admin.AdminConfig("localhost", 8503, None, {}, {})
+        html = "".join(to_xml(card) for card in cards)
+        assert "eos_config_1.json" in html
+        assert "measurement.json" not in html
+        assert ('name="backup_password"' in html) == (enabled == "true")
+        assert ("EOS_CONFIG_EXPORT_SECRETS=true" in html) == (enabled == "false")
+
+    @pytest.mark.parametrize(
+        "form, status, sent",
+        [
+            (None, 200, ("GET", "/v1/config/export", None)),
+            ({}, 403, ("GET", "/v1/config/export/secrets", None)),
+            (
+                {"backup_password": "a&b=\u00e4 c+%20", "backup_password_repeat": "a&b=\u00e4 c+%20"},
+                200,
+                ("POST", "/v1/config/export/secrets", {"password": "a&b=\u00e4 c+%20"}),
+            ),
+            ({"backup_password": "one", "backup_password_repeat": "two"}, 400, None),
+        ],
+    )
+    def test_download(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        form: Optional[dict[str, str]],
+        status: int,
+        sent: Optional[tuple[str, str, Any]],
+    ) -> None:
+        """Pass on the file or the refusal of EOS. The form sends the password of a full backup."""
+        requested: list[tuple[str, str, Any]] = []
+
+        def request(method: str, url: str, json: Any, timeout: float) -> Any:
+            requested.append((method, urlsplit(url).path, json))
+            return self.answer(status, {"detail": "switched off"})
+
+        monkeypatch.setattr(admin.requests, "request", request)
+        path = "/eosdash/admin/config/export"
+        response = client.get(path) if form is None else client.post(path, data=form)
+        assert response.status_code == status
+        assert requested == ([] if sent is None else [sent])
+        assert ("Content-Disposition" in response.headers) == (status == 200)
+        if sent is not None:
+            assert response.headers["Cache-Control"] == "no-store"
+
+    def test_restore_sends_the_password(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """EOS gets the password with an encrypted backup. The page does not show it."""
+        sent: list[Any] = []
+
+        def put(url: str, json: Any, timeout: float) -> Any:
+            sent.append(json)
+            return self.answer(400, {"detail": "The password is wrong"})
+
+        monkeypatch.setattr(admin.requests, "put", put)
+        encrypted = '{"format": "eos-config-encrypted-1"}'
+        message, _ = admin.restore_config("http://eos", encrypted, "example-password", {})
+        assert sent == [{"format": "eos-config-encrypted-1", "password": "example-password"}]
+        assert "password is wrong" in to_xml(message)
+        assert "example-password" not in to_xml(message)
 
 
 class TestSubmittedSecrets:
@@ -328,7 +543,7 @@ class TestLanguagePreference:
         assert landing.headers["content-language"] == "de"
         assert 'id="dashboard-language"' in landing.text
         assert f'href="{ingress}/"' in landing.text
-        assert 'action="eosdash/language"' in landing.text
+        assert f'action="{ingress}/eosdash/language"' in landing.text
         assert sibling.headers["content-language"] == "en"
 
     def test_unsupported_language_does_not_set_cookie(self, client):

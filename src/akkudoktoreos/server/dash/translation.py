@@ -109,8 +109,14 @@ class LanguageMiddleware:
         async def send_localized(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
-                headers.append((b"content-language", language.encode("ascii")))
-                headers.append((b"vary", b"Accept-Language, Cookie"))
+                # A file that browsers keep is the same in every language. With this Vary header,
+                # they would load it again after each change of a cookie.
+                if not any(
+                    name.lower() == b"cache-control" and b"immutable" in value
+                    for name, value in headers
+                ):
+                    headers.append((b"content-language", language.encode("ascii")))
+                    headers.append((b"vary", b"Accept-Language, Cookie"))
                 message = {**message, "headers": headers}
             await send(message)
 
@@ -135,7 +141,8 @@ _READINESS_TEMPLATES = (
     "{device_id} has no {setting}: its profile does not give one. Set profile_adjustment.{setting}, or select a profile that has it.",
     "{inverter_id} refers to battery {battery_id}, which is not configured in devices.batteries.",
     "{battery_id} has no inverter: set battery_id of an inverter to it.",
-    "{battery_id} has more than one inverter ({inverters}).",
+    "{battery_id} has more than one inverter ({inverters}). "
+    'See "Several inverters at one battery" in the documentation.',
     "No Home Assistant entity is set for the state of charge of {device_id} ({key}) in adapter.homeassistant.device_measurement_entity_ids.",
 )
 

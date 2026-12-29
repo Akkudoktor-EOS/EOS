@@ -378,7 +378,7 @@ Config
 
 ### 6) Access EOSdash through an external reverse proxy (M5)
 
-Home Assistant Ingress needs no further setup. An external reverse proxy needs two
+Home Assistant Ingress needs no further setup. An external reverse proxy needs these
 settings, because EOSdash runs on its own port:
 
 1. Map the optional add-on port `8504` in:
@@ -394,6 +394,14 @@ settings, because EOSdash runs on its own port:
    `https://eos.example.com:8504`. EOS redirects to that address instead of guessing one
    from the request. Without it, EOS only redirects to hosts it knows, such as
    `localhost` or its own IP address, and answers with an error page otherwise.
+
+3. If browsers reach EOS by another address than EOSdash, also set `server.eos_public_url`, for
+   example to `https://eos.example.com`. The footer of EOSdash then links to that address. See
+   "Link from EOSdash to EOS" in the [server API documentation](../akkudoktoreos/serverapi.md).
+
+4. Let the proxy pass on the host the browser requested, for example with
+   `proxy_set_header Host $http_host;` in nginx. Otherwise EOSdash may refuse changes, see
+   "Address of changes" in the [server API documentation](../akkudoktoreos/serverapi.md).
 
 ## NumPy X86_V2 startup error
 

@@ -41,7 +41,7 @@ from fastapi.responses import (
     Response,
 )
 from loguru import logger
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, SecretStr, TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError
 
 from akkudoktoreos.config.config import (
@@ -51,6 +51,12 @@ from akkudoktoreos.config.config import (
     configuration_change,
 )
 from akkudoktoreos.config.configabc import is_home_assistant_addon
+from akkudoktoreos.config.configencrypt import (
+    PASSWORD_MIN_LENGTH,
+    decrypt_config,
+    encrypt_config,
+    is_encrypted,
+)
 from akkudoktoreos.config.readiness import ConfigReadiness, config_readiness
 from akkudoktoreos.core.cache import CacheFileStore, cache_clear, cache_load, cache_save
 from akkudoktoreos.core.coreabc import (
@@ -117,10 +123,13 @@ from akkudoktoreos.prediction.predictionabc import PredictionProvider
 from akkudoktoreos.prediction.pvforecastpvlib import _cec_inverters, _cec_modules
 from akkudoktoreos.server.containerhealthcheck import publish_port
 from akkudoktoreos.server.mdns import MdnsAnnouncement
+from akkudoktoreos.server.pathprefix import PathPrefixMiddleware
+from akkudoktoreos.server.requestaddress import RequestAddressMiddleware
 from akkudoktoreos.server.rest.cli import cli_parse_args
 from akkudoktoreos.server.rest.error import (
     EOSProblem,
     create_error_page,
+    eos_problem_handler,
     register_problem_handlers,
     validation_detail,
 )
@@ -149,6 +158,8 @@ from akkudoktoreos.server.rest.presence import router as presence_router
 from akkudoktoreos.server.rest.profile import router as profile_router
 from akkudoktoreos.server.rest.pvakkuadaptrest import router as pvadaptive_router
 from akkudoktoreos.server.rest.secrets import (
+    EXPORT_SECRETS_ENV,
+    export_secrets_enabled,
     is_masked,
     is_secret_key,
     mask_value,
@@ -163,6 +174,10 @@ from akkudoktoreos.server.server import (
     get_host_ip,
     switch_user,
     wait_for_port_free,
+)
+from akkudoktoreos.server.trustedhosts import (
+    FrameAncestorsMiddleware,
+    TrustedHostMiddleware,
 )
 from akkudoktoreos.thermal.thermalmodels import ThermalPlan
 from akkudoktoreos.utils.datetimeutil import (
@@ -497,6 +512,49 @@ The compatibility optimization API accepts both English and historically German 
     },
     lifespan=lifespan,
 )
+
+
+async def _refuse_other_address(request: Request) -> Response:
+    """Answer a change that comes from another address."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Request from another address refused",
+            detail=(
+                "The browser sent this request from another address than the one of EOS. Behind a "
+                "reverse proxy, let it pass on the host, or set 'server.eos_public_url'."
+            ),
+        ),
+    )
+
+
+async def _refuse_unknown_host(request: Request) -> Response:
+    """Answer a request to a host name that is not trusted."""
+    return await eos_problem_handler(
+        request,
+        EOSProblem(
+            status=403,
+            title="Unknown host name refused",
+            detail=(
+                "EOS does not know the host name of this request. Add it to "
+                "'server.trusted_hosts', or use the IP address."
+            ),
+        ),
+    )
+
+
+# The last one added gets the request first
+app.add_middleware(
+    RequestAddressMiddleware,
+    public_url=lambda: get_config().server.eos_public_url,
+    refuse=_refuse_other_address,
+)
+app.add_middleware(
+    TrustedHostMiddleware, settings=lambda: get_config().server, refuse=_refuse_unknown_host
+)
+app.add_middleware(PathPrefixMiddleware)
+app.add_middleware(FrameAncestorsMiddleware, settings=lambda: get_config().server)
 
 
 # ----------------------
@@ -966,6 +1024,173 @@ def fastapi_config_revert_put(
     except REJECTED_SETTING_ERRORS as e:
         raise _config_update_error(e) from e
     return _config_response()
+
+
+class ConfigRestoreResult(BaseModel):
+    """Result of restoring the configuration from a file."""
+
+    missing_secrets: list[str] = Field(
+        description="Paths of the passwords, tokens and URLs that were masked in the file and have "
+        "no current value, or whose current value belongs to another address than the one in the "
+        "file, e.g. another `host`. They have to be entered again, except those from environment "
+        "variables: they stay in use, also with the other address.",
+        examples=[["adapter/mqtt/password"]],
+    )
+    unknown_settings: list[str] = Field(
+        description="Paths in the file that are no settings of this version of EOS. They were left "
+        "out. Unknown settings within a device are left out, too, but not named.",
+        examples=[["prediction/hourz"]],
+    )
+    unusable_settings: list[str] = Field(
+        description="Paths in the file that this system can not use. They were left out: "
+        "`general/data_folder_path` if the directory can not be created, `server/run_as_user` if "
+        "the user does not exist, the `import_file_path` of a provider if the file does not exist, "
+        "and other ports in the Home Assistant add-on.",
+        examples=[["general/data_folder_path"]],
+    )
+    backup_id: Optional[str] = Field(
+        description="ID of the backup of the configuration before, for `PUT /v1/config/revert`. "
+        "None if it could not be backed up.",
+        examples=["20261227100000"],
+    )
+    saved: bool = Field(
+        description="False if a restart loses the restored configuration, unless it is saved with "
+        "`PUT /v1/config/file`: `general.config_save_mode` is `MANUAL`, or the configuration file "
+        "can not be written.",
+        examples=[True],
+    )
+
+
+class ConfigEncryptRequest(BaseModel):
+    """Password for an encrypted backup of the configuration."""
+
+    password: SecretStr = Field(
+        min_length=PASSWORD_MIN_LENGTH,
+        description="Password to encrypt the backup with. EOS does not keep it: without it, the "
+        "backup can not be restored.",
+        examples=["correct horse battery staple"],
+    )
+
+
+def _config_export_response(with_secrets: bool, password: Optional[str] = None) -> Response:
+    """The content of the configuration file for the current configuration, as a download.
+
+    Args:
+        with_secrets: Include the secrets instead of masking them.
+        password: Encrypt the content with this password.
+
+    Raises:
+        EOSProblem: 403 if the export of secrets is off, 409 if the configuration can not be saved
+            either.
+    """
+    if with_secrets and not export_secrets_enabled():
+        raise EOSProblem(
+            status=403,
+            title="Export of secrets switched off",
+            detail=(
+                "It is off by default. In the Home Assistant add-on, use a backup of Home "
+                "Assistant instead: it holds the configuration with its secrets."
+                if is_home_assistant_addon()
+                else f"It is off by default. {EXPORT_SECRETS_ENV}=true in the environment of EOS "
+                "switches it on: everyone who can reach EOS can then download the secrets."
+            ),
+        )
+    config = get_config()
+    if (reason := config.planning_block()) is not None:
+        raise EOSProblem(status=409, title="Configuration not exported", detail=reason)
+    content = config.to_config_json()
+    if not with_secrets:
+        content = json.dumps(
+            redact(json.loads(content), shared=True), indent=4, sort_keys=True, ensure_ascii=False
+        )
+    kind = "with-passwords_" if with_secrets else ""
+    if password is not None:
+        content = encrypt_config(content, password)
+        kind = "encrypted_"
+    filename = f"eos_config_{kind}{to_datetime(as_string='YYYYMMDDHHmmss')}.json"
+    return Response(
+        content,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/v1/config/export", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_get() -> Response:
+    """Download the current configuration with passwords and tokens masked as ``***``.
+
+    ``ems.notify_url`` is masked, too. The file still names the location, addresses, user names and
+    entity IDs: read it before publishing it. It has the content of the EOS configuration file,
+    without default values and without values that only come from the environment or the command
+    line.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=False)
+
+
+@app.get("/v1/config/export/secrets", tags=["config"], response_model=SettingsEOS)
+def fastapi_config_export_secrets_get() -> Response:
+    """Download a full backup of the current configuration, with readable passwords and tokens.
+
+    Like ``GET /v1/config/export``, but the secrets are not masked. The answer is 403
+    unless the environment variable ``EOS_CONFIG_EXPORT_SECRETS`` is ``true``.
+
+    Returns:
+        configuration (SettingsEOS): The configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=True)
+
+
+@app.post("/v1/config/export/secrets", tags=["config"], response_class=Response)
+def fastapi_config_export_secrets_post(request: ConfigEncryptRequest) -> Response:
+    """Download a full backup of the current configuration, encrypted with a password.
+
+    Like ``GET /v1/config/export/secrets``, but the content is encrypted. This protects the file, not
+    the endpoint: who requests the backup chooses the password. The answer is therefore 403 under the
+    same condition.
+
+    Returns:
+        backup: The encrypted configuration, for ``PUT /v1/config/restore``.
+    """
+    return _config_export_response(with_secrets=True, password=request.password.get_secret_value())
+
+
+@app.put("/v1/config/restore", tags=["config"], response_model=ConfigRestoreResult)
+def fastapi_config_restore_put(
+    data: Annotated[
+        dict[str, Any], Body(description="Content of an exported configuration or its file.")
+    ],
+) -> ConfigRestoreResult:
+    """Replace the configuration by the one of an exported file.
+
+    Settings the file does not hold get their default, and devices it does not hold are removed.
+    Values that only come from the environment stay. A file of an older EOS version is migrated. A
+    masked password or token keeps its current value. The configuration before is kept as a backup
+    for ``PUT /v1/config/revert``. A configuration file that could not be loaded is replaced at once,
+    and a copy of it is kept.
+
+    For an encrypted backup, add its password to the content of the file as the field ``password``.
+
+    The answer is 400 if the password is missing or wrong, or if the file holds no setting of EOS or
+    an invalid value. The configuration then stays as it is.
+
+    Returns:
+        result (ConfigRestoreResult): The values that have to be entered again, and the backup.
+    """
+    try:
+        if is_encrypted(data):
+            data = decrypt_config(data, str(data.get("password") or ""))
+        result = get_config().restore_settings(data)
+    except RecursionError as e:
+        raise _config_update_error(ValueError("The data is nested too deeply.")) from e
+    except REJECTED_SETTING_ERRORS as e:
+        raise _config_update_error(e) from e
+    return ConfigRestoreResult(**result._asdict())
 
 
 @app.put("/v1/config/file", tags=["config"], response_model=ConfigEOS)
@@ -1524,6 +1749,11 @@ async def fastapi_measurement_series_put(
             detail=f"Key '{key}' not found in measurements",
         )
 
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    # As "float64", one text would reject the whole series.
+    has_text = any(isinstance(value, str) for value in series.data.values())
+    series = series.model_copy(update={"dtype": "object" if has_text else "float64"})
+
     try:
         pdseries = await asyncio.to_thread(series.to_series)
         await get_measurement().key_from_series(key=key, series=pdseries)
@@ -1551,6 +1781,8 @@ async def fastapi_measurement_series_put(
 )
 async def fastapi_measurement_dataframe_put(data: PydanticDateTimeDataFrame) -> None:
     """Merge the measurement data given as dataframe into EOS measurements."""
+    # Measurements are numbers, a dtype such as "bool" would lose them.
+    data = data.model_copy(update={"dtypes": {}})
     try:
         dataframe = data.to_dataframe()
     except Exception as e:
@@ -1600,7 +1832,7 @@ async def fastapi_measurement_data_put(data: PydanticDateTimeData) -> None:
             title="Measurement data merge failed",
             detail=str(e),
         ) from e
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, NotImplementedError) as e:
         raise EOSProblem(
             status=400,
             title="Measurement data merge failed",
@@ -3058,8 +3290,13 @@ def get_pdf(request: Request) -> Response:
 
 
 @app.get("/site-map", include_in_schema=False)
-def site_map() -> RedirectResponse:
-    return RedirectResponse(url="/docs")
+def site_map(request: Request) -> RedirectResponse:
+    return RedirectResponse(url=_docs_url(request))
+
+
+def _docs_url(request: Request) -> str:
+    """Path of the API documentation, including the path prefix of a reverse proxy."""
+    return f"{request.scope.get('root_path', '')}/docs"
 
 
 # Keep the redirect last to handle all requests that are not taken by the Rest API.
@@ -3186,6 +3423,7 @@ def _eosdash_unknown_page(request: Request, status_code: int) -> HTMLResponse:
             "address of EOSdash."
         ),
         error_details="Untrusted request host",
+        docs_url=_docs_url(request),
     )
     return HTMLResponse(content=error_page, status_code=status_code)
 
@@ -3204,6 +3442,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
             error_details="Unknown URL",
             link_url=f"{base_url}/",
             link_label="Open EOSdash",
+            docs_url=_docs_url(request),
         )
         return HTMLResponse(content=error_page, status_code=404)
 
@@ -3218,7 +3457,7 @@ def redirect(request: Request, path: str) -> Union[HTMLResponse, RedirectRespons
         return RedirectResponse(url=url, status_code=303)
 
     # Redirect the root URL to the site map
-    return RedirectResponse(url="/docs", status_code=303)
+    return RedirectResponse(url=_docs_url(request), status_code=303)
 
 
 def setup_eos_config(config_eos: ConfigEOS) -> None:
