@@ -8,6 +8,7 @@ privileges, allows files that only root can read.
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -79,11 +80,11 @@ def load_secret_files() -> list[str]:
     for file in files:
         if not SETTING_NAME.fullmatch(file.name.upper()):
             continue
-        if file.exists() and not file.is_file():
-            # Reading e.g. a named pipe would block the start.
-            logger.error(f"Secret file '{file}' is ignored: it is not a file.")
-            continue
         try:
+            if not stat.S_ISREG(file.stat().st_mode):
+                # Reading e.g. a named pipe would block the start.
+                logger.error(f"Secret file '{file}' is ignored: it is not a file.")
+                continue
             # Editors on Windows can add a byte order mark.
             value = file.read_text(encoding="utf-8-sig").strip()
         except (OSError, UnicodeDecodeError) as ex:

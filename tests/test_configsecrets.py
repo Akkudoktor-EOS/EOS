@@ -166,17 +166,28 @@ class TestLoadSecretFiles:
     def test_unreadable_file_is_reported_at_the_first_start(
         self, tmp_path: Path, log: list[str]
     ) -> None:
-        """Another value from the environment is in use then. A restart inherits the value."""
+        """Another value from the environment is in use then."""
         write_secret_file(tmp_path, "token")
         os.environ[TOKEN_ENV] = "of-image"
         with patch.object(Path, "read_text", side_effect=PermissionError):
             load_secret_files()
-            assert "ERROR" in "".join(log)
+
+        assert "ERROR" in "".join(log)
+
+    @pytest.mark.parametrize("method", ["stat", "read_text"])
+    def test_restart_as_another_user_inherits_the_value(
+        self, method: str, tmp_path: Path, log: list[str]
+    ) -> None:
+        """Without the permission for the directory, a file can not even be examined."""
+        write_secret_file(tmp_path, "token")
         load_secret_files()
         log.clear()
-        with patch.object(Path, "read_text", side_effect=PermissionError):
-            load_secret_files()
-            assert "ERROR" not in "".join(log)
+
+        with patch.object(Path, method, side_effect=PermissionError):
+            assert load_secret_files() == []
+
+        assert os.environ[TOKEN_ENV] == "token"
+        assert "is not read again" in "".join(log) and "ERROR" not in "".join(log)
 
     def test_missing_directory_is_reported(self, tmp_path: Path, log: list[str]) -> None:
         """Not after a restart: the new process inherits the values."""
