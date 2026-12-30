@@ -1,0 +1,8 @@
+configuration:
+  env:
+    name: Settings and secrets
+    description: >-
+      EOS settings that are not saved to EOS.config.json, e.g. tokens. The name is the environment
+      variable of the setting, e.g. EOS_ELECPRICE__TIBBER__ACCESS_TOKEN. The value can refer to
+      secrets.yaml, e.g. "!secret tibber_token". See
+      https://akkudoktor-eos.readthedocs.io/en/latest/akkudoktoreos/configuration.html#addon-secrets

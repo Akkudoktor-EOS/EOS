@@ -1,0 +1,288 @@
+name: docker-build
+
+on:
+  # pipeline runs per trigger condition, so release trigger not required as tag is sufficient
+  #release:
+  #  types: [published]
+  push:
+    branches:
+      - 'main'
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - '**'
+  # bump-version.yml starts the build for the release tag it creates. A tag pushed with
+  # GITHUB_TOKEN does not trigger the push event above.
+  workflow_dispatch:
+
+# A new commit in a pull request ends the run of the one before. A run on main that has
+# started always finishes. While it runs, only the newest waiting run for the same ref is
+# kept, so merges that follow each other closely share a run. A release tag is a ref of its own.
+# "Newest" means the run that started to wait last. That is not always the run of the newest
+# commit: GitHub does not guarantee the order of runs that start seconds apart, and a re-run
+# of an older run on main takes the place of a waiting run too. The image of main then comes
+# from the older commit. To publish the image of the newest commit, start a new run:
+# gh workflow run docker-build.yml --ref main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOCKERHUB_REPO: akkudoktor/eos
+  GHCR_REPO: ghcr.io/akkudoktor-eos/eos
+  EOS_LICENSE: Apache-2.0
+
+# From https://docs.docker.com/build/ci/github-actions/multi-platform/
+# Changes:
+#  - adjusted rw permissions
+#  - manually set undetected license (label+annotation)
+#  - set description for index manifest
+#  - add attestation
+#  - conditionally don't push on pr
+#  - on pr just use amd64 platform
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # A pull request only builds for amd64.
+        platform: ${{ fromJSON(github.event_name == 'pull_request' && '["linux/amd64"]' || '["linux/amd64", "linux/arm64"]') }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # The image has no git history: a development version takes its date from this file, which
+      # otherwise holds the date of the last release. The file is not part of the version hash.
+      - name: Set the version date to the date of the commit
+        if: github.ref_type != 'tag'
+        run: |
+          TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format='VERSION_DATE = "%cd"' \
+            > src/akkudoktoreos/core/_version_date.py
+
+      - name: Prepare
+        run: |
+          platform=${{ matrix.platform }}
+          echo "PLATFORM_PAIR=${platform//\//-}" >> $GITHUB_ENV
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ${{ env.DOCKERHUB_REPO }}
+            ${{ env.GHCR_REPO }}
+          # Use the same version for the installed package and the published manifest.
+          # 'latest' is not listed: metadata-action adds it for a stable release tag
+          # (flavor latest=auto), not for a release candidate or a branch.
+          tags: &image-tags |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=pep440,pattern={{version}},enable=${{ github.ref_type == 'tag' && contains(github.ref_name, 'rc') }}
+          labels: |
+            org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
+          annotations: |
+            org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+
+      # Prepare to extract description so it can be manually set for index manifest (group of platform manifests)
+      - name: Prepare description
+        id: get_description
+        run: |
+          echo "EOS_REPO_DESCRIPTION=$(jq -cr '.labels."org.opencontainers.image.description"' <<< "$DOCKER_METADATA_OUTPUT_JSON")" >> $GITHUB_ENV
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        # skip for pull requests
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        # skip for pull requests
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+        # skip for pull requests
+        if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          build-args: |
+            BUILD_VERSION=${{ steps.meta.outputs.version }}
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          outputs: type=image,"name=${{ env.DOCKERHUB_REPO }},${{ env.GHCR_REPO }}",push-by-digest=true,name-canonical=true,"push=${{ github.event_name != 'pull_request' }}","annotation-index.org.opencontainers.image.description=${{ env.EOS_REPO_DESCRIPTION }}"
+
+      - name: Generate artifact attestation DockerHub
+        uses: actions/attest-build-provenance@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          subject-name: docker.io/${{ env.DOCKERHUB_REPO }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Generate artifact attestation GitHub
+        uses: actions/attest-build-provenance@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          subject-name: ${{ env.GHCR_REPO }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ env.PLATFORM_PAIR }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    runs-on: ubuntu-latest
+    # Serialize release publishing across refs, including retries.
+    concurrency:
+      group: docker-build-publish-${{ github.ref_type == 'tag' && 'tags' || github.ref }}
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    needs:
+      - build
+    # skip for pull requests
+    if: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ${{ env.DOCKERHUB_REPO }}
+            ${{ env.GHCR_REPO }}
+          tags: *image-tags
+          labels: |
+            org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
+          annotations: |
+            org.opencontainers.image.licenses=${{ env.EOS_LICENSE }}
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+
+      - name: Verify release candidate tags before publishing
+        if: github.ref_type == 'tag' && contains(github.ref_name, 'rc')
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          diff -u <(printf '%s\n' "$DOCKERHUB_REPO:$version" "$GHCR_REPO:$version" | sort) \
+                  <(printf '%s\n' "$IMAGE_TAGS" | sort)
+
+      - name: Create manifest list and push
+        working-directory: /tmp/digests
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          stable_tag_pattern='^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'
+          stable_release=false
+          omit_latest=""
+          omit_series=""
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ $stable_tag_pattern ]]; then
+            stable_release=true
+            # Read tags after acquiring the publish slot. Release candidates are excluded.
+            stable_releases=$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" |
+              awk -v stable="$stable_tag_pattern" '{ sub(/^refs\/tags\//, "", $2); if ($2 ~ stable) print $2 }' |
+              LC_ALL=C sort -V)
+            series=${GITHUB_REF_NAME%.*}
+            newest_release=$(tail -n 1 <<< "$stable_releases")
+            newest_in_series=$(awk -v prefix="$series." 'index($0, prefix) == 1 { latest = $0 } END { print latest }' <<< "$stable_releases")
+            if [[ -z "$newest_in_series" ]]; then
+              echo "No stable release tag found for ${series#v}" >&2
+              exit 1
+            fi
+            if [[ "$GITHUB_REF_NAME" != "$newest_release" ]]; then
+              omit_latest=latest
+            fi
+            if [[ "$GITHUB_REF_NAME" != "$newest_in_series" ]]; then
+              omit_series=${series#v}
+            fi
+          fi
+
+          for repository in "$DOCKERHUB_REPO" "$GHCR_REPO"; do
+            tags=()
+            while IFS= read -r tag; do
+              [[ "${tag%:*}" == "$repository" ]] || continue
+              tag_name=${tag##*:}
+              if [[ "$stable_release" == false && "$tag_name" =~ ^(latest|[0-9]+[.][0-9]+)$ ]]; then
+                echo "Only a stable vX.Y.Z tag may publish $tag" >&2
+                exit 1
+              fi
+              case "$tag_name" in
+                "$omit_latest"|"$omit_series") continue ;;
+              esac
+              tags+=(-t "$tag")
+            done <<< "$IMAGE_TAGS"
+
+            sources=()
+            for digest in *; do
+              sources+=("$repository@sha256:$digest")
+            done
+            docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          done
+
+      - name: Inspect image
+        run: |
+          docker buildx imagetools inspect ${{ env.DOCKERHUB_REPO }}:${{ steps.meta.outputs.version }}
+          docker buildx imagetools inspect ${{ env.GHCR_REPO }}:${{ steps.meta.outputs.version }}

@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "battery_model": "Battery with the settings of EOS 0.4.0rc3 and earlier",
+  "chemistry": null,
+  "nominal_voltage_v": null,
+  "technical_min_soc_percent": 0.0,
+  "technical_max_soc_percent": 100.0,
+  "units": {"temperature": "degC", "soc": "percent", "limit": "C-rate"},
+  "interpolation": "bilinear",
+  "out_of_range_behavior": "clamp_to_nearest",
+  "axes": {"temperature_degC": [-50.0, 100.0], "soc_percent": [0, 100]},
+  "charge_limit_crate": {"description": "No limit of its own (1000 C): the power limits of the profile adjustment apply at every temperature and SOC, as before battery profiles.", "values": [[1000.0, 1000.0], [1000.0, 1000.0]]},
+  "discharge_limit_crate": {"description": "No limit of its own (1000 C): the power limits of the profile adjustment apply at every temperature and SOC, as before battery profiles.", "values": [[1000.0, 1000.0], [1000.0, 1000.0]]},
+  "charge_efficiency": {"description": "Former default of the charging efficiency. The profile adjustment replaces it.", "c_rate": [0.0, 1000.0], "efficiency": [0.88, 0.88], "interpolation": "linear", "out_of_range_behavior": "clamp_to_nearest"},
+  "discharge_efficiency": {"description": "Former default of the discharging efficiency. The profile adjustment replaces it.", "c_rate": [0.0, 1000.0], "efficiency": [0.88, 0.88], "interpolation": "linear", "out_of_range_behavior": "clamp_to_nearest"},
+  "hard_cutoffs": {"charge_allowed_below_degC": -50.0, "charge_allowed_above_degC": 100.0, "discharge_allowed_below_degC": -50.0, "discharge_allowed_above_degC": 100.0, "description": "No cutoff within the temperatures a battery can have."}
+}

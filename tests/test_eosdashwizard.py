@@ -1,0 +1,922 @@
+"""Tests for the EOSdash setup wizard."""
+
+import json
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+import requests
+import yaml
+from bs4 import BeautifulSoup
+from fasthtml.common import to_xml
+
+from akkudoktoreos.config.config import GeneralSettings
+from akkudoktoreos.config.readiness import (
+    PROVIDER_REQUIREMENTS,
+    PV_PLANES,
+    ConfigReadiness,
+    config_readiness,
+)
+from akkudoktoreos.devices.devicesabc import BatteryOperationMode
+from akkudoktoreos.server.dash import configuration, geocoding, wizard
+from akkudoktoreos.server.dash.configuration import create_config_details
+from akkudoktoreos.server.dash.translation import CATALOGUES
+from akkudoktoreos.server.dash.wizard import (
+    WIZARD_STEPS,
+    Wizard,
+    config_value,
+    peakpower_from_modules,
+    step_config_names,
+    step_todo,
+    wizard_step,
+)
+
+
+@pytest.fixture
+def config(config_eos) -> dict[str, Any]:
+    """The default EOS configuration as the EOS server returns it."""
+    return json.loads(config_eos.model_dump_json())
+
+
+@pytest.fixture
+def config_details(config_eos, config) -> dict[str, dict]:
+    """Configuration details of the default EOS configuration."""
+    return create_config_details(type(config_eos), config)
+
+
+def set_value(config_details: dict[str, dict], name: str, value: Any) -> None:
+    """Set the current value in configuration details."""
+    config_details[name]["value"] = json.dumps(value)
+
+
+class TestLocationSearch:
+    """The external location service is explicit, bounded and validated."""
+
+    def test_search_uses_open_meteo_and_filters_bad_results(self, monkeypatch):
+        calls = []
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "results": [
+                        {
+                            "name": "München",
+                            "admin1": "Bayern",
+                            "country": "Deutschland",
+                            "latitude": 48.137,
+                            "longitude": 11.575,
+                        },
+                        {"name": "Bad", "latitude": 999, "longitude": 1},
+                    ]
+                }
+
+        def get(url, **kwargs):
+            calls.append((url, kwargs))
+            return Response()
+
+        monkeypatch.setattr(geocoding.requests, "get", get)
+        assert geocoding.search_locations(" München ", "de") == [
+            {"name": "München, Bayern, Deutschland", "latitude": 48.137, "longitude": 11.575}
+        ]
+        assert calls[0][0] == geocoding.GEOCODING_URL
+        assert calls[0][1]["params"]["name"] == "München"
+        assert calls[0][1]["params"]["language"] == "de"
+
+    def test_a_district_names_its_town(self, monkeypatch):
+        """A district carries its town; a town that is its own municipality is named once."""
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "results": [
+                        {
+                            "name": "Leipzig",
+                            "admin1": "Sachsen",
+                            "admin4": "Leipzig",
+                            "country": "Deutschland",
+                            "latitude": 51.34,
+                            "longitude": 12.37,
+                        },
+                        {
+                            "name": "Plagwitz",
+                            "admin1": "Sachsen",
+                            "admin4": "Leipzig",
+                            "country": "Deutschland",
+                            "latitude": 51.33,
+                            "longitude": 12.33,
+                        },
+                    ]
+                }
+
+        monkeypatch.setattr(geocoding.requests, "get", lambda *a, **k: Response())
+        names = [location["name"] for location in geocoding.search_locations("Leipzig", "de")]
+        assert names == ["Leipzig, Sachsen, Deutschland", "Plagwitz, Leipzig, Sachsen, Deutschland"]
+
+    @pytest.mark.parametrize("query", ["", "a", "x" * 121])
+    def test_rejects_bad_queries_without_network(self, monkeypatch, query):
+        monkeypatch.setattr(
+            geocoding.requests, "get", lambda *a, **k: pytest.fail("network called")
+        )
+        with pytest.raises(ValueError):
+            geocoding.search_locations(query, "en")
+
+    def test_empty_results_and_malformed_response(self, monkeypatch):
+        class Response:
+            def __init__(self, value):
+                self.value = value
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.value
+
+        monkeypatch.setattr(geocoding.requests, "get", lambda *a, **k: Response({}))
+        assert geocoding.search_locations("Berlin", "en") == []
+        monkeypatch.setattr(geocoding.requests, "get", lambda *a, **k: Response({"results": {}}))
+        with pytest.raises(geocoding.LocationServiceError):
+            geocoding.search_locations("Berlin", "en")
+
+    @pytest.mark.parametrize("lat,lon", [("nan", 1), (91, 1), (1, -181), (True, 1), (None, 1)])
+    def test_rejects_invalid_coordinates(self, lat, lon):
+        with pytest.raises((ValueError, TypeError)):
+            geocoding.coordinates(lat, lon)
+
+
+class TestWizardSteps:
+    """The step definitions."""
+
+    def test_german_catalogue_covers_step_configuration_descriptions(self, config_details):
+        names = {name for step in WIZARD_STEPS for name in step.config_names}
+        for step in WIZARD_STEPS:
+            for choice in step.choices:
+                for values in choice.config_names.values():
+                    names.update(values)
+        missing = [
+            name for name in sorted(names)
+            if name in config_details and config_details[name]["description"] not in CATALOGUES["de"]
+        ]
+        assert not missing, f"Untranslated configuration descriptions: {missing}"
+
+    def test_german_catalogue_covers_device_details(self):
+        from akkudoktoreos.devices.settings.batterysettings import (
+            BatteriesCommonSettings,
+        )
+        from akkudoktoreos.devices.settings.homeappliancesettings import (
+            HomeApplianceCommonSettings,
+        )
+        from akkudoktoreos.devices.settings.invertersettings import (
+            InverterCommonSettings,
+        )
+
+        for model in (BatteriesCommonSettings, InverterCommonSettings, HomeApplianceCommonSettings):
+            details = create_config_details(model, {})
+            missing = [
+                name for name, value in details.items()
+                if value["description"] and value["description"] not in CATALOGUES["de"]
+            ]
+            assert not missing, f"Untranslated {model.__name__} descriptions: {missing}"
+
+    def test_step_ids_are_unique(self):
+        ids = [step.id for step in WIZARD_STEPS]
+        assert len(ids) == len(set(ids))
+
+    def test_steps_have_title_and_intro(self):
+        for step in WIZARD_STEPS:
+            assert step.title
+            assert step.intro.strip()
+
+    def test_config_names_exist(self, config_details):
+        """A renamed configuration value must not silently drop out of the wizard."""
+        for step in WIZARD_STEPS:
+            names = list(step.config_names)
+            for choice in step.choices:
+                assert choice.name in step.config_names, f"{step.id}: {choice.name}"
+                for chosen in choice.config_names.values():
+                    names.extend(chosen)
+            for name in names:
+                assert name in config_details, f"Step {step.id}: unknown {name}."
+                assert config_details[name]["read-only"] == "rw", name
+                assert not config_details[name]["deprecated"], name
+
+    def test_choice_values_exist(self, config_details):
+        """A renamed provider must not silently lose its settings in the wizard."""
+        for step in WIZARD_STEPS:
+            for choice in step.choices:
+                assert choice.name.endswith(".provider")
+                available = config_value(config_details, f"{choice.name}s")
+                for value in choice.config_names:
+                    assert value in available, f"Step {step.id}: unknown {value}."
+
+    def test_checked_steps_are_the_readiness_areas(self, config):
+        """Each checked step shows the area of the same id, and every area has a step."""
+        fields = GeneralSettings.model_fields
+        areas = config_readiness(
+            config,
+            default_location=(fields["latitude"].default, fields["longitude"].default),
+            addon=False,
+        ).areas
+        assert {step.id for step in WIZARD_STEPS if step.checked} == set(areas)
+
+    def test_planes_providers_show_the_planes(self):
+        """Providers that need planes show them in the PV step."""
+        choice = wizard_step("pv").choices[0]
+        for provider, names in PROVIDER_REQUIREMENTS["pvforecast"].items():
+            if PV_PLANES in names:
+                assert PV_PLANES in choice.config_names[provider], provider
+
+    def test_choice_follows_value(self, config_details):
+        step = wizard_step("load")
+        set_value(config_details, "load.provider", "LoadVrm")
+        assert step_config_names(step, config_details) == [
+            "load.provider",
+            "load.vrm.site_id",
+            "load.vrm.token",
+        ]
+        set_value(config_details, "load.provider", None)
+        assert step_config_names(step, config_details) == ["load.provider"]
+
+    def test_choice_with_list_value(self, config_details):
+        step = wizard_step("measurements")
+        set_value(config_details, "adapter.provider", ["HomeAssistant", "NodeRED"])
+        names = step_config_names(step, config_details)
+        assert "adapter.nodered.host" in names
+        assert "adapter.nodered.port" in names
+        assert len(names) == len(set(names))
+
+    def test_homeassistant_step_shows_all_adapter_settings(self, config_details):
+        """Every writable setting of the Home Assistant adapter is in its step."""
+        adapter_names = [
+            name
+            for name, details in config_details.items()
+            if name.startswith("adapter.homeassistant.")
+            and name.count(".") == 2
+            and details["read-only"] == "rw"
+            and not details["deprecated"]
+        ]
+        assert adapter_names
+        names = step_config_names(wizard_step("homeassistant"), config_details)
+        assert sorted(names) == sorted(adapter_names)
+
+    def test_homeassistant_soc_template_requires_valid_percentage(self) -> None:
+        """The wizard must not turn a missing battery reading into an empty battery."""
+        example = wizard_step("homeassistant").example
+        block = example.split("```yaml", 1)[1].split("```", 1)[0]
+        sensor = yaml.safe_load(block)["template"][0]["sensor"][0]
+
+        assert sensor["availability"] == (
+            "{{ states('sensor.battery_soc') | is_number and "
+            "0 <= (states('sensor.battery_soc') | float(-1)) <= 100 }}"
+        )
+        assert sensor["state"] == "{{ (states('sensor.battery_soc') | float / 100) | round(3) }}"
+
+    def test_horizon_step_exposes_the_planning_horizon(self, config_details):
+        names = step_config_names(wizard_step("horizon"), config_details)
+        assert "optimization.horizon_hours" in names
+
+    def test_wizard_step(self):
+        assert wizard_step("location").id == "location"
+        assert wizard_step(None) is WIZARD_STEPS[0]
+        assert wizard_step("unknown") is WIZARD_STEPS[0]
+
+    def test_config_value(self, config_details):
+        assert config_value(config_details, "prediction.hours") == 48
+        assert config_value(config_details, "no.such.value", "default") == "default"
+
+
+class TestWizardStatus:
+    """What the steps show as still to do: the result of the EOS server."""
+
+    def test_step_shows_its_area(self):
+        readiness = ConfigReadiness(
+            ready=False, areas={"location": ["one"], "pv": []}, hints={"pv": ["hint"]}
+        )
+        assert step_todo(wizard_step("location"), readiness) == ["one"]
+        assert step_todo(wizard_step("pv"), readiness) == []
+        assert wizard.step_hints(wizard_step("pv"), readiness) == ["hint"]
+        assert wizard.step_hints(wizard_step("location"), readiness) == []
+
+    def test_step_without_check_has_nothing_to_do(self):
+        readiness = ConfigReadiness(ready=False, areas={"start": ["x"]}, hints={"start": ["y"]})
+        assert step_todo(wizard_step("start"), readiness) == []
+        assert wizard.step_hints(wizard_step("start"), readiness) == []
+
+    def test_unknown_readiness_reports_nothing(self):
+        assert step_todo(wizard_step("location"), None) == []
+        assert wizard.step_hints(wizard_step("location"), None) == []
+
+    def test_hints_do_not_make_a_step_undone(self):
+        readiness = ConfigReadiness(ready=True, areas={"prices": []}, hints={"prices": ["hint"]})
+        html = to_xml(wizard._todo_list(wizard_step("prices"), readiness))
+        assert "Nothing left to do in this step." in html
+        assert "hint" in html
+
+    def test_get_readiness(self, monkeypatch):
+        class Response:
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {"ready": False, "areas": {"location": ["one"]}}
+
+        urls: list[str] = []
+
+        def get(url: str, timeout: float) -> Response:
+            urls.append(url)
+            return Response()
+
+        monkeypatch.setattr(wizard.requests, "get", get)
+        readiness = wizard.get_readiness("localhost", 8503)
+        assert readiness is not None
+        assert (readiness.ready, readiness.areas, readiness.hints) == (
+            False,
+            {"location": ["one"]},
+            {},
+        )
+        assert urls == ["http://localhost:8503/v1/config/readiness"]
+
+    def test_get_readiness_without_server(self, monkeypatch):
+        def get(url: str, timeout: float) -> None:
+            raise wizard.requests.exceptions.ConnectionError("down")
+
+        monkeypatch.setattr(wizard.requests, "get", get)
+        assert wizard.get_readiness("localhost", 8503) is None
+
+
+class TestWizardPage:
+    """The rendered wizard page."""
+
+    @pytest.fixture
+    def eos(self, monkeypatch, config) -> dict[str, list]:
+        """Replace the access to the EOS server; records the calls."""
+        calls: dict[str, list] = {"update": [], "save": []}
+
+        def save_config(eos_host, eos_port):
+            calls["save"].append((eos_host, eos_port))
+            return "saved-by-test"
+
+        monkeypatch.setattr(wizard, "get_config", lambda eos_host, eos_port: config)
+        fields = GeneralSettings.model_fields
+        monkeypatch.setattr(
+            wizard,
+            "get_readiness",
+            lambda eos_host, eos_port: config_readiness(
+                config,
+                default_location=(fields["latitude"].default, fields["longitude"].default),
+                addon=False,
+            ),
+        )
+        monkeypatch.setattr(
+            wizard, "config_update", lambda eos_host, eos_port, data: calls["update"].append(data)
+        )
+        monkeypatch.setattr(wizard, "save_config", save_config)
+        return calls
+
+    def test_first_step_is_default(self, eos):
+        html = to_xml(Wizard("localhost", 8503))
+        assert f"Step 1 of {len(WIZARD_STEPS)}: Start" in html
+        assert 'id="wizard-next"' in html
+        assert 'id="wizard-back"' not in html
+
+    @pytest.mark.parametrize("step", WIZARD_STEPS, ids=lambda step: step.id)
+    def test_german_step_text_is_available(self, eos, step):
+        """Every step has German explanations and keeps the selected language.
+
+        Variants: one per step of the wizard.
+        """
+        assert step.title in CATALOGUES["de"]
+        assert step.intro in CATALOGUES["de"]
+        if step.example:
+            assert step.example in CATALOGUES["de"]
+        page = Wizard("localhost", 8503, {"wizard_step": step.id, "wizard_language": "de"})
+        html = to_xml(page)
+        assert "Schritt" in html
+        assert json.loads(page.attrs["hx-vals"])["wizard_language"] == "de"
+
+    def test_german_location_cards_are_translated(self, eos):
+        html = to_xml(
+            Wizard("localhost", 8503, {"wizard_step": "location", "wizard_language": "de"})
+        )
+        assert "Breitengrad" in html
+        assert "Ort oder Postleitzahl" in html
+        assert "Diesen Standort übernehmen" not in html
+
+    def test_invalid_language_falls_back_to_english(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_language": "unsupported"}))
+        assert "Step 1" in html
+
+    @pytest.mark.parametrize("step_id", [step.id for step in WIZARD_STEPS])
+    def test_every_step_renders(self, eos, step_id):
+        """Every step shows its number and its title.
+
+        Variants: one per step of the wizard.
+        """
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": step_id}))
+        number = [step.id for step in WIZARD_STEPS].index(step_id) + 1
+        assert f"Step {number} of {len(WIZARD_STEPS)}: {wizard_step(step_id).title}" in html
+
+    def test_step_shows_only_its_config(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        assert "Location" in html
+        assert "general.latitude" in html
+        assert "general.longitude" in html
+        # Example, status and navigation
+        assert "Munich" in html
+        assert "still the default values" in html
+        assert 'id="wizard-back"' in html
+        assert 'id="wizard-next"' in html
+        # Configuration of other steps is not shown
+        assert "ems.interval" not in html
+        assert "server.port" not in html
+
+    def test_requests_carry_the_step(self, eos):
+        """Updates sent by the configuration cards must come back to the wizard."""
+        page = Wizard("localhost", 8503, {"wizard_step": "horizon"})
+        assert page.attrs["id"] == "wizard"
+        assert json.loads(page.attrs["hx-vals"]) == {
+            "wizard_step": "horizon",
+            "wizard_language": "en",
+        }
+
+    def test_provider_settings_are_shown(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastSolcast"
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        assert "pvforecast.solcast.api_key" in html
+        assert "pvforecast.vrm.token" not in html
+
+    def test_weather_provider_select(self, eos: dict[str, list], config: dict[str, Any]) -> None:
+        """Use the server's provider list and display settings for the selected provider."""
+        config["weather"]["provider"] = "WeatherImport"
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "weather"}))
+        page = BeautifulSoup(html, "html.parser")
+        options = page.select("#weather-provider-value-select option[value]:not([disabled])")
+        assert [option["value"] for option in options] == [
+            *config["weather"]["providers"],
+            "None",
+        ]
+        assert (
+            page.select_one(
+                '#weather-provider-value-select option[value="WeatherImport"][selected]'
+            )
+            is not None
+        )
+        assert "weather.weatherimport.import_file_path" in html
+
+    def test_update(self, eos):
+        data = {
+            "wizard_step": "location",
+            "action": "update",
+            "key": "general.latitude",
+            "value": "48.137",
+        }
+        html = to_xml(Wizard("localhost", 8503, data))
+        assert eos["update"] == [data]
+        assert eos["save"] == []
+        assert f"Step 2 of {len(WIZARD_STEPS)}: Location" in html
+
+    def test_location_search_form_through_ingress(self, eos: dict[str, list]) -> None:
+        """Send the query and the current wizard step without multipart encoding."""
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        page = BeautifulSoup(html, "html.parser")
+        query = page.select_one("input[name=location_query]")
+        assert query is not None
+        form = query.find_parent("form")
+        assert form is not None
+        assert form["enctype"] == "application/x-www-form-urlencoded"
+        assert form.select_one("input[name=action][value=search_location]") is not None
+        wizard_page = form.find_parent(id="wizard")
+        assert wizard_page is not None
+        assert json.loads(str(wizard_page["hx-vals"]))["wizard_step"] == "location"
+
+    def test_search_does_not_change_config(self, eos, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            wizard,
+            "search_locations",
+            lambda query, language: [
+                {"name": "München, Bayern, Deutschland", "latitude": 48.137, "longitude": 11.575}
+            ],
+        )
+        monkeypatch.setattr(wizard.requests, "put", lambda *a, **kw: calls.append((a, kw)))
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "wizard_language": "de",
+                    "action": "search_location",
+                    "location_query": "München",
+                },
+            )
+        )
+        assert "München, Bayern, Deutschland" in html
+        assert "Diesen Standort übernehmen" in html
+        assert not calls
+
+    def test_apply_location_updates_both_coordinates(self, eos, monkeypatch):
+        calls = []
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+        def put(url, **kwargs):
+            calls.append((url, kwargs))
+            return Response()
+
+        monkeypatch.setattr(wizard.requests, "put", put)
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "action": "apply_location",
+                    "latitude": "48.137",
+                    "longitude": "11.575",
+                },
+            )
+        )
+        assert calls[0][1]["json"] == {"general": {"latitude": 48.137, "longitude": 11.575}}
+        assert "Location applied" in html
+
+    def test_homeassistant_location_preview_dismiss_and_apply(
+        self, eos: dict[str, list], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only explicit confirmation of the displayed pair changes the selected EOS server."""
+        get, put = Mock(), Mock()
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {"latitude": 0.0, "longitude": -8.123456}
+        monkeypatch.setattr(requests, "get", get)
+        monkeypatch.setattr(requests, "put", put)
+        step = {"wizard_step": "location", "wizard_language": "de"}
+
+        def render(**action: Any) -> BeautifulSoup:
+            page = Wizard("eos.example", 9000, {**step, **action})
+            return BeautifulSoup(to_xml(page), "html.parser")
+
+        page = render()
+        get.assert_not_called()
+        button = page.find("button", string="Standort aus Home Assistant anzeigen")
+        assert button is not None
+        assert button["hx-target"] == "#wizard-ha-preview"
+        assert page.select_one("#wizard-ha-preview[aria-live=polite]") is not None
+        action = json.loads(str(button["hx-vals"]))
+        preview = render(**action)
+        get.assert_called_once_with("http://eos.example:9000/v1/homeassistant/location", timeout=10)
+        assert "Breitengrad" in preview.text and "0.0°" in preview.text
+        assert "Längengrad" in preview.text and "-8.123456°" in preview.text
+        assert "general.latitude" not in preview.text
+        dismiss = preview.find("button", string="Verwerfen")
+        assert dismiss is not None
+        assert dismiss["hx-target"] == "#wizard-ha-preview"
+        assert not render(**json.loads(str(dismiss["hx-vals"]))).text.strip()
+        get.assert_called_once()
+        put.assert_not_called()
+        assert eos == {"update": [], "save": []}
+
+        apply = render(**action).find("button", string="Diesen Standort übernehmen")
+        assert apply is not None
+        result = render(**json.loads(str(apply["hx-vals"])))
+        put.assert_called_once_with(
+            "http://eos.example:9000/v1/config",
+            json={"general": {"latitude": 0.0, "longitude": -8.123456}},
+            timeout=10,
+        )
+        assert "Standort übernommen" in result.text
+        assert result.select_one("#wizard-location-query") is not None
+
+    @pytest.mark.parametrize("failure", ["timeout", "access", "invalid"])
+    def test_homeassistant_location_unavailable(
+        self, eos: dict[str, list], monkeypatch: pytest.MonkeyPatch, failure: str
+    ) -> None:
+        """A failed preview offers manual entry without returning upstream error details."""
+        get, put = Mock(), Mock()
+        if failure == "timeout":
+            get.side_effect = requests.Timeout("private")
+        else:
+            get.return_value.status_code = 503 if failure == "access" else 200
+            get.return_value.json.return_value = {"latitude": 52, "longitude": "private"}
+        monkeypatch.setattr(requests, "get", get)
+        monkeypatch.setattr(requests, "put", put)
+        data = {"wizard_step": "location", "action": "preview_homeassistant_location"}
+        html = to_xml(Wizard("localhost", 8503, data))
+        assert "enter coordinates manually" in html
+        assert "private" not in html
+        assert "apply_location" not in html
+        put.assert_not_called()
+
+    def test_invalid_coordinates_are_not_applied(self, eos, monkeypatch):
+        calls = []
+        monkeypatch.setattr(wizard.requests, "put", lambda *a, **kw: calls.append((a, kw)))
+        html = to_xml(
+            Wizard(
+                "localhost",
+                8503,
+                {
+                    "wizard_step": "location",
+                    "action": "apply_location",
+                    "latitude": "NaN",
+                    "longitude": "11",
+                },
+            )
+        )
+        assert not calls
+        assert "Could not confirm the location update" in html
+
+    def test_failed_search_never_updates_coordinates(self, eos, monkeypatch):
+        def fail(*args, **kwargs):
+            raise requests.Timeout("service unavailable")
+
+        monkeypatch.setattr(wizard, "search_locations", fail)
+        monkeypatch.setattr(wizard.requests, "put", lambda *a, **k: pytest.fail("unexpected write"))
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location", "wizard_language": "de", "action": "search_location", "location_query": "Berlin"}))
+        assert "Die Ortssuche ist nicht erreichbar" in html
+
+    def test_german_device_card_controls(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "devices", "wizard_language": "de"}))
+        assert "0 Einträge" in html
+        assert "Eintrag hinzufügen" in html
+
+    def test_finish_step(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "finish"}))
+        assert 'id="wizard-save"' in html
+        assert 'id="wizard-next"' not in html
+        # Summary of all steps with a check
+        assert "still the default values" in html
+        assert eos["save"] == []
+
+    def test_unknown_readiness_is_reported(self, eos, monkeypatch):
+        monkeypatch.setattr(wizard, "get_readiness", lambda eos_host, eos_port: None)
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        assert "Can not read from EOS what is still to do." in html
+        assert "Nothing left to do" not in html
+
+    def test_unavailable_server(self, monkeypatch):
+        """Without an answer of EOS the wizard says so instead of failing."""
+
+        def get(url: str, timeout: float) -> None:
+            raise wizard.requests.exceptions.ConnectionError("refused")
+
+        monkeypatch.setattr(wizard.requests, "get", get)
+        page = Wizard("localhost", 8503, {"wizard_step": "location"})
+        html = to_xml(page)
+        assert "Can not read the configuration from &#x27;localhost&#x27;" in html or (
+            "Can not read the configuration from 'localhost'" in html
+        )
+        assert json.loads(page.attrs["hx-vals"]) == {"wizard_step": "location"}
+        # The navigation stays
+        assert 'id="wizard-next"' in html
+        assert 'id="wizard-step-pv"' in html
+
+    def test_unavailable_server_on_update(self, eos, monkeypatch):
+        """A failing update shows the error instead of failing the page."""
+
+        def put(url: str, json: Any, timeout: float) -> None:
+            raise wizard.requests.exceptions.Timeout("timeout")
+
+        monkeypatch.setattr(configuration.requests, "put", put)
+        monkeypatch.setattr(wizard, "config_update", configuration.config_update)
+        page = Wizard(
+            "localhost",
+            8503,
+            {"wizard_step": "location", "action": "update", "key": "general.latitude", "value": "1"},
+        )
+        assert "Check whether general.latitude was changed" in to_xml(page)
+
+    def test_configuration_error_of_the_server(self, eos, monkeypatch):
+        """A configuration the server could not give is no empty setup."""
+        monkeypatch.setattr(wizard, "get_config", lambda eos_host, eos_port: {})
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        assert "Can not read the configuration from" in html
+        assert "Nothing left to do" not in html
+        assert 'id="wizard-back"' in html
+
+    def test_server_error_without_detail(self, monkeypatch):
+        """An error answer of the server without ``detail`` is no crash."""
+
+        class Response:
+            text = "Internal Server Error"
+            status_code = 500
+
+            def raise_for_status(self) -> None:
+                raise wizard.requests.exceptions.HTTPError("500 Server Error")
+
+            def json(self) -> dict:
+                return {"title": "Internal Server Error"}
+
+        monkeypatch.setattr(configuration.requests, "get", lambda url, timeout: Response())
+        assert configuration.get_config("localhost", 8503) == {}
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "location"}))
+        assert "Can not read the configuration from" in html
+
+    def test_tibber_feed_in_shows_the_tibber_token(self):
+        """FeedInTariffTibber needs the token of the electricity price: the step shows it."""
+        choice = next(c for c in wizard_step("prices").choices if c.name == "feedintariff.provider")
+        assert "elecprice.tibber.access_token" in choice.config_names["FeedInTariffTibber"]
+
+    def test_save(self, eos):
+        html = to_xml(
+            Wizard("localhost", 8503, {"wizard_step": "finish", "action": "save_to_file"})
+        )
+        assert eos["save"] == [("localhost", 8503)]
+        assert "saved-by-test" in html
+
+    def test_devices_step_has_an_example_for_every_device_type(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "devices"}))
+        for device_type in ("Battery", "Inverter", "Electric vehicle", "Home appliance"):
+            assert f"<strong>{device_type}</strong>" in html
+
+    def test_devices_step_names_existing_settings(self, eos):
+        """The device settings the step names exist (they moved into profiles before)."""
+        from akkudoktoreos.devices.settings.batterysettings import (
+            BatteriesCommonSettings,
+            BatteryProfileAdjustment,
+        )
+        from akkudoktoreos.devices.settings.invertersettings import (
+            InverterCommonSettings,
+            InverterProfileAdjustment,
+        )
+
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "devices"}))
+        for model, names in (
+            (BatteriesCommonSettings, ("battery_profile", "min_soc_percentage")),
+            (BatteryProfileAdjustment, ("nominal_capacity_wh", "max_charge_power_w")),
+            (InverterCommonSettings, ("inverter_profile", "battery_id")),
+            (InverterProfileAdjustment, ("nominal_power_w",)),
+        ):
+            for name in names:
+                assert name in model.model_fields
+                assert f"<code>{name}</code>" in html or f"profile_adjustment.{name}" in html
+        for stale in (
+            "<code>capacity_wh</code>",
+            "<code>charging_efficiency</code>",
+            "<code>max_power_w</code>",
+        ):
+            assert stale not in html
+
+    def test_homeassistant_example_handles_every_battery_mode(self):
+        """No mode in which the battery must not discharge ends up in self consumption."""
+        example = next(step.example for step in WIZARD_STEPS if step.id == "homeassistant")
+        text = next(part for part in example.split("```yaml") if "automation:" in part)
+        actions = yaml.safe_load(text.split("```")[0])["automation"][0]["actions"][0]
+        options = {
+            choice["conditions"].split("'")[1]: choice["sequence"][-1]["data"]["option"]
+            for choice in actions["choose"]
+        }
+
+        assert options == {
+            "forced_charge": "Charge from grid",
+            "self_consumption": "Self consumption",
+            "grid_support_export": "Feed into grid",
+            "non_export": "Charge from PV only",
+            "idle": "Stop",
+        }
+        assert {mode.upper() for mode in options} <= {mode.value for mode in BatteryOperationMode}
+        default = [action["action"] for action in actions["default"]]
+        assert default == ["persistent_notification.create"]
+
+    def test_homeassistant_step_example_renders_yaml(self, eos):
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "homeassistant"}))
+        assert "<pre" in html
+        assert "sensor.eos_battery1" in html
+        assert "add-on" in html
+
+
+class TestPeakpowerHelper:
+    """Peak power of a plane from its modules."""
+
+    @pytest.mark.parametrize(
+        ("modules", "module_power", "expected"),
+        [
+            ("4", "500", 2.0),
+            ("3", "445", 1.335),
+            (20, 430.5, 8.61),
+            ("2", "445,5", 0.891),
+        ],
+    )
+    def test_peakpower_from_modules(self, modules, module_power, expected):
+        assert peakpower_from_modules(modules, module_power) == expected
+
+    @pytest.mark.parametrize(
+        ("modules", "module_power"),
+        [("", "500"), ("4", ""), ("0", "500"), ("2.5", "500"), ("4", "-1"), ("4", "5000")],
+    )
+    def test_peakpower_from_modules_invalid(self, modules, module_power):
+        with pytest.raises(ValueError):
+            peakpower_from_modules(modules, module_power)
+
+    @pytest.fixture
+    def eos(self, monkeypatch, config) -> dict[str, list]:
+        """Replace the access to the EOS server; records the changes."""
+        calls: dict[str, list] = {"change": []}
+
+        def change(eos_host, eos_port, data):
+            calls["change"].append(data)
+            wizard.config_update_latest[data["key"]] = {"error": None, "value": "", "open": True}
+
+        monkeypatch.setattr(wizard, "get_config", lambda eos_host, eos_port: config)
+        monkeypatch.setattr(wizard, "get_readiness", lambda eos_host, eos_port: None)
+        monkeypatch.setattr(wizard, "config_entry_change", change)
+        monkeypatch.delitem(wizard.config_update_latest, "pvforecast.planes", raising=False)
+        return calls
+
+    def test_shown_with_the_planes(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
+        config["pvforecast"]["planes"] = [
+            {"name": "West", "surface_azimuth": 270.0, "surface_tilt": 40.0},
+            {"name": "East", "surface_azimuth": 90.0, "surface_tilt": 25.0},
+        ]
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        assert "Peak power from modules" in html
+        assert 'id="wizard-peakpower-set"' in html
+        assert "1: West" in html
+        assert "2: East" in html
+
+    def test_asks_for_a_plane_first(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
+        config["pvforecast"]["planes"] = None
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        assert "Add a plane in pvforecast.planes first" in html
+        assert 'id="wizard-peakpower-set"' not in html
+
+    def test_not_shown_without_planes_provider(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastSolcast"
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        assert 'id="wizard-peakpower-set"' not in html
+
+    def test_not_shown_for_a_provider_without_peakpower(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastPVLib"
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        assert "pvforecast.planes" in html
+        assert 'id="wizard-peakpower-set"' not in html
+
+    def test_form_through_ingress(self, eos, config):
+        """Send the form without multipart encoding, like the location search."""
+        config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        html = to_xml(Wizard("localhost", 8503, {"wizard_step": "pv"}))
+        button = BeautifulSoup(html, "html.parser").select_one("#wizard-peakpower-set")
+        assert button is not None
+        form = button.find_parent("form")
+        assert form is not None
+        assert form["enctype"] == "application/x-www-form-urlencoded"
+        wizard_page = form.find_parent(id="wizard")
+        assert wizard_page is not None
+        assert json.loads(str(wizard_page["hx-vals"]))["wizard_step"] == "pv"
+
+    def test_invalid_input_sets_nothing(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        data = {
+            "wizard_step": "pv",
+            "action": "peakpower_from_modules",
+            "plane": "0",
+            "shown": '[{"name": "West"}]',
+            "modules": "0",
+            "module_power": "500",
+        }
+        html = to_xml(Wizard("localhost", 8503, data))
+        assert eos["change"] == []
+        assert "at least 1" in html
+
+    def test_texts_in_german(self, eos, config):
+        config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        data = {
+            "wizard_step": "pv",
+            "wizard_language": "de",
+            "action": "peakpower_from_modules",
+            "plane": "0",
+            "shown": '[{"name": "West"}]',
+            "modules": "1",
+            "module_power": "500",
+        }
+        html = to_xml(Wizard("localhost", 8503, data))
+        assert "Leistung aus den Modulen" in html
+        assert "pvforecast.planes.0.peakpower auf 0.5 kW gesetzt." in html
+
+    @pytest.mark.parametrize("shown", ["", "[]", "no json"])
+    def test_a_form_without_the_plane_sets_nothing(self, eos, config, shown):
+        config["pvforecast"]["provider"] = "PVForecastAkkudoktor"
+        config["pvforecast"]["planes"] = [{"name": "West"}]
+        data = {
+            "wizard_step": "pv",
+            "action": "peakpower_from_modules",
+            "plane": "0",
+            "shown": shown,
+            "modules": "3",
+            "module_power": "500",
+        }
+        html = to_xml(Wizard("localhost", 8503, data))
+        assert eos["change"] == []
+        assert "Select a plane." in html

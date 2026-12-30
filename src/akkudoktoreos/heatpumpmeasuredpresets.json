@@ -1,0 +1,342 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "hoval_ultrasource_b_comfort_c_17_measured": {
+      "profile_id": "hoval_ultrasource_b_comfort_c_17_measured",
+      "heat_pump_type": "air_to_water",
+      "cop_points": [
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 30,
+          "cop": 3.61
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 35,
+          "cop": 3.6
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 40,
+          "cop": 3.55
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 55,
+          "cop": 2.12
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 30,
+          "cop": 4.04
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 35,
+          "cop": 4.02
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 40,
+          "cop": 3.85
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 50,
+          "cop": 2.48
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 55,
+          "cop": 2.35
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 30,
+          "cop": 4.4
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 35,
+          "cop": 4.56
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 40,
+          "cop": 4.38
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 50,
+          "cop": 2.77
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 55,
+          "cop": 2.69
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 35,
+          "cop": 5.24
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 40,
+          "cop": 4.7
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 45,
+          "cop": 3.45
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 50,
+          "cop": 3.08
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 55,
+          "cop": 3.04
+        },
+        {
+          "outdoor_temperature_c": 15,
+          "delivery_temperature_c": 40,
+          "cop": 5.46
+        },
+        {
+          "outdoor_temperature_c": 15,
+          "delivery_temperature_c": 55,
+          "cop": 3.4
+        }
+      ],
+      "thermal_max_points": [
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 30,
+          "thermal_power_w": 11600
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 10900
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 7000
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 7700
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 30,
+          "thermal_power_w": 11000
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 9000
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 9100
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 50,
+          "thermal_power_w": 12800
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 8400
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 30,
+          "thermal_power_w": 10800
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 9000
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 9000
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 50,
+          "thermal_power_w": 14000
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 9400
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 10000
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 14800
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 45,
+          "thermal_power_w": 16000
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 50,
+          "thermal_power_w": 15000
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 10400
+        },
+        {
+          "outdoor_temperature_c": 15,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 12600
+        },
+        {
+          "outdoor_temperature_c": 15,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 11300
+        }
+      ],
+      "thermal_min_points": [
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 30,
+          "thermal_power_w": 2000
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 6000
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 6100
+        },
+        {
+          "outdoor_temperature_c": -5,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 4600
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 30,
+          "thermal_power_w": 2300
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 6500
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 7000
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 50,
+          "thermal_power_w": 8200
+        },
+        {
+          "outdoor_temperature_c": 0,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 5100
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 30,
+          "thermal_power_w": 2300
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 6900
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 8000
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 50,
+          "thermal_power_w": 9600
+        },
+        {
+          "outdoor_temperature_c": 5,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 6000
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 35,
+          "thermal_power_w": 8000
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 9000
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 45,
+          "thermal_power_w": 8300
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 50,
+          "thermal_power_w": 10000
+        },
+        {
+          "outdoor_temperature_c": 10,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 7000
+        },
+        {
+          "outdoor_temperature_c": 15,
+          "delivery_temperature_c": 40,
+          "thermal_power_w": 10000
+        },
+        {
+          "outdoor_temperature_c": 15,
+          "delivery_temperature_c": 55,
+          "thermal_power_w": 8000
+        }
+      ],
+      "cop_includes_defrost": true,
+      "provenance": {
+        "source": "HoxPi field measurement (https://github.com/newstedaut/HoxPi), Hoval UltraSource B comfort C (17), 607 h of operation, 2026-09-12..2026-12-11",
+        "quality": "measured",
+        "electric_power_basis": "unspecified",
+        "assumptions": [
+          "Values are 5-minute means of the controller's own heat and power readings, grouped in 5 K fields.",
+          "COP is energy-weighted over all operation in a field, including defrosting and part load.",
+          "thermal_max_points and thermal_min_points are the range observed in the field (95th / 10th percentile), not the rated limits of the unit.",
+          "delivery_temperature_c is the flow temperature of the heat generator."
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,71 @@
+# Home Assistant - Add-on Configuration
+# -------------------------------------
+# https://developers.home-assistant.io/docs/add-ons/configuration#add-on-configuration
+#
+# The Akkudoktor-EOS add-on repo is special because there is only one add-on and it is in
+# the root directory (no add-on folder as usual).
+
+name: "Akkudoktor-EOS"
+version: "0.4.2"
+slug: "eos"
+description: "Akkudoktor-EOS add-on"
+url: "https://github.com/Akkudoktor-EOS/EOS"
+
+arch:
+  - aarch64
+  - amd64
+
+startup: "application"
+init: false
+boot: "auto"
+
+# Map home assistant persistent folders
+# /data is automatically mapped - do not list here
+map:
+  - share:rw
+  - config:rw
+
+# API access
+homeassistant: true
+homeassistant_api: true
+services:
+  - mqtt:want
+
+# Ports exposed by the add-on
+# 8504 is listed without a host port, so it stays unpublished by default. Users that run
+# an external reverse proxy can map it in the add-on network settings.
+ports:
+  8503/tcp: 8503
+  8504/tcp: null
+
+ports_description:
+  8503/tcp: "EOS REST server"
+  8504/tcp: "EOSdash dashboard server (optional, needed for an external reverse proxy)"
+
+# EOSdash interface (if not ingress)
+# webui: "http://[HOST]:[PORT:8504]"
+
+# EOSdash by ingress
+ingress: true
+ingress_port: 8504
+panel_icon: "mdi:web"
+
+# EOS uses several directories under /data - config, cache, output
+backup_exclude:
+  # Home Assistant compares these patterns with the end of the path on the host.
+  # Only what EOS can create again: output can hold the only copy of a PV learning archive.
+  - cache
+  # The Supervisor writes it at every start, with the values of "!secret" in plain text.
+  - options.json
+
+# Seconds for a stop: it waits for a running optimization and then saves the state (default: 10).
+timeout: 60
+
+# Settings that EOS takes like environment variables and does not save to EOS.config.json, e.g.
+# tokens. Same pattern for the name as in src/akkudoktoreos/config/configsecrets.py.
+options:
+  env: []
+schema:
+  env:
+    - name: match(^EOS_[A-Z0-9_]+__[A-Z0-9_]+$)
+      value: password

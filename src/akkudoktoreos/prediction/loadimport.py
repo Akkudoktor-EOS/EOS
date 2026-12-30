@@ -1,0 +1,73 @@
+"""Retrieves load forecast data from an import file.
+
+This module provides classes and mappings to manage load data obtained from
+an import file, including support for various load attributes such as temperature,
+humidity, cloud cover, and solar irradiance. The data is mapped to the `LoadDataRecord`
+format, enabling consistent access to forecasted and historical load attributes.
+"""
+
+from pathlib import Path
+from typing import Optional, Union
+
+from pydantic import Field, field_validator
+
+from akkudoktoreos.config.configabc import SettingsBaseModel
+from akkudoktoreos.prediction.loadabc import LoadProvider
+from akkudoktoreos.prediction.predictionabc import PredictionImportProvider
+
+
+class LoadImportCommonSettings(SettingsBaseModel):
+    """Common settings for load data import from file or JSON string."""
+
+    import_file_path: Optional[Union[str, Path]] = Field(
+        default=None,
+        json_schema_extra={
+            "description": "Path to the file to import load data from.",
+            "examples": [None, "/path/to/yearly_load.json"],
+        },
+    )
+    import_json: Optional[str] = Field(
+        default=None,
+        json_schema_extra={
+            "description": "JSON string, dictionary of load forecast value lists.",
+            "examples": ['{"loadforecast_power_w": [676.71, 876.19, 527.13]}'],
+        },
+    )
+
+    # Validators
+    @field_validator("import_file_path", mode="after")
+    @classmethod
+    def validate_loadimport_file_path(cls, value: Optional[Union[str, Path]]) -> Optional[Path]:
+        """Ensure file is available."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            value = Path(value)
+        value.resolve()
+        if not value.is_file():
+            raise ValueError(f"Import file path '{value}' is not a file.")
+        return value
+
+
+class LoadImport(LoadProvider, PredictionImportProvider):
+    """Fetch Load data from import file or JSON string.
+
+    LoadImport is a singleton-based class that retrieves load forecast data
+    from a file or JSON string and maps it to `LoadDataRecord` fields. It manages the forecast
+    over a range of hours into the future and retains historical data.
+    """
+
+    @classmethod
+    def provider_id(cls) -> str:
+        """Return the unique identifier for the LoadImport provider."""
+        return "LoadImport"
+
+    async def _update_data(self, force_update: Optional[bool] = False) -> None:
+        # Both _sequence_lock and _record_lock are already held by the caller.
+        # Use internal sync methods only — never await public async counterparts.
+        if self.config.load.loadimport.import_file_path:
+            await self._import_from_file(
+                self.config.load.loadimport.import_file_path, key_prefix="load"
+            )
+        if self.config.load.loadimport.import_json:
+            await self._import_from_json(self.config.load.loadimport.import_json, key_prefix="load")

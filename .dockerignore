@@ -1,0 +1,13 @@
+.git/
+.github/
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/
+.dockerignore
+.env
+.gitignore
+docker-compose.yaml
+docker-compose.host.yaml
+Dockerfile
+Makefile
+.venv/

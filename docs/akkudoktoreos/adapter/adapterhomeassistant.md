@@ -1,0 +1,398 @@
+% SPDX-License-Identifier: Apache-2.0
+(adapter-homeassistant-page)=
+
+# Home Assistant Adapter
+
+The Home Assistant adapter provides a **bidirectional interface** between
+**Home Assistant (HA)** and the **Akkudoktor-EOS (EOS)** energy optimisation system.
+
+It allows EOS to:
+
+* **Read** entity states and attributes from Home Assistant
+* **Write** optimisation results and control instructions back to Home Assistant
+
+This enables EOS to integrate seamlessly with Home Assistant–managed devices,
+sensors, and energy meters, while keeping EOS **device simulations and optimisation
+logic decoupled from HA-specific implementations**.
+
+## 1. Exchanging data between EOS and Home Assistant
+
+### Basic concept
+
+EOS **reads** configuration data and measurements from **Home Assistant entity states**
+before each energy management run.
+
+EOS **publishes results** by writing states and attributes to Home Assistant entities.
+After each optimisation run, these values are available as standard Home Assistant entities
+and can be used like any other sensor or state.
+
+Typical use cases in Home Assistant:
+
+* Dashboards and visualisation
+* Automations and scripts
+* Device or manufacturer integrations
+* Debugging and validation
+
+### Configuration steps in EOS
+
+#### 1. Enable and configure the Home Assistant adapter
+
+EOS must be configured with access to the Home Assistant API.
+
+As a **Home Assistant add-on**, EOS uses the API of the add-on system and the access
+Home Assistant grants the add-on. Leave `adapter.homeassistant.base_url` and
+`adapter.homeassistant.token` empty.
+
+If EOS runs **outside of an add-on**, e.g. in its own container next to Home Assistant
+Container, set the address of Home Assistant and a long-lived access token
+(Home Assistant: *Profile → Security → Long-lived access tokens*):
+
+```json
+{
+  "adapter": {
+    "provider": ["HomeAssistant"],
+    "homeassistant": {
+      "base_url": "http://homeassistant.local:8123"
+    }
+  }
+}
+```
+
+Keep the token out of the configuration file by passing it in the environment
+variable `EOS_ADAPTER__HOMEASSISTANT__TOKEN`. EOS can only write the entities the
+token's user may write: a user without administrator rights can read states but
+not write them, which is enough when no `solution_entity_ids` and
+`device_instruction_entity_ids` are set.
+
+#### 2. Define source entity IDs
+
+Configure EOS to read configuration and measurement entities from Home Assistant.
+Typical sources include:
+
+* Configuration entities
+* Measurement entities
+
+#### 3. Define target entity IDs
+
+Configure EOS to write the results back to Home Assistant.
+Typical targets include:
+
+* Device instruction entities
+* Solution / optimisation result entities
+
+#### 4. Run energy optimisation
+
+* EOS reads the source entities before optimisation.
+* After the run, EOS writes the device instruction and solution entities back to Home Assistant.
+
+### Configuration steps in Home Assistant
+
+#### 1. Accept entities created by EOS
+
+Entities written by EOS automatically appear in Home Assistant’s state machine.
+
+#### 2. Make entities usable in the UI
+
+* Entities created by EOS have **no unique ID**.
+* To use them properly in dashboards, history, or automations, wrap them in **template sensors**.
+* Alternatively, select the MQTT adapter as well, see the [MQTT adapter](#adapter-mqtt-page). It
+  publishes the entities with MQTT discovery; they then have a unique ID. While it publishes to
+  Home Assistant, the Home Assistant adapter does not write the entities the MQTT adapter
+  publishes through the API. It still writes `date_time` and the solution keys and devices
+  outside `adapter/mqtt/solution_keys` and `adapter/mqtt/device_ids` through the API.
+
+#### 3. Use EOS data
+
+EOS entities can be referenced in:
+
+* Automations
+* Scripts
+* Dashboards
+* Device control logic
+
+:::{admonition} Warning
+:class: warning
+Entities created by EOS have **no unique ID**. The unique ID cannot be set by an add-on.
+To use the entity information in the Home Assistant UI, a template sensor should be used.
+:::
+
+##### Example: UI-usable template sensor for an EOS entity
+
+<!-- pyml disable line-length -->
+```yaml
+template:
+  - sensor:
+      # The state is a text: a state_class or unit would require a number.
+      - name: "Battery1 Operation Mode"
+        unique_id: "battery1_op_mode"
+        state: >
+          {% set battery1_op_mode = states('sensor.eos_battery1') -%}
+          {{ battery1_op_mode }}
+```
+<!-- pyml enable line-length -->
+
+## 2. Data obtained *from EOS*
+
+### 2.1 Device instruction entity IDs
+
+After each energy optimisation run, EOS produces **device instructions** for the
+controlled resources. These instructions are written back to Home Assistant via
+dedicated entities.
+
+* The **entity state** represents the device's selected **operation mode**.
+* **Entity attributes** provide additional parameters for the operation mode, such as:
+
+  * `operation_mode_factor`
+  * `peak_shaving_threshold_w` (battery with `adapter_supports_peak_shaving` only: with a grid
+    import limit, and inside the reserve windows of a battery with a reserve, where it changes
+    with every time step; without the attribute no threshold applies)
+  * `pv_charge_limit_w` (battery with `adapter_supports_pv_charge_limit` only)
+  * Power or rate limits
+  * Mode-specific control parameters
+
+> **Note:** Home Assistant automations or device integrations can react to these updates to execute control actions.
+
+After a failed run EOS writes no new instructions, and the adapter does not reset the entities. EOS
+does not report the failure to them either. Check `generated_at` of
+`GET /v1/energy-management/plan` before an automation relies on the instructions.
+
+### 2.2 Solution entity IDs
+
+Each energy management run produces an **optimisation solution**.
+
+EOS can publish solution-level details to dedicated Home Assistant entities for:
+
+* Debugging and validation
+* Visualisation and dashboards
+* Gaining deeper insight into optimisation decisions
+
+EOS updates these entities **after each energy management run**. An entity becomes `unknown` if the
+solution has no value for it, e.g. a PV charge limit that does not apply. If no solution since the
+start of EOS contained the value, EOS also logs one warning: check the name of the entity.
+
+## 3. Data read by EOS from Home Assistant
+
+Before starting an energy optimisation run, EOS retrieves several categories of
+data from Home Assistant, including:
+
+### 3.1 Configuration entity IDs
+
+EOS can synchronise parts of its configuration from Home Assistant entity states.
+This is particularly useful for **device (resource) parameters** already provided
+by Home Assistant integrations, such as:
+
+* Battery capacity
+* Maximum charge or discharge power
+* Nominal device ratings
+
+These values are typically consumed by EOS **device simulations** during optimisation.
+
+The configuration key is the `/`-separated path of the setting. Devices are addressed by their
+`device_id`, e.g. `devices/batteries/battery1/profile_adjustment/nominal_capacity_wh`. Only
+existing settings are updated: a path that names no setting, e.g. a device that is not configured,
+is reported as an error in the EOS log. An entity that is unavailable or unknown leaves the configured value unchanged.
+
+If the entity has a unit, EOS converts the value for these settings, also for an item of a list, e.g.
+`load_profile_power_w/1`:
+
+* `inverter_paco` and settings whose name ends with `_w`: from kW or MW.
+* Settings whose name ends with `_wh`: from kWh or MWh, rounded to whole Wh.
+* `peakpower` and `nominal_total_peakpower_kw`: from W or MW, also from Wp, kWp or MWp.
+* `loadakkudoktor_year_energy_kwh`, `frost_energy_per_defrost_kwh` and `calibration_prior_kwh`: from Wh or MWh.
+
+With any other unit, e.g. VA, the value is used unchanged, with one warning in the EOS log. For all other settings, e.g.
+prices, and for entities without a unit, the value has to be in the unit of the setting.
+
+### 3.2 Device measurement entity IDs
+
+EOS retrieves **measurement values** that describe the *current state* of devices, such as:
+
+* Battery state of charge (SoC)
+* Current power or energy levels
+* Device availability or readiness indicators
+
+These measurements are used as input for EOS simulations and strongly influence
+optimisation results.
+
+### 3.3 Energy meter entity IDs
+
+**Energy Meter Readings (EMR)** are used to adapt and refine **predictions**.
+
+* **Load** energy meter readings
+* **Grid export** energy meter readings
+* **Grid import** energy meter readings
+* **PV production** energy meter readings
+
+EOS retrieves these readings from Home Assistant **before each energy management run**
+to align forecasts with actual consumption.
+
+Each configured entity ID is also the measurement key of its readings. The adapter adds it to the
+matching key list, e.g. `measurement.load_emr_keys` for `load_emr_entity_ids`, if it is not there
+yet, at the start of each data acquisition and also if Home Assistant is not reachable, so the
+readings of former runs stay usable. The added key is not stored as a setting of its own: a change
+of the key list in the configuration file still takes effect, and the adapter adds its meters
+again. The key therefore stays while the entity is configured: to stop using a meter, remove its
+entity ID from the adapter settings, then from the key list. If a key cannot be added, e.g.
+because a measurement channel of another unit uses it, the adapter logs an error and reads the
+other entities.
+
+### 3.4 Reading time
+
+Each measurement and meter reading is stored with the time of the energy management run that reads
+it. A meter is read once per run (`ems.interval`); the energy between two readings is interpolated.
+
+### 3.5 Unreachable Home Assistant
+
+The adapter waits for Home Assistant in a worker thread, so the REST API and EOSdash keep
+answering meanwhile. If no connection to Home Assistant can be established, e.g. it is refused,
+the host name is unknown or connecting takes longer than 10 seconds, the adapter logs one error
+and skips the remaining entities of this stage of the run. The readings of the previous run stay
+the newest. An entity whose request gets no answer within 10 seconds, or whose connection breaks
+during the request, is logged as error, and the adapter goes on with the next entity.
+
+The list of available Home Assistant entities in the configuration
+(`adapter.homeassistant.homeassistant_entity_ids`) is reused for 60 seconds, and for
+30 seconds after a failed request, counted from the end of the request.
+
+## 4. Entity state and value conversion
+
+When reading configuration values and measurements from entity states, the adapter
+applies the following heuristics to convert the Home Assistant state into a suitable
+EOS value:
+
+* **Boolean `True`**: `["y", "yes", "on", "true", "home", "open", "opening", "locked", "detected", "active"]`
+* **Boolean `False`**: `["n", "no", "off", "false", "closed", "closing", "unlocked", "not_home", "clear", "idle"]`
+* **`None`**: `["unavailable", "unknown", "none"]`
+* **`float`**: if the value can be converted to a floating-point number
+* **`str`**: if none of the above apply
+
+A measurement entity (device, load, grid export, grid import or PV production) that is
+`None` (unavailable, unknown or none) is skipped for this run without an error. Any non-numeric
+state, including the boolean ones, is reported as an error in the EOS log.
+
+### Recommendation: value conversion in Home Assistant
+
+To adapt, scale, or transform Home Assistant entity values to match EOS
+expectations, it is recommended to use
+[template sensors](https://www.home-assistant.io/integrations/template/#sensor).
+
+This keeps value conversion fully within Home Assistant, ensuring a clean and
+consistent EOS configuration.
+
+### Example: Battery SoC conversion
+
+Convert a battery state of charge from percentage `[0..100]` to a normalised factor
+`[0.0..1.0]`:
+
+<!-- pyml disable line-length -->
+```yaml
+template:
+  - sensor:
+      - name: "Battery1 SoC Factor"
+        unique_id: "battery1_soc_factor"
+        availability: "{{ states('sensor.battery1_soc_percent') | is_number and 0 <= (states('sensor.battery1_soc_percent') | float(-1)) <= 100 }}"
+        state: "{{ (states('sensor.battery1_soc_percent') | float / 100) | round(3) }}"
+        state_class: measurement
+```
+<!-- pyml enable line-length -->
+
+The template sensor becomes unavailable if the reading is missing or outside the 0% to 100% range.
+EOS skips the measurement and reports `battery_soc_missing` if it has no other valid SoC.
+
+### Example: Presence conversion
+
+The adapter reads the sensor once per energy management run and sees only the state of that moment.
+A motion or radar sensor that is on for seconds is therefore mostly read as `0`, and EOS would learn
+that nobody is at home. The first template sensor below keeps a detection for ten minutes
+(`delay_off`); choose more than the time between two runs. A binary sensor cannot be read as a
+measurement, so the second one converts it to `0` or `1`:
+
+<!-- pyml disable line-length -->
+```yaml
+template:
+  - binary_sensor:
+      - name: "Living Room Presence Held"
+        unique_id: "living_room_presence_held"
+        device_class: occupancy
+        availability: "{{ states('binary_sensor.living_room_presence') in ['on', 'off'] }}"
+        state: "{{ is_state('binary_sensor.living_room_presence', 'on') }}"
+        delay_off: "00:10:00"
+  - sensor:
+      - name: "Living Room Presence Value"
+        unique_id: "living_room_presence_value"
+        availability: "{{ states('binary_sensor.living_room_presence_held') in ['on', 'off'] }}"
+        state: "{{ 1 if is_state('binary_sensor.living_room_presence_held', 'on') else 0 }}"
+        state_class: measurement
+```
+<!-- pyml enable line-length -->
+
+The presence forecast learns from this sensor through a presence area, which the thermal zone names:
+
+```json
+{
+  "adapter": {
+    "homeassistant": {
+      "device_measurement_entity_ids": {
+        "living_room_presence": "sensor.living_room_presence_value"
+      }
+    }
+  },
+  "measurement": {
+    "channels": {"living_room_presence": {"quantity": "presence", "unit": "1"}}
+  },
+  "presence": {
+    "provider": "PresenceHistory",
+    "sample_max_age_seconds": 600,
+    "zones": {"living_room": {"measurement_key": "living_room_presence"}}
+  },
+  "thermal": {
+    "presence_max_age_seconds": 600,
+    "zones": {"living_room": {"presence_area_id": "living_room"}}
+  }
+}
+```
+
+Once it has seven days of readings (`presence.minimum_support_days`), EOS plans less heating while
+the sensor reports nobody. By default the room can cool down to 14 °C;
+`thermal.zones.<id>.absence_minimum_temperature_c` sets a higher limit.
+
+This needs the two maximum ages of the example. By default a reading counts for 90 seconds, less than
+the time between two runs (`ems.interval` plus the duration of a run): EOS then recognizes no absence
+and plans the full comfort. Set both to more than that time, `presence.sample_max_age_seconds` to at
+most 3600. The lower one applies. Readings stored before count as well, so first check in Home
+Assistant that the sensor stays on while somebody is there.
+
+## 5. Further processing of EOS data in Home Assistant
+
+Once published, EOS data behaves like any other Home Assistant entity and can be:
+
+* Used as triggers or conditions in automations
+* Mapped to device-specific services or integrations
+* Visualised in dashboards
+* Compared with measured values for monitoring and validation
+
+EOS does **not** directly control devices.
+It provides **structured optimisation results**, while Home Assistant remains
+responsible for executing the actual control actions.
+
+## 6. Data sent *to EOS* and how
+
+All data sent to EOS is provided via **Home Assistant entity states and attributes**.
+
+| Data type             | HA entity type  | Purpose in EOS       |
+| --------------------- | --------------- | -------------------- |
+| Configuration values  | Sensor / Number | Device modelling     |
+| Measurements          | Sensor          | Initial device state |
+| Energy meter readings | Sensor          | Forecast correction  |
+| Presence              | Sensor (0 or 1) | Comfort of a zone    |
+
+> EOS always **reads** this data; Home Assistant remains the authoritative source for measurements and configuration.
+
+### Summary
+
+* **EOS** focuses on **forecasting, simulation, and optimisation**
+* **Home Assistant** focuses on **measurement, integration, and execution**
+
+The Home Assistant adapter provides a clear, structured interface between both
+systems, allowing flexible integration without coupling EOS to Home Assistant
+device specifics.

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+- name: Question or discussion
+  url: https://akkudoktor.net/c/akkudoktor-eos/131
+  about: Please ask questions and discuss ideas in the Akkudoktor forum. Issues are for bugs and feature requests.
+- name: Step-by-step guides (German)
+  url: https://eos.akkudoktor.net/anleitungen.html
+  about: Set up EOS from the first plan to a battery that follows it.
