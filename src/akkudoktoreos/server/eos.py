@@ -285,8 +285,10 @@ async def save_predictions() -> None:
     An update locks the predictions until all providers have downloaded their data. That can take
     minutes, and this function waits for it.
     """
-    await get_prediction().save()
-    await flush_eos_database()
+    try:
+        await get_prediction().save()
+    finally:  # If a provider fails, the others are saved.
+        await flush_eos_database()
 
 
 async def compact_eos_database() -> None:

@@ -350,9 +350,9 @@ class TestWritersDuringBackup:
 
     @pytest.mark.asyncio
     async def test_failed_pv_learning_data_do_not_keep_the_others_from_being_saved(
-        self, backend: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+        self, backend: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The learning data stays pending, and the providers after it are saved."""
+        """The error is reported, the learning data stays pending, the providers after it are saved."""
         providers = get_prediction().providers
         provider = next(
             provider for provider in providers if isinstance(provider, PVForecastAdaptiveAkkudoktor)
@@ -371,8 +371,11 @@ class TestWritersDuringBackup:
 
         with monkeypatch.context() as patched:
             patched.setattr(store, "_write_changes", fail)
-            assert not await get_prediction().save()
-        assert "disk full" in caplog.text
+            with pytest.raises(RuntimeError, match="disk full"):
+                await eos.save_predictions()
+            response = TestClient(eos.app).post("/v1/admin/database/save")
+        assert response.status_code == 500
+        assert "disk full" in response.text
         assert await get_database().count_records(namespace=last.db_namespace()) == 1
 
         await get_prediction().save()

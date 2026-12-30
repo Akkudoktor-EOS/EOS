@@ -194,12 +194,7 @@ class PVForecastAdaptiveAkkudoktor(
         store = self._learning_store
         # After a change of the database, the changes of the old one do not belong into the new one.
         if store is not None and self._store_identity == self._configured_store():
-            try:
-                await asyncio.to_thread(store.flush)
-            except Exception as error:
-                # The changes stay tracked for the next save. The other providers are saved.
-                logger.error(f"Learning data of the adaptive PV forecast not saved: {error}")
-                return False
+            await asyncio.to_thread(store.flush)
         return saved
 
     def _signature(self) -> str:
