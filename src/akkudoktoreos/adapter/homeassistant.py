@@ -831,7 +831,8 @@ class HomeAssistantAdapter(AdapterProvider):
                     if isinstance(value, bool) and not _is_boolean_setting(self.config, config_key):
                         # A number would accept True and False as 1 and 0.
                         raise ValueError(
-                            f"the setting is not on or off, but the state is '{state}'"
+                            f"the state '{state}' is read as {value}, but the setting takes "
+                            "neither True nor False"
                         )
                     value = _convert_config_value(config_key, entity_id, value, unit)
                     self.config.set_nested_value(config_key, value)
