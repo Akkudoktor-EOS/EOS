@@ -108,8 +108,9 @@ class TestHomeAssistantAddon:
 
     @pytest.mark.docker
     def test_docker_build_context_valid(self):
-        """Runs a Docker build using the root of the repo as Home Assistant supervisor would.
-        Fails if the build context is invalid or Dockerfile has syntax errors.
+        """Validate the build context and Python runtime in the resulting image.
+
+        This takes longer than one second because it builds and runs a real Docker image.
         """
         # Check if Docker is available
         try:
@@ -145,6 +146,30 @@ class TestHomeAssistantAddon:
                 f"Docker build failed with exit code {e.returncode}. "
                 "This simulates a Supervisor build failure."
             )
+
+        runtime = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "ha-addon-test:latest",
+                "python",
+                "-c",
+                "import platform, akkudoktoreos; print(platform.python_version())",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        python_version = next(
+            line.partition("=")[2].strip()
+            for line in (self.root / ".env").read_text(encoding="utf-8").splitlines()
+            if line.partition("=")[0].strip() == "PYTHON_VERSION"
+        )
+        assert runtime.stdout.strip() == python_version
+        assert python_version.startswith(
+            (self.root / ".python-version").read_text(encoding="utf-8").strip() + "."
+        )
 
     @pytest.mark.docker
     def test_addon_builder_validation(self, is_finalize: bool):
@@ -766,8 +791,9 @@ class TestHomeAssistantConfigEntityIds:
             (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", "0.012", "MWh", 12000),
             (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4600.1234", None, 4600.1234),
             (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4.0205", "kW", 4020.5),
-            (f"{BATTERY}/profile_adjustment/max_charge_power_w", "0.0046", "MW", 4600),
             ("devices/home_appliances/washer/load_profile_power_w/1", "1.5", "kW", 1500),
+            # A list index may be negative (the last item); its unit is still the list's unit.
+            ("devices/home_appliances/washer/load_profile_power_w/-1", "0.0046", "MW", 4600),
             ("pvforecast/planes/0/inverter_paco", "5.9999", "kW", 6000),
             ("pvforecast/planes/0/peakpower", "0.0055", "MWp", 5.5),
         ],

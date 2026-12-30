@@ -5,7 +5,7 @@
 # uv comes from its official image. BuildKit does not expand variables in
 # `COPY --from`, so the image is a named stage with a global ARG. Keep
 # UV_VERSION in sync with .github/workflows/pre-commit.yml.
-ARG UV_VERSION=0.12.9
+ARG UV_VERSION=0.13.15
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 FROM debian:bookworm-slim
@@ -42,7 +42,7 @@ COPY --from=uv /uv /uvx /bin/
 # Install Python 3.13 outside /root (mode 0700, unreachable for the dev user)
 # and link it into /usr/local/bin, where uv finds it as an interpreter on PATH.
 RUN UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_PYTHON_BIN_DIR=/usr/local/bin \
-        uv python install 3.13 \
+        uv python install 3.13.18 \
     && chmod -R a+rX /opt/uv-python \
     && /usr/local/bin/python3.13 --version
 

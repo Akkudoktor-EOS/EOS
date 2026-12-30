@@ -8,7 +8,7 @@ import json
 import os
 import re
 import time
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional, override
 
 import requests
 from loguru import logger
@@ -467,10 +467,12 @@ class MQTTAdapter(AdapterProvider):
     # Broker and topics the two above belong to
     _published_to: Optional[tuple[Any, ...]] = PrivateAttr(default=None)
 
+    @override
     def provider_id(self) -> str:
         """Return the unique identifier for the adapter provider."""
         return "MQTT"
 
+    @override
     async def update_data(self, force_enable: Optional[bool] = False) -> None:
         """Publish at control dispatch; close the connection when MQTT is not selected.
 
@@ -485,6 +487,7 @@ class MQTTAdapter(AdapterProvider):
             return
         await super().update_data(force_enable=force_enable)
 
+    @override
     async def _update_data(self) -> None:
         if self.ems.stage() != EnergyManagementStage.CONTROL_DISPATCH:
             return

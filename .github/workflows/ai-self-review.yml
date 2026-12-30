@@ -48,7 +48,7 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-python@v7
       with:
-        python-version-file: .python-version
+        python-version: "3.13.18"
     - name: Fetch the current pull request body, title and commit messages
       env:
         GH_TOKEN: ${{ github.token }}

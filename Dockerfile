@@ -4,14 +4,17 @@
 # Support both Home Assistant builds and standalone builds.
 # Only Debian based images are supported (no Alpine).
 ARG BUILD_FROM
-ARG PYTHON_VERSION=3.13.15
+ARG PYTHON_VERSION=3.13.18
+# Keep UV_VERSION in sync with .github/workflows/pre-commit.yml and ai/Dockerfile.
+ARG UV_VERSION=0.13.15
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 # Builder and runtime share the same base so the copied virtualenv is ABI-safe.
 # If BUILD_FROM is set (Home Assistant), use it; otherwise use python-slim.
 FROM ${BUILD_FROM:-python:${PYTHON_VERSION}-slim} AS builder
 
 # uv: pinned, copied as a static binary (no extra Python packages installed).
-COPY --from=ghcr.io/astral-sh/uv:0.12.7 /uv /bin/uv
+COPY --from=uv /uv /bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \

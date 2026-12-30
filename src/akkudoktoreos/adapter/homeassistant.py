@@ -3,7 +3,7 @@
 import asyncio
 import threading
 import time
-from typing import Any, Callable, NamedTuple, Optional, TypeVar, Union, get_args
+from typing import Any, Callable, NamedTuple, Optional, Union, get_args, override
 
 import requests
 from loguru import logger
@@ -32,8 +32,6 @@ HOMEASSISTANT_ENTITY_ID_PREFIX = "sensor.eos_"
 ENTITY_IDS_TTL_S = 60.0
 # Time [s] a failed request for the entity IDs is not repeated.
 ENTITY_IDS_FAILURE_TTL_S = 30.0
-
-_T = TypeVar("_T")
 
 # Factor from each Home Assistant unit to the unit EOS stores.
 _UNIT_FACTORS: dict[str, dict[str, float]] = {
@@ -106,8 +104,9 @@ def _convert_config_value(
         unit or with one that cannot be converted, and one that is not a number are returned
         unchanged.
     """
-    # An item of a list is in the unit of the list, e.g. load_profile_power_w/1.
-    setting = config_key.rstrip("/0123456789")
+    # An item of a list is in the unit of the list, e.g. load_profile_power_w/1. A list index may
+    # carry a sign, e.g. load_profile_power_w/-1 for the last item, so strip "+" and "-" as well.
+    setting = config_key.rstrip("/+-0123456789")
     if setting.endswith(("_w", "/inverter_paco")):
         expected_unit = "W"
     elif setting.endswith("_wh"):
@@ -393,6 +392,7 @@ class HomeAssistantAdapter(AdapterProvider):
     _entity_ids_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     @classmethod
+    @override
     def provider_id(cls) -> str:
         """Return the unique identifier for the adapter provider."""
         return "HomeAssistant"
@@ -462,7 +462,7 @@ class HomeAssistantAdapter(AdapterProvider):
             self._entity_ids_cache = _EntityIdsCache(time.monotonic() + ttl_s, entity_ids)
             return list(entity_ids)
 
-    async def _request(self, call: Callable[..., _T], *args: Any) -> _T:
+    async def _request[T](self, call: Callable[..., T], *args: Any) -> T:
         """Run a blocking Home Assistant request in a worker thread.
 
         The requests wait up to their timeout: on the event loop they would stop the REST API
@@ -790,6 +790,7 @@ class HomeAssistantAdapter(AdapterProvider):
         except ValueError as e:
             raise ValueError(f"Entity '{entity_id}': {e}") from e
 
+    @override
     async def _update_data(self) -> None:
         stage = self.ems.stage()
         try:

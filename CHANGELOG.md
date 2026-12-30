@@ -8,9 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Breaking changes
 
-- EOS now requires Python 3.11.5 or later so it can install a security update for Soup Sieve,
-  one of its dependencies. If you already run Python 3.11.5 or later, there’s nothing to do.
-  If you run Python 3.11.0–3.11.4, upgrade Python before updating EOS.
+- **Python 3.13.5 or later is required.** If you installed EOS from source or from a release package
+  using an older interpreter, upgrade Python before updating EOS. Debian 13's system Python meets
+  the new minimum.
 
 ### Features
 
@@ -64,6 +64,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   heat pump was not planned and the warning said "No measurement channel definition for ...". A
   sensor that also has a `measurement.channels` entry keeps that entry and is listed once by
   `GET /v1/measurement/keys`, not twice ([#1745](https://github.com/Akkudoktor-EOS/EOS/issues/1745)).
+- **Residual-load price forecast.** After the scikit-learn update, EOS retrains its cached
+  monthly models in the background. Until the new models are ready, the provider can
+  continue using its SMARD forecast.
 
 ### Adapters
 
