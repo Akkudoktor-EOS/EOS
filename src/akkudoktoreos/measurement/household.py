@@ -5,7 +5,6 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.measurement.energy import EnergyInterval
 
 
@@ -19,7 +18,7 @@ class HouseholdInput(BaseModel):
     polarity: Literal[-1, 1] = 1
 
 
-class HouseholdSettings(SettingsBaseModel):
+class HouseholdSettings(BaseModel):
     """Fixed topology, never user-supplied executable balance expressions.
 
     Grid import, PV production and battery/inverter discharge are positive.
@@ -27,27 +26,8 @@ class HouseholdSettings(SettingsBaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-    topology: Literal["direct", "separate_ac", "hybrid_ac"] = Field(
-        json_schema_extra={
-            "description": (
-                "How the household is measured: one 'direct' site meter, 'separate_ac' "
-                "branches for grid, PV and battery, or 'hybrid_ac' for a hybrid inverter."
-            ),
-            "examples": ["separate_ac"],
-        },
-    )
-    inputs: list[HouseholdInput] = Field(
-        min_length=1,
-        json_schema_extra={
-            "description": "Measurement keys of the household balance with their branches and roles.",
-            "examples": [
-                [
-                    {"key": "grid_import", "branch": "grid", "role": "grid"},
-                    {"key": "pv_production", "branch": "pv", "role": "pv"},
-                ]
-            ],
-        },
-    )
+    topology: Literal["direct", "separate_ac", "hybrid_ac"]
+    inputs: list[HouseholdInput] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_topology(self) -> "HouseholdSettings":
