@@ -113,7 +113,7 @@ requires-dist = [
     { name = "loguru", specifier = "==0.8.0" },
     { name = "markdown-it-py", specifier = "==4.4.0" },
     { name = "mdit-py-plugins", specifier = "==0.8.0" },
-    { name = "monsterui", specifier = "==1.0.48" },
+    { name = "monsterui", specifier = "==1.0.53" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.5.0" },
     { name = "myst-parser", marker = "extra == 'dev'", specifier = "==5.2.1" },
     { name = "numba", specifier = "==0.68.1" },
@@ -151,7 +151,7 @@ requires-dist = [
     { name = "tokenize-rt", marker = "extra == 'dev'", specifier = "==6.2.0" },
     { name = "types-docutils", marker = "extra == 'dev'", specifier = "==0.23.2.20261219" },
     { name = "types-psutil", marker = "extra == 'dev'", specifier = "==7.2.2.20261223" },
-    { name = "types-pyyaml", marker = "extra == 'dev'", specifier = "==6.0.12.20261103" },
+    { name = "types-pyyaml", marker = "extra == 'dev'", specifier = "==6.0.12.20261229" },
     { name = "types-requests", marker = "extra == 'dev'", specifier = "==2.33.0.20261030" },
     { name = "tzfpy", specifier = "==2.2.0" },
     { name = "uvicorn", specifier = "==0.58.0" },
@@ -1663,7 +1663,7 @@ wheels = [
 
 [[package]]
 name = "monsterui"
-version = "1.0.48"
+version = "1.0.53"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -1673,9 +1673,9 @@ dependencies = [
     { name = "mistletoe" },
     { name = "python-fasthtml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c6/ec/c596993a4851b1d853147a092707e1f350fdb4b97c383e765199f64f47b0/monsterui-1.0.48.tar.gz", hash = "sha256:ff9d9684168fa64d573238ca5e3c3d86c98bddaeadad41ff9852399289f5ff24", size = 37868, upload-time = "2026-10-29T02:19:29.276Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f7/ee/e530523910d87c227d2d94397c7b3706ad2afd6804623246c41754b83561/monsterui-1.0.53.tar.gz", hash = "sha256:197b4dcc314d1c4fd6bd94c4fcdbea4183a727a6de338990d07d36032b8c30a6", size = 37294, upload-time = "2026-12-26T08:53:54.451Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/ab/f76c7c1c3fa90559598cdd5d8724bdd621c7749a6be7ae17a3b32708e054/monsterui-1.0.48-py3-none-any.whl", hash = "sha256:450bca79ae6f0f4b0a926ea0144a809fb456da06624dafee941cbad642910f13", size = 37005, upload-time = "2026-10-29T02:19:27.717Z" },
+    { url = "https://files.pythonhosted.org/packages/92/97/f456faa2f47771f32b60e723e0366a88ca3e394a3901f970a139dc9d2c5f/monsterui-1.0.53-py3-none-any.whl", hash = "sha256:874bc57809a1a93e6fd9b7f2d2903a4035bf3d18149ed00c48df208711d13bfb", size = 36421, upload-time = "2026-12-26T08:53:52.527Z" },
 ]
 
 [[package]]
@@ -3268,11 +3268,11 @@ wheels = [
 
 [[package]]
 name = "types-pyyaml"
-version = "6.0.12.20261103"
+version = "6.0.12.20261229"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d9/82/2ed4d215a2840b467a9a864f03b0d21904250e28f5e1f006ad36fba0311a/types_pyyaml-6.0.12.20261103.tar.gz", hash = "sha256:7a1b5f837881dd35d5448b5f18275164f89f206185e31e8eae6e0b42607bc001", size = 18911, upload-time = "2026-11-03T08:45:23.714Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8d/fa/8fc5e1e62199766c0f8adb36989f709061564b1b882ba3fe7153d46ac3ec/types_pyyaml-6.0.12.20261229.tar.gz", hash = "sha256:2b66296b12c4d482ef45177a6a3011bc6e2fb75b44cca14e772ceb39a669ffb4", size = 20001, upload-time = "2026-12-29T08:54:32.136Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e8/10/4353eb86278f6a59aeb9fe2be4d979c20b110b4009fa455a3ea6467cf5cb/types_pyyaml-6.0.12.20261103-py3-none-any.whl", hash = "sha256:444654c61f635dab82c092a511aa96a0ce31164810784b9a37314e3e56532ac8", size = 21299, upload-time = "2026-11-03T08:45:22.749Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/cd/a01a1b9e5fa0224127155b005f926c0742e4eb46b240fa1a38f0f831800c/types_pyyaml-6.0.12.20261229-py3-none-any.whl", hash = "sha256:2e12e227d5c8715aaa9347c150ea0605b04fbb86d136167cdd54341acc690a6f", size = 21604, upload-time = "2026-12-29T08:54:31.402Z" },
 ]
 
 [[package]]
