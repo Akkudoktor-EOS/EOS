@@ -703,6 +703,34 @@ class TestMeasurementFileSave:
         assert "123.5" in path.read_text(encoding="utf-8")
 
     @pytest.mark.asyncio
+    async def test_a_reading_changed_during_the_file_check_is_saved(
+        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A reading that changes during the check and then back must reach the file again."""
+        when = to_datetime("2026-09-16T08:00:00Z")
+        await measurement.update_value(when, "meter", 1.0)
+        assert await measurement.save()
+        path = measurement._measurement_file_path()
+        assert path is not None
+        path.unlink()
+        loop = asyncio.get_running_loop()
+        signature = measurement_module._file_signature
+
+        def changing_signature(path: Path) -> tuple[int, int, int, int] | None:
+            change = measurement.update_value(when, "meter", 2.0)
+            asyncio.run_coroutine_threadsafe(change, loop).result(timeout=5)
+            return signature(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(measurement_module, "_file_signature", changing_signature)
+            assert await measurement.save(only_if_changed=True)
+        assert '"meter": 2.0' in path.read_text(encoding="utf-8")
+
+        await measurement.update_value(when, "meter", 1.0)
+        assert await measurement.save(only_if_changed=True)
+        assert '"meter": 1.0' in path.read_text(encoding="utf-8")
+
+    @pytest.mark.asyncio
     async def test_concurrent_saves_write_one_after_the_other(self, measurement, monkeypatch):
         active = [0]
         overlaps: list[int] = []

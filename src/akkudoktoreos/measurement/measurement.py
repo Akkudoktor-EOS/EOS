@@ -1424,6 +1424,13 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             # Write a new file first: a failed write must not damage the previous snapshot.
             temporary_path = measurement_file_path.with_suffix(".json.tmp")
             try:
+                # Look the file up before the snapshot: the records can change during this
+                # await, and the snapshot has to describe the payload that is written.
+                signature = (
+                    await asyncio.to_thread(_file_signature, measurement_file_path)
+                    if only_if_changed
+                    else None
+                )
                 # Records are mutable even outside the sequence methods. Capture their
                 # values before the write, without formatting every timestamp or keeping
                 # a second copy of the indented file. Dates themselves are immutable.
@@ -1443,16 +1450,13 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 # Equal instants can have different offsets in the file.
                 previous_dates = getattr(self, "_saved_dates", ())
                 if (
-                    only_if_changed
+                    signature is not None
+                    and signature == getattr(self, "_saved_signature", None)
                     and snapshot == getattr(self, "_saved_snapshot", None)
                     and len(dates) == len(previous_dates)
                     and all(a is b for a, b in zip(dates, previous_dates))
                 ):
-                    signature = await asyncio.to_thread(_file_signature, measurement_file_path)
-                    if signature is not None and signature == getattr(
-                        self, "_saved_signature", None
-                    ):
-                        return True
+                    return True
 
                 # Serialize on the event loop, where the records change; write in a worker
                 # thread, so a slow disk does not stop the REST API meanwhile.
