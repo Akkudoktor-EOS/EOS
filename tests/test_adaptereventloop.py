@@ -665,8 +665,9 @@ class TestMeasurementFileSave:
         assert path.read_text(encoding="utf-8") == measurement.model_dump_json(indent=4)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("in_place", [False, True])
     async def test_external_replacement_after_rename(
-        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch
+        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch, in_place: bool
     ) -> None:
         """A concurrent replacement must not be cached as EOS's own file."""
         await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 123.5)
@@ -676,7 +677,11 @@ class TestMeasurementFileSave:
 
         def concurrent_replace(source: Path, target: Path) -> Path:
             result = replace(source, target)
-            if target == path:
+            if target == path and in_place:
+                before = path.stat()
+                path.write_bytes(path.read_bytes().replace(b"123.5", b"345.5"))
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            elif target == path:
                 other = path.with_suffix(".other")
                 other.write_text("{}", encoding="utf-8")
                 replace(other, target)
@@ -685,7 +690,10 @@ class TestMeasurementFileSave:
         with monkeypatch.context() as patch:
             patch.setattr(Path, "replace", concurrent_replace)
             await eos.autosave_measurements()
-        assert path.read_text(encoding="utf-8") == "{}"
+        if in_place:
+            assert "345.5" in path.read_text(encoding="utf-8")
+        else:
+            assert path.read_text(encoding="utf-8") == "{}"
         await eos.autosave_measurements()
         assert "123.5" in path.read_text(encoding="utf-8")
 

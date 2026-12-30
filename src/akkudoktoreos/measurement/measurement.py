@@ -64,13 +64,24 @@ def _write_replacing(
     The previous file stays intact until the new one is completely written.
     """
     temporary_path.write_text(payload, encoding="utf-8", newline="\n")
-    written = _file_signature(temporary_path)
     temporary_path.replace(path)
-    installed = _file_signature(path)
-    # A rename may change ctime. Only trust the new ctime if this is still our file.
-    if written is None or installed is None or written[:3] != installed[:3]:
+    # An external writer can edit the installed file before stat, even keeping its
+    # size and mtime. Verify the contents after stat before trusting that signature.
+    # Limit the extra memory to one block regardless of the history length.
+    try:
+        signature = _file_signature(path)
+        if signature is None:
+            return None
+        with path.open(encoding="utf-8", newline="") as stream:
+            offset = 0
+            while block := stream.read(64 * 1024):
+                if not payload.startswith(block, offset):
+                    return None
+                offset += len(block)
+            return signature if offset == len(payload) else None
+    except (OSError, UnicodeError):
+        # The write succeeded. If we cannot verify it, retry on the next save.
         return None
-    return installed
 
 
 @dataclass(frozen=True)
