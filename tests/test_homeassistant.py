@@ -766,8 +766,9 @@ class TestHomeAssistantConfigEntityIds:
             (f"{BATTERY}/profile_adjustment/nominal_capacity_wh", "0.012", "MWh", 12000),
             (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4600.1234", None, 4600.1234),
             (f"{BATTERY}/profile_adjustment/max_charge_power_w", "4.0205", "kW", 4020.5),
-            (f"{BATTERY}/profile_adjustment/max_charge_power_w", "0.0046", "MW", 4600),
             ("devices/home_appliances/washer/load_profile_power_w/1", "1.5", "kW", 1500),
+            # A list index may be negative (the last item); its unit is still the list's unit.
+            ("devices/home_appliances/washer/load_profile_power_w/-1", "0.0046", "MW", 4600),
             ("pvforecast/planes/0/inverter_paco", "5.9999", "kW", 6000),
             ("pvforecast/planes/0/peakpower", "0.0055", "MWp", 5.5),
         ],
