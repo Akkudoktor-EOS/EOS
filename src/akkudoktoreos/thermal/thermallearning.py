@@ -334,8 +334,9 @@ def estimate_thermal_state(
             if heat > max_model_input_w:
                 raise ValueError(
                     f"The delivered heat was {heat:.0f} W, above the plausible maximum "
-                    f"{max_model_input_w:.0f} W. Check that it is stored in the unit of its "
-                    "measurement channel (measurement.channels, W without an entry)"
+                    f"{max_model_input_w:.0f} W. Check that the values of {heat_rows[0].key!r} "
+                    "are stored in the unit of its measurement channel (measurement.channels, W "
+                    "without an entry)"
                 )
             # A negative delivered heat is real: the heat pump takes heat from the room (or
             # the air distribution) while it defrosts. The model input is signed.

@@ -298,7 +298,7 @@ async def test_delivered_heat_in_watts_on_a_channel_in_kilowatts_is_reported(
         series["living-temp"] = series["living-temp"][:-4]
     task = await resolve_task(config_eos, DEVICES, {"bat1": 50}, extra=extra)
     assert task.thermal == ()
-    assert "stored in the unit of its measurement channel" in task.warnings[0].message
+    assert "'hp-heat' are stored in the unit of its measurement channel" in task.warnings[0].message
 
 
 @pytest.mark.asyncio

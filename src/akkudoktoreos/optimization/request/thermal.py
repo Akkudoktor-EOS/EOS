@@ -651,10 +651,11 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
             except ValueError as exc:
                 raise ValueError(
                     f"The delivered heat of {source.device_id} cannot be inferred from its "
-                    f"electric power ({exc}). Check that the values of "
+                    f"electric power ({exc}); bind a delivered heat measurement in "
+                    "devices.heat_sources.<source>.thermal_power_measurement_key. If the electric "
+                    "power is wrong, check that the values of "
                     f"{source.electric_power_measurement_key!r} are stored in the unit of its "
-                    "measurement channel, or bind a delivered heat measurement in "
-                    "devices.heat_sources.<source>.thermal_power_measurement_key."
+                    "measurement channel."
                 ) from exc
             input_override = estimate.thermal_power_w
         air = isinstance(distribution, AirDistributionSettings)
