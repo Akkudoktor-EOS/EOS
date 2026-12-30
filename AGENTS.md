@@ -25,8 +25,10 @@ maintainable code, testability, and type safety.
   management.
 - Preserve compatibility with existing tests and supported integrations unless
   a change explicitly requires otherwise.
-- Describe a change that users notice in a changelog fragment
-  `changelog.d/<name>.<category>.md`, one file per entry, see
+- Record every breaking change and every new user-facing feature in the
+  changelog in the same pull request: add a `changelog.d/<name>.<category>.md`
+  fragment with the `breaking` or `feature` category (one file per entry). Also
+  add a fragment for any other change users notice, see
   `changelog.d/README.md`. Do not edit `CHANGELOG.md` in a pull request, except
   in the one that prepares a release.
 - **Create, parse, convert and compare dates, times, durations and time zones
@@ -190,7 +192,8 @@ Before considering a change complete:
 - [ ] Ruff checks pass.
 - [ ] Mypy checks pass where applicable.
 - [ ] Configuration and documentation updated when necessary.
-- [ ] A change that users notice has a changelog fragment in `changelog.d/`.
+- [ ] Every breaking change and new user-facing feature has a changelog
+      fragment in `changelog.d/`; other changes users notice have one too.
 - [ ] No unrelated changes or unnecessary exceptions introduced.
 - [ ] For code changes: the last bug review round proved no bug of the change,
       unproven findings are reported.
