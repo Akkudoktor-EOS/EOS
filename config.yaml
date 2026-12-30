@@ -50,6 +50,11 @@ ingress: true
 ingress_port: 8504
 panel_icon: "mdi:web"
 
+# EOS keeps running during a backup, but does not write to its database: the Supervisor copies the
+# files one part after the other, and a write meanwhile would damage the database in the backup.
+backup_pre: python -m akkudoktoreos.server.addonbackup pause
+backup_post: python -m akkudoktoreos.server.addonbackup resume
+
 # EOS uses several directories under /data - config, cache, output
 backup_exclude:
   # Home Assistant compares these patterns with the end of the path on the host.

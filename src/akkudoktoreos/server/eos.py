@@ -207,6 +207,11 @@ async def save_eos_state() -> None:
     takes too long is logged and does not prevent the others. The measurements come before the
     predictions: EOS cannot get them again.
     """
+    if get_database().resume_writes():
+        logger.warning(
+            "EOS stops during a backup and saves its data now. The database in the backup can be "
+            "damaged: create a new backup."
+        )
     try:
         autosave_config()
     except Exception:
@@ -698,6 +703,56 @@ async def fastapi_admin_database_stats_get() -> dict:
     return data
 
 
+@app.post("/v1/admin/database/pause", tags=["admin"])
+async def fastapi_admin_database_pause_post() -> dict:
+    """Pause the writes to the database, so that its files can be copied for a backup.
+
+    EOS goes on planning and answering. It keeps changes in memory and saves them after the end of
+    the pause: `POST /v1/admin/database/resume`, or by itself after one hour.
+
+    Returns:
+        data (dict): `paused` is true. All running writes have ended.
+    """
+    try:
+        await get_database().pause_writes()
+    except TimeoutError as e:
+        raise EOSProblem(status=503, title="Error on database pause", detail=str(e), cause=e) from e
+    return {"paused": True}
+
+
+@app.post("/v1/admin/database/resume", tags=["admin"])
+async def fastapi_admin_database_resume_post() -> dict:
+    """End the pause of the writes to the database.
+
+    Returns:
+        data (dict): `paused` is false. `resumed` is false if there was no pause, e.g. because it
+            ended after one hour. A backup that ran at that time can contain a damaged database.
+    """
+    resumed = get_database().resume_writes()
+    if not resumed:
+        # The Supervisor drops the output of the command that calls this: only the log shows it.
+        logger.warning(
+            "The end of a backup was reported, but the database writes were not paused, e.g. because "
+            "EOS started during the backup. The database in the backup can be damaged: create a new "
+            "backup."
+        )
+    return {"paused": False, "resumed": resumed}
+
+
+def raise_if_database_paused() -> None:
+    """Refuse a request to write to the database during a backup.
+
+    Raises:
+        EOSProblem: If writes are paused.
+    """
+    if get_database().writes_paused:
+        raise EOSProblem(
+            status=409,
+            title="Database writes are paused",
+            detail="A backup is running. EOS saves the pending changes after it.",
+        )
+
+
 @app.post("/v1/admin/database/save", tags=["admin"])
 async def fastapi_admin_database_save_post() -> dict:
     """Save in memory data to database.
@@ -705,6 +760,7 @@ async def fastapi_admin_database_save_post() -> dict:
     Returns:
         data (dict): The database stats after saving the records.
     """
+    raise_if_database_paused()
     data = {}
     try:
         if not await get_measurement().save():
@@ -725,6 +781,7 @@ async def fastapi_admin_database_vacuum_post() -> dict:
     Returns:
         data (dict): The database stats after removal of old records.
     """
+    raise_if_database_paused()
     data = {}
     try:
         await get_measurement().db_vacuum()

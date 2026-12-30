@@ -259,6 +259,20 @@ A backup of the add-on contains its options. With `!secret`, it contains only th
 Supervisor has version 2026.10.0 or later. A value entered directly, or an older Supervisor, puts
 the token into the backup in plain text. A backup of Home Assistant itself contains `secrets.yaml`.
 
+EOS keeps planning while Home Assistant backs up the add-on, but does not write to its database, so
+that the copy of the database is not damaged. EOS keeps the changes in memory and the next automatic
+save after the backup stores them. The backup does not contain changes that were not saved before it.
+EOS only skips new entries of the weather archive of the adaptive PV forecast, which it does not use
+for the forecast.
+
+If EOS restarts during the backup, it writes again and the database in the backup can be damaged. The
+log of EOS then tells you to create a new backup.
+
+If you back up the database of another installation while EOS runs, do the same: call
+`POST /v1/admin/database/pause` before you copy the files and `POST /v1/admin/database/resume`
+afterwards. If the second call answers `"resumed": false`, EOS wrote during the backup: repeat it.
+Without the second call EOS writes again after one hour.
+
 ### EOS Configuration File
 
 The EOS configuration file provides persistent storage for configuration data. It can be modified
