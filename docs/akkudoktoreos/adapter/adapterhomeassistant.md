@@ -218,6 +218,15 @@ EOS retrieves **measurement values** that describe the *current state* of device
 These measurements are used as input for EOS simulations and strongly influence
 optimisation results.
 
+A reading is converted from the unit of the entity only for keys that end in `-w` (to W),
+`-degc` (to degC) or `-soc-factor` (to a 0–1 factor). For every other key the reading is stored
+**unchanged**, so the entity must already report the unit of its measurement channel
+(`measurement.channels.<key>.unit`, e.g. W or Wh). If the entity reports a unit whose scale differs
+from the channel unit (such as kW on a channel in W), EOS stores the value unconverted and logs one
+warning: convert the value in Home Assistant, or set the channel unit to match. An entity that
+reports no unit is taken to be in the channel unit already and is stored without a warning, so make
+sure such an entity reports its values in the channel unit.
+
 ### 3.3 Energy meter entity IDs
 
 **Energy Meter Readings (EMR)** are used to adapt and refine **predictions**.

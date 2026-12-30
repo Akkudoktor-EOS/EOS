@@ -417,6 +417,7 @@ class _HomeAssistantAdapterHarness:
     _register_meter_keys = HomeAssistantAdapter._register_meter_keys
     _convert_entity_state = HomeAssistantAdapter._convert_entity_state
     _read_measurement_value = HomeAssistantAdapter._read_measurement_value
+    _warn_unconverted_channel_unit = HomeAssistantAdapter._warn_unconverted_channel_unit
     _expected_unit = staticmethod(HomeAssistantAdapter._expected_unit)
     _resolve_device_measurement_key = staticmethod(
         HomeAssistantAdapter._resolve_device_measurement_key
@@ -434,6 +435,7 @@ class _HomeAssistantAdapterHarness:
         self.config = _NestedNamespace(
             adapter=SimpleNamespace(homeassistant=homeassistant),
             devices=SimpleNamespace(measurement_keys=list(registered_keys)),
+            measurement=SimpleNamespace(channels={}),
         )
         self.ems = SimpleNamespace(
             stage=lambda: EnergyManagementStage.DATA_ACQUISITION,
@@ -446,6 +448,7 @@ class _HomeAssistantAdapterHarness:
             lambda _entity_id: ("0.75", None)
         )
         self._legacy_device_measurement_key_warning_emitted = False
+        self._reported_measurement_units: set[tuple[str, str]] = set()
 
 
 class TestConvertToExpectedUnit:
@@ -700,6 +703,83 @@ class TestHomeAssistantMeasurementEntities:
             cast(HomeAssistantAdapter, adapter), "sensor.synthetic"
         )
         assert value == expected
+
+    def _device_adapter(
+        self, channel_unit: Optional[str], state: str, unit: Optional[str]
+    ) -> _HomeAssistantAdapterHarness:
+        """A device measurement of a no-suffix key with an optional configured channel unit."""
+        adapter = _HomeAssistantAdapterHarness("heater-power", {"heater-power"})
+        entity_id = "sensor.synthetic"
+        adapter.config.adapter.homeassistant.device_measurement_entity_ids = {
+            "heater-power": entity_id
+        }
+        if channel_unit is not None:
+            adapter.config.measurement.channels = {
+                "heater-power": SimpleNamespace(unit=channel_unit)
+            }
+        adapter.get_entity_state_and_unit = lambda _entity_id: (state, unit)
+        return adapter
+
+    @pytest.mark.asyncio
+    async def test_warns_once_when_unconverted_unit_scale_differs(self, monkeypatch) -> None:
+        """A no-suffix reading stored unconverted in the wrong unit is reported once, not changed."""
+        adapter = self._device_adapter("W", "1.2", "kW")
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        # This PR only warns; the value is stored unconverted, as before.
+        assert adapter.measurement.update_value.await_args_list[0].args[2] == 1.2
+        mock_logger.warning.assert_called_once()
+        message = mock_logger.warning.call_args.args[0]
+        assert "sensor.synthetic" in message
+        assert "'kW'" in message
+        assert "'W'" in message
+        mock_logger.error.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_warns_when_unit_cannot_be_converted_to_the_channel_unit(self, monkeypatch) -> None:
+        """An unknown unit cannot be confirmed against the channel unit, so it is reported."""
+        adapter = self._device_adapter("W", "12.5", "A")
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        assert adapter.measurement.update_value.await_args.args[2] == 12.5
+        mock_logger.warning.assert_called_once()
+        mock_logger.error.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("channel_unit", "unit"),
+        [("degC", "°C"), ("W", "W"), ("W", None), ("degC", "degC"), ("1", "1")],
+    )
+    async def test_no_warning_when_unit_matches_scale_or_is_absent(
+        self, channel_unit, unit, monkeypatch
+    ) -> None:
+        adapter = self._device_adapter(channel_unit, "12.5", unit)
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_awaited_once()
+        assert adapter.measurement.update_value.await_args.args[2] == 12.5
+        mock_logger.warning.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_warning_without_a_configured_channel(self, monkeypatch) -> None:
+        adapter = self._device_adapter(None, "1.2", "kW")
+        mock_logger = Mock()
+        monkeypatch.setattr(homeassistant_module, "logger", mock_logger)
+
+        await HomeAssistantAdapter._update_data(cast(HomeAssistantAdapter, adapter))
+
+        adapter.measurement.update_value.assert_awaited_once()
+        mock_logger.warning.assert_not_called()
 
 
 class _ConfigEntityHarness:
