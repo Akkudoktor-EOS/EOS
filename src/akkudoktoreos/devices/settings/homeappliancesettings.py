@@ -144,6 +144,7 @@ class HomeApplianceCommonSettings(DevicesBaseSettings):
             "description": (
                 "Per-cycle allowed scheduling time windows. "
                 "Each window's value field specifies the cycle index (0-based). "
+                "Windows without a value are ignored. "
                 "When null, the appliance may start at any step and num_cycles "
                 "must be set explicitly."
             ),
