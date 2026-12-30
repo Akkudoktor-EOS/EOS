@@ -1316,3 +1316,34 @@ def test_get_of_a_value_that_cannot_be_resolved_is_400(config_eos: ConfigEOS) ->
     response = TestClient(app).get("/v1/config/devices/inverters/inv1/max_power_w")
     assert response.status_code == 400
     assert "nominal_power_w" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("kind", ["direct", "air", "water"])
+def test_a_saved_heat_distribution_can_be_read(kind: str, file: Path) -> None:
+    """Without its kind, EOS would refuse the file and start with the default configuration."""
+    bounds = {"min_temperature_c": 5.0, "max_temperature_c": 60.0}
+    kinds: dict[str, dict[str, Any]] = {
+        "direct": {},
+        "air": {
+            "air_capacity_j_per_k": 100000.0,
+            "air_temperature_bounds": bounds,
+            "fan_levels": [{"level_id": "low", "conductance_w_per_k": 100.0}],
+            "default_fan_level_id": "low",
+        },
+        "water": {
+            "emitter_type": "radiator",
+            "water_capacity_j_per_k": 100000.0,
+            "emitter_capacity_j_per_k": 100000.0,
+            "water_to_emitter_conductance_w_per_k": 100.0,
+            "emitter_to_room_conductance_w_per_k": 100.0,
+            "water_temperature_bounds": bounds,
+            "emitter_temperature_bounds": bounds,
+        },
+    }
+    config = get_config(init=True)
+    zone = {"zone_id": "living", "distribution": {"kind": kind, **kinds[kind]}}
+    config.merge_settings_from_dict({"thermal": {"zones": {"living": zone}}})
+    before = config.get_nested_value("thermal/zones/living/distribution")
+    config.to_config_file()
+    config.reset_settings()
+    assert config.get_nested_value("thermal/zones/living/distribution") == before
