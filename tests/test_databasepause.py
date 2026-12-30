@@ -417,6 +417,20 @@ class TestAddonBackup:
             assert ("create a new backup" in caplog.text) != resumed
         assert client.post("/v1/admin/database/save").status_code == 200
 
+    @pytest.mark.parametrize("provider", [None, "NoDB"])
+    def test_no_warning_about_the_backup_without_a_database(
+        self, provider: str | None, config_eos: ConfigEOS, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config_eos.database.provider = provider
+        client = TestClient(eos.app)
+        response = client.post("/v1/admin/database/resume")
+        assert response.json() == {"paused": False, "resumed": False}
+
+        client.post("/v1/admin/database/pause")
+        asyncio.run(eos.save_eos_state())
+        assert not get_database().writes_paused
+        assert "create a new backup" not in caplog.text
+
     def test_the_pause_endpoint_fails_if_a_write_does_not_end(
         self, backend: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -200,6 +200,11 @@ JOBS_SHUTDOWN_SECONDS = 10  # Background jobs
 SAVE_TIMEOUT_SECONDS = 5  # Save of the measurements, then again of the predictions
 
 
+def _database_configured() -> bool:
+    """Return whether EOS has a database, which a write during a backup could damage in the copy."""
+    return get_config().database.provider not in (None, "NoDB")
+
+
 async def save_eos_state() -> None:
     """Attempt to save EOS state before shutdown or restart.
 
@@ -207,7 +212,7 @@ async def save_eos_state() -> None:
     takes too long is logged and does not prevent the others. The measurements come before the
     predictions: EOS cannot get them again.
     """
-    if get_database().resume_writes():
+    if get_database().resume_writes() and _database_configured():
         logger.warning(
             "EOS stops during a backup and saves its data now. The database in the backup can be "
             "damaged: create a new backup."
@@ -731,7 +736,7 @@ async def fastapi_admin_database_resume_post() -> dict:
             ended after one hour. A backup that ran at that time can contain a damaged database.
     """
     resumed = get_database().resume_writes()
-    if not resumed:
+    if not resumed and _database_configured():
         # The Supervisor drops the output of the command that calls this: only the log shows it.
         logger.warning(
             "The end of a backup was reported, but the database writes were not paused, e.g. because "
