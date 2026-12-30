@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.3.dev2612291979264943"
+    "version": "v0.4.3.dev2612300199540422"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -12445,7 +12445,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.\nA state such as on or off is only applied to a setting that is on or off.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"
@@ -12651,7 +12651,7 @@
               }
             ],
             "title": "Config Entity Ids",
-            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.",
+            "description": "Mapping of EOS config keys to Home Assistant entity IDs.\nThe config key has to be given by a \u2018/\u2019-separated path\ne.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\nDevices are addressed by their device_id. The setting must exist.\nFor settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.\nA state such as on or off is only applied to a setting that is on or off.",
             "examples": [
               {
                 "devices/batteries/battery1/profile_adjustment/nominal_capacity_wh": "sensor.battery1_capacity"

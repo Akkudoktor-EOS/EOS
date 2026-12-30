@@ -195,7 +195,8 @@ class HomeAssistantAdapterCommonSettings(HomeAssistantAccessSettings):
                 "The config key has to be given by a ‘/’-separated path\n"
                 "e.g. devices/batteries/battery1/profile_adjustment/nominal_capacity_wh\n"
                 "Devices are addressed by their device_id. The setting must exist.\n"
-                "For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W."
+                "For settings in W, Wh, kW or kWh, the unit of the entity is converted, e.g. from kW to W.\n"
+                "A state such as on or off is only applied to a setting that is on or off."
             ),
             "examples": [
                 {
