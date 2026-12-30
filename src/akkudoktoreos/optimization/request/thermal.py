@@ -364,7 +364,7 @@ class ThermalResolver(ConfigMixin, MeasurementMixin, PredictionMixin):
         if occupied is None:
             raise ValueError(f"Thermal zone {zone.zone_id!r} needs a comfort band (thermal.zones).")
         occupied = await self._occupied_band(zone, occupied)
-        distribution = zone.distribution or DirectDistributionSettings()
+        distribution = zone.distribution or DirectDistributionSettings(kind="direct")
         slots = grid.control_slots
         observation = grid.observation
         age = self.config.thermal.measurement_max_age_seconds

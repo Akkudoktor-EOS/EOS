@@ -905,6 +905,8 @@ def Configuration(
             # The forms of the page include the box through its id.
             id="config-search",
             value=search_text,
+            # The browser would put an older text back into the box, next to the cards of the address
+            autocomplete="off",
             hx_get=request_url_for("/eosdash/configuration"),
             hx_push_url="true",
             hx_trigger="keyup changed delay:250ms",
@@ -925,6 +927,9 @@ def Configuration(
                     "if (event.detail.successful) "
                     "this.setAttribute('value', event.detail.requestConfig.parameters.search)"
                 ),
+                # A menu tab can replace the page while a search is on its way. Its late answer
+                # would put the address of the search over the address of that tab.
+                "hx-on::before-cleanup-element": "htmx.trigger(this, 'htmx:abort')",
             },
             hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
             cls="w-full border rounded px-3 py-2",

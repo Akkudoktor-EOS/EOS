@@ -476,6 +476,34 @@ _ID_KEYED_MAPS = (
 )
 
 
+def _add_distribution_kinds(config_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Add the kind of a heat distribution that EOS up to 0.4.2 left out of its file.
+
+    Only air has fan levels, and only water has an emitter type. Both are required.
+
+    Args:
+        config_data (Dict[str, Any]): The configuration data to migrate.
+
+    Returns:
+        Dict[str, Any]: The configuration data, with the changed zones in a copy.
+    """
+    thermal = config_data.get("thermal")
+    zones = thermal.get("zones") if isinstance(thermal, dict) else None
+    if not isinstance(thermal, dict) or not isinstance(zones, dict):
+        return config_data
+    completed: Dict[Any, Any] = {}
+    for key, zone in zones.items():
+        distribution = zone.get("distribution") if isinstance(zone, dict) else None
+        if isinstance(distribution, dict) and "kind" not in distribution:
+            for field, kind in (("fan_levels", "air"), ("emitter_type", "water")):
+                if field in distribution:
+                    completed[key] = {**zone, "distribution": {"kind": kind, **distribution}}
+                    break
+    if not completed:
+        return config_data
+    return {**config_data, "thermal": {**thermal, "zones": {**zones, **completed}}}
+
+
 def _key_maps_by_id(config_data: Dict[str, Any]) -> Dict[str, Any]:
     """Key the device maps and the thermal zones by the id of their entries.
 
@@ -848,6 +876,7 @@ def _migrate_config_data(
     config_data = _convert_devices_before_profiles(config_data)
     # Before the device maps are validated: an entry may have another key than its device_id.
     config_data = _key_maps_by_id(config_data)
+    config_data = _add_distribution_kinds(config_data)
 
     new_config = SettingsEOSDefaults()
     if isinstance(optimization := config_data.get("optimization"), dict):

@@ -193,6 +193,25 @@ def default_data_folder_path() -> Path:
     return Path.cwd()
 
 
+_INCOMPLETE_SETTINGS = "The settings are incomplete, set the whole list or group."
+
+
+def _is_incomplete(item: Any) -> bool:
+    """Return whether an item is a model without one of its required values."""
+    return isinstance(item, BaseModel) and any(
+        field.is_required() and name not in item.__dict__
+        for name, field in type(item).model_fields.items()
+    )
+
+
+def _is_another_kind(error: ValidationError) -> bool:
+    """Return whether an update was refused because it is for another kind of the model."""
+    return any(
+        detail["type"] in ("literal_error", "extra_forbidden")
+        for detail in error.errors(include_url=False, include_context=False, include_input=False)
+    )
+
+
 def _merge_settings(settings: Any, update: Any) -> Any:
     """Merge an update into the runtime settings, like deep_merge(), but also into models.
 
@@ -210,10 +229,19 @@ def _merge_settings(settings: Any, update: Any) -> Any:
     Raises:
         ValidationError: If the update is not valid for a model.
     """
-    if isinstance(update, dict) and isinstance(settings, SettingsBaseModel):
+    if isinstance(update, dict) and isinstance(settings, BaseModel):
         # A value set below a nested model that was not sent itself is not part of the set fields.
         changed = settings.model_dump(exclude_defaults=True, exclude_computed_fields=True)
-        return type(settings).model_validate(deep_merge(changed, merge_models(settings, update)))
+        try:
+            return type(settings).model_validate(
+                deep_merge(changed, merge_models(settings, update))
+            )
+        except ValidationError as e:
+            if not _is_another_kind(e):
+                raise
+            # Other models can have several kinds, e.g. the heat distribution. An update of another
+            # kind replaces the former one. If the update is not valid, the setup refuses it.
+            return update
     if isinstance(update, dict) and isinstance(settings, dict):
         merged = dict(settings)
         for key, value in update.items():
@@ -2076,6 +2104,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 node = getattr(node, key)
             else:
                 node = node[int(key) if isinstance(node, list) else key]
+            # Missing groups and items of a list were created without validation.
+            if any(_is_incomplete(item) for item in (node if isinstance(node, list) else [node])):
+                raise ValueError(_INCOMPLETE_SETTINGS)
         if not isinstance(node, BaseModel):
             parents = parents[:-1]  # The value is in a list or dictionary of the last one
         for parent, field in reversed(parents[1:]):
@@ -2088,7 +2119,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 raise ValueError(f"Error updating model: {e}") from e
             except AttributeError as e:
                 # A new item of a list without its other required values, e.g. a household input
-                raise ValueError("The settings are incomplete, set the whole list or group.") from e
+                raise ValueError(_INCOMPLETE_SETTINGS) from e
 
     def _apply_nested_value(self, path: str, value: Any) -> tuple[str, Any]:
         """Set a nested value in the model and count it as a settings change.
@@ -2194,7 +2225,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         known: Any = ConfigEOS._runtime_settings
         for position, key in enumerate(keys[:-1], start=1):
             known = known.get(key) if isinstance(known, dict) else None
-            if isinstance(known, SettingsBaseModel):
+            if isinstance(known, BaseModel):
                 keys = keys[:position]
                 break
         setting = self.get_nested_value("/".join(keys))

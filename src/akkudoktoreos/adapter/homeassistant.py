@@ -106,8 +106,9 @@ def _convert_config_value(
         unit or with one that cannot be converted, and one that is not a number are returned
         unchanged.
     """
-    # An item of a list is in the unit of the list, e.g. load_profile_power_w/1.
-    setting = config_key.rstrip("/0123456789")
+    # An item of a list is in the unit of the list, e.g. load_profile_power_w/1. A list index may
+    # carry a sign, e.g. load_profile_power_w/-1 for the last item, so strip "+" and "-" as well.
+    setting = config_key.rstrip("/+-0123456789")
     if setting.endswith(("_w", "/inverter_paco")):
         expected_unit = "W"
     elif setting.endswith("_wh"):

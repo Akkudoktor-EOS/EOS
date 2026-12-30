@@ -8,7 +8,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "v0.4.3.dev2612300824579418"
+    "version": "v0.4.3.dev2612301028328812"
   },
   "paths": {
     "/v1/homeassistant/location": {
@@ -4476,8 +4476,7 @@
           "kind": {
             "type": "string",
             "const": "air",
-            "title": "Kind",
-            "default": "air"
+            "title": "Kind"
           },
           "air_capacity_j_per_k": {
             "type": "number",
@@ -4517,6 +4516,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "kind",
           "air_capacity_j_per_k",
           "air_temperature_bounds",
           "fan_levels",
@@ -8785,12 +8785,14 @@
           "kind": {
             "type": "string",
             "const": "direct",
-            "title": "Kind",
-            "default": "direct"
+            "title": "Kind"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "kind"
+        ],
         "title": "DirectDistributionSettings",
         "description": "Heat enters the room immediately, retaining the two-node building model."
       },
@@ -23320,8 +23322,7 @@
           "kind": {
             "type": "string",
             "const": "water",
-            "title": "Kind",
-            "default": "water"
+            "title": "Kind"
           },
           "emitter_type": {
             "type": "string",
@@ -23430,6 +23431,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "kind",
           "emitter_type",
           "water_capacity_j_per_k",
           "emitter_capacity_j_per_k",

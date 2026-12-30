@@ -1408,6 +1408,9 @@ def DashboardTabs(dashboard_items: dict[str, str]) -> Card:
                 hx_get=request_url_for(path),
                 hx_target="#page-content",
                 hx_swap="innerHTML",
+                # A click puts the path of the tab into the address and adds no entry to the
+                # history. So a reload shows the tab, and **Back** goes to the page before it.
+                hx_replace_url="true",
                 hx_vals='js:{ "dark": window.matchMedia("(prefers-color-scheme: dark)").matches }',
             ),
         )

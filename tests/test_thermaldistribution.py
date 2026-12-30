@@ -48,6 +48,7 @@ def bounds(lower: float = -20.0, upper: float = 90.0) -> dict[str, float]:
 
 def air(**updates: Any) -> AirDistributionSettings:
     values: dict[str, Any] = {
+        "kind": "air",
         "air_capacity_j_per_k": 180_000.0,
         "air_temperature_bounds": bounds(),
         "fan_levels": [
@@ -66,6 +67,7 @@ def air(**updates: Any) -> AirDistributionSettings:
 
 def water(**updates: Any) -> WaterDistributionSettings:
     values: dict[str, Any] = {
+        "kind": "water",
         "emitter_type": "underfloor",
         "water_capacity_j_per_k": 100_000.0,
         "emitter_capacity_j_per_k": 4_000_000.0,
@@ -91,7 +93,7 @@ def buffered(**updates: Any) -> WaterDistributionSettings:
 
 
 def all_settings() -> list[ThermalDistributionSettings]:
-    return [DirectDistributionSettings(), air(), water(), buffered()]
+    return [DirectDistributionSettings(kind="direct"), air(), water(), buffered()]
 
 
 @pytest.mark.parametrize("settings", all_settings())
@@ -170,7 +172,7 @@ def test_buffer_requires_one_explicit_transfer_and_fluid_cp() -> None:
 @pytest.mark.parametrize(
     "settings,additional,expected_bounds,index",
     [
-        (DirectDistributionSettings(), (), (), None),
+        (DirectDistributionSettings(kind="direct"), (), (), None),
         (air(), ("air_temperature_c",), ((-20.0, 90.0),), None),
         (
             water(),
@@ -214,7 +216,7 @@ def test_absolute_capacities_use_thermal_gain_only() -> None:
         electric_gain_kelvin_per_kwh=1.8,
     )
     with pytest.raises(TypeError, match="thermal building"):
-        distribution_capacities_j_per_k(legacy, DirectDistributionSettings())
+        distribution_capacities_j_per_k(legacy, DirectDistributionSettings(kind="direct"))
 
 
 def test_direct_exact_zoh_matches_independent_two_node_building() -> None:
@@ -223,7 +225,9 @@ def test_direct_exact_zoh_matches_independent_two_node_building() -> None:
     augmented = np.zeros((4, 4))
     augmented[:2, :] = matrix
     expected = expm(augmented * 900.0)
-    a, b, e = build_distribution_dynamics(building(), DirectDistributionSettings(), seconds=900.0)
+    a, b, e = build_distribution_dynamics(
+        building(), DirectDistributionSettings(kind="direct"), seconds=900.0
+    )
     assert_allclose(a, expected[:2, :2], atol=1e-14)
     assert_allclose(b, expected[:2, 2], atol=1e-14)
     assert_allclose(e, expected[:2, 3], atol=1e-14)
@@ -435,7 +439,7 @@ def test_step_rejects_invalid_inputs(updates: dict[str, Any]) -> None:
 
 
 def test_distribution_electricity_requires_explicit_operation_and_cop_boundary() -> None:
-    assert distribution_electric_power_w(DirectDistributionSettings()) == (0.0, ())
+    assert distribution_electric_power_w(DirectDistributionSettings(kind="direct")) == (0.0, ())
     power, flags = distribution_electric_power_w(air(), "high")
     assert power is None
     assert "distribution_circulation_operation_unknown" in flags
