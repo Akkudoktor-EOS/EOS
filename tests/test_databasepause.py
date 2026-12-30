@@ -6,7 +6,7 @@ import json
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 from urllib.error import URLError
 
 import pandas as pd
@@ -273,6 +273,11 @@ class TestWritersDuringBackup:
         assert asyncio.run(database.get_metadata(namespace="pvakkuadapt"))
         assert PVLearningStore(path).counts()["samples"] == expected
 
+        # The marker tells the state at the migration, a later save does not write it again.
+        asyncio.run(database.set_metadata(b"kept", namespace="pvakkuadapt"))
+        store.flush()
+        assert asyncio.run(database.get_metadata(namespace="pvakkuadapt")) == b"kept"
+
     @pytest.mark.asyncio
     async def test_the_first_use_of_a_namespace_does_not_write(self, backend: str) -> None:
         database = get_database()
@@ -342,6 +347,36 @@ class TestWritersDuringBackup:
         assert not database.writes_paused
         assert [await database.count_records(namespace=name) for name in namespaces] == [1, 1]
 
+
+    @pytest.mark.asyncio
+    async def test_failed_pv_learning_data_do_not_keep_the_others_from_being_saved(
+        self, backend: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The learning data stays pending, and the providers after it are saved."""
+        providers = get_prediction().providers
+        provider = next(
+            provider for provider in providers if isinstance(provider, PVForecastAdaptiveAkkudoktor)
+        )
+        last: Any = providers[-1]
+        assert last is not provider
+        time = pd.Timestamp("2026-08-01T12:00Z")
+        store = await asyncio.to_thread(provider.store)
+        await get_database().pause_writes()
+        await asyncio.to_thread(store.import_samples, [pv_sample(time)], time)
+        get_database().resume_writes()
+        await last.insert_by_datetime(last.record_class()(date_time=to_datetime(time.isoformat())))
+
+        def fail() -> None:
+            raise RuntimeError("disk full")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(store, "_write_changes", fail)
+            assert not await get_prediction().save()
+        assert "disk full" in caplog.text
+        assert await get_database().count_records(namespace=last.db_namespace()) == 1
+
+        await get_prediction().save()
+        assert await get_database().count_records(namespace="pvakkuadapt.samples") == 1
 
     @pytest.mark.asyncio
     async def test_a_change_of_the_database_during_a_backup_keeps_the_saves_working(

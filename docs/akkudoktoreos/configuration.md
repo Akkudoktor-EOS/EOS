@@ -261,7 +261,8 @@ the token into the backup in plain text. A backup of Home Assistant itself conta
 
 EOS keeps planning while Home Assistant backs up the add-on, but does not write to its database, so
 that the copy of the database is not damaged. EOS keeps the changes in memory and the next automatic
-save after the backup stores them. The backup does not contain changes that were not saved before it.
+save after the backup stores them. They are lost if the power fails or EOS crashes before that save.
+The backup does not contain changes that were not saved before it.
 EOS only skips new entries of the weather archive of the adaptive PV forecast, which it does not use
 for the forecast.
 
