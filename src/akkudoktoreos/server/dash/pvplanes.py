@@ -161,8 +161,26 @@ def _field(name: str, value: Any, suffix: str) -> Div:
 def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
     """Parse all form fields while retaining optional empty values."""
     values: dict[str, Any] = {}
+    try:
+        shown = json.loads(str(data.get("shown", "{}")))
+    except ValueError:
+        shown = {}
+    if not isinstance(shown, dict):
+        shown = {}
     for name in FIELD_LABELS:
-        raw = str(data.get(name, "")).strip()
+        text = str(data.get(name, ""))
+        if name in shown:
+            previous = shown[name]
+            if name == "userhorizon" and isinstance(previous, list):
+                displayed = ", ".join(str(item) for item in previous)
+            elif isinstance(previous, bool):
+                displayed = str(previous).lower()
+            else:
+                displayed = "" if previous is None else str(previous)
+            if text == displayed:
+                values[name] = previous
+                continue
+        raw = text.strip()
         if not raw:
             values[name] = None
         elif name in BOOL_FIELDS:
@@ -180,7 +198,7 @@ def _submitted_plane(data: dict[str, Any]) -> dict[str, Any]:
             if not math.isfinite(values[name]):
                 raise ValueError(tr("Enter finite numbers."))
         else:
-            values[name] = raw
+            values[name] = text
     return PVForecastPlaneSetting.model_validate(values).model_dump(mode="json")
 
 

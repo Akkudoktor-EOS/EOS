@@ -854,6 +854,14 @@ class TestPVPlanesEditor:
         assert result == {**original, "peakpower": 4.25}
         assert calls[0]["action"] == "change_entry"
 
+    def test_unchanged_empty_horizon_and_whitespace_survive(self):
+        original = PVForecastPlaneSetting(
+            name="  roof  ", userhorizon=[]
+        ).model_dump(mode="json")
+        data = self.form_data(original)
+        data["shown"] = json.dumps(original)
+        assert pvplanes._submitted_plane(data) == original
+
     def test_invalid_input_never_writes(self, monkeypatch):
         original = PVForecastPlaneSetting().model_dump(mode="json")
         data = self.form_data(original)
