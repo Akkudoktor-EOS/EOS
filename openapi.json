@@ -11740,7 +11740,7 @@
               }
             ],
             "title": "Electric Power Measurement Key",
-            "description": "Optional source electrical power measurement key, in watts."
+            "description": "Optional source electrical power measurement key, in W or the unit of its measurement channel."
           },
           "thermal_power_measurement_key": {
             "anyOf": [

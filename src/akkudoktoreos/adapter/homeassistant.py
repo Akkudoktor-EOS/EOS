@@ -803,15 +803,10 @@ class HomeAssistantAdapter(AdapterProvider):
             )
             return
         advice = f"Convert the value to '{channel.unit}' in Home Assistant"
-        # Only W/kW and Wh/kWh can be chosen. A meter of the *_emr_keys has to stay in kWh, and
-        # the optimization reads the power of a heat source in W.
-        if (
-            {stored_unit, channel.unit} in ({"W", "kW"}, {"Wh", "kWh"})
-            and measurement_key not in self.config.devices.measurement_keys
-            and not any(
-                measurement_key in (getattr(self.config.measurement, keys_name) or [])
-                for _entity_ids, keys_name in self._meter_groups()
-            )
+        # Only W/kW and Wh/kWh can be chosen. A meter of the *_emr_keys has to stay in kWh.
+        if {stored_unit, channel.unit} in ({"W", "kW"}, {"Wh", "kWh"}) and not any(
+            measurement_key in (getattr(self.config.measurement, keys_name) or [])
+            for _entity_ids, keys_name in self._meter_groups()
         ):
             advice += f", or set the unit of the channel to '{stored_unit}'"
         logger.warning(
