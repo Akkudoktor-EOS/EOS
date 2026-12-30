@@ -1771,6 +1771,7 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         Returns:
             True in case the data records were saved, False otherwise.
         """
+        await self._db_ensure_initialized()  # Opens a database that a backup kept closed
         if not self.db_enabled:
             return False
 

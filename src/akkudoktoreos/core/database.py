@@ -1230,6 +1230,7 @@ class Database(ConfigMixin, SingletonMixin):
                 database._db.close()
                 database._db = NoDB()
                 database._write_pause = DatabaseWritePause()
+                database._open_refused = False
                 logger.debug(f"{cls.__name__} singleton instance has been reset.")
 
     def __init__(self) -> None:
@@ -1237,6 +1238,7 @@ class Database(ConfigMixin, SingletonMixin):
         super().__init__()
         self._db = NoDB()
         self._write_pause = DatabaseWritePause()
+        self._open_refused = False
 
     # Pause for a backup
 
@@ -1259,6 +1261,11 @@ class Database(ConfigMixin, SingletonMixin):
     def writes_paused(self) -> bool:
         """Return whether writes are refused."""
         return self._write_pause.active
+
+    @property
+    def open_refused(self) -> bool:
+        """Return whether a pause kept the database closed, e.g. after a change of the provider."""
+        return self._open_refused
 
     # Database helpers
 
@@ -1340,7 +1347,12 @@ class Database(ConfigMixin, SingletonMixin):
             with self._write_pause.writing():
                 db.open(namespace=namespace)
 
-        await asyncio.to_thread(prepare)
+        try:
+            await asyncio.to_thread(prepare)
+        except DatabasePausedError:
+            self._open_refused = not db.is_open
+            raise
+        self._open_refused = False
 
         return db
 

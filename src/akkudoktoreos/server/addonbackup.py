@@ -8,6 +8,7 @@ user has to know. Loads no other part of EOS, so it starts quickly.
 import json
 import sys
 import time
+from http.client import HTTPException
 from typing import Any
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -20,13 +21,15 @@ RESUME_TIMEOUT_SECONDS = 5
 # The add-on runs, so EOS starts if it does not answer: it waits for its port, then loads its data.
 START_SECONDS = 150
 RETRY_SECONDS = 1
+# What request_server() raises if the server does not confirm the action
+UNCONFIRMED = (HTTPException, KeyError, OSError, ValueError)
 
 
 def request_server(action: str, timeout: float) -> dict[str, Any]:
     """Send the action to the server and return its answer.
 
     Raises:
-        OSError, KeyError, ValueError: If the server does not confirm it.
+        HTTPException, KeyError, OSError, ValueError: If the server does not confirm it.
     """
     request = Request(  # noqa: S310
         f"http://127.0.0.1:{published_port()}/v1/admin/database/{action}", method="POST"
@@ -49,7 +52,7 @@ def pause() -> int:
         try:
             request_server("pause", TIMEOUT_SECONDS)
             return 0
-        except (KeyError, OSError, ValueError) as error:
+        except UNCONFIRMED as error:
             if no_server(error):
                 if time.monotonic() < give_up:
                     time.sleep(RETRY_SECONDS)
@@ -64,7 +67,7 @@ def pause() -> int:
         # The server may still handle the request. The Supervisor cancels the backup.
         try:
             request_server("resume", RESUME_TIMEOUT_SECONDS)
-        except (KeyError, OSError, ValueError) as error:
+        except UNCONFIRMED as error:
             print(f"EOS database resume failed: {error}", file=sys.stderr)
         return 1
 
@@ -74,7 +77,7 @@ def resume() -> int:
     try:
         if not request_server("resume", TIMEOUT_SECONDS)["resumed"]:
             print("EOS did not pause until the end of the backup, see its log.", file=sys.stderr)
-    except (KeyError, OSError, ValueError) as error:
+    except UNCONFIRMED as error:
         print(f"EOS database resume failed: {error}", file=sys.stderr)
     return 0
 

@@ -660,7 +660,7 @@ class DatabaseRecordProtocolMixin(
         if (
             provider not in (None, "NoDB")
             and not self.database.is_open
-            and not self._db_open_attempted
+            and (not self._db_open_attempted or self.database.open_refused)
         ):
             self._db_open_attempted = True
             try:
@@ -2202,11 +2202,11 @@ class DatabaseRecordProtocolMixin(
         # records_in_window list comprehension sees actual data.
         await self._db_ensure_loaded(window_start_ts, window_end_ts)
 
-        existing_count = await self.database.count_records(
-            start_key=self._db_key_from_timestamp(window_start_ts),
-            end_key=self._db_key_from_timestamp(window_end_ts),
-            namespace=self.db_namespace(),
-        )
+        # In memory, not in the database: that does not have the records of the last seconds, or of a
+        # backup, yet.
+        existing_count = bisect.bisect_left(
+            self._db_sorted_timestamps, window_end_ts
+        ) - bisect.bisect_left(self._db_sorted_timestamps, window_start_ts)
 
         window_sec = int((window_end_dt - window_start_dt).total_seconds())
         # Maximum number of buckets resampling could produce (ceiling division)

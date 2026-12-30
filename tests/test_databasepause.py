@@ -5,8 +5,10 @@ import http.server
 import json
 import sqlite3
 import threading
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any, Iterator
+from unittest.mock import AsyncMock
 from urllib.error import URLError
 
 import pandas as pd
@@ -371,8 +373,12 @@ class TestWritersDuringBackup:
 
         with monkeypatch.context() as patched:
             patched.setattr(store, "_write_changes", fail)
-            with pytest.raises(RuntimeError, match="disk full"):
-                await eos.save_predictions()
+            with patched.context() as counted:
+                flush = AsyncMock()
+                counted.setattr(eos, "flush_eos_database", flush)
+                with pytest.raises(RuntimeError, match="disk full"):
+                    await eos.save_predictions()
+                flush.assert_awaited_once()
             response = TestClient(eos.app).post("/v1/admin/database/save")
         assert response.status_code == 500
         assert "disk full" in response.text
@@ -398,6 +404,64 @@ class TestWritersDuringBackup:
         config_eos.database.provider = "NoDB"
         get_database().resume_writes()
         await get_prediction().save()
+
+    @pytest.mark.asyncio
+    async def test_a_database_chosen_during_a_backup_opens_with_the_next_save(
+        self, backend: str, config_eos: ConfigEOS
+    ) -> None:
+        config_eos.measurement.load_emr_keys = ["meter"]
+        measurement = get_measurement()
+        await measurement.load()
+        await get_database().open()
+        await get_database().pause_writes()
+        config_eos.database.provider = "SQLite" if backend == "LMDB" else "LMDB"
+        await measurement.update_value(to_datetime("2026-08-01T11:00:00Z"), "meter", 1.0)
+        await eos.save_measurements()
+        assert not get_database().is_open
+
+        get_database().resume_writes()
+        await eos.save_measurements()
+        assert get_database().is_open
+        namespace = measurement.db_namespace()
+        assert await get_database().count_records(namespace=namespace) == 1
+
+    @pytest.mark.asyncio
+    async def test_values_imported_during_a_backup_are_compacted_afterwards(
+        self, backend: str
+    ) -> None:
+        """A compaction during the pause must not count them as done."""
+        sequence = SampleDataSequence()
+        await get_database().open()
+        await _reset_sequence_state(sequence)
+        now = to_datetime().start_of("hour")
+        await sequence.update_value(now, "temperature", 1.0)
+        await sequence.save()
+        await get_database().pause_writes()
+        for minute in range(120):
+            time = now.subtract(hours=12).add(minutes=minute)
+            await sequence.update_value(time, "temperature", float(minute))
+        await sequence.db_compact()
+
+        get_database().resume_writes()
+        await sequence.save()
+        await sequence.db_compact()
+        assert len(sequence.records) < 60
+
+    def test_a_pv_learning_store_that_fails_to_start_leaves_no_file(
+        self, backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        work_path = PVLearningStore(tmp_path / "first.sqlite3")._work_path
+        assert work_path is not None
+        folder = work_path.parent
+        before = set(folder.iterdir())
+
+        def fail(self: PVLearningStore) -> None:
+            raise RuntimeError("no answer")
+
+        monkeypatch.setattr(PVLearningStore, "_load_backend", fail)
+        with pytest.raises(RuntimeError, match="no answer"):
+            PVLearningStore(tmp_path / "second.sqlite3")
+        assert set(folder.iterdir()) == before
 
 
 class TestAddonBackup:
@@ -526,3 +590,23 @@ class TestAddonBackup:
         monkeypatch.setattr(addonbackup, "START_SECONDS", 0)
         monkeypatch.setenv(PORT_FILE_ENV, str(tmp_path / "missing"))
         assert addonbackup.main(["pause"]) == 0
+
+    @pytest.mark.parametrize("action, expected", [("pause", 1), ("resume", 0)])
+    def test_an_answer_that_breaks_off_is_no_confirmation(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        action: str,
+        expected: int,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A failed pause does not stay behind, and a good backup does not fail."""
+        actions: list[str] = []
+
+        def request_server(action: str, timeout: float) -> dict[str, bool]:
+            actions.append(action)
+            raise IncompleteRead(b"")
+
+        monkeypatch.setattr(addonbackup, "request_server", request_server)
+        assert addonbackup.main([action]) == expected
+        assert f"{action} failed" in capsys.readouterr().err
+        assert actions == (["pause", "resume"] if action == "pause" else ["resume"])
