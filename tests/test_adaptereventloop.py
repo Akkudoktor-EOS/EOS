@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
+import numpy as np
 import pandas as pd
 import pytest
 import requests
@@ -634,10 +635,11 @@ class TestMeasurementFileSave:
     ) -> None:
         """A missing file or changed reading must still reach disk."""
         when = to_datetime("2026-09-16T08:00:00Z")
-        await measurement.update_value(when, "meter", 1.0)
-        assert await measurement.save(only_if_changed=True)
+        await measurement.update_value(when, "meter", np.float32(123.5))
+        assert await measurement.save()
         path = measurement._measurement_file_path()
         assert path is not None
+        assert "123.5" in path.read_text(encoding="utf-8")
         with monkeypatch.context() as patch:
             dump = Mock(side_effect=AssertionError("serialized an unchanged snapshot"))
             patch.setattr(Measurement, "model_dump_json", dump)

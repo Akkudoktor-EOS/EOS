@@ -1417,7 +1417,13 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 snapshot = (
                     measurement_file_path,
                     self.record_keys,
-                    to_json([record.configured_data for record in self.records]),
+                    # Match PydanticBaseModel.model_dump_json for arbitrary channel
+                    # values such as NumPy scalars that need the str fallback.
+                    json.dumps(
+                        [record.configured_data for record in self.records],
+                        default=str,
+                        separators=(",", ":"),
+                    ),
                     to_json([record.sample_quality for record in self.records]),
                 )
                 # Equal instants can have different offsets in the file.
