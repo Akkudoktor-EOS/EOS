@@ -2072,6 +2072,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
     def _identify_new_member(self, path: str) -> None:
         """Give a device or thermal zone that was added by setting one of its values its ID.
 
+        A vehicle added this way has not passed the check of its group, so it gets the vehicle
+        defaults here.
+
         Args:
             path (str): A '/'-separated path to the value that was set.
 
@@ -2082,9 +2085,12 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
         id_field = _ID_FIELDS.get(tuple(keys[:2]))
         if id_field is None or len(keys) < 4:
             return
-        member = super().get_nested_value("/".join(keys[:3]))
+        group = super().get_nested_value("/".join(keys[:2]))
+        member = group[keys[2]]
         if id_field not in member.model_fields_set:
             setattr(member, id_field, keys[2])
+        if keys[1] == "electric_vehicles":
+            group[keys[2]] = member.as_vehicle()
 
     def _check_parents(self, path: str) -> None:
         """Check the settings above a value that was set, e.g. the battery of a time window.

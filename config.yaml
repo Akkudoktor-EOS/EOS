@@ -6,7 +6,7 @@
 # the root directory (no add-on folder as usual).
 
 name: "Akkudoktor-EOS"
-version: "0.4.2"
+version: "0.5.1"
 slug: "eos"
 description: "Akkudoktor-EOS add-on"
 url: "https://github.com/Akkudoktor-EOS/EOS"
@@ -49,6 +49,11 @@ ports_description:
 ingress: true
 ingress_port: 8504
 panel_icon: "mdi:web"
+
+# EOS keeps running during a backup, but does not write to its database: the Supervisor copies the
+# files one part after the other, and a write meanwhile would damage the database in the backup.
+backup_pre: python -m akkudoktoreos.server.addonbackup pause
+backup_post: python -m akkudoktoreos.server.addonbackup resume
 
 # EOS uses several directories under /data - config, cache, output
 backup_exclude:

@@ -35,6 +35,7 @@ from akkudoktoreos.core.coreabc import (
     DatabaseMixin,
     SingletonMixin,
 )
+from akkudoktoreos.core.databasepause import DatabasePausedError
 from akkudoktoreos.core.types import (
     BoundaryMode,
     FillMethod,
@@ -103,6 +104,10 @@ class DatabaseBackendABC(ABC, ConfigMixin, SingletonMixin):
         return self.config.database.compression_level > 0
 
     # Lifecycle
+
+    def namespace_exists(self, namespace: str) -> bool:
+        """Return whether the open backend can use the namespace without creating it first."""
+        return True
 
     @abstractmethod
     def provider_id(self) -> str:
@@ -630,6 +635,8 @@ class DatabaseRecordProtocolMixin(
 
             # Storage
             self._db_metadata = None
+            # Metadata that a backup kept from being saved
+            self._db_metadata_pending: bool = False
             self._db_storage_initialized: bool = False
 
             # Whether an explicit backend open has already been attempted.
@@ -653,11 +660,13 @@ class DatabaseRecordProtocolMixin(
         if (
             provider not in (None, "NoDB")
             and not self.database.is_open
-            and not self._db_open_attempted
+            and (not self._db_open_attempted or self.database.open_refused)
         ):
             self._db_open_attempted = True
             try:
                 await self.database.open(namespace=self.db_namespace())
+            except DatabasePausedError:
+                self._db_open_attempted = False  # Try again after the backup
             except Exception:
                 logger.exception(
                     f"Could not open database backend for namespace '{self.db_namespace()}'."
@@ -897,7 +906,12 @@ class DatabaseRecordProtocolMixin(
 
         key = DATABASE_METADATA_KEY
         value = pickle.dumps(metadata)
-        await self.database.set_metadata(value, namespace=self.db_namespace())
+        try:
+            await self.database.set_metadata(value, namespace=self.db_namespace())
+        except DatabasePausedError:
+            self._db_metadata_pending = True  # Written by the next save
+        else:
+            self._db_metadata_pending = False
 
     async def _db_load_metadata(self) -> Optional[dict]:
         """Load metadata from database."""
@@ -1811,11 +1825,23 @@ class DatabaseRecordProtocolMixin(
         """Write pending record changes to the database.
 
         The pending changes are taken over before the first write. A record that is changed
-        while the database writes stays pending and is written by the next save.
+        while the database writes stays pending and is written by the next save. During a backup
+        all changes stay pending.
 
         Returns:
             Number of records written plus number of records deleted.
         """
+        try:
+            count = await self._db_write_changes()
+        except DatabasePausedError:
+            return 0
+        if self._db_metadata_pending and self._db_metadata is not None:
+            # After the records: the metadata tells up to when they are compacted.
+            await self._db_save_metadata(self._db_metadata)
+        return count
+
+    async def _db_write_changes(self) -> int:
+        """Write pending record changes, see `db_save_records`."""
         # Ensure db in memory data and metadata is initialized
         await self._db_ensure_initialized()
 
@@ -2176,11 +2202,11 @@ class DatabaseRecordProtocolMixin(
         # records_in_window list comprehension sees actual data.
         await self._db_ensure_loaded(window_start_ts, window_end_ts)
 
-        existing_count = await self.database.count_records(
-            start_key=self._db_key_from_timestamp(window_start_ts),
-            end_key=self._db_key_from_timestamp(window_end_ts),
-            namespace=self.db_namespace(),
-        )
+        # In memory, not in the database: that does not have the records of the last seconds, or of a
+        # backup, yet.
+        existing_count = bisect.bisect_left(
+            self._db_sorted_timestamps, window_end_ts
+        ) - bisect.bisect_left(self._db_sorted_timestamps, window_start_ts)
 
         window_sec = int((window_end_dt - window_start_dt).total_seconds())
         # Maximum number of buckets resampling could produce (ceiling division)

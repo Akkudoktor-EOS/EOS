@@ -1771,6 +1771,7 @@ class DataSequence(DataABC, DatabaseRecordProtocolMixin[DataRecordT], Generic[Da
         Returns:
             True in case the data records were saved, False otherwise.
         """
+        await self._db_ensure_initialized()  # Opens a database that a backup kept closed
         if not self.db_enabled:
             return False
 
@@ -3235,6 +3236,8 @@ class DataContainer(SingletonMixin, DataABC, Generic[DataProviderT]):
     async def save(self) -> bool:
         """Save data records of all providers to persistent storage.
 
+        If a provider fails, the others are saved before the error is raised.
+
         Returns:
             True if all providers saved successfully, False if any provider saved nothing.
 
@@ -3242,6 +3245,7 @@ class DataContainer(SingletonMixin, DataABC, Generic[DataProviderT]):
             RuntimeError: If any provider fails to save.
         """
         result = True
+        errors: list[str] = []
         async with self._container_lock:
             for provider in self.providers:
                 try:
@@ -3251,7 +3255,9 @@ class DataContainer(SingletonMixin, DataABC, Generic[DataProviderT]):
                 except Exception as ex:
                     error = f"Provider {provider.provider_id()} fails on save: {ex}"
                     logger.error(error)
-                    raise RuntimeError(error)
+                    errors.append(error)
+        if errors:
+            raise RuntimeError("; ".join(errors))
         return result
 
     async def load(self) -> bool:
