@@ -988,7 +988,10 @@ class Objective:
                 self._curve = self._build_curve(combined, combined_inverter, reference_total)
                 tail_in_use = not self._curve.clamp_at_zero and not self._curve.empty
         trace: TailTrace | None = self._curve.trace
-        self._curve_uses_stored_wh = trace is not None and trace.extends_below_floor
+        # Only a single battery: energy below the floor of one battery is not usable by another.
+        self._curve_uses_stored_wh = (
+            batteries == 1 and trace is not None and trace.extends_below_floor
+        )
         if trace is not None and self._curve_uses_stored_wh:
             self._terminal_axis = trace.states
             self._terminal_values = trace.value_table[0]

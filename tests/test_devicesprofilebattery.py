@@ -379,6 +379,21 @@ class TestBatteryProfileEfficiency:
         assert profile.standby_power_w == 0.0
         assert profile.self_discharge_per_day == 0.0
 
+    def test_unused_optional_fields_are_not_saved(self) -> None:
+        """Versions without these fields reject them as unknown keys."""
+        names = {
+            "charge_efficiency_map",
+            "discharge_efficiency_map",
+            "standby_power_w",
+            "self_discharge_per_day",
+        }
+        assert not names & set(make_limits().model_dump(mode="json"))
+        used = make_limits(standby_power_w=22.0)
+        saved = used.model_dump_json()
+        assert "standby_power_w" in saved and "self_discharge_per_day" not in saved
+        loaded = BatteryProfileSettings.model_validate_json(saved)
+        assert loaded.model_dump() == used.model_dump()
+
     def test_profile_carries_stationary_losses(self) -> None:
         profile = make_limits(standby_power_w=22.0, self_discharge_per_day=0.001).to_limits()
 

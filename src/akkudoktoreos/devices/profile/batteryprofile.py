@@ -34,7 +34,13 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, ClassVar, List, Literal, Optional, Union
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from akkudoktoreos.devices.profile.batteryprofileruntime import (
     BatteryProfile as BatteryProfile,
@@ -665,6 +671,22 @@ class BatteryProfileSettings(ProfileBaseModel, ProfileDocument[BatteryProfile]):
         ...,
         json_schema_extra={"description": "Absolute protection thresholds."},
     )
+
+    @model_serializer(mode="wrap")
+    def _omit_unused_optional_fields(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """Leave out unset maps and zero losses: older versions reject the unknown keys."""
+        data = handler(self)
+        for name in (
+            "charge_efficiency_map",
+            "discharge_efficiency_map",
+            "standby_power_w",
+            "self_discharge_per_day",
+        ):
+            if not getattr(self, name):
+                data.pop(name, None)
+        return data
 
     @model_validator(mode="after")
     def current_limits_need_voltage(self) -> "BatteryProfileSettings":

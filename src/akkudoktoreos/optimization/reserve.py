@@ -283,6 +283,7 @@ def reserve_targets(
     start_soc_percent: float,
     import_price_per_wh: Optional[Iterable[float]] = None,
     round_trip_efficiency: float = 1.0,
+    passive_loss_percent: Optional[Sequence[float]] = None,
 ) -> ReserveTargets:
     """Return the discharge floor and the required SoC of one run.
 
@@ -295,6 +296,8 @@ def reserve_targets(
             when the run starts inside a window below the reserve, to refill it at the cheapest
             price; None (or too short) keeps the start SoC for that window.
         round_trip_efficiency: Charging times discharging efficiency of the battery, (0, 1].
+        passive_loss_percent: Standby and self-discharge of each slot in percent points of the
+            capacity, None for none. Slots that only hold the start SoC may lose this much.
 
     Returns:
         The targets. The SoC at the start of the current slot is measured, so it is never
@@ -332,11 +335,23 @@ def reserve_targets(
 
     # A boundary is required when a window slot starts or ends there: the reserve has to be
     # there when the window opens and still when it closes.
+    # Passive losses take a held start SoC below itself; that is no reason to buy energy.
+    needed = list(floor)  # at the end of each slot
+    needed_at_start = list(floor)
+    if passive_loss_percent is not None:
+        lost = 0.0
+        for slot in range(relaxed):
+            held_only = floor[slot] < percent[slot]
+            if held_only:
+                needed_at_start[slot] = max(floor[slot] - lost, 0.0)
+            lost += passive_loss_percent[slot]
+            if held_only:
+                needed[slot] = max(floor[slot] - lost, 0.0)
     required = [0.0] * (slots + 1)
     for boundary in range(1, slots + 1):
-        value = floor[boundary - 1] if in_window[boundary - 1] else 0.0
+        value = needed[boundary - 1] if in_window[boundary - 1] else 0.0
         if boundary < slots and in_window[boundary]:
-            value = max(value, floor[boundary])
+            value = max(value, needed_at_start[boundary])
         required[boundary] = value
 
     return ReserveTargets(

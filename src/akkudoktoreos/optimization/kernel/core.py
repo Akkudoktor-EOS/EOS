@@ -92,7 +92,7 @@ def rated_export_energy_ac_wh(
     scale: float,
 ) -> float:
     """Return the AC export bound of a battery's rated discharge at the selected level."""
-    rated_dc = sto.rated_discharge_energy_dc_wh(s_fields, s_tables, battery, scale) * export_factor
+    rated_dc = sto.rated_discharge_energy_dc_wh(s_fields, s_tables, battery, scale, export_factor)
     return rated_dc * inv.dc_to_ac_efficiency_at(
         i_fields, curve_x, curve_y, inverter, rated_dc, slot_h, scale
     )

@@ -260,6 +260,33 @@ class TestSocLimits:
         assert result.grid_export_wh[1] == 4_000.0
 
 
+class TestMappedTransfers:
+    """A mapped efficiency applies at the power that is really used."""
+
+    def test_vehicle_that_gets_full_uses_the_efficiency_of_its_input(self) -> None:
+        params = battery(
+            initial_soc_pct=97.5,
+            is_vehicle=True,
+            max_charge_power_w=1_000.0,
+            charging_efficiency_curve=((0.0, 0.5), (1.0, 1.0)),
+            interpolate_charge_efficiency=True,
+        )
+        # x * (0.5 + 0.5 * x / 1000) = 250
+        raw = 500.0 * (np.sqrt(3.0) - 1.0)
+        assert Unit(params).charge(level=1.0) == pytest.approx((250.0, raw - 250.0))
+
+    def test_export_level_withdraws_its_share_of_the_rated_power(self) -> None:
+        params = battery(
+            initial_soc_pct=100.0,
+            discharging_efficiency_curve=((0.0, 0.7), (0.5, 0.7), (1.0, 0.95)),
+            interpolate_discharge_efficiency=True,
+        )
+        problem = make_problem(params, [0.0], direct_marketing=True)
+        result = run(problem, export=0.5)
+        assert result.discharge_raw_wh[0, 0] == pytest.approx(5_000.0)
+        assert result.grid_export_wh[0] == pytest.approx(3_500.0)
+
+
 class TestPassiveBatteryLosses:
     """Standby and self-discharge reduce the stored energy during simulation."""
 

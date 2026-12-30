@@ -557,6 +557,34 @@ def night(start: str = "00:00", duration: str = "5 hours") -> dict[str, Any]:
 class TestPlanWithTail:
     """The tail changes what the stored energy is worth, not the length of the plan."""
 
+    def test_energy_below_one_floor_is_not_usable_by_another_battery(self) -> None:
+        unit = replace(battery(), min_soc_pct=20.0, standby_power_w=1.0)
+        problem = PlanningProblem(
+            slot_duration_h=1.0,
+            pv_wh=np.zeros(4),
+            load_wh=np.zeros(4),
+            import_price_per_wh=np.full(4, 0.0003),
+            feed_in_tariff_per_wh=np.zeros(4),
+            batteries=(unit, unit),
+            inverters=tuple(InverterParams(max_power_w=1000.0, battery_index=i) for i in range(2)),
+            tail_pv_wh=np.zeros(4),
+            tail_load_wh=np.full(4, 300.0),
+            tail_import_price_per_wh=np.full(4, 0.0003),
+            tail_feed_in_tariff_per_wh=np.zeros(4),
+        )
+        objective = Objective(
+            problem,
+            ObjectiveSettings(
+                terminal_value=TerminalValueSettings(mode="AUTO", lookahead=True, window_slots=4)
+            ),
+        )
+        floor = unit.min_soc_pct / 100.0 * unit.capacity_wh
+        empty, split = (
+            objective.terminal_credit(np.array(state))
+            for state in ([floor, floor], [floor / 2, floor * 1.5])
+        )
+        assert split > empty
+
     @pytest.mark.asyncio
     async def test_control_handoff_preserves_energy_below_the_floor(
         self, config_eos: ConfigEOS, fake_measurement: Any

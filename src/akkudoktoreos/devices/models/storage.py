@@ -411,11 +411,18 @@ def discharging_efficiency_at(
 
 @njit
 def rated_discharge_energy_dc_wh(
-    fields: np.ndarray, tables: np.ndarray, storage: int, scale: float
+    fields: np.ndarray, tables: np.ndarray, storage: int, scale: float, factor: float = 1.0
 ) -> float:
-    """Return the DC energy a full-power discharge delivers in one slot."""
+    """Return the DC energy a discharge at ``factor`` of the rated power delivers in one slot.
+
+    A mapped efficiency is read at the selected power, a curve at the rated power.
+    """
     rated_slot_wh = fields[storage, F_RATED_DISCHARGE_WH] * scale
-    return rated_slot_wh * discharging_efficiency_at(fields, tables, storage, rated_slot_wh, scale)
+    if fields[storage, F_HAS_DISCHARGE_EFFICIENCY] == EFFICIENCY_MAP:
+        raw_wh = rated_slot_wh * factor
+        return raw_wh * discharging_efficiency_at(fields, tables, storage, raw_wh, scale)
+    efficiency = discharging_efficiency_at(fields, tables, storage, rated_slot_wh, scale)
+    return rated_slot_wh * efficiency * factor
 
 
 @njit
@@ -634,8 +641,9 @@ def charge(
     if has_soc_limit and soc_limit_raw_wh < max_raw_wh:
         max_raw_wh = soc_limit_raw_wh
     raw_input_wh = raw_request_wh if raw_request_wh < max_raw_wh else max_raw_wh
-    if method == EFFICIENCY_MAP and raw_input_wh < intended_wh and not by_factor:
-        # A continuous PV charge can fill the remaining capacity partway through a map segment.
+    continuous = not by_factor or fields[storage, F_IS_VEHICLE] != 0.0
+    if method == EFFICIENCY_MAP and raw_input_wh < intended_wh and continuous:
+        # PV charging and a vehicle fill the remaining capacity partway through a map segment.
         index_per_wh = fields[storage, F_CHARGE_INDEX_PER_WH] / scale
         raw_input_wh = _mapped_input_wh(
             tables,

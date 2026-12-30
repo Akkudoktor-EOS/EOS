@@ -1673,3 +1673,12 @@ class TestBatteryImportThresholds:
         simulation = simulate(problem, plan)
         thresholds = battery_import_thresholds(problem, plan, simulation)
         assert thresholds[0] == [None, reserve_import_threshold_w(1000.0)]
+
+
+def test_held_start_soc_may_fall_by_the_passive_losses() -> None:
+    """A battery that only holds its start SoC is not refilled for its standby power."""
+    targets = reserve_targets(
+        40.0, [True, True, False], start_soc_percent=15.0, passive_loss_percent=[1.0, 1.0, 1.0]
+    )
+    assert targets.floor_percent == (15.0, 15.0, 0.0)
+    assert targets.required_percent == (0.0, 14.0, 13.0, 0.0)

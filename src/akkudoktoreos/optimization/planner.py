@@ -342,6 +342,8 @@ def _plan(
             found.objective,
             objective.terminal_energy_wh(result.final_soc_wh),
             objective.curve,
-            final_stored_wh=float(result.final_soc_wh[: len(task.problem.batteries)].sum()),
+            final_stored_wh=(
+                float(result.final_soc_wh[0]) if len(task.problem.batteries) == 1 else None
+            ),
         ),
     )
