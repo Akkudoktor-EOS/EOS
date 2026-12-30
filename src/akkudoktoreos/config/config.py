@@ -193,6 +193,17 @@ def default_data_folder_path() -> Path:
     return Path.cwd()
 
 
+_INCOMPLETE_SETTINGS = "The settings are incomplete, set the whole list or group."
+
+
+def _is_incomplete(item: Any) -> bool:
+    """Return whether an item is a model without one of its required values."""
+    return isinstance(item, BaseModel) and any(
+        field.is_required() and name not in item.__dict__
+        for name, field in type(item).model_fields.items()
+    )
+
+
 def _is_another_kind(error: ValidationError) -> bool:
     """Return whether an update was refused because it is for another kind of the model."""
     return any(
@@ -2093,6 +2104,9 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 node = getattr(node, key)
             else:
                 node = node[int(key) if isinstance(node, list) else key]
+            # Missing groups and items of a list were created without validation.
+            if any(_is_incomplete(item) for item in (node if isinstance(node, list) else [node])):
+                raise ValueError(_INCOMPLETE_SETTINGS)
         if not isinstance(node, BaseModel):
             parents = parents[:-1]  # The value is in a list or dictionary of the last one
         for parent, field in reversed(parents[1:]):
@@ -2105,7 +2119,7 @@ class ConfigEOS(SingletonMixin, SettingsEOSDefaults):
                 raise ValueError(f"Error updating model: {e}") from e
             except AttributeError as e:
                 # A new item of a list without its other required values, e.g. a household input
-                raise ValueError("The settings are incomplete, set the whole list or group.") from e
+                raise ValueError(_INCOMPLETE_SETTINGS) from e
 
     def _apply_nested_value(self, path: str, value: Any) -> tuple[str, Any]:
         """Set a nested value in the model and count it as a settings change.
