@@ -64,8 +64,13 @@ def _write_replacing(
     The previous file stays intact until the new one is completely written.
     """
     temporary_path.write_text(payload, encoding="utf-8", newline="\n")
+    written = _file_signature(temporary_path)
     temporary_path.replace(path)
-    return _file_signature(path)
+    installed = _file_signature(path)
+    # A rename may change ctime. Only trust the new ctime if this is still our file.
+    if written is None or installed is None or written[:3] != installed[:3]:
+        return None
+    return installed
 
 
 @dataclass(frozen=True)

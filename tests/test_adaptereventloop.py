@@ -4,6 +4,7 @@ import asyncio
 import http.client
 import os
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
@@ -660,6 +661,31 @@ class TestMeasurementFileSave:
         await measurement.delete_by_datetime(None, None)
         assert await measurement.save(only_if_changed=True)
         assert path.read_text(encoding="utf-8") == measurement.model_dump_json(indent=4)
+
+    @pytest.mark.asyncio
+    async def test_external_replacement_after_rename(
+        self, measurement: Measurement, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A concurrent replacement must not be cached as EOS's own file."""
+        await measurement.update_value(to_datetime("2026-09-16T08:00:00Z"), "meter", 123.5)
+        path = measurement._measurement_file_path()
+        assert path is not None
+        replace = Path.replace
+
+        def concurrent_replace(source: Path, target: Path) -> Path:
+            result = replace(source, target)
+            if target == path:
+                other = path.with_suffix(".other")
+                other.write_text("{}", encoding="utf-8")
+                replace(other, target)
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", concurrent_replace)
+            await eos.autosave_measurements()
+        assert path.read_text(encoding="utf-8") == "{}"
+        await eos.autosave_measurements()
+        assert "123.5" in path.read_text(encoding="utf-8")
 
     @pytest.mark.asyncio
     async def test_concurrent_saves_write_one_after_the_other(self, measurement, monkeypatch):
