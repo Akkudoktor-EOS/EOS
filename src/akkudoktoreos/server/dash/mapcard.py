@@ -119,6 +119,9 @@ def _add_control(
         the "Add entry" button.
     """
     new_entry_defaults, required_missing = item_model_defaults(item_model)
+    if config_name == "devices.electric_vehicles":
+        # A vehicle has its own default, and a profile that is sent counts as chosen.
+        new_entry_defaults.pop("battery_profile", None)
 
     id_prefix = f"{config_id}-new-entry"
     inputs, js_pairs = required_field_inputs(item_model, required_missing, id_prefix)

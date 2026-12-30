@@ -1450,6 +1450,68 @@ class TestMeaningfulEmptySettings:
         assert saved["prediction"] == {"hours": 30}
 
 
+class TestVehicleBatteryProfile:
+    """A vehicle keeps the profile it names, also the one that is the default of a battery."""
+
+    DEVICES: dict[str, Any] = {
+        "batteries": {"house": {"battery_profile": "generic-lfp"}},
+        "electric_vehicles": {
+            "lfp": {"battery_profile": "generic-lfp"},
+            "ev": {"battery_profile": "generic-ev"},
+            "unset": {},
+        },
+    }
+
+    @pytest.fixture(autouse=True)
+    def config_mixin(self):
+        """Prevent the shared ConfigMixin fixture from loading sources before each test."""
+
+    @staticmethod
+    def check(config: ConfigEOS) -> None:
+        batteries, vehicles = config.devices.batteries, config.devices.electric_vehicles
+        assert batteries is not None and vehicles is not None
+        assert batteries["house"].battery_profile == "generic-lfp"
+        assert {name: car.battery_profile for name, car in vehicles.items()} == {
+            "lfp": "generic-lfp",
+            "ev": "generic-ev",
+            "unset": "generic-ev",
+        }
+        saved = json.loads(config.to_config_json())["devices"]["electric_vehicles"]
+        assert saved["lfp"]["battery_profile"] == "generic-lfp"
+        assert saved["ev"]["battery_profile"] == "generic-ev"
+        assert "battery_profile" not in saved["unset"]  # It follows the vehicle default
+
+    def test_upgraded_saved_and_restored(self, config_eos_file: ConfigEOS) -> None:
+        write_config_file(config_eos_file, {"general": {"version": "0.4.2"}, "devices": self.DEVICES})
+        self.check(config_eos_file)
+
+        config_eos_file.merge_settings_from_dict(
+            {"devices": {"electric_vehicles": {"lfp": {"min_soc_percentage": 20}}}}
+        )
+        config_eos_file.to_config_file()
+        config_eos_file.reset_settings()
+        self.check(config_eos_file)
+        vehicles = config_eos_file.devices.electric_vehicles
+        assert vehicles and vehicles["lfp"].min_soc_percentage == 20  # The change arrived
+
+        config_eos_file.restore_settings(json.loads(config_eos_file.to_config_json()))
+        self.check(config_eos_file)
+
+    def test_added_by_one_of_its_values(self, config_eos_file: ConfigEOS) -> None:
+        for path, value in (
+            ("batteries/house/battery_profile", "generic-lfp"),
+            ("electric_vehicles/lfp/battery_profile", "generic-lfp"),
+            ("electric_vehicles/ev/battery_profile", "generic-ev"),
+            ("electric_vehicles/unset/min_soc_percentage", 20),
+        ):
+            config_eos_file.set_nested_value(f"devices/{path}", value)
+        self.check(config_eos_file)
+
+        config_eos_file.to_config_file()
+        config_eos_file.reset_settings()
+        self.check(config_eos_file)
+
+
 class TestSaveFailure:
     """A failed save keeps the last valid configuration file."""
 

@@ -1,6 +1,7 @@
 """EOSdash adds and deletes one entry of a group without losing changes made elsewhere."""
 
 import json
+import re
 from typing import Any, Callable
 
 import pytest
@@ -10,8 +11,10 @@ from fastapi.testclient import TestClient
 from fasthtml.common import to_xml
 
 from akkudoktoreos.config.config import ConfigEOS
+from akkudoktoreos.devices.settings.batterysettings import BatteriesCommonSettings
 from akkudoktoreos.server.dash import components, configuration, prediction, wizard
 from akkudoktoreos.server.dash.itemscard import _delete_control as item_delete_control
+from akkudoktoreos.server.dash.mapcard import _add_control as map_add_control
 from akkudoktoreos.server.dash.mapcard import _delete_control as map_delete_control
 from akkudoktoreos.server.eos import app
 
@@ -134,6 +137,23 @@ class TestEntryOfAMap:
 
         assert result["error"] is None
         assert batteries(eos) == ["bat2"]
+
+    def test_a_new_vehicle_gets_the_vehicle_default(self, eos, dashboard) -> None:
+        name = "devices.electric_vehicles"
+        control = to_xml(map_add_control(name, BatteriesCommonSettings, "ev", "rw"))
+        button = BeautifulSoup(control, "html.parser").select_one("button[hx-vals]")
+        assert button is not None
+        sent = re.search(r"const defaults = (\{.*\});", str(button["hx-vals"]))
+        assert sent is not None
+        entry = {**json.loads(sent[1]), "device_id": "car"}
+
+        result = dashboard(
+            {"action": "add_entry", "key": name, "entry_key": "car", "entry": json.dumps(entry)}
+        )
+
+        assert result["error"] is None
+        car = eos.get("/v1/config/devices/electric_vehicles/car").json()
+        assert car["battery_profile"] == "generic-ev"
 
     def test_deleting_an_entry_deleted_elsewhere_sends_nothing(self, eos, dashboard) -> None:
         put_elsewhere(eos, "devices/batteries", {"bat2": battery("bat2")})
