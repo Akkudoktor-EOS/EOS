@@ -975,7 +975,8 @@ class BatteriesCommonSettings(DevicesBaseSettings):
                     f"Battery '{self.device_id}': 'profile_adjustment.{name}' is not set; "
                     f"generic battery profile '{self.battery_profile}' allows {peak_w} W, "
                     f"but EOS limits it to the default {default_w} W. "
-                    f"Set 'profile_adjustment.{name}' to the power of your installation."
+                    f"Set 'profile_adjustment.{name}' to the power of your installation, "
+                    f"at most {peak_w} W."
                 )
         # Power and tolerance as in to_storage_params(), which drops the levels below the minimum.
         power_w = self._storage_power_parameters(reference, profile)["max_charge_power_w"]

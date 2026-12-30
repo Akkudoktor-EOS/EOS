@@ -1859,6 +1859,27 @@ class TestProfileCheck:
             assert "Battery 'battery1'" in warning
             assert f"profile_adjustment.{name}" in warning
             assert "5000.0 W" in warning
+            assert "at most " in warning
+
+    def test_generic_profile_warning_caps_advice_at_profile_peak(self, make_profiled_settings):
+        # 6 kWh generic-lfp-like profile (1.0 C charge, 0.5 C discharge): peak charge is 6000.0 W.
+        profile = make_profile(1.0, 0.5, nominal_capacity_wh=None)
+        settings = make_profiled_settings(profile, capacity_wh=6000)
+        errors, warnings = settings.check_profile()
+        assert errors == []
+        assert len(warnings) == 1
+        assert "at most 6000.0 W." in warnings[0]
+
+        # Setting a 10 kW installation power exceeds the profile peak and warns.
+        above = make_profiled_settings(profile, capacity_wh=6000, charge_limit_w=10000.0)
+        errors, warnings = above.check_profile()
+        assert errors == []
+        assert len(warnings) == 1
+        assert "above the 6000.0 W" in warnings[0]
+
+        # Setting the profile peak clears the default-limit warning without an upper-bound warning.
+        capped = make_profiled_settings(profile, capacity_wh=6000, charge_limit_w=6000.0)
+        assert capped.check_profile() == ([], [])
 
     @pytest.mark.parametrize(
         "charge_crate, least_w, others, highest_w",

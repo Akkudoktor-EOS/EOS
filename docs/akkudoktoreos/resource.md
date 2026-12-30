@@ -184,7 +184,7 @@ the battery whenever the configuration is set up or changed. A power limit in th
 the profile limit has no effect and is logged as a warning. If the 5000 W default of a generic
 profile lowers the power of a battery or the charge power of an electric vehicle, EOS logs a
 warning naming the device and the `profile_adjustment` setting. Set it to the power of your
-installation, also if that is 5000 W.
+installation, also if that is 5000 W, but not above the limit of the profile.
 
 The parameter preparation of OHMRAKEL42 succeeds for such a configuration error, except for an
 empty SoC range of a battery and some ranges of a vehicle (see below). It resolves whatever the

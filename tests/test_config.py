@@ -2321,10 +2321,13 @@ class TestDeviceSettings:
             "Battery 'large'" in w
             and "profile_adjustment.max_charge_power_w" in w
             and "allows 20000.0 W" in w
+            and "at most 20000.0 W." in w
             for w in warnings
         )
         assert any(
-            "Battery 'large'" in w and "profile_adjustment.max_discharge_power_w" in w
+            "Battery 'large'" in w
+            and "profile_adjustment.max_discharge_power_w" in w
+            and "at most 10000.0 W." in w
             for w in warnings
         )
         assert any(
@@ -2341,6 +2344,26 @@ class TestDeviceSettings:
         assert devices.electric_vehicles["car"].effective_max_charge_power_w == pytest.approx(
             5000.0
         )
+
+    def test_check_device_profiles_generic_lfp_6kwh_limit_advice(self, config_eos):
+        devices = DevicesCommonSettings.model_validate(
+            {
+                "batteries": {
+                    "unset": {"profile_adjustment": {"nominal_capacity_wh": 6000}},
+                    "capped": {
+                        "profile_adjustment": {
+                            "nominal_capacity_wh": 6000,
+                            "max_charge_power_w": 6000,
+                        }
+                    },
+                }
+            }
+        )
+        errors, warnings = devices.check_device_profiles()
+        assert errors == []
+        assert len(warnings) == 1
+        assert "Battery 'unset'" in warnings[0]
+        assert "at most 6000.0 W." in warnings[0]
 
     def test_check_device_profiles_covers_inverters(self, config_eos):
         # generic-hybrid provides no nominal power.
