@@ -359,7 +359,8 @@ def synthetic_room():
     power = [900.0 + 700 * ((k // 12) % 2) + 400 * (k % 21 < 7) for k in range(n)]
     a = np.array([[-0.42, 0.3], [0.075, -0.075]])
     values, vectors = np.linalg.eig(a)
-    transition = vectors @ np.diag(np.exp(values / 12)) @ np.linalg.inv(vectors)
+    # Both eigenvalues are real, but NumPy 2.5 returns them as complex numbers.
+    transition = (vectors @ np.diag(np.exp(values / 12)) @ np.linalg.inv(vectors)).real
     state = np.array([20.0, 20.0])
     room = []
     for k in range(n):
