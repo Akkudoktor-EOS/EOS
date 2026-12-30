@@ -24,7 +24,7 @@ from typing import Optional
 
 # For development add `.dev` to the next version (scripts/bump_dev_version.py)
 # For release omit `.dev`.
-VERSION_BASE = "0.4.3.dev"
+VERSION_BASE = "0.5.0rc1"
 
 # Project hash of relevant files
 HASH_EOS = ""
