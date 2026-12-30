@@ -426,8 +426,9 @@ Target hours at or above the threshold still use the offset from all available D
 Anchoring requires at least 20 known D+1 hours in total. The normal-hours offset additionally
 requires at least six normal hours, otherwise it is zero.
 
-The provider keeps the existing SMARD and weather files and can reuse the existing
-`stage_a_YYYY-MM.joblib` monthly fits. The Stage A training and its inputs are unchanged.
+The provider keeps its existing SMARD and weather files. It reuses monthly Stage A fits from
+the current scikit-learn version and retrains when only an older fit is available. The Stage A
+training and its inputs are unchanged.
 The worker rebuilds the error history in `error_records_<basis>.json` using completed
 past issues and starts a fresh `calibration_raw_<basis>.json` archive. The point forecast
 can run while the worker builds the history. Quantiles become available when there are

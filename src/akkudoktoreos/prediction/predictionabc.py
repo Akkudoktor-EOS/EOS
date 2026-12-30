@@ -40,8 +40,6 @@ from akkudoktoreos.utils.datetimeutil import (
     to_duration,
 )
 
-T = TypeVar("T")
-
 # Default for how long a provider response stays cached, and the shortest time between
 # two requests caused by settings changes (see `cache_request`).
 REQUEST_CACHE_TTL = "1 hour"
@@ -311,7 +309,8 @@ class PredictionProvider(
         Derived classes have to provide their own records field with correct record type set.
     """
 
-    async def _run_request(self, request: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    # Cached requests can accept force_update in addition to the declared arguments.
+    async def _run_request[T](self, request: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         """Run a blocking provider request in a worker thread.
 
         Keeps the event loop, and with it the REST server, responsive while the provider
