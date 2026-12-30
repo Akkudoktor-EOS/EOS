@@ -4,7 +4,7 @@
   "battery_model": "AlphaESS SMILE-BAT-8.2PH (indoor, one module)",
   "chemistry": "LFP",
   "nominal_voltage_v": 256,
-  "technical_min_soc_percent": 5,
+  "technical_min_soc_percent": 0,
   "technical_max_soc_percent": 100,
   "units": {
     "temperature": "degC",
@@ -41,7 +41,7 @@
     ]
   },
   "charge_limit_crate": {
-    "description": "Planning estimate copied from EOS generic-lfp, not measured for this model. Temperature derating and SOC taper are generic assumptions; the BMS and inverter impose actual limits.",
+    "description": "Planning estimate copied from EOS generic-lfp, not measured for this model. C-rates use the effective capacity, 7.8 kWh by default. Temperature derating and SOC taper are generic assumptions; BMS and inverter impose actual limits.",
     "values": [
       [
         0,
@@ -148,7 +148,7 @@
     ]
   },
   "discharge_limit_crate": {
-    "description": "Planning estimate copied from EOS generic-lfp, not a measured AlphaESS curve. The generic normal-temperature 0.5C limit is conservative and does not establish a continuous manufacturer rating.",
+    "description": "Planning estimate copied from EOS generic-lfp, not a measured AlphaESS curve. C-rates use the effective capacity, 7.8 kWh by default. The generic normal-temperature 0.5C limit is conservative and does not establish a continuous manufacturer rating.",
     "values": [
       [
         0,
@@ -299,7 +299,7 @@
     "discharge_allowed_above_degC": 49,
     "description": "AlphaESS T10-HV owner's manual lists indoor charging 0–49 °C and discharge −10–49 °C. EOS inhibits strictly outside these endpoints. Generic maps may be more restrictive at an endpoint."
   },
-  "nominal_capacity_wh": 8200,
+  "nominal_capacity_wh": 7800,
   "max_charge_power_w": 8192,
   "max_discharge_power_w": 8192,
   "full_charge_interval_days": null

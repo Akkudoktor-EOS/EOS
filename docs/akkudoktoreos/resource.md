@@ -262,13 +262,22 @@ key fails validation instead of being ignored.
 
 EOS ships `generic-lfp` for a generic LFP home battery and
 `AlphaESS-SMILE-BAT-8.2PH-indoor` for one indoor AlphaESS module. The AlphaESS profile
-uses 8.2 kWh nominal energy and 256 V; its 8.192 kW caps are nominal voltage times the
-32 A module rating. The 5–100% SOC bounds assume the 95% usable depth of discharge maps
-to a lower reserve; the battery's reported SOC convention is not established. The charge
-and discharge efficiency and temperature/SOC limit maps are generic LFP planning estimates,
+uses the published 7.8 kWh **usable** energy as its capacity across 0–100% SOC, and
+256 V nominal voltage. The battery is rated at 8.2 kWh nominal and 95% depth of discharge;
+the mapping between its reported SOC and usable energy is not established, so this is a
+planning convention to verify for the installation. Its 8.192 kW caps use 256 V times the
+32 A module rating as a reference, not a measured continuous power rating. Charge and
+discharge efficiency and temperature/SOC limit maps are generic LFP planning estimates,
 not AlphaESS measurements. At 25 °C the generic discharge map limits planning to 0.5C
-(4.1 kW), below the cap. The device BMS and inverter govern actual limits. See the
-[AlphaESS evidence](alphaess-smile-bat-8-2ph-evidence.md).
+(3.9 kW), below the cap. The device BMS and inverter govern actual limits.
+
+The [AlphaESS indoor battery datasheet](https://us.alphaess.com/Public/Uploads/uploadfile/files/20220715/Datasheet_EN_SMILE-BAT-8.2PH%28Indoor%29_V01.11052021.pdf#page=2)
+specifies the indoor variant and 32 A maximum charging and discharging current. The
+[T10-HV owner's manual, section 9.2](https://5618470.fs1.hubspotusercontent-ap1.net/hubfs/5618470/AlphaESS%20SMILE%20T10%20HV%20Owners%20Manual.pdf#page=41)
+lists charging at 0–49 °C and discharging at −10–49 °C, with derating at temperature
+extremes. EOS's hard cutoffs apply strictly outside those endpoints; the generic maps may
+be more restrictive. The [T10-HV datasheet](https://www.alphaess.com/Public/Uploads/uploadfile/files/20221122/Datasheet_EN_SMILE-T10-HV_V04.13092022.pdf#page=2)
+specifies the battery's nominal and usable energy and separate inverter ratings.
 
 Profiles are looked up by name
 first in the user data directory `<general/data_folder_path>/profile/battery/` and then in the

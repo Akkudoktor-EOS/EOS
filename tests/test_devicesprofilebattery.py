@@ -1145,7 +1145,7 @@ class TestFromBatteryModel:
         """The indoor AlphaESS profile loads and uses its planning limits."""
         name = "AlphaESS-SMILE-BAT-8.2PH-indoor"
         document = get_profile_store().load(BatteryProfileSettings, name)
-        assert document.nominal_capacity_wh == 8200
+        assert document.nominal_capacity_wh == 7800
         assert document.nominal_voltage_v == 256
         assert document.max_charge_power_w == document.max_discharge_power_w == 8192
         profile = BatteryProfileSettings.from_profile_name(name)
