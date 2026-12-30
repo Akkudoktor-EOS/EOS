@@ -93,10 +93,12 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Tests without a server
+        timeout-minutes: ${{ runner.os == 'macOS' && 60 || 90 }}
         run: uv run pytest --finalize --check-config-side-effect -m "not eos_server and not docs and not docker" -n auto -q --durations=15
 
       - name: Tests with a server
         if: ${{ !cancelled() }}
+        timeout-minutes: ${{ runner.os == 'macOS' && 25 || 90 }}
         run: uv run pytest --finalize --check-config-side-effect -m "eos_server and not docs and not docker" -q --durations=15
 
       - name: Build, install, and smoke-test the wheel on macOS
