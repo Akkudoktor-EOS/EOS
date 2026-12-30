@@ -333,6 +333,19 @@ hdrs = (
     # So the default of 10 pages does not fit, and htmx reports `htmx:historyCacheError`.
     # 2 pages need about 2.5 million characters.
     Meta(name="htmx-config", content='{"historyCacheSize": 2}'),
+    # The session storage outlives a page load, e.g. the one after the language form. htmx would
+    # then save the new page under the address of the page before, and **Back** would show the
+    # wrong cards or the language before. So each page load starts with its own address and no
+    # saved page. **Back** to an older page loads that page from EOSdash.
+    Script("""
+    try {
+        sessionStorage.removeItem("htmx-history-cache");
+        sessionStorage.setItem(
+            "htmx-current-path-for-history", location.pathname + location.search);
+    } catch (error) {
+        // The browser refuses the storage. Then htmx saves no page.
+    }
+    """),
     # htmx shows no error answers. Without a message, all buttons would just do nothing.
     Script("""
     document.addEventListener("htmx:responseError", (evt) => {

@@ -661,6 +661,78 @@ class TestEOSdashInBrowser:
         assert dash.page.locator("#page-content summary").count() == general_cards
         assert dash.errors == []
 
+    @pytest.mark.parametrize("open_config", [True, False])
+    def test_back_after_the_language_form_shows_the_page_of_the_address(
+        self, dash: DashPage, open_config: bool
+    ) -> None:
+        """**Back** after a new page load shows the cards of the address in the new language.
+
+        The language form loads a new page. The session storage keeps the address and the pages
+        that htmx saved before. With them htmx puts the cards of the search, or the page in the
+        language before, under the address of the whole Config page.
+        """
+        assert dash.open_tab("/eosdash/configuration") == 200
+        address = dash.address()
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        assert dash.page.locator("#page-content summary").count() < all_cards
+
+        dash.page.select_option("#dashboard-language", "de")
+        dash.page.click("form[action='/eosdash/language'] button")
+        dash.page.wait_for_function("() => document.documentElement.lang === 'de'")
+        dash.page.wait_for_load_state("networkidle")
+        if open_config:
+            assert dash.open_tab("/eosdash/configuration") == 200
+
+        dash.page.go_back(wait_until="networkidle")
+        assert dash.page.locator(SEARCH_BOX).input_value() == "general"
+        dash.go_back()
+        assert dash.address() == address
+        assert dash.page.locator(SEARCH_BOX).input_value() == ""
+        assert dash.page.locator("#page-content summary").count() == all_cards
+        text = dash.page_text()
+        dash.page.reload(wait_until="networkidle")
+        assert dash.page_text() == text
+        assert dash.errors == []
+
+    def test_back_from_another_site_shows_the_search_text_of_the_address(
+        self, dash: DashPage
+    ) -> None:
+        """A person goes back 2 pages from another site. The box is empty, and all cards show."""
+        assert dash.open_tab("/eosdash/configuration") == 200
+        address = dash.address()
+        all_cards = dash.page.locator("#page-content summary").count()
+        dash.page.click(SEARCH_BOX)
+        dash.swap(lambda: dash.page.keyboard.type("general"))
+        dash.page.goto("about:blank")
+        dash.page.evaluate("() => history.go(-2)")
+        dash.page.wait_for_url(f"{dash.base_url}{address}", wait_until="networkidle")
+        assert dash.page.locator("#page-content summary").count() == all_cards
+        assert dash.page.locator(SEARCH_BOX).input_value() == ""
+        assert dash.errors == []
+
+    def test_a_late_search_keeps_the_address_of_the_tab(self, dash: DashPage) -> None:
+        """A person clicks **About** while a search is on its way. The address names About."""
+        assert dash.open_tab("/eosdash/configuration") == 200
+        searches: list[Route] = []
+        dash.page.route("**/eosdash/configuration?search=*", searches.append)
+        dash.page.click(SEARCH_BOX)
+        with dash.page.expect_request("**/eosdash/configuration?search=*"):
+            dash.page.keyboard.type("general")
+        # ``open_tab()`` empties the page itself, and htmx would not see that the box goes away
+        dash.swap(lambda: dash.page.click("button[hx-get='/eosdash/about']"))
+        entries = dash.history_length()
+
+        for route in searches:
+            route.continue_()
+        # The answer has no visible effect to wait for.
+        dash.page.wait_for_timeout(1000)
+
+        assert urlsplit(dash.address()).path == "/eosdash/about"
+        assert dash.history_length() == entries
+        assert dash.errors == []
+
     def test_repeated_config_searches_cause_no_history_cache_error(self, dash: DashPage) -> None:
         """A person clicks **Config**, searches and switches **Configuration (read-only)** 8 times.
 

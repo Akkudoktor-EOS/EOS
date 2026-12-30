@@ -264,6 +264,8 @@ class TestTabAddresses:
         for headers in ({}, self.RESTORE):
             response = client.get(path, headers=headers)
             self.assert_whole_page(response.text, content)
+            # The browser must not show the cached answer of a swap as a page
+            assert "HX-Request" in response.headers["vary"]
 
     def test_a_click_on_a_tab_replaces_the_address(self, client: TestClient) -> None:
         """Each menu tab has ``hx-replace-url``. A click puts the path of the tab into the address.
