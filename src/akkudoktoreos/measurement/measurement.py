@@ -21,6 +21,7 @@ import pandas as pd
 from loguru import logger
 from numpydantic import NDArray, Shape
 from pydantic import Field, computed_field, model_validator
+from pydantic_core import to_json
 
 from akkudoktoreos.config.configabc import SettingsBaseModel
 from akkudoktoreos.core.coreabc import SingletonMixin
@@ -47,23 +48,24 @@ ENERGY_QUERY_MAX_SECONDS = 31 * 86400
 ENERGY_QUERY_MAX_INTERVALS = 10000
 
 
-def _file_signature(path: Path) -> tuple[int, int, int] | None:
+def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
     try:
         info = path.stat()
     except FileNotFoundError:
         return None
-    return info.st_ino, info.st_size, info.st_mtime_ns
+    return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _write_replacing(temporary_path: Path, path: Path, payload: str) -> tuple[int, int, int] | None:
+def _write_replacing(
+    temporary_path: Path, path: Path, payload: str
+) -> tuple[int, int, int, int] | None:
     """Write ``payload`` to ``temporary_path``, then replace ``path`` with it.
 
     The previous file stays intact until the new one is completely written.
     """
     temporary_path.write_text(payload, encoding="utf-8", newline="\n")
-    signature = _file_signature(temporary_path)
     temporary_path.replace(path)
-    return signature
+    return _file_signature(path)
 
 
 @dataclass(frozen=True)
@@ -1403,16 +1405,28 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
             # Write a new file first: a failed write must not damage the previous snapshot.
             temporary_path = measurement_file_path.with_suffix(".json.tmp")
             try:
-                # Capture before handing off the write. A concurrent change gets another
-                # token and must still be written by the next autosave.
+                # Records are mutable even outside the sequence methods. Capture their
+                # values before the write, without formatting every timestamp or keeping
+                # a second copy of the indented file. Dates themselves are immutable.
+                dates = tuple(record.date_time for record in self.records)
                 snapshot = (
                     measurement_file_path,
-                    getattr(self, "_db_change_token", None),
                     self.record_keys,
+                    to_json([record.configured_data for record in self.records]),
+                    to_json([record.sample_quality for record in self.records]),
                 )
-                if only_if_changed and snapshot == getattr(self, "_saved_snapshot", None):
+                # Equal instants can have different offsets in the file.
+                previous_dates = getattr(self, "_saved_dates", ())
+                if (
+                    only_if_changed
+                    and snapshot == getattr(self, "_saved_snapshot", None)
+                    and len(dates) == len(previous_dates)
+                    and all(a is b for a, b in zip(dates, previous_dates))
+                ):
                     signature = await asyncio.to_thread(_file_signature, measurement_file_path)
-                    if signature is not None and signature == self._saved_signature:
+                    if signature is not None and signature == getattr(
+                        self, "_saved_signature", None
+                    ):
                         return True
 
                 # Serialize on the event loop, where the records change; write in a worker
@@ -1426,6 +1440,7 @@ class Measurement(SingletonMixin, DataImportMixin, DataSequence[MeasurementDataR
                 try:
                     self._saved_signature = await asyncio.shield(write)
                     self._saved_snapshot = snapshot
+                    self._saved_dates = dates
                 except asyncio.CancelledError:
                     # The thread cannot be stopped: hold the lock until it has written, so a
                     # next save does not write the temporary file at the same time.

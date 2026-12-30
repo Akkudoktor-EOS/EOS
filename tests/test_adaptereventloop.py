@@ -2,6 +2,7 @@
 
 import asyncio
 import http.client
+import os
 import threading
 from types import SimpleNamespace
 from typing import Any, cast
@@ -642,9 +643,17 @@ class TestMeasurementFileSave:
             assert await measurement.save(only_if_changed=True)
             dump.assert_not_called()
 
-        path.write_text("invalid", encoding="utf-8")
+        record = await measurement.get_by_datetime(when)
+        assert record is not None
+        record["meter"] = 234.5
         assert await measurement.save(only_if_changed=True)
-        assert "1.0" in path.read_text(encoding="utf-8")
+        assert "234.5" in path.read_text(encoding="utf-8")
+
+        before = path.stat()
+        path.write_text(path.read_text(encoding="utf-8").replace("234.5", "345.5"), encoding="utf-8")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert await measurement.save(only_if_changed=True)
+        assert "234.5" in path.read_text(encoding="utf-8")
         path.unlink()
         assert await measurement.save(only_if_changed=True)
         assert path.exists()
@@ -660,7 +669,7 @@ class TestMeasurementFileSave:
         release_first_write = threading.Event()
         write = measurement_module._write_replacing
 
-        def blocking_write(*args: Any) -> tuple[int, int, int] | None:
+        def blocking_write(*args: Any) -> tuple[int, int, int, int] | None:
             active[0] += 1
             overlaps.append(active[0])
             if not first_write_started.is_set():
