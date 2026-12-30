@@ -660,6 +660,11 @@ class TestMeasurementFileSave:
         path.unlink()
         assert await measurement.save(only_if_changed=True)
         assert path.exists()
+        if os.name == "posix":
+            path.unlink()
+            path.symlink_to(path.name)
+            assert await measurement.save(only_if_changed=True)
+            assert path.is_file() and not path.is_symlink()
         await measurement.delete_by_datetime(None, None)
         assert await measurement.save(only_if_changed=True)
         assert path.read_text(encoding="utf-8") == measurement.model_dump_json(indent=4)

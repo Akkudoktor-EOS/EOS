@@ -9,6 +9,7 @@ The measurements can be added programmatically or imported from a file or JSON s
 import asyncio
 import json
 import math
+import stat
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -50,8 +51,10 @@ ENERGY_QUERY_MAX_INTERVALS = 10000
 
 def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
     try:
-        info = path.stat()
-    except FileNotFoundError:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
         return None
     return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
