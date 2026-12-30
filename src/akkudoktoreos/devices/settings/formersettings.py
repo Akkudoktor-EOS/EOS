@@ -193,8 +193,13 @@ def _has_own_limits(device: Any) -> bool:
             device.inverter_profile not in (LEGACY_INVERTER_PROFILE, "generic-hybrid")
             or adjustment.max_power_w is not None
         )
+    # A profile that the device does not name is its default, e.g. generic-ev of a vehicle.
+    own_profile = "battery_profile" in device.model_fields_set and device.battery_profile not in (
+        LEGACY_BATTERY_PROFILE,
+        "generic-lfp",
+    )
     return (
-        device.battery_profile not in (LEGACY_BATTERY_PROFILE, "generic-lfp")
+        own_profile
         or adjustment.max_charge_power_w != adjustment.max_discharge_power_w
         or device.grid_export_rates == []
     )

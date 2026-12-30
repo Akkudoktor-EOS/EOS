@@ -553,6 +553,13 @@ class TestClients:
         assert client.put(f"/v1/config/devices/{path}", json=value).status_code == 200
         assert limits(config) == expected
 
+    def test_new_vehicle_value_by_value(self, client: TestClient, config: ConfigEOS) -> None:
+        """A vehicle that names no profile has no limits of its own."""
+        path = "/v1/config/devices/electric_vehicles/car"
+        assert client.put(f"{path}/capacity_wh", json=60000).status_code == 200
+        assert client.put(f"{path}/max_charge_power_w", json=11000).status_code == 200
+        assert client.get(f"{path}/max_charge_power_w").json() == 11000
+
     def test_lock(self, client: TestClient, config: ConfigEOS) -> None:
         unlocked = {"inverter1": {"max_power_w": 10000, "max_ac_charge_power_w": 4000}}
         for path, value in (
